@@ -1708,4 +1708,95 @@ describe('useNavigationHistory', () => {
       globalThis.cancelAnimationFrame = origCancelRaf
     }
   })
+
+  it('coalesces F4/Shift+F4 search stepping via cycle cause, keeps search step commands non-settling, and gates/dismisses mobile Search', async () => {
+    const { registerCommand, executeCommand, resetCommands } = await import('~/lib/shortcuts/commands')
+    const { createSearchStore } = await import('~/stores/search.store')
+    resetCommands()
+    const searchStore = createSearchStore({ debounceMs: 0 })
+    const h = createHarness({
+      state: {
+        isNavigationBlocked: () => searchStore.mobileOpen(),
+      },
+      actions: {
+        onBeforeReveal: () => {
+          searchStore.closeMobile()
+        },
+      },
+    })
+    try {
+      const originTab = makeTab('agent-origin', TabType.AGENT, 'ws-1')
+      const hitFile1 = makeTab('file-hit-1', TabType.FILE, 'ws-1')
+      const hitFile2 = makeTab('file-hit-2', TabType.FILE, 'ws-1')
+      h.addTab(originTab)
+      h.addTab(hitFile1)
+      h.addTab(hitFile2)
+      h.setDisplayedItem({ kind: 'crdt', tab: originTab })
+
+      registerCommand({ id: 'app.searchNextResult', title: 'Next Search Result', handler: () => {} })
+      registerCommand({ id: 'app.searchPreviousResult', title: 'Previous Search Result', handler: () => {} })
+
+      // Step 1 (F4): cycle to hitFile1:10.
+      h.controller.withCause('cycle', () => {
+        h.controller.withArrivalSubLocation(hitFile1, {
+          kind: 'file',
+          filePath: '/repo/a.ts',
+          lineRange: { startLine: 10, endLine: 10 },
+        }, () => {
+          h.setDisplayedItem({ kind: 'crdt', tab: hitFile1 })
+        })
+      })
+      // Executing app.searchNextResult / app.searchPreviousResult must NOT settle the provisional entry.
+      executeCommand('app.searchNextResult')
+      executeCommand('app.searchPreviousResult')
+
+      // Step 2 (F4): cycle to hitFile2:42 replaces the provisional entry rather than flooding Back.
+      h.controller.withCause('cycle', () => {
+        h.controller.withArrivalSubLocation(hitFile2, {
+          kind: 'file',
+          filePath: '/repo/b.ts',
+          lineRange: { startLine: 42, endLine: 42 },
+        }, () => {
+          h.setDisplayedItem({ kind: 'crdt', tab: hitFile2 })
+        })
+      })
+      // Step 3 (F4): cycle to another line in the same file also coalesces.
+      h.controller.withCause('cycle', () => {
+        h.controller.withArrivalSubLocation(hitFile2, {
+          kind: 'file',
+          filePath: '/repo/b.ts',
+          lineRange: { startLine: 90, endLine: 90 },
+        }, () => {
+          h.setDisplayedItem({ kind: 'crdt', tab: hitFile2 })
+        })
+      })
+
+      // Opening mobile Search blocks Back/Forward underneath it.
+      searchStore.openMobile('retryDelay')
+      expect(h.controller.isNavigationBlocked()).toBe(true)
+      expect(h.controller.goBack('keyboard')).toBe(false)
+
+      // Closing mobile Search unblocks Back, and a single Back returns directly to originTab (all 3 F4 steps coalesced into 1 entry).
+      const backBeforeReturn = h.controller.resolvedHistoryEntries().back
+      expect(backBeforeReturn[0]?.entry.target).toEqual(expect.objectContaining({ kind: 'tab', tabId: originTab.id }))
+      expect(backBeforeReturn.some(item => item.entry.target.kind === 'tab' && item.entry.target.tabId === hitFile1.id)).toBe(false)
+      searchStore.closeMobile()
+      expect(h.controller.goBack('keyboard')).toBe(true)
+      expect(h.revealTab).toHaveBeenLastCalledWith(originTab, expect.anything())
+
+      // Forward returns directly to the coalesced final search hit (hitFile2:90) and onBeforeReveal dismisses mobile Search.
+      expect(h.controller.resolvedHistoryEntries().forward).toHaveLength(1)
+      expect(h.controller.resolvedHistoryEntries().forward[0]?.entry.subLocation).toEqual({
+        kind: 'file',
+        filePath: '/repo/b.ts',
+        lineRange: { startLine: 90, endLine: 90 },
+      })
+      expect(h.controller.goForward('keyboard')).toBe(true)
+      expect(searchStore.mobileOpen()).toBe(false)
+    }
+    finally {
+      resetCommands()
+      h.dispose()
+    }
+  })
 })

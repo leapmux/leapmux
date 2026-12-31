@@ -172,9 +172,9 @@ export interface ChatScrollApi {
   toggleOutline: () => void
   isOutlineOpen: () => boolean
   navigateBack: () => void
-  jumpToMessage?: (seq: bigint, messageId: string, options?: { recordHistory?: boolean }) => Promise<'found' | 'missing' | 'interrupted'>
+  jumpToMessage?: (seq: bigint, messageId: string, options?: { recordHistory?: boolean, cause?: 'visit' | 'cycle' }) => Promise<'found' | 'missing' | 'interrupted'>
   seekFromHistory?: (position: ChatHistoryPosition, signal: AbortSignal) => Promise<SeekOutcome>
-  revealSearchMatch?: (seq: bigint, messageId: string, partId?: string, query?: string, partField?: string, options?: { recordHistory?: boolean }) => Promise<'found' | 'missing' | 'interrupted'>
+  revealSearchMatch?: (seq: bigint, messageId: string, partId?: string, query?: string, partField?: string, options?: { recordHistory?: boolean, cause?: 'visit' | 'cycle' }) => Promise<'found' | 'missing' | 'interrupted'>
   openFind?: (initialQuery?: string) => void
   noteReaderInput: () => void
 }

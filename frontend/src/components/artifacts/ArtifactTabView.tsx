@@ -192,7 +192,9 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   const artifactFindOwnerId = `artifact-find-${randomUUID()}`
   let cachedFindRanges: Range[] = []
   let lastSearchQueryNonce = 0
+  let suppressFindScroll = false
   let readBodyEl: () => HTMLDivElement | undefined = () => undefined
+  let cancelPendingScrollRestore: () => void = () => {}
 
   onMount(() => {
     const unregister = props.onRegisterFind?.((initialQuery) => {
@@ -215,6 +217,8 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         return
       lastSearchQueryNonce = nonce
     }
+    suppressFindScroll = false
+    cancelPendingScrollRestore()
     if (props.searchMatchedInSource)
       setView('source')
     setFindQuery(q)
@@ -223,20 +227,24 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       props.onSearchQueryConsumed?.(nonce)
   })
 
-  const selectArtifactHighlight = (selectIndex: number): void => {
+  const selectArtifactHighlight = (selectIndex: number, options?: { scroll?: boolean }): void => {
     if (cachedFindRanges.length === 0)
       return
     const idx = ((selectIndex % cachedFindRanges.length) + cachedFindRanges.length) % cachedFindRanges.length
     setFindActiveIndex(idx)
     const active = cachedFindRanges[idx]!
     setPaneHighlights(artifactFindOwnerId, cachedFindRanges, [active])
+    if (options?.scroll === false)
+      return
+    suppressFindScroll = false
+    cancelPendingScrollRestore()
     const targetEl = active.startContainer.nodeType === Node.ELEMENT_NODE
       ? (active.startContainer as Element)
       : active.startContainer.parentElement
     targetEl?.scrollIntoView?.({ block: 'nearest' })
   }
 
-  const refreshArtifactHighlights = (selectIndex?: number): void => {
+  const refreshArtifactHighlights = (selectIndex?: number, options?: { scroll?: boolean }): void => {
     const q = findQuery().trim()
     const root = readBodyEl()
     if (!findOpen() || !q || !root) {
@@ -269,7 +277,8 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     const idx = selectIndex !== undefined
       ? ((selectIndex % ranges.length) + ranges.length) % ranges.length
       : Math.max(0, Math.min(findActiveIndex() < 0 ? 0 : findActiveIndex(), ranges.length - 1))
-    selectArtifactHighlight(idx)
+    const shouldScroll = options?.scroll ?? !suppressFindScroll
+    selectArtifactHighlight(idx, { scroll: shouldScroll })
   }
 
   onCleanup(() => {
@@ -571,6 +580,10 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   })
 
   const [pendingScrollRestore, setPendingScrollRestore] = createSignal<ArtifactScrollRestoreRequest | undefined>(undefined)
+  cancelPendingScrollRestore = () => {
+    setPendingScrollRestore(undefined)
+    position.cancelRestore()
+  }
 
   createEffect(() => {
     const register = props.onRegisterScrollHandle
@@ -578,7 +591,10 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       return
     const handle: ArtifactScrollHandle = {
       captureScrollTop: () => position.readCurrent()?.outer.top,
-      restoreScroll: opts => setPendingScrollRestore(opts),
+      restoreScroll: (opts) => {
+        suppressFindScroll = true
+        setPendingScrollRestore(opts)
+      },
     }
     register(handle)
     onCleanup(() => register(undefined))
@@ -1006,20 +1022,32 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                 placeholder="Find in Artifact…"
                 focusNonce={findFocusNonce()}
                 query={findQuery()}
-                onQueryChange={setFindQuery}
+                onQueryChange={(next) => {
+                  suppressFindScroll = false
+                  setFindQuery(next)
+                }}
                 onComposingChange={setFindComposing}
                 countLabel={findQuery().trim()
                   ? (findMatchCount() === 0 ? '0 / 0' : `${findActiveIndex() + 1} / ${findMatchCount()}`)
                   : ''}
                 caseSensitive={findCase()}
-                onToggleCaseSensitive={() => setFindCase(v => !v)}
+                onToggleCaseSensitive={() => {
+                  suppressFindScroll = false
+                  setFindCase(v => !v)
+                }}
                 wholeWord={findWholeWord()}
-                onToggleWholeWord={() => setFindWholeWord(v => !v)}
+                onToggleWholeWord={() => {
+                  suppressFindScroll = false
+                  setFindWholeWord(v => !v)
+                }}
                 regexMode={findRegex()}
-                onToggleRegexMode={() => setFindRegex(v => !v)}
+                onToggleRegexMode={() => {
+                  suppressFindScroll = false
+                  setFindRegex(v => !v)
+                }}
                 hasMatches={findMatchCount() > 0}
-                onPrevious={() => selectArtifactHighlight(findActiveIndex() - 1)}
-                onNext={() => selectArtifactHighlight(findActiveIndex() + 1)}
+                onPrevious={() => selectArtifactHighlight(findActiveIndex() - 1, { scroll: true })}
+                onNext={() => selectArtifactHighlight(findActiveIndex() + 1, { scroll: true })}
                 onClose={() => {
                   setFindOpen(false)
                   clearPaneHighlights(artifactFindOwnerId)

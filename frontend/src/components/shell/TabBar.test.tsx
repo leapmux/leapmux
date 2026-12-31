@@ -2351,6 +2351,60 @@ describe('tabBar mobile variant', () => {
     setPopoverReq(1)
     expect(popover.matches(':popover-open')).toBe(true)
   })
+
+  it('renders mobile Search trigger alongside mobile navigation menu items and TabSheet Back/Forward arrows', () => {
+    const onBack = vi.fn()
+    const onForward = vi.fn()
+    const onJumpToVisit = vi.fn()
+    const onOpenSearch = vi.fn()
+    const tab = makeTab(TabType.FILE, 'f1', 'auth.go')
+
+    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, {
+      onOpenSearch,
+      navigation: {
+        canGoBack: () => true,
+        canGoForward: () => true,
+        backLabel: () => 'auth.go',
+        forwardLabel: () => 'main.ts',
+        onBack,
+        onForward,
+        entries: () => ({
+          forward: [],
+          current: undefined,
+          back: [{
+            visitId: 'v-mob-1',
+            entry: {
+              visitId: 'v-mob-1',
+              target: { kind: 'tab', tabType: TabType.FILE, tabId: 'f1', workspaceHintId: 'ws-1' },
+              recordedAt: 100,
+            },
+            title: 'auth.go',
+            workspaceName: 'Storefront',
+            detail: 'Line 14',
+            tabType: TabType.FILE,
+            tab,
+            kind: 'tab',
+            section: 'back',
+          }],
+        }),
+        onJumpToVisit,
+      },
+    })
+
+    // Mobile Search trigger coexists with app-menu Back/Forward/History controls.
+    fireEvent.click(screen.getByTestId('mobile-search-trigger'))
+    expect(onOpenSearch).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('mobile-nav-back')).toBeEnabled()
+    expect(screen.getByTestId('mobile-nav-forward')).toBeEnabled()
+    expect(screen.getByTestId('mobile-nav-history')).toBeEnabled()
+
+    // Opening the TabSheet reveals Back/Forward navigation arrows alongside the tab list.
+    fireEvent.click(screen.getByTestId('tab-chip'))
+    fireEvent.click(screen.getByTestId('tab-sheet-back'))
+    fireEvent.click(screen.getByTestId('tab-sheet-forward'))
+    expect(onBack).toHaveBeenCalledTimes(1)
+    expect(onForward).toHaveBeenCalledTimes(1)
+  })
 })
 
 it.each(['desktop', 'mobile'] as const)('keeps real tabs outside drag registration and activation on %s', async (layout) => {

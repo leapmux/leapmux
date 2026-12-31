@@ -149,7 +149,7 @@ export function buildCodeHitOpenPlan(
       workerId: hit.workerId,
       workingDir: codeTarget.rootPath,
     },
-    ...(line > 0 ? { target: { fragment: `L${line}` } } : {}),
+    ...(line > 0 ? { target: { lineRange: { startLine: line, endLine: line }, fragment: `L${line}` } } : {}),
     windowRequest: {
       workerId: hit.workerId,
       filePath: codeTarget.absPath,

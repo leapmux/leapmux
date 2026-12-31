@@ -70,6 +70,8 @@ const NON_SETTLING_COMMANDS = new Set([
   'app.nextAttentionTab',
   'app.goBack',
   'app.goForward',
+  'app.searchNextResult',
+  'app.searchPreviousResult',
   'chat.previousPrompt',
   'chat.nextPrompt',
   'chat.previousAttention',
@@ -929,9 +931,10 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   const recordSubLocationJump = (
     tab: Tab,
     subLocation: TabSubLocation,
-    cause: 'visit' | 'cycle' = 'visit',
+    cause?: 'visit' | 'cycle',
     options?: { skipDepartingCapture?: boolean },
   ) => {
+    const resolvedCause: 'visit' | 'cycle' = cause ?? (scopedCause === 'cycle' ? 'cycle' : 'visit')
     if (restoringDepth > 0)
       return
     const tabId = untrack(state.browserTabId)
@@ -961,8 +964,8 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       abortActiveTraversal()
     if (!options?.skipDepartingCapture)
       captureDeparting()
-    store.arrive({ target, subLocation, cause })
-    if (cause === 'cycle')
+    store.arrive({ target, subLocation, cause: resolvedCause })
+    if (resolvedCause === 'cycle')
       armDwellTimer()
     else
       clearDwellTimer()
@@ -974,7 +977,10 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     fn: () => T,
   ): T => {
     const prev = scopedArrival
-    const next = { target: tabTarget(tab), subLocation, consumed: false }
+    const target = tabTarget(tab)
+    if (prev && isSameHistoryTarget(prev.target, target) && isSameSubLocation(prev.subLocation, subLocation))
+      return fn()
+    const next = { target, subLocation, consumed: false }
     scopedArrival = next
     try {
       return fn()
@@ -988,7 +994,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
           && displayed.tab.type === tab.type
           && displayed.tab.id === tab.id
         if (isDisplayedTarget)
-          recordSubLocationJump(tab, subLocation, 'visit')
+          recordSubLocationJump(tab, subLocation, scopedCause === 'cycle' ? 'cycle' : 'visit')
       }
     }
   }

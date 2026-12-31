@@ -363,6 +363,8 @@ interface TileRendererOpts {
     jumpToChatOrigin?: (agentId: string) => boolean
     onSubLocationChange?: (tab: Tab, subLocation: TabSubLocation, cause: 'visit' | 'cycle') => void
     withArrivalSubLocation?: <T>(tab: Tab, subLocation: TabSubLocation, fn: () => T) => T
+    withCause?: <T>(cause: 'visit' | 'cycle', fn: () => T) => T
+    captureDeparting?: () => void
     highlightedTileId?: Accessor<string | null>
     tabBarNavigation?: NavigationControlsProps
   } | undefined
@@ -656,6 +658,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     signal?: AbortSignal | undefined
     notifyOnUnavailable?: boolean | undefined
     recordHistory?: boolean | undefined
+    navigationCause?: 'visit' | 'cycle' | undefined
   }): Promise<boolean> => {
     const {
       viewerId = '',
@@ -669,6 +672,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       signal,
       notifyOnUnavailable = false,
       recordHistory = true,
+      navigationCause = 'visit',
     } = target
     const fail = () => {
       if (notifyOnUnavailable && !signal?.aborted)
@@ -699,10 +703,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
       position: { kind: 'message', seq: String(seq), messageId },
     }
     const ownsArrivalHistory = !wasSameTab && opts.navigationHistory?.withArrivalSubLocation !== undefined
-    if (ownsArrivalHistory)
-      opts.navigationHistory!.withArrivalSubLocation!(agent, messageSub, () => reveal(agent))
+    if (!wasSameTab)
+      opts.navigationHistory?.captureDeparting?.()
+    const runReveal = () => {
+      if (ownsArrivalHistory)
+        opts.navigationHistory!.withArrivalSubLocation!(agent, messageSub, () => reveal(agent))
+      else
+        reveal(agent)
+    }
+    if (navigationCause === 'cycle' && opts.navigationHistory?.withCause)
+      opts.navigationHistory.withCause('cycle', runReveal)
     else
-      reveal(agent)
+      runReveal()
     if (focusedTab()?.id !== agentId || activeWorkspace()?.id !== agent.workspaceId)
       return fail()
     const sourceNavigation = untrack(navigation)
@@ -713,9 +725,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const useReveal = (query !== undefined || partId !== undefined || partField !== undefined) && api?.revealSearchMatch !== undefined
       if ((!useReveal && !api?.jumpToMessage) || seekController.signal.aborted || untrack(navigation) !== sourceNavigation)
         return false
-      const jumpOpts = (ownsArrivalHistory || !recordHistory)
+      const jumpOpts: { recordHistory?: boolean, cause?: 'visit' | 'cycle' } | undefined = (ownsArrivalHistory || !recordHistory)
         ? { recordHistory: false }
-        : undefined
+        : (navigationCause === 'cycle' ? { cause: 'cycle' } : undefined)
       const outcome = useReveal
         ? (jumpOpts
             ? await api!.revealSearchMatch!(seq, messageId, partId, query, partField, jumpOpts)

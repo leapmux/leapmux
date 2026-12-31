@@ -109,11 +109,11 @@ describe('FileFindBar', () => {
     await waitFor(() => {
       expect(getByTestId('file-find-count').textContent).toBe('1 / 2')
     })
-    expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ line: 1 }), 'retry', expect.any(Object))
+    expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ line: 1 }), 'retry', expect.any(Object), 'initial')
 
     fireEvent.click(getByTestId('file-find-next'))
     expect(getByTestId('file-find-count').textContent).toBe('2 / 2')
-    expect(onNavigate).toHaveBeenLastCalledWith(expect.objectContaining({ line: 3 }), 'retry', expect.any(Object))
+    expect(onNavigate).toHaveBeenLastCalledWith(expect.objectContaining({ line: 3 }), 'retry', expect.any(Object), 'step')
   })
 
   it('falls back to SearchCode streaming for truncated files >1 MiB and emits byte offsets', async () => {
@@ -141,6 +141,7 @@ describe('FileFindBar', () => {
       { line: 40000, byteOffset: 1_500_000, matchEndByteOffset: 1_500_006 },
       'needle',
       expect.any(Object),
+      'initial',
     )
   })
 

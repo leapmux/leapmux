@@ -49,7 +49,7 @@ describe('searchHitTargets', () => {
     expect(plan).toEqual({
       path: '/repo/big.log',
       at: { workerId: 'w1', workingDir: '/repo' },
-      target: { fragment: 'L45400' },
+      target: { lineRange: { startLine: 45400, endLine: 45400 }, fragment: 'L45400' },
       windowRequest: {
         workerId: 'w1',
         filePath: '/repo/big.log',

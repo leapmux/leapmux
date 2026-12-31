@@ -1251,4 +1251,122 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
     expect(showWarnToastMock).not.toHaveBeenCalled()
     mdView.unmount()
   })
+
+  it('clears >1 MiB search windows on prefix history restore, reloads them for past-truncation lines, and reports FileFindBar jumps via onSubLocationJump', async () => {
+    const prefixText = 'line 1 alpha\nline 2 beta\nline 3 alpha\n'
+    const prefixBytes = new TextEncoder().encode(prefixText)
+    // Fill a realistic 1 MiB prefix with 128-byte lines (8,192 lines, under the display line/length limits).
+    const fillerLine = `${'x'.repeat(127)}\n`
+    const fillerBytes = new TextEncoder().encode(fillerLine)
+    const selectedPrefix = new Uint8Array(FILE_READ_LIMIT_BYTES)
+    selectedPrefix.set(prefixBytes, 0)
+    for (let pos = prefixBytes.length; pos < FILE_READ_LIMIT_BYTES; pos += fillerBytes.length) {
+      const len = Math.min(fillerBytes.length, FILE_READ_LIMIT_BYTES - pos)
+      selectedPrefix.set(fillerBytes.subarray(0, len), pos)
+    }
+    const bigTotalSizeNum = FILE_READ_LIMIT_BYTES + 200_000
+    const bigTotalSize = BigInt(bigTotalSizeNum)
+    const windowBytes = new TextEncoder().encode('line 45400 target')
+    const expectedWindowStart = BigInt(Math.max(0, (FILE_READ_LIMIT_BYTES + 10_000) - 128 * 1024))
+
+    readFileImpl.mockImplementation(async (_workerId: unknown, req: { offset?: bigint }) => {
+      if (req.offset !== undefined && req.offset > 0n) {
+        return {
+          content: req.offset === expectedWindowStart ? windowBytes : new Uint8Array(),
+          totalSize: bigTotalSize,
+          modTime: '2026-01-01T00:00:00Z',
+          truncated: false,
+        }
+      }
+      return previewResp(selectedPrefix, bigTotalSizeNum, selectedPrefix)
+    })
+
+    let handle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    const [searchReq, setSearchReq] = createSignal<import('~/components/shell/searchHitTargets').FileSearchWindowRequest | undefined>({
+      workerId: 'w1',
+      filePath: '/repo/big.log',
+      aroundByteOffset: FILE_READ_LIMIT_BYTES + 10_000,
+      targetLine: 45400,
+      nonce: 1,
+    })
+    const onSearchWindowConsumed = vi.fn()
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/big.log"
+        visible={true}
+        searchWindowRequest={searchReq()}
+        onSearchWindowConsumed={onSearchWindowConsumed}
+        onRegisterHistoryHandle={(h) => { handle = h }}
+      />
+    ))
+
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(view.getByTestId('file-large-window-banner')).toBeInTheDocument()
+      expect(queryComposed(view.container, '[data-line-num="45400"]')).not.toBeNull()
+    })
+    expect(onSearchWindowConsumed).toHaveBeenCalledWith(1)
+
+    // Restore a prefix line via history -> clears the stale >1 MiB window and selects line 2.
+    handle?.restore({
+      kind: 'file',
+      filePath: '/repo/big.log',
+      lineRange: { startLine: 2, endLine: 2 },
+    })
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(view.queryByTestId('file-large-window-banner')).toBeNull()
+      const selected = queryAllComposed(view.container, '[data-line][data-selected-line], [data-plain-line][data-selected-line]')
+      expect(selected.map(el => el.getAttribute('data-line-num'))).toEqual(['2'])
+    })
+
+    // Restore a past-truncation line via history -> reloads the >1 MiB window and selects line 45400.
+    setSearchReq(undefined)
+    handle?.restore({
+      kind: 'file',
+      filePath: '/repo/big.log',
+      lineRange: { startLine: 45400, endLine: 45400 },
+    })
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(view.getByTestId('file-large-window-banner')).toBeInTheDocument()
+      const selected = queryAllComposed(view.container, '[data-line][data-selected-line], [data-plain-line][data-selected-line]')
+      expect(selected.map(el => el.getAttribute('data-line-num'))).toEqual(['45400'])
+    })
+    view.unmount()
+
+    // Non-truncated FileViewer: FileFindBar match jumps report onSubLocationJump cleanly.
+    readFileImpl.mockReset()
+    readFileImpl.mockResolvedValue(textResp(prefixText))
+    const onSubLocationJump = vi.fn()
+    const smallView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/small.ts"
+        visible={true}
+        onSubLocationJump={onSubLocationJump}
+      />
+    ))
+    await settleWorkerReplies()
+    fireEvent.click(smallView.getByTestId('file-find-trigger'))
+    const findInput = smallView.getByTestId('file-find-input')
+    fireEvent.input(findInput, { target: { value: 'alpha' } })
+    await waitFor(() => {
+      expect(onSubLocationJump).toHaveBeenCalledWith({
+        kind: 'file',
+        filePath: '/repo/small.ts',
+        lineRange: { startLine: 1, endLine: 1 },
+      })
+    })
+    fireEvent.click(smallView.getByTestId('file-find-next'))
+    await waitFor(() => {
+      expect(onSubLocationJump).toHaveBeenCalledWith({
+        kind: 'file',
+        filePath: '/repo/small.ts',
+        lineRange: { startLine: 3, endLine: 3 },
+      })
+    })
+    smallView.unmount()
+  })
 })

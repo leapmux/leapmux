@@ -6,11 +6,13 @@ import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/le
 import type { SearchHit } from '~/generated/proto/leapmux/v1/search_pb'
 import type { FileNavigationRequest } from '~/lib/linkFragments'
 import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
+import type { TabSubLocation } from '~/stores/navigationHistory.types'
 import type { SearchRuntimeContext, SearchStore } from '~/stores/search.store'
-import type { FileOpenSource, Tab } from '~/stores/tab.types'
+import type { FileOpenSource, FileTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { createMemo, createSignal, onCleanup, onMount } from 'solid-js'
 import { artifactGroupLinkAddress, artifactLinkAddress } from '~/components/artifacts/artifactLinks'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   buildArtifactSearchQuery,
@@ -58,6 +60,7 @@ export interface SearchControllerDeps {
     partId?: string | undefined
     partField?: string | undefined
     query?: string | undefined
+    navigationCause?: 'visit' | 'cycle' | undefined
   }) => Promise<boolean | void>
   readonly openFile: (
     path: string,
@@ -81,6 +84,11 @@ export interface SearchControllerDeps {
   readonly editAutomation: (ref: SearchAutomationRef) => void
   readonly closeOverview: () => void
   readonly onAccountEnd: (listener: () => void) => () => void
+  readonly navigationHistory?: {
+    readonly captureDeparting: () => void
+    readonly withCause: <T>(cause: 'visit' | 'cycle', fn: () => T) => T
+    readonly withArrivalSubLocation: <T>(tab: Tab, subLocation: TabSubLocation, fn: () => T) => T
+  } | undefined
 }
 
 /**
@@ -168,8 +176,15 @@ export function createSearchController(deps: SearchControllerDeps) {
     return undefined
   }
 
-  const handleOpenHit = (hit: SearchHit): void => {
+  const runWithNavigationCause = <T>(cause: 'visit' | 'cycle', fn: () => T): T => (
+    cause === 'cycle' && deps.navigationHistory
+      ? deps.navigationHistory.withCause('cycle', fn)
+      : fn()
+  )
+
+  const handleOpenHit = (hit: SearchHit, options?: { cause?: 'visit' | 'cycle' }): void => {
     deps.closeOverview()
+    const cause = options?.cause ?? 'visit'
     const query = deps.searchStore.rawQuery().trim()
     const highlightQuery = extractHighlightQuery(query)
 
@@ -179,12 +194,14 @@ export function createSearchController(deps: SearchControllerDeps) {
         if (chatTarget.isHistoricalAttempt) {
           if (hit.isClosed && !chatTarget.liveAgentId)
             return
+          deps.navigationHistory?.captureDeparting()
           void (async () => {
             let workingDir: string | undefined
             if (chatTarget.liveAgentId) {
               const liveTab = await resolveTabForSearch(chatTarget.liveAgentId)
               if (liveTab) {
-                deps.revealTab(liveTab)
+                deps.navigationHistory?.captureDeparting()
+                runWithNavigationCause(cause, () => deps.revealTab(liveTab))
                 workingDir = liveTab.workingDir
               }
             }
@@ -203,10 +220,12 @@ export function createSearchController(deps: SearchControllerDeps) {
         }
         if (hit.isClosed)
           return
+        deps.navigationHistory?.captureDeparting()
         void (async () => {
           const resolved = await resolveTabForSearch(chatTarget.agentId)
           if (resolved && resolved.id !== chatTarget.agentId) {
-            deps.revealTab(resolved)
+            deps.navigationHistory?.captureDeparting()
+            runWithNavigationCause(cause, () => deps.revealTab(resolved))
             setPreviousAttempt({
               agentId: chatTarget.agentId,
               workerId: hit.workerId,
@@ -227,6 +246,7 @@ export function createSearchController(deps: SearchControllerDeps) {
             partId: hit.locator?.partId || undefined,
             partField: chatTarget.partField || undefined,
             query: highlightQuery,
+            ...(cause === 'cycle' ? { navigationCause: cause } : {}),
           })
         })()
         return
@@ -235,8 +255,30 @@ export function createSearchController(deps: SearchControllerDeps) {
         const plan = buildCodeHitOpenPlan(hit, query, deps.pendingSearchJumps.fileSearchWindow.nextNonce())
         if (!plan)
           return
+        deps.navigationHistory?.captureDeparting()
         deps.pendingSearchJumps.fileSearchWindow.set(plan.windowRequest)
-        deps.openFile(plan.path, undefined, plan.at, plan.target)
+        const existingFile = deps.allTabs().find(
+          (candidate): candidate is FileTab => candidate.type === TabType.FILE
+            && candidate.workerId === hit.workerId
+            && candidate.filePath === plan.path,
+        )
+        const openCodeHit = () => deps.openFile(plan.path, undefined, plan.at, plan.target)
+        runWithNavigationCause(cause, () => {
+          if (existingFile && plan.target?.lineRange && deps.navigationHistory) {
+            deps.navigationHistory.withArrivalSubLocation(
+              existingFile,
+              {
+                kind: 'file',
+                filePath: existingFile.filePath,
+                lineRange: plan.target.lineRange,
+                ...(plan.target.fragment ? { fragment: plan.target.fragment } : {}),
+              },
+              openCodeHit,
+            )
+            return
+          }
+          openCodeHit()
+        })
         return
       }
       case 'artifact': {
@@ -245,86 +287,97 @@ export function createSearchController(deps: SearchControllerDeps) {
         const tileId = wsId ? deps.resolveArtifactTargetTileId(wsId) : ''
         if (!wsId || !tileId)
           return
-        if (artTarget.isGroup && artTarget.groupId) {
-          deps.openArtifactGroup(
-            artifactGroupLinkAddress({
-              workspaceId: wsId,
-              workerId: hit.workerId,
-              groupId: artTarget.groupId,
-              sourceKind: 'library',
-              sourceId: '',
-            }),
-            { workerId: hit.workerId, tileId, workspaceId: wsId, title: hit.title },
-          )
-        }
-        else if (artTarget.artifactId && artTarget.revisionId) {
-          deps.pendingSearchJumps.artifactSearchQuery.set(
-            buildArtifactSearchQuery(hit, query, deps.pendingSearchJumps.artifactSearchQuery.nextNonce()),
-          )
-          deps.openArtifact(
-            artifactLinkAddress({
-              workspaceId: wsId,
-              workerId: hit.workerId,
-              artifactId: artTarget.artifactId,
-              revisionId: artTarget.revisionId,
-              sourceKind: 'library',
-              sourceId: '',
-            }),
-            { workerId: hit.workerId, tileId, workspaceId: wsId, title: hit.title },
-          )
-        }
+        deps.navigationHistory?.captureDeparting()
+        runWithNavigationCause(cause, () => {
+          if (artTarget.isGroup && artTarget.groupId) {
+            deps.openArtifactGroup(
+              artifactGroupLinkAddress({
+                workspaceId: wsId,
+                workerId: hit.workerId,
+                groupId: artTarget.groupId,
+                sourceKind: 'library',
+                sourceId: '',
+              }),
+              { workerId: hit.workerId, tileId, workspaceId: wsId, title: hit.title },
+            )
+          }
+          else if (artTarget.artifactId && artTarget.revisionId) {
+            deps.pendingSearchJumps.artifactSearchQuery.set(
+              buildArtifactSearchQuery(hit, query, deps.pendingSearchJumps.artifactSearchQuery.nextNonce()),
+            )
+            deps.openArtifact(
+              artifactLinkAddress({
+                workspaceId: wsId,
+                workerId: hit.workerId,
+                artifactId: artTarget.artifactId,
+                revisionId: artTarget.revisionId,
+                sourceKind: 'library',
+                sourceId: '',
+              }),
+              { workerId: hit.workerId, tileId, workspaceId: wsId, title: hit.title },
+            )
+          }
+        })
         return
       }
       case 'memory': {
-        deps.openMemory(memoryTargetFromSearchHit(hit.target.value))
+        const memTarget = hit.target.value
+        deps.navigationHistory?.captureDeparting()
+        runWithNavigationCause(cause, () => deps.openMemory(memoryTargetFromSearchHit(memTarget)))
         return
       }
       case 'review': {
         const revTarget = hit.target.value
-        if (revTarget.workspaceId && revTarget.workspaceId !== deps.activeWorkspaceId())
-          deps.showWorkspace(revTarget.workspaceId)
-        const existing = deps.allDraftComments().find(
-          entry => entry.workerId === hit.workerId && entry.comment.id === revTarget.commentId,
-        )
-        if (existing) {
-          deps.jumpToDraftComment(existing)
-          return
-        }
-        if (revTarget.anchor) {
-          const synthesized: WorkspaceDraftComment = {
-            workerId: hit.workerId,
-            comment: create(ReviewDraftCommentSchema, {
-              id: revTarget.commentId,
-              workspaceId: revTarget.workspaceId,
-              repoRoot: revTarget.repoRoot,
-              branchName: revTarget.branch,
-              anchor: revTarget.anchor,
-              body: hit.snippet.map(s => s.text).join(''),
-            }),
+        deps.navigationHistory?.captureDeparting()
+        runWithNavigationCause(cause, () => {
+          if (revTarget.workspaceId && revTarget.workspaceId !== deps.activeWorkspaceId())
+            deps.showWorkspace(revTarget.workspaceId)
+          const existing = deps.allDraftComments().find(
+            entry => entry.workerId === hit.workerId && entry.comment.id === revTarget.commentId,
+          )
+          if (existing) {
+            deps.jumpToDraftComment(existing)
+            return
           }
-          deps.jumpToDraftComment(synthesized)
-          return
-        }
-        deps.openDraftsDrawer()
+          if (revTarget.anchor) {
+            const synthesized: WorkspaceDraftComment = {
+              workerId: hit.workerId,
+              comment: create(ReviewDraftCommentSchema, {
+                id: revTarget.commentId,
+                workspaceId: revTarget.workspaceId,
+                repoRoot: revTarget.repoRoot,
+                branchName: revTarget.branch,
+                anchor: revTarget.anchor,
+                body: hit.snippet.map(s => s.text).join(''),
+              }),
+            }
+            deps.jumpToDraftComment(synthesized)
+            return
+          }
+          deps.openDraftsDrawer()
+        })
         return
       }
       case 'automation': {
         const autoTarget = hit.target.value
-        if (autoTarget.workspaceId && autoTarget.workspaceId !== deps.activeWorkspaceId())
-          deps.showWorkspace(autoTarget.workspaceId)
-        if (autoTarget.automationId) {
-          const known = deps.findAutomation(autoTarget.automationId)
-          const ref: SearchAutomationRef = {
-            automationId: autoTarget.automationId,
-            name: known?.automation.name || hit.title,
-            workerId: known?.workerId || hit.workerId,
-            workspaceId: known?.automation.workspaceId || autoTarget.workspaceId,
+        deps.navigationHistory?.captureDeparting()
+        runWithNavigationCause(cause, () => {
+          if (autoTarget.workspaceId && autoTarget.workspaceId !== deps.activeWorkspaceId())
+            deps.showWorkspace(autoTarget.workspaceId)
+          if (autoTarget.automationId) {
+            const known = deps.findAutomation(autoTarget.automationId)
+            const ref: SearchAutomationRef = {
+              automationId: autoTarget.automationId,
+              name: known?.automation.name || hit.title,
+              workerId: known?.workerId || hit.workerId,
+              workspaceId: known?.automation.workspaceId || autoTarget.workspaceId,
+            }
+            if (autoTarget.isRun || autoTarget.runId)
+              deps.openAutomationRuns(ref)
+            else
+              deps.editAutomation(ref)
           }
-          if (autoTarget.isRun || autoTarget.runId)
-            deps.openAutomationRuns(ref)
-          else
-            deps.editAutomation(ref)
-        }
+        })
         break
       }
       case undefined:
@@ -342,13 +395,13 @@ export function createSearchController(deps: SearchControllerDeps) {
   const stepNextResult = (): void => {
     const next = deps.searchStore.stepNextResult()
     if (next)
-      handleOpenHit(next)
+      handleOpenHit(next, { cause: 'cycle' })
   }
 
   const stepPreviousResult = (): void => {
     const prev = deps.searchStore.stepPreviousResult()
     if (prev)
-      handleOpenHit(prev)
+      handleOpenHit(prev, { cause: 'cycle' })
   }
 
   return {

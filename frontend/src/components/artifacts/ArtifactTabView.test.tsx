@@ -4217,4 +4217,76 @@ describe('ArtifactTabView floating table of contents', () => {
     fireEvent.keyDown(sourceRadio, { key: 'Escape' })
     expect(screen.queryByTestId('artifact-find-bar')).toBeNull()
   })
+
+  it('keeps history scroll restore and PaneFindBar jumps from racing or overwriting each other', async () => {
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'race-art', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'tab-race' } },
+    })
+    const bytes = new TextEncoder().encode('# Top\n\nneedle one\n\nneedle two\n')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: rev1.ref,
+          title: 'Race Doc',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: rev1.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+
+    let scrollHandle: import('./ArtifactTabView').ArtifactScrollHandle | undefined
+    const [visible, setVisible] = createSignal(true)
+    const [searchQuery, setSearchQuery] = createSignal<string | undefined>('needle')
+    const [searchNonce, setSearchNonce] = createSignal<number | undefined>(1)
+    const scrollIntoViewMock = vi.fn()
+    const origScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+
+    try {
+      render(() => (
+        <ArtifactTabView
+          workerId="worker"
+          workspaceId="workspace"
+          address={rev1}
+          visible={visible()}
+          searchQuery={searchQuery()}
+          searchQueryNonce={searchNonce()}
+          onRegisterScrollHandle={(h) => { scrollHandle = h }}
+          onRevision={vi.fn()}
+        />
+      ))
+
+      await settleWorkerReplies()
+      const content = screen.getByTestId('artifact-tab-content')
+      await waitFor(() => expect(screen.getByTestId('artifact-find-count')).toHaveTextContent('1 / 2'))
+      expect(scrollHandle).toBeDefined()
+
+      // 1. History restoreScroll sets scrollTop and suppresses passive Find scrollIntoView.
+      scrollIntoViewMock.mockClear()
+      scrollHandle!.restoreScroll({ revisionId: 'rev-1', scrollTop: 180 })
+      await waitFor(() => expect(content.scrollTop).toBe(180))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      expect(scrollIntoViewMock).not.toHaveBeenCalled()
+
+      // 2. Explicit Find Next jump cancels any queued pendingScrollRestore (tested while hidden -> revealed).
+      setVisible(false)
+      scrollHandle!.restoreScroll({ revisionId: 'rev-1', scrollTop: 320 })
+      setSearchQuery('two')
+      setSearchNonce(2)
+      setVisible(true)
+      await waitFor(() => expect(screen.getByTestId('artifact-find-count')).toHaveTextContent('1 / 1'))
+      // Queued pendingScrollRestore(320) was cancelled by the incoming searchQuery, so scrollTop must not jump to 320.
+      expect(content.scrollTop).not.toBe(320)
+    }
+    finally {
+      Element.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
 })

@@ -1911,7 +1911,7 @@ export const AppShell: Component = () => {
         return
       }
       if (sub)
-        navHistoryRef?.recordSubLocationJump(tab, sub, 'visit')
+        navHistoryRef?.recordSubLocationJump(tab, sub)
     },
   })
   closeExitedTerminalTab = tab => tabOps.handleTabClose(tab)
@@ -4003,6 +4003,8 @@ export const AppShell: Component = () => {
       jumpToChatOrigin: agentId => navHistoryRef?.chatOriginBridge.jumpToChatOrigin(agentId) ?? false,
       onSubLocationChange: (tab, subLocation, cause) => navHistoryRef?.recordSubLocationJump(tab, subLocation, cause),
       withArrivalSubLocation: (tab, subLocation, fn) => (navHistoryRef ? navHistoryRef.withArrivalSubLocation(tab, subLocation, fn) : fn()),
+      withCause: (cause, fn) => (navHistoryRef ? navHistoryRef.withCause(cause, fn) : fn()),
+      captureDeparting: () => navHistoryRef?.captureDeparting(),
       highlightedTileId: () => navHistoryRef?.highlightedTileId() ?? null,
       tabBarNavigation: buildNavigationControlsProps('mobile'),
     },
@@ -4012,6 +4014,7 @@ export const AppShell: Component = () => {
 
   const [overviewOpen, setOverviewOpen] = createSignal(false)
   const [overviewOpener, setOverviewOpener] = createSignal<HTMLElement>()
+  const isNavigationBlocked = () => overviewOpen() || searchStore.mobileOpen()
 
   const navHistory = useNavigationHistory({
     stores: {
@@ -4041,7 +4044,7 @@ export const AppShell: Component = () => {
       },
       hasBlockingPrompt,
       isDeepLinkPending: () => Boolean(stringParam(searchParams.tab)?.trim()),
-      isNavigationBlocked: overviewOpen,
+      isNavigationBlocked,
     },
     actions: {
       revealTab,
@@ -4052,6 +4055,7 @@ export const AppShell: Component = () => {
       setLocationStatus: text => setLocationStatus({ text }),
       locateReplacement: layoutRuntime.locateReplacement,
       onBeforeReveal: () => {
+        searchStore.closeMobile()
         if (isMobileLayout())
           closeMobileOverlay()
       },
@@ -4071,7 +4075,7 @@ export const AppShell: Component = () => {
     onForward: (ev: E) => { navHistory.goForward(source, ev) },
     onClosePreferences: closePreferences,
     isPreferencesTopmost: isPreferencesTopmostDialog,
-    isNavigationBlocked: overviewOpen,
+    isNavigationBlocked,
   })
   useHistoryMouseButtons(buildHistoryHostCallbacks<MouseEvent>('mouse'))
   useHistoryEscapeGuard(buildHistoryHostCallbacks<KeyboardEvent>('keyboard'))
@@ -4319,6 +4323,11 @@ export const AppShell: Component = () => {
     editAutomation,
     closeOverview: () => setOverviewOpen(false),
     onAccountEnd: auth.onAccountEnd,
+    navigationHistory: {
+      captureDeparting: () => navHistory.captureDeparting(),
+      withCause: (cause, fn) => navHistory.withCause(cause, fn),
+      withArrivalSubLocation: (tab, subLocation, fn) => navHistory.withArrivalSubLocation(tab, subLocation, fn),
+    },
   })
   useShortcuts({
     onToggleOverview: toggleOverview,

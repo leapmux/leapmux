@@ -18,6 +18,8 @@ export interface FileFindMatch {
   readonly matchEndByteOffset?: number | undefined
 }
 
+export type FileFindNavigateReason = 'initial' | 'search' | 'step'
+
 export interface FileFindBarProps {
   readonly ownerId: string
   readonly workerId: string
@@ -28,7 +30,7 @@ export interface FileFindBarProps {
   readonly initialQuery?: string | undefined
   readonly initialTargetLine?: number | undefined
   readonly focusNonce?: number | undefined
-  readonly onNavigateMatch: (match: FileFindMatch, query: string, opts: FindMatcherOptions) => void
+  readonly onNavigateMatch: (match: FileFindMatch, query: string, opts: FindMatcherOptions, reason?: FileFindNavigateReason) => void
   readonly onRegisterReapply?: ((reapply: () => void) => void) | undefined
   readonly onClose: () => void
   readonly streamCodeFn?: typeof streamSearchCode | undefined
@@ -47,6 +49,7 @@ export function FileFindBar(props: FileFindBarProps) {
   let activeAbort: AbortController | null = null
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   let pendingInitialTargetLine: number | undefined = props.initialTargetLine
+  let pendingInitialAutoNav = Boolean(props.initialQuery)
   let cachedRanges: Range[] = []
   let highlightScheduled = false
   let disposed = false
@@ -117,6 +120,7 @@ export function FileFindBar(props: FileFindBarProps) {
     if (nextTargetLine !== undefined)
       pendingInitialTargetLine = nextTargetLine
     if (nextQuery !== undefined && nextQuery !== query()) {
+      pendingInitialAutoNav = true
       setQuery(nextQuery)
       return
     }
@@ -126,8 +130,9 @@ export function FileFindBar(props: FileFindBarProps) {
       const matchedIdx = list.findIndex(m => m.line === nextTargetLine)
       if (matchedIdx >= 0) {
         pendingInitialTargetLine = undefined
+        pendingInitialAutoNav = false
         setActiveIndex(matchedIdx)
-        props.onNavigateMatch(list[matchedIdx]!, query().trim(), matcherOptions())
+        props.onNavigateMatch(list[matchedIdx]!, query().trim(), matcherOptions(), 'initial')
         applyActiveHighlightOnly()
       }
     }
@@ -194,10 +199,12 @@ export function FileFindBar(props: FileFindBarProps) {
         }
       }
       setMatches(localMatches)
+      const isInitial = pendingInitialAutoNav || pendingInitialTargetLine !== undefined
+      pendingInitialAutoNav = false
       const nextIdx = pickInitialIndex(localMatches)
       setActiveIndex(nextIdx)
       if (nextIdx >= 0) {
-        props.onNavigateMatch(localMatches[nextIdx]!, trimmed, opts)
+        props.onNavigateMatch(localMatches[nextIdx]!, trimmed, opts, isInitial ? 'initial' : 'search')
       }
       scheduleHighlights()
       return
@@ -248,10 +255,12 @@ export function FileFindBar(props: FileFindBarProps) {
         })
       }
       setMatches(remoteMatches)
+      const isInitial = pendingInitialAutoNav || pendingInitialTargetLine !== undefined
+      pendingInitialAutoNav = false
       const nextIdx = pickInitialIndex(remoteMatches)
       setActiveIndex(nextIdx)
       if (nextIdx >= 0) {
-        props.onNavigateMatch(remoteMatches[nextIdx]!, trimmed, opts)
+        props.onNavigateMatch(remoteMatches[nextIdx]!, trimmed, opts, isInitial ? 'initial' : 'search')
       }
       scheduleHighlights()
     }
@@ -307,7 +316,7 @@ export function FileFindBar(props: FileFindBarProps) {
       ? (delta > 0 ? 0 : list.length - 1)
       : (cur + delta + list.length) % list.length
     setActiveIndex(next)
-    props.onNavigateMatch(list[next]!, query().trim(), matcherOptions())
+    props.onNavigateMatch(list[next]!, query().trim(), matcherOptions(), 'step')
     applyActiveHighlightOnly()
   }
 
@@ -331,6 +340,7 @@ export function FileFindBar(props: FileFindBarProps) {
       query={query()}
       onQueryChange={(next) => {
         pendingInitialTargetLine = undefined
+        pendingInitialAutoNav = false
         setQuery(next)
       }}
       onComposingChange={setComposing}

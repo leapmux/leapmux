@@ -422,4 +422,62 @@ describe('the footer of the palette', () => {
     expect(onClose).toHaveBeenCalledOnce()
     expect(onSearchEverything).toHaveBeenCalledExactlyOnceWith('backoff')
   })
+
+  it('renders Navigation History alongside the pinned Search Everything row with full keyboard navigation', () => {
+    const onSearchEverything = vi.fn()
+    const histTab = agent('h-search', 'auth.go', 'ws-1')
+    const shown = content({
+      historyEntries: [{
+        visitId: 'v-hist-1',
+        entry: {
+          visitId: 'v-hist-1',
+          target: { kind: 'tab', tabType: TabType.AGENT, tabId: 'h-search', workspaceHintId: 'ws-1' },
+          recordedAt: 100,
+        },
+        title: 'auth.go',
+        workspaceName: 'Storefront',
+        detail: 'Line 42',
+        tabType: TabType.AGENT,
+        tab: histTab,
+        kind: 'tab',
+        section: 'back',
+      }],
+    })
+    render(() => (
+      <CommandPaletteDialog
+        content={shown}
+        doubleTapShift={false}
+        onOpenPreferences={onOpenPreferences}
+        onSearchEverything={onSearchEverything}
+        onClose={onClose}
+      />
+    ))
+
+    const search = screen.getByTestId('command-palette-search')
+    fireEvent.input(search, { target: { value: 'auth' } })
+
+    const paletteText = screen.getByTestId('command-palette').textContent ?? ''
+    expect(paletteText).toContain('Navigation History')
+    expect(screen.getByTestId('command-palette-search-everything')).toHaveTextContent('Search Everything for “auth”')
+
+    const activeText = () => {
+      const id = search.getAttribute('aria-activedescendant')
+      return id ? document.getElementById(id)?.textContent : undefined
+    }
+    expect(activeText()).toContain('auth.go')
+
+    // ArrowDown reaches the pinned bottom Search Everything row and Enter invokes onSearchEverything.
+    let reachedPinned = false
+    for (let i = 0; i < 10; i++) {
+      fireEvent.keyDown(search, { key: 'ArrowDown' })
+      if (activeText()?.includes('Search Everything for “auth”')) {
+        reachedPinned = true
+        break
+      }
+    }
+    expect(reachedPinned).toBe(true)
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(onSearchEverything).toHaveBeenCalledExactlyOnceWith('auth')
+  })
 })

@@ -261,11 +261,17 @@ function PierreReadBody(props: {
       : lines[range.end - 1]?.num ?? undefined)
   }
 
-  const syncSelectedLines = (inst: { setSelectedLines: (range: SelectedLineRange | null) => void }, range: LineRange | null | undefined) => {
+  const syncSelectedLines = (
+    inst: { setSelectedLines: (range: SelectedLineRange | null) => void },
+    range: LineRange | null | undefined,
+    reapply = false,
+  ) => {
     const mapped = range
       ? mapLineRangeToPierreRows(untrack(() => props.lines), range)
       : null
     if (mapped) {
+      if (reapply && appliedSelectedLines)
+        inst.setSelectedLines(null)
       appliedSelectedLines = true
       inst.setSelectedLines(mapped)
     }
@@ -308,7 +314,7 @@ function PierreReadBody(props: {
         lastReconciled = { key: renderedKey, ...meta }
         rememberMetadata(renderedKey, meta)
       }
-      syncSelectedLines(inst, untrack(props.selectedLines))
+      syncSelectedLines(inst, untrack(props.selectedLines), true)
       props.onPainted(
         inst.hasPre() && meta !== undefined
           ? renderedKey

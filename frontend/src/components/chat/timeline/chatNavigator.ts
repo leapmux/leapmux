@@ -53,7 +53,7 @@ export interface ChatNavigator {
   /** Jump to the live bottom of the transcript. Records the origin when none is recorded. */
   jumpToBottom: () => void
   /** Record the navigation to a message placed by the exact loaded-row seek. */
-  jumpToLoadedMessage: (seq: bigint, place: () => Promise<SeekOutcome>, options?: { recordHistory?: boolean }) => Promise<SeekOutcome>
+  jumpToLoadedMessage: (seq: bigint, place: () => Promise<SeekOutcome>, options?: { recordHistory?: boolean, cause?: 'visit' | 'cycle' }) => Promise<SeekOutcome>
   /** Put the view back at `origin`. Records nothing. */
   restoreOrigin: (origin: SavedViewportScroll) => void
   /** Return to the recorded origin and forget it. */
@@ -378,7 +378,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
   return {
     jumpTo: (seq, options) => jumpTo(seq, options, 'visit'),
     jumpToBottom,
-    jumpToLoadedMessage: (seq, place, options) => recordJump(seq, place, undefined, 'visit', options?.recordHistory ?? true),
+    jumpToLoadedMessage: (seq, place, options) => recordJump(seq, place, undefined, options?.cause ?? 'visit', options?.recordHistory ?? true),
     restoreOrigin,
     back,
     clearOrigin,

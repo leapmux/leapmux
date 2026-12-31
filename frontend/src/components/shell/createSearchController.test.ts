@@ -373,4 +373,91 @@ describe('createSearchController (DESIGN-16)', () => {
       dispose()
     }
   })
+
+  it('captures departing history, passes arrival lineRange for open files, and coalesces F4/Shift+F4 stepping via cycle cause', async () => {
+    const captureDeparting = vi.fn()
+    const causes: Array<'visit' | 'cycle'> = []
+    const withCauseSpy = vi.fn((cause: 'visit' | 'cycle') => {
+      causes.push(cause)
+    })
+    const withArrivalSubLocationSpy = vi.fn()
+    const openFileTab = {
+      id: 'file-1',
+      type: TabType.FILE,
+      title: 'index.ts',
+      workerId: 'w-on',
+      filePath: '/repo/index.ts',
+    } as Tab
+    const { controller, store, mocks, dispose } = setupController({
+      allTabs: () => [makeTab('ag-live', 'w-on', '/repo'), openFileTab],
+      navigationHistory: {
+        captureDeparting,
+        withCause: <T>(cause: 'visit' | 'cycle', fn: () => T): T => {
+          withCauseSpy(cause)
+          return fn()
+        },
+        withArrivalSubLocation: <T>(tab: Tab, sub: unknown, fn: () => T): T => {
+          withArrivalSubLocationSpy(tab, sub, fn)
+          return fn()
+        },
+      },
+    })
+    try {
+      const codeHit = create(SearchHitSchema, {
+        domain: SearchDomain.CODE,
+        hitId: 'code:1',
+        workerId: 'w-on',
+        locator: create(SearchSourceLocatorSchema, { line: 42, startByte: 100n, endByte: 110n }),
+        target: {
+          case: 'code',
+          value: create(CodeHitTargetSchema, { absPath: '/repo/index.ts', rootPath: '/repo', relPath: 'index.ts' }),
+        },
+      })
+      const chatHit = create(SearchHitSchema, {
+        domain: SearchDomain.CHAT,
+        hitId: 'chat:1',
+        workerId: 'w-on',
+        target: {
+          case: 'chat',
+          value: create(ChatHitTargetSchema, { agentId: 'ag-live', seq: 9n, messageId: 'm-9' }),
+        },
+      })
+
+      // Direct open calls captureDeparting + withArrivalSubLocation (with lineRange) for code hit.
+      controller.handleOpenHit(codeHit)
+      expect(captureDeparting).toHaveBeenCalledTimes(1)
+      expect(withArrivalSubLocationSpy).toHaveBeenCalledWith(
+        openFileTab,
+        {
+          kind: 'file',
+          filePath: '/repo/index.ts',
+          lineRange: { startLine: 42, endLine: 42 },
+          fragment: 'L42',
+        },
+        expect.any(Function),
+      )
+      expect(withCauseSpy).not.toHaveBeenCalled()
+
+      // F4 / Shift+F4 stepping runs inside withCause('cycle') and forwards navigationCause: 'cycle' for async chat hits.
+      vi.spyOn(store, 'stepNextResult').mockReturnValueOnce(codeHit).mockReturnValueOnce(chatHit)
+      vi.spyOn(store, 'stepPreviousResult').mockReturnValueOnce(codeHit)
+
+      controller.stepNextResult()
+      expect(causes).toEqual(['cycle'])
+
+      controller.stepNextResult()
+      await Promise.resolve()
+      expect(mocks.revealChatTarget).toHaveBeenLastCalledWith(expect.objectContaining({
+        agentId: 'ag-live',
+        seq: 9n,
+        navigationCause: 'cycle',
+      }))
+
+      controller.stepPreviousResult()
+      expect(causes).toEqual(['cycle', 'cycle'])
+    }
+    finally {
+      dispose()
+    }
+  })
 })
