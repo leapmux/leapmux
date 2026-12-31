@@ -1,4 +1,7 @@
 import type { ResolvedNavigationHistoryItem, ResolvedNavigationHistoryList } from './useNavigationHistory'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -292,5 +295,14 @@ describe('NavigationControls', () => {
     fireEvent.contextMenu(screen.getByTestId('nav-back-button'))
     expect(entries).toHaveBeenCalled()
     expect(screen.getByTestId('nav-history-item')).toBeTruthy()
+  })
+
+  it('switches popover rowIcon color to primary-foreground when its menuitem is highlighted', () => {
+    const cssSource = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), 'NavigationControls.css.ts'),
+      'utf8',
+    )
+    expect(cssSource).toMatch(/\[role\^="menuitem"\]:is\(:hover, :focus, \[data-highlighted="true"\]\):not\(:disabled, \[aria-disabled="true"\]\) \$\{rowIcon\}/)
+    expect(cssSource).toContain(`color: 'var(--primary-foreground)'`)
   })
 })

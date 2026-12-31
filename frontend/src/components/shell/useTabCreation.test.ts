@@ -82,6 +82,7 @@ function setup(
   pendingAxes: () => ReadonlySet<string> = () => new Set(),
   interactionRevision?: () => number,
   onTabActivated?: (tab: import('~/stores/tab.types').Tab, expectedWorktreeBranch: string | undefined) => void,
+  onBeforeTabSwitch?: () => void,
 ) {
   return createRoot((dispose) => {
     disposers.push(dispose)
@@ -108,6 +109,9 @@ function setup(
       focusEditor,
       ...(onTabActivated
         ? { onTabActivated }
+        : {}),
+      ...(onBeforeTabSwitch
+        ? { onBeforeTabSwitch }
         : {}),
     })
     const onError = vi.fn()
@@ -2141,5 +2145,28 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
     expect(await s.coordinator.openAgent({ ...s.origin, select: false, request: { ...s.request, title: 'bg-tab' } })).toBe(true)
     expect(onTabActivated).toHaveBeenCalledTimes(1)
+  })
+
+  it('calls onBeforeTabSwitch before activating a newly created tab and skips it when select is false', async () => {
+    const events: string[] = []
+    const onBeforeTabSwitch = vi.fn(() => {
+      events.push('before-switch')
+    })
+    const s = setup(undefined, undefined, undefined, onBeforeTabSwitch)
+    const setActiveSpy = vi.spyOn(s.selection, 'setActive').mockImplementation((...args) => {
+      events.push(`set-active:${args[0].title}`)
+    })
+
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await s.coordinator.openAgent({ ...s.origin, request: { ...s.request, title: 'active-tab' } })).toBe(true)
+    expect(onBeforeTabSwitch).toHaveBeenCalledTimes(1)
+    expect(setActiveSpy).toHaveBeenCalledTimes(1)
+    expect(events).toEqual(['before-switch', 'set-active:active-tab'])
+
+    // Background opens (select: false) neither capture departing nor switch active tab.
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await s.coordinator.openAgent({ ...s.origin, select: false, request: { ...s.request, title: 'bg-tab' } })).toBe(true)
+    expect(onBeforeTabSwitch).toHaveBeenCalledTimes(1)
+    expect(setActiveSpy).toHaveBeenCalledTimes(1)
   })
 })

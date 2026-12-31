@@ -3165,6 +3165,32 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
   })
 
+  it('drops deferred landmark seeding when a pending history viewport jump aborts without completing initial load', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    const [intent, setIntent] = createSignal<'jumping' | 'history'>('jumping')
+    s.chatStore.registerViewportReader(s.agentId, intent)
+
+    replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 1n } })
+    await flushStream()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    // Jump aborts back to history without marking initial load complete.
+    setIntent('history')
+    await flushStream()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    // A later message arrival must not trigger stale deferred landmark seeding.
+    s.chatStore.setMessages(s.agentId, [create(AgentChatMessageSchema, {
+      id: 'row-1',
+      seq: 1n,
+      source: MessageSource.USER,
+    })])
+    await flushStream()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+  })
+
   function taskPart(event: AgentEvent, more: boolean) {
     if (event.event.case !== 'backgroundTasksChanged' || !event.replay)
       throw new Error('Expected a replayed task list')
