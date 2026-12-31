@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: 587e1b655279578264727026a6496d0fb691337f
+source_blob: 37cc4253a19c22f8abc0fbd7a8f838db0db95951
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -18,6 +18,9 @@ Le composer est la zone de saisie des messages, située sous la discussion. Sais
 - Pour envoyer un message avec `Enter` seul, ouvrez le menu **+** du composer et désactivez **Send with ⌘⏎** (**Send with Ctrl+⏎** sous Windows et Linux). La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) répertorie tous les raccourcis du composer.
 - Un message qui commence par `/` exécute une commande de l’agent. Deux commandes fonctionnent avec tous les agents : `/clear` démarre une nouvelle session dans le même onglet avec un contexte vide, et `/compact` demande à l’agent de résumer la conversation pour libérer du contexte. La discussion conserve les messages précédents.
 - Saisissez `/`, `$` (pour les agents qui l’utilisent, comme Codex), `@`, `:` ou `&` dans le composer pour ouvrir l’autocomplétion des skills, des éléments et fichiers de l’espace de travail, des codes courts d’émoji et des caractères Unicode. Vous pouvez aussi appuyer sur `⇧⌘P` / `Ctrl+Shift+P` et saisir `/` pour rechercher un skill et le préparer ou l’exécuter depuis la palette de commandes.
+- Pour insérer un émoji, appuyez sur `⇧⌘.` / `Ctrl+Shift+.` ou choisissez **Insert Emoji** dans la palette de commandes. Pour insérer un caractère Unicode, appuyez sur `⌥⌘.` / `Ctrl+Alt+.` ou choisissez **Insert Unicode Character**.
+- Dans une discussion ou un brouillon de nouvel agent, vous pouvez aussi sélectionner `/emoji` ou `/unicode` dans le menu d’autocomplétion des commandes slash. Si l’agent propose un skill du même nom, ce skill est prioritaire. Pour ouvrir le sélecteur, utilisez le raccourci ou choisissez la commande correspondante dans la palette de commandes.
+- Dans le sélecteur, alternez entre **Emoji** et **Unicode**. Parcourez une catégorie ou effectuez une recherche par nom. Pour les caractères Unicode, vous pouvez aussi saisir un point de code comme `U+2192` ou une entité comme `&middot;`. Cliquez sur un résultat ou appuyez sur `Enter` pour l’insérer à l’emplacement du curseur ou remplacer la sélection. La couleur de peau que vous choisissez s’applique à la fois au sélecteur et aux suggestions de codes courts d’émoji.
 - Lorsque vous saisissez un code court d’émoji complet comme `:laugh:` ou une entité de caractère HTML visible comme `&middot;`, ce texte est automatiquement remplacé par le caractère correspondant. Appuyez une fois sur `Backspace` juste après pour rétablir le texte que vous avez saisi. Vous pouvez désactiver cette option dans **Preferences → Chat & Composer → Auto-replace emoji and entity shortcodes**.
 
 Vous pouvez aussi envoyer un message pendant que l’agent travaille. La page [File d’attente, envois planifiés et réorientation](/docs/agents/input-queue/) explique à quel moment l’agent le lit.

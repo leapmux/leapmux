@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: 201a10e290909a4567f4a78b0058a0240e1983f4
+source_blob: eaab906a9e7d743824523dd8e5682ea63eac3fc6
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -195,6 +195,8 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
+| Insert Emoji | `⇧⌘.` | `Ctrl+Shift+.` | チャットやエージェントタブの下書きで[ピッカー](/docs/agents/chat/#send-a-message)を開きます。コマンドパレットで**Insert Emoji**を選択するか、スラッシュコマンドの補完候補から`/emoji`を選択しても開けます。 |
+| Insert Unicode Character | `⌥⌘.` | `Ctrl+Alt+.` | **Unicode**を選択した状態で同じピッカーを開きます。コマンドパレットで**Insert Unicode Character**を選択するか、スラッシュコマンドの補完候補から`/unicode`を選択しても開けます。 |
 | Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | コンポーザーが空のときだけ機能します。 |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
@@ -333,7 +335,7 @@ leapmux settings set keybindings '[
 | ランチャー | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | レイアウトと表示 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | ファイル | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
-| チャット | `chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
+| チャット | `chat.insertEmoji`、`chat.insertUnicode`、`chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
 | ターミナル | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | ブラウザータブ | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |

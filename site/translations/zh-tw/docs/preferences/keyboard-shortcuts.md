@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 201a10e290909a4567f4a78b0058a0240e1983f4
+source_blob: eaab906a9e7d743824523dd8e5682ea63eac3fc6
 ---
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
@@ -195,6 +195,8 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 
 | 動作 | macOS | Windows / Linux | 備註 |
 | --- | --- | --- | --- |
+| Insert Emoji（插入表情符號） | `⇧⌘.` | `Ctrl+Shift+.` | 在聊天或代理程式的啟動草稿中開啟[選取器](/docs/agents/chat/#send-a-message)。也可以在命令選擇區中選取 **Insert Emoji**，或從斜線命令的自動完成清單中選取 `/emoji`。 |
+| Insert Unicode Character（插入 Unicode 字元） | `⌥⌘.` | `Ctrl+Alt+.` | 開啟同一個選取器，直接顯示 **Unicode**。也可以在命令選擇區中選取 **Insert Unicode Character**，或從斜線命令的自動完成清單中選取 `/unicode`。 |
 | Resume Queue and Steer or Preempt（恢復佇列，並引導或搶先傳送） | `⌘Enter` | `Ctrl+Enter` | 只有在 composer 為空時才適用。 |
 | Go to Previous Prompt（前往上一則提示詞） | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt（前往下一則提示詞） | `⌥⌘↓` | `Ctrl+Alt+↓` | |
@@ -333,7 +335,7 @@ leapmux settings set keybindings '[
 | 啟動器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 版面配置與檢視 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | 檔案 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
-| 聊天 | `chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
+| 聊天 | `chat.insertEmoji`、`chat.insertUnicode`、`chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
 | 終端機 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | 瀏覽器分頁 | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |

@@ -3,7 +3,7 @@ title: "與代理程式聊天"
 description: "向程式開發代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
 type: docs
 weight: 2
-source_blob: 587e1b655279578264727026a6496d0fb691337f
+source_blob: 37cc4253a19c22f8abc0fbd7a8f838db0db95951
 ---
 
 本頁說明如何向代理程式傳送訊息與檔案、如何停止代理程式、如何檢視其工作內容，以及如何變更其設定。
@@ -18,6 +18,9 @@ composer 是聊天下方的訊息輸入框。輸入訊息，然後按 `⌘Enter`
 - 若要只按 `Enter` 就傳送訊息，請開啟 composer 的 **+** 選單，然後停用 **Send with ⌘⏎**（在 Windows 與 Linux 上為 **Send with Ctrl+⏎**）。[鍵盤快速鍵](/docs/preferences/keyboard-shortcuts/)列出 composer 的所有按鍵。
 - 以 `/` 開頭的訊息會執行代理程式的命令。有兩個命令適用於所有代理程式：`/clear` 會在同一個分頁中開始脈絡為空的新工作階段，`/compact` 則會要求代理程式摘要對話內容，以釋出脈絡空間。聊天會保留先前的訊息。
 - 在 composer 中輸入 `/`、`$`（適用於使用此符號的代理程式，例如 Codex）、`@`、`:` 或 `&`，即可開啟自動完成，搜尋技能、工作空間實體與檔案、表情符號短碼與 Unicode 字元。您也可以按 `⇧⌘P` / `Ctrl+Shift+P` 並輸入 `/`，從命令選擇區中尋找並準備或執行技能。
+- 若要插入表情符號，請按 `⇧⌘.` / `Ctrl+Shift+.`，或在命令選擇區中選取 **Insert Emoji**。若要插入 Unicode 字元，請按 `⌥⌘.` / `Ctrl+Alt+.`，或選取 **Insert Unicode Character**。
+- 在聊天或代理程式的啟動草稿中，也可以從斜線命令的自動完成清單中選取 `/emoji` 或 `/unicode`。如果代理程式提供同名技能，LeapMux 會優先採用該技能。此時請使用快速鍵或命令選擇區中的命令來開啟選取器。
+- 在選取器中，可以在 **Emoji** 與 **Unicode** 之間切換。您可以依類別瀏覽或依名稱搜尋。搜尋 Unicode 字元時，也可以輸入碼位（例如 `U+2192`）或字元實體（例如 `&middot;`）。按一下其中一個結果或按 `Enter`，即可在游標所在位置插入字元，或以該字元取代選取的內容。選取器與表情符號短碼建議共用您的膚色設定。
 - 輸入完整的表情符號短碼（例如 `:laugh:`）或可見的 HTML 字元實體（例如 `&middot;`）時，會自動替換為對應字元。緊接著按一次 `Backspace` 即可還原您輸入的文字。您可以在 **Preferences → Chat & Composer → Auto-replace emoji and entity shortcodes** 中停用此功能。
 
 您也可以在代理程式工作時傳送訊息。如需代理程式何時讀取該訊息的說明，請參閱[訊息排隊、排程傳送與引導代理程式](/docs/agents/input-queue/)。

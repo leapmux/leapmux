@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 201a10e290909a4567f4a78b0058a0240e1983f4
+source_blob: eaab906a9e7d743824523dd8e5682ea63eac3fc6
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -195,6 +195,8 @@ Ces touches fonctionnent lorsque la barre d’onglets ou une ligne de la barre l
 
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
+| Insert Emoji | `⇧⌘.` | `Ctrl+Shift+.` | Ouvre le [sélecteur](/docs/agents/chat/#send-a-message) dans une discussion ou un brouillon de nouvel agent. Vous pouvez aussi choisir **Insert Emoji** dans la palette de commandes ou sélectionner `/emoji` dans le menu d’autocomplétion des commandes slash. |
+| Insert Unicode Character | `⌥⌘.` | `Ctrl+Alt+.` | Ouvre le même sélecteur sur **Unicode**. Vous pouvez aussi choisir **Insert Unicode Character** dans la palette de commandes ou sélectionner `/unicode` dans le menu d’autocomplétion des commandes slash. |
 | Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | Uniquement lorsque le composer est vide. |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
@@ -333,7 +335,7 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 | Lanceur | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposition et affichage | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Fichiers | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
-| Discussion | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
+| Discussion | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
 | Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Onglets de navigateur | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
