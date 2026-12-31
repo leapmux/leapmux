@@ -530,7 +530,10 @@ func (h *heldRun) cleansUpAndHolds(t *testing.T) {
 
 // The user pins, keeps, moves, and opens things at random, and the cleanup fails at random. What somebody holds stays, and
 // at the end, each folder is gone or has its reason.
-func TestAutomationCleanup_KeepsWhatTheUserHolds(t *testing.T) {
+//
+// The length of the name selects the CI job on macOS and Windows. This test is slow on Windows, so its name has another
+// length than the names of the other slow cleanup tests. See the CI matrix in MAINTAINING.md.
+func TestAutomationCleanup_KeepsAllThatTheUserHolds(t *testing.T) {
 	t.Parallel()
 	for seed := range 12 {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
@@ -596,7 +599,9 @@ func TestAutomationCleanup_KeepsWhatTheUserHolds(t *testing.T) {
 }
 
 // The forms of a repository that people use.
-func TestAutomationCleanup_EachFormOfARepository(t *testing.T) {
+//
+// The length of the name selects the CI job, as for TestAutomationCleanup_KeepsAllThatTheUserHolds.
+func TestAutomationCleanup_EachFormOfGitRepo(t *testing.T) {
 	t.Parallel()
 	identity := func(t *testing.T, repo string) {
 		git(t, repo, "config", "user.name", "Test")
