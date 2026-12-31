@@ -1956,28 +1956,30 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                             selectionDestination={props.selectionDestination}
                           />
                         </Match>
-                        <Match when={viewMode() === 'html' && (fileWindow() !== null || Boolean(content()))}>
-                          <HtmlFileView
-                            position={position}
-                            onStaticMount={setStaticRegion}
-                            filePreview={working()?.filePreview}
-                            bytes={content() ?? new Uint8Array()}
-                            lines={fileWindow()?.lines}
-                            totalSize={totalSize()}
-                            filePath={filePathValue()}
-                            visible={props.visible !== false}
-                            mode={fileWindow() !== null ? 'source' : htmlMode()}
-                            onModeChange={setHtmlMode}
-                            onOpenInOfflineBrowserTab={openHtmlOffline()}
-                            readiness={viewerReadiness}
-                            isTruncated={isTruncated()}
-                            navigationTarget={pendingNavigationTarget()}
-                            onNavigationConsumed={handleNavigationConsumed}
-                            scrollToLine={findScrollToLine()}
-                            containerRef={(el) => { findContainerEl = el }}
-                            onPostRender={() => reapplyFileHighlights?.()}
-                            selectionDestination={props.selectionDestination}
-                          />
+                        <Match when={viewMode() === 'html' && (fileWindow() ?? content())} keyed>
+                          {source => (
+                            <HtmlFileView
+                              position={position}
+                              onStaticMount={setStaticRegion}
+                              filePreview={working()?.filePreview}
+                              bytes={source instanceof Uint8Array ? source : (content() ?? new Uint8Array())}
+                              lines={source instanceof Uint8Array ? undefined : source.lines}
+                              totalSize={totalSize()}
+                              filePath={filePathValue()}
+                              visible={props.visible !== false}
+                              mode={source instanceof Uint8Array ? htmlMode() : 'source'}
+                              onModeChange={setHtmlMode}
+                              onOpenInOfflineBrowserTab={openHtmlOffline()}
+                              readiness={viewerReadiness}
+                              isTruncated={isTruncated()}
+                              navigationTarget={pendingNavigationTarget()}
+                              onNavigationConsumed={handleNavigationConsumed}
+                              scrollToLine={findScrollToLine()}
+                              containerRef={(el) => { findContainerEl = el }}
+                              onPostRender={() => reapplyFileHighlights?.()}
+                              selectionDestination={props.selectionDestination}
+                            />
+                          )}
                         </Match>
                         <Match when={viewMode() === 'markdown' && (fileWindow() !== null || Boolean(content()))}>
                           <MarkdownFileView

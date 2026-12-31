@@ -295,11 +295,16 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 	var gitBlobOIDs map[string]string
 	var smudgePaths map[string]struct{}
 
+	startGen := s.worktreeDirtyGen(canonRoot)
 	if wt, err := gitutil.QueryWorktreePaths(ctx, canonRoot); err == nil && wt.CommonDir != "" {
 		commonDir = pathutil.Canonicalize(wt.CommonDir)
 		gitDir = pathutil.Canonicalize(wt.GitDir)
 		topLevel = wt.TopLevel
 		isGit = 1
+		// Ensure metadata watches are active and capture dirtyGen BEFORE reading
+		// Git state so any commit arriving during PromoteRoot preserves dirty status.
+		s.watchGitMetadata(canonRoot, gitDir, commonDir)
+		startGen = s.worktreeDirtyGen(canonRoot)
 		gitBlobOIDs = queryGitBlobOIDs(ctx, canonRoot)
 		if len(gitBlobOIDs) > 0 {
 			smudgePaths = queryGitSmudgeAttrPaths(ctx, canonRoot, gitBlobOIDs)
@@ -563,7 +568,7 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 	if isGit == 1 && gitDir != "" {
 		s.watchGitMetadata(canonRoot, gitDir, commonDir)
 	}
-	s.clearWorktreeDirty(canonRoot)
+	s.clearWorktreeDirtyIfUnchanged(canonRoot, startGen)
 	return s.evictToQuotaLocked(ctx, w, quota)
 }
 
@@ -1353,9 +1358,12 @@ func gitMetadataModifiedSince(gitDir, commonDir string, lastRecMs int64) bool {
 	return modified
 }
 
-// watchGitMetadata watches the Git metadata paths (HEAD, index, packed-refs,
-// and refs/heads directories including slash-named branch subdirectories) for
-// a promoted worktree — never watching source code trees.
+// watchGitMetadata watches the Git metadata directories (gitDir, commonDir, and
+// refs/heads directories including slash-named branch subdirectories) for a
+// promoted worktree — never watching source code trees. Watching the parent
+// metadata directories rather than individual files ensures atomic renames
+// (such as index.lock -> index or HEAD.lock -> HEAD) never drop watches on
+// Linux inotify or macOS kqueue.
 func (s *Store) watchGitMetadata(canonRoot, gitDir, commonDir string) {
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
@@ -1369,41 +1377,40 @@ func (s *Store) watchGitMetadata(canonRoot, gitDir, commonDir string) {
 		s.watchDone = make(chan struct{})
 		go s.runWatchLoop(w, s.watchStop, s.watchDone)
 	}
-	targets := []string{
-		filepath.Join(gitDir, "HEAD"),
-		filepath.Join(gitDir, "index"),
-		filepath.Join(commonDir, "packed-refs"),
+	addDirWatch := func(table map[string]map[string]struct{}, dir string) {
+		if dir == "" {
+			return
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			return
+		}
+		wts, exists := table[dir]
+		if !exists {
+			if err := s.watcher.Add(dir); err != nil {
+				return
+			}
+			wts = make(map[string]struct{})
+			table[dir] = wts
+		}
+		wts[canonRoot] = struct{}{}
+	}
+	addDirWatch(s.watchedGitDirs, gitDir)
+	if commonDir != gitDir {
+		addDirWatch(s.watchedGitDirs, commonDir)
 	}
 	refsHeads := filepath.Join(commonDir, "refs", "heads")
 	_ = filepath.WalkDir(refsHeads, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr == nil && d.IsDir() {
-			targets = append(targets, p)
+			addDirWatch(s.watchedRefsDirs, p)
 		}
 		return nil
 	})
-	for _, target := range targets {
-		info, err := os.Stat(target)
-		if err != nil {
-			continue
-		}
-		wts, exists := s.watchedPaths[target]
-		if !exists {
-			if err := s.watcher.Add(target); err != nil {
-				continue
-			}
-			wts = make(map[string]struct{})
-			s.watchedPaths[target] = wts
-		} else if !info.IsDir() {
-			// Re-bind file targets (HEAD, index, packed-refs) to the current inode after atomic renames.
-			_ = s.watcher.Remove(target)
-			if err := s.watcher.Add(target); err != nil {
-				delete(s.watchedPaths, target)
-				continue
-			}
-		}
-		wts[canonRoot] = struct{}{}
-	}
 	s.worktreeWatched[canonRoot] = true
+}
+
+func isWatchedGitMetaFile(base string) bool {
+	return base == "HEAD" || base == "index" || base == "packed-refs"
 }
 
 func (s *Store) runWatchLoop(w *fsnotify.Watcher, stopCh, doneCh chan struct{}) {
@@ -1416,38 +1423,34 @@ func (s *Store) runWatchLoop(w *fsnotify.Watcher, stopCh, doneCh chan struct{}) 
 			if !ok {
 				return
 			}
+			parentDir := filepath.Dir(ev.Name)
+			base := filepath.Base(ev.Name)
 			s.watchMu.Lock()
-			if wts, found := s.watchedPaths[ev.Name]; found {
-				for wt := range wts {
-					s.dirtyWorktree[wt] = true
-				}
-				// kqueue/inotify drop watches on atomic rename/remove (e.g. git index.lock -> index).
-				// Re-attach immediately if the replacement file exists, or clear watchedPaths so
-				// the next watchGitMetadata call re-registers it.
-				if ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
-					_ = w.Remove(ev.Name)
-					if err := w.Add(ev.Name); err != nil {
-						for wt := range wts {
-							delete(s.worktreeWatched, wt)
-						}
-						delete(s.watchedPaths, ev.Name)
+			if isWatchedGitMetaFile(base) {
+				if wts, found := s.watchedGitDirs[parentDir]; found {
+					for wt := range wts {
+						s.dirtyWorktree[wt] = true
+						s.dirtyGen[wt]++
 					}
 				}
 			}
-			if wts, found := s.watchedPaths[filepath.Dir(ev.Name)]; found {
-				for wt := range wts {
-					s.dirtyWorktree[wt] = true
+			if wts, found := s.watchedRefsDirs[parentDir]; found {
+				if !strings.HasSuffix(base, ".lock") {
+					for wt := range wts {
+						s.dirtyWorktree[wt] = true
+						s.dirtyGen[wt]++
+					}
 				}
 				// Watch newly created slash-named branch subdirectories under refs/heads.
 				if ev.Has(fsnotify.Create) {
 					if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
-						if _, already := s.watchedPaths[ev.Name]; !already {
+						if _, already := s.watchedRefsDirs[ev.Name]; !already {
 							if addErr := w.Add(ev.Name); addErr == nil {
 								copied := make(map[string]struct{}, len(wts))
 								for wt := range wts {
 									copied[wt] = struct{}{}
 								}
-								s.watchedPaths[ev.Name] = copied
+								s.watchedRefsDirs[ev.Name] = copied
 							}
 						}
 					}
@@ -1466,16 +1469,21 @@ func (s *Store) unwatchWorktree(canonRoot string) {
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
 	delete(s.dirtyWorktree, canonRoot)
+	delete(s.dirtyGen, canonRoot)
 	delete(s.worktreeWatched, canonRoot)
-	for target, wts := range s.watchedPaths {
-		delete(wts, canonRoot)
-		if len(wts) == 0 {
-			if s.watcher != nil {
-				_ = s.watcher.Remove(target)
+	removeFromTable := func(table map[string]map[string]struct{}) {
+		for target, wts := range table {
+			delete(wts, canonRoot)
+			if len(wts) == 0 {
+				if s.watcher != nil {
+					_ = s.watcher.Remove(target)
+				}
+				delete(table, target)
 			}
-			delete(s.watchedPaths, target)
 		}
 	}
+	removeFromTable(s.watchedGitDirs)
+	removeFromTable(s.watchedRefsDirs)
 }
 
 func (s *Store) stopWatcher() {
@@ -1486,9 +1494,11 @@ func (s *Store) stopWatcher() {
 	s.watcher = nil
 	s.watchStop = nil
 	s.watchDone = nil
-	clear(s.watchedPaths)
+	clear(s.watchedGitDirs)
+	clear(s.watchedRefsDirs)
 	clear(s.worktreeWatched)
 	clear(s.dirtyWorktree)
+	clear(s.dirtyGen)
 	s.watchMu.Unlock()
 	if stopCh != nil {
 		close(stopCh)
@@ -1505,6 +1515,13 @@ func (s *Store) markWorktreeDirty(canonRoot string) {
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
 	s.dirtyWorktree[canonRoot] = true
+	s.dirtyGen[canonRoot]++
+}
+
+func (s *Store) worktreeDirtyGen(canonRoot string) uint64 {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	return s.dirtyGen[canonRoot]
 }
 
 func (s *Store) isWorktreeDirty(canonRoot string) bool {
@@ -1513,10 +1530,12 @@ func (s *Store) isWorktreeDirty(canonRoot string) bool {
 	return s.dirtyWorktree[canonRoot]
 }
 
-func (s *Store) clearWorktreeDirty(canonRoot string) {
+func (s *Store) clearWorktreeDirtyIfUnchanged(canonRoot string, expectedGen uint64) {
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
-	delete(s.dirtyWorktree, canonRoot)
+	if s.dirtyGen[canonRoot] == expectedGen {
+		delete(s.dirtyWorktree, canonRoot)
+	}
 }
 
 // queryGitBlobOIDs returns map[slashRel]blobOID for tracked files via git ls-files -s -z.

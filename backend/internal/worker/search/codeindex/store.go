@@ -131,12 +131,14 @@ type Store struct {
 	lastError   string
 	closed      bool
 
-	// 3-fd Git metadata watcher (HEAD, index, refs/heads per watched worktree).
+	// Git metadata directory watcher (gitDir, commonDir, refs/heads per watched worktree).
 	watchMu         sync.Mutex
 	watcher         *fsnotify.Watcher
-	watchedPaths    map[string]map[string]struct{} // watched git meta path -> set of canonical worktrees
+	watchedGitDirs  map[string]map[string]struct{} // gitDir/commonDir -> set of canonical worktrees
+	watchedRefsDirs map[string]map[string]struct{} // refs/heads dirs -> set of canonical worktrees
 	worktreeWatched map[string]bool
 	dirtyWorktree   map[string]bool
+	dirtyGen        map[string]uint64
 	watchStop       chan struct{}
 	watchDone       chan struct{}
 
@@ -156,9 +158,11 @@ func NewStore(dataDir string) *Store {
 		dataDir:         dataDir,
 		dbPath:          filepath.Join(dataDir, "search", "search-code.db"),
 		codeQuota:       contracts.SearchDefaultCodeQuotaBytes,
-		watchedPaths:    make(map[string]map[string]struct{}),
+		watchedGitDirs:  make(map[string]map[string]struct{}),
+		watchedRefsDirs: make(map[string]map[string]struct{}),
 		worktreeWatched: make(map[string]bool),
 		dirtyWorktree:   make(map[string]bool),
+		dirtyGen:        make(map[string]uint64),
 		promoteSem:      make(chan struct{}, 1),
 		promoteCancels:  make(map[string]context.CancelFunc),
 		promoteDone:     make(map[string]chan struct{}),
