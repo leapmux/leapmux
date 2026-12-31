@@ -321,7 +321,7 @@ Write letters in lower case, and write these keys by name: `Comma`, `Backslash`,
 
 ### Limit a shortcut to one situation
 
-An entry can have a condition in `when`, such as `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Without `when`, the entry uses the condition of the first default key of its command. You can use `&&`, `||`, `!`, `==`, `!=`, and parentheses.
+An entry can have a condition in `when`, such as `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Without `when`, the entry uses the default condition of its command. You can use `&&`, `||`, `!`, `==`, `!=`, and parentheses.
 
 | Name | Value |
 | --- | --- |

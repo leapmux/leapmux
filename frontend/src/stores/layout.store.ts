@@ -404,6 +404,8 @@ export type CreateLayoutStoreOpts = {
    * tick instead of one per workspace.
    */
   projection: () => Projection | null
+  /** Invoked before `setFocusedTile` changes the active workspace's focused tile. */
+  onBeforeFocusChange?: (() => void) | undefined
 } & (
   | { drafts?: undefined, placement?: TilePlacement }
   | { drafts: DraftTabStore, placement: TilePlacement }
@@ -611,9 +613,12 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
      * not in its tree, which `useFocusInvariant` then resets to the first leaf.
      */
     setFocusedTile(tileId: string | null, workspaceId?: string) {
-      const targetWs = workspaceId ?? opts.getWorkspaceId() ?? ''
+      const activeWs = opts.getWorkspaceId() ?? ''
+      const targetWs = workspaceId ?? activeWs
       if ((focusByWorkspace()[targetWs] ?? null) === tileId)
         return
+      if (targetWs === activeWs)
+        opts.onBeforeFocusChange?.()
       setFocusedTileId(tileId, targetWs)
     },
 

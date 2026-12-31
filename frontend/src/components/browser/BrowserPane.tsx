@@ -75,33 +75,16 @@ const HISTORY_STEP_TIMEOUT_MS = 1500
 
 interface HistoryStepInFlight {
   token: number
-  direction: -1 | 1
   settled: boolean
   pageId: string
-  url: string
-  canGoBack: boolean
-  canGoForward: boolean
+  historyRevision: bigint
   timer: ReturnType<typeof setTimeout>
 }
 
 function hasCommittedHistoryStepChange(snap: HistoryStepInFlight, page: BrowserPage | undefined): boolean {
-  if (!snap.settled || !page)
-    return false
-  // Stepping away from an edge (e.g. Back when canGoForward was false): require
-  // pageId or history-flag change so SPA same-document URL updates do not release
-  // before CDP's asynchronous runHistoryRefresh updates canGoBack/canGoForward.
-  const steppingFromEdge = (snap.direction < 0 && !snap.canGoForward)
-    || (snap.direction > 0 && !snap.canGoBack)
-  if (steppingFromEdge) {
-    return page.pageId !== snap.pageId
-      || page.canGoBack !== snap.canGoBack
-      || page.canGoForward !== snap.canGoForward
-  }
-  const changed = page.pageId !== snap.pageId
-    || page.url !== snap.url
-    || page.canGoBack !== snap.canGoBack
-    || page.canGoForward !== snap.canGoForward
-  return changed && (!page.loading || page.canGoBack !== snap.canGoBack || page.canGoForward !== snap.canGoForward)
+  return snap.settled
+    && page !== undefined
+    && (page.pageId !== snap.pageId || page.historyRevision !== snap.historyRevision)
 }
 
 export interface BrowserPaneProps {
@@ -293,12 +276,9 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     const timer = setTimeout(() => clearHistoryStepInFlight(token), HISTORY_STEP_TIMEOUT_MS)
     historyStepInFlight = {
       token,
-      direction,
       settled: false,
       pageId: page.pageId,
-      url: page.url,
-      canGoBack: page.canGoBack,
-      canGoForward: page.canGoForward,
+      historyRevision: page.historyRevision,
       timer,
     }
 

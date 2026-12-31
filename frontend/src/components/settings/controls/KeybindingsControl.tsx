@@ -11,7 +11,7 @@ import { usePreferences } from '~/context/PreferencesContext'
 import { holdsAlt, holdsCtrl, isAltGrPress } from '~/lib/shortcuts/altGraph'
 import { getAllCommands } from '~/lib/shortcuts/commands'
 import { canSatisfyWhen, sameWhen } from '~/lib/shortcuts/context'
-import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
+import { COMMAND_DEFAULT_WHEN, CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { getStaticShortcutContext, keyPressMatches, mergeKeybindings, physicalKeyAliasFor, suspendBindings, withCommandKeys } from '~/lib/shortcuts/keybindings'
 import { getPlatform, isFirefox } from '~/lib/shortcuts/platform'
@@ -80,12 +80,17 @@ export function buildCommandRows(
   registered: { id: string, title: string, category?: string }[],
   platform: Platform = getPlatform(),
   env?: CommandRowEnv,
+  defaultWhen: Readonly<Record<string, string>> = {},
 ): CommandRow[] {
   const fixedContext = fixedContextFor(platform, env)
   const runsHere = (b: Keybinding) => canSatisfyWhen(b.when, fixedContext)
   const commands = new Map<string, { title: string, category: string }>()
   for (const d of defaults)
     commands.set(d.command, { title: d.command, category: 'Other' })
+  for (const command of Object.keys(defaultWhen)) {
+    if (!commands.has(command))
+      commands.set(command, { title: command, category: 'Other' })
+  }
   for (const c of registered)
     commands.set(c.id, { title: c.title, category: c.category ?? 'Other' })
   const overridden = new Set(overrides.map(o => o.command))
@@ -93,7 +98,7 @@ export function buildCommandRows(
   // command loop would make the build quadratic in the command count, and both
   // lists hold every registered command.
   const defaultsByCommand = groupByCommand(defaults)
-  const mergedByCommand = groupByCommand(mergeKeybindings(defaults, overrides))
+  const mergedByCommand = groupByCommand(mergeKeybindings(defaults, overrides, defaultWhen))
   const rows: CommandRow[] = []
   for (const [command, meta] of commands) {
     const own = defaultsByCommand.get(command) ?? []
@@ -106,7 +111,7 @@ export function buildCommandRows(
     if (keys.length === 0 && own.length > 0 && !own.some(runsHere))
       continue
     // An absent when-clause is an absent key, never an explicit undefined.
-    const when = (own.find(runsHere) ?? own[0])?.when
+    const when = defaultWhen[command] ?? (own.find(runsHere) ?? own[0])?.when
     rows.push({
       command,
       title: meta.title,
@@ -223,7 +228,7 @@ export const KeybindingsControl: Component = () => {
       isFirefoxWeb: firefoxWeb,
     }
   }
-  const rows = createMemo(() => buildCommandRows(ALL_DEFAULTS, prefs.customKeybindings(), getAllCommands(), getPlatform(), env()))
+  const rows = createMemo(() => buildCommandRows(ALL_DEFAULTS, prefs.customKeybindings(), getAllCommands(), getPlatform(), env(), COMMAND_DEFAULT_WHEN))
 
   let writeSequence = 0
   const write = (command: string, next: UserKeybindingOverride[]) => {
@@ -294,16 +299,26 @@ export const KeybindingsControl: Component = () => {
     const when = replaced === undefined
       ? row.when
       : replaced.when
-    // Refuse a chord already bound in the same when-context. The message
+    // Refuse a chord already bound in the same when-context (or already bound
+    // on the same command, including bindings hidden on the current host such
+    // as Control+Tab on Web or BrowserBack on Firefox Web). The message
     // identifies the command that holds the chord, so the user knows which
     // binding the new one would replace. The event decides beside the chord,
     // because one key can have two names, such as `-` and `Minus`.
-    const holder = rows().find(r => r.keys.some((k) => {
-      const held = r.bindings[k.index]
-      return held !== replaced
-        && (k.key === chord || keyPressMatches(e, k.key))
-        && (r.command === command || sameWhen(held?.when, when, fixedContextFor(getPlatform(), env())))
-    }))
+    const holder = rows().find((r) => {
+      if (r.command === command) {
+        return r.bindings.some(held =>
+          held !== replaced
+          && (held.key === chord || keyPressMatches(e, held.key)),
+        )
+      }
+      return r.keys.some((k) => {
+        const held = r.bindings[k.index]
+        return held !== replaced
+          && (k.key === chord || keyPressMatches(e, k.key))
+          && sameWhen(held?.when, when, fixedContextFor(getPlatform(), env()))
+      })
+    })
     if (holder) {
       setError({ command, message: `“${formatShortcut(chord)}” is already bound to ${holder.title}` })
       return

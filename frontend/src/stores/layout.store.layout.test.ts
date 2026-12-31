@@ -1,10 +1,10 @@
 import { create } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
-import { useLayoutFocusSweep } from '~/stores/layout.store'
+import { createLayoutStore, useLayoutFocusSweep } from '~/stores/layout.store'
 import { emitSplitTile, submitLayout } from '~/stores/layoutOps'
 import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestLayoutStore, createTestTabStores } from '~/test-support/tabStores'
@@ -505,6 +505,41 @@ describe('submitLayout draft restoration', () => {
       await Promise.resolve()
       expect(store.hasPendingFocusPlacement()).toBe(false)
       expect(store.focusedTileId()).toBe('root-leaf')
+    }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
+  })
+
+  it('invokes onBeforeFocusChange before changing the active workspace focused tile and skips unchanged or background-workspace updates', async () => {
+    await withTestLayoutBridge(async () => {
+      const stores = createTestTabStores('ws-test')
+      const observedFocus: Array<string | null> = []
+      let store!: ReturnType<typeof createLayoutStore>
+      const onBeforeFocusChange = vi.fn(() => {
+        observedFocus.push(store.focusedTileId())
+      })
+      store = createLayoutStore({
+        getWorkspaceId: () => 'ws-test',
+        projection: stores.projection,
+        onBeforeFocusChange,
+      })
+      const childB = store.splitTile('root-leaf', 'horizontal')!
+      const childA = store.getAllTileIds().find(id => id !== childB)!
+      store.setFocusedTile(childA)
+      onBeforeFocusChange.mockClear()
+      observedFocus.length = 0
+
+      // Switching active workspace focus fires hook before updating focusedTileId.
+      store.setFocusedTile(childB)
+      expect(onBeforeFocusChange).toHaveBeenCalledTimes(1)
+      expect(observedFocus).toEqual([childA])
+      expect(store.focusedTileId()).toBe(childB)
+
+      // Focusing the already-focused tile is a no-op.
+      store.setFocusedTile(childB)
+      expect(onBeforeFocusChange).toHaveBeenCalledTimes(1)
+
+      // Focusing a tile in a background workspace does not invoke onBeforeFocusChange.
+      store.setFocusedTile('other-tile', 'ws-other')
+      expect(onBeforeFocusChange).toHaveBeenCalledTimes(1)
     }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
   })
 })

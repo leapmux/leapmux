@@ -7,6 +7,7 @@ import { setLayoutBridge } from '~/lib/layout'
 import { applyLayoutCommand } from '~/lib/layout/reducer'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
+import { createLayoutStore } from '~/stores/layout.store'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
@@ -268,33 +269,40 @@ describe('useFloatingWindowOps with draft tabs', () => {
     })
   })
 
-  it('invokes onBeforeFocusTile before switching focus when activating a floating window', () => {
+  it('triggers layoutStore onBeforeFocusChange before switching focus when activating a floating window', () => {
     createRoot((dispose) => {
       try {
         const harness = installTestLayoutBridge({ rootTileId: 'main' })
         const stores = createTestTabStores(harness.workspaceId)
-        const mainTileId = stores.layoutStore.focusedTileId()!
-        const win = stores.floatingWindowStore.addWindow()!
-        stores.layoutStore.setFocusedTile(mainTileId)
-
         const observedFocusedTileDuringHook: Array<string | null> = []
-        const onBeforeFocusTile = vi.fn(() => {
-          observedFocusedTileDuringHook.push(stores.layoutStore.focusedTileId())
+        let layoutStore!: ReturnType<typeof createLayoutStore>
+        const onBeforeFocusChange = vi.fn(() => {
+          observedFocusedTileDuringHook.push(layoutStore.focusedTileId())
         })
+        layoutStore = createLayoutStore({
+          getWorkspaceId: () => harness.workspaceId,
+          projection: stores.projection,
+          onBeforeFocusChange,
+        })
+        const mainTileId = layoutStore.focusedTileId()!
+        const win = stores.floatingWindowStore.addWindow()!
+        layoutStore.setFocusedTile(mainTileId)
+        onBeforeFocusChange.mockClear()
+        observedFocusedTileDuringHook.length = 0
 
         const ops = useFloatingWindowOps({
           ...stores,
-          onBeforeFocusTile,
+          layoutStore,
         })
 
         ops.handleActivateFloatingWindow(win.windowId)
-        expect(onBeforeFocusTile).toHaveBeenCalledTimes(1)
+        expect(onBeforeFocusChange).toHaveBeenCalledTimes(1)
         expect(observedFocusedTileDuringHook).toEqual([mainTileId])
-        expect(stores.layoutStore.focusedTileId()).toBe(win.tileId)
+        expect(layoutStore.focusedTileId()).toBe(win.tileId)
 
         // Activating an already-focused floating window does not re-capture departing state.
         ops.handleActivateFloatingWindow(win.windowId)
-        expect(onBeforeFocusTile).toHaveBeenCalledTimes(1)
+        expect(onBeforeFocusChange).toHaveBeenCalledTimes(1)
       }
       finally {
         dispose()

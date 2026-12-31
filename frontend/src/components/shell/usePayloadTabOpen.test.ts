@@ -712,7 +712,9 @@ describe('handleFileOpen', () => {
       workingDir: '/repo',
       fileViewMode: 'working',
     })
-    const onFileNavigationTarget = vi.fn()
+    const onFileNavigationTarget = vi.fn((_tab, _target, runReveal?: () => void) => {
+      runReveal?.()
+    })
     const payload = usePayloadTabOpen({
       ...stores,
       creation: { registerPayload: vi.fn() } as unknown as TabCreationCoordinator,
@@ -732,6 +734,7 @@ describe('handleFileOpen', () => {
     expect(onFileNavigationTarget).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'file-tab-1' }),
       expect.objectContaining({ lineRange: { startLine: 42, endLine: 45 } }),
+      expect.any(Function),
     )
   }))
 
@@ -741,7 +744,9 @@ describe('handleFileOpen', () => {
       checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND,
       checkoutRoot: '/repo',
     } as never)
-    const onFileNavigationTarget = vi.fn()
+    const onFileNavigationTarget = vi.fn((_tab, _target, runReveal?: () => void) => {
+      runReveal?.()
+    })
     const observerOnObserved = vi.fn()
     let registeredOnObserved: ((tab?: unknown) => void) | undefined
     const registerPayload = vi.fn((arg: { onObserved?: (tab?: unknown) => void }) => {
@@ -813,11 +818,9 @@ describe('handleFileOpen', () => {
       callOrder.push('setActive')
       return origSetActive(...args)
     })
-    const onBeforeTabSwitch = vi.fn(() => {
-      callOrder.push('onBeforeTabSwitch')
-    })
-    const onFileNavigationTarget = vi.fn(() => {
+    const onFileNavigationTarget = vi.fn((_tab, _target, runReveal?: () => void) => {
       callOrder.push('onFileNavigationTarget')
+      runReveal?.()
     })
 
     const payload = usePayloadTabOpen({
@@ -826,7 +829,6 @@ describe('handleFileOpen', () => {
       getActiveWorkspaceId: () => workspaceId,
       getCurrentTabContext: () => ({ workerId: 'w-1', workingDir: '/repo', homeDir: '/home', gitToplevel: '/repo' }),
       diffView: () => 'unified',
-      onBeforeTabSwitch,
       onFileNavigationTarget,
     })
 
@@ -844,7 +846,7 @@ describe('handleFileOpen', () => {
     )
     expect(stores.metadata.get('file-diff-1')?.fileTarget).toBeUndefined()
     expect(onFileNavigationTarget).not.toHaveBeenCalled()
-    expect(callOrder).toEqual(['onBeforeTabSwitch', 'setActive'])
+    expect(callOrder).toEqual(['setActive'])
 
     // 2. Reopening with both forceModes and a target notifies onFileNavigationTarget BEFORE setActive
     // so global history attaches the target to the arrival entry instead of pushing a duplicate entry.
@@ -860,7 +862,7 @@ describe('handleFileOpen', () => {
       },
       { lineRange: { startLine: 18, endLine: 20 } },
     )
-    expect(callOrder).toEqual(['onFileNavigationTarget', 'onBeforeTabSwitch', 'setActive'])
+    expect(callOrder).toEqual(['onFileNavigationTarget', 'setActive'])
     expect(stores.metadata.get('file-diff-1')?.fileTarget).toEqual(
       expect.objectContaining({ lineRange: { startLine: 18, endLine: 20 } }),
     )

@@ -163,7 +163,7 @@ export interface ChatScrollApi {
   toggleOutline: () => void
   isOutlineOpen: () => boolean
   navigateBack: () => void
-  jumpToMessage?: (seq: bigint, messageId: string) => Promise<'found' | 'missing' | 'interrupted'>
+  jumpToMessage?: (seq: bigint, messageId: string, options?: { recordHistory?: boolean }) => Promise<'found' | 'missing' | 'interrupted'>
   seekFromHistory?: (position: ChatHistoryPosition, signal: AbortSignal) => Promise<SeekOutcome>
   noteReaderInput: () => void
 }
@@ -1672,8 +1672,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         noteNavigationInput()
         timeline.navigator.back()
       },
-      jumpToMessage: async (seq, messageId) => {
-        const outcome = await timeline.navigator.jumpToLoadedMessage(seq, () => scroll.jumpToLoadedMessage(seq, messageId))
+      jumpToMessage: async (seq, messageId, options) => {
+        const outcome = await timeline.navigator.jumpToLoadedMessage(seq, () => scroll.jumpToLoadedMessage(seq, messageId), options)
         if (outcome !== 'failed')
           return 'found'
         return loadedRows.exactId?.(seq) === messageId

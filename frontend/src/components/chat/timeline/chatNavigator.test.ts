@@ -750,4 +750,33 @@ describe('createChatNavigator', () => {
       dispose()
     }
   })
+
+  it('skips globalHistory.onJumpCommitted when jumpToLoadedMessage sets recordHistory to false', async () => {
+    let state: SavedViewportScroll = makeState(20n, 0, false)
+    const onJumpCommitted = vi.fn()
+    let nav!: ChatNavigator
+    const dispose = createRoot((d) => {
+      nav = createChatNavigator({
+        entries: () => timelineEntries([lm(1, LandmarkKind.USER_MESSAGE), lm(20, LandmarkKind.USER_MESSAGE)], false),
+        seqAtViewportTop: () => Number(state.anchor?.seq ?? 1n),
+        scrollState: () => state,
+        jumpToSeq: vi.fn().mockResolvedValue('moved'),
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
+        scrollToBottom: vi.fn(),
+        globalHistory: { onJumpCommitted },
+      })
+      return d
+    })
+    try {
+      const outcome = await nav.jumpToLoadedMessage(1n, async () => {
+        state = { atBottom: true, hasMoreNewer: false }
+        return 'moved'
+      }, { recordHistory: false })
+      expect(outcome).toBe('moved')
+      expect(onJumpCommitted).not.toHaveBeenCalled()
+    }
+    finally {
+      dispose()
+    }
+  })
 })

@@ -109,9 +109,8 @@ interface UseTabOperationsOpts {
   onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
   onFocusExistingTab?: (() => void) | undefined
   onTabsClosed?: ((workspaceId: string, items: readonly ClosedTabItem[], opts: { showUndoToast: boolean }) => void) | undefined
-  onBeforeTabSwitch?: (() => void) | undefined
   withNavigationCause?: (<T>(cause: NavigationCause, fn: () => T) => T) | undefined
-  onFileNavigationTarget?: ((tab: FileTab, target: FileNavigationRequest) => void) | undefined
+  onFileNavigationTarget?: ((tab: FileTab, target: FileNavigationRequest, runReveal?: () => void) => void) | undefined
 }
 
 /** A Browser tab to open: where its browser runs, and what it opens. */
@@ -401,7 +400,6 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     const scrollState = prevAgentId
       ? getScrollState()
       : undefined
-    opts.onBeforeTabSwitch?.()
     markTabSwitchStage(trace, 'scrollCaptureEnd')
 
     // Batch the scroll-save and tab-switch store updates so that
@@ -837,7 +835,6 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     onlineWorkerIds: opts.onlineWorkerIds,
     onArchivedPreview: opts.onArchivedPreview,
     onFocusExistingTab: opts.onFocusExistingTab,
-    onBeforeTabSwitch: opts.onBeforeTabSwitch,
     onFileNavigationTarget: opts.onFileNavigationTarget,
   })
 

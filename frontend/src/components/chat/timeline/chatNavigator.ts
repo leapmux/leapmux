@@ -53,7 +53,7 @@ export interface ChatNavigator {
   /** Jump to the live bottom of the transcript. Records the origin when none is recorded. */
   jumpToBottom: () => void
   /** Record the navigation to a message placed by the exact loaded-row seek. */
-  jumpToLoadedMessage: (seq: bigint, place: () => Promise<SeekOutcome>) => Promise<SeekOutcome>
+  jumpToLoadedMessage: (seq: bigint, place: () => Promise<SeekOutcome>, options?: { recordHistory?: boolean }) => Promise<SeekOutcome>
   /** Put the view back at `origin`. Records nothing. */
   restoreOrigin: (origin: SavedViewportScroll) => void
   /** Return to the recorded origin and forget it. */
@@ -240,6 +240,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     place: () => Promise<SeekOutcome>,
     requestedOrigin?: SavedViewportScroll,
     cause: 'visit' | 'cycle' = 'visit',
+    recordHistory = true,
   ): Promise<SeekOutcome> {
     const beforeState = deps.scrollState()
     const originBefore = requestedOrigin ?? beforeState
@@ -252,7 +253,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
       const afterState = deps.scrollState()
       if (origin() === undefined && isRecordableOrigin(candidate) && !sameScrollSpot(candidate, afterState))
         setOrigin(candidate)
-      if (!sameScrollSpot(originBefore, afterState))
+      if (recordHistory && !sameScrollSpot(originBefore, afterState))
         deps.globalHistory?.onJumpCommitted?.(originBefore, afterState, cause)
       if (afterState !== undefined) {
         setLastLanding({
@@ -377,7 +378,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
   return {
     jumpTo: (seq, options) => jumpTo(seq, options, 'visit'),
     jumpToBottom,
-    jumpToLoadedMessage: (seq, place) => recordJump(seq, place, undefined, 'visit'),
+    jumpToLoadedMessage: (seq, place, options) => recordJump(seq, place, undefined, 'visit', options?.recordHistory ?? true),
     restoreOrigin,
     back,
     clearOrigin,

@@ -105,7 +105,6 @@ export function getPrimaryBindingForCommand(
 ): string | undefined {
   return bindings.find(binding =>
     binding.command === commandId
-    && binding.key !== ''
     && canSatisfyWhen(binding.when, fixedContext),
   )?.key
 }

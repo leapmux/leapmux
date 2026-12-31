@@ -142,6 +142,9 @@ message BrowserPage {
   bool can_go_forward = 6;
   // The numeric loopback address reached for the current URL, if known.
   string loopback_address = 7;
+  // Increments monotonically each time the Worker commits a navigation
+  // history change (entry index, entry ID, can_go_back, or can_go_forward).
+  uint64 history_revision = 8;
 }
 
 enum BrowserController {

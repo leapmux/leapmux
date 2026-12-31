@@ -661,4 +661,46 @@ describe('claimTileIfUnclaimed', () => {
       expect(selection.hasPendingSelection(WS)).toBe(false)
     })
   })
+
+  it('invokes onBeforeSelect before setActive, setActiveById, and setActiveInTile mutate selection, and skips restore/retainOnly', () => {
+    const observedActiveDuringHook: Array<string | null> = []
+    withStores(({ view, metadata, rootTileId }) => {
+      add('a', rootTileId)
+      add('b', rootTileId)
+      let selection!: ReturnType<typeof createTabSelectionStore>
+      const onBeforeSelect = vi.fn(() => {
+        observedActiveDuringHook.push(selection.activeKeyForWorkspace(WS))
+      })
+      selection = createTabSelectionStore(view, metadata, undefined, onBeforeSelect)
+
+      // restore() does not invoke onBeforeSelect.
+      selection.restore(WS, key('a'), { [rootTileId]: key('a') })
+      expect(onBeforeSelect).not.toHaveBeenCalled()
+
+      // setActive invokes onBeforeSelect while old tab is still active.
+      selection.setActive(view.getById(TabType.AGENT, 'b')!)
+      expect(observedActiveDuringHook).toEqual([key('a')])
+      expect(selection.activeKeyForWorkspace(WS)).toBe(key('b'))
+
+      // setActiveById delegates to setActive and invokes onBeforeSelect before mutating.
+      selection.setActiveById(TabType.AGENT, 'a')
+      expect(observedActiveDuringHook).toEqual([key('a'), key('b')])
+      expect(selection.activeKeyForWorkspace(WS)).toBe(key('a'))
+
+      // setActiveInTile invokes onBeforeSelect before mutating tile pointer.
+      selection.setActiveInTile(view.getById(TabType.AGENT, 'b')!, rootTileId)
+      expect(onBeforeSelect).toHaveBeenCalledTimes(3)
+
+      // Re-activating an already-active tab (e.g. Tile onFocus -> activateTile) does not fire onBeforeSelect.
+      selection.setActive(view.getById(TabType.AGENT, 'b')!)
+      expect(onBeforeSelect).toHaveBeenCalledTimes(4)
+      selection.setActive(view.getById(TabType.AGENT, 'b')!)
+      selection.setActiveInTile(view.getById(TabType.AGENT, 'b')!, rootTileId)
+      expect(onBeforeSelect).toHaveBeenCalledTimes(4)
+
+      // retainOnly does not invoke onBeforeSelect.
+      selection.retainOnly(new Set([WS]), new Set([rootTileId]))
+      expect(onBeforeSelect).toHaveBeenCalledTimes(4)
+    })
+  })
 })

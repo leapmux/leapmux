@@ -54,13 +54,17 @@ type Page struct {
 	events *cdpconn.EventStream
 
 	// The fields below are guarded by the session's mutex.
-	url          string
-	committedURL string
-	title        string
-	loading      bool
-	canGoBack    bool
-	canGoForward bool
-	mainFrameID  cdp.FrameID
+	url             string
+	committedURL    string
+	title           string
+	loading         bool
+	canGoBack       bool
+	canGoForward    bool
+	historyKnown    bool
+	historyIndex    int64
+	historyEntryID  int64
+	historyRevision uint64
+	mainFrameID     cdp.FrameID
 	// browserTargetURL is the last URL from a browser Target event
 	// (Target.targetCreated or Target.targetInfoChanged). The renderer can
 	// update url before the browser commits its history, and
@@ -503,12 +507,13 @@ func stripNUL(s string) string {
 
 func (p *Page) infoLocked() *leapmuxv1.BrowserPage {
 	page := &leapmuxv1.BrowserPage{
-		PageId:       p.id,
-		Url:          p.url,
-		Title:        stripNUL(p.title),
-		Loading:      p.loading,
-		CanGoBack:    p.canGoBack,
-		CanGoForward: p.canGoForward,
+		PageId:          p.id,
+		Url:             p.url,
+		Title:           stripNUL(p.title),
+		Loading:         p.loading,
+		CanGoBack:       p.canGoBack,
+		CanGoForward:    p.canGoForward,
+		HistoryRevision: p.historyRevision,
 	}
 	if p.s.proxy != nil {
 		page.LoopbackAddress = p.s.proxy.LoopbackAddress(p.url)
@@ -1085,9 +1090,26 @@ func (p *Page) refreshHistory(ctx context.Context) error {
 }
 
 func (p *Page) applyHistory(history *cdppage.GetNavigationHistoryResult) {
+	canGoBack := history.CurrentIndex > 0
+	canGoForward := history.CurrentIndex+1 < int64(len(history.Entries))
+	var entryID int64
+	if history.CurrentIndex >= 0 && int(history.CurrentIndex) < len(history.Entries) && history.Entries[history.CurrentIndex] != nil {
+		entryID = history.Entries[history.CurrentIndex].ID
+	}
 	p.s.mu.Lock()
-	p.canGoBack = history.CurrentIndex > 0
-	p.canGoForward = history.CurrentIndex+1 < int64(len(history.Entries))
+	changed := !p.historyKnown ||
+		p.historyIndex != history.CurrentIndex ||
+		p.historyEntryID != entryID ||
+		p.canGoBack != canGoBack ||
+		p.canGoForward != canGoForward
+	p.historyKnown = true
+	p.historyIndex = history.CurrentIndex
+	p.historyEntryID = entryID
+	p.canGoBack = canGoBack
+	p.canGoForward = canGoForward
+	if changed {
+		p.historyRevision++
+	}
 	p.s.mu.Unlock()
 }
 

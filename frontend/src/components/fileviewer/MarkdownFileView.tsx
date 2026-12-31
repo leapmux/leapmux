@@ -385,7 +385,8 @@ export function MarkdownFileView(props: {
             props.isTruncated === true,
           )
           if (resolved.errorMessage !== undefined) {
-            showWarnToast(resolved.errorMessage)
+            if (target.origin !== 'history')
+              showWarnToast(resolved.errorMessage)
             finish()
             return
           }
@@ -409,7 +410,8 @@ export function MarkdownFileView(props: {
         props.isTruncated === true,
       )
       if (resolved.errorMessage !== undefined) {
-        showWarnToast(resolved.errorMessage)
+        if (target.origin !== 'history')
+          showWarnToast(resolved.errorMessage)
         finish()
         return
       }
@@ -457,7 +459,8 @@ export function MarkdownFileView(props: {
     }
 
     // 3. Neither real anchor nor valid line range.
-    showWarnToast(formatAnchorNotFoundMessage(target.fragment))
+    if (target.origin !== 'history')
+      showWarnToast(formatAnchorNotFoundMessage(target.fragment))
     finish()
   })
 

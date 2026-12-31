@@ -3560,7 +3560,7 @@ describe('BrowserPane', () => {
       await waitFor(() => expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(2))
     })
 
-    it('serializes page-first tryStepHistory with historyStepInFlight, enforces edge committed-change predicate, handles rejections and timeout, and enforces boundary states', async () => {
+    it('serializes page-first tryStepHistory using historyRevision, handles same-URL bumps, middle-to-edge holds, rejections, timeout, and boundary states', async () => {
       const firstStep = deferred<Record<string, never>>()
       rpc.actOnBrowser.mockReturnValueOnce(firstStep.promise)
 
@@ -3571,8 +3571,9 @@ describe('BrowserPane', () => {
           url: 'http://localhost:5173/page2',
           title: 'Page 2',
           canGoBack: true,
-          canGoForward: false,
+          canGoForward: true,
           loading: false,
+          historyRevision: 1n,
         }],
       })
       const paneEl = document.querySelector<HTMLElement>('[data-browser-pane]')!
@@ -3591,7 +3592,8 @@ describe('BrowserPane', () => {
       firstStep.resolve({})
       await flush()
 
-      // Edge-to-middle step: intermediate loading:true before canGoForward flips keeps lock held.
+      // Middle-to-edge SPA step: intermediate URL change with loading:false before historyRevision updates
+      // must keep the lock held so stale canGoBack:true cannot swallow the next Back press.
       channel.last().message(stateEvent({
         controller: BrowserController.USER,
         pages: [{
@@ -3599,29 +3601,36 @@ describe('BrowserPane', () => {
           url: 'http://localhost:5173/page1',
           title: 'Page 1',
           canGoBack: true,
-          canGoForward: false,
-          loading: true,
+          canGoForward: true,
+          loading: false,
+          historyRevision: 1n,
         }],
       }))
       await flush()
       expect(handle.tryStepHistory?.(-1)).toBe('in-flight')
 
-      // Edge same-document URL change with loading:false and unchanged history flags also keeps lock held.
+      // Once historyRevision increments atomically with refreshed flags, the lock clears.
       channel.last().message(stateEvent({
         controller: BrowserController.USER,
         pages: [{
           pageId: 'p1',
-          url: 'http://localhost:5173/page1#section',
+          url: 'http://localhost:5173/page1',
           title: 'Page 1',
           canGoBack: true,
-          canGoForward: false,
+          canGoForward: true,
           loading: false,
+          historyRevision: 2n,
         }],
       }))
       await flush()
-      expect(handle.tryStepHistory?.(-1)).toBe('in-flight')
 
-      // Once canGoForward updates, the committed-change predicate clears the lock.
+      // Same-URL pushState/popstate step (identical url, canGoBack, canGoForward) unlocks immediately
+      // when historyRevision increments without waiting for the 1500 ms fallback timer.
+      const sameUrlStep = deferred<Record<string, never>>()
+      rpc.actOnBrowser.mockReturnValueOnce(sameUrlStep.promise)
+      expect(handle.tryStepHistory?.(-1)).toBe('stepped')
+      sameUrlStep.resolve({})
+      await flush()
       channel.last().message(stateEvent({
         controller: BrowserController.USER,
         pages: [{
@@ -3631,6 +3640,7 @@ describe('BrowserPane', () => {
           canGoBack: false,
           canGoForward: true,
           loading: false,
+          historyRevision: 3n,
         }],
       }))
       await flush()

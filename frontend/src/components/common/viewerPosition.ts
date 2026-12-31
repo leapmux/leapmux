@@ -25,6 +25,13 @@ export type ViewerPosition = { outer: ScrollOffset } & Partial<Record<ViewerPane
 
 type PaneOffsets = Map<ViewerPane, { element: HTMLElement, offset: ScrollOffset }>
 
+type RestoreTarget
+  = | { kind: 'idle' }
+    | { kind: 'deferred-override', position: ViewerPosition }
+    | { kind: 'override', position: ViewerPosition }
+    | { kind: 'saved', position: ViewerPosition }
+    | { kind: 'initial' }
+
 interface Pane {
   element: HTMLElement
   beforeRestore?: (() => void) | undefined
@@ -65,9 +72,7 @@ export function createViewerPosition<K>(options: {
   const [restoring, setRestoring] = createSignal(false)
   let shown: K | undefined
   let frame: { id?: number } | undefined
-  let pending: ViewerPosition | undefined
-  let override: ViewerPosition | undefined
-  let skipOnRestored = false
+  let restoreTarget: RestoreTarget = { kind: 'idle' }
   let interrupted: {
     saved: ViewerPosition | undefined
     beforeScroll?: PaneOffsets
@@ -187,15 +192,15 @@ export function createViewerPosition<K>(options: {
       && !untrack(() => options.navigating?.())
     ) {
       applyPosition(root, position)
-      override = undefined
       resetRestore()
       return
     }
-    override = position
     if (shown !== undefined) {
-      pending = override
-      skipOnRestored = true
+      restoreTarget = { kind: 'override', position }
       setRestoring(true)
+    }
+    else {
+      restoreTarget = { kind: 'deferred-override', position }
     }
   }
 
@@ -208,58 +213,73 @@ export function createViewerPosition<K>(options: {
     if (frame?.id !== undefined)
       cancelAnimationFrame(frame.id)
     frame = undefined
-    pending = undefined
-    skipOnRestored = false
+    restoreTarget = { kind: 'idle' }
     setRestoring(false)
   }
 
   function interruptRestore(scrollIntent: boolean) {
     untrack(() => {
-      override = undefined
+      const current = restoreTarget
       const root = options.root()
-      if (!root || shown === undefined)
+      if (!root || shown === undefined) {
+        if (restoreTarget.kind === 'override' || restoreTarget.kind === 'deferred-override')
+          restoreTarget = { kind: 'idle' }
         return
+      }
       if (restoring()) {
-        interrupted = { saved: pending }
+        const saved = current.kind === 'override' || current.kind === 'saved'
+          ? current.position
+          : undefined
+        interrupted = { saved }
         if (scrollIntent)
           interrupted.beforeScroll = measurePanes(root)
         resetRestore()
       }
-      else if (scrollIntent && interrupted) {
-        if (measured)
-          interrupted = undefined
-        else
-          interrupted.beforeScroll ??= measurePanes(root)
+      else {
+        if (restoreTarget.kind === 'override' || restoreTarget.kind === 'deferred-override')
+          restoreTarget = { kind: 'idle' }
+        if (scrollIntent && interrupted) {
+          if (measured)
+            interrupted = undefined
+          else
+            interrupted.beforeScroll ??= measurePanes(root)
+        }
       }
     })
   }
 
   function cancelRestore() {
-    override = undefined
     interruptRestore(true)
   }
 
   createComputed(on([options.key, options.identity, options.visible], ([key, , visible], prev) => {
     capture()
+    let survivingOverride = restoreTarget.kind === 'override' || restoreTarget.kind === 'deferred-override'
+      ? restoreTarget.position
+      : undefined
     resetRestore()
     interrupted = undefined
     measured = false
     if (prev !== undefined) {
       const [prevKey, , prevVisible] = prev
       if ((prevVisible && !visible) || (prevKey !== undefined && key !== undefined && prevKey !== key))
-        override = undefined
+        survivingOverride = undefined
     }
     shown = visible ? key : undefined
     if (shown !== undefined) {
-      if (override !== undefined) {
-        pending = override
-        skipOnRestored = true
+      if (survivingOverride !== undefined) {
+        restoreTarget = { kind: 'override', position: survivingOverride }
       }
       else {
-        pending = options.readPosition(shown)
-        skipOnRestored = false
+        const saved = options.readPosition(shown)
+        restoreTarget = saved !== undefined
+          ? { kind: 'saved', position: saved }
+          : { kind: 'initial' }
       }
       setRestoring(!options.navigating?.())
+    }
+    else if (survivingOverride !== undefined) {
+      restoreTarget = { kind: 'deferred-override', position: survivingOverride }
     }
   }))
 
@@ -270,7 +290,6 @@ export function createViewerPosition<K>(options: {
     const navigating = options.navigating?.()
     measured = ready && !navigating
     if (navigating) {
-      override = undefined
       interrupted = undefined
       resetRestore()
       return
@@ -303,18 +322,22 @@ export function createViewerPosition<K>(options: {
           interrupted.settledAfterPress = measurePanes(root)
         return
       }
-      if (pending) {
-        applyPosition(root, pending)
-        if (!skipOnRestored)
-          options.onRestored?.(shown, pending)
-        if (pending === override)
-          override = undefined
+      switch (restoreTarget.kind) {
+        case 'override':
+          applyPosition(root, restoreTarget.position)
+          break
+        case 'saved':
+          applyPosition(root, restoreTarget.position)
+          options.onRestored?.(shown, restoreTarget.position)
+          break
+        case 'initial':
+          options.initial?.(root)
+          break
+        case 'idle':
+        case 'deferred-override':
+          break
       }
-      else {
-        options.initial?.(root)
-      }
-      pending = undefined
-      skipOnRestored = false
+      restoreTarget = { kind: 'idle' }
       setRestoring(false)
     })
     onCleanup(() => {

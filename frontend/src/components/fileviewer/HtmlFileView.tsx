@@ -170,7 +170,8 @@ export function HtmlFileView(props: {
       selectMode('source')
       return
     }
-    showWarnToast(formatAnchorNotFoundMessage(target.fragment))
+    if (target.origin !== 'history')
+      showWarnToast(formatAnchorNotFoundMessage(target.fragment))
     lastHandledNonce = target.nonce
     props.onNavigationConsumed?.(target.nonce)
   })
@@ -188,6 +189,7 @@ export function HtmlFileView(props: {
         return {
           lineRange: { startLine: anchorLine, endLine: anchorLine },
           nonce: target.nonce,
+          ...(target.origin !== undefined ? { origin: target.origin } : {}),
         }
       }
     }

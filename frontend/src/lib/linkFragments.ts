@@ -31,6 +31,8 @@ export interface FileNavigationRequest {
 /** Client-local navigation target with a strictly monotonic nonce so repeat clicks re-trigger jumps. */
 export interface FileNavigationTarget extends FileNavigationRequest {
   nonce: number
+  /** `'history'` suppresses warning toasts and Hub display-mode switches on stale restores. */
+  origin?: 'user' | 'history' | undefined
 }
 
 // GitHub-compatible heading slugger stripping: keep Unicode letters, combining marks,

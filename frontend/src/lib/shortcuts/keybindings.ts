@@ -5,7 +5,7 @@ import { createLogger } from '~/lib/logger'
 import { isAltGrPress } from './altGraph'
 import { executeCommand, getCommand } from './commands'
 import { canSatisfyWhen, evaluateWhen, getContext, whenReferencesKey } from './context'
-import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from './defaults'
+import { COMMAND_DEFAULT_WHEN, CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from './defaults'
 import { getPlatform } from './platform'
 
 const log = createLogger('shortcuts')
@@ -51,6 +51,7 @@ const RESERVED_KEYS: ReadonlySet<string> = new Set(['Escape'])
 export function mergeKeybindings(
   defaults: readonly Keybinding[],
   overrides: readonly UserKeybindingOverride[],
+  defaultWhen?: Readonly<Record<string, string>>,
 ): Keybinding[] {
   const overrideMap = new Map<string, UserKeybindingOverride[]>()
   for (const o of overrides) {
@@ -78,7 +79,7 @@ export function mergeKeybindings(
       for (const o of commandOverrides) {
         if (o.key === '')
           continue
-        const when = o.when ?? def.when
+        const when = o.when ?? defaultWhen?.[def.command] ?? def.when
         result.push({
           key: o.key,
           command: def.command,
@@ -89,12 +90,9 @@ export function mergeKeybindings(
         })
       }
     }
-    else if (def.key !== '') {
+    else {
       result.push({ ...def })
     }
-    // An empty default key means the command has NO default chord, and the
-    // entry exists only to declare the `when` clause every user binding of it
-    // inherits above. Emitting it would register a binding on the empty key.
   }
 
   for (const [command, commandOverrides] of overrideMap) {
@@ -103,11 +101,12 @@ export function mergeKeybindings(
     for (const o of commandOverrides) {
       if (o.key === '')
         continue
+      const when = o.when ?? defaultWhen?.[command]
       result.push({
         key: o.key,
         command: o.command,
-        ...(o.when !== undefined
-          ? { when: o.when }
+        ...(when !== undefined
+          ? { when }
           : {}),
       })
     }
@@ -141,7 +140,13 @@ function slotOf(command: string): BindingSlot {
  * workspace slot would bind a second key and leave the default key active.
  */
 export function slotKeybindings(slot: BindingSlot, overrides: readonly UserKeybindingOverride[]): Keybinding[] {
-  return mergeKeybindings(DEFAULT_KEYBINDINGS[slot], overrides.filter(o => slotOf(o.command) === slot))
+  return mergeKeybindings(
+    DEFAULT_KEYBINDINGS[slot],
+    overrides.filter(o => slotOf(o.command) === slot),
+    slot === 'workspace'
+      ? COMMAND_DEFAULT_WHEN
+      : undefined,
+  )
 }
 
 function sameKeys(a: readonly Keybinding[], b: readonly Keybinding[]): boolean {
@@ -506,7 +511,7 @@ export function getBindingsForCommand(
   }
 
   for (const b of activeBindings()) {
-    if (b.command !== commandId || b.key === '')
+    if (b.command !== commandId)
       continue
     if (!canSatisfyWhen(b.when, fixedContext))
       continue

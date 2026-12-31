@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-li
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { registerCommand, resetCommands } from '~/lib/shortcuts/commands'
-import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
+import { COMMAND_DEFAULT_WHEN, WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { getPlatform } from '~/lib/shortcuts/platform'
@@ -84,14 +84,16 @@ describe('buildCommandRows', () => {
   // `chat.sendMessage` gave up $mod+j and kept no default chord, but it stays
   // registered and rebindable -- so Preferences must still list it, with its
   // real title and an empty binding for the user to fill in.
-  it('lists a registered command that has no default binding at all', () => {
+  it('lists a registered command that has no default binding at all and attaches COMMAND_DEFAULT_WHEN', () => {
     const rows = buildCommandRows(WORKSPACE_KEYBINDINGS, [], [
       { id: 'chat.sendMessage', title: 'Send Message', category: 'Chat' },
-    ])
+    ], 'linux', undefined, COMMAND_DEFAULT_WHEN)
     const send = rows.find(r => r.command === 'chat.sendMessage')
     expect(send?.title).toBe('Send Message')
     expect(keysOf(send)).toEqual([])
     expect(send?.customized).toBe(false)
+    expect(send?.when).toBe('chatInputFocused')
+    expect(rows.find(r => r.command === 'app.goBack')?.when).toBe('!dialogOpen')
   })
 
   it('lists the Alt key of a tab on Windows and Linux, and not on macOS', () => {
@@ -305,6 +307,17 @@ describe('KeybindingsControl', () => {
     fireEvent.click(screen.getAllByTestId('keybinding-app.previousTab')[0]!)
     keydown({ key: 'PageUp', code: 'PageUp', ...MOD })
     await waitFor(() => expect(screen.getByTestId('keybinding-error').textContent).toContain('app.previousTab'))
+    expect(updateUserSetting).not.toHaveBeenCalled()
+  })
+
+  it('refuses a hidden host-scoped key that the same command already holds', async () => {
+    // On Web (isDesktop: false), app.nextTab hides its Control+Tab chip,
+    // yet Control+Tab remains in row.bindings for Desktop sync.
+    renderControl()
+    await waitFor(() => expect(screen.getByText('New Agent')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('keybinding-add-app.nextTab'))
+    keydown({ key: 'Tab', code: 'Tab', ctrlKey: true })
+    await waitFor(() => expect(screen.getByTestId('keybinding-error').textContent).toContain('app.nextTab'))
     expect(updateUserSetting).not.toHaveBeenCalled()
   })
 

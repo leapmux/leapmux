@@ -3508,8 +3508,10 @@ fn main() {
                             }
                         }
                     });
-            // Disable WebView2 browser accelerator keys so native Alt+Left / Alt+Right
-            // do not bypass frontend global history handling on Windows.
+            // Disable WebView2 browser accelerator keys so native history
+            // navigation (Alt+Left/Right, BrowserBack/Forward), SPA reload
+            // (F5/Ctrl+R), and View Source (Ctrl+U) do not bypass frontend
+            // handling on Windows, matching macOS and Linux Desktop.
             #[cfg(target_os = "windows")]
             let main_window = main_window.browser_accelerator_keys(false);
             main_window.build()?;

@@ -28,7 +28,6 @@ export interface UseFloatingWindowOpsArgs {
   view: TabView
   selection: TabSelectionStore
   drafts?: DraftTabStore
-  onBeforeFocusTile?: () => void
 }
 
 export interface FloatingWindowOps {
@@ -159,11 +158,8 @@ export function useFloatingWindowOps(args: UseFloatingWindowOpsArgs): FloatingWi
 
   const handleActivateFloatingWindow = (windowId: string): void => {
     const tileId = floatingWindowStore.getWindow(windowId)?.focusedTileId
-    if (tileId) {
-      if (layoutStore.focusedTileId() !== tileId)
-        args.onBeforeFocusTile?.()
+    if (tileId)
       focusTile(tileId)
-    }
   }
 
   return {

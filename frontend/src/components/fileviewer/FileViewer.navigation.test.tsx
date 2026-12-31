@@ -982,7 +982,7 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
     view.unmount()
   })
 
-  it('captures and restores local history sub-locations via negative nonces without mutating tab displayMode or PREFIX_FILE_SCROLL', async () => {
+  it('captures and restores local history sub-locations with origin history without mutating tab displayMode or PREFIX_FILE_SCROLL', async () => {
     const md = '# Intro\n\nBody text\n\n## Details\n\nMore text\n'
     readFileImpl.mockResolvedValueOnce(textResp(md))
     const onDisplayModeChange = vi.fn()
@@ -1005,7 +1005,7 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
     expect(handle?.capture()).toMatchObject({ kind: 'file', filePath: '/repo/doc.md' })
 
     // Restoring an unrendered Markdown line (blank line 2) in render mode must suppress onRequestDisplayMode
-    // via the negative-nonce guard so Hub presentation is never mutated.
+    // via origin === 'history' so Hub presentation is never mutated.
     handle?.restore({ kind: 'file', filePath: '/repo/doc.md', lineRange: { startLine: 2, endLine: 2 } })
     await settleWorkerReplies()
     expect(onDisplayModeChange).not.toHaveBeenCalled()
@@ -1198,5 +1198,57 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
     expect(handle).toBeDefined()
     expect(handle?.capture()).toBeUndefined()
     view.unmount()
+  })
+
+  it('suppresses warning toasts on stale history restores while still warning on user navigation targets', async () => {
+    const text = 'line 1\nline 2\nline 3\n'
+    readFileImpl.mockResolvedValueOnce(textResp(text))
+    let textHandle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    const [navTarget, setNavTarget] = createSignal<import('~/lib/linkFragments').FileNavigationTarget | undefined>(undefined)
+    const onConsumed = vi.fn()
+    const textView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/short.ts"
+        visible={true}
+        navigationTarget={navTarget()}
+        onNavigationConsumed={onConsumed}
+        onRegisterHistoryHandle={(h) => { textHandle = h }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    // Stale history line past EOF consumes silently with no warning toast.
+    textHandle?.restore({ kind: 'file', filePath: '/repo/short.ts', lineRange: { startLine: 99, endLine: 99 } })
+    await settleWorkerReplies()
+    expect(showWarnToastMock).not.toHaveBeenCalled()
+    expect(onConsumed).not.toHaveBeenCalled()
+
+    // Explicit user navigation target past EOF still warns and reports the external nonce.
+    setNavTarget({ lineRange: { startLine: 99, endLine: 99 }, nonce: 7 })
+    await waitFor(() => {
+      expect(showWarnToastMock).toHaveBeenCalledWith('Line 99 is out of range (file has 3 lines)')
+    })
+    expect(onConsumed).toHaveBeenCalledExactlyOnceWith(7)
+    textView.unmount()
+
+    // Stale Markdown fragment history restore also consumes silently.
+    showWarnToastMock.mockClear()
+    readFileImpl.mockResolvedValueOnce(textResp('# Heading\n\nBody\n'))
+    let mdHandle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    const mdView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/readme.md"
+        displayMode="render"
+        visible={true}
+        onRegisterHistoryHandle={(h) => { mdHandle = h }}
+      />
+    ))
+    await settleWorkerReplies()
+    mdHandle?.restore({ kind: 'file', filePath: '/repo/readme.md', fragment: 'removed-heading' })
+    await settleWorkerReplies()
+    expect(showWarnToastMock).not.toHaveBeenCalled()
+    mdView.unmount()
   })
 })

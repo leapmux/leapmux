@@ -61,7 +61,6 @@ export interface UseShortcutsProps {
     goForward: (source: NavigationTriggerSource, event?: KeyboardEvent | MouseEvent) => boolean
     requestOpenHistoryPopover: () => void
     withCause: <T>(cause: NavigationCause, fn: () => T) => T
-    captureDeparting?: () => void
     isNavigationBlocked?: () => boolean
   } | undefined
   /** Whether two quick taps of Shift open the command palette. */
@@ -383,7 +382,6 @@ export function useShortcuts(props: UseShortcutsProps): void {
   function selectItem(target: StripItem | undefined, cause?: NavigationCause) {
     const run = () => {
       if (target?.kind === 'draft') {
-        props.navigationHistory?.captureDeparting?.()
         props.launcher?.drafts.selectDraft(target.draft.id)
       }
       else if (target) {

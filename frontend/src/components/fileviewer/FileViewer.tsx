@@ -240,9 +240,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const filePathValue = createMemo(() => props.filePath)
   const fileViewModeValue = createMemo(() => props.fileViewMode)
 
-  const [lastConsumedNonce, setLastConsumedNonce] = createSignal(0)
+  const [lastConsumedExternalNonce, setLastConsumedExternalNonce] = createSignal(0)
   const [historyNavigationTarget, setHistoryNavigationTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
-  let nextHistoryNavNonce = 0
+  let nextChildNavNonce = 0
+  let lastExternalNonce = 0
+  let lastExternalChildTarget: FileNavigationTarget | undefined
   createComputed(on(() => [
     workerIdValue(),
     filePathValue(),
@@ -254,37 +256,52 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     // after a reload, when history restore runs before Worker metadata resolves.
     if (!prevWorkerId || !prevFilePath)
       return
-    setLastConsumedNonce(0)
+    setLastConsumedExternalNonce(0)
+    lastExternalNonce = 0
+    lastExternalChildTarget = undefined
     setHistoryNavigationTarget(undefined)
   }, { defer: true }))
 
   createComputed(() => {
     const external = props.navigationTarget
-    if (external && external.nonce > lastConsumedNonce())
+    if (external && external.nonce > lastConsumedExternalNonce())
       setHistoryNavigationTarget(undefined)
   })
 
   const pendingNavigationTarget = createMemo<FileNavigationTarget | undefined>(() => {
     const external = props.navigationTarget
-    if (external && external.nonce > lastConsumedNonce())
-      return external
+    if (external && external.nonce > lastConsumedExternalNonce()) {
+      if (external.nonce !== lastExternalNonce || lastExternalChildTarget === undefined) {
+        lastExternalNonce = external.nonce
+        lastExternalChildTarget = {
+          ...external,
+          origin: external.origin ?? 'user',
+          nonce: ++nextChildNavNonce,
+        }
+      }
+      return lastExternalChildTarget
+    }
     return historyNavigationTarget()
   })
 
   const displayModeRequestHandler = () => {
     const target = pendingNavigationTarget()
-    return target !== undefined && target.nonce < 0
+    return target?.origin === 'history'
       ? undefined
       : props.onDisplayModeChange
   }
 
-  const handleNavigationConsumed = (nonce: number): void => {
-    if (nonce < 0) {
-      setHistoryNavigationTarget(prev => (prev?.nonce === nonce ? undefined : prev))
+  const handleNavigationConsumed = (childNonce: number): void => {
+    const history = historyNavigationTarget()
+    if (history?.nonce === childNonce) {
+      setHistoryNavigationTarget(undefined)
       return
     }
-    setLastConsumedNonce(prev => Math.max(prev, nonce))
-    props.onNavigationConsumed?.(nonce)
+    if (lastExternalChildTarget?.nonce === childNonce) {
+      const externalNonce = lastExternalNonce
+      setLastConsumedExternalNonce(prev => Math.max(prev, externalNonce))
+      props.onNavigationConsumed?.(externalNonce)
+    }
   }
 
   const flavor = createMemo(() => detectFlavor(props.filePath))
@@ -1313,11 +1330,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       },
       restore: (sub) => {
         if (isWorkingMode() && (sub.lineRange !== undefined || sub.fragment !== undefined)) {
-          const nonce = --nextHistoryNavNonce
           setHistoryNavigationTarget({
             ...(sub.lineRange !== undefined ? { lineRange: sub.lineRange } : {}),
             ...(sub.fragment !== undefined ? { fragment: sub.fragment } : {}),
-            nonce,
+            origin: 'history',
+            nonce: ++nextChildNavNonce,
           })
           return
         }
@@ -1346,7 +1363,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     if (!isBinaryOrRaster)
       return
     const explicitLine = resolveNavigationLineRange(target)
-    if (explicitLine !== null)
+    if (explicitLine !== null && target.origin !== 'history')
       showWarnToast(`Cannot jump to line ${explicitLine.startLine} in a binary or image file`)
     handleNavigationConsumed(target.nonce)
   })

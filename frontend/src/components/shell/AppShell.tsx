@@ -641,7 +641,12 @@ export const AppShell: Component = () => {
   const closedTabs = createClosedTabStore()
   createClosedTabsPersistence(closedTabs, { onAccountEnd: auth.onAccountEnd })
   let closedTabReopen!: ClosedTabReopener
-  const selection = createTabSelectionStore(tabView, tabMetadata, drafts.selectReal)
+  const selection = createTabSelectionStore(
+    tabView,
+    tabMetadata,
+    drafts.selectReal,
+    () => navHistoryRef?.captureDeparting(),
+  )
   const landmarkLabels = createLandmarkLabelCache()
   const chatStore = createChatStore({ landmarkLabels })
   const agentInputQueueStore = createAgentInputQueueStore(agentId => tabView.getAgentTab(agentId) !== undefined)
@@ -651,6 +656,7 @@ export const AppShell: Component = () => {
     drafts,
     getWorkspaceId: () => workspace.activeWorkspaceId(),
     projection,
+    onBeforeFocusChange: () => navHistoryRef?.captureDeparting(),
   })
   const floatingWindowStore = createFloatingWindowStore({
     placement: tilePlacement,
@@ -948,7 +954,6 @@ export const AppShell: Component = () => {
     settingsPendingAxes: id => settingsLoading.pendingAxes(id),
     selectWorkspace: id => handleSelectWorkspace(id),
     focusEditor,
-    onBeforeTabSwitch: () => navHistoryRef?.captureDeparting(),
     onTabActivated: (tab, expectedWorktreeBranch) => {
       setSidebarTabReveal({
         workspaceId: tab.workspaceId,
@@ -1882,17 +1887,25 @@ export const AppShell: Component = () => {
       archivedPreviewDialog.open(preview)
     },
     onFocusExistingTab: () => archivedPreviewDialog.close(),
-    onBeforeTabSwitch: () => navHistoryRef?.captureDeparting(),
     withNavigationCause: (cause, fn) => (navHistoryRef ? navHistoryRef.withCause(cause, fn) : fn()),
-    onFileNavigationTarget: (tab, target) => {
-      if (!target.lineRange && !target.fragment)
+    onFileNavigationTarget: (tab, target, runReveal) => {
+      const sub = target.lineRange || target.fragment
+        ? {
+            kind: 'file' as const,
+            filePath: tab.filePath,
+            ...(target.lineRange ? { lineRange: target.lineRange } : {}),
+            ...(target.fragment ? { fragment: target.fragment } : {}),
+          }
+        : undefined
+      if (runReveal) {
+        if (sub && navHistoryRef)
+          navHistoryRef.withArrivalSubLocation(tab, sub, runReveal)
+        else
+          runReveal()
         return
-      navHistoryRef?.recordSubLocationJump(tab, {
-        kind: 'file',
-        filePath: tab.filePath,
-        ...(target.lineRange ? { lineRange: target.lineRange } : {}),
-        ...(target.fragment ? { fragment: target.fragment } : {}),
-      }, 'visit')
+      }
+      if (sub)
+        navHistoryRef?.recordSubLocationJump(tab, sub, 'visit')
     },
   })
   closeExitedTerminalTab = tab => tabOps.handleTabClose(tab)
@@ -2074,8 +2087,6 @@ export const AppShell: Component = () => {
     selection,
     layout: layoutStore,
     focusTile: (tileId, workspaceId) => {
-      if (layoutStore.focusedTileId() !== tileId)
-        navHistoryRef?.captureDeparting()
       focusTileShared(layoutStore, floatingWindowStore, tileId, workspaceId)
       if (isMobileLayout())
         closeMobileOverlay()
@@ -2422,8 +2433,6 @@ export const AppShell: Component = () => {
   })
 
   const focusTile = (tileId: string, workspaceId?: string) => {
-    if (layoutStore.focusedTileId() !== tileId)
-      navHistoryRef?.captureDeparting()
     focusTileShared(layoutStore, floatingWindowStore, tileId, workspaceId)
   }
 
@@ -2435,7 +2444,6 @@ export const AppShell: Component = () => {
       view: tabView,
       selection,
       drafts,
-      onBeforeFocusTile: () => navHistoryRef?.captureDeparting(),
     })
 
   const { move: handleCrossWorkspaceMove, canMove: canTransferTab } = useCrossWorkspaceMove({
@@ -2906,7 +2914,6 @@ export const AppShell: Component = () => {
       }
     },
     revealTab: (tab) => {
-      navHistoryRef?.captureDeparting()
       revealTab(tab)
     },
     clearTabParam: () => setSearchParams({ tab: undefined }, { replace: true }),
@@ -3971,7 +3978,7 @@ export const AppShell: Component = () => {
       onChatJumpCommitted: (agentId, before, after, cause) => navHistoryRef?.chatOriginBridge.onChatJumpCommitted(agentId, before, after, cause),
       jumpToChatOrigin: agentId => navHistoryRef?.chatOriginBridge.jumpToChatOrigin(agentId) ?? false,
       onSubLocationChange: (tab, subLocation, cause) => navHistoryRef?.recordSubLocationJump(tab, subLocation, cause),
-      onBeforeFocusTile: () => navHistoryRef?.captureDeparting(),
+      withArrivalSubLocation: (tab, subLocation, fn) => (navHistoryRef ? navHistoryRef.withArrivalSubLocation(tab, subLocation, fn) : fn()),
       highlightedTileId: () => navHistoryRef?.highlightedTileId() ?? null,
       tabBarNavigation: buildNavigationControlsProps('mobile'),
     },
@@ -3983,45 +3990,55 @@ export const AppShell: Component = () => {
   const [overviewOpener, setOverviewOpener] = createSignal<HTMLElement>()
 
   const navHistory = useNavigationHistory({
-    browserTabId: browserTab.tabId,
-    isBootstrapped,
-    displayedItem,
-    activeWorkspaceId: workspace.activeWorkspaceId,
-    tabView,
-    drafts,
-    layoutStore,
-    floatingWindowStore,
-    workspaceStore,
-    workspaceTitle,
-    archivedWorkspaces,
-    locateReplacement: layoutRuntime.locateReplacement,
-    isTabVisible,
-    isDraftVisible: (draft) => {
-      const wsId = workspace.activeWorkspaceId()
-      if (!wsId || draft.workspaceId !== wsId)
-        return false
-      const tileId = drafts.effectiveTileId(draft)
-      if (!tileId)
-        return false
-      const item = drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))
-      return item?.kind === 'draft' && item.draft.id === draft.id
+    stores: {
+      tabView,
+      drafts,
+      layoutStore,
+      floatingWindowStore,
+      workspaceStore,
+      workspaceTitle,
+      archivedWorkspaces,
     },
-    hasBlockingPrompt,
-    revealTab,
-    showWorkspace,
-    focusTile,
-    focusEditor,
-    focusTerminal: focusTerminalInstance,
-    setLocationStatus: text => setLocationStatus({ text }),
-    captureSurfaceSubLocation: tileRenderer.captureSurfaceSubLocation,
-    restoreSurfaceSubLocation: tileRenderer.restoreSurfaceSubLocation,
-    onAccountEnd: auth.onAccountEnd,
-    onBeforeReveal: () => {
-      if (isMobileLayout())
-        closeMobileOverlay()
+    state: {
+      browserTabId: browserTab.tabId,
+      isBootstrapped,
+      displayedItem,
+      activeWorkspaceId: workspace.activeWorkspaceId,
+      isTabVisible,
+      isDraftVisible: (draft) => {
+        const wsId = workspace.activeWorkspaceId()
+        if (!wsId || draft.workspaceId !== wsId)
+          return false
+        const tileId = drafts.effectiveTileId(draft)
+        if (!tileId)
+          return false
+        const item = drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))
+        return item?.kind === 'draft' && item.draft.id === draft.id
+      },
+      hasBlockingPrompt,
+      isDeepLinkPending: () => Boolean(stringParam(searchParams.tab)?.trim()),
+      isNavigationBlocked: overviewOpen,
     },
-    isDeepLinkPending: () => Boolean(stringParam(searchParams.tab)?.trim()),
-    isNavigationBlocked: overviewOpen,
+    actions: {
+      revealTab,
+      showWorkspace,
+      focusTile,
+      focusEditor,
+      focusTerminal: focusTerminalInstance,
+      setLocationStatus: text => setLocationStatus({ text }),
+      locateReplacement: layoutRuntime.locateReplacement,
+      onBeforeReveal: () => {
+        if (isMobileLayout())
+          closeMobileOverlay()
+      },
+    },
+    surfaces: {
+      captureSubLocation: tileRenderer.captureSurfaceSubLocation,
+      restoreSubLocation: tileRenderer.restoreSurfaceSubLocation,
+    },
+    lifecycle: {
+      onAccountEnd: auth.onAccountEnd,
+    },
   })
   navHistoryRef = navHistory
 
@@ -4501,7 +4518,6 @@ export const AppShell: Component = () => {
       onScopeChange={scope => setOverviewSelection('scope', scope)}
       onIntervalChange={interval => setOverviewSelection('interval', interval)}
       onJump={(tab) => {
-        navHistoryRef?.captureDeparting()
         setOverviewOpen(false)
         revealTab(tab)
       }}
@@ -4644,7 +4660,6 @@ export const AppShell: Component = () => {
         return
       }
       const wasSameTab = activeTab()?.type === TabType.AGENT && activeTab()?.id === agentTab.id
-      const prevVisitId = navHistoryRef?.currentVisitId()
       const messageSub = {
         kind: 'chat' as const,
         position: {
@@ -4653,18 +4668,28 @@ export const AppShell: Component = () => {
           ...(target.value.messageId ? { messageId: target.value.messageId } : {}),
         },
       }
-      navHistoryRef?.captureDeparting()
-      if (!wasSameTab)
-        navHistoryRef?.recordSubLocationJump(agentTab, messageSub, 'visit')
-      tabOps.handleTabSelect(agentTab)
+      let arrivalVisitId: string | undefined
+      if (wasSameTab) {
+        navHistoryRef?.captureDeparting()
+        tabOps.handleTabSelect(agentTab)
+      }
+      else {
+        if (navHistoryRef)
+          navHistoryRef.withArrivalSubLocation(agentTab, messageSub, () => tabOps.handleTabSelect(agentTab))
+        else
+          tabOps.handleTabSelect(agentTab)
+        arrivalVisitId = navHistoryRef?.currentVisitId()
+      }
       setActiveDraftCommentJump({ workerId, comment, nonce })
-      void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId, workerId).then((outcome) => {
+      void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId, workerId, { recordHistory: false }).then((outcome) => {
         if (outcome === 'found') {
-          if (wasSameTab && navHistoryRef?.currentVisitId() === prevVisitId)
-            navHistoryRef?.recordSubLocationJump(agentTab, messageSub, 'visit')
+          if (wasSameTab)
+            navHistoryRef?.recordSubLocationJump(agentTab, messageSub, 'visit', { skipDepartingCapture: true })
         }
         else {
           consumeDraftCommentJump(nonce)
+          if (!wasSameTab && arrivalVisitId && navHistoryRef?.currentVisitId() === arrivalVisitId)
+            navHistoryRef.captureDeparting()
         }
       })
     }

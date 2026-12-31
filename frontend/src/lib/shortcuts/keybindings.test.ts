@@ -833,38 +833,30 @@ describe('activateBindings (IME composition)', () => {
     expect(handler).toHaveBeenCalledTimes(1)
   })
 
-  // An empty default key declares a `when` clause for a command that has NO
-  // default chord, and it must not become a binding of its own.
-  //
-  // Without the entry, `mergeKeybindings` falls to its "not in defaults" tail
-  // and gives the override `when: undefined`, which resolves everywhere -- and
-  // `activateBindings` calls preventDefault for any binding that resolves, so
-  // the user's chosen chord is swallowed in the terminal and in every other
-  // surface while its handler finds nothing to do.
-  it('emits no binding for a default with an empty key', () => {
-    const merged = mergeKeybindings(
-      [
-        { key: '', command: 'chat.sendMessage', when: 'chatInputFocused' },
-      ],
+  it('applies defaultWhen to rebindings of commands without a physical default and prefers defaultWhen over platform-scoped defaults', () => {
+    const unbound = mergeKeybindings(
       [],
+      [{ key: '$mod+k', command: 'chat.sendMessage' }],
+      { 'chat.sendMessage': 'chatInputFocused' },
     )
-    expect(merged).toEqual([])
-  })
-
-  it('hands a rebinding the clause the keyless default declares', () => {
-    const merged = mergeKeybindings(
-      [
-        { key: '', command: 'chat.sendMessage', when: 'chatInputFocused' },
-      ],
-      [
-        { key: '$mod+k', command: 'chat.sendMessage' },
-      ],
-    )
-    expect(merged).toEqual([
+    expect(unbound).toEqual([
       {
         key: '$mod+k',
         command: 'chat.sendMessage',
         when: 'chatInputFocused',
+      },
+    ])
+
+    const split = mergeKeybindings(
+      [{ key: '$mod+BracketLeft', command: 'app.goBack', when: 'platform == "mac" && !dialogOpen' }],
+      [{ key: 'F7', command: 'app.goBack' }],
+      { 'app.goBack': '!dialogOpen' },
+    )
+    expect(split).toEqual([
+      {
+        key: 'F7',
+        command: 'app.goBack',
+        when: '!dialogOpen',
         args: undefined,
       },
     ])
@@ -927,9 +919,8 @@ describe('getBindingsForCommand', () => {
     expect(getBindingsForCommand('chat.toggleOutline', { platform: 'linux', isDesktop: false })).toEqual(['$mod+Alt+o'])
   })
 
-  it('omits empty override templates and filters BrowserBack by isFirefoxWeb', () => {
+  it('filters BrowserBack by isFirefoxWeb', () => {
     activateBindings([
-      { key: '', command: 'app.goBack', when: '!dialogOpen' },
       { key: 'Alt+ArrowLeft', command: 'app.goBack', when: '!dialogOpen && platform != "mac"' },
       { key: 'BrowserBack', command: 'app.goBack', when: '!dialogOpen && !isFirefoxWeb' },
     ], 'workspace')

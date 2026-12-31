@@ -3,7 +3,7 @@ import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabView } from './tabView'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { LayoutTab, Projection } from '~/lib/layout'
-import { batch, createEffect, createMemo, createSignal } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, untrack } from 'solid-js'
 import { createStore, produce } from 'solid-js/store'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { getLayoutBridge } from '~/lib/layout'
@@ -43,7 +43,12 @@ export interface TabSelectionState {
   activeByTile: Record<string, string | null>
 }
 
-export function createTabSelectionStore(view: TabView, metadata: TabMetadataStore, onSelect?: (tileId: string, key: string) => void) {
+export function createTabSelectionStore(
+  view: TabView,
+  metadata: TabMetadataStore,
+  onSelect?: (tileId: string, key: string) => void,
+  onBeforeSelect?: () => void,
+) {
   const [state, setState] = createStore<TabSelectionState>({
     activeByWorkspace: {},
     activeByTile: {},
@@ -195,6 +200,14 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
     setActive(tab: Tab) {
       const key = tabKey(tab)
       const tileId = tab.tileId
+      if (onBeforeSelect) {
+        const changed = untrack(() =>
+          this.activeKeyForWorkspace(tab.workspaceId) !== key
+          || (tileId ? this.activeKeyForTile(tileId) !== key : false),
+        )
+        if (changed)
+          onBeforeSelect()
+      }
       const version = ++selectionVersion
       batch(() => {
         markWorkspaceSelection(tab.workspaceId, version)
@@ -227,6 +240,8 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
      */
     setActiveInTile(tab: Tab, tileId: string) {
       const key = tabKey(tab)
+      if (onBeforeSelect && untrack(() => this.activeKeyForTile(tileId) !== key))
+        onBeforeSelect()
       batch(() => {
         markTileSelection(tileId, ++selectionVersion)
         setState('activeByTile', tileId, key)

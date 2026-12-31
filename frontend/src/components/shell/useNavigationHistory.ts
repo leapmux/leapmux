@@ -1,4 +1,6 @@
 import type { Accessor } from 'solid-js'
+import type { DeferredFocusTarget } from './navigationHistoryModifierHold'
+import type { ResolvedNavigationHistoryItem, ResolvedNavigationHistoryList } from './navigationHistoryResolution'
 import type { TabSelectOptions } from './useTabOperations'
 import type { ArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
@@ -16,8 +18,8 @@ import type {
 } from '~/stores/navigationHistory.types'
 import type { Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
-import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
-import { GO_BACK_MENU_ID, GO_FORWARD_MENU_ID, isTauriApp, setMenuItemEnabled } from '~/api/platformBridge'
+import { batch, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
+import { isTauriApp, setMenuItemEnabled } from '~/api/platformBridge'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onAccountDataDeleted, onStorageAccountChange } from '~/lib/browserStorage'
 import { setWithout } from '~/lib/immutableCollections'
@@ -28,8 +30,6 @@ import { onCommandExecuted } from '~/lib/shortcuts/commands'
 import { isMac } from '~/lib/shortcuts/platform'
 import { draftTabLabel } from '~/stores/draftTabs.store'
 import { focusBrowserPane, getBrowserPaneForElement, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
-import { endFocusRequest, keepFocusElsewhere, requestPromptFocus } from '~/stores/focusRequest.store'
-import { loadNavigationHistory, saveNavigationHistory } from '~/stores/navigationHistory.persistence'
 import { createNavigationHistoryStore, isSameHistoryTarget, isSameSubLocation } from '~/stores/navigationHistory.store'
 import {
   chatHistoryPositionToSavedScroll,
@@ -38,11 +38,20 @@ import {
   savedScrollToChatHistoryPosition,
 } from '~/stores/navigationHistory.types'
 import { tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
+import { createModifierFocusHold } from './navigationHistoryModifierHold'
+import { createNavigationHistoryPersistence } from './navigationHistoryPersistence'
+import { createNavigationHistoryResolution } from './navigationHistoryResolution'
+
+export {
+  formatHistoryItemDetail,
+  formatHistorySubLocationDetail,
+  type ResolvedNavigationHistoryItem,
+  type ResolvedNavigationHistoryList,
+} from './navigationHistoryResolution'
 
 const log = createLogger('navigation-history')
 const DEFAULT_TILE_HIGHLIGHT_MS = 250
 const DEFAULT_SAVE_DEBOUNCE_MS = 250
-const MODIFIER_HOLD_FOCUS_KEY = '__nav-history-hold__'
 
 const PURE_MODIFIER_KEYS = new Set(['Alt', 'Meta', 'Control', 'Shift', 'AltGraph'])
 
@@ -72,24 +81,6 @@ export type ShellDisplayedItem
   = | { kind: 'crdt', tab: Tab }
     | { kind: 'draft', draft: DraftTab }
 
-export interface ResolvedNavigationHistoryItem {
-  visitId: string
-  entry: HistoryEntry
-  title: string
-  detail?: string | undefined
-  workspaceName?: string | undefined
-  tabType?: TabType | undefined
-  tab?: Tab | undefined
-  kind: HistoryTarget['kind']
-  section: 'forward' | 'current' | 'back'
-}
-
-export interface ResolvedNavigationHistoryList {
-  forward: ResolvedNavigationHistoryItem[]
-  current: ResolvedNavigationHistoryItem | undefined
-  back: ResolvedNavigationHistoryItem[]
-}
-
 export interface ChatOriginBridge {
   getChatOrigin: (agentId: string) => SavedViewportScroll | undefined
   setChatOrigin: (agentId: string, origin: SavedViewportScroll | undefined) => void
@@ -103,50 +94,60 @@ export interface ChatOriginBridge {
 }
 
 export interface UseNavigationHistoryOpts {
-  browserTabId: Accessor<string>
-  isBootstrapped: Accessor<boolean>
-  displayedItem: Accessor<ShellDisplayedItem | undefined>
-  activeWorkspaceId: Accessor<string | null | undefined>
-  tabView: Pick<TabView, 'getById' | 'forWorkspace'>
-  drafts: Pick<DraftTabStore, 'get' | 'all' | 'effectiveTileId' | 'selectDraft'>
-  layoutStore: Pick<ReturnType<typeof createLayoutStore>, 'focusedTileId'>
-  floatingWindowStore?: Pick<ReturnType<typeof createFloatingWindowStore>, 'getWindowForTile' | 'bringToFront'> | undefined
-  workspaceStore: { state: { workspaces: readonly { id: string, name?: string | undefined }[] } }
-  workspaceTitle?: (workspaceId: string) => string | undefined
-  archivedWorkspaces: Pick<ArchivedWorkspacesStore, 'archivedIds' | 'layout' | 'loadWorkspace' | 'loadWorkspaceOfTab'>
-  locateReplacement?: (retiredTabId: string, signal: AbortSignal) => Promise<string | undefined>
-  isTabVisible: (tab: Tab) => boolean
-  isDraftVisible?: (draft: DraftTab) => boolean
-  hasBlockingPrompt: (tab: Tab) => boolean
-  revealTab: (tab: Tab, options?: TabSelectOptions) => void
-  showWorkspace: (workspaceId: string) => void
-  focusTile: (tileId: string, workspaceId?: string) => void
-  focusEditor: () => void
-  setLocationStatus: (text: string) => void
-  captureSurfaceSubLocation: (tab: Tab) => TabSubLocation | undefined
-  restoreSurfaceSubLocation: (tab: Tab, subLocation: TabSubLocation, signal: AbortSignal) => void | Promise<void>
-  onAccountEnd?: (cb: () => void) => () => void
-  /** Optional hook invoked right before revealing a history destination (e.g. closing mobile overlays including `'drafts'`). */
-  onBeforeReveal?: () => void
-  /** True while a `/?tab=<id>` startup deep link is still resolving so transient default tabs are not pushed ahead of it. */
-  isDeepLinkPending?: Accessor<boolean>
-  /** Optional full-workspace overlay gate (for example `OverviewOverlay`) that blocks Back/Forward underneath it. */
-  isNavigationBlocked?: Accessor<boolean>
-
-  // Optional test/platform overrides.
-  now?: () => number
-  focusTerminal?: (tabId: string) => void
-  focusBrowser?: (tabId: string) => void
-  getBrowserPaneForTarget?: (el: Element | null | undefined) => FocusedBrowserPane | undefined
-  getFocusedBrowser?: () => FocusedBrowserPane | undefined
-  isReducedMotion?: () => boolean
-  isDesktopApp?: () => boolean
-  isMacPlatform?: () => boolean
-  syncMenuItemEnabled?: (itemId: string, enabled: boolean) => void | Promise<void>
-  provisionalDwellMs?: number
-  provisionalAutoAckSettleMs?: number
-  tileHighlightMs?: number
-  saveDebounceMs?: number
+  stores: {
+    tabView: Pick<TabView, 'getById' | 'forWorkspace'>
+    drafts: Pick<DraftTabStore, 'get' | 'all' | 'effectiveTileId' | 'selectDraft'>
+    layoutStore: Pick<ReturnType<typeof createLayoutStore>, 'focusedTileId'>
+    floatingWindowStore?: Pick<ReturnType<typeof createFloatingWindowStore>, 'getWindowForTile' | 'bringToFront'> | undefined
+    workspaceStore: { state: { workspaces: readonly { id: string, name?: string | undefined }[] } }
+    workspaceTitle?: ((workspaceId: string) => string | undefined) | undefined
+    archivedWorkspaces: Pick<ArchivedWorkspacesStore, 'archivedIds' | 'layout' | 'loadWorkspace' | 'loadWorkspaceOfTab'>
+  }
+  state: {
+    browserTabId: Accessor<string>
+    isBootstrapped: Accessor<boolean>
+    displayedItem: Accessor<ShellDisplayedItem | undefined>
+    activeWorkspaceId: Accessor<string | null | undefined>
+    isTabVisible: (tab: Tab) => boolean
+    isDraftVisible?: ((draft: DraftTab) => boolean) | undefined
+    hasBlockingPrompt: (tab: Tab) => boolean
+    /** True while a `/?tab=<id>` startup deep link is still resolving so transient default tabs are not pushed ahead of it. */
+    isDeepLinkPending?: Accessor<boolean> | undefined
+    /** Optional full-workspace overlay guard (for example `OverviewOverlay`) that blocks Back/Forward underneath it. */
+    isNavigationBlocked?: Accessor<boolean> | undefined
+  }
+  actions: {
+    revealTab: (tab: Tab, options?: TabSelectOptions) => void
+    showWorkspace: (workspaceId: string) => void
+    focusTile: (tileId: string, workspaceId?: string) => void
+    focusEditor: () => void
+    focusTerminal?: ((tabId: string) => void) | undefined
+    focusBrowser?: ((tabId: string) => void) | undefined
+    setLocationStatus: (text: string) => void
+    locateReplacement?: ((retiredTabId: string, signal: AbortSignal) => Promise<string | undefined>) | undefined
+    /** Optional hook invoked right before revealing a history destination (e.g. closing mobile overlays including `'drafts'`). */
+    onBeforeReveal?: (() => void) | undefined
+  }
+  surfaces: {
+    captureSubLocation: (tab: Tab) => TabSubLocation | undefined
+    restoreSubLocation: (tab: Tab, subLocation: TabSubLocation, signal: AbortSignal) => void | Promise<void>
+  }
+  lifecycle?: {
+    onAccountEnd?: ((cb: () => void) => () => void) | undefined
+  } | undefined
+  overrides?: {
+    now?: (() => number) | undefined
+    getBrowserPaneForTarget?: ((el: Element | null | undefined) => FocusedBrowserPane | undefined) | undefined
+    getFocusedBrowser?: (() => FocusedBrowserPane | undefined) | undefined
+    isReducedMotion?: (() => boolean) | undefined
+    isDesktopApp?: (() => boolean) | undefined
+    isMacPlatform?: (() => boolean) | undefined
+    syncMenuItemEnabled?: ((itemId: string, enabled: boolean) => void | Promise<void>) | undefined
+    provisionalDwellMs?: number | undefined
+    provisionalAutoAckSettleMs?: number | undefined
+    tileHighlightMs?: number | undefined
+    saveDebounceMs?: number | undefined
+  } | undefined
 }
 
 export interface NavigationHistoryController {
@@ -161,7 +162,13 @@ export interface NavigationHistoryController {
   goForward: (source: NavigationTriggerSource, event?: KeyboardEvent | MouseEvent) => boolean
   jumpToVisit: (visitId: string, source?: NavigationTriggerSource) => boolean
   withCause: <T>(cause: NavigationCause, fn: () => T) => T
-  recordSubLocationJump: (tab: Tab, subLocation: TabSubLocation, cause?: 'visit' | 'cycle') => void
+  withArrivalSubLocation: <T>(tab: Tab, subLocation: TabSubLocation, fn: () => T) => T
+  recordSubLocationJump: (
+    tab: Tab,
+    subLocation: TabSubLocation,
+    cause?: 'visit' | 'cycle',
+    options?: { skipDepartingCapture?: boolean },
+  ) => void
   captureDeparting: () => void
   promoteDraftToTab: (draftId: string, tab: PromotedTabInfo) => void
   replaceTabId: (retiredTabId: string, replacementTabId: string, workspaceId: string, workerId?: string) => void
@@ -184,50 +191,6 @@ function tabTarget(tab: Pick<Tab, 'type' | 'id' | 'workerId' | 'workspaceId'>): 
   }
 }
 
-export function formatHistoryItemDetail(
-  item: Pick<ResolvedNavigationHistoryItem, 'workspaceName' | 'detail'>,
-): string | undefined {
-  const parts = [item.workspaceName, item.detail].filter((part): part is string => Boolean(part))
-  return parts.length > 0
-    ? parts.join(' \u00B7 ')
-    : undefined
-}
-
-export function formatHistorySubLocationDetail(sub: TabSubLocation | undefined): string | undefined {
-  if (!sub)
-    return undefined
-  switch (sub.kind) {
-    case 'chat':
-      return undefined
-    case 'file': {
-      if (sub.lineRange) {
-        return sub.lineRange.startLine === sub.lineRange.endLine
-          ? `Line ${sub.lineRange.startLine}`
-          : `Lines ${sub.lineRange.startLine}\u2013${sub.lineRange.endLine}`
-      }
-      if (sub.fragment)
-        return `#${sub.fragment}`
-      return undefined
-    }
-    case 'artifact-group': {
-      if (sub.headingId)
-        return `#${sub.headingId}`
-      if (sub.selection.kind === 'folder')
-        return sub.selection.relativePath || 'Gallery'
-      return undefined
-    }
-    case 'usage': {
-      if (sub.mode === 'overview')
-        return 'Overview'
-      if (sub.mode === 'limits')
-        return 'Limits'
-      return 'Sessions'
-    }
-  }
-}
-
-type DeferredFocusTarget = { kind: 'tab', tabType: TabType, tabId: string } | null
-
 /**
  * Shell controller for strictly local, per-window global navigation history.
  *
@@ -237,47 +200,39 @@ type DeferredFocusTarget = { kind: 'tab', tabType: TabType, tabId: string } | nu
  * account-scoped persistence, and macOS Go menu state sync.
  */
 export function useNavigationHistory(opts: UseNavigationHistoryOpts): NavigationHistoryController {
+  const { stores, state, actions, surfaces, lifecycle, overrides } = opts
   const store = createNavigationHistoryStore({
-    ...(opts.now ? { now: opts.now } : {}),
+    ...(overrides?.now ? { now: overrides.now } : {}),
   })
 
-  const focusTerminal = opts.focusTerminal ?? (() => {})
-  const focusBrowser = opts.focusBrowser ?? focusBrowserPane
-  const getBrowserPaneForTarget = opts.getBrowserPaneForTarget ?? getBrowserPaneForElement
-  const getFocusedBrowser = opts.getFocusedBrowser ?? getFocusedBrowserPane
-  const isReducedMotion = opts.isReducedMotion ?? prefersReducedMotion
-  const isDesktopApp = opts.isDesktopApp ?? isTauriApp
-  const isMacPlatform = opts.isMacPlatform ?? isMac
-  const syncMenuItemEnabled = opts.syncMenuItemEnabled ?? setMenuItemEnabled
-  const provisionalDwellMs = opts.provisionalDwellMs ?? PROVISIONAL_DWELL_MS
-  const provisionalAutoAckSettleMs = opts.provisionalAutoAckSettleMs ?? PROVISIONAL_AUTO_ACK_SETTLE_MS
-  const tileHighlightMs = opts.tileHighlightMs ?? DEFAULT_TILE_HIGHLIGHT_MS
-  const saveDebounceMs = opts.saveDebounceMs ?? DEFAULT_SAVE_DEBOUNCE_MS
+  const focusTerminal = actions.focusTerminal ?? (() => {})
+  const focusBrowser = actions.focusBrowser ?? focusBrowserPane
+  const getBrowserPaneForTarget = overrides?.getBrowserPaneForTarget ?? getBrowserPaneForElement
+  const getFocusedBrowser = overrides?.getFocusedBrowser ?? getFocusedBrowserPane
+  const isReducedMotion = overrides?.isReducedMotion ?? prefersReducedMotion
+  const isDesktopApp = overrides?.isDesktopApp ?? isTauriApp
+  const isMacPlatform = overrides?.isMacPlatform ?? isMac
+  const syncMenuItemEnabled = overrides?.syncMenuItemEnabled ?? setMenuItemEnabled
+  const provisionalDwellMs = overrides?.provisionalDwellMs ?? PROVISIONAL_DWELL_MS
+  const provisionalAutoAckSettleMs = overrides?.provisionalAutoAckSettleMs ?? PROVISIONAL_AUTO_ACK_SETTLE_MS
+  const tileHighlightMs = overrides?.tileHighlightMs ?? DEFAULT_TILE_HIGHLIGHT_MS
+  const saveDebounceMs = overrides?.saveDebounceMs ?? DEFAULT_SAVE_DEBOUNCE_MS
 
   const [provisionalAutoAckBlocked, setProvisionalAutoAckBlocked] = createSignal<ReadonlySet<string>>(new Set())
   const [highlightedTileId, setHighlightedTileId] = createSignal<string | null>(null)
   const [openHistoryPopoverSignal, setOpenHistoryPopoverSignal] = createSignal(0)
-  const [hydratedBrowserTabId, setHydratedBrowserTabId] = createSignal<string | null>(null)
 
   const timers = createOwnedTimers()
   let scopedCause: NavigationCause | undefined
   let restoringDepth = 0
-  let pendingArrivalSubLocation: { target: HistoryTarget, subLocation: TabSubLocation } | null = null
+  let scopedArrival: { target: HistoryTarget, subLocation: TabSubLocation, consumed: boolean } | null = null
   let activeAbortController: AbortController | null = null
   let cancelDwell: (() => void) | null = null
   let cancelAutoAck: (() => void) | null = null
   let autoAckPausedByBlur = false
   let cancelTileHighlight: (() => void) | null = null
-  let cancelSave: (() => void) | null = null
   let browserFocusRaf: number | null = null
-  let syncedBackEnabled: boolean | undefined
-  let syncedForwardEnabled: boolean | undefined
   let disposed = false
-
-  // Safeguard #2: modifier-release focus hold state.
-  let modifierHoldActive = false
-  let deferredFocusTarget: DeferredFocusTarget = null
-  let modifierListenersAttached = false
 
   const clearDwellTimer = () => {
     cancelDwell?.()
@@ -292,11 +247,6 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   const clearTileHighlightTimer = () => {
     cancelTileHighlight?.()
     cancelTileHighlight = null
-  }
-
-  const clearSaveTimer = () => {
-    cancelSave?.()
-    cancelSave = null
   }
 
   const clearBrowserFocusRaf = () => {
@@ -332,7 +282,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   }
 
   const clearAutoAckForActiveTab = () => {
-    const item = untrack(opts.displayedItem)
+    const item = untrack(state.displayedItem)
     if (item?.kind !== 'crdt')
       return
     const key = tabKey(item.tab)
@@ -359,207 +309,77 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     })
   }
 
-  const detachModifierListeners = () => {
-    if (!modifierListenersAttached || typeof window === 'undefined')
-      return
-    window.removeEventListener('keyup', handleModifierKeyUp, true)
-    window.removeEventListener('blur', handleModifierWindowBlur)
-    modifierListenersAttached = false
-  }
-
-  const applySafeFocusToTarget = (target: DeferredFocusTarget) => {
-    if (!target)
-      return
-    const live = untrack(() => opts.tabView.getById(target.tabType, target.tabId))
-    if (!live)
-      return
-    const currentItem = untrack(opts.displayedItem)
-    if (currentItem?.kind !== 'crdt' || currentItem.tab.type !== live.type || currentItem.tab.id !== live.id)
-      return
-    if (live.type === TabType.AGENT) {
-      if (opts.hasBlockingPrompt(live))
-        requestPromptFocus(live.id)
-      else
-        opts.focusEditor()
-    }
-    else if (live.type === TabType.TERMINAL) {
-      focusTerminal(live.id)
-    }
-    else if (live.type === TabType.BROWSER) {
-      focusBrowser(live.id)
-    }
-  }
-
-  function handleModifierKeyUp(e: KeyboardEvent) {
-    if (!modifierHoldActive)
-      return
-    // Stay held while any navigation modifier remains pressed so rapid
-    // Alt+← ← ← bursts never focus intermediate terminals or composers.
-    if (e.altKey || e.metaKey || e.ctrlKey)
-      return
-    const target = deferredFocusTarget
-    modifierHoldActive = false
-    deferredFocusTarget = null
-    detachModifierListeners()
-    endFocusRequest()
-    applySafeFocusToTarget(target)
-  }
-
-  function handleModifierWindowBlur() {
-    if (!modifierHoldActive)
-      return
-    // Never steal OS window focus back when the user switches windows mid-chord.
-    modifierHoldActive = false
-    deferredFocusTarget = null
-    detachModifierListeners()
-    endFocusRequest()
-  }
-
-  const activateModifierHold = (target: DeferredFocusTarget) => {
-    modifierHoldActive = true
-    deferredFocusTarget = target
-    keepFocusElsewhere(target ? target.tabId : MODIFIER_HOLD_FOCUS_KEY)
-    if (!modifierListenersAttached && typeof window !== 'undefined') {
-      // Persistent listener (never `{ once: true }`) so releasing ArrowLeft
-      // before releasing Alt keeps the hold armed until all modifiers lift.
-      window.addEventListener('keyup', handleModifierKeyUp, true)
-      window.addEventListener('blur', handleModifierWindowBlur)
-      modifierListenersAttached = true
-    }
-  }
-
-  const clearModifierHold = () => {
-    if (!modifierHoldActive)
-      return
-    modifierHoldActive = false
-    deferredFocusTarget = null
-    detachModifierListeners()
-    endFocusRequest()
-  }
-
-  const workspaceLabel = (workspaceId: string): string | undefined => {
-    const titled = opts.workspaceTitle?.(workspaceId)?.trim()
-    if (titled)
-      return titled
-    const row = opts.workspaceStore.state.workspaces.find(w => w.id === workspaceId)
-    return row?.name?.trim() || undefined
-  }
-
-  const isEntryReachable = (entry: HistoryEntry): boolean => {
-    const target = entry.target
-    switch (target.kind) {
-      case 'tab': {
-        if (opts.tabView.getById(target.tabType, target.tabId))
-          return true
-        // An unloaded archived workspace may still contain this tab until
-        // read-only layout loading resolves; an already-loaded layout lacking
-        // the tab is immediately unreachable.
-        return Boolean(
-          opts.archivedWorkspaces.archivedIds()?.has(target.workspaceHintId)
-          && !opts.archivedWorkspaces.layout(target.workspaceHintId),
-        )
-      }
-      case 'draft': {
-        const draft = opts.drafts.get(target.draftId)
-        return Boolean(draft && !draft.implicit)
-      }
-      case 'workspace': {
-        return opts.workspaceStore.state.workspaces.some(w => w.id === target.workspaceId)
-          || Boolean(opts.archivedWorkspaces.archivedIds()?.has(target.workspaceId))
-      }
-    }
-  }
-
-  const isStepCandidate = (entry: HistoryEntry): boolean =>
-    isEntryReachable(entry)
-    || (
-      Boolean(opts.locateReplacement)
-      && entry.target.kind === 'tab'
-      && entry.target.tabType === TabType.AGENT
-    )
-
-  const resolveHistoryItem = (
-    entry: HistoryEntry,
-    section: 'forward' | 'current' | 'back',
-  ): ResolvedNavigationHistoryItem => {
-    const target = entry.target
-    const detail = formatHistorySubLocationDetail(entry.subLocation)
-    switch (target.kind) {
-      case 'tab': {
-        const live = opts.tabView.getById(target.tabType, target.tabId)
-        return {
-          visitId: entry.visitId,
-          entry,
-          title: live ? tabDisplayLabel(live) : 'Archived Tab',
-          detail,
-          workspaceName: workspaceLabel(live?.workspaceId ?? target.workspaceHintId),
-          tabType: target.tabType,
-          ...(live ? { tab: live } : {}),
-          kind: 'tab',
-          section,
-        }
-      }
-      case 'draft': {
-        const draft = opts.drafts.get(target.draftId)
-        return {
-          visitId: entry.visitId,
-          entry,
-          title: draft ? draftTabLabel(draft) : 'New Tab',
-          detail,
-          workspaceName: workspaceLabel(draft?.workspaceId ?? target.workspaceHintId),
-          kind: 'draft',
-          section,
-        }
-      }
-      case 'workspace': {
-        return {
-          visitId: entry.visitId,
-          entry,
-          title: workspaceLabel(target.workspaceId) ?? 'Workspace',
-          detail,
-          workspaceName: undefined,
-          kind: 'workspace',
-          section,
-        }
-      }
-    }
-  }
-
-  const isNavigationBlocked = () => Boolean(opts.isNavigationBlocked?.())
-  const backEntry = createMemo(() => store.peekReachable(-1, isEntryReachable))
-  const forwardEntry = createMemo(() => store.peekReachable(1, isEntryReachable))
-  const canGoBack = createMemo(() => !isNavigationBlocked() && backEntry() !== undefined)
-  const canGoForward = createMemo(() => !isNavigationBlocked() && forwardEntry() !== undefined)
-
-  const backDestination = createMemo(() => {
-    const entry = backEntry()
-    return entry ? resolveHistoryItem(entry, 'back') : undefined
+  const modifierHold = createModifierFocusHold({
+    tabView: stores.tabView,
+    displayedItem: state.displayedItem,
+    hasBlockingPrompt: state.hasBlockingPrompt,
+    focusEditor: actions.focusEditor,
+    focusTerminal,
+    focusBrowser,
   })
 
-  const forwardDestination = createMemo(() => {
-    const entry = forwardEntry()
-    return entry ? resolveHistoryItem(entry, 'forward') : undefined
+  const resolution = createNavigationHistoryResolution({
+    store,
+    tabView: stores.tabView,
+    drafts: stores.drafts,
+    workspaceStore: stores.workspaceStore,
+    workspaceTitle: stores.workspaceTitle,
+    archivedWorkspaces: stores.archivedWorkspaces,
+    hasReplacementLocator: Boolean(actions.locateReplacement),
+    isNavigationBlocked: state.isNavigationBlocked,
   })
 
-  const resolvedHistoryEntries = createMemo<ResolvedNavigationHistoryList>(() => {
-    const list = store.listReachable(isEntryReachable)
-    return {
-      forward: list.forward.map(entry => resolveHistoryItem(entry, 'forward')),
-      current: list.current ? resolveHistoryItem(list.current, 'current') : undefined,
-      back: list.back.map(entry => resolveHistoryItem(entry, 'back')),
-    }
-  })
+  const {
+    workspaceLabel,
+    isEntryReachable,
+    isStepCandidate,
+    isNavigationBlocked,
+    canGoBack,
+    canGoForward,
+    backDestination,
+    forwardDestination,
+    resolvedHistoryEntries,
+  } = resolution
 
   const currentVisitId = (): string | undefined =>
     untrack(store.currentEntry)?.visitId
 
+  const abortActiveTraversal = () => {
+    if (activeAbortController) {
+      activeAbortController.abort()
+      activeAbortController = null
+    }
+    const active = untrack(store.activeTraversal)
+    if (active !== null)
+      store.abortStep(active.epoch)
+  }
+
+  const persistence = createNavigationHistoryPersistence({
+    store,
+    timers,
+    browserTabId: state.browserTabId,
+    isBootstrapped: state.isBootstrapped,
+    isDisposed: () => disposed,
+    saveDebounceMs,
+    onBrowserTabIdentityChanged: () => {
+      clearDwellTimer()
+      abortActiveTraversal()
+      store.reset()
+    },
+    canGoBack,
+    canGoForward,
+    isDesktopApp,
+    isMacPlatform,
+    syncMenuItemEnabled,
+  })
+
   const captureSubLocationForTarget = (target: HistoryTarget): TabSubLocation | undefined => {
     if (target.kind !== 'tab')
       return undefined
-    const live = untrack(() => opts.tabView.getById(target.tabType, target.tabId))
+    const live = untrack(() => stores.tabView.getById(target.tabType, target.tabId))
     if (!live)
       return undefined
-    return opts.captureSurfaceSubLocation(live)
+    return surfaces.captureSubLocation(live)
   }
 
   const captureDeparting = () => {
@@ -592,12 +412,12 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   }
 
   const getVisibleTabKeys = (): Set<string> => {
-    const wsId = untrack(opts.activeWorkspaceId)
+    const wsId = untrack(state.activeWorkspaceId)
     const keys = new Set<string>()
     if (!wsId)
       return keys
-    for (const tab of untrack(() => opts.tabView.forWorkspace(wsId))) {
-      if (untrack(() => opts.isTabVisible(tab)))
+    for (const tab of untrack(() => stores.tabView.forWorkspace(wsId))) {
+      if (untrack(() => state.isTabVisible(tab)))
         keys.add(tabKey(tab))
     }
     return keys
@@ -618,94 +438,34 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     setProvisionalAutoAckBlocked(nextBlocked)
   }
 
-  const abortActiveTraversal = () => {
-    if (activeAbortController) {
-      activeAbortController.abort()
-      activeAbortController = null
-    }
-    const active = untrack(store.activeTraversal)
-    if (active !== null)
-      store.abortStep(active.epoch)
-  }
-
   const resetAllState = (disableMacMenu: boolean) => {
     timers.clear()
     cancelDwell = null
     cancelAutoAck = null
     cancelTileHighlight = null
-    cancelSave = null
     clearBrowserFocusRaf()
-    clearModifierHold()
+    modifierHold.clear()
     abortActiveTraversal()
-    pendingArrivalSubLocation = null
+    scopedArrival = null
     autoAckPausedByBlur = false
-    setHydratedBrowserTabId(null)
     setHighlightedTileId(null)
     setProvisionalAutoAckBlocked(new Set<string>())
     store.reset()
-    if (disableMacMenu && isDesktopApp() && isMacPlatform()) {
-      syncedBackEnabled = false
-      syncedForwardEnabled = false
-      void syncMenuItemEnabled(GO_BACK_MENU_ID, false)
-      void syncMenuItemEnabled(GO_FORWARD_MENU_ID, false)
-    }
-  }
-
-  const flushSaveNow = () => {
-    clearSaveTimer()
-    if (disposed)
-      return
-    const tabId = untrack(opts.browserTabId)
-    if (!untrack(opts.isBootstrapped) || !tabId || untrack(hydratedBrowserTabId) !== tabId)
-      return
-    saveNavigationHistory(store.exportPersisted(tabId))
-  }
-
-  const scheduleSave = () => {
-    clearSaveTimer()
-    const tabId = untrack(opts.browserTabId)
-    if (disposed || !untrack(opts.isBootstrapped) || !tabId || untrack(hydratedBrowserTabId) !== tabId)
-      return
-    cancelSave = timers.after(saveDebounceMs, () => {
-      cancelSave = null
-      flushSaveNow()
-    })
-  }
-
-  const ensureHydrated = (tabId: string): boolean => {
-    if (disposed || !untrack(opts.isBootstrapped) || !tabId)
-      return false
-    const currentHydrated = untrack(hydratedBrowserTabId)
-    if (currentHydrated === tabId)
-      return true
-    const wasHydratedBefore = currentHydrated !== null
-    setHydratedBrowserTabId(tabId)
-    if (wasHydratedBefore) {
-      // Duplicated browser tab regenerated its identity after initial load:
-      // drop the inherited trail rather than overwriting the original tab's key.
-      clearDwellTimer()
-      clearSaveTimer()
-      abortActiveTraversal()
-      store.reset()
-    }
-    const loaded = loadNavigationHistory(tabId)
-    if (loaded)
-      store.hydratePersisted(loaded, tabId)
-    return true
+    persistence.reset(disableMacMenu)
   }
 
   // Canonical identity observer + one-time hydration + browserTabId change reset.
   createEffect(() => {
-    const bootstrapped = opts.isBootstrapped()
-    const tabId = opts.browserTabId()
-    const item = opts.displayedItem()
-    const wsId = opts.activeWorkspaceId()
+    const bootstrapped = state.isBootstrapped()
+    const tabId = state.browserTabId()
+    const item = state.displayedItem()
+    const wsId = state.activeWorkspaceId()
     if (disposed || !bootstrapped || !tabId)
       return
 
-    ensureHydrated(tabId)
+    persistence.ensureHydrated(tabId)
 
-    if (opts.isDeepLinkPending?.())
+    if (state.isDeepLinkPending?.())
       return
 
     if (restoringDepth > 0)
@@ -723,9 +483,9 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       }
     }
     else if (wsId) {
-      const hasTabs = untrack(() => opts.tabView.forWorkspace(wsId).length > 0)
+      const hasTabs = untrack(() => stores.tabView.forWorkspace(wsId).length > 0)
       const hasNonImplicitDraft = untrack(() =>
-        opts.drafts.all().some(d => d.workspaceId === wsId && !d.implicit && !d.hidden),
+        stores.drafts.all().some(d => d.workspaceId === wsId && !d.implicit && !d.hidden),
       )
       if (!hasTabs && !hasNonImplicitDraft)
         target = { kind: 'workspace', workspaceId: wsId }
@@ -734,11 +494,11 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     if (!target)
       return
 
-    const pendingSub = pendingArrivalSubLocation && isSameHistoryTarget(pendingArrivalSubLocation.target, target)
-      ? pendingArrivalSubLocation.subLocation
+    const pendingSub = scopedArrival && isSameHistoryTarget(scopedArrival.target, target)
+      ? scopedArrival.subLocation
       : undefined
-    if (pendingSub)
-      pendingArrivalSubLocation = null
+    if (pendingSub && scopedArrival)
+      scopedArrival.consumed = true
 
     const prev = untrack(store.currentEntry)
     const activeTraversal = untrack(store.activeTraversal)
@@ -778,41 +538,13 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       clearDwellTimer()
   })
 
-  // Debounced persistence effect.
-  createEffect(() => {
-    const bootstrapped = opts.isBootstrapped()
-    const tabId = opts.browserTabId()
-    const hydratedId = hydratedBrowserTabId()
-    store.entries()
-    store.committedIndex()
-    if (!bootstrapped || !tabId || hydratedId !== tabId)
-      return
-    scheduleSave()
-  })
-
   // Clear pending deferred browser focus if an overlay blocks navigation before the animation frame fires.
   createEffect(() => {
     if (isNavigationBlocked())
       clearBrowserFocusRaf()
   })
 
-  // macOS native Go menu enabled-state sync (independent per direction to skip redundant IPC calls).
-  createEffect(() => {
-    const back = canGoBack()
-    if (!isDesktopApp() || !isMacPlatform() || syncedBackEnabled === back)
-      return
-    syncedBackEnabled = back
-    void syncMenuItemEnabled(GO_BACK_MENU_ID, back)
-  })
-  createEffect(() => {
-    const forward = canGoForward()
-    if (!isDesktopApp() || !isMacPlatform() || syncedForwardEnabled === forward)
-      return
-    syncedForwardEnabled = forward
-    void syncMenuItemEnabled(GO_FORWARD_MENU_ID, forward)
-  })
-
-  // Window & document listeners for provisional dwell settle, auto-ack blur/focus, and pagehide flush.
+  // Window & document listeners for provisional dwell settle and auto-ack blur/focus.
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (PURE_MODIFIER_KEYS.has(e.key))
@@ -844,30 +576,16 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
         armAutoAckTimer()
     }
 
-    const handlePageHide = () => {
-      if (cancelSave !== null)
-        flushSaveNow()
-    }
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && cancelSave !== null)
-        flushSaveNow()
-    }
-
     document.addEventListener('keydown', handleKeyDown, true)
     document.addEventListener('pointerdown', handlePointerDown, true)
     window.addEventListener('blur', handleWindowBlur)
     window.addEventListener('focus', handleWindowFocus)
-    window.addEventListener('pagehide', handlePageHide)
-    document.addEventListener('visibilitychange', handleVisibilityChange)
 
     onCleanup(() => {
       document.removeEventListener('keydown', handleKeyDown, true)
       document.removeEventListener('pointerdown', handlePointerDown, true)
       window.removeEventListener('blur', handleWindowBlur)
       window.removeEventListener('focus', handleWindowFocus)
-      window.removeEventListener('pagehide', handlePageHide)
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
     })
   }
 
@@ -880,8 +598,8 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   }))
 
   // Account lifecycle teardown.
-  if (opts.onAccountEnd)
-    onCleanup(opts.onAccountEnd(() => resetAllState(true)))
+  if (lifecycle?.onAccountEnd)
+    onCleanup(lifecycle.onAccountEnd(() => resetAllState(true)))
   onCleanup(onStorageAccountChange(() => resetAllState(true)))
   onCleanup(onAccountDataDeleted(() => resetAllState(true)))
   onCleanup(() => {
@@ -890,7 +608,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   })
 
   const announceDestination = (direction: -1 | 1, label: string) => {
-    opts.setLocationStatus(
+    actions.setLocationStatus(
       direction < 0
         ? `Returned to ${label}`
         : `Moved forward to ${label}`,
@@ -907,17 +625,14 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     const { epoch, entry, direction } = stepResult
     const holdModifierFocus = source === 'keyboard' && Boolean(event && (event.altKey || event.metaKey || event.ctrlKey))
     if (holdModifierFocus)
-      activateModifierHold(null)
+      modifierHold.activate(null)
     else
-      clearModifierHold()
+      modifierHold.clear()
 
     const isStaleTraversal = () =>
       signal.aborted || disposed || untrack(store.activeTraversal)?.epoch !== epoch
 
-    const releaseUnclaimedHold = () => {
-      if (!signal.aborted && modifierHoldActive && deferredFocusTarget === null)
-        clearModifierHold()
-    }
+    const releaseUnclaimedHold = () => modifierHold.releaseIfUnclaimed(signal.aborted)
 
     const pruneAndAdvance = () => {
       const aborted = store.abortStep(epoch, { prune: true })
@@ -933,17 +648,17 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       focusTarget: DeferredFocusTarget,
       reveal: (shouldHoldFocus: boolean) => void,
     ): boolean => {
-      const shouldHoldFocus = holdModifierFocus && modifierHoldActive
+      const shouldHoldFocus = holdModifierFocus && modifierHold.isActive()
       const prevVisibleKeys = getVisibleTabKeys()
       clearBrowserFocusRaf()
       restoringDepth += 1
       try {
         batch(() => {
-          opts.onBeforeReveal?.()
+          actions.onBeforeReveal?.()
           if (shouldHoldFocus)
-            activateModifierHold(focusTarget)
+            modifierHold.activate(focusTarget)
           else
-            clearModifierHold()
+            modifierHold.clear()
           reveal(shouldHoldFocus)
           updateProvisionalAutoAckAfterReveal(prevVisibleKeys)
         })
@@ -959,41 +674,41 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       const target = entry.target
       switch (target.kind) {
         case 'tab': {
-          let liveTab = untrack(() => opts.tabView.getById(target.tabType, target.tabId))
+          let liveTab = untrack(() => stores.tabView.getById(target.tabType, target.tabId))
           if (!liveTab) {
             const shouldLoadArchive = untrack(() =>
               Boolean(
-                opts.archivedWorkspaces.archivedIds()?.has(target.workspaceHintId)
-                && !opts.archivedWorkspaces.layout(target.workspaceHintId),
+                stores.archivedWorkspaces.archivedIds()?.has(target.workspaceHintId)
+                && !stores.archivedWorkspaces.layout(target.workspaceHintId),
               ),
             )
             if (shouldLoadArchive) {
-              await opts.archivedWorkspaces.loadWorkspaceOfTab(target.tabId)
+              await stores.archivedWorkspaces.loadWorkspaceOfTab(target.tabId)
               if (isStaleTraversal()) {
                 store.abortStep(epoch)
                 releaseUnclaimedHold()
                 return
               }
-              liveTab = untrack(() => opts.tabView.getById(target.tabType, target.tabId))
+              liveTab = untrack(() => stores.tabView.getById(target.tabType, target.tabId))
             }
           }
-          if (!liveTab && target.tabType === TabType.AGENT && opts.locateReplacement) {
-            const replacementId = await opts.locateReplacement(target.tabId, signal)
+          if (!liveTab && target.tabType === TabType.AGENT && actions.locateReplacement) {
+            const replacementId = await actions.locateReplacement(target.tabId, signal)
             if (isStaleTraversal()) {
               store.abortStep(epoch)
               releaseUnclaimedHold()
               return
             }
             if (replacementId && replacementId !== target.tabId) {
-              liveTab = untrack(() => opts.tabView.getById(TabType.AGENT, replacementId))
+              liveTab = untrack(() => stores.tabView.getById(TabType.AGENT, replacementId))
               if (!liveTab) {
-                await opts.archivedWorkspaces.loadWorkspaceOfTab(replacementId)
+                await stores.archivedWorkspaces.loadWorkspaceOfTab(replacementId)
                 if (isStaleTraversal()) {
                   store.abortStep(epoch)
                   releaseUnclaimedHold()
                   return
                 }
-                liveTab = untrack(() => opts.tabView.getById(TabType.AGENT, replacementId))
+                liveTab = untrack(() => stores.tabView.getById(TabType.AGENT, replacementId))
               }
               if (liveTab) {
                 store.replaceTabId(target.tabId, liveTab.id, liveTab.workspaceId, liveTab.workerId)
@@ -1010,24 +725,24 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
             return
           }
 
-          const sameWorkspace = liveTab.workspaceId === untrack(opts.activeWorkspaceId)
-          const prevFocusedTile = untrack(opts.layoutStore.focusedTileId)
+          const sameWorkspace = liveTab.workspaceId === untrack(state.activeWorkspaceId)
+          const prevFocusedTile = untrack(stores.layoutStore.focusedTileId)
           const wasVisibleInOtherTile = sameWorkspace
             && Boolean(liveTab.tileId)
             && liveTab.tileId !== prevFocusedTile
-            && untrack(() => opts.isTabVisible(liveTab))
+            && untrack(() => state.isTabVisible(liveTab))
 
           const shouldHoldFocus = revealDestination(
             { kind: 'tab', tabType: liveTab.type, tabId: liveTab.id },
             (held) => {
               if (held)
-                opts.revealTab(liveTab, { focusElsewhere: true })
+                actions.revealTab(liveTab, { focusElsewhere: true })
               else
-                opts.revealTab(liveTab, { focusPrompt: opts.hasBlockingPrompt(liveTab) })
-              if (liveTab.tileId && opts.floatingWindowStore) {
-                const windowId = opts.floatingWindowStore.getWindowForTile(liveTab.tileId)
+                actions.revealTab(liveTab, { focusPrompt: state.hasBlockingPrompt(liveTab) })
+              if (liveTab.tileId && stores.floatingWindowStore) {
+                const windowId = stores.floatingWindowStore.getWindowForTile(liveTab.tileId)
                 if (windowId !== null)
-                  opts.floatingWindowStore.bringToFront(windowId)
+                  stores.floatingWindowStore.bringToFront(windowId)
               }
             },
           )
@@ -1040,7 +755,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
                 browserFocusRaf = null
                 if (signal.aborted || disposed || untrack(isNavigationBlocked))
                   return
-                const current = untrack(opts.displayedItem)
+                const current = untrack(state.displayedItem)
                 if (current?.kind !== 'crdt' || current.tab.type !== TabType.BROWSER || current.tab.id !== expectedTabId)
                   return
                 focusBrowser(expectedTabId)
@@ -1052,7 +767,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
             triggerTileHighlight(liveTab.tileId)
 
           if (entry.subLocation) {
-            await opts.restoreSurfaceSubLocation(liveTab, entry.subLocation, signal)
+            await surfaces.restoreSubLocation(liveTab, entry.subLocation, signal)
             if (isStaleTraversal()) {
               store.abortStep(epoch)
               return
@@ -1065,32 +780,32 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
         }
 
         case 'draft': {
-          const draft = untrack(() => opts.drafts.get(target.draftId))
+          const draft = untrack(() => stores.drafts.get(target.draftId))
           if (!draft || draft.implicit) {
             pruneAndAdvance()
             return
           }
 
-          const draftTileId = untrack(() => opts.drafts.effectiveTileId(draft))
-          const sameWorkspace = draft.workspaceId === untrack(opts.activeWorkspaceId)
-          const prevFocusedTile = untrack(opts.layoutStore.focusedTileId)
+          const draftTileId = untrack(() => stores.drafts.effectiveTileId(draft))
+          const sameWorkspace = draft.workspaceId === untrack(state.activeWorkspaceId)
+          const prevFocusedTile = untrack(stores.layoutStore.focusedTileId)
           const wasVisibleInOtherTile = sameWorkspace
             && Boolean(draftTileId)
             && draftTileId !== prevFocusedTile
-            && untrack(() => Boolean(opts.isDraftVisible?.(draft)))
+            && untrack(() => Boolean(state.isDraftVisible?.(draft)))
 
           revealDestination(null, () => {
-            if (draft.workspaceId && draft.workspaceId !== untrack(opts.activeWorkspaceId))
-              opts.showWorkspace(draft.workspaceId)
+            if (draft.workspaceId && draft.workspaceId !== untrack(state.activeWorkspaceId))
+              actions.showWorkspace(draft.workspaceId)
             if (draftTileId) {
-              opts.focusTile(draftTileId, draft.workspaceId)
-              if (opts.floatingWindowStore) {
-                const windowId = opts.floatingWindowStore.getWindowForTile(draftTileId)
+              actions.focusTile(draftTileId, draft.workspaceId)
+              if (stores.floatingWindowStore) {
+                const windowId = stores.floatingWindowStore.getWindowForTile(draftTileId)
                 if (windowId !== null)
-                  opts.floatingWindowStore.bringToFront(windowId)
+                  stores.floatingWindowStore.bringToFront(windowId)
               }
             }
-            opts.drafts.selectDraft(draft.id)
+            stores.drafts.selectDraft(draft.id)
           })
 
           if (wasVisibleInOtherTile && draftTileId)
@@ -1104,12 +819,12 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
         case 'workspace': {
           const needsArchiveLoad = untrack(() =>
             Boolean(
-              opts.archivedWorkspaces.archivedIds()?.has(target.workspaceId)
-              && !opts.archivedWorkspaces.layout(target.workspaceId),
+              stores.archivedWorkspaces.archivedIds()?.has(target.workspaceId)
+              && !stores.archivedWorkspaces.layout(target.workspaceId),
             ),
           )
           if (needsArchiveLoad) {
-            await opts.archivedWorkspaces.loadWorkspace(target.workspaceId)
+            await stores.archivedWorkspaces.loadWorkspace(target.workspaceId)
             if (isStaleTraversal()) {
               store.abortStep(epoch)
               releaseUnclaimedHold()
@@ -1117,8 +832,8 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
             }
           }
           const exists = untrack(() =>
-            opts.workspaceStore.state.workspaces.some(w => w.id === target.workspaceId)
-            || Boolean(opts.archivedWorkspaces.archivedIds()?.has(target.workspaceId)),
+            stores.workspaceStore.state.workspaces.some(w => w.id === target.workspaceId)
+            || Boolean(stores.archivedWorkspaces.archivedIds()?.has(target.workspaceId)),
           )
           if (!exists) {
             pruneAndAdvance()
@@ -1126,7 +841,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
           }
 
           revealDestination(null, () => {
-            opts.showWorkspace(target.workspaceId)
+            actions.showWorkspace(target.workspaceId)
           })
 
           announceDestination(direction, workspaceLabel(target.workspaceId) ?? 'Workspace')
@@ -1215,12 +930,13 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     tab: Tab,
     subLocation: TabSubLocation,
     cause: 'visit' | 'cycle' = 'visit',
+    options?: { skipDepartingCapture?: boolean },
   ) => {
     if (restoringDepth > 0)
       return
-    const tabId = untrack(opts.browserTabId)
+    const tabId = untrack(state.browserTabId)
     if (tabId)
-      ensureHydrated(tabId)
+      persistence.ensureHydrated(tabId)
     const target = tabTarget(tab)
     const activeTraversal = untrack(store.activeTraversal)
     if (
@@ -1234,25 +950,47 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     const isTargetCurrent = current !== undefined && isSameHistoryTarget(current.target, target)
     const isTargetActiveTraversal = activeTraversal !== null && isSameHistoryTarget(activeTraversal.entry.target, target)
     if (!isTargetCurrent && !isTargetActiveTraversal) {
-      // Queue for the upcoming tab arrival when the target tab is not displayed yet;
-      // if already displayed (for example right after account data deletion), record directly.
-      const displayed = untrack(opts.displayedItem)
+      const displayed = untrack(state.displayedItem)
       const isDisplayedTarget = displayed?.kind === 'crdt'
         && displayed.tab.type === tab.type
         && displayed.tab.id === tab.id
-      if (!isDisplayedTarget) {
-        pendingArrivalSubLocation = { target, subLocation }
+      if (!isDisplayedTarget)
         return
-      }
     }
     if (activeTraversal !== null)
       abortActiveTraversal()
-    captureDeparting()
+    if (!options?.skipDepartingCapture)
+      captureDeparting()
     store.arrive({ target, subLocation, cause })
     if (cause === 'cycle')
       armDwellTimer()
     else
       clearDwellTimer()
+  }
+
+  const withArrivalSubLocation = <T>(
+    tab: Tab,
+    subLocation: TabSubLocation,
+    fn: () => T,
+  ): T => {
+    const prev = scopedArrival
+    const next = { target: tabTarget(tab), subLocation, consumed: false }
+    scopedArrival = next
+    try {
+      return fn()
+    }
+    finally {
+      if (scopedArrival === next)
+        scopedArrival = prev
+      if (!next.consumed) {
+        const displayed = untrack(state.displayedItem)
+        const isDisplayedTarget = displayed?.kind === 'crdt'
+          && displayed.tab.type === tab.type
+          && displayed.tab.id === tab.id
+        if (isDisplayedTarget)
+          recordSubLocationJump(tab, subLocation, 'visit')
+      }
+    }
   }
 
   const promoteDraftToTab = (draftId: string, tab: PromotedTabInfo) => {
@@ -1306,12 +1044,12 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     onChatJumpCommitted: (agentId, before, after, cause) => {
       if (restoringDepth > 0)
         return
-      const tab = untrack(() => opts.tabView.getById(TabType.AGENT, agentId))
+      const tab = untrack(() => stores.tabView.getById(TabType.AGENT, agentId))
       if (!tab)
         return
-      const tabId = untrack(opts.browserTabId)
+      const tabId = untrack(state.browserTabId)
       if (tabId)
-        ensureHydrated(tabId)
+        persistence.ensureHydrated(tabId)
       const target = tabTarget(tab)
       const afterPos = after !== undefined ? savedScrollToChatHistoryPosition(after) : undefined
       const afterSub = afterPos !== undefined
@@ -1376,6 +1114,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     goForward,
     jumpToVisit,
     withCause,
+    withArrivalSubLocation,
     recordSubLocationJump,
     captureDeparting,
     promoteDraftToTab,

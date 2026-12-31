@@ -14,6 +14,19 @@ export const CORE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+q', command: 'app.quit', when: 'isDesktop' },
 ]
 
+// Command-level default `when` clauses for commands that either have no
+// physical default chord (`app.togglePinTab`, `app.showNavigationHistory`,
+// `chat.sendMessage`) or split their physical defaults across platform/host
+// conditions (`app.goBack`, `app.goForward`) so user overrides inherit a
+// platform-neutral clause instead of a platform-specific one.
+export const COMMAND_DEFAULT_WHEN: Readonly<Record<string, string>> = {
+  'app.togglePinTab': '!dialogOpen',
+  'app.goBack': '!dialogOpen',
+  'app.goForward': '!dialogOpen',
+  'app.showNavigationHistory': '!dialogOpen',
+  'chat.sendMessage': 'chatInputFocused',
+}
+
 // Workspace-scoped shortcuts. Bound by useShortcuts inside AppShell.
 export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   // --- App-level ---
@@ -28,7 +41,6 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+Alt+n', command: 'app.newWorkspace', when: '!dialogOpen' },
   { key: '$mod+u', command: 'app.openUsage', when: '!dialogOpen && (!terminalFocused || platform == "mac")' },
   { key: '$mod+Shift+o', command: 'app.toggleFloatingTab', when: '!dialogOpen' },
-  { key: '', command: 'app.togglePinTab', when: '!dialogOpen' },
   // Refresh New Tab precedes Refresh Directory Tree because `resolve` picks
   // the first matching binding: on a New Tab draft, `$mod+r` / `F5` refreshes
   // the launcher's workers, providers, selected catalog, Git info, shells, and
@@ -73,22 +85,19 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+Shift+p', command: 'app.commandPalette', when: '!dialogOpen && !browserFocused' },
 
   // Global navigation history
-  // First entry for each command is a platform-neutral empty-key template so
-  // user overrides inherit `!dialogOpen`. Never restrict on canGoBack/canGoForward:
-  // an unresolved chord would skip preventDefault() and let the host browser leave `/`.
-  { key: '', command: 'app.goBack', when: '!dialogOpen' },
+  // User overrides inherit `!dialogOpen` from `COMMAND_DEFAULT_WHEN`.
+  // Never restrict on canGoBack/canGoForward: an unresolved chord would skip
+  // preventDefault() and let the host browser leave `/`.
   { key: '$mod+BracketLeft', command: 'app.goBack', when: 'platform == "mac" && !dialogOpen' },
   { key: '$mod+ArrowLeft', command: 'app.goBack', when: 'platform == "mac" && !inputFocused && !editorFocused && !terminalFocused && !dialogOpen' },
   { key: 'Control+Minus', command: 'app.goBack', when: 'platform == "mac" && !terminalFocused && !dialogOpen' },
   { key: 'Alt+ArrowLeft', command: 'app.goBack', when: 'platform != "mac" && !terminalFocused && !dialogOpen' },
   { key: 'BrowserBack', command: 'app.goBack', when: '!dialogOpen && !isFirefoxWeb' },
-  { key: '', command: 'app.goForward', when: '!dialogOpen' },
   { key: '$mod+BracketRight', command: 'app.goForward', when: 'platform == "mac" && !dialogOpen' },
   { key: '$mod+ArrowRight', command: 'app.goForward', when: 'platform == "mac" && !inputFocused && !editorFocused && !terminalFocused && !dialogOpen' },
   { key: 'Control+Shift+Minus', command: 'app.goForward', when: 'platform == "mac" && !terminalFocused && !dialogOpen' },
   { key: 'Alt+ArrowRight', command: 'app.goForward', when: 'platform != "mac" && !terminalFocused && !dialogOpen' },
   { key: 'BrowserForward', command: 'app.goForward', when: '!dialogOpen && !isFirefoxWeb' },
-  { key: '', command: 'app.showNavigationHistory', when: '!dialogOpen' },
 
   // Page scrolling
   { key: 'Alt+PageUp', command: 'app.scrollActiveTabPageUp', when: '!dialogOpen' },
@@ -155,17 +164,10 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   // focus, the chord goes to the page.
   { key: '$mod+Enter', command: 'chat.advanceInputQueue', when: 'activeTabType == "agent" && chatInputEmpty && !terminalFocused && !browserFocused && !dialogOpen' },
 
-  // `chat.sendMessage` gives up its chord, because Enter and Cmd+Enter in the
-  // composer already send. It keeps its ENTRY, with an empty key, and that
-  // entry is load-bearing: `mergeKeybindings` gives a user override
-  // `when: o.when ?? def.when`, so a command absent from this table hands every
-  // rebinding of it a clause of `undefined`. The chord would then resolve
-  // EVERYWHERE, and `activateBindings` calls preventDefault for any binding
-  // that resolves -- so a user who bound Send Message to $mod+k would find
-  // $mod+k swallowed in the terminal and in every other surface, running a
-  // handler that finds no chat panel and does nothing. An empty key emits no
-  // binding of its own; see the branch in `mergeKeybindings`.
-  { key: '', command: 'chat.sendMessage', when: 'chatInputFocused' },
+  // `chat.sendMessage` keeps no physical default chord (Enter and Cmd+Enter in
+  // the composer already send), and declares its default `chatInputFocused`
+  // clause in `COMMAND_DEFAULT_WHEN` so a user rebinding never swallows the
+  // chord in terminals or other surfaces.
 
   // Quake terminal. `Ctrl` and not `$mod`, on every platform, and that is the
   // one place in this table where the difference is deliberate: macOS reserves
