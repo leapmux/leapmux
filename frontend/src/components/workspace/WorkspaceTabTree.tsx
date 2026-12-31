@@ -412,6 +412,7 @@ const TabLeaf: Component<{
       <Show when={props.childContext}>
         {ctx => <ChildContextButton context={ctx()} />}
       </Show>
+      <TabAttentionModeIndicator mode={props.tab.attentionMode} />
       <Show
         when={!isEditing()}
         fallback={(
@@ -431,7 +432,6 @@ const TabLeaf: Component<{
       <Show when={props.isActive && !isEditing()}>
         <Check size={14} class={css.groupIcon} aria-hidden="true" />
       </Show>
-      <TabAttentionModeIndicator mode={props.tab.attentionMode} />
       <Show when={props.tab.pinned}>
         <Tooltip text={bindHover ? undefined : 'Pinned'}>
           <PinnedMarker class={css.pin} testId="sidebar-tab-pin" />

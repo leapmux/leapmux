@@ -2968,7 +2968,7 @@ it('shows the terminal Worker and omits the host Worker on Usage and Artifacts L
   expect(libraryRow!.querySelector('[data-testid="worker-icon"]')).toBeNull()
 })
 
-it('renders data-attention-mode and muted/delegated indicators on desktop strip tabs and mobile sheet rows', () => {
+it('renders data-attention-mode and muted/delegated indicators before tab titles on desktop strip tabs and mobile sheet rows', () => {
   const normalAgent: Tab = {
     type: TabType.AGENT,
     id: 'a-normal',
@@ -3001,6 +3001,20 @@ it('renders data-attention-mode and muted/delegated indicators on desktop strip 
     agentStatus: AgentStatus.ACTIVE,
   }
 
+  const assertIndicatorBeforeTitle = (row: HTMLElement, mode: 'delegated' | 'muted', title: string) => {
+    expect(row).toHaveAttribute('data-attention-mode', mode)
+    const tabButton = within(row).getByRole('tab')
+    const icon = tabButton.querySelector(`.${tabBarStyles.tabIcon}`)!
+    const indicator = within(tabButton).getByTestId('tab-attention-mode')
+    const label = within(tabButton).getByText(title)
+    expect(icon).toBeTruthy()
+    expect(indicator).toHaveAttribute('data-attention-mode', mode)
+    expect(indicator.className).toContain(tabBarStyles.attentionModeIndicator)
+    expect(indicator.textContent).toBe('')
+    expect(icon.compareDocumentPosition(indicator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(indicator.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+
   const { unmount } = render(() => (
     <PreferencesProvider>
       <TabBar
@@ -3014,17 +3028,8 @@ it('renders data-attention-mode and muted/delegated indicators on desktop strip 
   const [normalRow, delegatedRow, mutedRow] = screen.getAllByTestId('tab')
   expect(normalRow).toHaveAttribute('data-attention-mode', 'normal')
   expect(within(normalRow!).queryByTestId('tab-attention-mode')).toBeNull()
-
-  expect(delegatedRow).toHaveAttribute('data-attention-mode', 'delegated')
-  const delegatedIndicator = within(delegatedRow!).getByTestId('tab-attention-mode')
-  expect(delegatedIndicator).toHaveAttribute('data-attention-mode', 'delegated')
-  expect(delegatedIndicator.className).toContain(tabBarStyles.attentionModeIndicator)
-  expect(delegatedIndicator.textContent).toBe('')
-
-  expect(mutedRow).toHaveAttribute('data-attention-mode', 'muted')
-  const mutedIndicator = within(mutedRow!).getByTestId('tab-attention-mode')
-  expect(mutedIndicator).toHaveAttribute('data-attention-mode', 'muted')
-  expect(mutedIndicator.className).toContain(tabBarStyles.attentionModeIndicator)
+  assertIndicatorBeforeTitle(delegatedRow!, 'delegated', 'Delegated child')
+  assertIndicatorBeforeTitle(mutedRow!, 'muted', 'Muted agent')
   unmount()
 
   const mobile = createMobileOverlayState()
@@ -3048,10 +3053,8 @@ it('renders data-attention-mode and muted/delegated indicators on desktop strip 
   const [sheetNormal, sheetDelegated, sheetMuted] = screen.getAllByTestId('tab-sheet-row')
   expect(sheetNormal).toHaveAttribute('data-attention-mode', 'normal')
   expect(within(sheetNormal!).queryByTestId('tab-attention-mode')).toBeNull()
-  expect(sheetDelegated).toHaveAttribute('data-attention-mode', 'delegated')
-  expect(within(sheetDelegated!).getByTestId('tab-attention-mode')).toHaveAttribute('data-attention-mode', 'delegated')
-  expect(sheetMuted).toHaveAttribute('data-attention-mode', 'muted')
-  expect(within(sheetMuted!).getByTestId('tab-attention-mode')).toHaveAttribute('data-attention-mode', 'muted')
+  assertIndicatorBeforeTitle(sheetDelegated!, 'delegated', 'Delegated child')
+  assertIndicatorBeforeTitle(sheetMuted!, 'muted', 'Muted agent')
 })
 
 it('renders pinned tabs with pin indicator, divider, disabled close menu item, and close protection', () => {

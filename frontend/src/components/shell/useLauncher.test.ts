@@ -239,6 +239,157 @@ describe('launch eligibility', () => {
     ])
   }))
 
+  it('keeps the selected base folder in binding.recent after creating a new worktree', () => withLauncher(async ({ a, drafts, launcher, metadata, publisher }) => {
+    vi.spyOn(workerAgent, 'openAgent').mockImplementation(async (workerId, request) => {
+      const id = request.creation!.tabId!
+      return create(OpenAgentResponseSchema, {
+        agent: {
+          workerId,
+          id,
+          workingDir: '/home/trustin/Workspaces/leapmux-worktrees/feat-1',
+        },
+        publication: publisher.publish(TabType.AGENT, id, { workerId }),
+      })
+    })
+    launcher.changeMode(a, 'agent')
+    drafts.edit(a.id, {
+      workingDir: '/home/trustin/Workspaces/leapmux',
+      directoryChoice: 'selected',
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'feat-1',
+        worktreeBranchError: null,
+        worktreeBaseBranch: 'refs/heads/main',
+      },
+    })
+    expect(await launcher.submit(a, {
+      workerId: 'host',
+      request: { workingDir: '/home/trustin/Workspaces/leapmux' },
+      onError: vi.fn(),
+    })).toBe(true)
+
+    // Publish additional worktree tabs so workspace MRU holds only worktree dirs.
+    for (let i = 1; i <= 5; i++) {
+      const id = `wt-tab-${i}`
+      publisher.publish(TabType.AGENT, id, { tileId: a.tileId, workerId: 'host' })
+      metadata.patch(id, { workingDir: `/home/trustin/Workspaces/leapmux-worktrees/feat-${i}` })
+    }
+    const nextDraft = launcher.open('agent')!
+    const binding = launcher.bind(nextDraft, 'agent')
+    expect(binding.recent).toContain('/home/trustin/Workspaces/leapmux')
+    expect(binding.recent).toContain('/home/trustin/Workspaces/leapmux-worktrees/feat-5')
+    expect(binding.recent[0]).toBe('/home/trustin/Workspaces/leapmux')
+
+    // Welcome drafts (no workspace yet) also surface recently used Worker folders
+    // and keep recent folders isolated per Worker.
+    const welcome = launcher.welcomeDraft()
+    drafts.editForm(welcome.id, 'agent', { workerId: 'host' }, false)
+    expect(launcher.bind(welcome, 'agent').recent).toEqual(['/home/trustin/Workspaces/leapmux'])
+    drafts.editForm(welcome.id, 'agent', { workerId: 'other' }, false)
+    expect(launcher.bind(welcome, 'agent').recent).toEqual([])
+  }))
+
+  it('records the base folder in binding.recent for a seeded worktree launch without overwriting launch-directory', () => withLauncher(async ({ a, drafts, launcher, metadata, publisher, selection, view }) => {
+    publisher.publish(TabType.AGENT, 'seed-tab', { tileId: a.tileId, workerId: 'host' })
+    metadata.patch('seed-tab', { workingDir: '/home/trustin/Workspaces/leapmux' })
+    selection.setActive(view.getAgentTab('seed-tab')!)
+    drafts.selectReal(a.tileId)
+
+    const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
+    const draft = launcher.open('agent')!
+    expect(draft.forms.agent.workingDir).toBe('/home/trustin/Workspaces/leapmux')
+    drafts.editForm(draft.id, 'agent', {
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'feat-seeded',
+        worktreeBranchError: null,
+        worktreeBaseBranch: 'refs/heads/main',
+      },
+    })
+    vi.spyOn(workerAgent, 'openAgent').mockImplementation(async (workerId, request) => {
+      const id = request.creation!.tabId!
+      return create(OpenAgentResponseSchema, {
+        agent: {
+          workerId,
+          id,
+          workingDir: '/home/trustin/Workspaces/leapmux-worktrees/feat-seeded',
+        },
+        publication: publisher.publish(TabType.AGENT, id, { workerId }),
+      })
+    })
+    expect(await launcher.submit(draft, {
+      workerId: 'host',
+      request: { workingDir: '/home/trustin/Workspaces/leapmux' },
+      onError: vi.fn(),
+    })).toBe(true)
+
+    expect(launchDirectoryWrites(write)).toEqual([])
+    const welcome = launcher.welcomeDraft()
+    drafts.editForm(welcome.id, 'agent', { workerId: 'host' }, false)
+    expect(launcher.bind(welcome, 'agent').recent).toContain('/home/trustin/Workspaces/leapmux')
+  }))
+
+  it.each([
+    { status: TerminalStatus.READY, seeded: false, expectedRecent: ['/home/trustin/Workspaces/leapmux'], writesLast: true },
+    { status: TerminalStatus.READY, seeded: true, expectedRecent: ['/home/trustin/Workspaces/leapmux'], writesLast: false },
+    { status: TerminalStatus.STARTUP_FAILED, seeded: false, expectedRecent: [], writesLast: false },
+  ])('handles Terminal worktree launch recent folder ($status, seeded=$seeded)', ({ status, seeded, expectedRecent, writesLast }) => withLauncher(async ({ a, drafts, launcher, metadata, publisher, selection, view }) => {
+    if (seeded) {
+      publisher.publish(TabType.AGENT, 'seed-tab', { tileId: a.tileId, workerId: 'host' })
+      metadata.patch('seed-tab', { workingDir: '/home/trustin/Workspaces/leapmux' })
+      selection.setActive(view.getAgentTab('seed-tab')!)
+      drafts.selectReal(a.tileId)
+    }
+    const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
+    let terminalId = ''
+    vi.spyOn(workerTerminal, 'openTerminal').mockImplementationOnce(async (workerId, request) => {
+      const target = create(OpenTerminalRequestSchema, request).target
+      if (target.case !== 'creation')
+        throw new Error('Expected ordinary Terminal creation.')
+      terminalId = target.value.tabId
+      return create(OpenTerminalResponseSchema, {
+        terminalId,
+        publication: publisher.publishCreation(TabType.TERMINAL, workerId, target.value),
+      })
+    })
+    const targetDraft = seeded ? launcher.open('terminal')! : a
+    if (!seeded) {
+      launcher.changeMode(targetDraft, 'terminal')
+      drafts.edit(targetDraft.id, {
+        workingDir: '/home/trustin/Workspaces/leapmux',
+        directoryChoice: 'selected',
+      })
+    }
+    drafts.editForm(targetDraft.id, 'terminal', {
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'term-wt',
+        worktreeBranchError: null,
+        worktreeBaseBranch: 'refs/heads/main',
+      },
+    })
+    expect(await launcher.submit(targetDraft, {
+      workerId: 'host',
+      request: { workingDir: '/home/trustin/Workspaces/leapmux' },
+      onError: vi.fn(),
+    })).toBe(true)
+
+    const welcome = launcher.welcomeDraft()
+    drafts.editForm(welcome.id, 'terminal', { workerId: 'host' }, false)
+    expect(launcher.bind(welcome, 'terminal').recent).toEqual([])
+
+    metadata.patch(terminalId, {
+      hydrated: true,
+      workingDir: '/home/trustin/Workspaces/leapmux-worktrees/term-wt',
+      terminalStatus: status,
+    })
+    await settle()
+    expect(launcher.bind(welcome, 'terminal').recent).toEqual(expectedRecent)
+    expect(launchDirectoryWrites(write)).toEqual(writesLast
+      ? [['launch-directory:host', '/home/trustin/Workspaces/leapmux']]
+      : [])
+  }))
+
   async function publishTerminal(
     { launcher, drafts, publisher }: LauncherHarness,
     draft: LauncherHarness['a'],

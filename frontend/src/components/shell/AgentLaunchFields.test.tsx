@@ -659,12 +659,19 @@ Run \`task test-no-docker\` without it.`
     fireEvent.change(attachInput)
 
     await waitFor(() => expect(screen.getAllByTestId('attachment-pill')).toHaveLength(2))
+    const composerBox = screen.getByTestId('launcher-box')
+    const strip = within(composerBox).getByTestId('attachment-strip')
+    const editor = within(composerBox).getByTestId('launcher-editor')
+    expect(strip.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByTestId('launch-agent')).toHaveTextContent('Send')
 
     // Switch to Command Code (no PDF support) -> submit blocks until unsupported file is removed.
     fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
     fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.COMMAND_CODE}`))
-    expect(await screen.findByTestId('launcher-incompatible-attachments')).toBeInTheDocument()
+    const incompatibleBanner = await screen.findByTestId('launcher-incompatible-attachments')
+    expect(incompatibleBanner).toBeInTheDocument()
+    expect(composerBox.contains(incompatibleBanner)).toBe(false)
+    expect(within(composerBox).getByTestId('attachment-strip')).toBeInTheDocument()
     expect(screen.getByTestId('launch-agent')).toBeDisabled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove Unsupported' }))

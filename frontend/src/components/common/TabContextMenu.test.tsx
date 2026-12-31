@@ -439,9 +439,11 @@ describe('TabContextMenu', () => {
     fireEvent.click(screen.getByTestId('tab-menu-attention-muted'))
     expect(onSetAttentionMode).toHaveBeenLastCalledWith(topLevelAgent, TabAttentionMode.MUTED)
 
-    // Ordinary child agent: shows Delegated to Parent (checked).
+    // Ordinary child agent: shows Delegated to Parent (checked) with the corner-left-up icon.
     setTab(childAgent)
-    expect(screen.getByTestId('tab-menu-attention-delegated')).toHaveAttribute('aria-checked', 'true')
+    const delegatedItem = screen.getByTestId('tab-menu-attention-delegated')
+    expect(delegatedItem).toHaveAttribute('aria-checked', 'true')
+    expect(delegatedItem.querySelector('svg')).toHaveClass('lucide-corner-left-up')
     expect(screen.getByTestId('tab-menu-attention-normal')).toHaveAttribute('aria-checked', 'false')
     fireEvent.click(screen.getByTestId('tab-menu-attention-normal'))
     expect(onSetAttentionMode).toHaveBeenLastCalledWith(childAgent, TabAttentionMode.NORMAL)

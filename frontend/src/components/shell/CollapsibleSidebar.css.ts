@@ -68,6 +68,12 @@ export const sidebarContent = style({
   flex: 1,
   minHeight: 0,
   overflow: 'auto',
+  // Disable browser scroll anchoring for windowed sidebar sections (Workspaces,
+  // Archived). Unmounting an off-screen place header shifts its spacer height
+  // into `padding-top` inside `childrenWrapper` without changing total height;
+  // scroll anchoring latches onto `childrenWrapper` and oscillates `scrollTop`
+  // backward during downward wheel scrolling.
+  overflowAnchor: 'none',
 })
 
 export const sidebarHeaderActions = style({

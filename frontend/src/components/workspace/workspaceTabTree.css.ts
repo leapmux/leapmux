@@ -7,6 +7,9 @@ import { CONTENT_START_VAR, contentStart, GROUP_LEVEL_VAR, ROW_LEVEL } from './w
 
 export const treeWrapper = style({
   paddingBottom: 'var(--space-2)',
+  // Exclude the entire windowed tree (place headers, `childrenWrapper`, and
+  // gap spacers) from CSS scroll anchoring in any scroll container.
+  overflowAnchor: 'none',
 })
 
 /** A row below a workspace. */

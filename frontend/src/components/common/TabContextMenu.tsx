@@ -3,7 +3,7 @@ import type { ContextMenuTargetProps, DropdownMenuProps } from '~/components/com
 import type { AgentRestartAction, Tab, TabDestination, TabItemOps, TabRoleMenu, TabRoleMenuGroup } from '~/stores/tab.types'
 import Bell from 'lucide-solid/icons/bell'
 import BellOff from 'lucide-solid/icons/bell-off'
-import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
+import CornerLeftUp from 'lucide-solid/icons/corner-left-up'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuDivider, DropdownMenuItemContent, DropdownMenuSectionHeader } from '~/components/common/DropdownMenu'
@@ -384,7 +384,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
                   kind="radio"
                   label="Delegated to Parent"
                   checked={effectiveTabAttentionMode({ attentionMode: props.attentionMode }) === TabAttentionMode.DELEGATED}
-                  leading={<CornerUpLeft size={12} aria-hidden="true" />}
+                  leading={<CornerLeftUp size={12} aria-hidden="true" />}
                   data-testid="tab-menu-attention-delegated"
                   onSelect={() => setMode()(TabAttentionMode.DELEGATED)}
                 />
