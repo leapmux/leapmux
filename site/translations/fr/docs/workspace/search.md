@@ -3,7 +3,7 @@ title: "Recherche"
 description: "Recherchez dans vos discussions, code, artefacts, mémoire partagée, brouillons et automatisations sur vos machines, ou du texte dans tout onglet."
 type: docs
 weight: 15
-source_blob: 8f8184b6f492cfbb966494a556dd38f076416755
+source_blob: aff4816d176226e7cb51bc1a0d0c97b7a65f4e97
 ---
 
 LeapMux indexe vos discussions, vos artefacts et le code de vos espaces de travail sur chaque Worker, et recherche directement dans la mémoire partagée, les brouillons de commentaires de relecture et les automatisations sur chaque Worker. Cette page explique comment ouvrir la recherche globale, ancrer le panneau de recherche à côté de vos tuiles, rechercher du texte dans un onglet, écrire des filtres de requête et gérer les index locaux.
@@ -20,7 +20,7 @@ Vous pouvez aussi ouvrir **Global Search** de deux autres façons :
 **Global Search** démarre dans la portée **This workspace**. Basculez le sélecteur de portée sur **Everywhere** pour rechercher dans tous les espaces de travail et sur tous les Workers en ligne.
 
 - Utilisez les onglets de domaine (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**) pour vous concentrer sur un seul type de résultat. **Chats** inclut les tentatives antérieures des onglets ouverts après basculement, portant l’étiquette **Earlier attempt**, et **Reviews** recherche dans les brouillons de commentaires sur les fichiers, les diffs, les citations, les artefacts, les discussions et les noms de fichiers des pièces jointes.
-- Filtrez par Worker ou basculez entre **Best Match** et **Newest** à l’aide des menus situés à côté du sélecteur de portée.
+- Filtrez par Worker ou basculez entre **Best match** et **Newest** à l’aide des menus situés à côté du sélecteur de portée.
 - Utilisez `↑` et `↓` pour parcourir les résultats et examiner le panneau d’aperçu.
 - Appuyez sur `Enter` pour ouvrir le résultat sélectionné. Appuyez sur `⌘Enter` / `Ctrl+Enter` ou cliquez sur **Dock Search** pour déplacer les résultats dans un panneau ancré à côté de vos tuiles.
 

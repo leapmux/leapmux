@@ -3,7 +3,7 @@ title: "검색"
 description: "모든 컴퓨터의 채팅, 코드, 아티팩트, 공유 메모리, 검토 의견 초안, 자동화를 검색하거나, 열려 있는 탭 안에서 텍스트를 찾는 방법을 설명합니다."
 type: docs
 weight: 15
-source_blob: 8f8184b6f492cfbb966494a556dd38f076416755
+source_blob: aff4816d176226e7cb51bc1a0d0c97b7a65f4e97
 ---
 
 LeapMux는 각 Worker에서 채팅, 아티팩트, 워크스페이스 코드를 인덱싱하며, 공유 메모리, 검토 의견 초안, 자동화는 각 Worker에서 직접 검색합니다. 이 페이지에서는 전체 검색을 여는 방법, 타일 옆에 검색 패널을 도킹하는 방법, 탭 하나 안에서 텍스트를 찾는 방법, 검색어 필터를 쓰는 방법, 로컬 인덱스를 관리하는 방법을 설명합니다.
@@ -20,7 +20,7 @@ macOS에서는 `⇧⌘F`, Windows와 Linux에서는 `Ctrl+Shift+F`를 눌러 **G
 **Global Search**는 **This workspace** 범위로 시작합니다. 모든 워크스페이스와 온라인 Worker에서 검색하려면 범위 선택 버튼을 **Everywhere**로 전환하세요.
 
 - 도메인 탭(**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**)을 사용하면 한 종류의 결과에 집중할 수 있습니다. **Chats**에는 열려 있는 탭의 이전 장애 조치 시도(**Earlier attempt** 레이블 표시)도 포함되며, **Reviews**는 파일, diff, 인용, 아티팩트, 채팅, 첨부 파일 이름 전반의 검토 의견 초안을 찾습니다.
-- 범위 선택 버튼 옆의 메뉴에서 Worker별로 필터링하거나 **Best Match**와 **Newest** 정렬을 전환하세요.
+- 범위 선택 버튼 옆의 메뉴에서 Worker별로 필터링하거나 **Best match**와 **Newest** 정렬을 전환하세요.
 - `↑`와 `↓`로 결과를 이동하며 미리 보기 영역을 확인하세요.
 - `Enter`를 누르면 선택한 결과가 열립니다. `⌘Enter` / `Ctrl+Enter`를 누르거나 **Dock Search**를 클릭하면 결과가 타일 옆에 도킹된 패널로 옮겨집니다.
 

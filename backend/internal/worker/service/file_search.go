@@ -139,8 +139,8 @@ func (svc *Service) handleSearchFiles(parentCtx context.Context, _ channel.Calle
 		return
 	}
 
-	matches := make([]*leapmuxv1.FileSearchMatch, 0, len(res.Matches))
-	for _, m := range res.Matches {
+	matches := make([]*leapmuxv1.FileSearchMatch, 0, len(res.LineMatches))
+	for _, m := range res.LineMatches {
 		matches = append(matches, &leapmuxv1.FileSearchMatch{
 			Path: strings.ToValidUTF8(m.RelPath, "\uFFFD"),
 			Line: int32(m.Line),

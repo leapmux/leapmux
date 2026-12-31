@@ -59,7 +59,7 @@ type CodeMatchResult struct {
 
 // MultiRootResult aggregates verified hits and diagnostics across roots.
 type MultiRootResult struct {
-	Matches            []CodeMatchResult
+	LineMatches        []CodeMatchResult
 	ScannedFiles       uint32
 	SkippedBinaryFiles uint32
 	SkippedLargeFiles  uint32
@@ -198,7 +198,7 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 	}
 
 	var out MultiRootResult
-	// Track (commonGitDir, relPath, contentHash) -> index in out.Matches for worktree collapsing.
+	// Track (commonGitDir, relPath, contentHash) -> index in out.LineMatches for worktree collapsing.
 	type dupKey struct {
 		commonDir string
 		relPath   string
@@ -219,7 +219,7 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 			out.Truncated = true
 		}
 
-		for _, m := range oc.res.Matches {
+		for _, m := range oc.res.LineMatches {
 			if !opts.IncludeAllWorktrees && oc.commonDir != oc.root {
 				k := dupKey{
 					commonDir: oc.commonDir,
@@ -228,7 +228,7 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 					lineHash:  hashString64(m.LineText),
 				}
 				if existingIdx, ok := dupIndex[k]; ok {
-					if out.Matches[existingIdx].RootPath != m.RootPath {
+					if out.LineMatches[existingIdx].RootPath != m.RootPath {
 						if dupWorktrees[existingIdx] == nil {
 							dupWorktrees[existingIdx] = make(map[string]struct{})
 						}
@@ -236,9 +236,9 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 					}
 					continue
 				}
-				dupIndex[k] = len(out.Matches)
+				dupIndex[k] = len(out.LineMatches)
 			}
-			out.Matches = append(out.Matches, CodeMatchResult{
+			out.LineMatches = append(out.LineMatches, CodeMatchResult{
 				LineMatch:    m,
 				CommonGitDir: oc.commonDir,
 			})
@@ -248,9 +248,9 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 	for idx, wtSet := range dupWorktrees {
 		n := len(wtSet)
 		if n == 1 {
-			out.Matches[idx].DuplicateSummary = "+1 other worktree"
+			out.LineMatches[idx].DuplicateSummary = "+1 other worktree"
 		} else if n > 1 {
-			out.Matches[idx].DuplicateSummary = fmt.Sprintf("+%d other worktrees", n)
+			out.LineMatches[idx].DuplicateSummary = fmt.Sprintf("+%d other worktrees", n)
 		}
 	}
 	return out, nil

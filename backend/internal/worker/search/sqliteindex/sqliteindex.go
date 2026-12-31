@@ -30,6 +30,16 @@ type Execer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
+// FileURI builds an escaped SQLite file: URI for dbPath with rawQuery pragmas.
+func FileURI(dbPath, rawQuery string) string {
+	return (&url.URL{
+		Scheme:   "file",
+		OmitHost: true,
+		Path:     filepath.ToSlash(dbPath),
+		RawQuery: rawQuery,
+	}).String()
+}
+
 // OpenWriterReader opens a single-writer / 4-reader WAL SQLite pool at dbPath
 // with 0600 file permissions, URI-escaped path, and immediate write transactions.
 func OpenWriterReader(ctx context.Context, dbPath, label string) (*sql.DB, *sql.DB, error) {
@@ -38,18 +48,8 @@ func OpenWriterReader(ctx context.Context, dbPath, label string) (*sql.DB, *sql.
 		_ = os.Chmod(dbPath, 0o600)
 	}
 	basePragmas := "_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=secure_delete(1)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_pragma=busy_timeout(5000)"
-	writerDSN := (&url.URL{
-		Scheme:   "file",
-		OmitHost: true,
-		Path:     filepath.ToSlash(dbPath),
-		RawQuery: basePragmas + "&_txlock=immediate",
-	}).String()
-	readerDSN := (&url.URL{
-		Scheme:   "file",
-		OmitHost: true,
-		Path:     filepath.ToSlash(dbPath),
-		RawQuery: basePragmas,
-	}).String()
+	writerDSN := FileURI(dbPath, basePragmas+"&_txlock=immediate")
+	readerDSN := FileURI(dbPath, basePragmas)
 	writer, err := sql.Open("sqlite", writerDSN)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open %s writer: %w", label, err)

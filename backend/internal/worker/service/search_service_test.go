@@ -2257,3 +2257,33 @@ func TestSearchService_RegexNarrowingAndLiteralPartialTokenSubstrings(t *testing
 		assert.Equal(t, tc.wantArtID, hits[0].GetArtifact().GetArtifactId())
 	}
 }
+
+func TestSearchOwnerGatesRefuseZeroAndForeignOwners(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	svc, _, _ := setupTestService(t)
+	svc.owner.Store(nil)
+	svc.Search = NewSearchEngine(t.TempDir(), svc.DB, svc.Agents.Registry())
+	t.Cleanup(func() { svc.Search.CloseDatabases() })
+
+	ownerA := userid.MustNew("owner-a")
+	ownerB := userid.MustNew("owner-b")
+
+	// Zero-owner engine and zero caller must fail closed on both OwnerMatches and ensureSearchOwnerReady.
+	assert.False(t, svc.Search.OwnerMatches(userid.UserID{}))
+	assert.False(t, svc.Search.OwnerMatches(ownerA))
+	assert.False(t, svc.ensureSearchOwnerReady(ctx, channel.Caller{UserID: userid.UserID{}}))
+	assert.False(t, svc.ensureSearchOwnerReady(ctx, channel.Caller{UserID: ownerA}))
+
+	// Once the Worker has registered ownerA, zero and foreign callers stay refused while ownerA initializes lazily.
+	svc.SetRegisteredBy(ownerA)
+	assert.False(t, svc.ensureSearchOwnerReady(ctx, channel.Caller{UserID: userid.UserID{}}))
+	assert.False(t, svc.ensureSearchOwnerReady(ctx, channel.Caller{UserID: ownerB}))
+	assert.True(t, svc.ensureSearchOwnerReady(ctx, channel.Caller{UserID: ownerA}))
+
+	// With ownerA applied, OwnerMatches accepts only ownerA and refuses zero and foreign callers.
+	assert.False(t, svc.Search.OwnerMatches(userid.UserID{}))
+	assert.False(t, svc.Search.OwnerMatches(ownerB))
+	assert.True(t, svc.Search.OwnerMatches(ownerA))
+}

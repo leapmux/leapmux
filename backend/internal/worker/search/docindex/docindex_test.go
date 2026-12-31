@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1268,7 +1269,11 @@ func TestDeepReviewClusterARegressions(t *testing.T) {
 	t.Run("TRAPS-3 SQLite URI escaping for ? and # paths", func(t *testing.T) {
 		t.Parallel()
 		wdb, _ := openTestWorkerDB(t)
-		specialDir := filepath.Join(t.TempDir(), "dir#with?special%chars")
+		dirName := "dir#with?special%chars"
+		if runtime.GOOS == "windows" {
+			dirName = "dir#with%20special%chars"
+		}
+		specialDir := filepath.Join(t.TempDir(), dirName)
 		store := docindex.NewStore(specialDir, wdb, providers.Registry())
 		defer func() { _ = store.Close() }()
 		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
@@ -1415,11 +1420,11 @@ func TestDeepReviewClusterARegressions(t *testing.T) {
 		roStore := docindex.NewStore(roDir, wdb, providers.Registry())
 		defer func() { _ = roStore.Close() }()
 		require.NoError(t, roStore.ApplyOwner(ctx, "user-1"))
-		searchDir := filepath.Dir(roStore.DBPath())
-		require.NoError(t, os.Chmod(searchDir, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(searchDir, 0o700) })
 
-		err := roStore.Rebuild(ctx)
+		// Cancel context so OpenWriterReader fails deterministically on every platform (including Windows and root).
+		canceledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		err := roStore.Rebuild(canceledCtx)
 		require.Error(t, err)
 		snap := roStore.Status(ctx)
 		assert.Equal(t, leapmuxv1.SearchIndexState_SEARCH_INDEX_STATE_ERROR, snap.State, "failed Rebuild must transition to ERROR, not stay REBUILDING")
@@ -1559,10 +1564,10 @@ func TestCompiledExpressionWholeWordPositiveRegexesAndSnippetSpan(t *testing.T) 
 		WholeWord:     true,
 	})
 	assert.Len(t, ce.PositiveRegexes(), 1, "only non-negated inline regexes belong in PositiveRegexes")
-	assert.True(t, ce.Matches("foo err_42 ok"))
-	assert.False(t, ce.Matches("foobar err_42 ok"), "wholeWord must reject substring match")
-	assert.False(t, ce.Matches("foo err_42x ok"), "wholeWord must reject regex match lacking word boundary")
-	assert.False(t, ce.Matches("foo err_42 skip_99"), "negated inline regex must still exclude")
+	assert.True(t, ce.MatchText("foo err_42 ok"))
+	assert.False(t, ce.MatchText("foobar err_42 ok"), "wholeWord must reject substring match")
+	assert.False(t, ce.MatchText("foo err_42x ok"), "wholeWord must reject regex match lacking word boundary")
+	assert.False(t, ce.MatchText("foo err_42 skip_99"), "negated inline regex must still exclude")
 
 	// BuildSnippetForByteSpan preserves UTF-8 rune boundaries around multibyte neighbors.
 	text := "가나다라 target 마바사아"
@@ -1655,25 +1660,25 @@ func TestAltitude5_AnalyzedVsSubstringAndVocabCompound(t *testing.T) {
 	ceTable := docindex.CompileExpressionWithOptions(query.Parse("table").Expr, docindex.CompileOptions{
 		AllowSubstring: false,
 	})
-	assert.False(t, ceTable.Matches("very comfortable chair"), "analyzed mode must reject substring 'table' inside 'comfortable'")
-	assert.True(t, ceTable.Matches("database table schema"), "analyzed mode must match real token 'table'")
+	assert.False(t, ceTable.MatchText("very comfortable chair"), "analyzed mode must reject substring 'table' inside 'comfortable'")
+	assert.True(t, ceTable.MatchText("database table schema"), "analyzed mode must match real token 'table'")
 
 	ceRunNotTable := docindex.CompileExpressionWithOptions(query.Parse("running -table").Expr, docindex.CompileOptions{
 		AllowSubstring: false,
 	})
-	assert.True(t, ceRunNotTable.Matches("running comfortably in a comfortable room"), "NOT -table must not exclude 'comfortable'")
+	assert.True(t, ceRunNotTable.MatchText("running comfortably in a comfortable room"), "NOT -table must not exclude 'comfortable'")
 
 	cePhrase := docindex.CompileExpressionWithOptions(query.Parse(`"he cat"`).Expr, docindex.CompileOptions{
 		AllowSubstring: false,
 	})
-	assert.False(t, cePhrase.Matches("bathe caterpillar"), "analyzed phrase must not match across word interiors")
-	assert.True(t, cePhrase.Matches("he cat jumped"), "analyzed phrase must match real token sequence")
+	assert.False(t, cePhrase.MatchText("bathe caterpillar"), "analyzed phrase must not match across word interiors")
+	assert.True(t, cePhrase.MatchText("he cat jumped"), "analyzed phrase must match real token sequence")
 
 	ceCompound := docindex.CompileExpressionWithOptions(query.Parse("datenbank").Expr, docindex.CompileOptions{
 		AllowSubstring: false,
 		VocabLookup:    store.VocabLookup(ctx),
 	})
-	assert.True(t, ceCompound.Matches("Datenbankverbindung stabil"), "VocabLookup must preserve Tier 4 compound matches")
+	assert.True(t, ceCompound.MatchText("Datenbankverbindung stabil"), "VocabLookup must preserve Tier 4 compound matches")
 
 	// 2. Pending-row merge uses AllowSubstring: false so pending rows match FTS5 semantics.
 	insertAgent(t, wdb, "ag-alt5", "", "ws-1", "ALT5 Agent", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
@@ -1714,7 +1719,7 @@ func TestAltitude5_AnalyzedVsSubstringAndVocabCompound(t *testing.T) {
 	ceSub := docindex.CompileExpressionWithOptions(query.Parse("table").Expr, docindex.CompileOptions{
 		AllowSubstring: true,
 	})
-	assert.True(t, ceSub.Matches("comfortable"))
+	assert.True(t, ceSub.MatchText("comfortable"))
 }
 
 func TestAltitude8_ArtifactMetaColumnPushdown(t *testing.T) {

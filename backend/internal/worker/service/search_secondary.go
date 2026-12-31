@@ -584,7 +584,7 @@ func (svc *Service) handleGetSearchIndexStatus(ctx context.Context, caller chann
 	_ = svc.ensureSearchOwnerReady(ctx, caller)
 	svc.Search.ownerMu.RLock()
 	defer svc.Search.ownerMu.RUnlock()
-	if !svc.Search.owner.MatchesUser(caller.UserID) {
+	if !svc.Search.ownerMatchesLocked(caller.UserID) {
 		sendPermissionDenied(sender, workerOwnerDenial)
 		return
 	}
@@ -619,7 +619,7 @@ func (svc *Service) handleManageSearchIndex(ctx context.Context, caller channel.
 		svc.Search.ownerMu.RLock()
 		defer svc.Search.ownerMu.RUnlock()
 	}
-	if !svc.Search.owner.MatchesUser(caller.UserID) {
+	if !svc.Search.ownerMatchesLocked(caller.UserID) {
 		sendPermissionDenied(sender, workerOwnerDenial)
 		return
 	}

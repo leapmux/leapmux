@@ -1631,9 +1631,9 @@ func (ce *CompiledExpression) collectRegexes(node *query.Node, negated bool) {
 	}
 }
 
-// Matches evaluates the compiled expression against text, reusing lazily
+// MatchText evaluates the compiled expression against text, reusing lazily
 // computed lowercasing, tokenization, stems, and phrase sequences across nodes.
-func (ce *CompiledExpression) Matches(text string) bool {
+func (ce *CompiledExpression) MatchText(text string) bool {
 	if ce == nil {
 		return true
 	}
@@ -1826,7 +1826,7 @@ func MatchesExpression(text string, node *query.Node, caseSensitive bool) bool {
 	if node == nil {
 		return true
 	}
-	return CompileExpression(node, caseSensitive).Matches(text)
+	return CompileExpression(node, caseSensitive).MatchText(text)
 }
 
 func matchesAnalyzedTermState(state *docEvalState, rawTerm string, vocabLookup func([]string) map[string]struct{}) bool {

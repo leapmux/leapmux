@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -187,7 +188,7 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 	if useIndex {
 		svc.Search.ownerMu.RLock()
 		defer svc.Search.ownerMu.RUnlock()
-		if !svc.Search.owner.MatchesUser(caller.UserID) {
+		if !svc.Search.ownerMatchesLocked(caller.UserID) {
 			stream.SendError(codes.PermissionDenied, workerOwnerDenial)
 			return
 		}
@@ -490,7 +491,11 @@ func (svc *Service) verifyArtifactGroupCandidate(
 			return nil, false
 		}
 	}
-	active, err := svc.Queries.CountActiveArtifactGroupContributors(ctx, dbCountGroupParams(owner, c.SourceID))
+	ownerUID, ownerOK := userid.New(owner)
+	if !ownerOK {
+		return nil, false
+	}
+	active, err := svc.Queries.CountActiveArtifactGroupContributors(ctx, dbCountGroupParams(ownerUID.String(), c.SourceID))
 	if err != nil {
 		return nil, false
 	}

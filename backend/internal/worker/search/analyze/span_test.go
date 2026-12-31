@@ -20,13 +20,28 @@ func TestFindLiteralSpan_UnicodeCaseFoldingAndBoundaries(t *testing.T) {
 	assert.Equal(t, -1, s)
 	assert.Equal(t, -1, e)
 
-	// Turkish dotted capital 'İ' (2 bytes in UTF-8, lowercases to 3 bytes 'i' + U+0307)
+	// Turkish dotted capital 'İ' (2 bytes in UTF-8, lowercases to 1-byte 'i' in Go)
 	// shifts subsequent offsets in lowered string; FindLiteralSpan must return exact
 	// original UTF-8 byte offsets of "needle" after 'İ'.
 	text := "prefix İstanbul needle suffix"
 	s, e = analyze.FindLiteralSpan(text, "NEEDLE", false, true)
 	require.GreaterOrEqual(t, s, 0)
 	assert.Equal(t, "needle", text[s:e])
+
+	// U+023A 'Ⱥ' (2 bytes in UTF-8, lowercases to 3-byte U+2C65 'ⱥ') grows byte length;
+	// FindLiteralSpan must return exact original UTF-8 byte offsets after 'Ⱥ'.
+	growing := "Ⱥ target"
+	s, e = analyze.FindLiteralSpan(growing, "TARGET", false, true)
+	require.GreaterOrEqual(t, s, 0)
+	assert.Equal(t, "target", growing[s:e])
+	assert.Equal(t, len("Ⱥ "), s)
+
+	// Kelvin sign 'K' (3 bytes in UTF-8, lowercases to 1-byte 'k') shrinks byte length.
+	kelvin := "Kelvin target"
+	s, e = analyze.FindLiteralSpan(kelvin, "TARGET", false, true)
+	require.GreaterOrEqual(t, s, 0)
+	assert.Equal(t, "target", kelvin[s:e])
+	assert.Equal(t, len("Kelvin "), s)
 
 	// Case-sensitive mode respects case and whole-word boundaries.
 	s, e = analyze.FindLiteralSpan("fooBar foo bar", "foo", true, true)

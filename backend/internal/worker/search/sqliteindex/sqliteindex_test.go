@@ -15,7 +15,16 @@ func TestOpenWriteReadAndRemoveWithURISpecialChars(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	dir := filepath.Join(t.TempDir(), "dir#with?special%20chars")
+	// Verify URI escaping for '#', '?', and '%' on every platform, including Windows
+	// where '?' is not permitted in filesystem directory names.
+	escapedURI := sqliteindex.FileURI("/tmp/dir#with?special%20chars/search.db", "_pragma=busy_timeout(5000)")
+	assert.Contains(t, escapedURI, "dir%23with%3Fspecial%2520chars/search.db?_pragma=busy_timeout(5000)")
+
+	dirName := "dir#with?special%20chars"
+	if runtime.GOOS == "windows" {
+		dirName = "dir#with%20special%chars"
+	}
+	dir := filepath.Join(t.TempDir(), dirName)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	dbPath := filepath.Join(dir, "search.db")
 

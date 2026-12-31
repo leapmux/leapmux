@@ -282,7 +282,7 @@ func (svc *Service) trySearchAgentMessagesFastPath(
 
 	svc.Search.ownerMu.RLock()
 	defer svc.Search.ownerMu.RUnlock()
-	if svc.Search.owner.IsZero() || !svc.Search.owner.MatchesUser(caller.UserID) {
+	if !svc.Search.ownerMatchesLocked(caller.UserID) {
 		return nil, false, false
 	}
 	snap := svc.Search.Docs.Status(ctx)

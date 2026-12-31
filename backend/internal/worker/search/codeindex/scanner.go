@@ -75,7 +75,7 @@ type ScanOptions struct {
 
 // ScanResult holds verified file matches and scan diagnostics.
 type ScanResult struct {
-	Matches            []LineMatch
+	LineMatches        []LineMatch
 	MatchedPaths       []string
 	ScannedFiles       uint32
 	ScannedBytes       uint64
@@ -731,7 +731,7 @@ func VerifyFiles(ctx context.Context, canonRoot string, singleFile bool, relFile
 		return int(a.Column) - int(b.Column)
 	})
 
-	res.Matches = matches
+	res.LineMatches = matches
 	res.ScannedFiles = scannedFiles.Load()
 	res.ScannedBytes = scannedBytes.Load()
 	res.SkippedBinaryFiles = skippedBinary.Load()

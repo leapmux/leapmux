@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func TestGitIgnoreLayeredRulesAndNonSkippedBuildDir(t *testing.T) {
 	require.NoError(t, err)
 
 	var gotPaths []string
-	for _, m := range res.Matches {
+	for _, m := range res.LineMatches {
 		gotPaths = append(gotPaths, m.RelPath)
 	}
 	assert.Contains(t, gotPaths, "keep.log", "negated !keep.log must be scanned")
@@ -86,7 +87,7 @@ func TestGitIgnoreLayeredRulesAndNonSkippedBuildDir(t *testing.T) {
 	})
 	require.NoError(t, err)
 	var allPaths []string
-	for _, m := range resAll.Matches {
+	for _, m := range resAll.LineMatches {
 		allPaths = append(allPaths, m.RelPath)
 	}
 	assert.Contains(t, allPaths, "debug.log")
@@ -125,7 +126,7 @@ func TestScannerBinaryUTF16LongLinesAndSymlinkContainment(t *testing.T) {
 		MatchMode: codeindex.LiteralMatcher{Needle: "escaped_secret_token"},
 	})
 	require.NoError(t, err)
-	assert.Empty(t, res.Matches)
+	assert.Empty(t, res.LineMatches)
 
 	// 2. UTF-16 LE and BE matched + binary counted.
 	res, err = codeindex.ScanRoot(ctx, codeindex.ScanOptions{
@@ -133,7 +134,7 @@ func TestScannerBinaryUTF16LongLinesAndSymlinkContainment(t *testing.T) {
 		MatchMode: codeindex.LiteralMatcher{Needle: "utf16_target_"},
 	})
 	require.NoError(t, err)
-	require.Len(t, res.Matches, 2)
+	require.Len(t, res.LineMatches, 2)
 	assert.Equal(t, uint32(1), res.SkippedBinaryFiles)
 
 	// 3. Long line beyond 16 KiB matched.
@@ -142,9 +143,9 @@ func TestScannerBinaryUTF16LongLinesAndSymlinkContainment(t *testing.T) {
 		MatchMode: codeindex.LiteralMatcher{Needle: "past_16k_marker"},
 	})
 	require.NoError(t, err)
-	require.Len(t, res.Matches, 1)
-	assert.Equal(t, "long.js", res.Matches[0].RelPath)
-	assert.Equal(t, uint32(1), res.Matches[0].Line)
+	require.Len(t, res.LineMatches, 1)
+	assert.Equal(t, "long.js", res.LineMatches[0].RelPath)
+	assert.Equal(t, uint32(1), res.LineMatches[0].Line)
 
 	// 4. MaxFileBytes skips huge.txt and counts SkippedLargeFiles.
 	res, err = codeindex.ScanRoot(ctx, codeindex.ScanOptions{
@@ -153,7 +154,7 @@ func TestScannerBinaryUTF16LongLinesAndSymlinkContainment(t *testing.T) {
 		MatchMode:    codeindex.LiteralMatcher{Needle: "long_match_token"},
 	})
 	require.NoError(t, err)
-	assert.Empty(t, res.Matches)
+	assert.Empty(t, res.LineMatches)
 	assert.GreaterOrEqual(t, res.SkippedLargeFiles, uint32(1))
 }
 
@@ -258,9 +259,9 @@ func TestCodeIndexGitWorktreeSharingSmudgeGuardCJKAndForgetRoot(t *testing.T) {
 		QueryText:        "uniqueTrigramToken",
 	})
 	require.NoError(t, err)
-	require.Len(t, res.Matches, 1)
-	assert.Equal(t, canonWT1, res.Matches[0].RootPath)
-	assert.Equal(t, "+1 other worktree", res.Matches[0].DuplicateSummary)
+	require.Len(t, res.LineMatches, 1)
+	assert.Equal(t, canonWT1, res.LineMatches[0].RootPath)
+	assert.Equal(t, "+1 other worktree", res.LineMatches[0].DuplicateSummary)
 
 	// With IncludeAllWorktrees=true, both worktrees return hits.
 	resAll, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
@@ -269,7 +270,7 @@ func TestCodeIndexGitWorktreeSharingSmudgeGuardCJKAndForgetRoot(t *testing.T) {
 		IncludeAllWorktrees: true,
 	})
 	require.NoError(t, err)
-	assert.Len(t, resAll.Matches, 2)
+	assert.Len(t, resAll.LineMatches, 2)
 
 	// Regex search using regexp/syntax required literals.
 	resRegex, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
@@ -278,8 +279,8 @@ func TestCodeIndexGitWorktreeSharingSmudgeGuardCJKAndForgetRoot(t *testing.T) {
 		Regex:     true,
 	})
 	require.NoError(t, err)
-	require.Len(t, resRegex.Matches, 1)
-	assert.Equal(t, "src/app.go", resRegex.Matches[0].RelPath)
+	require.Len(t, resRegex.LineMatches, 1)
+	assert.Equal(t, "src/app.go", resRegex.LineMatches[0].RelPath)
 
 	// 2-rune CJK/Hangul query via file_cjk_bigrams companion table.
 	resCJK, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
@@ -287,7 +288,7 @@ func TestCodeIndexGitWorktreeSharingSmudgeGuardCJKAndForgetRoot(t *testing.T) {
 		QueryText: "토큰",
 	})
 	require.NoError(t, err)
-	require.Len(t, resCJK.Matches, 1)
+	require.Len(t, resCJK.LineMatches, 1)
 
 	// Live working-tree edit in wt2 is found immediately without manual PromoteRoot.
 	require.NoError(t, os.WriteFile(filepath.Join(wt2, "src", "app.go"), []byte("package app\n// freshly_edited_in_wt2\n"), 0o600))
@@ -296,8 +297,8 @@ func TestCodeIndexGitWorktreeSharingSmudgeGuardCJKAndForgetRoot(t *testing.T) {
 		QueryText: "freshly_edited_in_wt2",
 	})
 	require.NoError(t, err)
-	require.Len(t, resDirty.Matches, 1)
-	assert.Equal(t, canonWT2, resDirty.Matches[0].RootPath)
+	require.Len(t, resDirty.LineMatches, 1)
+	assert.Equal(t, canonWT2, resDirty.LineMatches[0].RootPath)
 
 	// Forget both worktrees and verify zero entries/blobs/repos + zero orphans in FTS5 tables + code_paths integrity-check.
 	require.NoError(t, store.ForgetRoot(ctx, wt1))
@@ -365,23 +366,23 @@ func TestCodeIndex_VC1_ReopenWatchesRenameLinkedWorktreesAndNonGitReconcile(t *t
 			QueryText: "edited_nongit_token",
 		})
 		require.NoError(t, err)
-		require.Len(t, resEdited.Matches, 1)
-		assert.Equal(t, "a.go", resEdited.Matches[0].RelPath)
+		require.Len(t, resEdited.LineMatches, 1)
+		assert.Equal(t, "a.go", resEdited.LineMatches[0].RelPath)
 
 		resAdded, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
 			Roots:     []string{root},
 			QueryText: "added_nongit_token",
 		})
 		require.NoError(t, err)
-		require.Len(t, resAdded.Matches, 1)
-		assert.Equal(t, "b.go", resAdded.Matches[0].RelPath)
+		require.Len(t, resAdded.LineMatches, 1)
+		assert.Equal(t, "b.go", resAdded.LineMatches[0].RelPath)
 
 		resDeleted, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
 			Roots:     []string{root},
 			QueryText: "deleted_nongit_token",
 		})
 		require.NoError(t, err)
-		assert.Empty(t, resDeleted.Matches)
+		assert.Empty(t, resDeleted.LineMatches)
 	})
 
 	t.Run("reopen reattaches git metadata watches detects offline commits and survives atomic renames across linked worktrees", func(t *testing.T) {
@@ -423,8 +424,8 @@ func TestCodeIndex_VC1_ReopenWatchesRenameLinkedWorktreesAndNonGitReconcile(t *t
 			QueryText: "offline_commit_token",
 		})
 		require.NoError(t, err)
-		require.Len(t, resOffline.Matches, 1)
-		assert.Equal(t, "offline.go", resOffline.Matches[0].RelPath)
+		require.Len(t, resOffline.LineMatches, 1)
+		assert.Equal(t, "offline.go", resOffline.LineMatches[0].RelPath)
 
 		// 2. Two sequential commits on wt1 (each atomically renames .git/index) must both be observed via watches.
 		require.NoError(t, os.WriteFile(filepath.Join(wt1, "c1.go"), []byte("package p\n// commit_one_watch_token\n"), 0o600))
@@ -432,7 +433,7 @@ func TestCodeIndex_VC1_ReopenWatchesRenameLinkedWorktreesAndNonGitReconcile(t *t
 		runGit(t, ctx, wt1, "commit", "-m", "c1")
 		require.Eventually(t, func() bool {
 			r, err := store2.SearchRoots(ctx, codeindex.SearchRootOptions{Roots: []string{wt1}, QueryText: "commit_one_watch_token"})
-			return err == nil && len(r.Matches) == 1
+			return err == nil && len(r.LineMatches) == 1
 		}, 5*time.Second, 50*time.Millisecond, "first commit after reopen must be observed")
 
 		require.NoError(t, os.WriteFile(filepath.Join(wt1, "c2.go"), []byte("package p\n// commit_two_watch_token\n"), 0o600))
@@ -440,7 +441,7 @@ func TestCodeIndex_VC1_ReopenWatchesRenameLinkedWorktreesAndNonGitReconcile(t *t
 		runGit(t, ctx, wt1, "commit", "-m", "c2")
 		require.Eventually(t, func() bool {
 			r, err := store2.SearchRoots(ctx, codeindex.SearchRootOptions{Roots: []string{wt1}, QueryText: "commit_two_watch_token"})
-			return err == nil && len(r.Matches) == 1
+			return err == nil && len(r.LineMatches) == 1
 		}, 5*time.Second, 50*time.Millisecond, "second commit after atomic index rename must still be observed")
 
 		// 3. Commit in linked worktree wt2 (updating shared commonDir/refs/heads) must also be observed.
@@ -449,7 +450,7 @@ func TestCodeIndex_VC1_ReopenWatchesRenameLinkedWorktreesAndNonGitReconcile(t *t
 		runGit(t, ctx, wt2, "commit", "-m", "wt2 commit")
 		require.Eventually(t, func() bool {
 			r, err := store2.SearchRoots(ctx, codeindex.SearchRootOptions{Roots: []string{wt2}, QueryText: "linked_wt2_commit_token"})
-			return err == nil && len(r.Matches) == 1
+			return err == nil && len(r.LineMatches) == 1
 		}, 5*time.Second, 50*time.Millisecond, "commit in linked worktree wt2 must be observed")
 	})
 }
@@ -483,8 +484,8 @@ func TestCodeIndex_VC2_UntrackedHiddenFileExcludedWhenIncludeHiddenFalse(t *test
 		IncludeHidden: false,
 	})
 	require.NoError(t, err)
-	require.Len(t, res.Matches, 1)
-	assert.Equal(t, "visible.go", res.Matches[0].RelPath)
+	require.Len(t, res.LineMatches, 1)
+	assert.Equal(t, "visible.go", res.LineMatches[0].RelPath)
 }
 
 func TestCodeIndex_VC3_LRUEvictionShrinksDiskAndPreservesNewerRepo(t *testing.T) {
@@ -603,7 +604,7 @@ func TestCodeIndex_VC4_DifferentialParityNestedGitIgnoreTrackedBuildCJKFilterSmu
 		})
 		require.NoError(t, err)
 		var paths []string
-		for _, m := range res.Matches {
+		for _, m := range res.LineMatches {
 			paths = append(paths, m.RelPath)
 		}
 		assert.ElementsMatch(t, []string{"sub/keep.gen.go", "sub/ok.go"}, paths)
@@ -747,10 +748,10 @@ func TestCodeIndex_VC4_DifferentialParityNestedGitIgnoreTrackedBuildCJKFilterSmu
 					}
 					return out
 				}
-				assert.Equal(t, toSigs(refRes.Matches), toSigs(indexedRes.Matches), "indexed results must match live reference scan 100%%")
+				assert.Equal(t, toSigs(refRes.LineMatches), toSigs(indexedRes.LineMatches), "indexed results must match live reference scan 100%%")
 
 				var gotFiles []string
-				for _, m := range indexedRes.Matches {
+				for _, m := range indexedRes.LineMatches {
 					gotFiles = append(gotFiles, m.RelPath)
 				}
 				assert.Equal(t, tc.wantFiles, gotFiles)
@@ -812,23 +813,23 @@ func TestCodeIndex_SC1_GitSubdirectoryDirtyAndUntrackedReconciliation(t *testing
 		QueryText: "live_edited_sub_token",
 	})
 	require.NoError(t, err)
-	require.Len(t, resEdited.Matches, 1)
-	assert.Equal(t, "tracked.go", resEdited.Matches[0].RelPath)
+	require.Len(t, resEdited.LineMatches, 1)
+	assert.Equal(t, "tracked.go", resEdited.LineMatches[0].RelPath)
 
 	resUntracked, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
 		Roots:     []string{subDir},
 		QueryText: "live_untracked_sub_token",
 	})
 	require.NoError(t, err)
-	require.Len(t, resUntracked.Matches, 1)
-	assert.Equal(t, "untracked.go", resUntracked.Matches[0].RelPath)
+	require.Len(t, resUntracked.LineMatches, 1)
+	assert.Equal(t, "untracked.go", resUntracked.LineMatches[0].RelPath)
 
 	resOutside, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
 		Roots:     []string{subDir},
 		QueryText: "dirty_outside_token",
 	})
 	require.NoError(t, err)
-	assert.Empty(t, resOutside.Matches)
+	assert.Empty(t, resOutside.LineMatches)
 }
 
 func TestDeepReviewClusterBRegressions(t *testing.T) {
@@ -847,7 +848,11 @@ func TestDeepReviewClusterBRegressions(t *testing.T) {
 
 	t.Run("TRAPS-4 codeindex SQLite URI escaping for ? and # paths", func(t *testing.T) {
 		t.Parallel()
-		specialDir := filepath.Join(t.TempDir(), "code#dir?with%special")
+		dirName := "code#dir?with%special"
+		if runtime.GOOS == "windows" {
+			dirName = "code#dir%20with%special"
+		}
+		specialDir := filepath.Join(t.TempDir(), dirName)
 		store := codeindex.NewStore(specialDir)
 		defer func() { _ = store.Close() }()
 		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
@@ -861,11 +866,11 @@ func TestDeepReviewClusterBRegressions(t *testing.T) {
 		store := codeindex.NewStore(roDir)
 		defer func() { _ = store.Close() }()
 		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
-		searchDir := filepath.Dir(store.DBPath())
-		require.NoError(t, os.Chmod(searchDir, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(searchDir, 0o700) })
 
-		err := store.Rebuild(ctx)
+		// Cancel context so OpenWriterReader fails deterministically on every platform (including Windows and root).
+		canceledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		err := store.Rebuild(canceledCtx)
 		require.Error(t, err)
 		snap := store.Status(ctx)
 		assert.Equal(t, leapmuxv1.SearchIndexState_SEARCH_INDEX_STATE_ERROR, snap.State)
@@ -957,7 +962,7 @@ func TestDeepReviewClusterBRegressions(t *testing.T) {
 			QueryText: "small_lru_token",
 		})
 		require.NoError(t, err)
-		require.Len(t, resSmall.Matches, 1)
+		require.Len(t, resSmall.LineMatches, 1)
 		var afterMs int64
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT last_used_ms FROM code_repos LIMIT 1`).Scan(&afterMs))
 		assert.Greater(t, afterMs, beforeMs, "indexed search must update code_repos.last_used_ms")
@@ -968,8 +973,8 @@ func TestDeepReviewClusterBRegressions(t *testing.T) {
 			MaxFileBytes: 4 * 1024 * 1024,
 		})
 		require.NoError(t, err)
-		require.Len(t, resBig.Matches, 1, "MaxFileBytes > 2 MiB must bypass 2 MiB indexed fast path")
-		assert.Equal(t, "big.txt", resBig.Matches[0].RelPath)
+		require.Len(t, resBig.LineMatches, 1, "MaxFileBytes > 2 MiB must bypass 2 MiB indexed fast path")
+		assert.Equal(t, "big.txt", resBig.LineMatches[0].RelPath)
 	})
 
 	t.Run("SCAN-14 slash-named branch ref updates detected after reopen", func(t *testing.T) {
@@ -1008,7 +1013,7 @@ func TestDeepReviewClusterBRegressions(t *testing.T) {
 			QueryText: "slash_branch_offline_token",
 		})
 		require.NoError(t, err)
-		require.Len(t, res.Matches, 1, "nested refs/heads/feat/nested update must invalidate stale index")
+		require.Len(t, res.LineMatches, 1, "nested refs/heads/feat/nested update must invalidate stale index")
 	})
 }
 
@@ -1054,7 +1059,7 @@ func TestSearchRoots_BooleanFileLevelAndIndexParity_Altitude1(t *testing.T) {
 		require.NoError(t, err, "query %q", rawQuery)
 		seen := make(map[string]struct{})
 		var files []string
-		for _, m := range res.Matches {
+		for _, m := range res.LineMatches {
 			if _, ok := seen[m.RelPath]; !ok {
 				seen[m.RelPath] = struct{}{}
 				files = append(files, m.RelPath)

@@ -92,6 +92,12 @@ func (e *SearchEngine) ApplyOwner(ctx context.Context, uid userid.UserID) error 
 	return errors.Join(docErr, codeErr)
 }
 
+// ownerMatchesLocked reports whether the currently applied search owner matches
+// uid. Callers must hold e.ownerMu (read or write lock).
+func (e *SearchEngine) ownerMatchesLocked(uid userid.UserID) bool {
+	return e != nil && !uid.IsZero() && !e.owner.IsZero() && e.owner.MatchesUser(uid)
+}
+
 // OwnerMatches reports whether the currently applied search owner matches uid.
 func (e *SearchEngine) OwnerMatches(uid userid.UserID) bool {
 	if e == nil || uid.IsZero() {
@@ -99,7 +105,7 @@ func (e *SearchEngine) OwnerMatches(uid userid.UserID) bool {
 	}
 	e.ownerMu.RLock()
 	defer e.ownerMu.RUnlock()
-	return !e.owner.IsZero() && e.owner.MatchesUser(uid)
+	return e.ownerMatchesLocked(uid)
 }
 
 // StartBackgroundLoop starts the docindex dirty-queue drainer & backfill loop,
@@ -149,6 +155,10 @@ func (e *SearchEngine) CloseDatabases() {
 	}
 	e.ownerMu.Lock()
 	defer e.ownerMu.Unlock()
+	e.closeDatabasesLocked()
+}
+
+func (e *SearchEngine) closeDatabasesLocked() {
 	if e.Docs != nil {
 		_ = e.Docs.Close()
 	}
@@ -197,12 +207,20 @@ func (e *SearchEngine) invalidateMemoryCache() {
 
 // CloseSearchDatabases closes disposable search index databases once all
 // in-flight handlers have drained (mirroring FinalizeSemanticEvents).
+// When handlersFinished is false, WaitHandlers already logged the single
+// deadline warning; acquire ownerMu non-blockingly so a stuck search handler
+// cannot block process teardown.
 func (svc *Service) CloseSearchDatabases(handlersFinished bool) {
 	if svc == nil || svc.Search == nil {
 		return
 	}
 	if !handlersFinished {
-		slog.Warn("search: closing search databases after handler drain timeout")
+		if !svc.Search.ownerMu.TryLock() {
+			return
+		}
+		defer svc.Search.ownerMu.Unlock()
+		svc.Search.closeDatabasesLocked()
+		return
 	}
 	svc.Search.CloseDatabases()
 }
@@ -863,12 +881,12 @@ func (p searchQueryPlan) matches(text string) bool {
 		return matchesLiteralWithBoundary(text, p.parsed.Raw, p.caseSensitive, p.wholeWord)
 	}
 	if p.compiledExpr != nil {
-		return p.compiledExpr.Matches(text)
+		return p.compiledExpr.MatchText(text)
 	}
 	return docindex.CompileExpressionWithOptions(p.parsed.Expr, docindex.CompileOptions{
 		CaseSensitive: p.caseSensitive,
 		WholeWord:     p.wholeWord,
-	}).Matches(text)
+	}).MatchText(text)
 }
 
 // matchesAnyPositive reports whether text contains at least one positive literal

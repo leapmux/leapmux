@@ -259,6 +259,9 @@ var identityComparisonSites = map[string]string{
 	// name. The zero-refusing comparison keeps an undelivered owner from
 	// matching an unnamed caller.
 	"internal/worker/service.(*Service).OwnerUsername": "TestOwnerUsernameAnswersOnlyTheOwner",
+	// Search engine and handlers require a matching, nonzero owner before querying or mutating indexes.
+	"internal/worker/service.(*SearchEngine).ownerMatchesLocked": "TestSearchOwnerGatesRefuseZeroAndForeignOwners",
+	"internal/worker/service.(*Service).ensureSearchOwnerReady":  "TestSearchOwnerGatesRefuseZeroAndForeignOwners",
 	// The reap gate, and the most destructive comparison in either process: a
 	// false negative here closes a live agent/terminal and drops a worktree
 	// link. It decides whether an ABSENCE from the hub's owner-scoped response

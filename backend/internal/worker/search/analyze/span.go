@@ -1,6 +1,8 @@
 package analyze
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -102,16 +104,6 @@ func ForEachLiteralSpan(text, needle string, caseSensitive, wholeWord bool, fn f
 		origStart += w
 	}
 	lowText := lowBuf.String()
-	lowToOrigStart := make([]int, len(lowText)+1)
-	lowToOrigEnd := make([]int, len(lowText)+1)
-	for i := range lowToOrigStart {
-		lowToOrigStart[i] = -1
-		lowToOrigEnd[i] = -1
-	}
-	for _, sp := range spans {
-		lowToOrigStart[sp.lowStart] = sp.origStart
-		lowToOrigEnd[sp.lowEnd] = sp.origEnd
-	}
 
 	pos := 0
 	for pos <= len(lowText)-len(lowNeedle) {
@@ -121,8 +113,18 @@ func ForEachLiteralSpan(text, needle string, caseSensitive, wholeWord bool, fn f
 		}
 		mStart := pos + idx
 		mEnd := mStart + len(lowNeedle)
-		origStart := lowToOrigStart[mStart]
-		origEnd := lowToOrigEnd[mEnd]
+		origStart := -1
+		if si, ok := slices.BinarySearchFunc(spans, mStart, func(sp runeSpan, target int) int {
+			return cmp.Compare(sp.lowStart, target)
+		}); ok {
+			origStart = spans[si].origStart
+		}
+		origEnd := -1
+		if ei, ok := slices.BinarySearchFunc(spans, mEnd, func(sp runeSpan, target int) int {
+			return cmp.Compare(sp.lowEnd, target)
+		}); ok {
+			origEnd = spans[ei].origEnd
+		}
 		if origStart >= 0 && origEnd >= origStart && (!wholeWord || IsWordBoundary(text, origStart, origEnd)) {
 			if !fn(origStart, origEnd) {
 				return

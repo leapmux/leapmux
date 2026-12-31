@@ -314,6 +314,52 @@ test.describe('Global Search and Contextual Find', () => {
     expect(cliSearch.hits?.[0]?.segments?.length ?? 0).toBeGreaterThan(0)
     expect(cliSearch.hits?.[0]?.follow_up ?? '').toContain('leapmux ')
 
+    const showLocator = cliSearch.hits?.find(h => typeof h.locator === 'string' && h.locator.length > 0)?.locator
+    expect(showLocator).toBeTruthy()
+    const shownHit = await runCLI(cli, ['search', 'show', showLocator!, '--worker', workerId]) as Record<string, unknown>
+    expect(Object.keys(shownHit).length).toBeGreaterThan(0)
+
+    const artifactSearch = await runCLI(cli, [
+      'artifact',
+      'search',
+      'designSpecAlphaV1',
+      '--versions',
+      'all',
+      '--worker',
+      workerId,
+    ]) as SearchCLIOutput
+    expect(artifactSearch.hits?.some(h => h.title === 'Design Spec')).toBe(true)
+
+    const memorySearch = await runCLI(cli, [
+      'memory',
+      'search',
+      'retryDelayHorizon',
+      '--worker',
+      workerId,
+    ]) as SearchCLIOutput
+    expect(memorySearch.hits?.some(h => h.title === 'Retry delay horizon note')).toBe(true)
+
+    const searchStatus = await runCLI(cli, ['search', 'status', '--worker', workerId]) as {
+      stores?: Array<{ worker_id?: string, store?: string }>
+      domains?: Array<{ worker_id?: string, domain?: string }>
+    }
+    expect(searchStatus.stores?.some(s => s.worker_id === workerId && s.store === 'doc')).toBe(true)
+    expect(searchStatus.domains?.length ?? 0).toBeGreaterThan(0)
+
+    const searchRebuild = await runCLI(cli, [
+      'search',
+      'rebuild',
+      '--worker',
+      workerId,
+      '--domain',
+      'code',
+      '--action',
+      'rebuild',
+    ]) as {
+      stores?: Array<{ worker_id?: string, store?: string }>
+    }
+    expect(searchRebuild.stores?.some(s => s.worker_id === workerId && s.store === 'code')).toBe(true)
+
     const around = await runCLI(cli, [
       'agent',
       'messages',

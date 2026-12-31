@@ -3,8 +3,6 @@ package cmd
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -12,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/search/query"
 )
 
@@ -128,9 +127,7 @@ func translatedToExpected(tr TranslatedSearchFilters) filterConformanceExpected 
 
 func TestSearchFilterConformance_Altitude9AndDesign15(t *testing.T) {
 	t.Parallel()
-	_, thisFile, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	fixturePath := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "../../../../../testdata/search_filter_conformance.json"))
+	fixturePath := testutil.RepoPath(t, "testdata", "search_filter_conformance.json")
 	raw, err := os.ReadFile(fixturePath)
 	require.NoError(t, err)
 

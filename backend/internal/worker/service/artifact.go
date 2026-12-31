@@ -1019,7 +1019,7 @@ func (svc *Service) augmentArtifactFilterWithSearch(ctx context.Context, caller 
 	}
 
 	svc.Search.ownerMu.RLock()
-	if !svc.Search.owner.MatchesUser(caller.UserID) {
+	if !svc.Search.ownerMatchesLocked(caller.UserID) {
 		svc.Search.ownerMu.RUnlock()
 		return
 	}
@@ -1122,7 +1122,7 @@ func (svc *Service) verifyArtifactListRevisionCandidate(
 	}
 	extracted := decodeAndExtractArtifact(row)
 	combined := strings.TrimSpace(strings.Join([]string{row.title, row.summary, row.snapFileName, row.sourcePath, row.familyGrpPath, extracted.Body}, "\n"))
-	if !compiledExpr.Matches(combined) {
+	if !compiledExpr.MatchText(combined) {
 		return "", false
 	}
 	return row.artifactID, true
@@ -1158,7 +1158,11 @@ func (svc *Service) verifyArtifactListGroupCandidate(
 		}
 	}
 	if !direct {
-		active, countErr := svc.Queries.CountActiveArtifactGroupContributors(ctx, dbCountGroupParams(owner, groupID))
+		ownerUID, ownerOK := userid.New(owner)
+		if !ownerOK {
+			return false
+		}
+		active, countErr := svc.Queries.CountActiveArtifactGroupContributors(ctx, dbCountGroupParams(ownerUID.String(), groupID))
 		if countErr != nil || active == 0 {
 			return false
 		}
@@ -1168,7 +1172,7 @@ func (svc *Service) verifyArtifactListGroupCandidate(
 		return false
 	}
 	combined := strings.TrimSpace(strings.Join([]string{row.title, row.summary, row.relPath}, "\n"))
-	return compiledExpr.Matches(combined)
+	return compiledExpr.MatchText(combined)
 }
 
 func (svc *Service) setArtifactLibraryHidden(ctx context.Context, caller channel.Caller, artifactID string, hidden bool) error {

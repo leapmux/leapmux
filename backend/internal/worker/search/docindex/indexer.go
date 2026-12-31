@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	gendb "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -1870,8 +1871,12 @@ func (s *Store) loadArtifactGroupDocWithCache(ctx context.Context, q *gendb.Quer
 	if err != nil {
 		return DocInput{}, false, err
 	}
+	ownerUID, ok := userid.New(owner)
+	if !ok {
+		return DocInput{}, false, nil
+	}
 	active, err := q.CountActiveArtifactGroupContributors(ctx, gendb.CountActiveArtifactGroupContributorsParams{
-		OwnerUserID: owner,
+		OwnerUserID: ownerUID.String(),
 		GroupID:     groupID,
 	})
 	if err != nil {

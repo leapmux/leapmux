@@ -95,7 +95,7 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 	if useIndex {
 		svc.Search.ownerMu.RLock()
 		defer svc.Search.ownerMu.RUnlock()
-		if !svc.Search.owner.MatchesUser(caller.UserID) {
+		if !svc.Search.ownerMatchesLocked(caller.UserID) {
 			stream.SendError(codes.PermissionDenied, workerOwnerDenial)
 			return
 		}
@@ -178,8 +178,8 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 	}
 	nowMs := svc.Clock.Now().UnixMilli()
 
-	hits := make([]*leapmuxv1.SearchHit, 0, len(res.Matches))
-	for _, m := range res.Matches {
+	hits := make([]*leapmuxv1.SearchHit, 0, len(res.LineMatches))
+	for _, m := range res.LineMatches {
 		wsMatch := canonActive != "" && m.RootPath == canonActive
 		score := rank.ScoreCodeHit(m.RelPath, m.LineText, rankQuery, m.MatchStart, m.MatchEnd, m.TotalInFile, m.MtimeMs, nowMs)
 		segs := buildCodeLineSegments(m.LineText, m.MatchStart, m.MatchEnd, snippetChars)

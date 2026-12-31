@@ -115,7 +115,7 @@ func (svc *Service) handleSearchTranscripts(parentCtx context.Context, caller ch
 	if useIndex {
 		svc.Search.ownerMu.RLock()
 		defer svc.Search.ownerMu.RUnlock()
-		if !svc.Search.owner.MatchesUser(caller.UserID) {
+		if !svc.Search.ownerMatchesLocked(caller.UserID) {
 			stream.SendError(codes.PermissionDenied, workerOwnerDenial)
 			return
 		}
