@@ -3,7 +3,7 @@ title: "Browser-Tabs"
 description: "Echte Webseiten neben Ihren Agents: Bedienen Sie sie selbst oder sehen Sie einem Agent zu, fragen Sie etwas zu einem Element und melden Sie sich bei Bedarf an."
 type: docs
 weight: 10
-source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
+source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
 ---
 
 Ein **Browser-Tab** zeigt eine echte Webseite neben Ihren Agents. Sie und Ihre Agents verwenden die Seite gemeinsam: Entweder steuern Sie die Seite, und die Agents sehen zu, oder umgekehrt. Der Browser läuft auf dem Rechner Ihres Agents. `localhost` ist daher dieser Rechner. Den Entwicklungsserver eines Agents können Sie ohne Tunnel öffnen, auch auf einem Remote-Rechner.
@@ -31,7 +31,7 @@ Während Sie den Tab steuern, nimmt die Seite Ihre Klicks und Tastatureingaben e
 
 - **Mehrere Seiten:** Ein Browser-Tab enthält bis zu 16 Seiten. Ein Link, der ein neues Fenster öffnet, fügt eine Seite hinzu. Wechseln Sie zwischen den Seiten im Menü **Pages**, das die aktuelle Seite zeigt, zum Beispiel `p1`.
 - **Ein Smartphone-Layout testen:** Öffnen Sie **Viewport Size** und wählen Sie **390 × 844**. Mit **Fit to Pane** folgt die Seite wieder der Größe der Kachel.
-- **Zwei Konten gleichzeitig:** Jeder Browser-Tab hat eigene Cookies. Melden Sie sich in jedem Tab mit einem anderen Konto an.
+- **Zwei Konten gleichzeitig:** Jeder temporäre Browser-Tab hat eigene Cookies. Melden Sie sich in jedem Tab mit einem anderen Konto an oder verwenden Sie ein persistentes Profil (siehe unten).
 - **Dateien:** Wenn die Seite eine Datei anfordert, wählen Sie eine mit **From this device** oder **From Artifacts** aus. Sie können höchstens 8 Dateien auf einmal übergeben, mit insgesamt höchstens 15 MiB.
 - **Auf einem Smartphone:** Tippen Sie auf ein Textfeld, um etwas einzugeben. Wenn sich die Tastatur nicht öffnet, tippen Sie auf **Show Keyboard**. Die Seite lässt sich nicht mit zwei Fingern zoomen. **Select Element**, **Activity** und **Record** befinden sich im Menü **More** (`⋯`).
 
@@ -110,6 +110,21 @@ Eine Seite verwendet normalerweise das Netzwerk des Rechners, auf dem der Browse
 
 Führen Sie den Browser zum Beispiel auf Ihrem Laptop aus und verwenden Sie das Netzwerk eines Build-Servers, auf dem kein Browser laufen kann. Um das Netzwerk später zu wechseln, öffnen Sie einen neuen Tab.
 
+## Anmeldungen mit einem Profil behalten {#keep-sign-ins-with-a-profile}
+
+Standardmäßig startet ein Browser-Tab mit einem leeren Profil und vergisst seine Anmeldungen, wenn der Browser stoppt. Um Cookies und Local Storage über Inaktivitätsstopps und Neustarts des Rechners hinweg zu behalten, wählen Sie ein **persistentes Profil**:
+
+1. Klicken Sie auf **New Browser** (`⇧⌘B` / `Ctrl+Shift+B`), um den Browser-Launcher zu öffnen.
+2. Wählen Sie unter **Browser profile** ein vorhandenes Profil aus oder klicken Sie auf **Manage Profiles…**, um Profile auf diesem Worker zu erstellen, umzubenennen oder zu löschen.
+3. Klicken Sie auf **Open**.
+
+{{< screenshot src="browser-profiles" alt="Der Dialog Manage Browser Profiles mit persistenten Profilen, deren Leerlaufstatus sowie den Schaltflächen Rename und Delete" caption="Erstellen, benennen oder löschen Sie persistente Browser-Profile auf diesem Worker." >}}
+
+- **Immer nur ein Tab gleichzeitig:** Jedes Profil gehört auf seinem Worker immer nur zu einem Browser-Tab gleichzeitig. Öffnen Sie ein Profil nur, wenn kein anderer Tab es verwendet.
+- **Auf dem Worker gespeichert:** LeapMux bewahrt das Profilverzeichnis auf dem Worker auf, dem das Profil gehört. Wenn der Browser stoppt oder der Worker neu startet, bleibt das Profil erhalten.
+- **Löschen zum Bereinigen:** Klicken Sie in **Manage Profiles…** auf **Delete** (oder führen Sie `leapmux browser profile delete` aus), um das Profil und seine gespeicherten Browserdaten zu entfernen. Sie können ein Profil nicht löschen, solange ein Tab es verwendet.
+- **Browsersymbolleiste:** Ein Tab mit einem persistenten Profil zeigt den Profilnamen in der Browsersymbolleiste neben der Adressleiste an.
+
 ## Wenn der Browser stoppt {#when-the-browser-stops}
 
 Eine Seite läuft weiter, während Sie einen anderen Tab, einen anderen Workspace oder ein anderes Gerät verwenden. In diesen Fällen stoppt sie:
@@ -118,7 +133,7 @@ Eine Seite läuft weiter, während Sie einen anderen Tab, einen anderen Workspac
 - **Sie haben den Workspace archiviert.**
 - **LeapMux wurde auf diesem Rechner neu gestartet.**
 
-Wenn Sie den Tab wieder öffnen oder darin auf **Start Again** klicken, lädt LeapMux die letzte Adresse der aktuellen Seite. Die anderen Seiten des Tabs, die Anmeldungen und nicht gespeicherter Text sind verloren.
+Wenn Sie den Tab wieder öffnen oder darin auf **Start Again** klicken, lädt LeapMux die letzte Adresse der aktuellen Seite. Bei einem temporären Tab sind die anderen Seiten, die Anmeldungen und nicht gespeicherter Text verloren. Bei einem Tab mit einem persistenten Profil stehen dessen Cookies und Local Storage wieder zur Verfügung, sobald der Browser erneut startet.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 

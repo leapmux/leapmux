@@ -3,7 +3,7 @@ title: "로그인과 권한 상승"
 description: "LeapMux Hub에 로그인할 수 있는 사람, 비밀번호를 다시 묻는 이유, 사용자의 권한으로 작업할 수 있는 자격 증명과 각각의 유효 기간을 설명합니다."
 type: docs
 weight: 2
-source_blob: 30d39bdec60b9090448ce91140b0980ea68e39d2
+source_blob: 15b66a04c1edbcd1b31623d9c00368a50625f69c
 ---
 
 이 페이지에서는 세 가지 질문에 답합니다. 누가 로그인할 수 있는지, LeapMux가 때때로 비밀번호를 다시 묻는 이유는 무엇인지, 그리고 무엇이 얼마나 오래 사용자의 권한으로 작업할 수 있는지입니다.
@@ -111,6 +111,8 @@ Distributed 모드에서는 LeapMux Desktop이 이 과정을 위해 웹 브라�
 비밀번호는 이 목록에 없습니다. `account:write` 권한이 있는 앱은 등록 정보에서 권한 상승이 허용되어 있고 사용자가 브라우저에서 확인하면 비밀번호를 바꿀 수 있습니다. 나중에 그 앱의 접근 권한을 회수해도 바뀐 비밀번호는 그대로 남습니다. `account:write`와 권한 상승은 계정 전체를 맡길 수 있을 만큼 신뢰하는 앱에만 함께 허용하세요.
 
 `memory:write`와 `automation:write` 권한도 똑같이 신중하게 허용하세요. `memory:write` 권한이 있는 앱은 사용자의 모든 컴퓨터에서 에이전트가 따르는 [지침](/docs/workspace/shared-memory/)을 작성할 수 있고, `automation:write` 권한이 있는 앱은 앱의 연결이 끊긴 뒤에도 명령을 실행하고 에이전트를 시작하는 [자동화](/docs/automations/)를 예약할 수 있습니다.
+
+자동화 웹훅 수신 엔드포인트는 `automation:fire`(Doorbell 엔드포인트용) 또는 `automation:deposit`(Sealed Mailbox 엔드포인트용) 권한이 있는 OAuth 베어러 토큰만 허용하며, 브라우저 세션 쿠키는 항상 거부합니다. Worker에서 Web Push 구독과 메시징 채널을 관리하려면 `worker:admin` 권한이 있는 소유자의 직접 세션이 필요하며, 탭 안의 에이전트는 알림 채널을 만들거나 수정하거나 삭제할 수 없습니다.
 
 Hub가 이메일을 보낼 수 있고 사용자의 이메일 주소가 인증된 상태라면, 앱이 계정의 자격 증명을 받을 때마다, 그리고 Worker가 등록될 때마다 Hub가 이메일로 알려 줍니다. 비밀번호를 바꿔도 Worker의 접근 권한은 유지되므로, 모르는 Worker는 [등록을 해제하세요](/docs/machines/workers/#remove-a-machine).
 

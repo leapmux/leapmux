@@ -3,7 +3,7 @@ title: "Permitir que um agente use o navegador"
 description: "Com os comandos leapmux browser, um agente ou script abre uma página, lê o texto, clica, digita, verifica o resultado e pede que você faça login."
 type: docs
 weight: 6
-source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
+source_blob: 36b18b02d62a70c9dbc461c2ebfdfc7c622f68c8
 ---
 
 Com `leapmux browser`, um agente ou um script abre uma página da web, lê o conteúdo, interage com ela e verifica o resultado. A página aparece em uma [aba de navegador](/docs/workspace/browser/), que o usuário pode acompanhar. O uso principal é a verificação do trabalho do próprio agente: ele altera uma página, abre essa página e vê se ela funciona.
@@ -126,6 +126,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **Uma aba específica:** Adicione `--tab <tab>`. `leapmux browser list` exibe os IDs de todas as suas abas de navegador no Worker.
 - **Outro local:** `open --tile <tile>` cria a aba em um tile, `open --after <tab>` a cria depois de outra aba, e `open --focus` a traz para a frente.
 - **Outra máquina:** `open --worker <worker>` roda o navegador em outro Worker. `open --network <worker>` mantém o navegador no Worker dele e usa a rede de outro, portanto `localhost` é essa outra máquina.
+- **Perfil persistente:** `open --profile <profile>` abre a aba com um perfil nomeado naquele Worker para que os cookies e o armazenamento sejam mantidos quando o navegador é encerrado ou reiniciado. Gerencie perfis com `leapmux browser profile list`, `create`, `rename` e `delete`. Cada perfil atende uma aba por vez, e um agente pode observar ou controlar uma aba com perfil apenas enquanto o usuário deixa a aba sob o controle dos agentes.
 - **Fechar:** `leapmux browser close` fecha a aba padrão. Uma aba continua aberta quando o agente dela é fechado.
 
 ## Enviar e baixar arquivos {#upload-and-download-files}

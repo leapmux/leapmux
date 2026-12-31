@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
+source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
 ---
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
@@ -145,6 +145,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | Split Tile Vertically（垂直分割 tile） | `⇧⌘\` | `Ctrl+Shift+\` | 分割為左右兩欄。 |
 | Toggle Left Sidebar（切換左側邊欄） | `⇧⌘[` | `Ctrl+Shift+[` | |
 | Toggle Right Sidebar（切換右側邊欄） | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Overview（切換總覽） | `⇧⌘M` | `Ctrl+Shift+M` | 顯示正在工作的代理程式、需要處理的項目與活動摘要。 |
 | Scroll Active Tab Up One Page（將目前分頁向上捲動一頁） | `⌥PageUp` | `Alt+PageUp` | 適用於代理程式與終端機分頁。 |
 | Scroll Active Tab Down One Page（將目前分頁向下捲動一頁） | `⌥PageDown` | `Alt+PageDown` | 適用於代理程式與終端機分頁。 |
 

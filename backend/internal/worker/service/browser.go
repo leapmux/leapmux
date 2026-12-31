@@ -61,6 +61,7 @@ func registerBrowserHandlers(o ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceCaptureBrowserReportProcedure, dispatchTracked, svc.handleCaptureBrowserReport)
 	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceCaptureBrowserViewportMatrixProcedure, dispatchTracked, svc.handleCaptureBrowserViewportMatrix)
 	registerBrowserEvidenceHandlers(o, svc)
+	registerBrowserProfileHandlers(o, svc)
 }
 
 // browserActor derives the controller role from the authenticated caller.
@@ -70,13 +71,22 @@ func browserActor(caller channel.Caller) browser.Actor {
 
 // browserCall is a call that resolved its tab.
 type browserCall struct {
-	ctx     context.Context
-	release func()
-	owner   userid.UserID
-	actor   browser.Actor
-	tabID   string
-	session browserSession
-	stored  browserRow
+	ctx                       context.Context
+	release                   func()
+	owner                     userid.UserID
+	actor                     browser.Actor
+	tabID                     string
+	session                   browserSession
+	stored                    browserRow
+	expectedProfileAgent      string
+	expectedProfileGeneration string
+	profileName               string
+}
+
+func (c *browserCall) state() *leapmuxv1.BrowserState {
+	state := c.session.State()
+	state.ProfileName = c.profileName
+	return state
 }
 
 // browserRow is a BROWSER tab's stored row, decoded.
@@ -136,7 +146,8 @@ func (svc *Service) defaultBrowserTab(ctx context.Context, caller channel.Caller
 			slog.Warn("browser: skip an unreadable tab row", "tab_id", row.TabID, "error", err)
 			continue
 		}
-		if (browserRow{row: row, payload: payload.GetBrowser()}).matchesAgent(caller.SourceTabID) {
+		stored := browserRow{row: row, payload: payload.GetBrowser()}
+		if stored.matchesAgent(caller.SourceTabID) && (stored.payload.GetProfileId() == "" || svc.browserProfileAccess(caller, stored) != nil) {
 			return row.TabID, true, nil
 		}
 	}
@@ -245,6 +256,25 @@ func (svc *Service) resolveBrowserTabCore(ctx context.Context, caller channel.Ca
 	if err != nil {
 		return nil, "", err
 	}
+	var grant context.Context
+	if row.payload.GetProfileId() != "" && !svc.isBrowserProfileOwner(caller) {
+		grant = svc.browserProfileAccess(caller, row)
+		if grant == nil {
+			return nil, "", errBrowserProfileAccess
+		}
+	}
+	var profileName string
+	if profileID := row.payload.GetProfileId(); profileID != "" {
+		ownerID, ok := userid.OwnerFilter(caller.UserID)
+		if !ok {
+			return nil, "", browserRefusal(codes.PermissionDenied, browserProfileOwnerRequired)
+		}
+		profile, err := svc.Queries.GetBrowserProfile(ctx, db.GetBrowserProfileParams{ID: profileID, OwnerUserID: ownerID})
+		if err != nil {
+			return nil, "", browserProfileWriteError(err)
+		}
+		profileName = profile.Name
+	}
 	var docs *browser.DocumentStore
 	if row.payload.GetOffline() && svc.DataDir != "" {
 		docs, err = browser.NewDocumentStore(svc.DataDir, tabID)
@@ -262,6 +292,8 @@ func (svc *Service) resolveBrowserTabCore(ctx context.Context, caller channel.Ca
 		Restored:        row.row.CreatedAt.Before(svc.startedAt),
 		Offline:         row.payload.GetOffline(),
 		Documents:       docs,
+		ProfileID:       row.payload.GetProfileId(),
+		BoundAgentID:    profileBoundAgent(row.payload),
 	})
 	if err != nil {
 		return nil, "", err
@@ -277,12 +309,27 @@ func (svc *Service) resolveBrowserTabCore(ctx context.Context, caller channel.Ca
 	}
 	if !row.row.WorkspaceArchived && !pendingCreation {
 		svc.browserTabs.rememberInputMeta(tabID, browserInputMeta{
-			owner:  caller.UserID,
-			routed: row.payload.GetNetworkWorkerId() != "",
+			owner:    caller.UserID,
+			routed:   row.payload.GetNetworkWorkerId() != "",
+			profiled: row.payload.GetProfileId() != "",
 		})
 	}
-	callCtx, release := svc.browserTabs.beginUse(ctx, caller.UserID, tabID, scope, refuseArchivedRead)
-	return &browserCall{ctx: callCtx, release: release, owner: caller.UserID, actor: actor, tabID: tabID, session: session, stored: row}, row.row.WorkingDir, nil
+	callCtx, release := svc.browserTabs.beginUse(ctx, caller.UserID, tabID, scope, refuseArchivedRead, !caller.IsDirectAccount())
+	if grant != nil {
+		var cancel context.CancelCauseFunc
+		callCtx, cancel = context.WithCancelCause(callCtx)
+		stop := context.AfterFunc(grant, func() { cancel(errBrowserProfileAccess) })
+		if grant.Err() != nil {
+			cancel(errBrowserProfileAccess)
+		}
+		releaseUse := release
+		release = func() {
+			stop()
+			cancel(nil)
+			releaseUse()
+		}
+	}
+	return &browserCall{ctx: callCtx, release: release, owner: caller.UserID, actor: actor, tabID: tabID, session: session, stored: row, profileName: profileName}, row.row.WorkingDir, nil
 }
 
 // resolveBrowserTab finds an account-owned browser tab and registers its
@@ -765,15 +812,46 @@ func (svc *Service) handleSetBrowserControl(ctx context.Context, caller channel.
 		return
 	}
 	defer call.release()
+	call.expectedProfileAgent = req.GetExpectedBoundAgentId()
+	call.expectedProfileGeneration = req.GetExpectedProfileSessionId()
+	svc.setResolvedBrowserControl(call, caller, req.GetController(), sender)
+}
+
+func (svc *Service) setResolvedBrowserControl(call *browserCall, caller channel.Caller, controller leapmuxv1.BrowserController, sender channel.ResponseWriter) {
 	unlock, allowed := svc.lockBrowserMutation(call, sender)
 	if !allowed {
 		return
 	}
+	if controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT {
+		current, found, err := svc.readBrowserRow(call.ctx, caller, call.tabID)
+		if err == nil && (!found || current.payload.GetBoundAgentId() != call.stored.payload.GetBoundAgentId() ||
+			current.payload.GetOwnerTabId() != call.stored.payload.GetOwnerTabId()) {
+			err = browserRefusal(codes.FailedPrecondition, "the browser tab binding changed")
+		}
+		if err != nil {
+			unlock()
+			call.sendError(sender, err)
+			return
+		}
+		if current.payload.GetProfileId() != "" {
+			err := svc.handBackBrowserProfile(call, caller, current)
+			unlock()
+			if err != nil {
+				call.sendError(sender, err)
+				return
+			}
+			call.respond(sender, &leapmuxv1.SetBrowserControlResponse{Controller: controller})
+			return
+		}
+	}
+	if call.stored.payload.GetProfileId() != "" {
+		svc.browserTabs.cancelUses(caller.UserID, call.tabID, errBrowserProfileAccess, func(use *browserUse) bool { return use.delegated })
+	}
 	// Taking control cancels the agent's action in flight before the new
 	// controller is published (Session.SetController).
-	call.session.SetController(req.GetController())
+	call.session.SetController(controller)
 	unlock()
-	sendProtoResponse(sender, &leapmuxv1.SetBrowserControlResponse{Controller: req.GetController()})
+	sendProtoResponse(sender, &leapmuxv1.SetBrowserControlResponse{Controller: controller})
 }
 
 func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Caller, req *leapmuxv1.BindBrowserTabRequest, sender channel.ResponseWriter) {
@@ -789,26 +867,38 @@ func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Cal
 	}
 	unlock := svc.browserTabs.lock(tabID)
 	defer unlock()
-	if _, _, err := svc.readAndValidateBrowserRowLocked(
+	row, _, err := svc.readAndValidateBrowserRowLocked(
 		ctx, caller, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false, false, "no browser tab %s",
-	); err != nil {
+	)
+	if err != nil {
 		sendBrowserError(sender, err)
 		return
 	}
-	agentID := req.GetAgentId()
-	if agentID != "" {
-		// The agent may run on another Worker of the user.
-		if err := svc.checkBrowserBinding(ctx, "agent_id", agentID); err != nil {
-			sendBrowserError(sender, err)
-			return
-		}
+	if row.payload.GetProfileId() != "" && !svc.isBrowserProfileOwner(caller) {
+		sendBrowserError(sender, browserRefusal(codes.PermissionDenied, browserProfileOwnerRequired))
+		return
 	}
-	_, err := svc.updateBrowserPayloadLocked(ctx, caller.UserID, tabID, func(p *leapmuxv1.BrowserTabPayload) bool {
+	agentID := req.GetAgentId()
+	var profiled bool
+	if svc.beforeBrowserBindingWriteFn != nil {
+		svc.beforeBrowserBindingWriteFn(tabID)
+	}
+	_, err = svc.updateBrowserPayloadLocked(ctx, caller.UserID, tabID, func(q *db.Queries, p *leapmuxv1.BrowserTabPayload) (bool, error) {
+		if err := svc.checkBrowserBinding(ctx, q, caller.UserID, "agent_id", agentID); err != nil {
+			return false, err
+		}
 		if p.GetBoundAgentId() == agentID {
-			return false
+			return false, nil
+		}
+		profiled = p.GetProfileId() != ""
+		if profiled {
+			if session := svc.registeredBrowserSession(caller.UserID, tabID); session != nil {
+				session.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+			}
+			svc.browserTabs.cancelUses(caller.UserID, tabID, errBrowserProfileAccess, func(use *browserUse) bool { return use.delegated })
 		}
 		p.BoundAgentId = agentID
-		return true
+		return true, nil
 	})
 	if errors.Is(err, errBrowserTabGone) {
 		sendBrowserError(sender, browserRefusal(codes.NotFound, "no browser tab %s", tabID))
@@ -817,6 +907,11 @@ func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Cal
 	if err != nil {
 		sendBrowserError(sender, err)
 		return
+	}
+	if profiled {
+		if session := svc.registeredBrowserSession(caller.UserID, tabID); session != nil {
+			session.SetProfileBinding(agentID)
+		}
 	}
 	sendProtoResponse(sender, &leapmuxv1.BindBrowserTabResponse{})
 }
@@ -831,6 +926,10 @@ func (svc *Service) resolveFastBrowserInput(ctx context.Context, caller channel.
 	}
 	meta, callCtx, release, ok := svc.browserTabs.beginFastInputUse(ctx, caller.UserID, tabID)
 	if !ok {
+		return nil, nil, false
+	}
+	if meta.profiled && !svc.isBrowserProfileOwner(caller) {
+		release()
 		return nil, nil, false
 	}
 	if meta.routed && !caller.Allows(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN) {
@@ -1067,8 +1166,10 @@ func (svc *Service) handleListBrowserTabs(ctx context.Context, caller channel.Ca
 		}, sender)
 		if ok {
 			defer call.release()
+			summary := browserTabSummary(call.stored, call.session)
+			summary.ProfileName = call.profileName
 			call.respond(sender, &leapmuxv1.ListBrowserTabsResponse{Tabs: []*leapmuxv1.BrowserTabSummary{
-				browserTabSummary(call.stored, call.session),
+				summary,
 			}})
 		}
 		return
@@ -1091,6 +1192,7 @@ func (svc *Service) handleListBrowserTabs(ctx context.Context, caller channel.Ca
 		return
 	}
 	resp := &leapmuxv1.ListBrowserTabsResponse{}
+	var profiles map[string]string
 	for _, row := range rows {
 		payload, err := decodeTabPayload(row.Payload)
 		if err != nil {
@@ -1098,8 +1200,26 @@ func (svc *Service) handleListBrowserTabs(ctx context.Context, caller channel.Ca
 			continue
 		}
 		stored := browserRow{row: row, payload: payload.GetBrowser()}
+		if stored.payload.GetProfileId() != "" && !svc.isBrowserProfileOwner(caller) && svc.browserProfileAccess(caller, stored) == nil {
+			continue
+		}
 		session := svc.registeredBrowserSession(caller.UserID, row.TabID)
-		resp.Tabs = append(resp.Tabs, browserTabSummary(stored, session))
+		summary := browserTabSummary(stored, session)
+		if summary.GetProfileId() != "" {
+			if profiles == nil {
+				ownerProfiles, err := svc.Queries.ListBrowserProfiles(ctx, owner)
+				if err != nil {
+					sendBrowserError(sender, err)
+					return
+				}
+				profiles = make(map[string]string, len(ownerProfiles))
+				for _, row := range ownerProfiles {
+					profiles[row.BrowserProfile.ID] = row.BrowserProfile.Name
+				}
+			}
+			summary.ProfileName = profiles[summary.GetProfileId()]
+		}
+		resp.Tabs = append(resp.Tabs, summary)
 	}
 	sendProtoResponse(sender, resp)
 }
@@ -1117,6 +1237,7 @@ func browserTabSummary(stored browserRow, session browserSession) *leapmuxv1.Bro
 		Controller:   leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER,
 		Url:          p.GetUrl(),
 		Title:        p.GetTitle(),
+		ProfileId:    p.GetProfileId(),
 	}
 	if p.GetOwnerTabId() != "" {
 		summary.Controller = leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
@@ -1231,7 +1352,7 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 	defer unsubscribe()
 	picks, unsubscribePicks := call.session.SubscribePicks()
 	defer unsubscribePicks()
-	if !sendBrowserEvent(sender, &leapmuxv1.BrowserEvent{Event: &leapmuxv1.BrowserEvent_State{State: call.session.State()}}) {
+	if !sendBrowserEvent(sender, &leapmuxv1.BrowserEvent{Event: &leapmuxv1.BrowserEvent_State{State: call.state()}}) {
 		return
 	}
 	var opening sync.WaitGroup
@@ -1261,7 +1382,7 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 			_ = sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true})
 			return
 		case <-changes:
-			if !sendBrowserEvent(sender, &leapmuxv1.BrowserEvent{Event: &leapmuxv1.BrowserEvent_State{State: call.session.State()}}) {
+			if !sendBrowserEvent(sender, &leapmuxv1.BrowserEvent{Event: &leapmuxv1.BrowserEvent_State{State: call.state()}}) {
 				return
 			}
 		case pick := <-picks:

@@ -201,6 +201,10 @@ CREATE TABLE agents (
     -- that the user opened. It serves the index below.
     spawned_by_agent_id  TEXT NOT NULL GENERATED ALWAYS AS (coalesce(json_extract(opened_by_agents, '$[0].id'), '')) VIRTUAL,
     forked_from_agent_id TEXT NOT NULL DEFAULT '',
+    replaces_agent_id TEXT NOT NULL DEFAULT '',
+    replaced_by_agent_id TEXT NOT NULL DEFAULT '',
+    attempt_number INTEGER NOT NULL DEFAULT 1
+        CHECK (typeof(attempt_number) = 'integer') CHECK (attempt_number >= 1),
     -- The agents that opened this one, as a JSON array of {id, provider}, the
     -- nearest first, then the agent that opened that one, and so on. The list never
     -- changes. It is stored whole, because an agent of another Worker has no row
@@ -429,6 +433,10 @@ CREATE INDEX idx_messages_span_id ON messages(agent_id, agent_session_id, span_i
 -- (agent_id, ORDER BY seq ASC) scan of landmarks from the index alone.
 -- The literal 3 is MESSAGE_COMPLETION_ERROR; TestLandmarkIndexOrdinal pins it.
 CREATE INDEX idx_messages_landmark ON messages(agent_id, seq, landmark_kind, completion, created_at)
+    WHERE landmark_kind IS NOT NULL OR completion = 3;
+-- Serves time-window queries across all agents. TestDigestLandmarkIndexOrdinal pins the predicate.
+CREATE INDEX idx_messages_landmark_time
+    ON messages(created_at, agent_id, seq, landmark_kind, completion)
     WHERE landmark_kind IS NOT NULL OR completion = 3;
 CREATE UNIQUE INDEX idx_messages_idempotency_key
     ON messages(agent_id, agent_session_id, idempotency_key) WHERE idempotency_key <> '';
@@ -2069,7 +2077,134 @@ CREATE TABLE usage_quota_refresh_state (
     updated_at           DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+CREATE TABLE agent_failovers (
+  id TEXT PRIMARY KEY CHECK (id <> ''),
+  request_id TEXT NOT NULL CHECK (request_id <> ''),
+  owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+  worker_id TEXT NOT NULL CHECK (worker_id <> ''),
+  hub_authority_id TEXT NOT NULL CHECK (hub_authority_id <> ''),
+  old_agent_id TEXT NOT NULL CHECK (old_agent_id <> ''),
+  new_agent_id TEXT NOT NULL UNIQUE CHECK (new_agent_id <> ''),
+  -- AgentProvider and AgentFailoverState ordinals. TestEnumColumnsRejectFractionalOrdinals verifies the columns.
+  target_provider INTEGER NOT NULL CHECK (typeof(target_provider) = 'integer') CHECK (target_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
+  state INTEGER NOT NULL CHECK (typeof(state) = 'integer') CHECK (state BETWEEN 1 AND 6),
+  request_payload BLOB NOT NULL,
+  publication_request BLOB,
+  response_payload BLOB,
+  error_text TEXT NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE (owner_user_id, worker_id, hub_authority_id, request_id)
+);
+CREATE UNIQUE INDEX idx_agent_failovers_open_source
+  ON agent_failovers(owner_user_id, worker_id, hub_authority_id, old_agent_id) WHERE state BETWEEN 1 AND 4;
+
+CREATE TABLE browser_profiles (
+  id TEXT PRIMARY KEY CHECK (id <> ''),
+  owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+  name TEXT NOT NULL CHECK (name <> ''),
+  created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  deleting BOOLEAN NOT NULL DEFAULT FALSE CHECK (deleting IN (0, 1)),
+  UNIQUE (owner_user_id, name)
+);
+CREATE TABLE browser_profile_reservations (
+  profile_id TEXT PRIMARY KEY REFERENCES browser_profiles(id) ON DELETE RESTRICT,
+  tab_id TEXT NOT NULL UNIQUE CHECK (tab_id <> ''),
+  releasing BOOLEAN NOT NULL DEFAULT FALSE CHECK (releasing IN (0, 1))
+);
+
+CREATE TABLE automation_webhook_secrets (
+  automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL CHECK (event_id <> ''),
+  secret_bytes BLOB NOT NULL CHECK (length(secret_bytes) >= 16),
+  updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (automation_id, event_id)
+);
+
+CREATE TABLE automation_webhook_deliveries (
+  id TEXT PRIMARY KEY CHECK (id <> ''),
+  automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL CHECK (event_id <> ''),
+  delivery_key TEXT NOT NULL DEFAULT '',
+  -- Protobuf ordinals. The enum column tests pin both ranges.
+  mode INTEGER NOT NULL CHECK (typeof(mode) = 'integer') CHECK (mode BETWEEN 1 AND 2),
+  status INTEGER NOT NULL CHECK (typeof(status) = 'integer') CHECK (status BETWEEN 1 AND 7),
+  detail TEXT NOT NULL DEFAULT '',
+  run_id TEXT NOT NULL DEFAULT '',
+  received_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE TABLE automation_mailbox_receipts (
+  mailbox_id TEXT PRIMARY KEY CHECK (mailbox_id <> ''),
+  expires_at DATETIME NOT NULL
+);
+CREATE INDEX idx_automation_mailbox_receipts_expires ON automation_mailbox_receipts(expires_at);
+CREATE INDEX idx_automation_webhook_deliveries_lookup
+  ON automation_webhook_deliveries(automation_id, event_id, received_at DESC);
+CREATE INDEX idx_automation_webhook_deliveries_dedup
+  ON automation_webhook_deliveries(automation_id, event_id, delivery_key)
+  WHERE delivery_key <> '';
+CREATE INDEX idx_automation_webhook_deliveries_received
+  ON automation_webhook_deliveries(received_at);
+
+CREATE TABLE web_push_vapid_keys (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  public_key BLOB NOT NULL CHECK (length(public_key) = 65),
+  private_key BLOB NOT NULL CHECK (length(private_key) = 32),
+  subject TEXT NOT NULL CHECK (subject <> ''),
+  created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE web_push_subscriptions (
+  id TEXT PRIMARY KEY CHECK (id <> ''),
+  owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+  endpoint TEXT NOT NULL UNIQUE CHECK (endpoint <> ''),
+  p256dh BLOB NOT NULL CHECK (length(p256dh) = 65),
+  auth BLOB NOT NULL CHECK (length(auth) = 16),
+  label TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  last_sent_at DATETIME,
+  last_error TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE messaging_action_tokens (
+  token TEXT PRIMARY KEY CHECK (token <> ''),
+  channel_id TEXT NOT NULL CHECK (channel_id <> ''),
+  agent_id TEXT NOT NULL CHECK (agent_id <> ''),
+  request_id TEXT NOT NULL CHECK (request_id <> ''),
+  claim_token TEXT NOT NULL CHECK (claim_token <> ''),
+  action TEXT NOT NULL CHECK (action <> ''),
+  option_value TEXT NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  expires_at DATETIME NOT NULL
+);
+CREATE INDEX idx_messaging_action_tokens_expires ON messaging_action_tokens(expires_at);
+
+CREATE TABLE messaging_sent_cards (
+  channel_id TEXT NOT NULL CHECK (channel_id <> ''),
+  agent_id TEXT NOT NULL CHECK (agent_id <> ''),
+  request_id TEXT NOT NULL CHECK (request_id <> ''),
+  claim_token TEXT NOT NULL CHECK (claim_token <> ''),
+  external_channel_id TEXT NOT NULL CHECK (external_channel_id <> ''),
+  external_message_id TEXT NOT NULL CHECK (external_message_id <> ''),
+  created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (channel_id, agent_id, request_id, claim_token)
+);
+CREATE INDEX idx_messaging_sent_cards_created ON messaging_sent_cards(created_at);
+
 -- +goose Down
+DROP TABLE IF EXISTS messaging_sent_cards;
+DROP TABLE IF EXISTS messaging_action_tokens;
+DROP TABLE IF EXISTS web_push_subscriptions;
+DROP TABLE IF EXISTS web_push_vapid_keys;
+DROP TABLE IF EXISTS automation_mailbox_receipts;
+DROP TABLE IF EXISTS automation_webhook_deliveries;
+DROP TABLE IF EXISTS automation_webhook_secrets;
+DROP TABLE IF EXISTS browser_profile_reservations;
+DROP TABLE IF EXISTS browser_profiles;
+DROP TABLE IF EXISTS agent_failovers;
 DROP TABLE IF EXISTS usage_quota_refresh_state;
 DROP TABLE IF EXISTS usage_price_overrides;
 DROP TABLE IF EXISTS usage_provider_scan_prefs;

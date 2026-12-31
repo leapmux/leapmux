@@ -3,7 +3,7 @@ title: "Reiniciar, retomar e bifurcar"
 description: "Reinicie um agente na aba após uma atualização ou um novo login, retome uma sessão antiga, bifurque uma conversa e corrija um agente que não inicia."
 type: docs
 weight: 5
-source_blob: a173e480a2fa94b1ef648e02dd6fe99a4513e1fb
+source_blob: 49b2011dcbf6fe3fe497a4fab4b873a2675caba3
 ---
 
 Esta página mostra como carregar uma nova versão de um agente, como continuar uma conversa antiga e como experimentar uma segunda direção a partir da mesma conversa.
@@ -47,6 +47,18 @@ leapmux agent restart <agent> <agent>
 ```
 
 O comando recusa um agente ocupado, a menos que você adicione `--allow-busy`. Ele reinicia um agente após o outro e para na primeira falha. Nesse caso, o erro informa quais agentes foram reiniciados e quais não foram.
+
+## Trocar de agente com failover {#switch-agents-with-failover}
+
+Abra o menu da aba de agente e selecione **Failover to Another Agent…**. Escolha o novo agente. Se precisar, adicione uma nota para passar o trabalho ao novo agente. Clique em **Fail Over**. Se um turno falhar, a opção **Failover…** também aparece acima do composer.
+
+O LeapMux inicia o novo agente antes de parar o agente anterior. O novo agente assume o tile, a worktree, a função e as mensagens da fila que podem ser transferidas. Entradas vinculadas a uma aprovação ou a uma pergunta da sessão nativa ficam na tentativa anterior. O LeapMux informa que essas entradas não foram entregues.
+
+Abra **Info** e clique em **Previous Attempt** para ler o histórico da conversa anterior. Enquanto o LeapMux mantiver o vínculo entre as tentativas, uma busca pelo ID do agente anterior entre as abas abertas encontrará o novo agente. Bifurcar uma conversa cria uma aba separada, com sessão própria.
+
+{{< screenshot src="agent-failover" alt="Caixa de diálogo Failover to Another Agent com a aba atual, as opções de substituição, a nota para passar o trabalho ao novo agente e o botão Fail Over." >}}
+
+Para trocar de provedor pela linha de comando, rode `leapmux agent failover <agent> --provider codex`.
 
 ## Retomar uma sessão antiga {#resume-an-old-session}
 

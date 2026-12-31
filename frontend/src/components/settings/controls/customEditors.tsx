@@ -18,12 +18,14 @@ import { UsagePriceOverridesEditor, UsageWorkerConfigEditor } from '../UsageSett
 import { KeybindingsControl } from './KeybindingsControl'
 import { KeyPinsControl } from './KeyPinsControl'
 import { MemoryEntriesEditor, MemoryImportEditor, MemoryMachinesEditor, MemorySwitchEditor } from './MemoryEditors'
+import { MessagingChannelsControl } from './MessagingChannelsControl'
 import { NetworkAccessControl } from './NetworkAccessControl'
 import { SyntaxThemeControl } from './SyntaxThemeControl'
 import { TerminalThemeControl } from './TerminalThemeControl'
 import { ThemeControl } from './ThemeControl'
 import { TrustedLinkDomainsControl } from './TrustedLinkDomainsControl'
 import { TrustedProxiesControl } from './TrustedProxiesControl'
+import { WebPushControl } from './WebPushControl'
 
 /**
  * The administration twin of the account registrations panel: the same editor
@@ -141,4 +143,6 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   /** Which machines have the memory and the titles. */
   memoryMachines: MemoryMachinesEditor,
   memoryEntries: MemoryEntriesEditor,
+  webPush: WebPushControl,
+  messagingChannels: MessagingChannelsControl,
 }

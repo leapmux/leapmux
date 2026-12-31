@@ -280,6 +280,9 @@ func TestAccountStoreCalls_RefuseEachWrongForm(t *testing.T) {
 		"an object of another kind":    oneObject("tab/"+secret, 1),
 		"an object without an ID":      oneObject("memory/", 1),
 		"an object ID with 65 letters": oneObject("memory/"+strings.Repeat("x", 65), 1),
+		"a channel without an ID":      oneObject(seal.MessagingChannelObjectPrefix, 1),
+		"a channel with a nested ID":   oneObject(seal.MessagingChannelObjectPrefix+"nested/channel", 1),
+		"a channel ID with 65 letters": oneObject(seal.MessagingChannelObjectPrefix+strings.Repeat("x", 65), 1),
 		"the revision 0":               oneObject("memory/a", 0),
 		"no position":                  func(req *leapmuxv1.CommitAccountChangeRequest) { req.Held = nil },
 		"a hash with 31 bytes":         func(req *leapmuxv1.CommitAccountChangeRequest) { req.Held.HistoryHash = make([]byte, 31) },
@@ -338,6 +341,24 @@ func TestAccountStoreCalls_RefuseEachWrongForm(t *testing.T) {
 		_, err := env.connectorClient.RebuildAccountStore(w.ctx(t), req)
 		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), name)
 	}
+}
+
+func TestAccountStoreCalls_CommitAndSyncMessagingChannel(t *testing.T) {
+	t.Parallel()
+	env := setupRegKeyEnv(t)
+	writer := newAccountWorker(t, env)
+	reader := newAccountWorker(t, env)
+	req := writer.change(t, seal.MessagingChannelObjectPrefix+"channel-1")
+	resp, err := env.connectorClient.CommitAccountChange(writer.ctx(t), req)
+	require.NoError(t, err)
+	require.NotNil(t, resp.GetCommitted())
+
+	sync, err := env.connectorClient.SyncAccountStore(reader.ctx(t), &leapmuxv1.SyncAccountStoreRequest{Held: reader.position()})
+	require.NoError(t, err)
+	changes := sync.GetChanges().GetChanges()
+	require.Len(t, changes, 1)
+	assert.Equal(t, req.GetChangeId(), changes[0].GetChangeId())
+	assert.Equal(t, req.GetSealed(), changes[0].GetSealed())
 }
 
 func TestAccountStoreCalls_NeedTheTokenOfAnActiveWorker(t *testing.T) {

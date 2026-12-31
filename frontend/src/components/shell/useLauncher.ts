@@ -1001,6 +1001,7 @@ export function useLauncher(opts: LauncherOptions) {
     }
     drafts.editForm(d.id, 'browser', {
       url: savedDraft.forms.browser.url,
+      profileId: d.forms.browser.workerId === savedDraft.forms.browser.workerId ? savedDraft.forms.browser.profileId ?? '' : '',
     }, true)
     return true
   }

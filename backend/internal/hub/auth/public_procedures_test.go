@@ -35,6 +35,11 @@ import (
 // This is the sibling of delegationProcedureScope; the two lists guard
 // opposite ends of the same interceptor.
 var publicProcedureRationale = map[string]string{
+	leapmuxv1connect.WorkerConnectorServiceClaimSealedAutomationEventsProcedure: "The Worker bearer reads unexpired sealed events from its own mailbox.",
+	leapmuxv1connect.WorkerConnectorServiceAckSealedAutomationEventsProcedure:   "The Worker bearer removes acknowledged events from its own mailbox.",
+	leapmuxv1connect.WorkerConnectorServiceRenewMessagingListenerProcedure:      "A Worker uses its bearer and current stream identity to acquire or renew an account listener lease.",
+	leapmuxv1connect.WorkerConnectorServiceReleaseMessagingListenerProcedure:    "A Worker uses its bearer and lease ID to release its own listener lease.",
+	leapmuxv1connect.WorkerConnectorServiceGetMessagingListenerProcedure:        "A Worker uses its bearer to read the current listener lease for a channel of its owner.",
 	// Unauthenticated by design: these are how a caller ACQUIRES a credential,
 	// so requiring one would be circular.
 	leapmuxv1connect.AuthServiceLoginProcedure:                           "credential-acquiring: verifies username/password itself",
@@ -61,6 +66,7 @@ var publicProcedureRationale = map[string]string{
 	leapmuxv1connect.WorkerConnectorServicePollRegistrationApprovalProcedure:       "handler answers only the holder of the registration key in the Authorization header, and only with the decision",
 	leapmuxv1connect.WorkerConnectorServiceListOwnedTabsForWorkerProcedure:         "AuthenticateWorkerBearer resolves the worker and its registrant from the auth_token, and scopes the response to that owner",
 	leapmuxv1connect.WorkerConnectorServicePublishTabProcedure:                     "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
+	leapmuxv1connect.WorkerConnectorServiceReplacePublishedTabProcedure:            "AuthenticateWorkerBearer derives the owner and hosting Worker; the layout transaction verifies the live source and immutable receipt",
 	leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure:           "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
 	leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure:          "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
 	leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure:             "The bearer authenticates the Worker. The handler checks exact retired identities for the authenticated Worker and owner.",
@@ -317,7 +323,13 @@ func publicProceduresContainsConstant(constant string) bool {
 // constants; a service added here without an entry fails the test above, which
 // is the intended nudge.
 var knownProcedurePaths = map[string]string{
+	"WorkerConnectorServiceClaimSealedAutomationEventsProcedure":    leapmuxv1connect.WorkerConnectorServiceClaimSealedAutomationEventsProcedure,
+	"WorkerConnectorServiceAckSealedAutomationEventsProcedure":      leapmuxv1connect.WorkerConnectorServiceAckSealedAutomationEventsProcedure,
+	"WorkerConnectorServiceRenewMessagingListenerProcedure":         leapmuxv1connect.WorkerConnectorServiceRenewMessagingListenerProcedure,
+	"WorkerConnectorServiceReleaseMessagingListenerProcedure":       leapmuxv1connect.WorkerConnectorServiceReleaseMessagingListenerProcedure,
+	"WorkerConnectorServiceGetMessagingListenerProcedure":           leapmuxv1connect.WorkerConnectorServiceGetMessagingListenerProcedure,
 	"WorkerConnectorServicePublishTabProcedure":                     leapmuxv1connect.WorkerConnectorServicePublishTabProcedure,
+	"WorkerConnectorServiceReplacePublishedTabProcedure":            leapmuxv1connect.WorkerConnectorServiceReplacePublishedTabProcedure,
 	"WorkerConnectorServiceCancelTabPublicationProcedure":           leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure,
 	"WorkerConnectorServiceResolveTabPublicationProcedure":          leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure,
 	"WorkerConnectorServiceCheckTabRetirementProcedure":             leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure,

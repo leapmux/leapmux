@@ -83,7 +83,7 @@ SELECT id, workspace_archived FROM agents WHERE id = ?;
 -- cleanup, native placement, and input recovery without deserializing the
 -- options / option_groups JSON blobs SELECT * would.
 -- name: GetAgentLifecycleMeta :one
-SELECT id, workspace_archived, parent_agent_id, closed_at FROM agents WHERE id = ?;
+SELECT id, workspace_archived, parent_agent_id, closed_at, replaces_agent_id, replaced_by_agent_id FROM agents WHERE id = ?;
 
 -- GetAgentTitle reads only the title column, for the RenameAgent reply on the
 -- path that stores nothing: a request whose title cleans to empty keeps the
@@ -413,6 +413,9 @@ FROM agents WHERE id = ?;
 -- name: ListAgentsByIDs :many
 SELECT * FROM agents WHERE id IN (sqlc.slice('ids')) AND closed_at IS NULL;
 
+-- name: ListAgentSelections :many
+SELECT * FROM agents WHERE id IN (sqlc.slice('ids')) AND (closed_at IS NULL OR replaced_by_agent_id <> '');
+
 -- name: DeleteClosedAgentsBefore :execresult
 -- Raw compare against a SQLiteNullTime cutoff (same canonical layout);
 -- see DeleteClosedTerminalsBefore for the rationale.
@@ -716,3 +719,33 @@ SELECT EXISTS (
                OR src.agent_session_id <> '' AND src.agent_session_id IN (a.selected_file_session_id, a.pending_resume_session_id))
            OR a.agent_session_id <> '' AND a.agent_session_id = sqlc.arg(handle))
 ) AS newer;
+
+-- name: SetAgentAttemptOrigin :execrows
+UPDATE agents
+SET replaces_agent_id = sqlc.arg(source_id), attempt_number = sqlc.arg(attempt_number)
+WHERE id = sqlc.arg(successor_id) AND replaces_agent_id = '';
+
+-- name: SetAgentAttemptSuccessor :execrows
+UPDATE agents
+SET replaced_by_agent_id = sqlc.arg(successor_id)
+WHERE id = sqlc.arg(source_id) AND replaced_by_agent_id = '';
+
+-- name: ListFailoverAgentAncestry :many
+SELECT agents.id, agents.opened_by_agents
+FROM agents
+JOIN tab_creations c ON c.tab_id = agents.id AND c.tab_type = sqlc.arg(tab_type)
+WHERE c.user_id = sqlc.arg(owner_user_id) AND c.worker_id = sqlc.arg(worker_id)
+    AND agents.closed_at IS NULL AND agents.parent_agent_id IS NULL;
+
+-- name: RewriteFailoverAgentAncestry :exec
+UPDATE agents SET opened_by_agents = sqlc.arg(opened_by_agents) WHERE id = sqlc.arg(id);
+
+-- name: ListFailoverTerminalAncestry :many
+SELECT terminals.id, terminals.opened_by_agents
+FROM terminals
+JOIN tab_creations c ON c.tab_id = terminals.id AND c.tab_type = sqlc.arg(tab_type)
+WHERE c.user_id = sqlc.arg(owner_user_id) AND c.worker_id = sqlc.arg(worker_id)
+    AND terminals.closed_at IS NULL;
+
+-- name: RewriteFailoverTerminalAncestry :exec
+UPDATE terminals SET opened_by_agents = sqlc.arg(opened_by_agents) WHERE id = sqlc.arg(id);

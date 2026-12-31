@@ -44,7 +44,13 @@ var protectedAuthenticatedRationale = map[string]string{
 // passes the auth package's rationale test, and ships the procedure
 // unprotected.
 var captchaExemptRationale = map[string]string{
+	leapmuxv1connect.WorkerConnectorServiceClaimSealedAutomationEventsProcedure:    "The Worker bearer reads unexpired sealed events from its own mailbox.",
+	leapmuxv1connect.WorkerConnectorServiceAckSealedAutomationEventsProcedure:      "The Worker bearer removes acknowledged events from its own mailbox.",
+	leapmuxv1connect.WorkerConnectorServiceRenewMessagingListenerProcedure:         "A Worker uses its bearer and current stream identity to acquire or renew an account listener lease.",
+	leapmuxv1connect.WorkerConnectorServiceReleaseMessagingListenerProcedure:       "A Worker uses its bearer and lease ID to release its own listener lease.",
+	leapmuxv1connect.WorkerConnectorServiceGetMessagingListenerProcedure:           "A Worker uses its bearer to read the current listener lease for a channel of its owner.",
 	leapmuxv1connect.WorkerConnectorServicePublishTabProcedure:                     "caller is an authenticated Worker publishing a tab, not a human form",
+	leapmuxv1connect.WorkerConnectorServiceReplacePublishedTabProcedure:            "caller is an authenticated Worker replacing an agent tab, not a human form",
 	leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure:           "caller is an authenticated Worker canceling its tab creation, not a human form",
 	leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure:          "caller is an authenticated Worker resolving its tab publication, not a human form",
 	leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure:             "caller is an authenticated Worker proving that its own tab retired, not a human form",

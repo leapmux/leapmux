@@ -1886,6 +1886,9 @@ func (a *Agent) handleClaudeStream(content []byte) {
 	var update agent.ProgressUpdate
 	switch frame.Event.Delta.Type {
 	case "text_delta":
+		if a.sideQuestionText != nil && frame.Parent == "" {
+			a.sideQuestionText(frame.Event.Delta.Text)
+		}
 		update = agent.ModelTextProgress("claude:text", frame.Event.Delta.Text)
 	case "thinking_delta":
 		update = agent.ModelTextProgress("claude:thinking", frame.Event.Delta.Thinking)

@@ -83,6 +83,10 @@ type DelegationStore struct {
 	// LiveTab supplies the tab that the mint request gives. Required for
 	// minting; see LiveTabProvider.
 	LiveTab LiveTabProvider
+	// AllowMessagingListener, when set, reports whether this Worker currently
+	// holds an active Hub messaging listener lease so it can mint/renew a
+	// delegation token even while hosting zero open tabs.
+	AllowMessagingListener func() bool
 	// OnTabRefused, when set, runs each time the hub refuses the tab that a
 	// mint or a renewal states (see isTabRefusal). The worker runs its orphan
 	// reconciler then. A local tab row that the hub no longer holds is the one
@@ -398,14 +402,19 @@ func (s *DelegationStore) mint(ctx context.Context, userID userid.UserID) (cache
 }
 
 func (s *DelegationStore) mintOnce(ctx context.Context, userID userid.UserID) (cachedDelegation, error) {
-	tabID, err := s.liveTabID("mint")
+	tabID, messagingListener, err := s.delegationProof("mint")
 	if err != nil {
 		return cachedDelegation{}, err
 	}
-	resp, err := s.postHub(ctx, "/worker/delegation-tokens/mint", map[string]string{
-		"user_id":           userID.String(),
-		"issued_for_tab_id": tabID,
-	})
+	payload := map[string]any{
+		"user_id": userID.String(),
+	}
+	if tabID != "" {
+		payload["issued_for_tab_id"] = tabID
+	} else {
+		payload["messaging_listener"] = messagingListener
+	}
+	resp, err := s.postHub(ctx, "/worker/delegation-tokens/mint", payload)
 	if err != nil {
 		return cachedDelegation{}, err
 	}
@@ -461,6 +470,17 @@ func (s *DelegationStore) reportTabRefused() {
 	if s.OnTabRefused != nil {
 		s.OnTabRefused()
 	}
+}
+
+func (s *DelegationStore) delegationProof(op string) (tabID string, messagingListener bool, err error) {
+	tabID, err = s.liveTabID(op)
+	if err == nil {
+		return tabID, false, nil
+	}
+	if s.AllowMessagingListener != nil && s.AllowMessagingListener() {
+		return "", true, nil
+	}
+	return "", false, err
 }
 
 // liveTabID returns the tab that a mint or a renewal states, from LiveTab. op
@@ -635,14 +655,19 @@ func (s *DelegationStore) revokeTokenID(ctx context.Context, tokenID string) err
 // its tab. That error and every other failure can pass, and leave the token as
 // valid as it was.
 func (s *DelegationStore) renewOnce(ctx context.Context, tokenID string) (time.Time, error) {
-	tabID, err := s.liveTabID("renew")
+	tabID, messagingListener, err := s.delegationProof("renew")
 	if err != nil {
 		return time.Time{}, err
 	}
-	resp, err := s.postHub(ctx, "/worker/delegation-tokens/renew", map[string]string{
-		"token_id":          tokenID,
-		"issued_for_tab_id": tabID,
-	})
+	payload := map[string]any{
+		"token_id": tokenID,
+	}
+	if tabID != "" {
+		payload["issued_for_tab_id"] = tabID
+	} else {
+		payload["messaging_listener"] = messagingListener
+	}
+	resp, err := s.postHub(ctx, "/worker/delegation-tokens/renew", payload)
 	if err != nil {
 		return time.Time{}, err
 	}

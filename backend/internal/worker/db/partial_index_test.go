@@ -265,6 +265,30 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			},
 		},
 		{
+			name:  "ListDigestLandmarksByAgentIDs",
+			index: "idx_messages_landmark_time",
+			seek:  "SEARCH m USING COVERING INDEX idx_messages_landmark_time (created_at>?)",
+			run: func(t *testing.T) {
+				rows, err := q.ListDigestLandmarksByAgentIDs(t.Context(), queries.ListDigestLandmarksByAgentIDsParams{
+					Since:    sqltime.SQLiteTime{Time: time.Unix(1, 0).UTC()},
+					AgentIds: []string{"agent"},
+				})
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
+			name:  "ListActiveAgentFailovers",
+			index: "idx_agent_failovers_open_source",
+			run: func(t *testing.T) {
+				rows, err := q.ListActiveAgentFailovers(t.Context(), queries.ListActiveAgentFailoversParams{
+					OwnerUserID: "owner", WorkerID: "worker", HubAuthorityID: "hub",
+				})
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
 			name:  "GetControlResponseSourcesForInput",
 			index: "idx_control_response_input",
 			run: func(t *testing.T) {
@@ -435,6 +459,19 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			run: func(t *testing.T) {
 				_, err := q.NextTabAttentionSnoozeDeadline(t.Context())
 				require.ErrorIs(t, err, sql.ErrNoRows)
+			},
+		},
+		{
+			name:  "HasAutomationWebhookDeliveryKey",
+			index: "idx_automation_webhook_deliveries_dedup",
+			seek:  "SEARCH automation_webhook_deliveries USING INDEX idx_automation_webhook_deliveries_dedup (automation_id=? AND event_id=? AND delivery_key=?)",
+			run: func(t *testing.T) {
+				found, err := q.HasAutomationWebhookDeliveryKey(t.Context(), queries.HasAutomationWebhookDeliveryKeyParams{
+					AutomationID: "automation", EventID: "event", DeliveryKey: "delivery",
+					Since: sqltime.NewSQLiteTime(time.Unix(0, 0)), Started: leapmuxv1.AutomationWebhookDeliveryStatus_AUTOMATION_WEBHOOK_DELIVERY_STATUS_STARTED,
+				})
+				require.NoError(t, err)
+				assert.False(t, found)
 			},
 		},
 		{
@@ -719,7 +756,7 @@ func TestEveryQueryRepeatsThePartialIndexPredicateItNeeds(t *testing.T) {
 		}
 	}
 	require.NoError(t, errors.Join(rows.Err(), rows.Close()))
-	require.Len(t, terms, 9, "the schema declares inequality-family partial indexes on nine tables")
+	require.Len(t, terms, 10, "the schema declares inequality-family partial indexes on ten tables")
 
 	files, err := filepath.Glob(filepath.Join("queries", "*.sql"))
 	require.NoError(t, err)

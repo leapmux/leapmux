@@ -72,6 +72,11 @@ func qoderSessionArgs(resumeSessionID string) ([]string, error) {
 
 // Start spawns one Qoder process and begins reading its output.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	if opts.SideQuestion {
+		if opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) > 0 || opts.LoginShell {
+			return nil, errors.New("Qoder side questions require an isolated launch without resume, fork, additional directories, or a login shell") //nolint:staticcheck // The name of a product.
+		}
+	}
 	a, workerArgs, err := spawnQoder(ctx, opts, sink)
 	if err != nil {
 		return nil, err
@@ -81,11 +86,13 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		_ = a.Wait()
 		return nil, a.FinalizeStartupCause(err)
 	}
-	// A launch that states no effort runs the effort of the Qoder configuration. Show it, unstored.
-	a.readConfiguredEffort()
-	// The account quota arrives in the background, so it delays no startup.
-	go a.refreshUsageLoop()
-	a.requestUsageRefresh()
+	if !opts.SideQuestion {
+		// A launch that states no effort runs the effort of the Qoder configuration. Show it, unstored.
+		a.readConfiguredEffort()
+		// The account quota arrives in the background, so it delays no startup.
+		go a.refreshUsageLoop()
+		a.requestUsageRefresh()
+	}
 
 	a.finishStartup()
 	return a, nil
@@ -140,6 +147,9 @@ func spawnQoder(ctx context.Context, opts agent.Options, sink agent.ProviderServ
 		"--include-partial-messages",
 		"--replay-user-messages",
 		"--permission-mode", qoderPermissionFlag(opts.PermissionMode()),
+	}
+	if opts.SideQuestion {
+		workerArgs = append(workerArgs, "--no-session-persistence", "--strict-mcp-config", "--tools", "Read", "--disallowed-tools", "mcp__*")
 	}
 	if model := opts.Model(); model != "" {
 		workerArgs = append(workerArgs, "-m", model)
@@ -222,6 +232,9 @@ func spawnQoder(ctx context.Context, opts agent.Options, sink agent.ProviderServ
 func (a *Agent) startStream() error {
 	if err := a.initializeStream(); err != nil {
 		return fmt.Errorf("initialize Qoder stream: %w", err)
+	}
+	if a.opts.SideQuestion {
+		return nil
 	}
 	return a.registerMcpFormsBestEffort()
 }

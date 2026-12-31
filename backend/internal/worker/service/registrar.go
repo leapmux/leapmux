@@ -71,6 +71,8 @@ type registrar struct {
 	guarded map[string]bool
 	// userOnly holds the procedures whose registration refuses every agent.
 	userOnly map[string]bool
+	// relayOnly holds the procedures that accept only an authenticated Worker relay.
+	relayOnly map[string]bool
 }
 
 func newRegistrar(d *channel.Dispatcher, svc *Service) registrar {
@@ -79,12 +81,13 @@ func newRegistrar(d *channel.Dispatcher, svc *Service) registrar {
 
 func newRegistrarWithLookup(d *channel.Dispatcher, svc *Service, lookup func(string) (rpcaccess.Method, bool)) registrar {
 	return registrar{
-		d:        d,
-		svc:      svc,
-		lookup:   lookup,
-		gates:    make(map[string]methodGate),
-		guarded:  make(map[string]bool),
-		userOnly: make(map[string]bool),
+		d:         d,
+		svc:       svc,
+		lookup:    lookup,
+		gates:     make(map[string]methodGate),
+		guarded:   make(map[string]bool),
+		userOnly:  make(map[string]bool),
+		relayOnly: make(map[string]bool),
 	}
 }
 
@@ -138,12 +141,17 @@ func (r registrar) register(procedure string, gate methodGate, mode dispatchMode
 	decl := r.declared(procedure)
 	rule, stated := agentRules[procedure]
 	_, userOnly := userOnlyProcedures[procedure]
+	_, relayOnly := relayOnlyProcedures[procedure]
 	switch {
 	case userOnly != r.userOnly[procedure]:
 		panic("worker method " + procedure + " needs registerUserOnly exactly when it stands in userOnlyProcedures")
+	case relayOnly != r.relayOnly[procedure]:
+		panic("worker method " + procedure + " needs registerRelayListenerOnly exactly when it stands in relayOnlyProcedures")
 	case userOnly && stated:
 		panic("worker method " + procedure + " stands in agentRules and in userOnlyProcedures")
-	case !userOnly && stated != needsAgentRule(decl.scope):
+	case relayOnly && (stated || userOnly):
+		panic("worker method " + procedure + " stands in relayOnlyProcedures and in agentRules or userOnlyProcedures")
+	case !userOnly && !relayOnly && stated != needsAgentRule(decl.scope):
 		panic("worker method " + procedure + " needs an entry in agentRules or in userOnlyProcedures when its scope changes an agent, a terminal, the memory, or an Automation, and none in agentRules otherwise")
 	case stated && (rule.callers != anyAgent || rule.startsProgram != nil) && !r.guarded[procedure]:
 		panic("worker method " + procedure + " has an agent rule that its registration does not apply; use an agent guard")
@@ -271,6 +279,41 @@ func registerUserOnly[T any, PT decodedRequest[T]](
 	registerOwnerGuarded(o.userOnly(), procedure, mode, fn)
 }
 
+// registerLiveDirectAccount registers a user-only handler that requires a live
+// direct account caller matching the registered Worker owner before decoding.
+func registerLiveDirectAccount[T any, PT decodedRequest[T]](
+	o ownerOnlyRegistrar,
+	procedure string,
+	mode dispatchMode,
+	refusal string,
+	fn func(ctx context.Context, caller channel.Caller, req PT, sender channel.ResponseWriter),
+) {
+	o.userOnly().RegisterMode(procedure, mode, refuseNonLiveDirectAccount(o.r.svc, refusal, decodeInto[T, PT](fn)))
+}
+
+// registerRelayListenerOnly registers an owner-guarded handler that admits only
+// an authenticated sibling Worker relay with no agent or source-tab lineage,
+// checked before decoding. The procedure must stand in relayOnlyProcedures.
+func registerRelayListenerOnly[T any, PT decodedRequest[T]](
+	o ownerOnlyRegistrar,
+	procedure string,
+	mode dispatchMode,
+	fn func(ctx context.Context, caller channel.Caller, req PT, sender channel.ResponseWriter),
+) {
+	o.r.relayOnly[procedure] = true
+	o.RegisterMode(procedure, mode, o.r.svc.requireAuthenticatedListenerOrigin(decodeInto[T, PT](fn)))
+}
+
+func refuseNonLiveDirectAccount(svc *Service, refusal string, handler channel.HandlerFunc) channel.HandlerFunc {
+	return func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
+		if !caller.IsLiveDirectAccount() || !svc.RegisteredBy().MatchesUser(caller.UserID) {
+			sendPermissionDenied(sender, refusal)
+			return
+		}
+		handler(ctx, caller, req, sender)
+	}
+}
+
 // refuseAgents answers refusal to every call that acts for an agent. A terminal that an agent
 // opened acts for this agent, and a terminal of the user acts for nobody.
 func refuseAgents(refusal string, handler channel.HandlerFunc) channel.HandlerFunc {
@@ -368,6 +411,34 @@ func registerAgentGuarded[T any, PT agentScopedRequest[T]](
 ) {
 	scope := o.r.declared(procedure).scope
 	o.Register(procedure, agentGuardedHandler[T, PT](o.r.svc, scope, o.r.agentRule(procedure), fn))
+}
+
+// registerLiveAgentGuarded registers a handler for a request that carries an
+// agent id and transparently follows failover replacements to the live attempt
+// before applying archived-workspace and calling-agent checks.
+func registerLiveAgentGuarded[T any, PT agentScopedRequest[T]](
+	o ownerOnlyRegistrar,
+	procedure string,
+	mode dispatchMode,
+	fn func(ctx context.Context, caller channel.Caller, req PT, row db.Agent, sender channel.ResponseWriter),
+) {
+	scope := o.r.declared(procedure).scope
+	rule := o.r.agentRule(procedure)
+	svc := o.r.svc
+	o.RegisterMode(procedure, mode, decodeInto[T, PT](func(ctx context.Context, caller channel.Caller, decoded PT, sender channel.ResponseWriter) {
+		row, ok := svc.requireAgent(sender, decoded.GetAgentId())
+		if !ok {
+			return
+		}
+		row, ok = svc.requireLiveAgentAttempt(ctx, caller.UserID, row, sender)
+		if !ok {
+			return
+		}
+		if refuseArchivedWrite(sender, scope, row.WorkspaceArchived, "agent") || svc.refuseAgentCall(caller, rule, decoded, row.ID, sender) {
+			return
+		}
+		fn(ctx, caller, decoded, row, sender)
+	}))
 }
 
 // agentGuardedByIDHandler builds the unmarshal → requireAgentID → fn wrapper

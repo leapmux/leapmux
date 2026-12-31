@@ -197,6 +197,9 @@ func (a *Agent) handleRootStreamEvent(raw []byte) {
 	if text != "" {
 		a.notificationState("").retry.Resolve(a.sink)
 		a.sink.ReportProgress(agent.ModelTextProgress(qoderProgressScope(kind, event.Index), text))
+		if kind == "text" && a.opts.SideQuestionText != nil {
+			a.opts.SideQuestionText(text)
+		}
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
@@ -171,10 +172,9 @@ type Store struct {
 	// so RefreshForBackgroundWork skips redundant write transactions and broadcasts.
 	lastBgWork map[string]bool
 	// creationScopeMu guards creationScope, which supplies the current Worker
-	// owner and ID so readDispatchGateFor scopes tab_creations lookups to the
-	// active registration rather than stale rows from prior registrations.
+	// registration for tab creation and failover lookups.
 	creationScopeMu sync.RWMutex
-	creationScope   func() (userID, workerID string, ok bool)
+	creationScope   func() (userID, workerID, hubAuthorityID string, ok bool)
 	// spanLinesMu guards spanLinesSnapshot, which reads live passthrough span
 	// geometry inside the SQLite write transaction that reserves or commits a row.
 	spanLinesMu       sync.RWMutex
@@ -239,15 +239,16 @@ func (q *queueTx) bumpRevision(ctx context.Context) error {
 }
 
 type creationOwnerScope struct {
-	userID   string
-	workerID string
-	scoped   bool
+	userID         string
+	workerID       string
+	hubAuthorityID string
+	scoped         bool
 }
 
-// SetCreationScope configures how the store scopes tab_creations checks to the
-// active (user_id, worker_id) registration. When fn is nil or returns ok=false,
-// the check falls back to any non-committed tab_creations row for the tab.
-func (s *Store) SetCreationScope(fn func() (userID, workerID string, ok bool)) {
+// SetCreationScope supplies the active registration for tab_creations and
+// agent_failovers. Without a registration, the store checks for any
+// non-committed tab_creations row for the tab.
+func (s *Store) SetCreationScope(fn func() (userID, workerID, hubAuthorityID string, ok bool)) {
 	s.creationScopeMu.Lock()
 	s.creationScope = fn
 	s.creationScopeMu.Unlock()
@@ -282,11 +283,35 @@ func (s *Store) currentCreationScope() creationOwnerScope {
 	if fn == nil {
 		return creationOwnerScope{}
 	}
-	userID, workerID, ok := fn()
+	userID, workerID, hubAuthorityID, ok := fn()
 	if !ok || userID == "" || workerID == "" {
 		return creationOwnerScope{}
 	}
-	return creationOwnerScope{userID: userID, workerID: workerID, scoped: true}
+	return creationOwnerScope{userID: userID, workerID: workerID, hubAuthorityID: hubAuthorityID, scoped: true}
+}
+
+// checkFailoverMutationAdmission is called with the attempt's queue coordinator
+// locked, which also protects the write that admits a failover.
+func (s *Store) checkFailoverMutationAdmission(ctx context.Context, agentID string) error {
+	return s.checkFailoverMutationUsing(ctx, db.New(s.db), agentID)
+}
+
+func (s *Store) checkFailoverMutationUsing(ctx context.Context, queries *db.Queries, agentID string) error {
+	scope := s.currentCreationScope()
+	owner, ok := userid.New(scope.userID)
+	if !ok || scope.hubAuthorityID == "" {
+		return nil
+	}
+	_, err := queries.FindActiveAgentFailoverForAttempt(ctx, db.FindActiveAgentFailoverForAttemptParams{
+		OwnerUserID: owner.String(), WorkerID: scope.workerID, HubAuthorityID: scope.hubAuthorityID, AgentID: agentID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrConflict
 }
 
 func (q *queueTx) snapshot(ctx context.Context) (Snapshot, error) {
@@ -636,6 +661,13 @@ func (s *Store) enqueuePrepared(ctx context.Context, prepared preparedNewItem, a
 	if err != nil {
 		return Snapshot{}, EnqueueReceipt{}, err
 	}
+	// An existing receipt is still readable while a failover owns the queue.
+	// A new input and its effects must wait for the transition to settle.
+	if receipt.Added {
+		if err := s.checkFailoverMutationUsing(ctx, db.New(q.tx), prepared.item.AgentID); err != nil {
+			return Snapshot{}, EnqueueReceipt{}, err
+		}
+	}
 	if apply != nil {
 		continuesRun, err := apply(q.tx, receipt.Added)
 		if err != nil {
@@ -664,10 +696,17 @@ func enqueuePreparedItemWithEphemeral(ctx context.Context, tx *sql.Tx, input New
 		return EnqueueReceipt{}, err
 	}
 	if found {
-		if stored.key != key {
+		if !matchesInputRequest(stored.key, key, input) {
 			return EnqueueReceipt{}, ErrConflict
 		}
 		return EnqueueReceipt{AcceptedSeq: stored.acceptedSeq}, nil
+	}
+	var replaced bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agents WHERE id = ? AND replaced_by_agent_id <> '')`, input.AgentID).Scan(&replaced); err != nil {
+		return EnqueueReceipt{}, err
+	}
+	if replaced {
+		return EnqueueReceipt{}, ErrConflict
 	}
 	if input.RequireExisting {
 		return EnqueueReceipt{}, ErrInputNotRecorded
@@ -1773,23 +1812,30 @@ func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now ti
 	if scope.scoped {
 		err = tx.QueryRowContext(ctx, `SELECT q.pause_reason IS NOT NULL, q.active_turn,
 			(SELECT COUNT(*) FROM agent_input_queue_items WHERE agent_id = ? AND state = ?),
-			(a.id IS NULL OR a.closed_at IS NOT NULL),
+			(a.id IS NULL OR a.closed_at IS NOT NULL OR a.replaced_by_agent_id <> ''),
 			(a.parent_agent_id IS NOT NULL),
 			COALESCE(q.pause_reason, 0),
-			CASE WHEN ? THEN EXISTS(SELECT 1 FROM tab_creations WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND tab_type = ? AND state <> ?) ELSE 0 END
+			CASE WHEN ? THEN (
+				EXISTS(SELECT 1 FROM tab_creations WHERE user_id = ? AND worker_id = ? AND tab_id = a.id AND tab_type = ? AND state <> ?)
+				OR EXISTS(SELECT 1 FROM agent_failovers WHERE owner_user_id = ? AND worker_id = ? AND hub_authority_id = ? AND state BETWEEN 1 AND 4 AND (old_agent_id = a.id OR new_agent_id = a.id))
+			) ELSE 0 END
 			FROM agent_input_queue_state q
 			LEFT JOIN agents a ON a.id = q.agent_id
 			WHERE q.agent_id = ?`,
 			agentID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO,
-			headFound, scope.userID, scope.workerID, agentID, leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabCreationState_TAB_CREATION_STATE_COMMITTED, agentID).
+			headFound, scope.userID, scope.workerID, leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabCreationState_TAB_CREATION_STATE_COMMITTED,
+			scope.userID, scope.workerID, scope.hubAuthorityID, agentID).
 			Scan(&gate.Paused, &gate.ActiveTurn, &gate.AwaitingEcho, &gate.Closed, &isChild, &gate.PauseReason, &gate.CreationBlocksDispatch)
 	} else {
 		err = tx.QueryRowContext(ctx, `SELECT q.pause_reason IS NOT NULL, q.active_turn,
 			(SELECT COUNT(*) FROM agent_input_queue_items WHERE agent_id = ? AND state = ?),
-			(a.id IS NULL OR a.closed_at IS NOT NULL),
+			(a.id IS NULL OR a.closed_at IS NOT NULL OR a.replaced_by_agent_id <> ''),
 			(a.parent_agent_id IS NOT NULL),
 			COALESCE(q.pause_reason, 0),
-			CASE WHEN ? THEN EXISTS(SELECT 1 FROM tab_creations WHERE tab_id = ? AND tab_type = ? AND state <> ?) ELSE 0 END
+			CASE WHEN ? THEN (
+				EXISTS(SELECT 1 FROM tab_creations WHERE tab_id = ? AND tab_type = ? AND state <> ?)
+				OR EXISTS(SELECT 1 FROM agent_failovers WHERE state BETWEEN 1 AND 4 AND (old_agent_id = a.id OR new_agent_id = a.id))
+			) ELSE 0 END
 			FROM agent_input_queue_state q
 			LEFT JOIN agents a ON a.id = q.agent_id
 			WHERE q.agent_id = ?`,
@@ -4260,4 +4306,110 @@ func normalizeConstraintError(err error) error {
 		return ErrConflict
 	}
 	return err
+}
+
+// FailoverQueueTransfer counts the portable inputs moved and the inputs whose
+// approval remains with the previous attempt.
+type FailoverQueueTransfer struct {
+	Migrated    int64
+	Undelivered int64
+}
+
+// MigrateQueueForFailover transfers portable input in the caller's attempt
+// transaction. Queued provider auto-retries are cancelled on the source before
+// migration so they neither move to the successor nor count as undelivered.
+// Attachments keep their input ID. Native replies, approvals, and accepted
+// transcript rows keep their original agent ID.
+func (s *Store) MigrateQueueForFailover(ctx context.Context, tx *sql.Tx, sourceID, successorID string) (FailoverQueueTransfer, error) {
+	if !validateIdentity(sourceID) || !validateIdentity(successorID) || sourceID == successorID {
+		return FailoverQueueTransfer{}, ErrInvalidInput
+	}
+	if err := ensureState(ctx, tx, sourceID); err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	if err := ensureState(ctx, tx, successorID); err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	const (
+		queued           = leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED
+		feedback         = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK
+		answer           = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER
+		usageLimitRetry  = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT
+		serverErrorRetry = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR
+	)
+	now := s.now()
+	// Cancel queued auto-retries on the source before migrating or counting
+	// undelivered inputs, matching cancelAutoRetries semantics (no removal
+	// tombstones, server-error backoff reset, compacted source order).
+	cancelled, err := tx.ExecContext(ctx, `
+		DELETE FROM agent_input_queue_items
+		WHERE agent_id = ? AND state = ? AND kind IN (?, ?)
+	`, sourceID, queued, usageLimitRetry, serverErrorRetry)
+	if err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	cancelledRows, err := cancelled.RowsAffected()
+	if err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	if _, err := resetServerErrorDelay(ctx, tx, sourceID, now); err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	if cancelledRows > 0 {
+		if err := compactOrder(ctx, tx, sourceID); err != nil {
+			return FailoverQueueTransfer{}, err
+		}
+	}
+	var successorTail int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(order_index), 0) FROM agent_input_queue_items WHERE agent_id = ?
+	`, successorID).Scan(&successorTail); err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE agent_input_queue_items AS item
+		SET agent_id = ?1,
+		    order_index = order_index + ?4,
+		    idempotency_key = CASE WHEN instr(idempotency_key, '@') = 0
+		        THEN idempotency_key || '@' || ?2 ELSE idempotency_key END
+		WHERE agent_id = ?2 AND state = ?3
+		    AND kind NOT IN (?5, ?6) AND NOT prepare_context
+		    AND NOT EXISTS (
+		        SELECT 1 FROM control_response_payloads AS p
+		        WHERE p.input_id = item.id AND p.input_id <> ''
+		    )
+	`, successorID, sourceID, queued, successorTail, feedback, answer)
+	if err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	var transfer FailoverQueueTransfer
+	transfer.Migrated, err = result.RowsAffected()
+	if err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM agent_input_queue_items WHERE agent_id = ? AND state = ?
+	`, sourceID, queued).Scan(&transfer.Undelivered); err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE agent_input_queue_removed
+		SET agent_id = ?1, idempotency_key = CASE WHEN instr(idempotency_key, '@') = 0
+		    THEN idempotency_key || '@' || ?2 ELSE idempotency_key END
+		WHERE agent_id = ?2
+	`, successorID, sourceID); err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE agent_input_queue_state AS successor
+		SET pause_reason = source.pause_reason, pause_owner = source.pause_owner
+		FROM agent_input_queue_state AS source
+		WHERE successor.agent_id = ? AND source.agent_id = ? AND source.pause_owner = ?
+	`, successorID, sourceID, pauseOwnerManual); err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	if err := bumpRevision(ctx, tx, sourceID, now); err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	return transfer, bumpRevision(ctx, tx, successorID, now)
 }

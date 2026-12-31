@@ -142,6 +142,12 @@ type Registration struct {
 	Plugin Provider
 	// Start starts one agent of the provider.
 	Start StartFunc
+	// SideQuestionOptions selects the source settings that a native read-only
+	// launch may reuse. Nil means the adapter cannot enforce that launch.
+	SideQuestionOptions func(baseOptions map[string]string) map[string]string
+	// SideQuestionReady checks the installed program and credentials for
+	// discovery. Startup still confirms the effective native permissions.
+	SideQuestionReady func(context.Context) bool
 	// ProbeCatalog discovers the provider's live option-group catalog without
 	// leaving a persistent session behind. Every registered provider must supply this probe.
 	ProbeCatalog CatalogProbeFunc
@@ -423,6 +429,18 @@ func (r *Registry) AgentDirSpecs() []agentdir.Spec {
 // ForkSupport returns a value copy without cloning unrelated permission presets.
 func (r *Registry) ForkSupport(provider leapmuxv1.AgentProvider) ForkSupport {
 	return r.byProvider[provider].Fork
+}
+
+func (r *Registry) SupportsSideQuestion(provider leapmuxv1.AgentProvider) bool {
+	return r.byProvider[provider].SideQuestionOptions != nil
+}
+
+func (r *Registry) SideQuestionOptions(provider leapmuxv1.AgentProvider, baseOptions map[string]string) map[string]string {
+	build := r.byProvider[provider].SideQuestionOptions
+	if build == nil {
+		return nil
+	}
+	return build(baseOptions)
 }
 
 // Registration returns the provider's Registration and whether it has one.

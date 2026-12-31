@@ -974,6 +974,9 @@ func (a *Agent) handleZCodeModelStreaming(event zcodeEventEnvelope, owner *zcode
 		a.generationBuffer.Append(textScope, agent.AssembledMessageKindText, payload.Delta, providerkit.JoinVerbatim)
 		a.recordZCodeGenerationContent(owner, textScope, payload.Delta)
 		a.sink.ReportProgress(agent.ModelTextProgress(textScope, payload.Delta))
+		if a.sideQuestionText != nil {
+			a.sideQuestionText(payload.Delta)
+		}
 	case StreamReasoningDelta:
 		if payload.Delta == "" {
 			return

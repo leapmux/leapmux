@@ -2371,6 +2371,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     networkWorkerId={networkWorkerId()}
                     ownerTabId={bt()?.ownerTabId ?? ''}
                     boundAgentId={bt()?.boundAgentId ?? ''}
+                    profileId={bt()?.profileId}
                     onScreen={browserOnScreen()}
                     archived={workspaceArchived()}
                     offline={bt()?.offline ?? false}
@@ -2655,6 +2656,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
     return (
       <MarkdownLocalLinkProvider value={editorLocalLinkContext}>
         <AgentEditorPanel
+          failedTurnSeq={focusedAgentTab()?.failedTurnSeq}
+          failedTurnSummary={focusedAgentTab()?.failedTurnSummary}
+          onFailover={(() => {
+            const tab = focusedAgentTab()
+            return tab && !isSubagentTab(tab) && !isWorkspaceArchived(tab.workspaceId) && opts.tab.tabItemOps?.onFailover
+              ? () => opts.tab.tabItemOps?.onFailover?.(tab)
+              : undefined
+          })()}
           restartAction={focusedAgentTab() && opts.tab.tabItemOps?.restartAction?.(focusedAgentTab()!)}
           suppressAutoFocus={() =>
             !props.active()

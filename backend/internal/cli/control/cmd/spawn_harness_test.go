@@ -365,6 +365,27 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 			return proto.Marshal(&leapmuxv1.LocateTabResponse{Tab: h.relocatedTab})
 		}
 		tab := h.locateTab
+		if tab == nil && h.layout != nil {
+			var req leapmuxv1.LocateTabRequest
+			if err := proto.Unmarshal(payload, &req); err == nil && req.GetTabId() != "" {
+				snap := indexLayoutSnapshot(h.layout)
+				if row := snap.Tabs[req.GetTabId()]; row != nil {
+					tileID := row.GetTileId()
+					wsID := row.GetWorkspaceId()
+					if wsID == "" {
+						wsID = nodeWorkspaceFromState(snap, tileID)
+					}
+					workerID := row.GetWorkerId()
+					if workerID == "" {
+						workerID = "worker-A"
+					}
+					tab = &leapmuxv1.WorkspaceTab{
+						Tab: identForTab(refForTab(row)), WorkerId: workerID, TileId: tileID,
+						WorkspaceId: wsID, ParentTabId: row.GetParentTabId(), AttentionMode: row.GetAttentionMode(),
+					}
+				}
+			}
+		}
 		if tab == nil {
 			tab = &leapmuxv1.WorkspaceTab{
 				Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-2"},

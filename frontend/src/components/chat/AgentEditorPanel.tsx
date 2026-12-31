@@ -33,7 +33,7 @@ import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
-import { AgentActivityState, AgentInputQueuePauseReason, AgentInputState, AgentProvider, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInputQueuePauseReason, AgentInputState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { EDITOR_MIN_HEIGHT } from '~/lib/editor/editorMinHeight'
 import { keepFocusOnPress } from '~/lib/focusRetention'
@@ -68,9 +68,11 @@ import { ControlRequestActions, ControlRequestContent } from './ControlRequestBa
 import { useControlResponseHandling } from './controlResponseHandling'
 import { actionButtonClass } from './controls/ControlActionRow'
 import { createControlAnswerState } from './controls/types'
+import { FailedTurnFailoverBanner } from './FailedTurnFailoverBanner'
 import { MarkdownEditor } from './markdownEditor/MarkdownEditor'
 import { observeComposerLayout } from './observeComposerLayout'
 import { PendingQuestionsBanner } from './PendingQuestionsBanner'
+import { PreviousAttemptDialog } from './PreviousAttemptDialog'
 import { PromptSuggestionChip } from './PromptSuggestionChip'
 import { permissionPresetController, permissionPresetsFromProto } from './providerSettings'
 import { createQueueEditSession } from './queueEditSession'
@@ -79,12 +81,16 @@ import {
   optionGroup,
   selectedModelContextWindow,
 } from './settingsGroups'
+import { askSideQuestion, SideQuestionPopover } from './SideQuestionPopover'
 import { TurnRetryOfferBanner } from './TurnRetryOfferBanner'
 import { useChatAttachments } from './useChatAttachments'
 import { useEditorMinHeight } from './useEditorMinHeight'
 import { ContextUsageGrid } from './widgets/ContextUsageGrid'
 
 export interface AgentEditorPanelProps {
+  onFailover?: (() => void) | undefined
+  failedTurnSeq?: bigint | undefined
+  failedTurnSummary?: string | undefined
   /** Whether the panel is currently shown and interactive (defaults to `true`). */
   active?: boolean
   /** Runs when composer DOM mutations, draft swaps, or layout updates change panel height. */
@@ -274,6 +280,13 @@ const AgentInputQueuePauseButton: Component<{
 }
 
 export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
+  const [sideQuestion, setSideQuestion] = createSignal<{ question: string }>()
+  const [previousAttempt, setPreviousAttempt] = createSignal<{ agentId: string, workerId: string }>()
+  createEffect(on(() => [props.agentId, props.active] as const, () => {
+    setSideQuestion(undefined)
+    setPreviousAttempt(undefined)
+  }, { defer: true }))
+
   let panelRef: HTMLDivElement | undefined
   const active = createMemo(() => props.active !== false)
   const [_editorContentHeight, setEditorContentHeight] = createSignal(0)
@@ -591,6 +604,20 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     editorHeight.resetEditorHeight,
     () => getAttachments(queueEdit.attachmentDraftKey()),
     async (content, fileAttachments, chord) => {
+      const command = content.trim()
+      const sideCommand = /^\/btw(?=\s|$)/.test(command)
+      if (sideCommand && !queueEdit.activeEditingInput() && !ctrl.activeControlRequest()) {
+        if (!props.agent?.supportsSideQuestion) {
+          showWarnToast('Read-only side questions are unavailable for this agent.')
+          return false
+        }
+        if (fileAttachments?.length || hasPendingAttachmentReads(untrack(queueEdit.attachmentDraftKey))) {
+          showWarnToast('Remove the attachments before asking a side question.')
+          return false
+        }
+        setSideQuestion({ question: command.slice('/btw'.length).trim() })
+        return true
+      }
       if (!scheduleHydrated())
         return false
       // The message would leave without the file, and the clear below would discard it.
@@ -671,6 +698,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   const activeDraftKey = createMemo(() => props.agentId
     ? ctrl.activeControlDraftKey() ?? queueEdit.attachmentDraftKey()
     : undefined)
+  const canInsertSideAnswer = () => active()
+    && !ctrl.activeControlRequest() && !editingInput()
+    && activeDraftKey() === props.agentId && documentDraftKey() === props.agentId
   const drainPendingQueueEdit = (key: string | null) => {
     if (!key)
       return
@@ -898,6 +928,11 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     }
   })
   const info = useAgentInfoCard({
+    onPreviousAttempt: (agentId) => {
+      const workerId = props.agent?.workerId
+      if (workerId)
+        setPreviousAttempt({ agentId, workerId })
+    },
     get agent() { return props.agent },
     get agentSessionInfo() { return props.agentSessionInfo },
     get tabDetails() { return props.tabDetails },
@@ -1050,6 +1085,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       >
         <AgentInputQueuePauseBanner
           recoveryRequired={queueControlsShown() && recoveryRequired()}
+          onFailover={props.onFailover}
           providerLabel={currentProviderLabel()}
           onRecover={validRecovery(props.inputQueue?.processRecovery) && props.onRecoverInputProcess
             ? openInputRecovery
@@ -1060,6 +1096,34 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           waitingInputs={props.inputQueue?.items.length ?? 0}
           onResume={toggleInputQueuePause}
         />
+        <FailedTurnFailoverBanner
+          agentId={props.agentId}
+          failedTurnSeq={props.failedTurnSeq}
+          failedTurnSummary={props.failedTurnSummary}
+          startupFailed={props.agent?.status === AgentStatus.STARTUP_FAILED}
+          recoveryRequired={recoveryRequired()}
+          onFailover={props.onFailover}
+        />
+        <Show when={props.agent?.workerId}>
+          {workerId => (
+            <Show when={sideQuestion()} keyed>
+              {request => (
+                <SideQuestionPopover
+                  initialQuestion={request.question}
+                  ask={askSideQuestion(workerId(), props.agentId)}
+                  canInsert={canInsertSideAnswer()}
+                  onInsert={(text) => {
+                    if (!canInsertSideAnswer())
+                      return
+                    const draft = editorContentRef?.get()
+                    editorContentRef?.set(draft ? `${draft}\n\n${text}` : text)
+                  }}
+                  onDismiss={() => setSideQuestion(undefined)}
+                />
+              )}
+            </Show>
+          )}
+        </Show>
         <TurnRetryOfferBanner
           offer={props.onRetryTurn ? props.turnRetryOffer : undefined}
           provider={props.agent?.agentProvider}
@@ -1131,6 +1195,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         />
         <MarkdownEditor
           surface="chat"
+          {...(props.agent?.supportsSideQuestion && !editingInput() && !ctrl.activeControlRequest()
+            ? { placeholder: 'Send a message or type /btw <question>…' }
+            : {})}
           active={active()}
           prepareDraft={prepareScheduleDraft}
           isDraftReadySync={isScheduleDraftReady}
@@ -1477,6 +1544,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       </div>
       <Show when={preferences.showComposerStatusBar()}>
         <ComposerStatusBar
+          onAskSideQuestion={props.agent?.workerId && !editingInput() && !ctrl.activeControlRequest()
+            ? () => setSideQuestion({ question: '' })
+            : undefined}
           workingTree={workingTree()}
           optionValues={currentOptionValues()}
           {...(props.agent !== undefined
@@ -1501,6 +1571,16 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             ? { infoTrigger: renderAgentInfoTrigger }
             : {})}
         />
+      </Show>
+      <Show when={previousAttempt()} keyed>
+        {attempt => (
+          <PreviousAttemptDialog
+            agentId={attempt.agentId}
+            workerId={attempt.workerId}
+            workingDir={props.agent?.workingDir}
+            onClose={() => setPreviousAttempt(undefined)}
+          />
+        )}
       </Show>
       <Show when={uncertainRetry()}>
         {retry => (

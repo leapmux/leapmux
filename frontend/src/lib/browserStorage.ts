@@ -145,6 +145,7 @@ export const KEY_KEY_PINS = 'key-pins'
  */
 export const KEY_KEY_PINS_REMOVAL_REVISION = 'key-pins-removal-revision'
 export const KEY_PREFERRED_EXTERNAL_APP = 'preferred-external-app'
+export const KEY_LAST_OVERVIEW_VISIT = 'last-overview-visit'
 export const KEY_WORKSPACE_MRU = 'workspace-mru'
 export const KEY_LOCATION_SORT = 'location-sort'
 export const KEY_TAB_SORT = 'tab-sort'
@@ -530,6 +531,12 @@ export const LOCAL_KEY_SPECS = {
   // at 100). Head [0] is where the app reopens; [1..n] provide the fallback
   // order when the active workspace is deleted. A year rather than the days
   // per-workspace caches get: this is a preference, not a cache.
+  [KEY_LAST_OVERVIEW_VISIT]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
   [KEY_WORKSPACE_MRU]: {
     match: 'exact',
     scope: 'account',

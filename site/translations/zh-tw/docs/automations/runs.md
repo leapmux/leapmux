@@ -3,7 +3,7 @@ title: "執行、清理與代理程式的變更"
 description: "了解自動化執行的運作方式：時間限制、通知、worktree 與分支清理、資料夾信任，以及還原代理程式對自動化所做的變更。"
 type: docs
 weight: 3
-source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
+source_blob: 960da7e3a1daa8ad05a47c902b0e0af1a2a3b884
 ---
 
 每當自動化啟動時，LeapMux 會在該自動化的工作空間中開啟一次執行。本頁說明一次執行包含哪些項目、清理作業如何處理其檔案與分支、通知的運作方式，以及如何檢視或復原代理程式對自動化所做的變更。
@@ -20,7 +20,7 @@ source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
 
 {{< screenshot src="automation-runs" alt="Automation Runs 對話方塊，列出近期的執行及其狀態、經過時間，以及開啟、停止、暫停或立即執行的按鈕" caption="查看近期的執行、暫停或恢復自動化，或立即啟動一次執行。" >}}
 
-每一列都會顯示該次執行的狀態、啟動來源、執行時間，以及清理作業所保留的任何資料夾或分支。您也可以使用 `leapmux automation runs <automation>` 列出並查看執行。
+每一列都會顯示該次執行的狀態、啟動來源（排程、檢查、webhook 事件或手動啟動）、執行時間，以及清理作業所保留的任何資料夾或分支。您也可以使用 `leapmux automation runs <automation>` 列出並查看執行，以及使用 `leapmux automation webhook deliveries <automation>` 查看已接受、遭拒絕、已去除重複或受速率限制的 webhook 事件。
 
 ## 一次執行包含哪些項目，以及何時結束 {#what-belongs-to-a-run-and-when-it-ends}
 

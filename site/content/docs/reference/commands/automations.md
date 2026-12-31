@@ -13,7 +13,143 @@ These commands take the output flags of the [flags of every command](/docs/refer
 
 ## `leapmux automation`
 
-Run agents at a time, or when a check finds a problem.
+Run agents on a schedule, a failed check, or a webhook.
+
+### `leapmux automation webhook`
+
+Manage external Automation events.
+
+#### `leapmux automation webhook secret`
+
+Set, rotate, or clear a mailbox signing secret.
+
+##### `leapmux automation webhook secret set`
+
+Read the signing secret from standard input.
+
+_Mutates state._
+
+```text
+leapmux automation webhook secret set <automation> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--event string` | the exact mailbox event ID |
+
+_Common: `<automation>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation webhook secret set Deploy --event event-id
+```
+
+##### `leapmux automation webhook secret rotate`
+
+Generate a new signing secret and show it once.
+
+_Mutates state._
+
+```text
+leapmux automation webhook secret rotate <automation> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--event string` | the exact mailbox event ID |
+
+_Common: `<automation>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation webhook secret rotate Deploy --event event-id
+```
+
+##### `leapmux automation webhook secret clear`
+
+Clear the signing secret on the Worker.
+
+_Mutates state._
+
+```text
+leapmux automation webhook secret clear <automation> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--event string` | the exact mailbox event ID |
+
+_Common: `<automation>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation webhook secret clear Deploy --event event-id
+```
+
+#### `leapmux automation webhook deliveries`
+
+List the recorded webhook deliveries.
+
+```text
+leapmux automation webhook deliveries <automation> [flags]
+```
+
+_Common: `<automation>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation webhook deliveries Deploy
+```
+
+### `leapmux automation fire`
+
+Ring a Doorbell or send a sealed webhook event.
+
+_Mutates state._
+
+```text
+leapmux automation fire <automation> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<automation>` | An Automation selector, or its exact ID with `--seal`. |
+
+| Flag | Description |
+|---|---|
+| `--event string` | the exact webhook event ID |
+| `--seal` | seal the raw payload to the Worker's pinned keys and deposit it in its mailbox |
+| `--payload string` | read the raw body from this file, or - for standard input |
+| `--signature string` | the producer's signature header value |
+| `--delivery-id string` | the producer's delivery ID |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation fire Deploy
+leapmux automation fire automation-id --worker worker-id --event event-id --seal --payload event.json
+```
+
+### `leapmux automation relay`
+
+Accept webhook requests and deposit sealed events.
+
+_Mutates state._
+
+```text
+leapmux automation relay [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--automation string` | the exact Automation ID |
+| `--event string` | the exact sealed mailbox event ID |
+| `--listen string` | address for incoming webhook requests (default: 127.0.0.1:8877) |
+| `--signature-header string` | read the producer's signature from this header |
+| `--delivery-id-header string` | read the producer's delivery ID from this header (default: X-GitHub-Delivery) |
+| `--ingress-token-env string` | environment variable that holds the bearer required for incoming requests |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation relay --worker worker-id --automation automation-id --event event-id
+```
 
 ### `leapmux automation list`
 
@@ -67,9 +203,10 @@ The keys of the file:
 - name: the name, which is also the title of its workspace.
 - machine: the Worker. Without it, the one of `--worker`, of the tab, of `leapmux context use`, or the only one.
 - agent: the choices of an agent tab of `leapmux workspace apply`. worktree and new_branch hold a branch prefix here, because each run adds the date and the time.
-- events: 1 to 20 events. Each one starts its own run. An event is a time or a check:
+- events: 1 to 20 events. Each one starts its own run. An event is a time, a check, or a webhook:
 - time: "daily 09:00", "weekdays 09:00", "mon,thu 14:00", or five fields of cron. Also zone, missed (run-once or skip), and random_delay (up to 60m).
 - check: a command that finds a problem, with a title. Also shell and every.
+- webhook: an external trigger with mode ("doorbell" or "mailbox"). A mailbox webhook also accepts signature_header, max_runs_per_hour, and dedup_window_seconds.
 - only_if: a command that runs before each run, and only_if_shell.
 - instruction: the task of each run.
 - stop_after: the time limit of a run (default: 2h).

@@ -144,15 +144,21 @@ func TestLookupKeepsAnAbsentAccessOptionAbsent(t *testing.T) {
 // new one.
 func TestMetadataOnlyLogging_TheMemoryTheTitlesAndTheAutomations(t *testing.T) {
 	private := []string{
+		leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure,
 		leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure,
 		leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure,
 		leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure,
+		leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure,
 	}
 	for _, procedure := range private {
 		_, ok := Lookup(procedure)
 		require.True(t, ok, procedure)
 	}
-	for _, service := range []string{leapmuxv1connect.WorkerMemoryServiceName, leapmuxv1connect.WorkerAutomationServiceName} {
+	for _, service := range []string{
+		leapmuxv1connect.WorkerMemoryServiceName,
+		leapmuxv1connect.WorkerAutomationServiceName,
+		leapmuxv1connect.WorkerNotificationChannelServiceName,
+	} {
 		known := len(private)
 		for _, m := range All() {
 			if strings.HasPrefix(m.Procedure, "/"+service+"/") {

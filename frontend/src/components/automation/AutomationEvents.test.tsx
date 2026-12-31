@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutomationAnswer } from '~/generated/proto/leapmux/v1/automation_pb'
+import { AutomationAnswer, AutomationWebhookMode } from '~/generated/proto/leapmux/v1/automation_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { addEvent, automationSpec, checkEvent, form, idle, outcome, press, renderAutomationForm, saveButton, timeEvent, type } from '~/test-support/automationForm'
 import { menuOptionLabels, menuTriggerText, pickMenuValue } from '~/test-support/menu'
@@ -21,11 +21,11 @@ afterEach(() => {
 })
 
 describe('AutomationEvents', () => {
-  it('offers two kinds of events, each with what it is', async () => {
+  it('offers time, check, and webhook events with their descriptions', async () => {
     await open([])
     fireEvent.click(screen.getByTestId('automation-add-event'))
     const items = within(screen.getByTestId('automation-add-event-menu')).getAllByRole('menuitem', { hidden: true })
-    expect(items.map(item => item.textContent)).toEqual(['TimeA day, a time, or cron', 'CheckA command of yours'])
+    expect(items.map(item => item.textContent)).toEqual(['TimeA day, a time, or cron', 'CheckA command of yours', 'WebhookAn external event'])
   })
 
   it('says that each event starts its own run, with more than one event only', async () => {
@@ -104,5 +104,55 @@ describe('AutomationEvents', () => {
     await addEvent('Time')
     await press('Save')
     expect(onSave.mock.calls[0]![0].spec.events[1]).toMatchObject({ eventId: '', title: '', kind: { case: 'time', value: { expression: 'weekdays 09:00', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, randomDelaySeconds: 0, runAfterAbsence: true } } })
+  })
+
+  it('shows Worker validation faults inline on webhook event fields', async () => {
+    const webhookEvent = {
+      eventId: 'e-webhook',
+      title: 'Release hook',
+      kind: {
+        case: 'webhook' as const,
+        value: {
+          mode: AutomationWebhookMode.MAILBOX,
+          signatureHeader: 'X-Bad Header',
+          maxRunsPerHour: 12,
+          dedupWindowSeconds: 900,
+        },
+      },
+    }
+    const { onSave, onClose } = await open([webhookEvent])
+    onSave.mockResolvedValueOnce({
+      kind: 'refused',
+      faults: [
+        { field: 'events[0].webhook.mode', text: 'Use doorbell or mailbox.' },
+        { field: 'events[0].webhook.signature_header', text: 'Enter a valid HTTP header name with at most 128 characters.' },
+        { field: 'events[0].webhook.max_runs_per_hour', text: 'Use at most 60 runs per hour.' },
+        { field: 'events[0].webhook.dedup_window_seconds', text: 'Dedup window is out of range.' },
+      ],
+    })
+    await type(screen.getByLabelText('Signature header'), 'X-Still Bad')
+    await press('Save')
+    expect(onClose).not.toHaveBeenCalled()
+
+    const card = screen.getByTestId('automation-event-webhook')
+    const sigInput = within(card).getByLabelText('Signature header')
+    expect(sigInput).toHaveAttribute('aria-invalid', 'true')
+    expect(document.getElementById(sigInput.getAttribute('aria-describedby')!)).toHaveTextContent(
+      'Enter a valid HTTP header name with at most 128 characters.',
+    )
+
+    const maxRunsInput = within(card).getByLabelText('Max runs per hour')
+    expect(maxRunsInput).toHaveAttribute('aria-invalid', 'true')
+    expect(document.getElementById(maxRunsInput.getAttribute('aria-describedby')!)).toHaveTextContent(
+      'Use at most 60 runs per hour.',
+    )
+
+    expect(within(card).getByText('Use doorbell or mailbox.')).toHaveAttribute('role', 'alert')
+    expect(within(card).getByText('Dedup window is out of range.')).toHaveAttribute('role', 'alert')
+
+    // Editing Signature header clears its own fault while leaving the other webhook faults visible.
+    await type(sigInput, 'X-Hub-Signature-256')
+    expect(within(card).queryByText('Enter a valid HTTP header name with at most 128 characters.')).toBeNull()
+    expect(within(card).getByText('Use at most 60 runs per hour.')).toBeVisible()
   })
 })

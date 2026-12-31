@@ -77,6 +77,8 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 			int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?1, cancel_mode = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
 		{"tab_creations.cancel_mode", "UPDATE tab_creations SET cancel_mode = ?1, cancel_action = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_mode), cancel_mode FROM tab_creations", 1, 4, nil, true},
+		{"agent_failovers.target_provider", "UPDATE agent_failovers SET target_provider = ?", "SELECT typeof(target_provider), target_provider FROM agent_failovers", 1, slices.Max(providers), providers, false},
+		{"agent_failovers.state", "UPDATE agent_failovers SET state = ?", "SELECT typeof(state), state FROM agent_failovers", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AgentFailoverState_name)), nil, false},
 		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, slices.Max(providers), providers, false},
 		{"provider_option_catalogs.agent_provider", "UPDATE provider_option_catalogs SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM provider_option_catalogs", 1, slices.Max(providers), providers, false},
 		{"agents.goal_status", "UPDATE agents SET goal_status = ?", "SELECT typeof(goal_status), goal_status FROM agents", 0, 5, nil, false},
@@ -137,6 +139,8 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		// writes both from ?1. A range refusal then cannot hide behind a tie refusal.
 		{"automation_runs.status", "UPDATE automation_runs SET status = ?1, ended_at = CASE WHEN ?1 IN (1, 2) THEN NULL ELSE '' END, released_at = CASE WHEN ?1 >= 7 THEN '' END, cleaned_at = CASE WHEN ?1 >= 7 THEN '' END, agent_id = CASE WHEN ?1 >= 7 THEN '' ELSE 'agent' END, input_id = CASE WHEN ?1 >= 7 THEN '' ELSE 'input' END", "SELECT typeof(status), status FROM automation_runs", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationRunStatus_name)), nil, false},
 		{"automation_runs.alert", fmt.Sprintf("UPDATE automation_runs SET alert = ?1, status = %d, ended_at = '2026-01-01T00:00:00.000Z'", leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_FAILED), "SELECT typeof(alert), alert FROM automation_runs", int64(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_FAILED), int64(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT), nil, true},
+		{"automation_webhook_deliveries.mode", "UPDATE automation_webhook_deliveries SET mode = ?", "SELECT typeof(mode), mode FROM automation_webhook_deliveries", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookMode_name)), nil, false},
+		{"automation_webhook_deliveries.status", "UPDATE automation_webhook_deliveries SET status = ?", "SELECT typeof(status), status FROM automation_webhook_deliveries", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookDeliveryStatus_name)), nil, false},
 	}
 }
 
@@ -148,6 +152,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 	require.NoError(t, workerdb.Migrate(t.Context(), store))
 	for _, statement := range []string{
 		"INSERT INTO agents (id) VALUES ('enum-owner')",
+		"INSERT INTO agent_failovers (id, request_id, owner_user_id, worker_id, hub_authority_id, old_agent_id, new_agent_id, target_provider, state, request_payload) VALUES ('enum-failover', 'enum-request', 'user', 'worker', 'hub', 'enum-owner', 'enum-successor', 1, 1, X'')",
 		"INSERT INTO tab_creations(user_id,worker_id,tab_id,tab_type,request_hash,request_payload,publication_payload,runtime_payload,state) VALUES ('user','worker','tab',1,zeroblob(32),X'',X'',X'',1)",
 		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload) VALUES ('user', 'payload-tab', 3, X'')",
 		"INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size) VALUES ('snapshot', 1, 1, 'text/plain', X'01', 1, 1)",
@@ -180,6 +185,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO usage_quota_refresh_state (agent_provider) VALUES (1)",
 		"INSERT INTO automations (id, owner_user_id, hub_url, workspace_id, workspace_state, spec, created_at, updated_at) VALUES ('enum-automation', 'enum-user', 'https://hub.example', 'enum-workspace', 1, X'', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO automation_runs (id, automation_id, event_id, status, title, agent_id, input_id, notify_when_done, started_at) VALUES ('enum-run', 'enum-automation', 'enum-event', 1, 'run', 'enum-run-agent', 'enum-run-input', 0, '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO automation_webhook_deliveries (id, automation_id, event_id, mode, status) VALUES ('enum-delivery', 'enum-automation', 'enum-event', 1, 1)",
 	} {
 		_, err := store.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
@@ -767,6 +773,18 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationRunStatus_name),
 		},
 		{
+			column:       "automation_webhook_deliveries.mode",
+			check:        "CHECK (mode BETWEEN 1 AND 2)",
+			lastAccepted: int32(leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_MAILBOX),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookMode_name),
+		},
+		{
+			column:       "automation_webhook_deliveries.status",
+			check:        "CHECK (status BETWEEN 1 AND 7)",
+			lastAccepted: int32(leapmuxv1.AutomationWebhookDeliveryStatus_AUTOMATION_WEBHOOK_DELIVERY_STATUS_SKIPPED),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookDeliveryStatus_name),
+		},
+		{
 			column:       "automation_runs.alert",
 			check:        fmt.Sprintf("CHECK (alert BETWEEN %d AND %d)", leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_FAILED, leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT),
 			lastAccepted: int32(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT),
@@ -786,7 +804,7 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 				require.True(t, found)
 				assert.Equal(t, 1, strings.Count(snapshot, c.check))
 				declarations = before + after
-			} else if strings.HasPrefix(c.column, "usage_") || strings.HasPrefix(c.column, "automation") {
+			} else if strings.HasPrefix(c.column, "usage_") || strings.HasPrefix(c.column, "automation") || c.column == "agent_todos.status" {
 				table, _, found := strings.Cut(c.column, ".")
 				require.True(t, found)
 				_, after, found := strings.Cut(sql, "CREATE TABLE "+table+" (")
@@ -1350,4 +1368,43 @@ func TestReviewDraftCommentsSchemaConstraints(t *testing.T) {
 	var attCount int
 	require.NoError(t, store.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM review_draft_comment_attachments WHERE comment_id = 'art-1'`).Scan(&attCount))
 	assert.Equal(t, 0, attCount, "deleting a draft comment must cascade-delete its attachments")
+}
+
+func TestDigestLandmarkIndexOrdinal(t *testing.T) {
+	t.Parallel()
+
+	wantTerm := fmt.Sprintf("landmark_kind IS NOT NULL OR completion = %d", leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR)
+	_, declaration, found := strings.Cut(statementsOfMigration(t), "CREATE INDEX idx_messages_landmark_time")
+	require.True(t, found)
+	declaration, _, found = strings.Cut(declaration, ";")
+	require.True(t, found)
+	assert.Contains(t, declaration, wantTerm)
+
+	queries, err := os.ReadFile(filepath.Join("queries", "digest.sql"))
+	require.NoError(t, err)
+	assert.Contains(t, string(queries), fmt.Sprintf("m.landmark_kind IS NOT NULL OR m.completion = %d",
+		leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR))
+}
+
+func TestOpenAgentFailoverIndexOrdinals(t *testing.T) {
+	t.Parallel()
+
+	wantRange := fmt.Sprintf("state BETWEEN %d AND %d",
+		leapmuxv1.AgentFailoverState_AGENT_FAILOVER_STATE_PENDING,
+		leapmuxv1.AgentFailoverState_AGENT_FAILOVER_STATE_HUB_REPLACED)
+	_, declaration, found := strings.Cut(statementsOfMigration(t), "CREATE UNIQUE INDEX idx_agent_failovers_open_source")
+	require.True(t, found)
+	declaration, _, found = strings.Cut(declaration, ";")
+	require.True(t, found)
+	assert.Contains(t, declaration, wantRange)
+
+	queries, err := os.ReadFile(filepath.Join("queries", "agent_failovers.sql"))
+	require.NoError(t, err)
+	for _, name := range []string{"ListActiveAgentFailovers", "FindActiveAgentFailoverForAttempt"} {
+		_, query, found := strings.Cut(string(queries), "-- name: "+name+" ")
+		require.True(t, found, name)
+		query, _, found = strings.Cut(query, ";")
+		require.True(t, found, name)
+		assert.Contains(t, query, wantRange, name)
+	}
 }

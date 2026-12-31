@@ -874,6 +874,7 @@ func (h *OutputHandler) claimControlResponseAnswer(
 	params db.StoreControlResponseAnswerParams,
 	reserveTranscriptRow bool,
 	connectorSpanID string,
+	admit ...func() error,
 ) (string, error) {
 	_, _, release := h.lockControlMutation(params.AgentID, "")
 	defer release()
@@ -893,6 +894,11 @@ func (h *OutputHandler) claimControlResponseAnswer(
 	}
 	if !params.NonBlocking && !h.controls.hasBlockingSnapshot(params.AgentID, params.RequestID, params.ClaimToken, params.AgentSessionID, params.RequestPayload) {
 		return "", nil
+	}
+	if len(admit) != 0 && admit[0] != nil {
+		if err := admit[0](); err != nil {
+			return "", controlAdmissionRefusal{err: err}
+		}
 	}
 	return reserveControlDelivery(h.db, identity, func(queries *db.Queries, deliveryID string) (int64, error) {
 		reservedSeq, spanLines, err := reserveRow(queries)

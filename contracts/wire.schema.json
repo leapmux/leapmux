@@ -14,6 +14,7 @@
     "maxConfigurableMessageSizeBytes",
     "maxIncompleteChunked",
     "maxCheckoutRootPaths",
+    "automationWebhookRoutes",
     "sessionKey",
     "closeReasons",
     "ws",
@@ -21,6 +22,15 @@
     "framing"
   ],
   "properties": {
+    "automationWebhookRoutes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["doorbell", "mailbox"],
+      "properties": {
+        "doorbell": { "type": "string", "pattern": "^/api/v1/.+/fire$" },
+        "mailbox": { "type": "string", "pattern": "^/api/v1/.+/events$" }
+      }
+    },
     "_readme": {
       "type": "string",
       "minLength": 1

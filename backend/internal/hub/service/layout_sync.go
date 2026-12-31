@@ -2,6 +2,7 @@ package service
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -9,8 +10,11 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/layout"
+	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -54,6 +58,85 @@ func diffLayout(before, after *leapmuxv1.LayoutStateSnapshot) *leapmuxv1.LayoutR
 	records.RemovedTabIds = removed
 	records.Groups = groupLayoutTabs(tabs)
 	return records
+}
+
+// Report replacements only when the subscriber could see the retired tab in
+// its previous snapshot and can see the live successor in the next snapshot.
+func replacedLayoutTabs(ctx context.Context, ls store.LayoutStore, owner userid.UserID, before, after *leapmuxv1.LayoutStateSnapshot) ([]*leapmuxv1.LayoutTabChange, error) {
+	const agent = leapmuxv1.TabType_TAB_TYPE_AGENT
+	live := make(map[string]*leapmuxv1.LayoutTabRecord, len(after.Tabs))
+	for _, row := range after.Tabs {
+		live[row.GetTab().GetTabId()] = row
+	}
+	type replacementChain struct {
+		index     int
+		row       *leapmuxv1.LayoutTabRecord
+		currentID string
+	}
+	var active []replacementChain
+	for _, row := range before.Tabs {
+		tab := row.GetTab()
+		if tab.GetTabType() != agent || row.GetNativeRootAgentId() != "" || live[tab.GetTabId()] != nil {
+			continue
+		}
+		active = append(active, replacementChain{
+			index:     len(active),
+			row:       row,
+			currentID: tab.GetTabId(),
+		})
+	}
+	if len(active) == 0 {
+		return nil, nil
+	}
+
+	resolved := make([]*leapmuxv1.LayoutTabChange, len(active))
+	// A notification can observe several committed replacements at once.
+	for range 16 {
+		if len(active) == 0 {
+			break
+		}
+		seen := make(map[string]struct{}, len(active))
+		batch := make([]string, 0, len(active))
+		for _, chain := range active {
+			if _, ok := seen[chain.currentID]; !ok {
+				seen[chain.currentID] = struct{}{}
+				batch = append(batch, chain.currentID)
+			}
+		}
+		links, err := ls.ListTabReplacementsByOldIDs(ctx, owner, batch)
+		if err != nil {
+			return nil, err
+		}
+		next := active[:0]
+		for _, chain := range active {
+			link, ok := links[chain.currentID]
+			if !ok || link.WorkerID != chain.row.WorkerId {
+				continue
+			}
+			chain.currentID = link.NewTabID
+			successor := live[chain.currentID]
+			if successor == nil {
+				next = append(next, chain)
+				continue
+			}
+			if successor.GetTab().GetTabType() == agent && successor.GetNativeRootAgentId() == "" && successor.WorkerId == chain.row.WorkerId {
+				fact := layout.TabClosedFact(store.LayoutTab{
+					TabID: chain.row.GetTab().GetTabId(), TabType: agent, WorkspaceID: chain.row.WorkspaceId, TileID: chain.row.TileId, WorkerID: chain.row.WorkerId,
+				}).GetTab()
+				fact.ReplacementTab = successor.GetTab()
+				resolved[chain.index] = fact
+			}
+		}
+		active = next
+	}
+
+	var changes []*leapmuxv1.LayoutTabChange
+	for _, fact := range resolved {
+		if fact != nil {
+			changes = append(changes, fact)
+		}
+	}
+	return changes, nil
 }
 
 // The slice belongs to diffLayout. Its records still belong to the SQL snapshot.

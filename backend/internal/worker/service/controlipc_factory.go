@@ -47,6 +47,10 @@ type ControlIPCFactory interface {
 	// A nil return is fine: an implementation with no delegation to hold answers
 	// with nothing to release.
 	HoldDelegation(userID userid.UserID) (release func())
+	// RewriteCallingAgent replaces sourceID with replacement in the live
+	// calling-agent ancestry of surviving child processes owned by owner on
+	// workerID after a failover settles.
+	RewriteCallingAgent(owner userid.UserID, workerID, sourceID string, replacement channel.CallingAgent)
 }
 
 // ResumeAuthority permits control requests only after the provider proves
@@ -106,6 +110,8 @@ type TerminalSpawnInfo struct {
 	// Agents are the agents that the shell acts for, the nearest one first. See
 	// channel.Caller.Agents.
 	Agents []channel.CallingAgent
+	// commandAgents are the callers who chose a restart command.
+	commandAgents []channel.CallingAgent
 	// Run is the run of an Automation that the shell belongs to, when no tab row of
 	// this Worker holds it for this shell (a Quake terminal or a shell restarted
 	// with a command) or when a sibling Worker stated it. See channel.Caller.Run.

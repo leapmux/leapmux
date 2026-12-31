@@ -3,7 +3,7 @@ title: "Ejecuciones, limpieza y cambios hechos por agentes"
 description: "Cómo funcionan las ejecuciones de automatizaciones: límites de tiempo, notificaciones, limpieza de worktrees y ramas, confianza en carpetas y restauración."
 type: docs
 weight: 3
-source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
+source_blob: 960da7e3a1daa8ad05a47c902b0e0af1a2a3b884
 ---
 
 Cada vez que se inicia una automatización, LeapMux abre una ejecución en el espacio de trabajo de esa automatización. Esta página explica qué pertenece a una ejecución, cómo trata la limpieza sus archivos y ramas, cómo funcionan las notificaciones y cómo revisar o deshacer los cambios que un agente haya hecho en una automatización.
@@ -20,7 +20,7 @@ Si el espacio de trabajo no tiene pestañas, haga clic en su nombre para ver el 
 
 {{< screenshot src="automation-runs" alt="El cuadro de diálogo Automation Runs con la lista de ejecuciones recientes, su estado, el tiempo transcurrido y botones para abrir, detener, pausar o ejecutar ahora" caption="Inspeccione las ejecuciones recientes, pause o reanude la automatización, o inicie una ejecución ahora." >}}
 
-Cada fila muestra el estado de la ejecución, qué la inició, cuánto tiempo duró y cualquier carpeta o rama que la limpieza haya conservado. También puede listar e inspeccionar ejecuciones con `leapmux automation runs <automation>`.
+Cada fila muestra el estado de la ejecución, qué la inició (una programación horaria, una comprobación, un evento de webhook o un inicio manual), cuánto tiempo duró y cualquier carpeta o rama que la limpieza haya conservado. También puede listar e inspeccionar ejecuciones con `leapmux automation runs <automation>`, e inspeccionar los eventos de webhook aceptados, rechazados, descartados por duplicado o restringidos por límite de frecuencia con `leapmux automation webhook deliveries <automation>`.
 
 ## Qué pertenece a una ejecución y cuándo termina {#what-belongs-to-a-run-and-when-it-ends}
 

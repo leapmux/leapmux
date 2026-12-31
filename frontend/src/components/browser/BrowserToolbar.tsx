@@ -73,6 +73,7 @@ export const VIEWPORT_PRESETS: readonly ViewportPreset[] = [
 export interface BrowserToolbarProps {
   /** The tab's state; absent before the stream answers. */
   state: BrowserState | undefined
+  profileName?: string | undefined
   /**
    * The page controls are unusable: an agent controls the tab, or the
    * workspace is archived. The banner below the toolbar says which.
@@ -375,6 +376,15 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
           }}
         />
       </form>
+      <Show when={props.profileName}>
+        {name => (
+          <Tooltip text={`Persistent profile ${name()}`}>
+            <span class={styles.profileBadge} data-testid="browser-profile-badge">
+              <span class={styles.profileBadgeLabel}>{name()}</span>
+            </span>
+          </Tooltip>
+        )}
+      </Show>
       {renderDesktopAction(windowAction)}
       <DropdownMenu
         aria-label="Pages"

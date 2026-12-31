@@ -1,6 +1,7 @@
 syntax = "proto3";
 package leapmux.v1;
 
+import "google/protobuf/timestamp.proto";
 import "leapmux/v1/access.proto";
 import "leapmux/v1/account_store.proto";
 import "leapmux/v1/agent.proto";
@@ -23,6 +24,9 @@ import "leapmux/v1/worker_tab.proto";
 // SSH hosts; titles, payloads, and SSH metadata never traverse the hub.
 service WorkerPrivateService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+  rpc GetWorkerDigest(GetWorkerDigestRequest) returns (GetWorkerDigestResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
   rpc PrepareCheckoutPin(PrepareCheckoutPinRequest) returns (PrepareCheckoutPinResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
@@ -231,6 +235,8 @@ enum WorkerStateDomain {
   WORKER_STATE_DOMAIN_USAGE = 14;
   WORKER_STATE_DOMAIN_ACCOUNT_STORE = 15;
   WORKER_STATE_DOMAIN_AUTOMATIONS = 16;
+  WORKER_STATE_DOMAIN_BROWSER_PROFILES = 17;
+  WORKER_STATE_DOMAIN_NOTIFICATION_CHANNELS = 18;
 }
 
 // Empty domains subscribes to every domain allowed by the caller's scopes.
@@ -355,6 +361,8 @@ message WorkerStateUpdate {
     AutomationRemoved automation_removed = 24;
     // The runs of one Automation changed. Read them again.
     AutomationRunsChanged automation_runs_changed = 25;
+    BrowserProfilesChanged browser_profiles_changed = 26;
+    NotificationChannelsChanged notification_channels_changed = 27;
   }
 }
 
@@ -517,10 +525,17 @@ message AgentStateLevel {
   string role_id = 48;
   bool without_workspace_memory = 49;
   bool quiet_turn_end = 50; // See AgentInfo.
+  string replaces_agent_id = 51;
+  string replaced_by_agent_id = 52;
+  uint32 attempt_number = 53;
+  bool supports_side_question = 54;
+  uint64 failed_turn_seq = 55; // Non-zero when the latest turn ended in error/process exit; cleared when a new turn starts.
+  string failed_turn_summary = 56; // Concise single-line failure reason for the composer failover banner.
 }
 
 message AgentStateRemoved {
   string agent_id = 1;
+  string replaced_by_agent_id = 2;
 }
 
 message TerminalStateLevel {
@@ -765,6 +780,7 @@ message BrowserTabPayload {
   // Initial HTML or SVG document staged into <DataDir>/browser/documents/<tab_id>/
   // on tab creation. Requires `offline == true`, `url == ""`, and `network_worker_id == ""`.
   BrowserArtifactDocument initial_document = 8;
+  string profile_id = 9;
 }
 
 // ArtifactTabDetails describes the revision that an ARTIFACT tab displays, so
@@ -1026,3 +1042,60 @@ message TabTunnelInfo {
 message SshHostsChanged {
   repeated SshHost hosts = 1;
 }
+
+message GetWorkerDigestRequest {
+  google.protobuf.Timestamp since = 1; // Absent defaults to 24 hours ago. Clamp to 30 days ago.
+  string workspace_id = 2; // Optional filter.
+}
+
+message DigestAgentEntry {
+  string agent_id = 1;
+  string workspace_id = 2;
+  string title = 3;
+  AgentProvider provider = 4;
+  string role_id = 5;
+  uint32 turns_finished = 6;
+  uint32 errors_count = 7;
+  uint32 compactions_count = 8;
+  uint32 subagent_reports = 9;
+  uint32 todo_completed = 10;
+  uint32 todo_total = 11;
+  string todo_current = 12;
+  string git_branch = 13;
+  uint32 git_added = 14;
+  uint32 git_deleted = 15;
+  uint32 git_changed_files = 16;
+  google.protobuf.Timestamp last_activity_at = 17;
+  bool waiting_for_user = 18;
+  string waiting_summary = 19;
+}
+
+message DigestAutomationEntry {
+  string automation_id = 1;
+  string automation_name = 2;
+  string run_id = 3;
+  AutomationRunStatus status = 4;
+  string summary = 5;
+  google.protobuf.Timestamp ended_at = 6;
+  google.protobuf.Timestamp started_at = 7;
+}
+
+message GetWorkerDigestResponse {
+  google.protobuf.Timestamp since = 1;
+  google.protobuf.Timestamp generated_at = 2;
+  uint32 total_turns_finished = 3;
+  uint32 total_errors = 4;
+  uint32 total_todos_completed = 5;
+  uint32 total_todos = 6;
+  uint32 total_automation_runs = 7;
+  uint32 failed_automation_runs = 8;
+  uint64 total_input_tokens = 9;
+  uint64 total_output_tokens = 10;
+  int64 total_cost_usd_micros = 11;
+  repeated DigestAgentEntry agents = 12;
+  repeated DigestAutomationEntry automation_runs = 13;
+}
+
+message BrowserProfilesChanged {}
+
+message NotificationChannelsChanged {}

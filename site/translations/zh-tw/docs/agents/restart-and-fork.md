@@ -3,7 +3,7 @@ title: "重新啟動、繼續與分叉"
 description: "在更新或重新登入後於分頁中重新啟動代理程式、在新分頁中繼續先前的工作階段、分叉對話，以及處理無法啟動的代理程式。"
 type: docs
 weight: 5
-source_blob: a173e480a2fa94b1ef648e02dd6fe99a4513e1fb
+source_blob: 49b2011dcbf6fe3fe497a4fab4b873a2675caba3
 ---
 
 本頁說明如何載入新版的代理程式、如何繼續先前的對話，以及如何從同一個對話嘗試第二個方向。
@@ -47,6 +47,18 @@ leapmux agent restart <agent> <agent>
 ```
 
 除非您加上 `--allow-busy`，否則此命令會拒絕重新啟動忙碌中的代理程式。此命令會逐一重新啟動代理程式，並在第一次失敗時停止。錯誤訊息會說明哪些代理程式已重新啟動，哪些沒有。
+
+## 透過容錯移轉切換代理程式 {#switch-agents-with-failover}
+
+開啟代理程式分頁的選單，選取 **Failover to Another Agent…**。選取接手的代理程式，視需要加入交接備註，再按一下 **Fail Over**。回合失敗時，composer 上方也會顯示 **Failover…**。
+
+LeapMux 會先啟動接手的代理程式，再停止上一個提供者的代理程式。接手的代理程式會保留原本的 tile、worktree、角色與可移轉的佇列訊息。依賴上一個提供者原生核准要求或提問的輸入會留在先前的嘗試中。LeapMux 會將這些輸入回報為未送達。
+
+開啟 **Info** 並按一下 **Previous Attempt**，即可閱讀先前的對話記錄。只要 LeapMux 仍保留關聯，使用先前代理程式的 ID 查詢目前的分頁時，就會找到接手的代理程式。分叉會建立一個有獨立工作階段的分頁。
+
+{{< screenshot src="agent-failover" alt="Failover to Another Agent 對話方塊，顯示目前分頁、接手選項、交接備註與 Fail Over 按鈕。" >}}
+
+若要使用命令列切換，請執行 `leapmux agent failover <agent> --provider codex`。
 
 ## 繼續先前的工作階段 {#resume-an-old-session}
 

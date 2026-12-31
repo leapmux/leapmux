@@ -66,10 +66,12 @@ var unguardedOwnerFilterQueries = map[string]string{
 	// Cleanup binds no caller ID. The owner comparison matches each stored link to its own liveness row.
 	"DeleteDeadWorktreeTabs": "This maintenance query binds a worktree ID. Its user_id comparison joins stored keys and accepts no caller ID.",
 	// Cross-user TTL sweeps bind only a cutoff timestamp. Their PostgreSQL CTE joins stored user_id keys and accepts no caller ID.
-	"DeleteExpiredCommandReceipts": "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
-	"PruneClientAcksBefore":        "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
-	"ListAccountStoresToClean":     "the cleanup looks for the accounts with a change that waits too long, so it reads every account. The owner column only joins a change with the positions of its account",
-	"HardDeleteWorkspacesBefore":   "the cleanup covers every account. The owner column only joins a workspace with its title in the account store, and no caller gives an owner",
+	"DeleteExpiredCommandReceipts":            "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
+	"DeleteExpiredRetiredReplacementReceipts": "Cross-user TTL sweep binding only a cutoff timestamp and batch limit. Its PostgreSQL CTE and NOT EXISTS join stored user_id keys and accept no caller ID.",
+	"DeleteExpiredTabReplacements":            "Cross-user TTL sweep binding only a cutoff timestamp and batch limit. Its PostgreSQL CTE joins stored owner_user_id keys and accepts no caller ID.",
+	"PruneClientAcksBefore":                   "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
+	"ListAccountStoresToClean":                "the cleanup looks for the accounts with a change that waits too long, so it reads every account. The owner column only joins a change with the positions of its account",
+	"HardDeleteWorkspacesBefore":              "the cleanup covers every account. The owner column only joins a workspace with its title in the account store, and no caller gives an owner",
 	// The per-user disconnect authorization-code spend. Its user_id is not a
 	// CALLER id: it identifies WHOSE outstanding codes to spend. It takes a
 	// typed userid.UserID, and each Go wrapper refuses a zero id with

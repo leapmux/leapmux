@@ -3,7 +3,7 @@ title: "자동화 만들기"
 description: "LeapMux에서 자동화를 만들고 일정이나 검사를 설정하는 방법을 설명합니다. 무작위 지연, Only if 조건, Quiet·Tell Me 선택, CLI 실행도 다룹니다."
 type: docs
 weight: 1
-source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
+source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
 ---
 
 자동화는 일정에 따라, 검사 명령이 실패할 때, 또는 사용자가 직접 시작할 때 컴퓨터에서 코딩 에이전트를 시작합니다. 이 페이지에서는 자동화를 만드는 방법과 각 옵션의 작동 방식을 설명합니다.
@@ -22,6 +22,7 @@ source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 3. **Starts on** 아래에서 이벤트를 하나 이상 추가하세요.
    - **Time:** `weekdays 09:00`이나 `0 */6 * * *` 같은 일정, 시간대, **Start** 지연, 컴퓨터가 꺼져 있었을 때의 동작(**Missed**).
    - **Check:** 검사 명령과 실행 주기. [검사와 조건](/docs/automations/checks/)을 참고하세요.
+   - **Webhook:** 외부 시스템이 LeapMux에 알릴 때 실행을 시작하는 HTTPS 엔드포인트. [웹훅으로 시작하기](#start-from-a-webhook)를 참고하세요.
 4. **Each run starts** 아래에서 컴퓨터, 폴더, Git 모드, 역할, 에이전트, 권한을 선택하세요.
    - **Create New Worktree**와 **Create New Branch**에서는 **Branch prefix**를 입력하세요. 각 실행은 이 접두사로 시작하는 고유한 브랜치를 만듭니다.
    - 새 자동화는 새 자동화용 [시작 기본값](/docs/agents/permissions/#launch-defaults)(에이전트, 모델, 추론 강도, 권한)으로 시작합니다. 양식에서 이를 변경할 수 있습니다.
@@ -56,6 +57,23 @@ source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 - 조건은 매 실행 직전에 실행되므로, 검사 이벤트에서는 검사 주기마다 실행될 수 있습니다.
 - **Run Now**는 조건을 확인하지 않고 실행을 바로 시작합니다.
 - 오류를 숨기지 않고 **Only if** 명령을 작성하는 방법은 [검사와 조건](/docs/automations/checks/)에서 다룹니다.
+
+## 웹훅으로 시작하기 {#start-from-a-webhook}
+
+웹훅 이벤트는 외부 스크립트, CI 작업, 또는 서비스가 Hub에 HTTPS 요청을 보낼 때 자동화를 시작합니다. 다음 두 모드 중 하나를 선택하세요.
+
+| 모드 | 필요한 권한 | 본문 | 오프라인 Worker |
+| --- | --- | --- | --- |
+| **Doorbell** | `automation:fire` | 빈 본문만 허용 | `503` 반환 |
+| **Sealed Mailbox** | `automation:deposit` | 종단간 암호화된 페이로드 | Hub 대기열에 최대 24시간 보관 |
+
+{{< screenshot src="automation-webhook" alt="Doorbell과 Sealed Mailbox 모드, 엔드포인트 URL, 서명 시크릿 설정, 요청 횟수 제한이 있는 Webhook 이벤트를 보여 주는 자동화 대화 상자" caption="Starts on 안에서 Doorbell 또는 Sealed Mailbox 웹훅 이벤트를 설정할 수 있습니다." >}}
+
+- **Doorbell:** 빈 알림을 보내 온라인 상태인 Worker를 깨웁니다. 자동화가 `gh`나 `git fetch`를 실행하는 등 최신 상태를 직접 읽어 올 때 사용하세요.
+- **Sealed Mailbox:** 요청 본문과 헤더를 Hub로 보내기 전에 Worker의 공개 키로 암호화하므로, Hub는 암호문만 저장하고 Worker가 오프라인인 동안 이벤트를 대기열에 보관합니다. 각 Worker의 메일함은 대기 중인 이벤트를 최대 256개 또는 16 MiB까지 보관합니다.
+- **서명 시크릿:** 각 **Sealed Mailbox** 웹훅 이벤트는 Worker에서 HMAC-SHA256 서명을 검증할 수 있습니다(Doorbell 이벤트는 본문이 비어 있으며 서명 시크릿을 사용하지 않습니다). Worker는 시크릿을 자동화 YAML 파일 밖에 저장합니다. 양식이나 `leapmux automation webhook secret set`, `rotate`, `clear` 명령으로 관리하세요.
+- **요청 횟수 제한과 중복 제거:** 이벤트에서 **Max runs per hour**를 설정하고, 재시도 시 중복 실행을 막으려면 발신 측의 전달 ID 헤더를 함께 보내세요. 최근 전달 기록은 `leapmux automation webhook deliveries <automation>`으로 확인할 수 있습니다.
+- **스크립트나 릴레이에서 트리거하기:** Doorbell에는 `leapmux automation fire`를, 페이로드를 암호화해 메일함으로 보내려면 `leapmux automation fire --seal`을 실행하세요. 외부 웹훅 발신 측 옆에서 `leapmux automation relay`를 실행하면 원본 본문과 서명 헤더를 고정된 Worker 공개 키로 암호화하여 Worker에서 검증할 수 있도록 Hub 메일함으로 전달합니다. CLI가 Worker의 공개 키를 고정할 수 있도록 Worker가 온라인일 때 한 번 연결해 두세요. 그러면 그다음부터는 Worker가 오프라인일 때도 이벤트를 암호화할 수 있습니다.
 
 ## Quiet과 Tell Me 중 선택하기 {#choose-quiet-or-tell-me}
 

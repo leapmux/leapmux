@@ -209,4 +209,50 @@ func (s *Suite) testRetiredWorkerTabPublications(t *testing.T) {
 	assert.False(t, exists(first))
 	assert.False(t, exists(last))
 	assert.True(t, exists(unasked))
+
+	// Replacement receipts stay out of ordinary retired inventory pruning,
+	// keep their live rows on expiry sweeps, and expire in batches once retired.
+	publishKind := func(tabID string, kind store.WorkerTabPublicationReceiptKind) store.WorkerTabPublicationKey {
+		key := store.WorkerTabPublicationKey{UserID: ownerID, WorkerID: worker.ID, TabID: tabID}
+		require.NoError(t, st.WorkerTabPublications().Insert(t.Context(), store.InsertWorkerTabPublicationParams{
+			WorkerTabPublicationKey: key,
+			RequestHash:             bytes.Repeat([]byte{2}, 32),
+			ReceiptKind:             kind,
+			ResponsePayload:         []byte("replaced"),
+		}))
+		return key
+	}
+	liveReplacement := publishKind("live-replacement", store.WorkerTabPublicationReceiptKindReplacement)
+	retiredReplacementA := publishKind("retired-replacement-a", store.WorkerTabPublicationReceiptKindReplacement)
+	retiredReplacementB := publishKind("retired-replacement-b", store.WorkerTabPublicationReceiptKindReplacement)
+	require.NoError(t, st.Layout().UpsertTab(t.Context(), store.UpsertLayoutTabParams{
+		UserID: ownerID, TabID: "live-replacement", WorkspaceID: workspace, TileID: "tile", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT,
+		WorkerID: worker.ID, Position: "b", UpdatedRev: 2,
+	}))
+
+	gotReplacement, err := st.WorkerTabPublications().Get(t.Context(), retiredReplacementA)
+	require.NoError(t, err)
+	assert.Equal(t, store.WorkerTabPublicationReceiptKindReplacement, gotReplacement.ReceiptKind)
+
+	retired, err = st.WorkerTabPublications().ListRetiredTabIDs(t.Context(), ownerID, worker.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"unasked"}, retired)
+	require.NoError(t, st.WorkerTabPublications().DeleteRetired(t.Context(), ownerID, worker.ID, []string{"retired-replacement-a", "retired-replacement-b"}))
+	assert.True(t, exists(retiredReplacementA))
+	assert.True(t, exists(retiredReplacementB))
+
+	now := time.Now().UTC()
+	deleted, err := st.WorkerTabPublications().DeleteExpiredRetiredReplacements(t.Context(), now.Add(-time.Hour), 256)
+	require.NoError(t, err)
+	assert.Zero(t, deleted)
+	deleted, err = st.WorkerTabPublications().DeleteExpiredRetiredReplacements(t.Context(), now.Add(time.Hour), 1)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, deleted)
+	deleted, err = st.WorkerTabPublications().DeleteExpiredRetiredReplacements(t.Context(), now.Add(time.Hour), 256)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, deleted)
+	assert.False(t, exists(retiredReplacementA))
+	assert.False(t, exists(retiredReplacementB))
+	assert.True(t, exists(liveReplacement), "a live replacement tab keeps its receipt")
+	assert.True(t, exists(unasked), "ordinary publication receipts are untouched by replacement expiry")
 }

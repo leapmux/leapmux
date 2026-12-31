@@ -141,3 +141,22 @@ func TestSecurityHeadersWrapTheWholeMux(t *testing.T) {
 	assert.True(t, strings.HasPrefix(rec.Header().Get("Content-Security-Policy"), "script-src "),
 		"a non-frontend route carries the same policy the document does")
 }
+
+func TestPushServiceWorkerAsset(t *testing.T) {
+	t.Parallel()
+
+	handler, policy, err := resolveFrontend(nil, "")
+	require.NoError(t, err)
+	require.NotNil(t, handler)
+
+	rec := httptest.NewRecorder()
+	httpsec.Middleware(policy, handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/push-sw.js", nil))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	contentType := strings.ToLower(rec.Header().Get("Content-Type"))
+	assert.Containsf(t, contentType, "javascript",
+		"expected a JavaScript Content-Type for /push-sw.js, got %q", contentType)
+	body := rec.Body.String()
+	assert.Contains(t, body, "addEventListener('push'")
+	assert.Contains(t, body, "addEventListener('notificationclick'")
+}

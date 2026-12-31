@@ -3,7 +3,7 @@ title: "Den Browser einem Agent überlassen"
 description: "Mit leapmux browser öffnet ein Agent oder ein Skript eine Seite, liest sie als Text, klickt, gibt Text ein, prüft das Ergebnis und bittet Sie um die Anmeldung."
 type: docs
 weight: 6
-source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
+source_blob: 36b18b02d62a70c9dbc461c2ebfdfc7c622f68c8
 ---
 
 Mit `leapmux browser` öffnet, liest und bedient ein Agent oder ein Skript eine Webseite und prüft das Ergebnis. Die Seite erscheint in einem [Browser-Tab](/docs/workspace/browser/), den der Benutzer beobachten kann. Vor allem prüft ein Agent damit seine eigene Arbeit: Er ändert eine Seite, öffnet sie und sieht, ob sie funktioniert.
@@ -126,6 +126,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **Ein bestimmter Tab:** Fügen Sie `--tab <tab>` hinzu. `leapmux browser list` gibt die IDs aller Ihrer Browser-Tabs auf dem Worker aus.
 - **Ein anderer Ort:** `open --tile <tile>` erstellt den Tab in einer Kachel, `open --after <tab>` erstellt ihn hinter einem Tab, und `open --focus` holt ihn in den Vordergrund.
 - **Ein anderer Rechner:** `open --worker <worker>` führt den Browser auf einem anderen Worker aus. `open --network <worker>` belässt den Browser auf seinem Worker und nutzt das Netzwerk eines anderen Workers. `localhost` ist dann dieser andere Rechner.
+- **Persistentes Profil:** `open --profile <profile>` öffnet den Tab mit einem benannten Profil auf diesem Worker, sodass Cookies und gespeicherte Daten erhalten bleiben, wenn der Browser stoppt oder neu startet. Verwalten Sie Profile mit `leapmux browser profile list`, `create`, `rename` und `delete`. Jedes Profil kann immer nur von einem Tab gleichzeitig verwendet werden, und ein Agent kann einen Tab mit Profil nur solange beobachten oder steuern, wie der Benutzer die Steuerung bei den Agents belässt.
 - **Schließen:** `leapmux browser close` schließt den Standard-Tab. Ein Tab bleibt geöffnet, wenn sein Agent geschlossen wird.
 
 ## Dateien hochladen und herunterladen {#upload-and-download-files}

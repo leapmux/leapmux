@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 看得到與看不到哪些資料、Hub 遭入侵時加密為何無法保護您，以及代理程式、分頁與 SSH 機器可存取的範圍。"
 type: docs
 weight: 1
-source_blob: d3aee2e4db2b8d9ea23490986e5ca158751fddb0
+source_blob: 62b050cd5feccfac801c934515456cce13ec5bba
 ---
 
 本頁說明 Hub 看得到哪些資料、加密無法防範哪些風險，以及代理程式可存取的範圍。Hub 是位於應用程式與您的機器之間的伺服器。LeapMux 首頁將其稱為中繼伺服器。
@@ -47,6 +47,7 @@ flowchart LR
 | 某個工作空間有釘選的資料夾，以及該資料夾位於哪個 Worker 上 | 該資料夾的路徑 |
 | 您的帳號偏好設定，以及目前使用中的用戶端 | 您的 token 用量與費用 |
 | 用戶端何時要求 Hub 隱藏您其他裝置上的設定提醒 | Worker 上有哪些檔案需要修復 |
+| Webhook 接收中繼資料（目標 Worker、事件 ID、時間戳記與密文大小），以及由哪個 Worker 持有訊息接聽器租約 | Sealed Mailbox webhook 酬載、Web Push 通知文字，以及 Messaging channel 的權杖（token）、目標與允許清單 |
 | 每則加密訊息的時間與大小 | 任何加密訊息的內容 |
 
 ### LeapMux 如何保護工作空間標題 {#how-leapmux-protects-workspace-titles}
@@ -161,7 +162,8 @@ LeapMux 會檢查兩種身分，兩者無法互相取代：
   - 啟動器會在您啟動之前顯示權限，`leapmux role get` 也會輸出這些權限。`leapmux agent open --role <role>` 只有在代理程式啟動之後才會輸出說明；透過 `leapmux workspace apply`、分叉或自動化啟動時，則不會輸出任何說明。
   - 代理程式可以寫入 `.leapmux/conf/roles.yaml`，然後使用其中的角色啟動另一個代理程式。該命令的核准要求會顯示角色名稱，但不會顯示該角色的權限。
 - **自動化：**\ 檢查命令的輸出與 **Run Now with Text…** 的文字會標記為資料再送達代理程式。該標記無法保護代理程式不受植入在不受信任文字中的指示影響，因此檢查不得輸出陌生人撰寫的文字。請參閱[檢查與條件](/docs/automations/checks/)。
-- **網頁：**\ 瀏覽器分頁在 Worker 機器上執行，可存取該機器的網路。當您在瀏覽器分頁中登入時，代理程式可以讀取您傳送的內容，包括[密碼](/docs/workspace/browser/#sign-in-for-an-agent)。
+- **網頁與持久性 profile：**\ 瀏覽器分頁在 Worker 機器上執行，可存取該機器的網路。當您在瀏覽器分頁中登入時，代理程式可以讀取您傳送的內容，包括[密碼](/docs/workspace/browser/#sign-in-for-an-agent)。在您交出控制權之前，代理程式無法觀察或控制使用持久性 profile 的瀏覽器分頁；在您交還分頁之後，代理程式就可以存取該 profile 的頁面與 cookie，直到您重新取得控制權或關閉分頁為止。
+- **外部通知整合：**\ 當您為裝置訂閱 **Web Push** 時，每個已訂閱的 Worker 會將經 RFC 8291 加密的推播酬載直接傳送至您瀏覽器廠商的推播端點；Hub 看不到通知文字。當您為 Slack、Discord 或 Telegram 啟用 **Messaging channel** 時，每個在線上的 Worker 會透過 HTTPS REST 將其自身設定的警示標題、摘要，以及不涉及機密資訊的核准要求與問題直接傳送至該外部平台，同時由單一作用中的接聽器 Worker 接收該平台上位於允許清單中的使用者 ID 傳來的回覆，並將其路由至擁有該要求的 Worker。若代理程式要求提供機密資訊，通知絕不會包含核准按鈕，且只會傳送連結。
 
 ## 相關頁面 {#related}
 

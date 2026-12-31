@@ -105,11 +105,17 @@ func (f *fakeBrowserManager) SuspendSession(tabID string) {
 	defer f.mu.Unlock()
 	f.suspended = append(f.suspended, tabID)
 	if s := f.sessions[tabID]; s != nil {
+		if s.key.ProfileID != "" {
+			s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+		}
 		s.mu.Lock()
 		s.state.Status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED
 		s.mu.Unlock()
 	}
 }
+
+func (f *fakeBrowserManager) RemoveProfile(context.Context, string) error       { return nil }
+func (f *fakeBrowserManager) WaitProfileInactive(context.Context, string) error { return nil }
 
 func (f *fakeBrowserManager) Hold(string) func() {
 	f.mu.Lock()
@@ -215,13 +221,17 @@ type fakeBrowserSession struct {
 	downloadReads   []string
 	provided        []*leapmuxv1.ProvideBrowserFilesRequest
 
-	onScreenshot      func(ctx context.Context, pageID string, q *leapmuxv1.BrowserScreenshotQuery, actor browser.Actor) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error)
-	onDiagnosticData  func(ctx context.Context, pageID string, actor browser.Actor, q *leapmuxv1.BrowserDiagnosticReportQuery) (*browser.DiagnosticData, error)
-	onViewportMatrix  func(ctx context.Context, pageID string, actor browser.Actor, q *leapmuxv1.BrowserViewportMatrixQuery) (*browser.ViewportMatrixData, error)
-	screenshots       int
-	diagnosticReports int
-	viewportMatrices  int
-	ensureOpens       int
+	onScreenshot       func(ctx context.Context, pageID string, q *leapmuxv1.BrowserScreenshotQuery, actor browser.Actor) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error)
+	onDiagnosticData   func(ctx context.Context, pageID string, actor browser.Actor, q *leapmuxv1.BrowserDiagnosticReportQuery) (*browser.DiagnosticData, error)
+	onViewportMatrix   func(ctx context.Context, pageID string, actor browser.Actor, q *leapmuxv1.BrowserViewportMatrixQuery) (*browser.ViewportMatrixData, error)
+	screenshots        int
+	diagnosticReports  int
+	viewportMatrices   int
+	ensureOpens        int
+	profileGrant       context.Context
+	cancelProfileGrant context.CancelFunc
+	profileAgentID     string
+	profileWorkerID    string
 
 	cdpOpeners []browser.Actor
 }
@@ -237,6 +247,8 @@ func newFakeBrowserSession(key browser.SessionKey) *fakeBrowserSession {
 		url:      key.URL,
 		state: &leapmuxv1.BrowserState{
 			TabId:        key.TabID,
+			ProfileId:    key.ProfileID,
+			BoundAgentId: key.BoundAgentID,
 			Status:       leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY,
 			Controller:   controller,
 			ActivePageId: "p1",
@@ -373,8 +385,45 @@ func (s *fakeBrowserSession) Controller() leapmuxv1.BrowserController {
 func (s *fakeBrowserSession) SetController(c leapmuxv1.BrowserController) {
 	s.mu.Lock()
 	s.state.Controller = c
+	if c == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER && s.cancelProfileGrant != nil {
+		s.cancelProfileGrant()
+	}
 	s.mu.Unlock()
 	s.changed()
+}
+
+func (s *fakeBrowserSession) SetProfileBinding(agentID string) {
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+	s.mu.Lock()
+	s.state.BoundAgentId = agentID
+	s.mu.Unlock()
+	s.changed()
+}
+
+func (s *fakeBrowserSession) ProfileAccess(workerID, agentID string) context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if workerID == s.profileWorkerID && agentID == s.profileAgentID {
+		return s.profileGrant
+	}
+	return nil
+}
+
+func (s *fakeBrowserSession) GrantProfileAccess(generation, workerID, agentID string) error {
+	s.mu.Lock()
+	if generation == "" || generation != s.state.GetProfileSessionId() || agentID != s.state.GetBoundAgentId() {
+		s.mu.Unlock()
+		return &browser.RefusedError{Message: "the browser profile session or binding changed"}
+	}
+	if s.cancelProfileGrant != nil {
+		s.cancelProfileGrant()
+	}
+	s.profileGrant, s.cancelProfileGrant = context.WithCancel(context.Background())
+	s.profileWorkerID, s.profileAgentID = workerID, agentID
+	s.state.Controller = leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
+	s.mu.Unlock()
+	s.changed()
+	return nil
 }
 
 // Act applies Session.Act's controller rule, from which `record` and the

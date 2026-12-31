@@ -223,6 +223,8 @@ func awaitAgents(ctx context.Context, clock quartz.Clock, events <-chan activity
 	defer stop()
 	rows := make([]agentWaitRow, len(spec.agentIDs))
 	index := make(map[string]int, len(spec.agentIDs))
+	firstMatches := make([]int, len(spec.agentIDs))
+	matches := 0
 	for i, id := range spec.agentIDs {
 		rows[i] = agentWaitRow{ID: id, State: agentStateUnknown, Requests: waitRequests{}}
 		index[id] = i
@@ -260,10 +262,19 @@ wait:
 				}
 			case activityInputChanged, activityRequests:
 				// Neither a queue revision nor a request changes activity.
+			case activityReplaced:
+				rows, firstMatches = redirectWaitRow(rows, firstMatches, index, i, ev.replacementID)
+				if spec.onActivity != nil {
+					spec.onActivity(ev)
+				}
+				continue
 			case activityClosed:
 				rows[i].State = agentStateClosed
 				continue
 			case activityTurnEnd, activityStatusChange:
+				continue
+			}
+			if rows[i].Reached {
 				continue
 			}
 			if err := spec.matchEvent(ctx, &rows[i], ev, queueBlocksWait); err != nil {
@@ -271,6 +282,10 @@ wait:
 					break wait
 				}
 				return result(), 0, err
+			}
+			if rows[i].Reached {
+				matches++
+				firstMatches[i] = matches
 			}
 		}
 	}
@@ -281,9 +296,38 @@ wait:
 	return result(), 0, cause
 }
 
+// redirectWaitRow keeps the earliest argument position, the live successor
+// state, and the first condition reached by either target.
+func redirectWaitRow(rows []agentWaitRow, firstMatches []int, index map[string]int, oldIndex int, successorID string) ([]agentWaitRow, []int) {
+	old := rows[oldIndex]
+	delete(index, old.ID)
+	successorIndex, watched := index[successorID]
+	if !watched {
+		rows[oldIndex].ID = successorID
+		rows[oldIndex].State = agentStateUnknown
+		index[successorID] = oldIndex
+		return rows, firstMatches
+	}
+
+	successor := rows[successorIndex]
+	firstMatch := firstMatches[successorIndex]
+	if old.Reached && (!successor.Reached || firstMatches[oldIndex] < firstMatch) {
+		successor.Reached, successor.Reason, successor.Requests = true, old.Reason, old.Requests
+		firstMatch = firstMatches[oldIndex]
+	}
+	first, last := min(oldIndex, successorIndex), max(oldIndex, successorIndex)
+	rows[first], firstMatches[first] = successor, firstMatch
+	rows = slices.Delete(rows, last, last+1)
+	firstMatches = slices.Delete(firstMatches, last, last+1)
+	for i := first; i < len(rows); i++ {
+		index[rows[i].ID] = i
+	}
+	return rows, firstMatches
+}
+
 // matchEvent records the first match while awaitAgents keeps tracking activity.
 func (spec agentWaitSpec) matchEvent(ctx context.Context, row *agentWaitRow, ev activityEvent, queueBlocksWait queueWaitProbe) error {
-	if row.Reached || row.State == agentStateClosed {
+	if row.State == agentStateClosed {
 		return nil
 	}
 	matched, checkQueue := spec.until.match(row.State)
@@ -366,6 +410,7 @@ func runAgentWait(inv *cli.Invocation) (any, error) {
 	defer cancel()
 	events := make(chan activityEvent, 16)
 	workerOf := map[string]string{}
+	locateLiveTab := resolveDeps(s.c).LocateTab
 	if slices.Contains(spec.until, waitUntilRequest) {
 		spec.readRequests = func(ctx context.Context, agentID string) (waitRequests, error) {
 			callCtx, cancel := rpcDeadline(ctx)
@@ -378,6 +423,9 @@ func runAgentWait(inv *cli.Invocation) (any, error) {
 	}
 	for _, group := range byWorker {
 		source := workerActivitySource(s.c, group.workerID)
+		source.lookupReplacement = func(ctx context.Context, id string) (string, error) {
+			return locatedReplacement(ctx, locateLiveTab, group.workerID, id)
+		}
 		source.includeRequests = spec.readRequests != nil
 		stopFeed := startActivityFeed(ctx, source, group.agentIDs, events)
 		defer stopFeed()
@@ -393,6 +441,18 @@ func runAgentWait(inv *cli.Invocation) (any, error) {
 	defer spin.Stop()
 	extraOnActivity := agentWaitHooks.onActivity
 	spec.onActivity = func(ev activityEvent) {
+		if ev.kind == activityReplaced {
+			workerOf[ev.replacementID] = workerOf[ev.agentID]
+			delete(workerOf, ev.agentID)
+			first := slices.Index(agentIDs, ev.agentID)
+			if successor := slices.Index(agentIDs, ev.replacementID); successor >= 0 {
+				first, last := min(first, successor), max(first, successor)
+				agentIDs[first] = ev.replacementID
+				agentIDs = slices.Delete(agentIDs, last, last+1)
+			} else {
+				agentIDs[first] = ev.replacementID
+			}
+		}
 		state := agentStateToken(ev.state)
 		if len(agentIDs) == 1 {
 			spin.Update(fmt.Sprintf("waiting for agent %s (%s; now %s)", cli.ShortID(agentIDs[0]), spec.until.description(), state))
@@ -627,7 +687,11 @@ func resolveWaitTargets(s *session, inputs []string) ([]tabTarget, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, target := range targets {
+	for i, target := range targets {
+		if id := target.Row.GetTab().GetTabId(); id != "" {
+			target.ID = id
+			targets[i] = target
+		}
 		if err := refuseSelfWait(target); err != nil {
 			return nil, err
 		}

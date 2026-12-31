@@ -3,7 +3,7 @@ title: "登录与权限提升"
 description: "谁可以登录 LeapMux Hub、Hub 为什么会再次要求输入密码、哪些凭据能以您的身份执行操作，以及每种凭据的有效期。"
 type: docs
 weight: 2
-source_blob: 30d39bdec60b9090448ce91140b0980ea68e39d2
+source_blob: 15b66a04c1edbcd1b31623d9c00368a50625f69c
 ---
 
 本页回答三个问题：谁可以登录，LeapMux 为什么有时会再次要求输入密码，以及哪些凭据能以您的身份执行操作、有效期多长。
@@ -111,6 +111,8 @@ source_blob: 30d39bdec60b9090448ce91140b0980ea68e39d2
 密码不在上述列表中。如果应用具有 `account:write` 权限，其注册信息允许权限提升，并且您在浏览器中进行了确认，该应用就可以更改您的密码。撤销该应用的访问权限后，新密码仍然有效。只有当您愿意将整个账户托付给某个应用时，才应同时授予该应用 `account:write` 和权限提升。
 
 对于 `memory:write` 和 `automation:write` 权限，也需要同样谨慎。拥有 `memory:write` 权限的应用可以编写[指令](/docs/workspace/shared-memory/)，而您每台机器上的智能体都会遵循这些指令；拥有 `automation:write` 权限的应用可以安排[自动化](/docs/automations/)，即使在该应用断开连接后仍会运行命令和启动智能体。
+
+自动化 webhook 接入端点只接受具有 `automation:fire`（用于 Doorbell 端点）或 `automation:deposit`（用于 Sealed Mailbox 端点）权限的 OAuth Bearer 令牌，并且始终拒绝浏览器会话 cookie。管理 Worker 上的 Web Push 订阅和消息渠道，需要具有 `worker:admin` 权限的所有者直接会话；标签页中的智能体无法创建、修改或删除通知渠道。
 
 如果 Hub 能够发送电子邮件，且您的地址已通过验证，则每当有应用获得您账户的凭据，或有 Worker 注册时，Hub 都会向您发送邮件。更改密码后，Worker 仍会保留其访问权限，因此请[取消注册](/docs/machines/workers/#remove-a-machine)您不认识的 Worker。
 

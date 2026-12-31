@@ -23,10 +23,16 @@ func Registration() agent.Registration {
 		Memory: agent.MemorySupport{StartText: agent.MemoryStartWithInput},
 		Fork:   agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
 		// A fork opens the new session with session/load, which takes the directories.
-		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, Fork: true, CheckAtStart: true},
-		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
-		Plugin:       devinProvider{},
-		Start:        Start,
+		Directories: agent.DirectorySupport{Fresh: true, Resume: true, Fork: true, CheckAtStart: true},
+		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+		Plugin:      devinProvider{},
+		Start:       Start,
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(base, map[string]string{
+				agent.OptionIDPermissionMode: devinModeAsk,
+				OptionScriptedTools:          "false",
+			}, agent.OptionIDModel, contracts.DevinConfigThoughtLevel, devinConfigSpeed)
+		},
 		ProbeCatalog: ProbeCatalog,
 		Locator:      devinLocator,
 		// Devin lists the models of the account, so the session is the only source of them.

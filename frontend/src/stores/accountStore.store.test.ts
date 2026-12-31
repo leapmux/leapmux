@@ -200,4 +200,58 @@ describe('launch defaults', () => {
     expect(store.launchDefaultsChangeId()).toBe('')
     dispose()
   })
+
+  it('ignores a stale pre-commit level frame after applyLaunchDefaults and keeps launchDefaults referentially stable when values are unchanged', () => {
+    const initial = create(AccountStoreLevelSchema, {
+      status: READY,
+      position: 2n,
+      launchDefaultsChangeId: 'chg-1',
+      launchDefaults: create(LaunchDefaultsSchema, {
+        newTabs: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+        openedByAgents: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+        newAutomations: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+      }),
+    })
+    const { store, dispose } = storeWith({ a: initial })
+
+    const updatedDefaults = create(LaunchDefaultsSchema, {
+      newTabs: create(LaunchDefaultSchema, { permission: DefaultPermission.BYPASS }),
+      openedByAgents: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+      newAutomations: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+    })
+    store.applyLaunchDefaults('a', updatedDefaults, 'chg-2')
+    const afterApply = store.launchDefaults()
+    expect(afterApply.newTabs.permission).toBe(DefaultPermission.BYPASS)
+    expect(store.launchDefaultsChangeId()).toBe('chg-2')
+
+    // A stale stream frame from position 2 carrying the superseded chg-1 must not snap defaults back.
+    store.applyLevel('a', initial)
+    expect(store.launchDefaults().newTabs.permission).toBe(DefaultPermission.BYPASS)
+    expect(store.launchDefaultsChangeId()).toBe('chg-2')
+
+    // The matching post-commit stream frame at position 3 keeps launchDefaults referentially stable.
+    store.applyLevel('a', create(AccountStoreLevelSchema, {
+      status: READY,
+      position: 3n,
+      launchDefaultsChangeId: 'chg-2',
+      launchDefaults: updatedDefaults,
+    }))
+    expect(store.launchDefaults()).toBe(afterApply)
+    expect(store.launchDefaultsChangeId()).toBe('chg-2')
+
+    // A genuinely newer change at position 4 updates normally.
+    store.applyLevel('a', create(AccountStoreLevelSchema, {
+      status: READY,
+      position: 4n,
+      launchDefaultsChangeId: 'chg-3',
+      launchDefaults: create(LaunchDefaultsSchema, {
+        newTabs: create(LaunchDefaultSchema, { permission: DefaultPermission.AGENT_DEFAULT }),
+        openedByAgents: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+        newAutomations: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+      }),
+    }))
+    expect(store.launchDefaults().newTabs.permission).toBe(DefaultPermission.AGENT_DEFAULT)
+    expect(store.launchDefaultsChangeId()).toBe('chg-3')
+    dispose()
+  })
 })

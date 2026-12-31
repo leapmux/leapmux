@@ -47,6 +47,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'restartAction'?: AgentRestartAction
   'role'?: TabRoleMenu
   'onFork'?: () => void
+  'onFailover'?: () => void
   'onJumpToSourceAgent'?: () => void
   /** Current per-tab notification mode shown in the Notifications submenu. */
   'attentionMode'?: TabAttentionMode
@@ -89,6 +90,9 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
     ...pinState,
     ...(actions.destinations && { destinations: () => actions.destinations!(tab) }),
     ...(isOrdinary && {
+      ...(isAgentTab(tab) && !isSubagentTab(tab) && actions.onFailover && {
+        onFailover: () => actions.onFailover?.(tab),
+      }),
       ...optionalProp('restartAction', isAgentTab(tab)
         ? actions.restartAction?.(tab)
         : undefined),
@@ -254,6 +258,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || props.onNewWithSameSettings
     || props.onOpenChild
     || props.onFork
+    || props.onFailover
     || props.role
     || heldRestart()
     || props.onChooseParent
@@ -281,6 +286,12 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           ? { 'data-testid': props['data-testid'] }
           : {})}
       >
+        <Show when={props.onRename}>
+          <button type="button" role="menuitem" data-testid="tab-menu-rename" onClick={() => props.onRename!()}>
+            Rename
+          </button>
+        </Show>
+
         <Show when={props.onTogglePin}>
           {togglePin => (
             <button
@@ -295,12 +306,6 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
               />
             </button>
           )}
-        </Show>
-
-        <Show when={props.onRename}>
-          <button type="button" role="menuitem" data-testid="tab-menu-rename" onClick={() => props.onRename!()}>
-            Rename
-          </button>
         </Show>
 
         <Show when={props.onLocate}>
@@ -335,6 +340,11 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
         </Show>
         <Show when={props.onFork}>
           {fork => <button type="button" role="menuitem" onClick={() => fork()()}>Fork Agent…</button>}
+        </Show>
+        <Show when={props.onFailover}>
+          <button type="button" role="menuitem" data-testid="tab-menu-failover" onClick={() => props.onFailover?.()}>
+            Failover to Another Agent…
+          </button>
         </Show>
         <Show when={props.role}>
           {role => <RoleSubMenu role={role()} disabled={props.isClosing === true} />}

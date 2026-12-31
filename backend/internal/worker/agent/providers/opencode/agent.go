@@ -42,8 +42,10 @@ type Agent struct {
 	// permissionMode is the value of the permissions option, or "" for the default.
 	// directoryGrants allows the additional directories (permissions.go). Both
 	// apply to the root session and to each subagent. Guarded by a.Mu.
-	permissionMode  string
-	directoryGrants []openCodePermissionRule
+	permissionMode   string
+	directoryGrants  []openCodePermissionRule
+	sideQuestion     bool
+	sideQuestionText func(string)
 }
 
 type openCodeRun struct {
@@ -325,6 +327,9 @@ func (a *Agent) newRun(info openCodeSessionInfo, sink agent.ProviderServices) (*
 	}
 	run.openCodeSessionRuntime = runtime
 	run.text = newOpenCodeTextStreams(info.ID, runtime.sink)
+	if info.ParentID == "" && a.sideQuestionText != nil {
+		run.text.onTextDelta = a.sideQuestionText
+	}
 	run.tools = newOpenCodeToolStreams(info.ID, runtime.sink)
 	run.tools.metadata = func(tool *openCodeToolState, raw json.RawMessage) error {
 		if err := a.observeNativeChildMetadataLocked(run, tool, raw); err != nil {

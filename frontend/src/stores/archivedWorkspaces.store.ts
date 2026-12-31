@@ -424,19 +424,23 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
    * Hub knows which workspace that is. It does nothing for a tab that is not in the archive,
    * and it rejects when the Hub does not answer.
    */
-  async function loadWorkspaceOfTab(tabId: string): Promise<void> {
+  async function loadWorkspaceOfTab(tabId: string): Promise<string | undefined> {
     const { archivedIds, layouts } = untrack(state)
     if (![...archivedIds ?? []].some(id => !layouts.has(id)))
-      return
+      return undefined
     const current = captureAccount()
     try {
       const { tab } = await workspaceClient.locateTab({ tabId })
-      if (tab && current())
+      if (tab && current()) {
         await loadWorkspace(tab.workspaceId)
+        return tab.tab?.tabId || undefined
+      }
+      return undefined
     }
     catch (err) {
       if (!isNotFound(err))
         throw err
+      return undefined
     }
   }
 

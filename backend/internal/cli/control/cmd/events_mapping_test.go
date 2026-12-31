@@ -300,6 +300,12 @@ func TestEventMapping_EveryWorkerPrivateEventHasADecision(t *testing.T) {
 			"automation_runs_changed": {
 				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AutomationRunsChanged{AutomationRunsChanged: &leapmuxv1.AutomationRunsChanged{AutomationId: "a-1"}}},
 			},
+			"browser_profiles_changed": {
+				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged{BrowserProfilesChanged: &leapmuxv1.BrowserProfilesChanged{}}},
+			},
+			"notification_channels_changed": {
+				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged{NotificationChannelsChanged: &leapmuxv1.NotificationChannelsChanged{}}},
+			},
 		}
 		assert.ElementsMatch(t, oneofFields(&leapmuxv1.WorkerStateUpdate{}, "update"), slices.Collect(maps.Keys(cases)),
 			"every branch of WorkerStateUpdate needs a decision here")

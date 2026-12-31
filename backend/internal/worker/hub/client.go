@@ -66,6 +66,10 @@ type Client struct {
 	// receiving goroutine of every channel.
 	OnAccountStoreNudge func()
 
+	// OnAutomationNudge schedules webhook work without blocking the stream.
+	OnAutomationNudge             func(*leapmuxv1.AutomationNudge)
+	OnMessagingListenerAssignment func(*leapmuxv1.MessagingListenerAssignment)
+
 	// OnTabSyncResponse is called when the Hub replies to the connect-time
 	// WorkerTabInventory. The reply is deliberately empty: it only signals that
 	// the Hub finished its side. Wired by bootstrap.Wire to trigger an immediate
@@ -593,6 +597,16 @@ func (c *Client) handleStreamMessage(msg *leapmuxv1.ConnectResponse, openExecuto
 			c.OnAccountStoreNudge()
 		}
 
+	case *leapmuxv1.ConnectResponse_AutomationNudge:
+		if c.OnAutomationNudge != nil {
+			c.OnAutomationNudge(payload.AutomationNudge)
+		}
+
+	case *leapmuxv1.ConnectResponse_MessagingListenerAssignment:
+		if c.OnMessagingListenerAssignment != nil {
+			c.OnMessagingListenerAssignment(payload.MessagingListenerAssignment)
+		}
+
 	case *leapmuxv1.ConnectResponse_WorkerTabInventoryResp:
 		if c.OnTabSyncResponse != nil {
 			c.OnTabSyncResponse(payload.WorkerTabInventoryResp)
@@ -721,6 +735,9 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 		// The stream ended, whatever the cause: report the
 		// disconnection with it. The connection transition reports from
 		// the identity greeting, the moment the Hub admits the worker.
+		if c.OnMessagingListenerAssignment != nil {
+			c.OnMessagingListenerAssignment(nil)
+		}
 		if c.OnConnectionState != nil {
 			c.OnConnectionState(false, connectionErr)
 		}
@@ -904,6 +921,15 @@ func (c *Client) PublishTab(ctx context.Context, token string, request *leapmuxv
 		return nil, err
 	}
 	return c.connector.PublishTab(ctx, &leapmuxv1.PublishTabRequest{Publication: request})
+}
+
+// ReplacePublishedTab atomically publishes a successor using this Worker's credential.
+func (c *Client) ReplacePublishedTab(ctx context.Context, token string, request *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error) {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return c.connector.ReplacePublishedTab(ctx, request)
 }
 
 // CancelTabPublication prevents late publication with this Worker's credential.

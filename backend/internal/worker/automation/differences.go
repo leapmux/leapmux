@@ -304,6 +304,17 @@ func isCheck(event *leapmuxv1.AutomationEvent) bool { return event.GetCheck() !=
 
 func (p eventPair) isCheck() bool { return isCheck(cmp.Or(p.next, p.old)) }
 
+func eventKind(event *leapmuxv1.AutomationEvent) string {
+	switch {
+	case isCheck(event):
+		return "Check"
+	case event.GetWebhook() != nil:
+		return "Webhook"
+	default:
+		return "Time"
+	}
+}
+
 // pairEvents finds the two versions of each event by its ID.
 //
 // A file has no IDs, so a time without a title gets a new ID with another schedule, and a check with another title. When
@@ -314,16 +325,16 @@ func pairEvents(before, after []*leapmuxv1.AutomationEvent) []eventPair {
 	for _, next := range after {
 		pair := eventPair{next: next}
 		if i := slices.IndexFunc(gone, func(old *leapmuxv1.AutomationEvent) bool {
-			return old.GetEventId() == next.GetEventId() && isCheck(old) == isCheck(next)
+			return old.GetEventId() == next.GetEventId() && eventKind(old) == eventKind(next)
 		}); i >= 0 {
 			pair.old = gone[i]
 			gone = slices.Delete(gone, i, i+1)
 		}
 		pairs = append(pairs, pair)
 	}
-	for _, checks := range []bool{true, false} {
-		from := indexes(gone, func(old *leapmuxv1.AutomationEvent) bool { return isCheck(old) == checks })
-		to := indexes(pairs, func(pair eventPair) bool { return pair.old == nil && pair.isCheck() == checks })
+	for _, kind := range []string{"Check", "Time", "Webhook"} {
+		from := indexes(gone, func(old *leapmuxv1.AutomationEvent) bool { return eventKind(old) == kind })
+		to := indexes(pairs, func(pair eventPair) bool { return pair.old == nil && eventKind(pair.next) == kind })
 		if len(from) == 1 && len(to) == 1 {
 			pairs[to[0]].old = gone[from[0]]
 			gone = slices.Delete(gone, from[0], from[0]+1)
@@ -359,11 +370,8 @@ func (p place) label(part string) string {
 
 // placeOf identifies an event that both versions have. A time without a title needs its schedule only beside another time.
 func (c *comparison) placeOf(pair eventPair) place {
-	p := place{kind: "Time", title: pair.old.GetTitle()}
-	if pair.isCheck() {
-		p.kind = "Check"
-	}
-	if len(indexes(c.events, func(other eventPair) bool { return other.isCheck() == pair.isCheck() })) > 1 {
+	p := place{kind: eventKind(pair.old), title: pair.old.GetTitle()}
+	if len(indexes(c.events, func(other eventPair) bool { return eventKind(cmp.Or(other.old, other.next)) == p.kind })) > 1 {
 		p.title = EventTitle(pair.old)
 	}
 	return p
@@ -373,6 +381,10 @@ func (c *comparison) placeOf(pair eventPair) place {
 func (c *comparison) compareEvents() {
 	for _, pair := range c.events {
 		old, next := pair.old, pair.next
+		if eventKind(cmp.Or(old, next)) == "Webhook" {
+			c.compareWebhook(pair)
+			continue
+		}
 		switch {
 		case pair.isCheck() && (old == nil || next == nil):
 			continue // compareCommands said everything.
@@ -393,6 +405,25 @@ func (c *comparison) compareEvents() {
 		c.compare(p.label(", title"),
 			value{stored: old.GetTitle(), text: EventTitle(old)}, value{stored: next.GetTitle(), text: EventTitle(next)})
 	}
+}
+
+func (c *comparison) compareWebhook(pair eventPair) {
+	old, next := pair.old, pair.next
+	if old == nil {
+		c.compare(place{kind: "New webhook", title: next.GetTitle()}.label(""), value{}, plain(WebhookModeText(next.GetWebhook().GetMode())))
+		return
+	}
+	if next == nil {
+		c.compare(place{kind: "Removed webhook", title: old.GetTitle()}.label(""), plain(WebhookModeText(old.GetWebhook().GetMode())), value{})
+		return
+	}
+	p := c.placeOf(pair)
+	before, after := old.GetWebhook(), next.GetWebhook()
+	c.compare(p.label(", title"), plain(old.GetTitle()), plain(next.GetTitle()))
+	c.compare(p.label(", mode"), plain(WebhookModeText(before.GetMode())), plain(WebhookModeText(after.GetMode())))
+	c.compare(p.label(", signature header"), plain(before.GetSignatureHeader()), plain(after.GetSignatureHeader()))
+	c.compare(p.label(", runs per hour"), plain(strconv.FormatUint(uint64(before.GetMaxRunsPerHour()), 10)), plain(strconv.FormatUint(uint64(after.GetMaxRunsPerHour()), 10)))
+	c.compare(p.label(", deduplication window in seconds"), plain(strconv.FormatUint(uint64(before.GetDedupWindowSeconds()), 10)), plain(strconv.FormatUint(uint64(after.GetDedupWindowSeconds()), 10)))
 }
 
 func (c *comparison) compareTime(p place, old, next *leapmuxv1.AutomationSchedule) {

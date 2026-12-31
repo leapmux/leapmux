@@ -88,8 +88,12 @@ func (svc *Service) RecordTabAttention(
 	if !svc.takesTabAttention(tabType, tabID, kind) {
 		return
 	}
-	defer svc.lockTabAttention(tabType, tabID)()
-	svc.recordTabAttentionLocked(ctx, tabType, tabID, kind, exitCode)
+	unlock := svc.lockTabAttention(tabType, tabID)
+	recorded := svc.recordTabAttentionLocked(ctx, tabType, tabID, kind, exitCode)
+	unlock()
+	if recorded {
+		svc.notifyTabAttention(tabID, kind)
+	}
 }
 
 // takesTabAttention reports whether a tab can hold an entry of this kind.
@@ -106,7 +110,7 @@ func (svc *Service) recordTabAttentionLocked(
 	tabID string,
 	kind leapmuxv1.TabAttentionKind,
 	exitCode *int32,
-) {
+) bool {
 	now := svc.Clock.Now()
 	var nullExitCode sql.NullInt64
 	if exitCode != nil {
@@ -125,11 +129,12 @@ func (svc *Service) recordTabAttentionLocked(
 		if ctx.Err() == nil {
 			slog.Warn("failed to record tab attention", "tab_type", tabType, "tab_id", tabID, "kind", kind, "error", err)
 		}
-		return
+		return false
 	}
 	if svc.PrivateEvents != nil {
 		svc.PrivateEvents.PublishTabAttention(svc.agentPublicationOwner(tabID), tabAttentionProto(row))
 	}
+	return true
 }
 
 // reconcileInputTabAttention serializes under WORKER_STATE_DOMAIN_ATTENTION and

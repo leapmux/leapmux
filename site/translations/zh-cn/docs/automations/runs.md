@@ -3,7 +3,7 @@ title: "运行、清理与智能体的更改"
 description: "了解自动化运行的工作方式：时间限制、通知、worktree 与分支清理、文件夹信任，以及如何还原智能体对自动化所做的更改。"
 type: docs
 weight: 3
-source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
+source_blob: 960da7e3a1daa8ad05a47c902b0e0af1a2a3b884
 ---
 
 每次自动化启动时，LeapMux 都会在该自动化的工作空间中打开一次运行。本页说明一次运行包含哪些内容、清理如何处理其文件和分支、通知如何工作，以及如何审查或撤销智能体对自动化所做的更改。
@@ -20,7 +20,7 @@ source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
 
 {{< screenshot src="automation-runs" alt="Automation Runs 对话框，列出最近的运行及其状态、已运行时间，以及打开、停止、暂停或立即运行的按钮" caption="查看最近的运行、暂停或恢复自动化，或者立即启动一次运行。" >}}
 
-每一行显示运行的状态、触发原因、运行耗时，以及清理时保留的任何文件夹或分支。也可以使用 `leapmux automation runs <automation>` 列出和查看运行。
+每一行显示运行的状态、触发原因（定时计划、检查、webhook 事件或手动启动）、运行耗时，以及清理时保留的任何文件夹或分支。也可以使用 `leapmux automation runs <automation>` 列出和查看运行，并使用 `leapmux automation webhook deliveries <automation>` 查看已接受、已拒绝、已去重或受速率限制的 webhook 事件。
 
 ## 运行包含哪些内容以及何时结束 {#what-belongs-to-a-run-and-when-it-ends}
 

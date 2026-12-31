@@ -2,6 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ParentComponent } from 'solid-js'
 import type { AgentEditorPanelProps } from './AgentEditorPanel'
 import type { ControlAnswer, ControlAnswerGroupHandler, ControlAnswerHandler, ControlAnswerResult } from './controls/types'
+import type { AskSideQuestion } from './SideQuestionPopover'
 import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ControlRequest } from '~/stores/control.store'
 import type { DecisionKind, DecisionValue } from '~/test-support/controlDecisions'
@@ -14,7 +15,7 @@ import { compactControl } from '~/components/common/CompactControl.css'
 import * as toast from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
-import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AskSideQuestionChunkSchema, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { accountStorageKey, flushStorageWrites, localStorageGet, localStorageSet, localStorageStore, PREFIX_COMPOSER_SCHEDULE_DRAFT, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
 import * as documentMarkdown from '~/lib/editor/documentMarkdown'
@@ -89,6 +90,13 @@ vi.mock('~/stores/workerInfo.store', () => ({
     getOs: () => 'linux',
     getAppearance: () => null,
   },
+}))
+
+const askSideQuestion = vi.hoisted(() => vi.fn<AskSideQuestion>())
+
+vi.mock('./SideQuestionPopover', async importOriginal => ({
+  ...await importOriginal<typeof import('./SideQuestionPopover')>(),
+  askSideQuestion: () => askSideQuestion,
 }))
 
 beforeAll(() => {
@@ -176,6 +184,7 @@ function agent(overrides: MessageInitShape<typeof AgentInfoSchema> = {}): AgentI
 }
 
 interface RenderPanelOptions {
+  supportsSideQuestion?: boolean
   agentSessionInfo?: AgentEditorPanelProps['agentSessionInfo']
   workerId?: string
   agentProvider?: AgentProvider
@@ -230,6 +239,7 @@ function renderPanel(options: RenderPanelOptions = {}, wrapper?: ParentComponent
           : {})}
         agent={agent({
           workerId,
+          supportsSideQuestion: options.supportsSideQuestion ?? false,
           agentProvider: options.agentProvider ?? AgentProvider.CLAUDE_CODE,
           permissionPresets: options.permissionPresets ?? WORKER_PERMISSION_PRESETS[options.agentProvider ?? AgentProvider.CLAUDE_CODE] ?? [],
           ...(options.parentAgentId !== undefined
@@ -486,6 +496,71 @@ function claudePermissionModeGroup(currentValue: string = CLAUDE_MODE.Default): 
     options: Object.values(CLAUDE_MODE).map(mode => ({ id: mode, name: mode })),
   })
 }
+
+async function submitSideQuestion(text: string) {
+  await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+  getEditorRef('a1')?.set(`/btw ${text}`)
+  const send = screen.getByTestId('send-button')
+  await waitFor(() => expect(send).toBeEnabled())
+  fireEvent.click(send)
+  await waitFor(() => expect(getEditorRef('a1')?.get()).toBe(''))
+}
+
+describe('AgentEditorPanel side questions', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+    askSideQuestion.mockReset()
+  })
+
+  it('submits a new command and ignores output from the canceled question', async () => {
+    const first = deferred<void>()
+    const second = deferred<void>()
+    askSideQuestion.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const send = vi.fn()
+    renderPanel({ supportsSideQuestion: true, onSendMessage: send })
+    await submitSideQuestion('First question')
+    await waitFor(() => expect(askSideQuestion).toHaveBeenCalledOnce())
+    const [, oldChunk, oldSignal] = askSideQuestion.mock.calls[0]!
+
+    await submitSideQuestion('Second question')
+    await waitFor(() => expect(askSideQuestion).toHaveBeenCalledTimes(2))
+    expect(oldSignal.aborted).toBe(true)
+    oldChunk(create(AskSideQuestionChunkSchema, { payload: { case: 'textDelta', value: 'Late answer' } }))
+    first.resolve()
+    const [question, nextChunk] = askSideQuestion.mock.calls[1]!
+    expect(question).toBe('Second question')
+    nextChunk(create(AskSideQuestionChunkSchema, { payload: { case: 'textDelta', value: 'Current answer' } }))
+    second.resolve()
+    await waitFor(() => expect(screen.getByTestId('side-question-answer')).toHaveTextContent('Current answer'))
+    expect(screen.getByTestId('side-question-answer')).not.toHaveTextContent('Late answer')
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('keeps a side answer out of the active control draft', async () => {
+    askSideQuestion.mockImplementation(async (_, onChunk) => {
+      onChunk(create(AskSideQuestionChunkSchema, { payload: { case: 'done', value: { fullText: 'Side answer' } } }))
+    })
+    const controlStore = createControlStore()
+    const answer: ControlAnswerHandler = async () => 'answered'
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel agentId="a1" agent={agent({ supportsSideQuestion: true })} repoGitStore={createRepoGitStore()} onSendMessage={() => {}} controlRequests={controlStore.getRequests('a1')} onControlAnswer={answer} />
+      </PreferencesProvider>
+    ))
+    await submitSideQuestion('A side question')
+    const insert = await screen.findByRole('button', { name: 'Insert into Draft' })
+    addControlRequest(controlStore, {
+      requestId: 'side-question-control',
+      prompt: { kind: 'question', questions: [{ question: 'Choose a value', allowCustomText: true, options: [{ label: 'Alpha' }] }] },
+    })
+    await screen.findByTestId('question-option-Alpha')
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+    expect(insert).toBeDisabled()
+    getEditorRef('a1')?.set('Control draft')
+    fireEvent.click(insert)
+    expect(getEditorRef('a1')?.get()).toBe('Control draft')
+  })
+})
 
 /** The decision of kind `kind` in one answer, or a failure for an answer of another kind. */
 function submittedDecision<K extends DecisionKind>(answer: ControlAnswer | undefined, kind: K): DecisionValue<K> {
@@ -4666,6 +4741,7 @@ describe('agent editor panel queue edit drafts', () => {
     owner?: string
     controlStore?: ReturnType<typeof createControlStore>
     onSendMessage?: AgentEditorPanelProps['onSendMessage']
+    supportsSideQuestion?: boolean
   } = {}) {
     vi.useRealTimers()
     const [queue, setQueue] = createSignal(queueOwnedBy(options.owner ?? ''))
@@ -4693,7 +4769,7 @@ describe('agent editor panel queue edit drafts', () => {
         <Show when={shown()}>
           <AgentEditorPanel
             agentId="a1"
-            agent={agent()}
+            agent={agent({ supportsSideQuestion: options.supportsSideQuestion ?? false })}
             repoGitStore={createRepoGitStore()}
             onSendMessage={options.onSendMessage ?? (() => {})}
             controlRequests={controlStore.getRequests('a1')}
@@ -4718,6 +4794,28 @@ describe('agent editor panel queue edit drafts', () => {
     await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
     await settle()
   }
+
+  it('keeps an answer out of a queued draft that opens while the side question is running', async () => {
+    const reply = deferred<void>()
+    askSideQuestion.mockImplementationOnce(async (_, onChunk) => {
+      await reply.promise
+      onChunk(create(AskSideQuestionChunkSchema, { payload: { case: 'done', value: { fullText: 'Side answer' } } }))
+    })
+    renderEditablePanel({ supportsSideQuestion: true })
+    await submitSideQuestion('Review the patch')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    await waitFor(() => expect(getEditorRef('a1')?.get()).toBe('full queued text'))
+    reply.resolve()
+    const insert = await screen.findByRole('button', { name: 'Insert into Draft' })
+    expect(insert).toBeDisabled()
+    fireEvent.click(insert)
+    expect(getEditorRef('a1')?.get()).toBe('full queued text')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Edit' }))
+    await waitFor(() => expect(insert).toBeEnabled())
+    fireEvent.click(insert)
+    expect(getEditorRef('a1')?.get()).toBe('Side answer')
+  })
 
   it('does not bring back the files of a message that was sent during a queue edit', async () => {
     const enqueued = deferred<void>()

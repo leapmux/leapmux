@@ -118,6 +118,23 @@ describe('TabContextMenu', () => {
     expect(screen.queryByTestId('tab-menu-move-to-tile')).toBeNull()
   })
 
+  it('offers failover between fork and restart', () => {
+    render(() => (
+      <TabContextMenu
+        onRename={vi.fn()}
+        onTogglePin={vi.fn()}
+        onFork={vi.fn()}
+        onFailover={vi.fn()}
+        restartAction={{ agentId: 'source', kind: 'process', label: 'Restart Agent…', disabled: false, run: vi.fn() }}
+      />
+    ))
+    captured.onBeforeToggle?.(true)
+    const rename = screen.getByRole('menuitem', { name: 'Rename' })
+    expect(rename.nextElementSibling).toBe(screen.getByRole('menuitem', { name: 'Pin Tab' }))
+    const failover = screen.getByRole('menuitem', { name: 'Failover to Another Agent…' })
+    expect(failover.previousElementSibling).toBe(screen.getByRole('menuitem', { name: 'Fork Agent…' }))
+    expect(failover.nextElementSibling).toBe(screen.getByRole('menuitem', { name: 'Restart Agent…' }))
+  })
   it('keeps one restart row after Fork for the clicked nested root', () => {
     const run = vi.fn()
     const [pending, setPending] = createSignal(false)

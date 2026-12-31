@@ -109,9 +109,10 @@ A user can run the browser on one Worker and send its connections from another W
 
 ## What a browser uses
 
-One browser serves all browser tabs of a Worker. It starts when somebody opens a tab, and it stops after 15 minutes without a tab in use. As a rough value, 16 tabs use about 1.3 GB of memory.
+One shared browser serves all ephemeral browser tabs of a Worker. Each active persistent profile runs its own isolated Chromium process with a dedicated `--user-data-dir` below the Worker's data directory. A browser process starts when somebody opens a tab, and it stops after 15 minutes without a tab in use. As a rough value, 16 tabs use about 1.3 GB of memory.
 
 - **The number of tabs:** The Worker allows 16 browser tabs. It counts a tab from its first use after the Worker starts until the tab closes, also when its browser stopped.
+- **Persistent profiles:** Profile directories live below the Worker's data directory and survive browser idle stops, crashes, and Worker restarts. LeapMux deletes a profile directory only when you delete the profile. Persistent profile tabs keep the exact same network, upload, navigation, and turn-taking protections as ephemeral tabs.
 - **Recordings:** All recordings of a Worker use at most 500 MB. You cannot change this limit.
 - **Files of a tab:** The downloads and the recordings of a tab stay in the data directory of the Worker until the tab closes, also after a restart.
 

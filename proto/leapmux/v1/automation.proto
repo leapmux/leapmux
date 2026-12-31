@@ -4,6 +4,7 @@ package leapmux.v1;
 import "google/protobuf/timestamp.proto";
 import "leapmux/v1/access.proto";
 import "leapmux/v1/agent.proto";
+import "leapmux/v1/storage.proto";
 
 message AutomationSchedule {
   string expression = 1; // "weekdays 09:00", "mon,thu 14:00", "daily 02:30", or five fields of cron.
@@ -28,6 +29,26 @@ message AutomationCondition {
   string command = 2;
 }
 
+enum AutomationWebhookMode {
+  AUTOMATION_WEBHOOK_MODE_UNSPECIFIED = 0;
+  AUTOMATION_WEBHOOK_MODE_DOORBELL = 1;
+  AUTOMATION_WEBHOOK_MODE_MAILBOX = 2;
+}
+
+message AutomationWebhook {
+  AutomationWebhookMode mode = 1;
+  string signature_header = 2; // Mailbox only. Example: X-Hub-Signature-256.
+  uint32 max_runs_per_hour = 3; // Optional rate cap; 0 = default (12/hr).
+  uint32 dedup_window_seconds = 4; // Optional; default 86400 (24h).
+}
+
+message AutomationWebhookState {
+  AutomationWebhook webhook = 1;
+  bool has_secret = 2;
+  google.protobuf.Timestamp last_received_at = 3;
+  uint32 rejected_count_24h = 4;
+}
+
 // AutomationEvent is one thing that starts a run: a time, or a problem that a command finds. Several
 // events of one Automation mean "or".
 message AutomationEvent {
@@ -37,6 +58,7 @@ message AutomationEvent {
   oneof kind {
     AutomationSchedule time = 3;
     AutomationCheck check = 4;
+    AutomationWebhook webhook = 5;
   }
 }
 
@@ -98,6 +120,7 @@ message AutomationEventState {
   oneof kind {
     AutomationSchedule time = 3;
     AutomationCheckState check = 4;
+    AutomationWebhookState webhook = 9;
   }
   // When it is due next. For a time, this is its start, with the random delay. For a check, it is its
   // next look.
@@ -483,4 +506,42 @@ service WorkerAutomationService {
   rpc SetAutomationSettings(SetAutomationSettingsRequest) returns (SetAutomationSettingsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
   }
+
+  rpc SetAutomationWebhookSecret(SetAutomationWebhookSecretRequest) returns (SetAutomationWebhookSecretResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
+  }
+  rpc ListAutomationWebhookDeliveries(ListAutomationWebhookDeliveriesRequest) returns (ListAutomationWebhookDeliveriesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_READ };
+  }
+}
+
+message SetAutomationWebhookSecretRequest {
+  string automation_id = 1;
+  string event_id = 2;
+  oneof operation {
+    bool generate = 3;      // Worker generates 32 random bytes and returns hex secret once.
+    string secret = 4;      // Caller supplies secret (min 16 bytes).
+    bool clear = 5;         // Removes stored secret.
+  }
+}
+message SetAutomationWebhookSecretResponse {
+  bool has_secret = 1;
+  string generated_secret = 2; // Populated only when generate = true; never returned again.
+}
+message AutomationWebhookDelivery {
+  string id = 1;
+  string event_id = 2;
+  string delivery_key = 3;
+  AutomationWebhookMode mode = 4;
+  AutomationWebhookDeliveryStatus status = 5;
+  string detail = 6;
+  string run_id = 7;
+  google.protobuf.Timestamp received_at = 8;
+}
+message ListAutomationWebhookDeliveriesRequest {
+  string automation_id = 1;
+  uint32 limit = 2;
+}
+message ListAutomationWebhookDeliveriesResponse {
+  repeated AutomationWebhookDelivery deliveries = 1;
 }

@@ -3,7 +3,7 @@ title: "エージェントにブラウザーを使わせる"
 description: "leapmux browserコマンドを使うと、エージェントやスクリプトがページを開き、テキストとして読み取り、クリックや入力を行い、結果を確認し、ユーザーにサインインを依頼できます。"
 type: docs
 weight: 6
-source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
+source_blob: 36b18b02d62a70c9dbc461c2ebfdfc7c622f68c8
 ---
 
 `leapmux browser`を使うと、エージェントやスクリプトがWebページを開き、読み取り、操作し、結果を確認できます。ページは[ブラウザータブ](/docs/workspace/browser/)に表示され、ユーザーはその様子を見られます。主な用途は、エージェントが自身の作業結果を確認することです。エージェントはページを変更し、そのページを開いて、正しく動作するかどうかを確かめます。
@@ -126,6 +126,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **特定のタブ:** `--tab <tab>`を追加します。`leapmux browser list`は、そのWorkerにあるユーザーのすべてのブラウザータブのIDを出力します。
 - **別の場所:** `open --tile <tile>`は、指定したタイルの中にタブを作成します。`open --after <tab>`は、指定したタブの後にタブを作成します。`open --focus`は、タブを前面に表示します。
 - **別のマシン:** `open --worker <worker>`は、別のWorkerでブラウザーを実行します。`open --network <worker>`は、ブラウザーを元のWorkerで実行したまま、別のWorkerのネットワークを使います。この場合、`localhost`はその別のマシンを指します。
+- **永続プロファイル:** `open --profile <profile>`は、そのWorker上の名前付きプロファイルを使ってタブを開き、ブラウザーの停止や再起動の後もCookieとストレージを保持します。プロファイルの管理には、`leapmux browser profile list`、`create`、`rename`、`delete`を使います。1つのプロファイルを使えるのは一度に1つのタブだけです。プロファイルを使うタブをエージェントが閲覧・操作できるのは、ユーザーがタブの操作権をエージェントに渡している間だけです。
 - **閉じる:** `leapmux browser close`は、デフォルトのタブを閉じます。エージェントを閉じても、ブラウザータブは開いたままです。
 
 ## ファイルをアップロード・ダウンロードする {#upload-and-download-files}

@@ -1,15 +1,20 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 )
 
@@ -18,6 +23,45 @@ import (
 // the Worker, and the Worker checks the rest: the policy of the agent's
 // provider refuses a file that the provider cannot read, and the refusal
 // states the file.
+
+const sendExactAttemptFlag = "exact-attempt"
+
+func sendAttemptReplaced(agentID string) error {
+	return cli.Newf(cli.CodeNotFound, "the original agent attempt %s has been replaced", agentID)
+}
+
+// ambiguousEnqueueReply identifies failures that can follow Worker admission.
+func ambiguousEnqueueReply(err error) bool {
+	rpc, ok := errors.AsType[*codedRPCError](err)
+	if !ok {
+		return false
+	}
+	switch rpc.Code {
+	case stageRPCFailed, stageUnmarshalFailed:
+		return true
+	case stageRPCError, stageChannelOpenFailed:
+		code := connect.CodeOf(rpc.Cause)
+		return code == connect.CodeUnavailable || code == connect.CodeDeadlineExceeded
+	default:
+		return false
+	}
+}
+
+// recoverAgentSend checks durable state after a lost enqueue reply. The
+// original request ID and target still identify the input after migration.
+func recoverAgentSend(ctx context.Context, peer control.Peer, target tabTarget, inputID string) attemptInputReceipt {
+	ctx, cancel := rpcDeadline(ctx)
+	defer cancel()
+	ch := newPersistentWorkerChannel(peer, target.WorkerID)
+	defer ch.Close()
+	receipt, _ := readInputReceiptChain(ctx, ch.Call, target.ID, inputID, func(current attemptInputReceipt) (string, error) {
+		if current.provesAdmission(inputID) {
+			return "", nil
+		}
+		return locatedReplacement(ctx, resolveDeps(peer).LocateTab, target.WorkerID, target.ID)
+	})
+	return receipt
+}
 
 // userMessage is one message that `agent send` puts in an agent's input
 // queue.

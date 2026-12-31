@@ -85,10 +85,12 @@ type ManagerConfig struct {
 // SessionKey identifies a session and carries what the caller read from the
 // tab's payload row.
 type SessionKey struct {
-	UserID     userid.UserID
-	TabID      string
-	URL        string
-	OwnerTabID string
+	UserID       userid.UserID
+	TabID        string
+	URL          string
+	OwnerTabID   string
+	ProfileID    string
+	BoundAgentID string
 	// NetworkWorkerID is the Worker whose network carries the session's
 	// traffic, through a Route; empty dials from this Worker.
 	NetworkWorkerID string
@@ -131,7 +133,8 @@ type Manager struct {
 	// creating holds in-flight Session registrations running restoreDownloads
 	// outside mu so concurrent callers for the same tab coalesce and MaxSessions
 	// accounts for them.
-	creating map[string]*pendingSession
+	creating     map[string]*pendingSession
+	profileProcs map[string]*profileProcessSlot
 	// proc is the shared browser. start tracks a launch and idleTimer the idle stop.
 	proc         *browserProcess
 	start        *startFlight
@@ -168,6 +171,9 @@ type Manager struct {
 	// startFn starts a browser process; a test replaces it with an
 	// in-process fake.
 	startFn func(ctx context.Context) (*browserProcess, error)
+	// profileStartFn starts a dedicated profile browser process; a test
+	// replaces it with an in-process fake.
+	profileStartFn func(ctx context.Context, dir, proxyURL string) (*browserProcess, error)
 	// Test seams for download reader and rename concurrency tests.
 	onBeforeDownloadRename func()
 	onDownloadRead         func()
@@ -268,13 +274,14 @@ func NewManager(cfg ManagerConfig) *Manager {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
-		cfg:      cfg,
-		clock:    cfg.Clock,
-		ctx:      ctx,
-		cancel:   cancel,
-		sessions: map[string]*Session{},
-		creating: map[string]*pendingSession{},
-		holds:    map[string]int{},
+		cfg:          cfg,
+		clock:        cfg.Clock,
+		ctx:          ctx,
+		cancel:       cancel,
+		sessions:     map[string]*Session{},
+		creating:     map[string]*pendingSession{},
+		profileProcs: map[string]*profileProcessSlot{},
+		holds:        map[string]int{},
 
 		dirsSwept: make(chan struct{}),
 		sweepDone: make(chan struct{}),
@@ -380,12 +387,23 @@ func (m *Manager) BrowserPIDs() []int {
 	if m.stopping != nil {
 		add(m.stopping.proc)
 	}
+	for _, slot := range m.profileProcs {
+		add(slot.proc)
+	}
 	return pids
 }
 
 // Session returns the session of a tab, and registers it on first use. It
 // starts nothing. The session opens on its first use that needs a page.
 func (m *Manager) Session(_ context.Context, key SessionKey) (*Session, error) {
+	if key.ProfileID != "" {
+		if key.Offline {
+			return nil, &RefusedError{Message: "offline browser tabs cannot use a persistent profile"}
+		}
+		if _, err := ProfileDir(m.cfg.Locate.DataDir, key.ProfileID); err != nil {
+			return nil, err
+		}
+	}
 	m.mu.Lock()
 	if m.shutdown {
 		m.mu.Unlock()
@@ -480,7 +498,11 @@ func (m *Manager) SuspendSession(tabID string) {
 func (m *Manager) Hold(tabID string) (release func()) {
 	m.mu.Lock()
 	m.holds[tabID]++
-	if m.idleTimer != nil {
+	if session := m.sessions[tabID]; session != nil && session.key.ProfileID != "" {
+		if slot := m.profileProcs[session.key.ProfileID]; slot != nil {
+			slot.cancelIdle()
+		}
+	} else if m.idleTimer != nil {
 		m.idleTimer.Stop()
 		m.idleTimer = nil
 	}
@@ -494,6 +516,11 @@ func (m *Manager) Hold(tabID string) (release func()) {
 				delete(m.holds, tabID)
 			}
 			m.armIdleLocked()
+			if session := m.sessions[tabID]; session != nil {
+				if slot := m.profileProcs[session.key.ProfileID]; slot != nil {
+					m.scheduleProfileIdleLocked(slot)
+				}
+			}
 		})
 	}
 }
@@ -501,7 +528,7 @@ func (m *Manager) Hold(tabID string) (release func()) {
 // armIdleLocked starts the shared browser's idle timer when nothing holds it
 // and it runs.
 func (m *Manager) armIdleLocked() {
-	if m.proc == nil || m.shutdown || m.idleTimer != nil || len(m.holds) != 0 {
+	if m.proc == nil || m.shutdown || m.idleTimer != nil || m.sharedBrowserHeldLocked() {
 		return
 	}
 	proc := m.proc
@@ -514,7 +541,7 @@ func (m *Manager) armIdleLocked() {
 // it.
 func (m *Manager) idleStop(proc *browserProcess, interval uint64) {
 	m.mu.Lock()
-	if m.proc != proc || m.idleTimer == nil || m.idleInterval != interval || len(m.holds) != 0 || m.shutdown {
+	if m.proc != proc || m.idleTimer == nil || m.idleInterval != interval || m.sharedBrowserHeldLocked() || m.shutdown {
 		m.mu.Unlock()
 		return
 	}
@@ -525,6 +552,15 @@ func (m *Manager) idleStop(proc *browserProcess, interval uint64) {
 	defer m.loops.Done()
 	slog.Info("browser: stopping the idle browser", "idle_timeout", m.cfg.IdleTimeout)
 	m.stopSharedProcess(stopping, sessions, "", func() { proc.stop(closeGrace) })
+}
+
+func (m *Manager) sharedBrowserHeldLocked() bool {
+	for tabID := range m.holds {
+		if session := m.sessions[tabID]; session == nil || session.key.ProfileID == "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) beginSharedStopLocked(proc *browserProcess) *sharedStop {
@@ -931,6 +967,14 @@ func (m *Manager) Shutdown(budget time.Duration) {
 	if stopping != nil {
 		owned = append(owned, stopping.proc)
 	}
+	var profiles []*profileProcessSlot
+	for _, slot := range m.profileProcs {
+		slot.cancelIdle()
+		if slot.proc != nil {
+			owned = append(owned, slot.proc)
+			profiles = append(profiles, slot)
+		}
+	}
 	m.proc = nil
 	if m.idleTimer != nil {
 		m.idleTimer.Stop()
@@ -954,6 +998,9 @@ func (m *Manager) Shutdown(budget time.Duration) {
 			stopping.proc.stopAt(deadline)
 			<-stopping.done
 		})
+	}
+	for _, slot := range profiles {
+		closing.Go(func() { m.releaseProfileProcess(slot, deadline) })
 	}
 	closing.Go(func() {
 		m.recorder.stopAll()

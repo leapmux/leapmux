@@ -3,7 +3,7 @@ title: "Pestañas de navegador"
 description: "Abra una página web en vivo junto a sus agentes, úsela o vea cómo la usa un agente, pregunte sobre un elemento e inicie sesión cuando un agente lo necesite."
 type: docs
 weight: 10
-source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
+source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
 ---
 
 Una **pestaña de navegador** muestra una página web en vivo junto a sus agentes. Usted y sus agentes comparten la página: una parte la controla y la otra observa. El navegador se ejecuta en la máquina de su agente, por lo que `localhost` es esa máquina. El servidor de desarrollo de un agente se abre sin un túnel, también en una máquina remota.
@@ -31,7 +31,7 @@ Mientras usted controla la pestaña, la página recibe sus clics y sus teclas, y
 
 - **Varias páginas:** Una pestaña de navegador contiene hasta 16 páginas. Un enlace que abre una ventana nueva añade una página. Cambie de página en el menú **Pages**, que muestra la página actual, como `p1`.
 - **Probar un diseño para teléfonos:** Abra **Viewport Size** y seleccione **390 × 844**. Con **Fit to Pane**, la página vuelve a adaptarse al tamaño del tile.
-- **Dos cuentas a la vez:** Cada pestaña de navegador tiene sus propias cookies. Inicie sesión con una cuenta distinta en cada pestaña.
+- **Dos cuentas a la vez:** Cada pestaña de navegador efímera tiene sus propias cookies. Inicie sesión con una cuenta distinta en cada pestaña, o use un perfil persistente como se explica más abajo.
 - **Archivos:** Cuando la página solicite un archivo, elija uno con **From this device** o con **From Artifacts**. Puede adjuntar como máximo 8 archivos a la vez, con 15 MiB en total.
 - **En un teléfono:** Toque un campo de texto para escribir. Si el teclado no se abre, toque **Show Keyboard**. La página no permite hacer zoom con los dedos. **Select Element**, **Activity** y **Record** están en el menú **More** (`⋯`).
 
@@ -110,6 +110,21 @@ Normalmente, una página usa la red de la máquina que ejecuta el navegador. Pue
 
 Por ejemplo, ejecute el navegador en su equipo portátil y acceda a la red de un servidor de compilación que no puede ejecutar un navegador. Para cambiar la red más adelante, abra una pestaña nueva.
 
+## Conservar los inicios de sesión con un perfil {#keep-sign-ins-with-a-profile}
+
+De forma predeterminada, una pestaña de navegador se inicia con un perfil vacío y olvida sus inicios de sesión cuando el navegador se detiene. Para conservar las cookies y el almacenamiento local tras las detenciones por inactividad y los reinicios de la máquina, elija un **perfil persistente**:
+
+1. Haga clic en **New Browser** (`⇧⌘B` / `Ctrl+Shift+B`) para abrir el lanzador del navegador.
+2. Debajo de **Browser profile**, seleccione un perfil existente o haga clic en **Manage Profiles…** para crear, renombrar o eliminar perfiles en ese Worker.
+3. Haga clic en **Open**.
+
+{{< screenshot src="browser-profiles" alt="El cuadro de diálogo Manage Browser Profiles con perfiles persistentes, su estado inactivo y los botones Rename y Delete" caption="Cree, renombre o elimine perfiles de navegador persistentes en ese Worker." >}}
+
+- **Una pestaña a la vez:** Cada perfil pertenece a una sola pestaña de navegador a la vez en su Worker. Abra un perfil solo cuando ninguna otra pestaña lo esté usando.
+- **Guardado en el Worker:** LeapMux conserva el directorio del perfil en el Worker al que pertenece. Detener el navegador o reiniciar el Worker mantiene el perfil.
+- **Eliminar para borrar:** Haga clic en **Delete** en **Manage Profiles…** (o ejecute `leapmux browser profile delete`) para eliminar el perfil y sus datos guardados del navegador. No puede eliminar un perfil mientras una pestaña lo está usando.
+- **Barra de herramientas del navegador:** Una pestaña que usa un perfil persistente muestra el nombre del perfil en la barra de herramientas del navegador, junto a la barra de direcciones.
+
 ## Cuándo se detiene el navegador {#when-the-browser-stops}
 
 Una página sigue en ejecución mientras usted usa otra pestaña, otro espacio de trabajo u otro dispositivo. Se detiene en estos casos:
@@ -118,7 +133,7 @@ Una página sigue en ejecución mientras usted usa otra pestaña, otro espacio d
 - **Usted archivó el espacio de trabajo.**
 - **LeapMux se reinició en esa máquina.**
 
-Cuando vuelve a abrir la pestaña, o hace clic en **Start Again** en ella, LeapMux carga la última dirección de la página actual. Las demás páginas de la pestaña, los inicios de sesión y el texto sin guardar se pierden.
+Cuando vuelve a abrir la pestaña, o hace clic en **Start Again** en ella, LeapMux carga la última dirección de la página actual. En una pestaña efímera, las demás páginas, los inicios de sesión y el texto sin guardar se pierden. En una pestaña con un perfil persistente, sus cookies y su almacenamiento local se recuperan cuando el navegador se inicia de nuevo.
 
 ## Si algo sale mal {#if-something-goes-wrong}
 

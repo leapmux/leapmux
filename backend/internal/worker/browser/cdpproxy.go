@@ -452,7 +452,7 @@ func (ep *cdpEndpoint) openSession(parent context.Context) (*browserProcess, cdp
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.proc == nil || s.contextID == "" {
+	if s.proc == nil || s.contextID == "" && s.profileSlot == nil {
 		return nil, "", errSessionClosed
 	}
 	return s.proc, s.contextID, nil
@@ -1155,7 +1155,7 @@ func (c *cdpClient) setDownloadBehavior(params json.RawMessage) error {
 	if err := decodeParams(params, &p); err != nil {
 		return err
 	}
-	if p.BrowserContextID != "" && p.BrowserContextID != c.contextID {
+	if c.proc.profileDir == "" && p.BrowserContextID != "" && p.BrowserContextID != c.contextID {
 		return cdpRefusal(cdpbrowser.CommandSetDownloadBehavior, " for another browser context")
 	}
 	return nil
@@ -1222,7 +1222,7 @@ func (c *cdpClient) contextTarget(ctx context.Context, targetID target.ID) (*tar
 }
 
 func (c *cdpClient) ownsTarget(info *target.Info) bool {
-	return cdpPageTarget(info, c.s.key.Offline) && info.BrowserContextID == c.contextID
+	return cdpPageTarget(info, c.s.key.Offline) && (c.proc.profileDir != "" || info.BrowserContextID == c.contextID)
 }
 
 // contextTargetInfo is a target of the session's browser context, decoded
@@ -1588,7 +1588,7 @@ func (c *cdpClient) createTarget(ctx context.Context, params json.RawMessage) (a
 	if err := decodeParams(params, &p); err != nil {
 		return nil, "", err
 	}
-	if p.BrowserContextID != "" && p.BrowserContextID != c.contextID {
+	if c.proc.profileDir == "" && p.BrowserContextID != "" && p.BrowserContextID != c.contextID {
 		return nil, "", cdpRefusal(target.CommandCreateTarget, " in another browser context")
 	}
 	url := p.URL
@@ -1761,7 +1761,7 @@ func (c *cdpClient) relaySessionEvent(event cdpconn.Event) {
 		}
 		childSessionID := string(ev.SessionID)
 		if !cdpPageTarget(ev.TargetInfo, c.s.key.Offline) ||
-			(ev.TargetInfo.BrowserContextID != "" && ev.TargetInfo.BrowserContextID != c.contextID) {
+			(c.proc.profileDir == "" && ev.TargetInfo.BrowserContextID != "" && ev.TargetInfo.BrowserContextID != c.contextID) {
 			go c.dropChild(event.SessionID, childSessionID)
 			return
 		}

@@ -913,7 +913,10 @@ CREATE TABLE worker_tab_publications (
     worker_id VARCHAR(48) NOT NULL,
     tab_id VARCHAR(128) NOT NULL,
     request_hash VARBINARY(32) NOT NULL CHECK (length(request_hash) = 32),
+    -- 0 = PublishTabResponse, 1 = ReplacePublishedTabResponse.
+    receipt_kind TINYINT NOT NULL DEFAULT 0 CHECK (receipt_kind IN (0, 1)),
     response_payload LONGBLOB NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (user_id, worker_id, tab_id),
     UNIQUE (user_id, tab_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -923,6 +926,7 @@ CREATE TABLE worker_tab_publications (
 -- Serves the worker_id foreign key, which MySQL requires an index for, and its
 -- ON DELETE CASCADE.
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
+CREATE INDEX idx_worker_tab_publications_kind_created ON worker_tab_publications(receipt_kind, created_at);
 
 CREATE TABLE artifact_viewer_lifetimes (
     user_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL,
@@ -936,7 +940,38 @@ CREATE TABLE artifact_viewer_lifetimes (
 
 CREATE INDEX idx_artifact_viewer_lifetimes_workspace ON artifact_viewer_lifetimes(user_id, workspace_id);
 
+CREATE TABLE tab_replacements (
+  old_tab_id VARCHAR(255) NOT NULL CHECK (old_tab_id <> ''),
+  new_tab_id VARCHAR(255) NOT NULL CHECK (new_tab_id <> ''),
+  owner_user_id VARCHAR(255) NOT NULL,
+  worker_id VARCHAR(255) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (owner_user_id, old_tab_id),
+  FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE INDEX idx_tab_replacements_owner_new ON tab_replacements(owner_user_id, new_tab_id);
+CREATE INDEX idx_tab_replacements_created ON tab_replacements(created_at);
+CREATE INDEX idx_tab_replacements_worker ON tab_replacements(worker_id);
+
+CREATE TABLE sealed_automation_events (
+  id VARCHAR(255) PRIMARY KEY CHECK (id <> ''),
+  owner_user_id VARCHAR(255) NOT NULL,
+  worker_id VARCHAR(255) NOT NULL,
+  automation_id VARCHAR(255) NOT NULL CHECK (automation_id <> ''),
+  event_id VARCHAR(255) NOT NULL CHECK (event_id <> ''),
+  sealed_payload MEDIUMBLOB NOT NULL CHECK (OCTET_LENGTH(sealed_payload) BETWEEN 1722 AND 262144),
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  expires_at DATETIME(3) NOT NULL,
+  FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE INDEX idx_sealed_automation_events_worker_fifo ON sealed_automation_events(worker_id, created_at ASC, id ASC);
+CREATE INDEX idx_sealed_automation_events_expires ON sealed_automation_events(expires_at);
+
 -- +goose Down
+DROP TABLE IF EXISTS sealed_automation_events;
+DROP TABLE IF EXISTS tab_replacements;
 DROP TABLE IF EXISTS artifact_viewer_lifetimes;
 DROP TABLE IF EXISTS worker_tab_publications;
 DROP TABLE IF EXISTS oauth_authorization_codes;

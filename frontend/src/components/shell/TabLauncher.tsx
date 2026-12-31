@@ -664,11 +664,11 @@ export const TabLauncher: Component<{
                       refreshRef={(fn) => { refreshFields = fn }}
                       onPickerClose={restoreFocus}
                       onOpen={(choice) => {
-                        const { workerId, networkWorkerId, url, workingDir, checkoutPinId } = draft.forms.browser
+                        const { workerId, networkWorkerId, url, workingDir, checkoutPinId, profileId } = draft.forms.browser
                         void launcher.submit(draft, undefined, () => untrack(() => {
                           const current = draft.forms.browser
                           const changed = current.workerId !== workerId || current.networkWorkerId !== networkWorkerId
-                            || current.url !== url || current.workingDir !== workingDir || current.checkoutPinId !== checkoutPinId
+                            || current.url !== url || current.workingDir !== workingDir || current.checkoutPinId !== checkoutPinId || current.profileId !== profileId
                           return browserEndpointIssue(readOnlineWorkers(), choice.hostWorkerId, choice.networkWorkerId)
                             ?? (changed
                               ? 'The Browser settings changed. Review them before opening the tab.'

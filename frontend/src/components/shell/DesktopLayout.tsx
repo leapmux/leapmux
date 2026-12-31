@@ -172,6 +172,8 @@ interface DesktopLayoutProps {
   editorPanel: JSX.Element | false
   /** Center-area Full view overlay for `TabLauncher`, beside the quake panel. */
   launcherFullView?: JSX.Element
+  overviewOverlay?: JSX.Element
+  overviewOpen?: boolean
   /**
    * The quake terminal panel, mounted inside the centre area so it spans every
    * tile and stops at the sidebars. A sibling of the tiling layout rather than
@@ -542,80 +544,83 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
             onCleanup(() => observer?.disconnect())
           }}
         >
-          <Show
-            when={props.centerReady}
-            fallback={(
-              <WorkspaceCenterFallback
-                noWorkspace={props.centerNoWorkspace}
-                bootstrapTimedOut={props.bootstrapTimedOut}
-                layoutRetry={props.layoutRetry}
-                launcher={props.launcher}
-                view={props.view}
-                repoGitStore={props.repoGitStore}
-                activity={props.activity}
-              />
-            )}
-          >
-            <ChatDropZone
-              {...(props.onFileDrop !== undefined
-                ? { onDrop: props.onFileDrop }
-                : {})}
-              mode={props.fileDropMode}
+          <div style={{ display: 'contents' }} inert={props.overviewOpen}>
+            <Show
+              when={props.centerReady}
+              fallback={(
+                <WorkspaceCenterFallback
+                  noWorkspace={props.centerNoWorkspace}
+                  bootstrapTimedOut={props.bootstrapTimedOut}
+                  layoutRetry={props.layoutRetry}
+                  launcher={props.launcher}
+                  view={props.view}
+                  repoGitStore={props.repoGitStore}
+                  activity={props.activity}
+                />
+              )}
             >
-              {/*
-                  Keep up to 3 warm workspaces mounted in a stacked layer host.
-                  Each layer renders its own TilingLayout bound immutably to
-                  `wsId` and `renderTile(tileId, wsId)`, avoiding cross-workspace
-                  tile reuse while letting workspace switches flip visibility in
-                  a single frame.
-                */}
-              <div class={styles.warmWorkspaceStack}>
-                <For each={props.warmWorkspaceIds}>
-                  {(wsId) => {
-                    const isActive = () => wsId === props.activeWorkspaceId
-                    let layerEl: HTMLDivElement | undefined
-                    createEffect(on(isActive, (active) => {
-                      if (!active)
-                        dismissPopoversInSubtree(layerEl)
-                    }, { defer: true }))
-                    return (
-                      <div
-                        ref={layerEl}
-                        class={styles.warmWorkspaceLayer}
-                        classList={{ [styles.warmWorkspaceLayerHidden]: !isActive() }}
-                        data-workspace-id={wsId}
-                        data-workspace-active={isActive()
-                          ? 'true'
-                          : 'false'}
-                        inert={!isActive()}
-                      >
-                        <DraftLauncherLayer>
-                          <Show when={props.layoutStore.rootForWorkspace(wsId)}>
-                            {root => (
-                              <TilingLayout
-                                root={root()}
-                                renderTile={tileId => props.renderTile(tileId, wsId)}
-                                onRatioChange={props.onRatioChange}
-                                {...(props.onGridRatiosChange !== undefined
-                                  ? { onGridRatiosChange: props.onGridRatiosChange }
-                                  : {})}
-                              />
-                            )}
-                          </Show>
-                        </DraftLauncherLayer>
-                      </div>
-                    )
-                  }}
-                </For>
-              </div>
-              {props.editorPanel}
-            </ChatDropZone>
-          </Show>
-          {props.launcherFullView}
-          {/* Outside the centre-ready gate: the panel belongs to an agent tab
-              that already exists, and the fallback is the no-workspace empty
-              state, which has no tab to own a panel. */}
-          {props.quakePanel}
+              <ChatDropZone
+                {...(props.onFileDrop !== undefined
+                  ? { onDrop: props.onFileDrop }
+                  : {})}
+                mode={props.fileDropMode}
+              >
+                {/*
+                    Keep up to 3 warm workspaces mounted in a stacked layer host.
+                    Each layer renders its own TilingLayout bound immutably to
+                    `wsId` and `renderTile(tileId, wsId)`, avoiding cross-workspace
+                    tile reuse while letting workspace switches flip visibility in
+                    a single frame.
+                  */}
+                <div class={styles.warmWorkspaceStack}>
+                  <For each={props.warmWorkspaceIds}>
+                    {(wsId) => {
+                      const isActive = () => wsId === props.activeWorkspaceId
+                      let layerEl: HTMLDivElement | undefined
+                      createEffect(on(isActive, (active) => {
+                        if (!active)
+                          dismissPopoversInSubtree(layerEl)
+                      }, { defer: true }))
+                      return (
+                        <div
+                          ref={layerEl}
+                          class={styles.warmWorkspaceLayer}
+                          classList={{ [styles.warmWorkspaceLayerHidden]: !isActive() }}
+                          data-workspace-id={wsId}
+                          data-workspace-active={isActive()
+                            ? 'true'
+                            : 'false'}
+                          inert={!isActive()}
+                        >
+                          <DraftLauncherLayer>
+                            <Show when={props.layoutStore.rootForWorkspace(wsId)}>
+                              {root => (
+                                <TilingLayout
+                                  root={root()}
+                                  renderTile={tileId => props.renderTile(tileId, wsId)}
+                                  onRatioChange={props.onRatioChange}
+                                  {...(props.onGridRatiosChange !== undefined
+                                    ? { onGridRatiosChange: props.onGridRatiosChange }
+                                    : {})}
+                                />
+                              )}
+                            </Show>
+                          </DraftLauncherLayer>
+                        </div>
+                      )
+                    }}
+                  </For>
+                </div>
+                {props.editorPanel}
+              </ChatDropZone>
+            </Show>
+            {props.launcherFullView}
+            {/* Outside the centre-ready gate: the panel belongs to an agent tab
+                that already exists, and the fallback is the no-workspace empty
+                state, which has no tab to own a panel. */}
+            {props.quakePanel}
+          </div>
+          {props.overviewOverlay}
         </div>
 
         {/* Right resize handle */}

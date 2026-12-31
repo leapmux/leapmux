@@ -750,3 +750,32 @@ func TestFakeWatchHandle_UpdateRecordsRequestForAck(t *testing.T) {
 	require.Len(t, acks, 1)
 	assert.Equal(t, uint64(7), acks[0].GetUpdateId())
 }
+
+func TestActivityFeed_ResubscribesToTheReplacement(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	tr := newFakeActivityPrivateTransport()
+	events := make(chan activityEvent, 4)
+	stop := startActivityFeed(ctx, activityFeedSource{
+		openTransport: func(context.Context) (streamevents.PrivateTransport, func(), error) {
+			return tr, func() {}, nil
+		},
+		lookupReplacement: func(_ context.Context, id string) (string, error) {
+			if id == "previous" {
+				return "replacement", nil
+			}
+			return "", nil
+		},
+	}, []string{"previous"}, events)
+	defer stop()
+	require.Equal(t, []string{"previous"}, receive(t, ctx, tr.opened).GetAgentIds())
+	tr.push(activityAgentStateEvent("previous", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 1))
+	tr.push(activityBootstrapCompleteEvent())
+	require.Equal(t, activityEvent{kind: activityLevel, agentID: "previous", state: working}, receive(t, ctx, events))
+	tr.push(activityAgentRemovedEvent("previous"))
+	require.Equal(t, activityEvent{kind: activityReplaced, agentID: "previous", replacementID: "replacement"}, receive(t, ctx, events))
+	require.Equal(t, []string{"replacement"}, receive(t, ctx, tr.opened).GetAgentIds())
+	tr.push(activityAgentStateEvent("replacement", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, idle, 1))
+	tr.push(activityBootstrapCompleteEvent())
+	require.Equal(t, activityEvent{kind: activityLevel, agentID: "replacement", state: idle}, receive(t, ctx, events))
+}

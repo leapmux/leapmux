@@ -70,6 +70,9 @@ var agentHandlerCases = []agentHandlerCase{
 	{leapmuxv1connect.WorkerTabServiceCloseTabProcedure, func(id string) proto.Message {
 		return &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(id)}
 	}},
+	{leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure, func(id string) proto.Message {
+		return &leapmuxv1.FailoverAgentRequest{AgentId: id, RequestId: "failover", TargetProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
+	}},
 	{leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, func(id string) proto.Message {
 		return &leapmuxv1.EnqueueAgentInputRequest{
 			InputId: newTestAgentInputID(),
@@ -219,6 +222,21 @@ func useridFromTest(s string) userid.UserID {
 	return u
 }
 
+// configureFailoverAccessTest lets a request reach its access rule and fails
+// the test if a refused request contacts the Hub.
+func configureFailoverAccessTest(t *testing.T, svc *Service) {
+	t.Helper()
+	svc.HubAuthorityID = "access-control-hub"
+	svc.ReplacePublishedTab = func(context.Context, *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error) {
+		t.Error("a refused failover tried to replace a published tab")
+		return nil, errors.New("unexpected tab replacement")
+	}
+	svc.ListOwnedTabs = func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
+		t.Error("a refused failover tried to read the Hub inventory")
+		return nil, errors.New("unexpected inventory read")
+	}
+}
+
 // TestAccessControl_AgentHandlers_NotFound verifies that agent-ID-scoped
 // handlers return NOT_FOUND when the agent does not exist.
 func TestAccessControl_AgentHandlers_NotFound(t *testing.T) {
@@ -235,6 +253,9 @@ func TestAccessControl_AgentHandlers_NotFound(t *testing.T) {
 				return
 			}
 
+			if tc.method == leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure {
+				configureFailoverAccessTest(t, svc)
+			}
 			dispatch(d, tc.method, tc.req("agent-missing"), w)
 
 			require.Len(t, w.errors, 1, "%s: expected one error", tc.method)
@@ -388,6 +409,12 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		})
 	}
 	probes = append(probes,
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure, leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure, func() proto.Message {
+			return &leapmuxv1.GetWorkerDigestRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, func() proto.Message {
+			return &leapmuxv1.AskSideQuestionRequest{AgentId: "agent-1", Question: "What is the current task?"}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, func() proto.Message {
 			return &leapmuxv1.PublishArtifactRequest{RequestId: "unauthorized", Source: []byte("source")}
 		}},
@@ -568,6 +595,12 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceListAutomationsProcedure, leapmuxv1connect.WorkerAutomationServiceListAutomationsProcedure, func() proto.Message {
 			return &leapmuxv1.ListAutomationsRequest{}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceSetAutomationWebhookSecretProcedure, leapmuxv1connect.WorkerAutomationServiceSetAutomationWebhookSecretProcedure, func() proto.Message {
+			return &leapmuxv1.SetAutomationWebhookSecretRequest{AutomationId: "automation-1", EventId: "event-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceListAutomationWebhookDeliveriesProcedure, leapmuxv1connect.WorkerAutomationServiceListAutomationWebhookDeliveriesProcedure, func() proto.Message {
+			return &leapmuxv1.ListAutomationWebhookDeliveriesRequest{AutomationId: "automation-1"}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceGetAutomationProcedure, leapmuxv1connect.WorkerAutomationServiceGetAutomationProcedure, func() proto.Message {
 			return &leapmuxv1.GetAutomationRequest{AutomationId: "automation"}
 		}},
@@ -597,6 +630,39 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceTestAutomationCommandProcedure, leapmuxv1connect.WorkerAutomationServiceTestAutomationCommandProcedure, func() proto.Message {
 			return &leapmuxv1.TestAutomationCommandRequest{Command: &leapmuxv1.TestAutomationCommandRequest_Check{Check: &leapmuxv1.AutomationCheck{Command: "exit 0"}}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceGetWebPushVapidKeyProcedure, leapmuxv1connect.WorkerNotificationChannelServiceGetWebPushVapidKeyProcedure, func() proto.Message {
+			return &leapmuxv1.GetWebPushVapidKeyRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceSubscribeWebPushProcedure, leapmuxv1connect.WorkerNotificationChannelServiceSubscribeWebPushProcedure, func() proto.Message {
+			return &leapmuxv1.SubscribeWebPushRequest{Endpoint: "https://push.example.test/sub"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceListWebPushSubscriptionsProcedure, leapmuxv1connect.WorkerNotificationChannelServiceListWebPushSubscriptionsProcedure, func() proto.Message {
+			return &leapmuxv1.ListWebPushSubscriptionsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceDeleteWebPushSubscriptionProcedure, leapmuxv1connect.WorkerNotificationChannelServiceDeleteWebPushSubscriptionProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteWebPushSubscriptionRequest{SubscriptionId: "sub-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceTestWebPushSubscriptionProcedure, leapmuxv1connect.WorkerNotificationChannelServiceTestWebPushSubscriptionProcedure, func() proto.Message {
+			return &leapmuxv1.TestWebPushSubscriptionRequest{SubscriptionId: "sub-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceListMessagingChannelsProcedure, leapmuxv1connect.WorkerNotificationChannelServiceListMessagingChannelsProcedure, func() proto.Message {
+			return &leapmuxv1.ListMessagingChannelsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceCreateMessagingChannelProcedure, leapmuxv1connect.WorkerNotificationChannelServiceCreateMessagingChannelProcedure, func() proto.Message {
+			return &leapmuxv1.CreateMessagingChannelRequest{Kind: leapmuxv1.MessagingChannelKind_MESSAGING_CHANNEL_KIND_TELEGRAM}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceUpdateMessagingChannelProcedure, leapmuxv1connect.WorkerNotificationChannelServiceUpdateMessagingChannelProcedure, func() proto.Message {
+			return &leapmuxv1.UpdateMessagingChannelRequest{ChannelId: "chan-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure, leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteMessagingChannelRequest{ChannelId: "chan-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure, leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure, func() proto.Message {
+			return &leapmuxv1.TestMessagingChannelRequest{ChannelId: "chan-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure, leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure, func() proto.Message {
+			return &leapmuxv1.ResolveMessagingActionRequest{Token: "act_12345678_token", ChannelId: "chan-1"}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceRestoreAutomationProcedure, leapmuxv1connect.WorkerAutomationServiceRestoreAutomationProcedure, func() proto.Message {
 			return &leapmuxv1.RestoreAutomationRequest{AutomationId: "automation", ExpectedRevision: 1}
@@ -943,6 +1009,18 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceWatchBrowserProcedure, leapmuxv1connect.WorkerBrowserServiceWatchBrowserProcedure, func() proto.Message {
 			return &leapmuxv1.WatchBrowserRequest{TabId: "browser-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure, leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure, func() proto.Message {
+			return &leapmuxv1.ListBrowserProfilesRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure, leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure, func() proto.Message {
+			return &leapmuxv1.CreateBrowserProfileRequest{Name: "Profile"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure, leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure, func() proto.Message {
+			return &leapmuxv1.UpdateBrowserProfileRequest{ProfileId: "profile-1", Name: "Renamed"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure, leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteBrowserProfileRequest{ProfileId: "profile-1"}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceSendBrowserInputProcedure, leapmuxv1connect.WorkerBrowserServiceSendBrowserInputProcedure, func() proto.Message {
 			return &leapmuxv1.SendBrowserInputRequest{TabId: "browser-1", ViewerId: "viewer-1", Seq: 1}
@@ -1559,7 +1637,18 @@ func TestEveryOwnerOnlyMethodRefusesAnUndecodablePayloadInItsShape(t *testing.T)
 
 	// 0xff starts a varint and never ends it, so no message decodes it.
 	undecodable := []byte{0xff}
-	owner := channel.LocalAgentCaller(userid.MustNew("user-1"))
+	owner := channel.Caller{
+		UserID:          userid.MustNew("user-1"),
+		Scopes:          authscope.UnscopedGrant(),
+		Origin:          channel.CallerOriginDirect,
+		ChannelLifetime: channel.NewChannelLifetime(context.Background()),
+	}
+	listenerRelay := channel.Caller{
+		UserID:        userid.MustNew("user-1"),
+		Scopes:        authscope.UnscopedGrant(),
+		Origin:        channel.CallerOriginRelay,
+		RelayWorkerID: "listener-worker",
+	}
 	for _, method := range streaming {
 		t.Run(method, func(t *testing.T) {
 			w := newTestWriter()
@@ -1576,7 +1665,12 @@ func TestEveryOwnerOnlyMethodRefusesAnUndecodablePayloadInItsShape(t *testing.T)
 	for _, method := range unary {
 		t.Run(method, func(t *testing.T) {
 			w := newTestWriter()
-			dispatchTestRequest(d, context.Background(), owner, &leapmuxv1.InnerRpcRequest{Method: method, Payload: undecodable}, w)
+			caller := owner
+			// ResolveMessagingAction checks the authenticated listener relay origin before decoding.
+			if method == leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure {
+				caller = listenerRelay
+			}
+			dispatchTestRequest(d, context.Background(), caller, &leapmuxv1.InnerRpcRequest{Method: method, Payload: undecodable}, w)
 			assert.Empty(t, w.streamsSnapshot(), "a unary method must not refuse with a stream frame")
 			assert.Empty(t, w.responses, "a refused call must return no data")
 			require.Len(t, w.errors, 1, "the refusal must arrive as exactly one unary error")

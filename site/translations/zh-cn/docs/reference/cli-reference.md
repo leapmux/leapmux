@@ -3,7 +3,7 @@ title: "CLI 参考"
 description: "查阅适用于所有 leapmux 命令的内容：简称、全局标志、退出码、查找 Hub 的方式、环境变量以及命令使用的文件。"
 type: docs
 weight: 1
-source_blob: 4cdf569b164f40976a77704a6e4a8c7cd9e18dfc
+source_blob: da85fa8c823ae2fba721346fff98d5fb2344aa19
 ---
 
 本页列出适用于所有 `leapmux` 命令的内容。如需查看某个命令的参数和标志，请参阅[命令参考](/docs/reference/commands/)。如需学习如何使用该命令，请从[使用命令行](/docs/cli/cli-guide/)开始。
@@ -14,7 +14,7 @@ source_blob: 4cdf569b164f40976a77704a6e4a8c7cd9e18dfc
 
 | 命令组 | 命令 | 参考 |
 |---|---|---|
-| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [工作空间与标签页](/docs/reference/commands/workspaces-and-tabs/)、[智能体](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[终端](/docs/reference/commands/terminals/)、[浏览器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/)、[共享记忆与角色](/docs/reference/commands/memory/)、[自动化](/docs/reference/commands/automations/) |
+| Daily Work | `tree`、`digest`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [工作空间与标签页](/docs/reference/commands/workspaces-and-tabs/)、[智能体](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[终端](/docs/reference/commands/terminals/)、[浏览器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/)、[共享记忆与角色](/docs/reference/commands/memory/)、[自动化](/docs/reference/commands/automations/) |
 | Files & Git | `file`、`git`、`worktree` | [Git 与文件](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [布局与窗口](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [身份验证与会话](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[开发者工具](/docs/reference/commands/devtools/) |

@@ -19,7 +19,7 @@ If the workspace has no tabs, click its name to see the schedule and the next ru
 
 {{< screenshot src="automation-runs" alt="The Automation Runs dialog listing recent runs with their state, elapsed time, and buttons to open, stop, pause, or run now" caption="Inspect recent runs, pause or resume the Automation, or start a run now." >}}
 
-Each row shows the state of the run, what started it, how long it ran, and any folder or branch that cleanup kept. You can also list and inspect runs with `leapmux automation runs <automation>`.
+Each row shows the state of the run, what started it (a schedule, a check, a webhook event, or a manual start), how long it ran, and any folder or branch that cleanup kept. You can also list and inspect runs with `leapmux automation runs <automation>`, and inspect accepted, rejected, deduplicated, or rate-limited webhook events with `leapmux automation webhook deliveries <automation>`.
 
 ## What belongs to a run, and when it ends
 

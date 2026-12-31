@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -152,10 +153,18 @@ type Store struct {
 	reading  bool
 	verified map[string]*leapmuxv1.WorkerPublicKeys
 
-	statusMu    sync.Mutex
-	status      status
-	subscribers map[*func(*leapmuxv1.AccountStoreLevel)]struct{}
-	level       *leapmuxv1.AccountStoreLevel // The last one that the subscribers got.
+	statusMu          sync.Mutex
+	status            status
+	subscribers       map[*func(*leapmuxv1.AccountStoreLevel)]struct{}
+	prefixSubscribers map[*prefixSubscriber]struct{}
+	level             *leapmuxv1.AccountStoreLevel // The last one that the subscribers got.
+}
+
+type prefixSubscriber struct {
+	prefix    string
+	fn        func()
+	hasDigest bool
+	digest    string
 }
 
 // status is what the store learned from the Hub since the start.
@@ -189,12 +198,13 @@ func New(opts Options) *Store {
 		opts.fault = func(string) error { return nil }
 	}
 	return &Store{
-		opts:        opts,
-		requests:    make(chan *request),
-		trigger:     make(chan struct{}, 1),
-		done:        make(chan struct{}),
-		verified:    map[string]*leapmuxv1.WorkerPublicKeys{},
-		subscribers: map[*func(*leapmuxv1.AccountStoreLevel)]struct{}{},
+		opts:              opts,
+		requests:          make(chan *request),
+		trigger:           make(chan struct{}, 1),
+		done:              make(chan struct{}),
+		verified:          map[string]*leapmuxv1.WorkerPublicKeys{},
+		subscribers:       map[*func(*leapmuxv1.AccountStoreLevel)]struct{}{},
+		prefixSubscribers: map[*prefixSubscriber]struct{}{},
 	}
 }
 
@@ -611,6 +621,45 @@ func (s *Store) Subscribe(fn func(*leapmuxv1.AccountStoreLevel)) (unsubscribe fu
 	}
 }
 
+// SubscribePrefix calls fn only when the set of stored objects whose ID starts
+// with prefix changes (or the owner changes). fn must not block or call Change.
+func (s *Store) SubscribePrefix(prefix string, fn func()) (unsubscribe func()) {
+	sub := &prefixSubscriber{prefix: prefix, fn: fn}
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	s.prefixSubscribers[sub] = struct{}{}
+	return func() {
+		s.statusMu.Lock()
+		defer s.statusMu.Unlock()
+		delete(s.prefixSubscribers, sub)
+	}
+}
+
+func prefixObjectsDigest(st *state, prefix string) string {
+	ids := make([]string, 0)
+	for id := range st.objects {
+		if strings.HasPrefix(id, prefix) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	var b strings.Builder
+	b.WriteString(st.owner.String())
+	for _, id := range ids {
+		v := st.objects[id]
+		b.WriteByte('\x00')
+		b.WriteString(id)
+		b.WriteByte(':')
+		b.WriteString(v.ChangeID)
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatUint(v.Object.GetRevision(), 10))
+		if v.Object.GetDeleted() {
+			b.WriteString(":del")
+		}
+	}
+	return b.String()
+}
+
 // statusOf returns what the user must know about a state.
 func (s *Store) statusOf(st *state) leapmuxv1.AccountStoreStatus {
 	s.statusMu.Lock()
@@ -646,18 +695,29 @@ func (s *Store) notify() {
 	}
 	level := View{store: s, state: st, status: s.statusOf(st)}.Level()
 	s.statusMu.Lock()
-	if proto.Equal(level, s.level) {
-		s.statusMu.Unlock()
-		return
+	var prefixCallbacks []func()
+	for sub := range s.prefixSubscribers {
+		digest := prefixObjectsDigest(st, sub.prefix)
+		if !sub.hasDigest || sub.digest != digest {
+			sub.hasDigest = true
+			sub.digest = digest
+			prefixCallbacks = append(prefixCallbacks, sub.fn)
+		}
 	}
-	s.level = level
-	subscribers := make([]func(*leapmuxv1.AccountStoreLevel), 0, len(s.subscribers))
-	for fn := range s.subscribers {
-		subscribers = append(subscribers, *fn)
+	var subscribers []func(*leapmuxv1.AccountStoreLevel)
+	if !proto.Equal(level, s.level) {
+		s.level = level
+		subscribers = make([]func(*leapmuxv1.AccountStoreLevel), 0, len(s.subscribers))
+		for fn := range s.subscribers {
+			subscribers = append(subscribers, *fn)
+		}
 	}
 	s.statusMu.Unlock()
 	for _, fn := range subscribers {
 		fn(proto.CloneOf(level))
+	}
+	for _, fn := range prefixCallbacks {
+		fn()
 	}
 }
 
@@ -1067,7 +1127,7 @@ func prepare(st *state, built []*leapmuxv1.StoredObject) ([]*leapmuxv1.StoredObj
 	total := 0
 	for _, b := range built {
 		objectID := b.GetObjectId()
-		if err := seal.ValidateObjectID(objectID); err != nil {
+		if err := validateObject(b); err != nil {
 			return nil, err
 		}
 		if _, ok := seen[objectID]; ok {
@@ -1094,6 +1154,22 @@ func prepare(st *state, built []*leapmuxv1.StoredObject) ([]*leapmuxv1.StoredObj
 		return nil, ErrTooLarge
 	}
 	return objects, nil
+}
+
+func validateObject(object *leapmuxv1.StoredObject) error {
+	objectID := object.GetObjectId()
+	if err := seal.ValidateObjectID(objectID); err != nil {
+		return err
+	}
+	channelID, isChannel := strings.CutPrefix(objectID, seal.MessagingChannelObjectPrefix)
+	channel := object.GetMessagingChannel()
+	if isChannel && channel == nil && object.GetDeleted() && object.GetBody() == nil {
+		return nil
+	}
+	if isChannel != (channel != nil) || isChannel && channel.GetId() != channelID {
+		return errors.New("the messaging channel does not match its object ID")
+	}
+	return nil
 }
 
 func rowVersions(row outboxRow) []Version {

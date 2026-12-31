@@ -82,6 +82,8 @@ Turn on Desktop notifications in Preferences → Notifications on each device wh
 | **Turn-end sound** | Account | **Ding dong** | Plays a sound when an agent finishes a turn, waits for your answer, or exits. |
 | **Turn-end volume** | Account | 100% | Sets the volume of that sound. |
 | **Desktop notifications** | This device | Off | Shows notifications of your operating system. LeapMux asks for the permission when you turn it on. |
+| **Web Push** | This device (per Worker) | Off | Sends encrypted browser push notifications directly from each subscribed Worker while LeapMux is closed. |
+| **Messaging channels** | Account | None | Connects Slack, Discord, or Telegram bots to receive alerts and answer non-secret approval prompts and questions remotely. |
 
 LeapMux does not play the sound every time:
 
@@ -94,7 +96,13 @@ With **Desktop notifications** on, two things show a notification:
 - A terminal alert (OSC 9, 777, or 99) shows one when that terminal is not on the screen and its notification mode is **Normal**. A terminal bell does not.
 - The command `leapmux notify` shows one while the LeapMux window is hidden, unless the sending tab is **Muted**.
 
-With the setting off, LeapMux shows these messages in its own window. LeapMux sends no push notifications, so a phone shows nothing while LeapMux is closed on it.
+With **Desktop notifications** off, LeapMux shows these messages in its own window.
+
+With **Web Push** on for a Worker, that Worker sends RFC 8291 encrypted push notifications directly to your browser's push service whenever an approval prompt, question, failed Automation, turn error, or `leapmux notify` occurs, even when LeapMux is closed on that device. Clicking a push notification focuses or opens the exact LeapMux tab. Subscribe or unsubscribe per Worker in **Preferences → Notifications**, or manage subscriptions with `leapmux notification push list`, `test`, and `remove`.
+
+With **Messaging channels**, your Workers share the sealed channel configuration across your account. Click **Add Channel…** to connect Slack (Socket Mode with `xoxb-` and `xapp-` tokens), Discord (Gateway bot token), or Telegram (long-polling bot token and chat ID), choose which events route to the channel, and list the platform user IDs allowed to approve or deny approval prompts. One online Worker holds the active Hub listener lease for each channel at a time, using your optional **Preferred listener Worker** when online and failing over automatically when it disconnects. Requests that ask for a secret send a link only without approve or deny buttons. Manage channels in the app or with `leapmux notification channel list`, `create`, `update`, `test`, and `delete`.
+
+{{< screenshot src="preferences-notifications" alt="The Notifications panel in Preferences showing Turn-end sound, Desktop notifications, Web Push per-Worker subscriptions, and account-wide Messaging channels" caption="Configure per-Worker Web Push subscriptions and account-wide Slack, Discord, or Telegram messaging channels." >}}
 
 ## Chat & Composer
 

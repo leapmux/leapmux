@@ -6,6 +6,7 @@ import "google/protobuf/timestamp.proto";
 import "leapmux/v1/agent.proto";
 import "leapmux/v1/channel.proto";
 import "leapmux/v1/memory.proto";
+import "leapmux/v1/notification_channels.proto";
 import "leapmux/v1/workspace.proto";
 
 // The account store holds what every machine of a user must know: the titles of the
@@ -18,7 +19,7 @@ import "leapmux/v1/workspace.proto";
 
 // StoredObject is one object after a change. A change always holds the whole object.
 message StoredObject {
-  // "workspace/<workspace ID>", "memory/<ID>", or "agents/launch-defaults". The Hub sees it.
+  // An object ID in workspace/, memory/, agents/, or notifications/channel/. The Hub sees it.
   string object_id = 1;
   uint64 revision = 2; // 1 creates the object.
   // The body stays in the object for 30 days, so the user can restore it. After that, only
@@ -45,6 +46,7 @@ message StoredObject {
     LaunchDefaults launch_defaults = 19;
     MemoryTidyState memory_tidy_state = 20;
     MemoryNotice memory_notice = 21;
+    MessagingChannelConfig messaging_channel = 22; // "notifications/channel/<channel_id>"
   }
 }
 

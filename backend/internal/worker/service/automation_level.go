@@ -144,6 +144,14 @@ func (e *AutomationEngine) eventStates(ctx context.Context, row *db.Automation, 
 	for i, event := range spec.GetEvents() {
 		state := &leapmuxv1.AutomationEventState{EventId: event.GetEventId(), Title: automation.EventTitle(event)}
 		states[i] = state
+		if webhook := event.GetWebhook(); webhook != nil {
+			info, err := e.webhookEventState(ctx, row.ID, event.GetEventId(), webhook)
+			if err != nil {
+				return nil, err
+			}
+			state.Kind = &leapmuxv1.AutomationEventState_Webhook{Webhook: info}
+			continue
+		}
 		check := event.GetCheck()
 		if check != nil {
 			start, size := commandStart(check.GetCommand())

@@ -604,6 +604,9 @@ func (a *Agent) handlePiMessageUpdate(raw []byte) {
 		scopeID := fmt.Sprintf("pi:content:%d", env.AssistantMessageEvent.ContentIndex)
 		a.generationBuffer.Append(scopeID, kind, env.AssistantMessageEvent.Delta, providerkit.JoinVerbatim)
 		a.sink.ReportProgress(agent.ModelTextProgress(scopeID, env.AssistantMessageEvent.Delta))
+		if kind == agent.AssembledMessageKindText && a.sideQuestionText != nil {
+			a.sideQuestionText(env.AssistantMessageEvent.Delta)
+		}
 	default:
 		// All other delta sub-types (text_start/end, thinking_start/end,
 		// toolcall_*, start, done, error) are handled via message_end and

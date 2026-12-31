@@ -4,6 +4,7 @@ import type {
   LayoutEffects,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import type { LayoutTabChange } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { LayoutBridge, LayoutCommandOutcome, LayoutCommitOptions, LayoutState, Projection } from '~/lib/layout'
 import type { LayoutCheckpointAttempt } from '~/lib/layout/layoutCheckpoint'
@@ -12,9 +13,10 @@ import type { EnqueueOptions, FlushNowOptions, SyncCommandEnvelope, SyncDispatch
 import type { ArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
 import { clone, create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { batch, createComputed, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
-import { layoutClient, layoutUnloadClient } from '~/api/clients'
+import { layoutClient, layoutUnloadClient, workspaceClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
 import { showWarnToast } from '~/components/common/Toast'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   AddCheckoutPinCommandSchema,
   ExecuteLayoutCommandsRequestSchema,
@@ -25,6 +27,7 @@ import {
   NodeKind,
   RemoveCheckoutPinCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
+import { LayoutTabChangeKind } from '~/generated/proto/leapmux/v1/workspace_pb'
 import {
   hasStorageAccount,
   KEY_LAYOUT_RELOAD,
@@ -93,6 +96,7 @@ export interface UseLayoutRuntimeOpts {
 }
 
 export interface LayoutRuntime {
+  locateReplacement: (agentId: string, signal: AbortSignal) => Promise<string | undefined>
   retryablePinEdits: () => readonly RetryablePinEdit[]
   retryPinEdit: (idempotencyKey: string) => Promise<LayoutCommandOutcome>
   recordUnknownPinCommand: (entry: PendingPinCommand) => void
@@ -109,7 +113,7 @@ export interface LayoutRuntime {
     discard: (reason: 'scope' | 'invalid') => void
   }
   applySyncBootstrap: (msg: UserSyncBootstrap, next?: LayoutBaseline) => void
-  applySyncDelta: (msg: UserSyncDelta, next?: LayoutBaseline) => void
+  applySyncDelta: (msg: UserSyncDelta, next?: LayoutBaseline) => readonly LayoutTabChange[]
   setEffectiveClientId: (clientId: string) => void
   effectiveClientId: () => string
   ownClientId: () => string
@@ -363,6 +367,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   const checkpoints = createLayoutCheckpointStream()
   onCleanup(checkpoints.dispose)
   let httpRevision = 0n
+  const pendingTabReplacements = new Map<string, LayoutTabChange>()
 
   function resetRecovery() {
     reloadCommands = new Map()
@@ -927,7 +932,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     nextConfirmed: LayoutState,
     ackedClientSeqs: Readonly<Record<string, bigint>>,
     fromBootstrap: boolean,
-  ): void {
+  ): boolean {
     if (fromBootstrap)
       refreshing = false
     const ackedClientSeq = Number(ackedClientSeqs.layout ?? 0n)
@@ -935,7 +940,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     // that includes our HTTP receipts replace the displayed state.
     if (nextConfirmed.rev < httpRevision) {
       bootstrapPinRetryPending ||= fromBootstrap
-      return
+      return false
     }
     httpRevision = 0n
     const autoRetryPins = fromBootstrap || bootstrapPinRetryPending
@@ -955,6 +960,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       }
       reconcilePendingPins(nextConfirmed, { autoRetry: autoRetryPins })
     })
+    return true
   }
 
   function resetAccountState(): void {
@@ -972,6 +978,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       notifyCompletion(idempotencyKey, { kind: 'unknown', idempotencyKey })
     refreshing = false
     checkpoints.reset()
+    pendingTabReplacements.clear()
     httpRevision = 0n
     resetRecovery()
     inFlightPinRetries.clear()
@@ -1052,13 +1059,40 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       log.warn('refusing layout bootstrap for another tenant')
       return
     }
+    pendingTabReplacements.clear()
     applyLayoutSnapshot(state, msg.ackedClientSeqs, true)
   }
 
-  const applySyncDelta = (msg: UserSyncDelta, next?: LayoutBaseline): void => {
+  const applySyncDelta = (msg: UserSyncDelta, next?: LayoutBaseline): readonly LayoutTabChange[] => {
     const state = next?.state ?? (msg.layout && layoutStateFromSnapshot(msg.layout))
-    if (state)
-      applyLayoutSnapshot(state, msg.ackedClientSeqs, false)
+    if (!state)
+      return []
+    const previous = engine.confirmed()
+    for (const fact of msg.tabReplacements) {
+      if (fact.kind === LayoutTabChangeKind.CLOSED && fact.tab?.tabType === TabType.AGENT
+        && fact.replacementTab?.tabType === TabType.AGENT) {
+        pendingTabReplacements.set(fact.tab.tabId, fact)
+      }
+    }
+    // Intermediate sync frames can carry facts before their layouts reach the
+    // revision of an HTTP receipt that the client already applied.
+    if (!applyLayoutSnapshot(state, msg.ackedClientSeqs, false))
+      return []
+    const replacements: LayoutTabChange[] = []
+    for (const [retired, fact] of pendingTabReplacements) {
+      if (!previous?.tabs[retired] || state.tabs[retired])
+        continue
+      let successor = fact.replacementTab
+      for (let hops = 0; successor && hops < 16; hops++) {
+        if (state.tabs[successor.tabId]?.tabType === TabType.AGENT) {
+          replacements.push({ ...fact, replacementTab: successor })
+          break
+        }
+        successor = pendingTabReplacements.get(successor.tabId)?.replacementTab
+      }
+    }
+    pendingTabReplacements.clear()
+    return replacements
   }
 
   if (typeof window !== 'undefined') {
@@ -1082,6 +1116,11 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   })
 
   return {
+    async locateReplacement(agentId, signal) {
+      const resolved = await workspaceClient.locateTab({ tabId: agentId, tabType: TabType.AGENT }, { signal })
+      const successor = resolved.tab?.tab?.tabId
+      return successor && successor !== agentId ? successor : undefined
+    },
     retryablePinEdits,
     retryPinEdit: (idempotencyKey: string) => retryPendingPin(idempotencyKey, { background: false }),
     recordUnknownPinCommand,

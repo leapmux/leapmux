@@ -3,7 +3,7 @@ title: "Abas que precisam de você"
 description: "Veja agentes em espera nos workspaces, responda a solicitações de aprovação na barra lateral, revise mudanças e silencie o som de fim de turno num dispositivo."
 type: docs
 weight: 4
-source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
+source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
 ---
 
 Na barra lateral esquerda, a lista abaixo de **Workspaces** mostra quais agentes aguardam uma resposta. Você pode aprovar um comando ali sem sair do chat que está lendo.
@@ -31,6 +31,16 @@ Normalmente, a lista ignora as [abas silenciadas e delegadas](/docs/workspace/ta
 
 - Uma aba filha delegada aguarda permissão ou uma resposta e a aba pai para ou permanece ociosa.
 - Uma [execução de automação](/docs/automations/runs/#notifications-and-attention) aguarda a sua resposta, mesmo que você tenha silenciado a aba da execução.
+
+## Abrir a visão geral {#open-overview}
+
+Pressione `⇧⌘M` / `Ctrl+Shift+M`, escolha **Toggle Overview** na paleta de comandos ou escolha **Overview** no menu da seção de workspaces. Selecione **Current Workspace** ou **All Workspaces** para mudar o escopo da visão geral.
+
+A visão geral reúne os itens que precisam da sua atenção, os agentes em atividade e um resumo da atividade recente. Em **Since you were away (digest)**, escolha **Last Visit**, **1h**, **24h** ou **7d**. O resumo contabiliza turnos concluídos, tarefas, execuções de automações e o uso registrado pelos Workers conectados.
+
+{{< screenshot src="workspace-overview" alt="Visão geral com as seções Needs attention, Active & working e Since you were away (digest)." >}}
+
+Na linha de comando, rode `leapmux tree` para ver o estado atual ou `leapmux digest --since 24h` para ver a atividade recente.
 
 ## Responder a um agente {#answer-an-agent}
 

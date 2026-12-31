@@ -3,7 +3,7 @@ title: "需要您處理的分頁"
 description: "在各個工作空間中找到等待回應的代理程式，在側邊欄回應核准要求，審查變更，並在單一裝置上停用回合結束音效。"
 type: docs
 weight: 4
-source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
+source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
 ---
 
 左側邊欄的 **Workspaces** 下方會列出正在等待您回應的代理程式。您可以直接在這裡核准命令，不必離開目前的聊天。
@@ -31,6 +31,16 @@ source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 
 - 已委派的子分頁正在等待核准或答覆，而父分頁已停止或持續閒置。
 - [自動化執行](/docs/automations/runs/#notifications-and-attention)正在等待您的回應，即使您已將該分頁設為靜音也一樣。
+
+## 開啟總覽 {#open-overview}
+
+按 `⇧⌘M` / `Ctrl+Shift+M`，在命令選擇區選取 **Toggle Overview**，或在工作空間區段的選單中選取 **Overview**。選取 **Current Workspace** 或 **All Workspaces** 即可變更顯示範圍。
+
+總覽會集中顯示需要您處理的項目、正在工作的代理程式與近期活動摘要。在 **Since you were away (digest)** 中選取 **Last Visit**、**1h**、**24h** 或 **7d**。摘要會統計線上 Worker 的活動，包括已完成的回合、待辦事項、自動化執行與已記錄的用量。
+
+{{< screenshot src="workspace-overview" alt="Overview 中的 Needs attention、Active & working 與 Since you were away (digest) 區段。" >}}
+
+在命令列中，可以使用 `leapmux tree` 查看目前狀態，並使用 `leapmux digest --since 24h` 查看近期活動。
 
 ## 回應代理程式 {#answer-an-agent}
 

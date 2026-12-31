@@ -47,5 +47,15 @@ func Registration() agent.Registration {
 		PermissionPresets: agent.PermissionPresets{
 			agent.PermissionPresetBypass: {contracts.OpenCodeNativeOptionPermissions: contracts.OpenCodeNativePermissionModeAutoApprove},
 		},
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(
+				base,
+				map[string]string{
+					contracts.OpenCodeNativeOptionPermissions: contracts.OpenCodeNativePermissionModeAskBeforeChanges,
+				},
+				agent.OptionIDModel,
+				agent.OptionIDEffort,
+			)
+		},
 	}
 }

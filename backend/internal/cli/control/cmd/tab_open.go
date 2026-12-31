@@ -227,10 +227,7 @@ func (s *session) resolveExplicitPlacement() (explicitPlacement, error) {
 		}
 		out.Inputs.WorkerID, out.Inputs.ExplicitWorkerID = k, true
 	}
-	if !out.Inputs.ExplicitTileID && !out.Inputs.ExplicitWorkspaceID && (spec.kind == positionBefore || spec.kind == positionAfter) {
-		// Relative placement without explicit --tile or --workspace follows
-		// the reference tab's workspace and tile instead of pinning to the
-		// caller's own ambient tab or source agent.
+	if spec.kind == positionBefore || spec.kind == positionAfter {
 		refGot, err := resolve.Resolve(s.ctx, s.deps(), resolve.Need{
 			TabID:       true,
 			WorkspaceID: true,
@@ -242,9 +239,15 @@ func (s *session) resolveExplicitPlacement() (explicitPlacement, error) {
 		if err != nil {
 			return explicitPlacement{}, err
 		}
-		out.Inputs.WorkspaceID = refGot.WorkspaceID
-		out.Inputs.TileID = refGot.TileID
-		out.HasRefTarget = true
+		out.Position.refID = refGot.TabID
+		if !out.Inputs.ExplicitTileID && !out.Inputs.ExplicitWorkspaceID {
+			// Relative placement without explicit --tile or --workspace follows
+			// the reference tab's workspace and tile instead of pinning to the
+			// caller's own ambient tab or source agent.
+			out.Inputs.WorkspaceID = refGot.WorkspaceID
+			out.Inputs.TileID = refGot.TileID
+			out.HasRefTarget = true
+		}
 	}
 	return out, nil
 }
@@ -705,22 +708,27 @@ func finishAgentLaunch(
 	if flags.postOpenMsg && flags.wait {
 		inputID := requestScopedID(flags.requestID, requestScopeAgentSend, agentTarget.ID)
 		replyRes, outcome, msgStage, wErr := sendAndWait(s, sendAndWaitRequest{
-			target:    agentTarget,
-			message:   *flags.msg,
-			requestID: flags.requestID,
-			inputID:   inputID,
-			delivery:  sendDeliveryNormal,
-			all:       flags.all,
-			timeout:   flags.timeout,
-			schema:    flags.schemaSpec,
+			target:            agentTarget,
+			message:           *flags.msg,
+			requestID:         flags.requestID,
+			explicitRequestID: flags.explicitRequestID,
+			inputID:           inputID,
+			delivery:          sendDeliveryNormal,
+			all:               flags.all,
+			timeout:           flags.timeout,
+			schema:            flags.schemaSpec,
 		})
 		if wErr != nil {
+			retryCommand := meta.receipt.retryCommand
+			if replyRes.replacementObserved && msgStage != retryStageBeforeSend {
+				retryCommand = ""
+			}
 			return nil, meta.receipt.finishError(wrapRetryReceipt(wErr, msgStage, retryReceipt{
 				RequestID:      flags.requestID,
 				Explicit:       flags.explicitRequestID,
 				CreatedAgentID: agentTarget.ID,
 				QueryCommand:   meta.receipt.routeCommand(buildAgentRequestStatusCmd(agentTarget.ID, flags.requestID)),
-				RetryCommand:   meta.receipt.retryCommand,
+				RetryCommand:   retryCommand,
 			}), true)
 		}
 		replyRes.RequestID = flags.requestID

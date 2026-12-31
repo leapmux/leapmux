@@ -24,11 +24,12 @@ type Agent struct {
 	firstInputPending   bool
 	providerkit.Process // shared process lifecycle (Stop, Wait, Stderr, etc.)
 
-	model      string
-	sessionID  string
-	workingDir string
-	homeDir    string
-	sink       agent.ProviderServices
+	model            string
+	sessionID        string
+	workingDir       string
+	homeDir          string
+	sink             agent.ProviderServices
+	sideQuestionText func(string)
 
 	// Claude Code-specific state.
 	contextUsage         *contextUsageSnapshot

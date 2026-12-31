@@ -52,7 +52,14 @@ func (svc *Service) recordTabEnd(ctx context.Context, tabType leapmuxv1.TabType,
 	if !svc.takesTabAttention(tabType, tabID, kind) {
 		return
 	}
-	defer svc.lockTabAttention(tabType, tabID)()
+	unlock := svc.lockTabAttention(tabType, tabID)
+	var notify bool
+	defer func() {
+		unlock()
+		if notify {
+			svc.notifyTabAttention(tabID, kind)
+		}
+	}()
 	ownerID := tabID
 	if tabType == leapmuxv1.TabType_TAB_TYPE_AGENT {
 		ownerID = svc.rootAgentIDFor(ctx, tabID)
@@ -68,7 +75,8 @@ func (svc *Service) recordTabEnd(ctx context.Context, tabType leapmuxv1.TabType,
 	if run != nil && mayBeQuiet && isQuietEnd(ownerID, run.AgentID, run.NotifyWhenDone, run.UserInputAt) {
 		return
 	}
-	svc.recordTabAttentionLocked(ctx, tabType, tabID, kind, exitCode)
+	recorded := svc.recordTabAttentionLocked(ctx, tabType, tabID, kind, exitCode)
+	notify = recorded && run == nil
 }
 
 // publishAgentsOfRun publishes the state of every open agent of a run. quiet_turn_end changes for all of them together,

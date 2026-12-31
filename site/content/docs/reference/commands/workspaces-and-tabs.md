@@ -842,6 +842,25 @@ leapmux tree --flat
 leapmux tree --attention
 ```
 
+## `leapmux digest`
+
+Summarize recent agent work from online Workers.
+
+```text
+leapmux digest [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--since string` | positive duration or RFC3339 timestamp (default: 24h) |
+| `--workspace string` | include only activity of this workspace |
+| `--worker string` | include only activity of this Worker |
+
+```sh
+leapmux digest --since 24h
+leapmux digest --workspace self
+```
+
 ## Common arguments and flags
 
 Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.

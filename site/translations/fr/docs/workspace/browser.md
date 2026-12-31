@@ -3,7 +3,7 @@ title: "Onglets de navigateur"
 description: "Ouvrez une page web à côté de vos agents, utilisez-la ou regardez un agent le faire, posez une question sur un élément et authentifiez-vous pour un agent."
 type: docs
 weight: 10
-source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
+source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
 ---
 
 Un **onglet de navigateur** affiche une page web en direct à côté de vos agents. Vous et vos agents partagez la page : l’un la contrôle, l’autre observe. Le navigateur s’exécute sur la machine de votre agent : `localhost` désigne donc cette machine. Le serveur de développement d’un agent s’ouvre sans tunnel, même sur une machine distante.
@@ -31,7 +31,7 @@ Lorsque vous contrôlez l’onglet, la page reçoit vos clics et vos frappes, et
 
 - **Plusieurs pages :** un onglet de navigateur contient jusqu’à 16 pages. Un lien qui ouvre une nouvelle fenêtre ajoute une page. Passez d’une page à l’autre dans le menu **Pages**, qui affiche la page actuelle, par exemple `p1`.
 - **Tester une mise en page pour téléphone :** ouvrez **Viewport Size** et choisissez **390 × 844**. **Fit to Pane** adapte de nouveau la page à la taille de la tuile.
-- **Deux comptes à la fois :** chaque onglet de navigateur a ses propres cookies. Connectez-vous à un compte différent dans chaque onglet.
+- **Deux comptes à la fois :** chaque onglet de navigateur éphémère a ses propres cookies. Connectez-vous à un compte différent dans chaque onglet, ou utilisez un profil persistant comme indiqué ci-dessous.
 - **Fichiers :** lorsque la page demande un fichier, choisissez-en un avec **From this device** ou **From Artifacts**. Vous pouvez fournir au maximum 8 fichiers à la fois et 15 Mio au total.
 - **Sur un téléphone :** appuyez sur un champ de texte pour écrire. Si le clavier ne s’ouvre pas, appuyez sur **Show Keyboard**. Le zoom par pincement n’est pas disponible dans la page. **Select Element**, **Activity** et **Record** se trouvent dans le menu **More** (`⋯`).
 
@@ -110,6 +110,21 @@ Une page utilise normalement le réseau de la machine qui exécute le navigateur
 
 Par exemple, exécutez le navigateur sur votre ordinateur portable et utilisez le réseau d’un serveur de build qui ne peut pas exécuter de navigateur. Pour changer de réseau par la suite, ouvrez un nouvel onglet.
 
+## Conserver les sessions avec un profil {#keep-sign-ins-with-a-profile}
+
+Par défaut, un onglet de navigateur démarre avec un profil vide et oublie ses sessions ouvertes sur les sites lorsque le navigateur s’arrête. Pour conserver les cookies et le stockage local après les arrêts pour inactivité et les redémarrages de la machine, choisissez un **profil persistant** :
+
+1. Cliquez sur **New Browser** (`⇧⌘B` / `Ctrl+Shift+B`) pour ouvrir le lanceur de navigateur.
+2. Sous **Browser profile**, choisissez un profil existant, ou cliquez sur **Manage Profiles…** pour créer, renommer ou supprimer des profils sur ce Worker.
+3. Cliquez sur **Open**.
+
+{{< screenshot src="browser-profiles" alt="La boîte de dialogue Manage Browser Profiles affichant des profils persistants, leur état inactif et les boutons Rename et Delete" caption="Créez, renommez ou supprimez des profils de navigateur persistants sur ce Worker." >}}
+
+- **Un seul onglet à la fois :** chaque profil appartient à un seul onglet de navigateur à la fois sur son Worker. N’ouvrez un profil que lorsqu’aucun autre onglet ne l’utilise.
+- **Stocké sur le Worker :** LeapMux conserve le répertoire du profil sur le Worker auquel ce profil appartient. Le profil est conservé lorsque le navigateur s’arrête ou que le Worker redémarre.
+- **Supprimer pour effacer :** cliquez sur **Delete** dans **Manage Profiles…** (ou exécutez `leapmux browser profile delete`) pour supprimer le profil et ses données de navigateur enregistrées. Vous ne pouvez pas supprimer un profil pendant qu’un onglet l’utilise.
+- **Barre d’outils du navigateur :** un onglet qui utilise un profil persistant affiche le nom du profil dans la barre d’outils du navigateur, à côté de la barre d’adresse.
+
 ## Quand le navigateur s’arrête {#when-the-browser-stops}
 
 Une page continue de fonctionner lorsque vous utilisez un autre onglet, un autre espace de travail ou un autre appareil. Elle s’arrête dans les cas suivants :
@@ -118,7 +133,7 @@ Une page continue de fonctionner lorsque vous utilisez un autre onglet, un autre
 - **Vous avez archivé l’espace de travail.**
 - **LeapMux a redémarré sur cette machine.**
 
-Lorsque vous affichez de nouveau l’onglet, ou que vous y cliquez sur **Start Again**, LeapMux charge la dernière adresse de la page actuelle. Les autres pages de l’onglet, les sessions ouvertes sur les sites et le texte non enregistré sont perdus.
+Lorsque vous affichez de nouveau l’onglet, ou que vous y cliquez sur **Start Again**, LeapMux charge la dernière adresse de la page actuelle. Pour un onglet éphémère, les autres pages, les sessions ouvertes sur les sites et le texte non enregistré sont perdus. Pour un onglet doté d’un profil persistant, ses cookies et son stockage local reviennent lorsque le navigateur redémarre.
 
 ## En cas de problème {#if-something-goes-wrong}
 

@@ -75,6 +75,7 @@ type AutomationEngine struct {
 	faults map[eventKey]time.Time
 	// openings has each run whose tab the engine opens now. Its channel closes when the opening is over. See openRun.
 	openings map[string]chan struct{}
+	webhooks webhookInbox
 
 	// fetches lets the runs that start together share one fetch of their base.
 	fetches singleflight.Group
@@ -254,7 +255,7 @@ func (e *AutomationEngine) start(work func()) bool {
 func (e *AutomationEngine) nextDeadline() (time.Time, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	var next time.Time
+	next := e.webhookDeadline()
 	for _, w := range e.watches {
 		if !w.next.IsZero() && (next.IsZero() || w.next.Before(next)) {
 			next = w.next

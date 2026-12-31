@@ -336,6 +336,12 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 		"automation_runs_changed": {Update: &leapmuxv1.WorkerStateUpdate_AutomationRunsChanged{
 			AutomationRunsChanged: &leapmuxv1.AutomationRunsChanged{AutomationId: "automation"},
 		}},
+		"browser_profiles_changed": {Update: &leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged{
+			BrowserProfilesChanged: &leapmuxv1.BrowserProfilesChanged{},
+		}},
+		"notification_channels_changed": {Update: &leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged{
+			NotificationChannelsChanged: &leapmuxv1.NotificationChannelsChanged{},
+		}},
 	}
 	cmdFixtures := map[protoreflect.Name]*leapmuxv1.WorkerLiveCommand{
 		"quake_panel_command": {Command: &leapmuxv1.WorkerLiveCommand_QuakePanelCommand{
@@ -758,7 +764,6 @@ func TestPrivatePayloadPermissions(t *testing.T) {
 	putBrokenPayload(t, svc.Queries, "hidden", leapmuxv1.TabType_TAB_TYPE_FILE, mustMarshalFilePayload("", ""))
 	read(files, true)
 }
-
 func TestPrivateEventVisibleWorkspaceReviewChangedBlocksAgents(t *testing.T) {
 	t.Parallel()
 	userGit := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("git:read")}
@@ -772,4 +777,129 @@ func TestPrivateEventVisibleWorkspaceReviewChangedBlocksAgents(t *testing.T) {
 	})
 	assert.True(t, privateEventVisible(userGit, wsChanged), "user with git:read receives workspace ReviewChanged")
 	assert.False(t, privateEventVisible(agentGit, wsChanged), "agent caller must never receive workspace ReviewChanged")
+}
+
+func TestPrivateEventVisible_BrowserProfilesDomainAndFiltering(t *testing.T) {
+	t.Parallel()
+	owner := userid.MustNew("user-1")
+	liveLifetime := channel.NewChannelLifetime(t.Context())
+
+	directWithRead := channel.NewCaller(owner, mustScopes("worker:read browser:read").Close())
+	directWithRead.ChannelLifetime = liveLifetime
+	directWithoutRead := channel.NewCaller(owner, mustScopes("worker:read agent:read file:read").Close())
+	directWithoutRead.ChannelLifetime = liveLifetime
+	nonLiveDirect := channel.NewCaller(owner, mustScopes("worker:read browser:read").Close())
+	relayedWithRead := channel.NewCaller(owner, mustScopes("worker:read browser:read").Close())
+	relayedWithRead.RelayWorkerID = "worker-2"
+	relayedWithRead.ChannelLifetime = liveLifetime
+	localIPCWithRead := channel.NewCaller(owner, mustScopes("worker:read browser:read").Close())
+	localIPCWithRead.Origin = channel.CallerOriginLocalIPC
+
+	evt := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged{
+			BrowserProfilesChanged: &leapmuxv1.BrowserProfilesChanged{},
+		},
+	})
+
+	// Domain and event visibility require BOTH live direct owner AND browser:read.
+	assert.True(t, privateDomainAllowed(directWithRead, browserProfilesDomain))
+	assert.True(t, privateEventVisible(directWithRead, evt))
+	for name, denied := range map[string]channel.Caller{
+		"direct without browser:read": directWithoutRead,
+		"non-live direct":             nonLiveDirect,
+		"relayed with browser:read":   relayedWithRead,
+		"local IPC with browser:read": localIPCWithRead,
+	} {
+		assert.False(t, privateDomainAllowed(denied, browserProfilesDomain), name)
+		assert.False(t, privateEventVisible(denied, evt), name)
+	}
+
+	// Explicit subscription + snapshot filtering for WORKER_STATE_DOMAIN_BROWSER_PROFILES.
+	svc, dispatcher, _ := setupTestService(t)
+	domainReq := &leapmuxv1.WatchWorkerPrivateEventsRequest{
+		BatchSnapshot: true,
+		Domains:       []leapmuxv1.WorkerStateDomain{browserProfilesDomain},
+	}
+	countProfileChanges := func(events []*leapmuxv1.WorkerPrivateEvent) int {
+		n := 0
+		for _, e := range events {
+			if e.GetStateUpdate().GetBrowserProfilesChanged() != nil {
+				n++
+			}
+			for _, u := range e.GetStateBatch().GetUpdates() {
+				if u.GetBrowserProfilesChanged() != nil {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	assert.Equal(t, 1, countProfileChanges(privateBootstrapFrames(t, dispatcher, directWithRead, domainReq)))
+	domainPayload, err := proto.Marshal(domainReq)
+	require.NoError(t, err)
+	for name, denied := range map[string]channel.Caller{
+		"direct without browser:read": directWithoutRead,
+		"non-live direct":             nonLiveDirect,
+		"relayed with browser:read":   relayedWithRead,
+		"local IPC with browser:read": localIPCWithRead,
+	} {
+		w := newTestWriter()
+		dispatchTestRequest(dispatcher, t.Context(), denied, &leapmuxv1.InnerRpcRequest{
+			Method:  leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
+			Payload: domainPayload,
+		}, w)
+		assert.Contains(t, requireRejection(t, w, codes.PermissionDenied).message, browserProfilesDomain.String(), name)
+	}
+
+	// Default unfiltered snapshot includes BrowserProfilesChanged only for the live direct owner with browser:read.
+	defaultReq := &leapmuxv1.WatchWorkerPrivateEventsRequest{BatchSnapshot: true}
+	assert.Equal(t, 1, countProfileChanges(privateBootstrapFrames(t, dispatcher, directWithRead, defaultReq)))
+	assert.Zero(t, countProfileChanges(privateBootstrapFrames(t, dispatcher, directWithoutRead, defaultReq)))
+	assert.Zero(t, countProfileChanges(privateBootstrapFrames(t, dispatcher, nonLiveDirect, defaultReq)))
+	assert.Zero(t, countProfileChanges(privateBootstrapFrames(t, dispatcher, relayedWithRead, defaultReq)))
+	assert.Zero(t, countProfileChanges(privateBootstrapFrames(t, dispatcher, localIPCWithRead, defaultReq)))
+
+	// Buffered replay during SnapshotAndSubscribe filters BrowserProfilesChanged per caller.
+	runReplay := func(caller channel.Caller) int {
+		ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+		defer cancel()
+		snapStarted := make(chan struct{})
+		releaseSnap := make(chan struct{})
+		count := 0
+		done := make(chan error, 1)
+		go func() {
+			done <- svc.PrivateEvents.SnapshotAndSubscribe(ctx, owner,
+				PrivateSubscribeOptions{
+					Domains: map[leapmuxv1.WorkerStateDomain]bool{
+						browserProfilesDomain: true,
+						leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO: true,
+					},
+					Visible: func(e *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, e) },
+				},
+				func(_ context.Context, _ userid.UserID) (PrivateSnapshotResult, error) {
+					close(snapStarted)
+					<-releaseSnap
+					return PrivateSnapshotResult{}, nil
+				},
+				func(_ context.Context, e *leapmuxv1.WorkerPrivateEvent) error {
+					if e.GetStateUpdate().GetBrowserProfilesChanged() != nil {
+						count++
+					}
+					if e.GetStateUpdate().GetWorkerIdentity() != nil {
+						cancel()
+					}
+					return nil
+				})
+		}()
+		<-snapStarted
+		svc.publishBrowserProfilesChanged(owner)
+		svc.PrivateEvents.PublishState(owner, workerIdentityStateUpdate("Box", "", leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED))
+		close(releaseSnap)
+		require.NoError(t, <-done)
+		return count
+	}
+	assert.Equal(t, 1, runReplay(directWithRead))
+	assert.Zero(t, runReplay(directWithoutRead))
+	assert.Zero(t, runReplay(relayedWithRead))
+	assert.Zero(t, runReplay(localIPCWithRead))
 }

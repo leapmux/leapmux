@@ -675,6 +675,9 @@ func (a *Agent) handleAssistantStream(stream *sessionStream, raw []byte) error {
 	}
 	if text != "" {
 		a.streamSink(stream).ReportProgress(agent.ModelTextProgress(frame.AttemptID, text))
+		if stream.childAgentID == "" && a.sideQuestionText != nil && (frame.Chunk.Type == contracts.DeepseekHarnessContentTypeText || frame.Chunk.Type == "text_delta") && frame.Chunk.Text != "" {
+			a.sideQuestionText(frame.Chunk.Text)
+		}
 	}
 	return nil
 }

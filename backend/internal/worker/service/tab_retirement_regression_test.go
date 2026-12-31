@@ -490,3 +490,60 @@ func TestTabRetirementWaitsForTheAgentExitCallbackAfterStartup(t *testing.T) {
 		assert.Equal(t, teardownConfirmed, closing.wait(t, svc).GetTeardownState(), "retirement did not finish after the exit callback")
 	})
 }
+
+func TestTabRetirementReReadAfterProofClassifiesMissingMismatchAndTransientErrors(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		second   func(first db.TabCreation) (db.TabCreation, error)
+		expected retirementDisposition
+	}{
+		{
+			name:     "deleted row is excluded",
+			second:   func(db.TabCreation) (db.TabCreation, error) { return db.TabCreation{}, sql.ErrNoRows },
+			expected: retirementExcluded,
+		},
+		{
+			name: "tab type mismatch is excluded",
+			second: func(first db.TabCreation) (db.TabCreation, error) {
+				first.TabType = int64(leapmuxv1.TabType_TAB_TYPE_FILE)
+				return first, nil
+			},
+			expected: retirementExcluded,
+		},
+		{
+			name:     "transient read error retries",
+			second:   func(db.TabCreation) (db.TabCreation, error) { return db.TabCreation{}, errors.New("busy") },
+			expected: retirementRetry,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			const id = "reread-after-proof"
+			seedAgent(t, svc, id)
+			tab := &leapmuxv1.TabIdent{TabId: id, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}
+			baseRead := svc.readTabCreationIdentityFn
+			var reads atomic.Int32
+			svc.readTabCreationIdentityFn = func(ctx context.Context, params db.GetTabCreationParams) (db.TabCreation, error) {
+				row, err := baseRead(ctx, params)
+				if err != nil {
+					return row, err
+				}
+				if reads.Add(1) == 2 {
+					return tc.second(row)
+				}
+				return row, nil
+			}
+			var checkCalled atomic.Bool
+			svc.CheckTabRetirement = func(_ context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+				checkCalled.Store(true)
+				return tabs, nil
+			}
+			_, disposition := svc.closeRetiredTabWithPreproof(t.Context(), "user-1", tab, worktreeCloseChoice{}, nil, requireHubRetirement, false)
+			assert.True(t, checkCalled.Load())
+			assert.Equal(t, tc.expected, disposition)
+		})
+	}
+}

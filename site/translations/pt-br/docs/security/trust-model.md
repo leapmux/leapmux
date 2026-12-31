@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: d3aee2e4db2b8d9ea23490986e5ca158751fddb0
+source_blob: 62b050cd5feccfac801c934515456cce13ec5bba
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -47,6 +47,7 @@ Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória R
 | Que um workspace tem uma pasta fixada e em qual Worker | O caminho dessa pasta |
 | As preferências da sua conta e qual dos seus clientes está ativo | Seu uso de tokens e seus custos |
 | Quando um cliente pede ao Hub que feche um lembrete de instalação nos seus outros dispositivos | Quais arquivos de um Worker precisam de reparo |
+| Metadados de entrada de webhooks (Worker de destino, ID do evento, timestamp e tamanho do texto cifrado) e qual Worker mantém a concessão (lease) de escuta de um canal de mensagens | Payloads de webhooks Sealed Mailbox, o texto das notificações Web Push e os tokens, os destinos e as listas de autorização dos canais de mensagens |
 | O horário e o tamanho de cada mensagem criptografada | O conteúdo de qualquer mensagem criptografada |
 
 ### Como o LeapMux protege os títulos dos workspaces {#how-leapmux-protects-workspace-titles}
@@ -161,7 +162,8 @@ Em um Worker que não se conecta a nenhuma outra máquina, desative o gateway co
   - O launcher mostra as permissões antes de você iniciar o agente, e `leapmux role get` as exibe. `leapmux agent open --role <role>` exibe a nota somente depois que o agente inicia; inicializações feitas por `leapmux workspace apply`, por uma bifurcação ou por uma automação não exibem nenhuma nota.
   - Um agente pode gravar `.leapmux/conf/roles.yaml` e, em seguida, iniciar outro agente com uma função desse arquivo. A solicitação de aprovação desse comando mostra o nome da função, e não as permissões da função.
 - **Automações.** A saída de um comando de verificação e o texto de **Run Now with Text…** chegam ao agente marcados como dados. Essa marcação não protege o agente contra uma instrução oculta em texto não confiável; por isso, uma verificação não deve exibir texto de terceiros. Consulte [Verificações e condições](/docs/automations/checks/).
-- **Páginas da web.** Uma aba de navegador roda na máquina do Worker e acessa a rede dessa máquina. Quando você faz login em uma página nessa aba, um agente pode ler o que você envia, inclusive [a senha](/docs/workspace/browser/#sign-in-for-an-agent).
+- **Páginas da web e perfis persistentes.** Uma aba de navegador roda na máquina do Worker e acessa a rede dessa máquina. Quando você faz login em uma página nessa aba, um agente pode ler o que você envia, inclusive [a senha](/docs/workspace/browser/#sign-in-for-an-agent). Um agente não pode observar nem controlar uma aba de navegador que usa um perfil persistente até que você ceda o controle a ele; depois que você devolve a aba, o agente pode acessar as páginas e os cookies desse perfil até que você retome o controle ou feche a aba.
+- **Integrações externas de notificação.** Quando você inscreve um dispositivo em **Web Push**, cada Worker inscrito envia payloads push criptografados conforme a RFC 8291 diretamente ao endpoint de push do fornecedor do seu navegador; o Hub não vê o texto da notificação. Quando você ativa um **Messaging channel** para Slack, Discord ou Telegram, cada Worker online envia diretamente por HTTPS REST à plataforma externa os próprios títulos de alerta configurados, resumos e solicitações de aprovação e perguntas que não pedem segredos, enquanto o único Worker de escuta ativo recebe as respostas recebidas dos IDs de usuário incluídos na lista de autorização dessa plataforma e as encaminha ao Worker proprietário da solicitação. Solicitações que pedem um segredo nunca incluem botões de aprovação e enviam apenas um link.
 
 ## Páginas relacionadas {#related}
 

@@ -54,6 +54,30 @@ func (s *WorkerConnectorService) PublishTab(ctx context.Context, request *leapmu
 	return response, nil
 }
 
+// ReplacePublishedTab replaces one live agent owned by the authenticating Worker.
+func (s *WorkerConnectorService) ReplacePublishedTab(ctx context.Context, request *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error) {
+	publisher, err := s.authenticateTabPublisher(ctx, request.GetPublication())
+	if err != nil {
+		return nil, err
+	}
+	if err := layout.ValidateTabReplacement(request); err != nil {
+		return nil, wrappedConnectError(connect.CodeInvalidArgument, err)
+	}
+	response, err := publisher.engine.ReplacePublishedTab(ctx, publisher.owner, publisher.workerID, request)
+	switch {
+	case err == nil:
+		return response, nil
+	case errors.Is(err, layout.ErrTabPublicationConflict),
+		errors.Is(err, layout.ErrTabReplacementUnavailable),
+		errors.Is(err, layout.ErrTabReplacementRemoteChild),
+		errors.Is(err, layout.ErrTabPinned),
+		errors.Is(err, layout.ErrWorkspaceArchived):
+		return nil, wrappedConnectError(connect.CodeFailedPrecondition, err)
+	default:
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+}
+
 // CancelTabPublication prevents a delayed creation from publishing after close.
 func (s *WorkerConnectorService) CancelTabPublication(ctx context.Context, request *leapmuxv1.CancelTabPublicationRequest) (*leapmuxv1.CancelTabPublicationResponse, error) {
 	publication := request.GetPublication()

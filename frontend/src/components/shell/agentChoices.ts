@@ -282,3 +282,23 @@ export function withAgentAndModel(choices: AgentChoices, catalog: AvailableAgent
     ? next
     : { ...next, effort: '' }
 }
+
+/** Offer a different installed provider for the replacement attempt. */
+export function replacementChoices(
+  current: AgentProvider | undefined,
+  catalog: readonly AvailableAgentProvider[] | undefined,
+  installed: readonly AgentProvider[] | undefined,
+  roles: readonly RoleAgent[],
+) {
+  const providers = installed?.filter(provider => provider !== current)
+  const records = catalog?.filter(record => record.provider !== current)
+  const index = roles.findIndex(entry => entry.provider === current)
+  const ordered = [...roles.slice(index + 1), ...roles.slice(0, index + 1)]
+  const preferred = ordered.find(entry => providers?.includes(entry.provider))
+  return {
+    records,
+    providers,
+    preferred,
+    target: (selection: AgentChoices) => providers?.find(provider => provider === selection.provider),
+  }
+}

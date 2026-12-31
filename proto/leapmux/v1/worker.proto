@@ -86,6 +86,9 @@ service WorkerConnectorService {
   rpc PublishTab(PublishTabRequest) returns (PublishTabResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
+  rpc ReplacePublishedTab(ReplacePublishedTabRequest) returns (ReplacePublishedTabResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
   // Fence an exact creation attempt or resolve its retirement admission.
   // Cancellation and publication serialize on the same canonical writer.
   rpc CancelTabPublication(CancelTabPublicationRequest) returns (CancelTabPublicationResponse) {
@@ -143,6 +146,22 @@ service WorkerConnectorService {
     option (leapmux.v1.access) = { public: {} };
   }
   rpc ListAutomationWorkspaces(ListAutomationWorkspacesRequest) returns (ListAutomationWorkspacesResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+
+  rpc RenewMessagingListener(RenewMessagingListenerRequest) returns (RenewMessagingListenerResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc ReleaseMessagingListener(ReleaseMessagingListenerRequest) returns (ReleaseMessagingListenerResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc GetMessagingListener(GetMessagingListenerRequest) returns (GetMessagingListenerResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc ClaimSealedAutomationEvents(ClaimSealedAutomationEventsRequest) returns (ClaimSealedAutomationEventsResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc AckSealedAutomationEvents(AckSealedAutomationEventsRequest) returns (AckSealedAutomationEventsResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
 }
@@ -371,6 +390,10 @@ service WorkerManagementService {
   // Deregister a worker (graceful shutdown with notification).
   rpc DeregisterWorker(DeregisterWorkerRequest) returns (DeregisterWorkerResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+
+  rpc GetWorkerPublicKeys(GetWorkerPublicKeysRequest) returns (GetWorkerPublicKeysResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
 }
 
@@ -675,6 +698,8 @@ message ConnectResponse {
     ReconcileNudge reconcile_nudge = 17;
     // The account store has news for this Worker (unsolicited): see AccountStoreNudge.
     AccountStoreNudge account_store_nudge = 18;
+    AutomationNudge automation_nudge = 19;
+    MessagingListenerAssignment messaging_listener_assignment = 20;
   }
 }
 
@@ -741,4 +766,94 @@ message DeregisterAck {}
 // attempting to reconnect, giving the Hub time to fully stop.
 message HubShuttingDownNotification {
   int32 retry_delay_seconds = 1;
+}
+
+message ReplacePublishedTabRequest {
+  string old_tab_id = 1;
+  TabPublication publication = 2;
+}
+
+message ReplacePublishedTabResponse {
+  PublishedTab tab = 1;
+  uint32 reparented_children = 2;
+}
+
+message MessagingListenerAssignment {
+  // Deterministic fallback active listener Worker (lowest online worker_id for this user).
+  string active_worker_id = 1;
+  // All currently online Worker IDs for this user (used to honour per-channel preferred_worker_id).
+  repeated string online_worker_ids = 2;
+  uint64 generation = 3;
+  string connection_id = 4;
+}
+
+message RenewMessagingListenerRequest {
+  string channel_id = 1;
+  uint64 config_revision = 2;
+  uint64 membership_generation = 3;
+  string connection_id = 4;
+  string lease_id = 5; // Empty requests a new lease.
+}
+
+message RenewMessagingListenerResponse {
+  string lease_id = 1;
+  uint32 lease_milliseconds = 2;
+}
+
+message ReleaseMessagingListenerRequest {
+  string channel_id = 1;
+  string connection_id = 2;
+  string lease_id = 3;
+}
+message ReleaseMessagingListenerResponse {}
+
+message GetMessagingListenerRequest {
+  string channel_id = 1;
+}
+message GetMessagingListenerResponse {
+  string worker_id = 1;
+  uint64 config_revision = 2;
+  string lease_id = 3;
+}
+
+message AutomationNudge {
+  string automation_id = 1;
+  string event_id = 2;
+  bool mailbox_pending = 3;
+  string trigger_id = 4;
+}
+
+message ClaimSealedAutomationEventsRequest {
+  uint32 limit = 1; // Default and max 64.
+}
+
+message SealedAutomationEvent {
+  string id = 1;
+  string automation_id = 2;
+  string event_id = 3;
+  bytes sealed_payload = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+message ClaimSealedAutomationEventsResponse {
+  repeated SealedAutomationEvent events = 1;
+}
+
+message AckSealedAutomationEventsRequest {
+  repeated string event_ids = 1;
+}
+
+message AckSealedAutomationEventsResponse {
+  uint32 acked_count = 1;
+}
+
+message GetWorkerPublicKeysRequest {
+  string worker_id = 1;
+}
+
+message GetWorkerPublicKeysResponse {
+  string worker_id = 1;
+  WorkerPublicKeys keys = 2;
+  string fingerprint = 3;
 }

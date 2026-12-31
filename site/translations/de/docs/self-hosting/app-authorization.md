@@ -3,7 +3,7 @@ title: "App-Autorisierung"
 description: "Registrieren Sie ein Programm, das um Zugriff auf Ihren LeapMux-Hub bittet, legen Sie seine Rechte fest, bürgen Sie dafür und nehmen Sie es außer Betrieb."
 type: docs
 weight: 10
-source_blob: 49897020213d431e900d53e726ec2c906dbd6e65
+source_blob: 7de6a76f5d689bb3afe079594b7d54c37238f9eb
 ---
 
 Diese Seite zeigt Administratoren, wie sie eine App für alle Personen auf dem Hub registrieren, ihre Berechtigungen einschränken und sie außer Betrieb nehmen. Eine App ist ein Programm, das das Konto einer Person verwendet, nachdem diese Person es erlaubt hat. Auch der Befehl `leapmux` und LeapMux Desktop arbeiten so.
@@ -70,6 +70,8 @@ Diese Tabelle zeigt den Text, den eine Person liest, wenn die App um Zugriff bit
 | `memory:write` | Change the shared memory of your agents, including the instructions that every agent follows on all your machines. (Das gemeinsame Gedächtnis Ihrer Agents ändern, einschließlich der Anweisungen, die jeder Agent auf allen Ihren Rechnern befolgt.) | `memory:read` |
 | `automation:read` | Read your Automations, their events and their runs. (Ihre Automatisierungen, deren Ereignisse und deren Ausführungen lesen.) | `worker:read` |
 | `automation:write` | Create and change Automations. They start agents and run commands on your machines later, also when this app is not connected. (Automatisierungen erstellen und ändern. Sie starten später Agents und führen Befehle auf Ihren Rechnern aus, auch wenn diese App nicht verbunden ist.) | `automation:read`, `worker:exec` |
+| `automation:fire` | Start your automations through their Doorbell endpoints. (Ihre Automatisierungen über ihre Doorbell-Endpunkte starten.) | |
+| `automation:deposit` | Send sealed events to your automations. (Verschlüsselte Ereignisse an Ihre Automatisierungen senden.) | |
 | `artifact:read` | Read your saved artifacts and their revision history. (Ihre gespeicherten Artefakte und deren Versionsverlauf lesen.) | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Ihre gespeicherten Artefakte veröffentlichen, überarbeiten, verknüpfen, ausblenden oder wiederherstellen sowie Tabs zur Anzeige von Artefakten öffnen oder schließen.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (Die Ausgabe Ihrer Terminalsitzungen lesen.) | `worker:read` |

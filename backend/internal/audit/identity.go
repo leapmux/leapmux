@@ -28,6 +28,10 @@ package audit
 // unexported, and taking a bare `userID string`. They are the sites where
 // getting it wrong is worst: see the eviction-polarity block below.
 var identityComparisonSites = map[string]string{
+	// Failover transfers; the inventory and IPC token must belong to the same owner.
+	"internal/worker/service.(*Service).failoverInventory":         "TestFailoverInventoryRefusesMissingAndChangedOwners",
+	"internal/worker/controlipc.(*TokenStore).RewriteCallingAgent": "TestTokenStore_RewriteRefusesUnmintedOwner",
+
 	"internal/hub/service.(layoutScope).matches":                  "TestLayoutCheckpointRequiresOwner",
 	"internal/hub/service.(*layoutCheckpoints).lookup":            "TestLayoutCheckpointRequiresOwner",
 	"internal/worker/service.(PrivateSubscribeOptions).canResume": "TestPrivateCheckpointRequiresOwner",
@@ -47,6 +51,15 @@ var identityComparisonSites = map[string]string{
 	// nobody or by someone else.
 	"internal/worker/service.(*browserTabState).beginFastInputUse": "TestBrowserInputRequiresMatchingOwner",
 	"internal/worker/service.browserSessionOwnedBy":                "TestBrowserSessionRequiresMatchingOwner",
+	// Persistent browser profile management requires a live direct owner matching the Worker's registered owner.
+	"internal/worker/service.(*Service).isBrowserProfileOwner": "TestBrowserProfileLifecycle",
+	// Live direct account procedures require the live direct owner matching the Worker's registered owner before decoding.
+	"internal/worker/service.refuseNonLiveDirectAccount": "TestEveryOwnerOnlyMethodRefusesAnUndecodablePayloadInItsShape",
+	// External notification dispatch and messaging listeners match the active owner with MatchesUser/Matches (zero rejects).
+	"internal/worker/notify.(*Dispatcher).run":                              "TestDispatcherSendsOnlyALinkForSecretPrompts",
+	"internal/worker/notify/messaging.(*Manager).reconcile":                 "TestMessagingCandidateAndActionRouting",
+	"internal/worker/service.(*Service).isNotificationAdmin":                "TestNotificationChannel_AccessControlEnforcesLiveDirectAdmin",
+	"internal/worker/service.(*Service).requireAuthenticatedListenerOrigin": "TestNotificationChannel_ResolveMessagingActionAuthorizationAndLeaseLock",
 	// ---- hub/service: grant polarity (false means "deny") ----
 
 	// Workspace access is owner-only, and this is the single door onto it.
@@ -111,6 +124,7 @@ var identityComparisonSites = map[string]string{
 	"internal/hub/layout.BuildSnapshotWithPreloaded":                "TestEngine_SecurityChecks",
 	"internal/hub/layout.(*batchExecContext).lockAndCacheWorkspace": "TestEngine_SecurityChecks",
 	"internal/hub/layout.(*batchExecContext).checkWorkspaceAccess":  "TestEngine_SecurityChecks",
+	"internal/hub/layout.(*Engine).ReplacePublishedTab":             "TestReplacePublishedTab_PreservesPlacementAndReplaysAfterRetirement",
 	"internal/hub/layout.(*Engine).PublishTab":                      "TestEngine_PublicationAndInventory",
 	"internal/hub/layout.(*Engine).CancelTabPublication":            "TestEngine_PublicationAndInventory",
 	"internal/hub/layout.(*Engine).PlaceNativeAgentTab":             "TestEngine_PublicationAndInventory",

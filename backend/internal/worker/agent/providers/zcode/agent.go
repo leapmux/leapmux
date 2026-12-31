@@ -64,6 +64,8 @@ type Agent struct {
 	sink                        agent.ProviderServices
 	configDir                   *agentdir.Dir
 	workingDir                  string
+	sideQuestion                bool
+	sideQuestionText            func(string)
 	workspace                   zcodeWorkspace
 	additionalDirs              []string
 	// seenInputTurns retains the native starts already admitted in this session.

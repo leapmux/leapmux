@@ -128,6 +128,7 @@ When the user still controls the page, wait until the user hands it back. Only t
 
 - `leapmux browser open --new --worker <worker> <url>` runs the browser on another Worker. Do this when `localhost` must be that machine, or when the page must see its IP address. Pass the same `--worker`, or the `--tab`, to each later command.
 - `leapmux browser open --network <worker> <url>` keeps the browser on your Worker, and sends all its connections through `<worker>`. `localhost` is then that machine.
+- `leapmux browser open --profile <profile> <url>` opens the tab with a persistent profile on that Worker so cookies and storage survive browser stops and restarts. Manage profiles with `leapmux browser profile list`, `create`, `rename`, and `delete`. Each profile serves one tab at a time, and an agent can observe or control a profiled tab only while the user leaves it in agent control.
 
 ## Record, download, and look back
 

@@ -115,6 +115,8 @@ type Engine struct {
 	receiptTTL      time.Duration
 	// Striped local contention-reducer mutex per user; never caches state.
 	userLocks [userLockStripes]sync.Mutex
+	// onUserLockContention lets tests observe an attempted lock while a commit is held.
+	onUserLockContention func()
 }
 
 // NewEngine creates a stateless SQL-backed layout Engine.
@@ -152,8 +154,15 @@ func (e *Engine) lockUser(owner userid.UserID) func() {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(owner.String()))
 	idx := h.Sum32() % userLockStripes
-	e.userLocks[idx].Lock()
-	return e.userLocks[idx].Unlock
+	mu := &e.userLocks[idx]
+	if e.onUserLockContention != nil {
+		if mu.TryLock() {
+			return mu.Unlock
+		}
+		e.onUserLockContention()
+	}
+	mu.Lock()
+	return mu.Unlock
 }
 
 // GetSnapshot returns a consistent SQL snapshot of the requested workspaces'

@@ -424,6 +424,9 @@ func (a *Agent) handleAgentMessageDelta(params json.RawMessage) {
 			// The first agent text ends any retry offer: from here the faster
 			// model would answer a different request.
 			a.markCodexTurnAgentMessage()
+			if a.sideQuestionText != nil && delta.Delta != "" {
+				a.sideQuestionText(delta.Delta)
+			}
 		}
 		if delta.ItemID == "" {
 			delta.ItemID = codexAssistantFallbackScope

@@ -430,6 +430,12 @@ type LayoutTab struct {
 	CreatedRev        uint64
 }
 
+// TabReplacement identifies the next agent attempt and its hosting Worker.
+type TabReplacement struct {
+	NewTabID string
+	WorkerID string
+}
+
 // OwnedTab pairs a LayoutTab with its workspace's derived archive state for
 // Worker reconciliation and ownership checks.
 type OwnedTab struct {

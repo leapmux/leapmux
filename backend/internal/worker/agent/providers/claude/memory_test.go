@@ -61,17 +61,17 @@ func TestClaudeMemoryComesBeforeTheAttachments(t *testing.T) {
 
 func TestClaudeMemoryStartText(t *testing.T) {
 	t.Parallel()
-	directory, path, err := writeMemoryStartText(t.Context(), agent.Options{})
+	directory, path, err := prepareClaudeLaunchDirectory(t.Context(), agent.Options{})
 	require.NoError(t, err)
 	assert.Nil(t, directory)
 	assert.Empty(t, path, "a session without a text gets no argument")
 
-	_, _, err = writeMemoryStartText(t.Context(), agent.Options{MemoryStartText: "text"})
+	_, _, err = prepareClaudeLaunchDirectory(t.Context(), agent.Options{MemoryStartText: "text"})
 	require.ErrorContains(t, err, "private directories")
 
 	dirs, err := agentdir.Start(t.Context(), agentdir.Config{Specs: []agentdir.Spec{*Registration().AgentDir}, Bases: []string{t.TempDir()}})
 	require.NoError(t, err)
-	directory, path, err = writeMemoryStartText(context.Background(), agent.Options{MemoryStartText: "Port 4327 & $HOME", AgentDirs: dirs})
+	directory, path, err = prepareClaudeLaunchDirectory(context.Background(), agent.Options{MemoryStartText: "Port 4327 & $HOME", AgentDirs: dirs})
 	require.NoError(t, err)
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)

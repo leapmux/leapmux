@@ -178,10 +178,23 @@ func replaceOwnRules(session, own []openCodePermissionRule) []openCodePermission
 	return slices.Concat(own, []openCodePermissionRule{openCodeOwnRulesEnd}, others)
 }
 
+// sideQuestionPermissionRules denies every tool except read-only workspace inspection.
+func sideQuestionPermissionRules() []openCodePermissionRule {
+	return []openCodePermissionRule{
+		{Action: "*", Resource: "*", Effect: openCodeEffectDeny},
+		{Action: openCodeActionRead, Resource: "*", Effect: openCodeEffectAllow},
+		{Action: "glob", Resource: "*", Effect: openCodeEffectAllow},
+		{Action: "grep", Resource: "*", Effect: openCodeEffectAllow},
+	}
+}
+
 // ownPermissionRules returns the rules that LeapMux keeps in a session that runs
 // agentID. The directory grants come last, because they are a choice for this
 // session, and a rule of the agent must not take them back.
 func (a *Agent) ownPermissionRules(agentID string) []openCodePermissionRule {
+	if a.sideQuestion {
+		return sideQuestionPermissionRules()
+	}
 	a.Mu.Lock()
 	mode, catalog, grants := a.permissionMode, a.catalog, a.directoryGrants
 	a.Mu.Unlock()

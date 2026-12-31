@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -45,7 +47,7 @@ import (
 //   - A terminal that somebody else opened. An agent can type a `leapmux` command into
 //     a terminal of the user or of another agent. The later call carries only the token
 //     of the terminal, so the Worker cannot tell who typed the command. A command that
-//     an agent runs through a restart is different: see restartedShellAgents.
+//     an agent runs through a restart is different: see terminalControlAgents.
 //   - A saved sign-in. `leapmux --hub` uses the sign-in that the user saved on the
 //     machine, and the Worker sees a call of the user.
 //   - The local socket of solo mode. A program of the same operating system account
@@ -64,7 +66,7 @@ func agentSpawnInfo(row db.Agent) AgentSpawnInfo {
 	}
 }
 
-// restartedShellAgents returns the agents that the shell of a restarted terminal acts
+// terminalControlAgents returns the agents that the shell of a restarted terminal acts
 // for. The agents that opened the terminal stay in the list, because they chose the
 // terminal. The agents of the caller join them only when the restart runs a command,
 // because the caller then chose what runs in the shell.
@@ -72,13 +74,13 @@ func agentSpawnInfo(row db.Agent) AgentSpawnInfo {
 // The row of the terminal keeps the openers alone, so the next restart without a
 // command gives the user a shell that acts for no other agent. Until then, a
 // `leapmux` command that the user types in this shell counts as the agent's.
-func restartedShellAgents(caller channel.Caller, command string, openers []channel.CallingAgent) []channel.CallingAgent {
-	if command == "" {
+func terminalControlAgents(commandAgents, openers []channel.CallingAgent) []channel.CallingAgent {
+	if len(commandAgents) == 0 {
 		return openers
 	}
-	agents := slices.Clone(caller.Agents)
+	agents := slices.Clone(commandAgents)
 	for _, opener := range openers {
-		if !caller.ActsFor(opener.ID) {
+		if !slices.ContainsFunc(commandAgents, func(agent channel.CallingAgent) bool { return agent.ID == opener.ID }) {
 			agents = append(agents, opener)
 		}
 	}
@@ -117,6 +119,7 @@ func everyRequest(proto.Message) bool { return true }
 // the agent what it can do instead. registerUserOnly applies it, and registrar.register panics
 // when a procedure uses one of the two without the other.
 var userOnlyProcedures = map[string]string{
+	leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure: "only the Worker owner can start a side question",
 	// The queue records no writer of an edit, so the recipient and the transcript take
 	// the edited text for the words of the user. Nothing that an agent wrote needs the
 	// edit: the queue refuses an edit of an agent message to everybody (see
@@ -144,8 +147,30 @@ var userOnlyProcedures = map[string]string{
 	leapmuxv1connect.WorkerMemoryServiceListImportableMemoriesProcedure: memory.ErrOnlyUser.Text,
 	leapmuxv1connect.WorkerMemoryServiceImportMemoriesProcedure:         memory.ErrOnlyUser.Text,
 
-	leapmuxv1connect.WorkerAutomationServiceSetAutomationNoticeProcedure:   msgAutomationNotice,
-	leapmuxv1connect.WorkerAutomationServiceSetAutomationSettingsProcedure: msgAutomationSettings,
+	leapmuxv1connect.WorkerAutomationServiceSetAutomationNoticeProcedure:                msgAutomationNotice,
+	leapmuxv1connect.WorkerAutomationServiceSetAutomationSettingsProcedure:              msgAutomationSettings,
+	leapmuxv1connect.WorkerAutomationServiceSetAutomationWebhookSecretProcedure:         "only the Worker owner can change a webhook signing secret",
+	leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure:                   msgBrowserProfileByAgent,
+	leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure:                  msgBrowserProfileByAgent,
+	leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure:                  msgBrowserProfileByAgent,
+	leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:                  msgBrowserProfileByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceGetWebPushVapidKeyProcedure:        msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceSubscribeWebPushProcedure:          msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceListWebPushSubscriptionsProcedure:  msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceDeleteWebPushSubscriptionProcedure: msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceTestWebPushSubscriptionProcedure:   msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceListMessagingChannelsProcedure:     msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceCreateMessagingChannelProcedure:    msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceUpdateMessagingChannelProcedure:    msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure:    msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure:      msgNotificationSettingsByAgent,
+}
+
+// relayOnlyProcedures lists procedures that accept only an authenticated sibling
+// Worker relay (no agents, no source tab). registerRelayListenerOnly applies the
+// check before decoding, and registrar.register enforces this table.
+var relayOnlyProcedures = map[string]string{
+	leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure: messagingListenerRequired,
 }
 
 // agentRules states the rule of every other procedure that can change an agent, a terminal, the shared
@@ -153,6 +178,7 @@ var userOnlyProcedures = map[string]string{
 // registrar.register panics when such a procedure stands in neither list, so a new one cannot
 // forget it.
 var agentRules = map[string]agentRule{
+	leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure:             {callers: notItself, refusal: msgSettings, startsProgram: everyRequest},
 	leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure:             {callers: notItself, refusal: msgDecision},
 	leapmuxv1connect.WorkerAgentServiceAnswerControlGroupProcedure:        {callers: notItself, refusal: msgDecision},
 	leapmuxv1connect.WorkerAgentServiceRecordControlResponseProcedure:     {callers: notItself, refusal: msgDecision},
@@ -286,6 +312,27 @@ func (svc *Service) standsBehind(ctx context.Context, caller channel.Caller, age
 	if slices.ContainsFunc(agentIDs, caller.ActsFor) {
 		return true, nil
 	}
+	// An in-flight RPC or a call relayed from a sibling Worker can still
+	// describe the caller with an older attempt identity.
+	for _, agentID := range agentIDs {
+		current := agentID
+		for hop := 0; current != ""; hop++ {
+			if hop > maxAgentReplacementHops {
+				return true, nil
+			}
+			row, err := svc.getAgentByID(ctx, current)
+			if errors.Is(err, sql.ErrNoRows) {
+				break
+			}
+			if err != nil {
+				return false, err
+			}
+			current = row.ReplacesAgentID
+			if current != "" && caller.ActsFor(current) {
+				return true, nil
+			}
+		}
+	}
 	run, err := svc.runOfCaller(ctx, caller)
 	return slices.ContainsFunc(agentIDs, func(id string) bool { return slices.Contains(run.GetAgentIds(), id) }), err
 }
@@ -303,9 +350,11 @@ const (
 	msgRenameWorkspace        = "a process in a LeapMux tab cannot rename a workspace"
 	msgDeleteScratchFolder    = "an agent cannot delete a scratch folder; ask the user to delete it"
 
-	msgAutomationNotice   = "an agent cannot hide from the user what an Automation did or what an agent changed; ask the user"
-	msgAutomationSettings = "an agent cannot change how many runs of an Automation this machine keeps; ask the user"
-	msgMemoryNotice       = "an agent cannot hide from the user what an agent changed in shared memory or launch defaults; ask the user"
+	msgAutomationNotice            = "an agent cannot hide from the user what an Automation did or what an agent changed; ask the user"
+	msgAutomationSettings          = "an agent cannot change how many runs of an Automation this machine keeps; ask the user"
+	msgMemoryNotice                = "an agent cannot hide from the user what an agent changed in shared memory or launch defaults; ask the user"
+	msgBrowserProfileByAgent       = "an agent cannot manage browser profiles; ask the user"
+	msgNotificationSettingsByAgent = "an agent cannot manage notification settings; ask the user"
 )
 
 // changesOnlyModelOrEffort reports whether settings leaves every permission and the role alone. An agent

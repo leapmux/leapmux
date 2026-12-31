@@ -26,6 +26,8 @@ type Agent struct {
 	sink               agent.ProviderServices
 	rpc                remoteRPC
 	workingDir         string
+	sideQuestion       bool
+	sideQuestionText   func(string)
 	opMu               sync.Mutex
 	steerMu            sync.Mutex
 	writeMu            sync.Mutex

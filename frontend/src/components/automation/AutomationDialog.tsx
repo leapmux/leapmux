@@ -328,6 +328,7 @@ const Form: Component<FormProps> = (props) => {
             </Show>
           </div>
           <AutomationEvents
+            automationId={props.edited?.automationId}
             form={form}
             open={openEvents()}
             onOpen={key => setOpenEvents(new Set([key]))}

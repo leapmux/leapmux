@@ -172,7 +172,7 @@ func (s *Store) openChange(sealed *leapmuxv1.SealedAccountChange) (openedChange,
 	}
 	seen := make(map[string]struct{}, len(change.GetObjects()))
 	for _, o := range change.GetObjects() {
-		if err := seal.ValidateObjectID(o.GetObjectId()); err != nil {
+		if err := validateObject(o); err != nil {
 			return openedChange{}, err
 		}
 		if o.GetFirstCommittedAt() != nil && timestampOf(o.GetFirstCommittedAt()).UnixMilli() <= 0 {

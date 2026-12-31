@@ -221,6 +221,11 @@ func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigr
 	}
 	publish(scope+":thinking", previousThinking, thinking)
 	publish(scope, previous, text)
+	if state.parent == nil && a.sideQuestionText != nil {
+		if delta, extends := strings.CutPrefix(text, previous); extends && delta != "" {
+			a.sideQuestionText(delta)
+		}
+	}
 	if resolveRetry {
 		persistCascadeNotification(state, map[string]string{contracts.NotificationFieldType: contracts.NotificationTypeApiRetryResolved})
 	}

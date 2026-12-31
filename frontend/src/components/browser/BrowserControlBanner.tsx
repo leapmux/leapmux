@@ -3,7 +3,7 @@ import type { Component, JSX } from 'solid-js'
 import type { Tab } from '~/stores/tab.types'
 import Hand from 'lucide-solid/icons/hand'
 import Undo2 from 'lucide-solid/icons/undo-2'
-import { Show } from 'solid-js'
+import { createEffect, Show } from 'solid-js'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
@@ -58,6 +58,8 @@ export interface BrowserControlBannerProps {
   windowShown?: boolean | undefined
   /** Why neither button can act, such as an archived workspace. Undefined while they can. */
   disabledReason: string | undefined
+  handBackDisabledReason?: string | undefined
+  handBackTarget?: string | undefined
   /** A control change is on its way: the button waits for it. */
   busy: boolean
   onTakeControl: () => void
@@ -75,31 +77,44 @@ export interface BrowserControlBannerProps {
 /** The banner's one button: Take Control or Hand Back. */
 const ControlButton: Component<{
   label: string
+  accessibleLabel?: string | undefined
   icon: LucideIcon
   testId: string
   disabledReason: string | undefined
   busy: boolean
   onClick: () => void
   buttonRef?: ((el: HTMLButtonElement) => void) | undefined
-}> = props => (
-  // `''` rather than undefined: `Tooltip` decides by truthiness, and the empty
-  // string is its spelling for "nothing to show".
-  <Tooltip text={props.disabledReason ?? ''}>
-    <button
-      type="button"
-      class={`outline small ${styles.labeledButton}`}
-      data-testid={props.testId}
-      disabled={props.disabledReason !== undefined || props.busy}
-      onClick={() => props.onClick()}
-      ref={el => props.buttonRef?.(el)}
-    >
-      <Show when={props.busy} fallback={<Icon icon={props.icon} size="sm" />}>
-        <Spinner size="sm" />
-      </Show>
-      {props.label}
-    </button>
-  </Tooltip>
-)
+}> = (props) => {
+  let buttonEl: HTMLButtonElement | undefined
+  createEffect(() => {
+    const ref = props.buttonRef
+    if (ref && buttonEl)
+      ref(buttonEl)
+  })
+  return (
+    // `''` rather than undefined: `Tooltip` decides by truthiness, and the empty
+    // string is its spelling for "nothing to show".
+    <Tooltip text={props.disabledReason ?? ''}>
+      <button
+        type="button"
+        class={`outline small ${styles.labeledButton}`}
+        data-testid={props.testId}
+        aria-label={props.accessibleLabel}
+        disabled={props.disabledReason !== undefined || props.busy}
+        onClick={() => props.onClick()}
+        ref={(el) => {
+          buttonEl = el
+          props.buttonRef?.(el)
+        }}
+      >
+        <Show when={props.busy} fallback={<Icon icon={props.icon} size="sm" />}>
+          <Spinner size="sm" />
+        </Show>
+        {props.label}
+      </button>
+    </Tooltip>
+  )
+}
 
 function agentLine(windowShown: boolean): string {
   return windowShown
@@ -178,7 +193,8 @@ export const BrowserControlBanner: Component<BrowserControlBannerProps> = (props
             testId={isAgent()
               ? 'browser-take-control'
               : 'browser-hand-back'}
-            disabledReason={props.disabledReason}
+            disabledReason={props.disabledReason ?? (isUser() ? props.handBackDisabledReason : undefined)}
+            accessibleLabel={isUser() && props.handBackTarget ? `Hand back to ${props.handBackTarget}` : undefined}
             busy={props.busy}
             onClick={() => (isAgent()
               ? props.onTakeControl()

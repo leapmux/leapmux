@@ -29,6 +29,9 @@ import (
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
+	"github.com/leapmux/leapmux/internal/worker/notify"
+	"github.com/leapmux/leapmux/internal/worker/notify/messaging"
+	"github.com/leapmux/leapmux/internal/worker/notify/webpush"
 
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
@@ -148,6 +151,8 @@ type Service struct {
 	scanTerminalProcesses  func(context.Context, []string) ([]terminal.TerminalProcesses, error)
 	// commitCreationFn lets tests lose the response after SQLite commits.
 	commitCreationFn func(*sql.Tx) error
+	// beforeBrowserBindingWriteFn holds a browser association before its write transaction in tests.
+	beforeBrowserBindingWriteFn func(string)
 	// scratchMarkerHooks injects failures while an OpenAgent request allocates Scratch.
 	scratchMarkerHooks *markerHooks
 	// beforeAgentCloseTeardownFn holds a close after admission closes in tests.
@@ -253,7 +258,16 @@ type Service struct {
 	// Browsers runs the Chromium behind the BROWSER tabs. Bootstrap sets it;
 	// nil in a Service that a test builds without one, where a close of a
 	// BROWSER tab releases nothing.
-	Browsers browserManager
+	Browsers            browserManager
+	Notifications       *notify.Dispatcher
+	WebPush             *webpush.Sender
+	defaultWebPushOnce  sync.Once
+	defaultWebPush      *webpush.Sender
+	Messaging           *messaging.Manager
+	MessagingHub        messaging.Hub
+	sendWebPushTestFn   func(context.Context, db.WebPushSubscription, webpush.Payload) error
+	sendMessagingTestFn func(context.Context, *leapmuxv1.MessagingChannelConfig) error
+	LocateBrowserAgent  func(context.Context, userid.UserID, string) (string, error)
 	// BrowserEgress is the one dial of every browser egress path: the same
 	// dialer that the browser manager's sessions use, and the dial of a
 	// browser_egress tunnel open, through which a routed browser session of a
@@ -328,7 +342,9 @@ type Service struct {
 
 	// Native tool changes can require a replacement before queued input runs.
 	// The lifecycle mutex makes restart and cleanup admission atomic with shutdown.
-	lifecycleMu sync.Mutex
+	lifecycleMu          sync.Mutex
+	sideQuestions        map[string]context.CancelCauseFunc
+	failoverProcessExits sync.Map // agent ID to unexpected exit sequence
 	// shutdownDone closes when the one cleanup owner returns. lifecycleMu
 	// protects publication, and every later shutdown caller joins this signal.
 	shutdownDone       chan struct{}
@@ -813,6 +829,8 @@ type Config struct {
 	SetupCommandSource string
 
 	ResolveTabPublication func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error)
+	HubAuthorityID        string
+	ReplacePublishedTab   func(context.Context, *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error)
 	// PublishTab and CancelTabPublication use this Worker's captured Hub credential.
 	PublishTab            func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error)
 	CancelTabPublication  func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error)
@@ -1016,15 +1034,15 @@ func New(cfg Config) *Service {
 	queueAdapter := &agentInputQueueAdapter{svc: svc}
 	svc.creations = newTabCreationCoordinator(svc)
 	queueStore := inputqueue.NewStore(cfg.DB, cfg.Clock)
-	queueStore.SetCreationScope(func() (string, string, bool) {
+	queueStore.SetCreationScope(func() (string, string, string, bool) {
 		if svc.WorkerID == "" {
-			return "", "", false
+			return "", "", "", false
 		}
 		owner, ok := userid.OwnerFilter(svc.RegisteredBy())
 		if !ok {
-			return "", "", false
+			return "", "", "", false
 		}
-		return owner, svc.WorkerID, true
+		return owner, svc.WorkerID, svc.HubAuthorityID, true
 	})
 	queueStore.SetSpanLinesSnapshot(func(agentID string) string {
 		return svc.Output.snapshotSpanLines(agentID, "")
@@ -1269,6 +1287,7 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	}
 	// A new process owns no turn. See NoteAgentProcessStarted for why this does
 	// not wait for the old process's exit handler to have said so.
+	svc.failoverProcessExits.Delete(opts.AgentID)
 	svc.Output.NoteAgentProcessStarted(opts.AgentID)
 	svc.abandonUnownedTurn(opts.AgentID)
 	opts.MemoryStartText = svc.memoryStartText(context.WithoutCancel(ctx), opts)
@@ -1476,6 +1495,7 @@ func (svc *Service) getAgentByID(ctx context.Context, agentID string) (db.Agent,
 // stale row to clear at startup.
 func (svc *Service) RestoreState() {
 	ctx := bgCtx()
+	svc.recoverBrowserProfileDeletions(ctx)
 	if err := svc.Queries.RetireNativeInputsAfterRestart(ctx, db.RetireNativeInputsAfterRestartParams{
 		UnprovedOutcome: workerdb.OptionalStorageEnum(leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED),
 		UserSource:      leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
@@ -1583,6 +1603,10 @@ func (svc *Service) HandleAgentProcessExit(exit agent.ProcessExit) {
 	// is also the only signal a client gets that a CRASHED agent stopped working:
 	// this handler broadcasts no AgentStatusChange, so without it a lost process
 	// left every watching tab showing work that had already died.
+	if !stopped && !svc.shuttingDown.Load() {
+		// Set the high bit to keep exit events distinct from transcript rows.
+		svc.failoverProcessExits.Store(agentID, uint64(1)<<63|svc.queueObservation.Add(1))
+	}
 	svc.Output.NoteAgentProcessExited(agentID, exit.Output)
 	svc.finishRejectedResume(exit)
 }
@@ -1661,6 +1685,9 @@ func (svc *Service) Shutdown() {
 	// join completion rather than inferring completion from the latch.
 	svc.shuttingDown.Store(true)
 	svc.checkoutRoots.cancel()
+	for _, cancelSideQuestion := range svc.sideQuestions {
+		cancelSideQuestion(context.Canceled)
+	}
 	svc.lifecycleMu.Unlock()
 	svc.workerLifecycle.invalidate()
 	svc.gatewayRestart.shutdown()
@@ -1877,6 +1904,16 @@ func (svc *Service) shutdown() {
 			slog.Warn("ssh supervisor shutdown did not finish within the shutdown budget", "error", err)
 		}
 		cancelSSHDrain()
+	}
+
+	// Stop the outbound notification dispatcher after background loops and agent/browser teardown.
+	if svc.Notifications != nil {
+		notifyDone := make(chan struct{})
+		go func() {
+			defer close(notifyDone)
+			svc.Notifications.Close()
+		}()
+		svc.ShutdownDeadline.Wait(notifyDone, "notification dispatcher did not drain before Worker shutdown")
 	}
 
 	// Signal private-event subscribers whose transport contexts remain live.
@@ -2234,6 +2271,11 @@ func (svc *Service) SetRegisteredBy(userID userid.UserID) {
 func (svc *Service) publishOwner(next *workerOwner, changed bool) {
 	if changed {
 		svc.workerLifecycle.invalidate()
+		svc.lifecycleMu.Lock()
+		for _, cancelSideQuestion := range svc.sideQuestions {
+			cancelSideQuestion(context.Canceled)
+		}
+		svc.lifecycleMu.Unlock()
 	}
 	svc.scratchMu.Lock()
 	defer svc.scratchMu.Unlock()
@@ -2448,6 +2490,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerSysInfoHandlers(ownerOnly, svc)
 	registerSshHostHandlers(ownerOnly, svc)
 	registerBrowserHandlers(ownerOnly, svc)
+	registerNotificationChannelHandlers(ownerOnly, svc)
 	tunnels := registerTunnelHandlers(ownerOnly, svc.BrowserEgress)
 	// Swap in the new manager and Stop the prior one it displaced. A
 	// re-registration (a future reconnect flow, or a test re-running RegisterAll

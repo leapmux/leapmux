@@ -436,9 +436,13 @@ func AdminScopes() []leapmuxv1.Scope {
 }
 
 // DefaultGrant returns the permissions a credential receives when its request omits scopes.
-// Changing shell startup files and administering the Hub both require explicit consent.
+// Shell setup, external webhooks, and Hub administration require explicit consent.
 func DefaultGrant(ceiling ScopeSet) ScopeSet {
-	return NonAdminGrant().Without(leapmuxv1.Scope_SCOPE_WORKER_SETUP).NarrowTo(ceiling)
+	return NonAdminGrant().Without(
+		leapmuxv1.Scope_SCOPE_WORKER_SETUP,
+		leapmuxv1.Scope_SCOPE_AUTOMATION_FIRE,
+		leapmuxv1.Scope_SCOPE_AUTOMATION_DEPOSIT,
+	).NarrowTo(ceiling)
 }
 
 // NonAdminGrant contains every grantable permission except Hub administration.

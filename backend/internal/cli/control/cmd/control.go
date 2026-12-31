@@ -68,6 +68,7 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 	cli.SetStateClassifier(root, leapmuxStateClassifier)
 	controlCmds := []*cobra.Command{
 		newTreeCommand(),
+		newDigestCommand(),
 		newWorkspaceCommand(),
 		newSectionCommand(),
 		newTabCommand(),

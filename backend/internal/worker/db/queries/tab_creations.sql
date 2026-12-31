@@ -12,16 +12,17 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 -- name: ListPendingTabCreations :many
 -- A rejected creation is pending until its tab is gone and its scratch folder is decided.
 SELECT * FROM tab_creations
-WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)
-    AND state IN (
+WHERE tab_creations.user_id = sqlc.arg(user_id) AND tab_creations.worker_id = sqlc.arg(worker_id)
+    AND tab_creations.state IN (
         sqlc.arg(pending_state),
         sqlc.arg(cancel_requested_state),
         sqlc.arg(published_state),
         sqlc.arg(canceled_state),
         sqlc.arg(rejected_state)
     )
-    AND (state <> sqlc.arg(canceled_state) OR cancel_progress_payload IS NOT NULL)
-    AND (state <> sqlc.arg(rejected_state) OR teardown_pending OR created_scratch_id <> '')
+    AND NOT EXISTS (SELECT 1 FROM agent_failovers f WHERE f.new_agent_id = tab_creations.tab_id)
+    AND (tab_creations.state <> sqlc.arg(canceled_state) OR cancel_progress_payload IS NOT NULL)
+    AND (tab_creations.state <> sqlc.arg(rejected_state) OR teardown_pending OR created_scratch_id <> '')
 ORDER BY created_at, tab_id;
 
 -- name: CommitTabCreation :execrows

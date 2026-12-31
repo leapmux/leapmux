@@ -3,7 +3,7 @@ title: "실행, 정리, 에이전트의 변경 사항"
 description: "자동화 실행의 작동 방식을 설명합니다. 제한 시간, 알림, 워크트리와 브랜치 정리, 폴더 신뢰, 에이전트가 변경한 자동화 복원을 다룹니다."
 type: docs
 weight: 3
-source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
+source_blob: 960da7e3a1daa8ad05a47c902b0e0af1a2a3b884
 ---
 
 자동화가 시작될 때마다 LeapMux는 해당 자동화의 워크스페이스에서 실행을 하나 엽니다. 이 페이지에서는 실행에 속하는 항목, 정리 과정에서 파일과 브랜치를 처리하는 방식, 알림의 작동 방식, 그리고 에이전트가 자동화를 변경했을 때 검토하거나 되돌리는 방법을 설명합니다.
@@ -20,7 +20,7 @@ source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
 
 {{< screenshot src="automation-runs" alt="최근 실행의 상태와 경과 시간, 열기·중지·일시 정지·지금 실행 버튼이 표시된 Automation Runs 대화 상자" caption="최근 실행을 확인하고, 자동화를 일시 정지하거나 재개하거나, 지금 바로 실행을 시작할 수 있습니다." >}}
 
-각 행에는 실행의 상태, 실행을 시작한 이벤트, 소요 시간, 그리고 정리 과정에서 남겨 둔 폴더나 브랜치가 표시됩니다. `leapmux automation runs <automation>`으로도 실행 목록을 보고 상태를 확인할 수 있습니다.
+각 행에는 실행의 상태, 실행을 시작한 원인(일정, 검사, 웹훅 이벤트, 수동 시작), 소요 시간, 그리고 정리 과정에서 남겨 둔 폴더나 브랜치가 표시됩니다. `leapmux automation runs <automation>`으로 실행 목록을 보고 상태를 확인할 수 있으며, `leapmux automation webhook deliveries <automation>`으로 수락, 거부, 중복 제거되었거나 요청 횟수 제한에 걸린 웹훅 이벤트도 확인할 수 있습니다.
 
 ## 실행에 속하는 항목과 종료 시점 {#what-belongs-to-a-run-and-when-it-ends}
 

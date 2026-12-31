@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
@@ -11,9 +12,11 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	gendb "github.com/leapmux/leapmux/internal/hub/store/sqlite/generated/db"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,6 +54,19 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	worker := storetest.SeedWorker(t, st, user.ID)
 	workspaceID := storetest.SeedWorkspace(t, st, user.ID)
 	provider := storetest.SeedOAuthProvider(t, st, "canon-provider")
+
+	// tab_replacements.created_at uses the table default.
+	require.NoError(t, testable.(*testableSQLiteStore).conn.q.InsertTabReplacement(ctx, gendb.InsertTabReplacementParams{
+		OwnerUserID: user.ID,
+		OldTabID:    id.Generate(),
+		NewTabID:    id.Generate(),
+		WorkerID:    worker.ID,
+	}))
+	require.NoError(t, testable.(*testableSQLiteStore).conn.q.InsertSealedAutomationEvent(ctx, gendb.InsertSealedAutomationEventParams{
+		ID: id.Generate(), OwnerUserID: user.ID, WorkerID: worker.ID,
+		AutomationID: id.Generate(), EventID: id.Generate(), SealedPayload: make([]byte, 1722),
+		CreatedAt: sqltime.NewSQLiteTime(now), ExpiresAt: sqltime.NewSQLiteTime(future),
+	}))
 
 	// delegation_tokens: expires_at on Create (created_at via its column
 	// DEFAULT); last_used_at and revoked_at are exercised by the Touch/Revoke
@@ -339,6 +355,15 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		LeaseDuration: time.Hour,
 	})
 	require.NoError(t, err)
+
+	// worker_tab_publications.created_at via Insert's SQLite default strftime.
+	require.NoError(t, st.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
+		UserID:          userid.MustNew(user.ID),
+		WorkerID:        worker.ID,
+		TabID:           "canon-pub-tab",
+		RequestHash:     bytes.Repeat([]byte{0x42}, 32),
+		ResponsePayload: []byte("canon-pub"),
+	}))
 
 	// user_client_acks.updated_at via UpsertClientAck with non-UTC now.
 	require.NoError(t, st.UserSync().UpsertClientAck(ctx, userid.MustNew(user.ID), "canon-tab:prefs", 1, now))

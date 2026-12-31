@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
+source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -67,6 +67,8 @@ LeapMux 會使用清單中第一個已安裝在您裝置上的字型。拖曳字
 | **Turn-end sound** | 帳號 | **Ding dong** | 當代理程式完成回合、等待您的回應或結束時，播放音效。 |
 | **Turn-end volume** | 帳號 | 100% | 設定該音效的音量。 |
 | **Desktop notifications** | 此裝置 | 關閉 | 顯示作業系統的通知。啟用此設定時，LeapMux 會要求授予權限。 |
+| **Web Push** | 此裝置（依 Worker） | 關閉 | 當 LeapMux 關閉時，由每個已訂閱的 Worker 直接傳送加密的瀏覽器推播通知。 |
+| **Messaging channels** | 帳號 | 無 | 連接 Slack、Discord 或 Telegram 機器人，以接收警示並從遠端回應不涉及機密資訊的核准要求與問題。 |
 
 LeapMux 並非每次都會播放音效：
 
@@ -79,7 +81,13 @@ LeapMux 並非每次都會播放音效：
 - 終端機警示（OSC 9、777 或 99）會在該終端機沒有顯示於畫面上，且通知模式為 **Normal** 時顯示通知。終端機響鈴則不會。
 - `leapmux notify` 命令會在 LeapMux 視窗隱藏時顯示通知，除非傳送通知的分頁設為 **Muted**。
 
-停用此設定時，LeapMux 會在自己的視窗中顯示這些訊息。LeapMux 不會傳送推播通知，因此當手機上的 LeapMux 未開啟時，手機不會顯示任何通知。
+停用 **Desktop notifications** 時，LeapMux 會在自己的視窗中顯示這些訊息。
+
+為某個 Worker 啟用 **Web Push** 後，每當出現核准要求、問題、自動化失敗、回合錯誤或 `leapmux notify` 時，該 Worker 會直接將經 RFC 8291 加密的推播通知傳送至您瀏覽器的推播服務，即使該裝置上的 LeapMux 已關閉也一樣。按一下推播通知會切換至或開啟對應的 LeapMux 分頁。您可以在 **Preferences → Notifications** 中依 Worker 訂閱或取消訂閱，或使用 `leapmux notification push list`、`test` 與 `remove` 管理訂閱。
+
+使用 **Messaging channels** 時，您的各個 Worker 會在整個帳號中共用密封的頻道設定。按一下 **Add Channel…**\ 即可連接 Slack（使用 `xoxb-` 與 `xapp-` 權杖（token）的 Socket Mode）、Discord（Gateway 機器人權杖）或 Telegram（長輪詢機器人權杖與聊天 ID），選擇要傳送至該頻道的事件，並列出有權核准或拒絕核准要求的平台使用者 ID。每個頻道在同一時間由一個在線上的 Worker 持有 Hub 上作用中的接聽器租約；當您選用的 **Preferred listener Worker** 在線上時會優先使用該 Worker，斷線時則會自動容錯移轉。若代理程式要求提供機密資訊，通知只會傳送連結，不會附帶核准或拒絕按鈕。您可以在應用程式中管理頻道，或使用 `leapmux notification channel list`、`create`、`update`、`test` 與 `delete`。
+
+{{< screenshot src="preferences-notifications" alt="Preferences 中的 Notifications 面板，顯示 Turn-end sound、Desktop notifications、各 Worker 的 Web Push 訂閱，以及適用於整個帳號的 Messaging channels" caption="設定各 Worker 的 Web Push 訂閱，以及適用於整個帳號的 Slack、Discord 或 Telegram 訊息頻道。" >}}
 
 ## 聊天與 composer（Chat & Composer） {#chat--composer}
 

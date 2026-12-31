@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
 // tabKind is the kind of tab a control-IPC token belongs to. It carries both
@@ -145,22 +147,82 @@ func (svc *Service) remintAgentControlIPC(opts agent.Options, phase string) ([]s
 	return envs, err
 }
 
+const failoverControlAncestryKey = "failover:control-ancestry"
+
 func (svc *Service) mintAgentControlResource(opts agent.Options, phase string, registration restartRegistration) ([]string, bool, error) {
-	owner := registration.owner
 	launchID := id.Generate()
-	return svc.remintControlIPC(tabKindAgent, opts.AgentID, phase, owner, launchID, func() ([]string, func(), error) {
-		row, err := svc.Queries.GetAgentByID(bgCtx(), opts.AgentID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("read the agent of a control token: %w", err)
-		}
-		info := agentSpawnInfo(row)
-		info.UserID, info.WorkerID = owner, registration.workerID
-		info.WorkingDir, info.ControlLaunchID = opts.WorkingDir, launchID
-		if opts.ResumeOutput != nil {
-			info.ResumeAuthority = opts.ResumeOutput
-		}
-		return svc.ControlIPC.AgentSpawning(info)
+	var resumeAuthority ResumeAuthority
+	if opts.ResumeOutput != nil {
+		resumeAuthority = opts.ResumeOutput
+	}
+	return svc.remintControlIPC(tabKindAgent, opts.AgentID, phase, registration.owner, launchID, func() ([]string, func(), error) {
+		return svc.spawnAgentControlSocket(AgentSpawnInfo{
+			UserID: registration.owner, WorkerID: registration.workerID, TabID: opts.AgentID,
+			WorkingDir: opts.WorkingDir, ControlLaunchID: launchID, ResumeAuthority: resumeAuthority,
+		})
 	})
+}
+
+// The failover transfer holds the same lock through its durable ancestry
+// rewrite and live token update. A mint reads that ancestry under the lock.
+func (svc *Service) spawnAgentControlSocket(info AgentSpawnInfo) ([]string, func(), error) {
+	unlock := svc.creations.lock(creationKey{info.UserID.String(), failoverControlAncestryKey})
+	defer unlock()
+	row, err := svc.Queries.GetAgentByID(bgCtx(), info.TabID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the agent of a control token: %w", err)
+	}
+	saved := agentSpawnInfo(row)
+	info.AgentProvider, info.Agents = saved.AgentProvider, saved.Agents
+	return svc.ControlIPC.AgentSpawning(info)
+}
+
+func (svc *Service) spawnTerminalControlSocket(info TerminalSpawnInfo) ([]string, func(), error) {
+	unlock := svc.creations.lock(creationKey{info.UserID.String(), failoverControlAncestryKey})
+	defer unlock()
+
+	openers := info.Agents
+	if !info.IsQuake {
+		row, err := svc.Queries.GetTerminal(bgCtx(), info.TabID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read the terminal of a control token: %w", err)
+		}
+		openers = row.OpenedByAgents
+	}
+	commandAgents := info.commandAgents
+	if info.IsQuake {
+		commandAgents, openers = openers, nil
+	}
+	agents, err := svc.resolveControlCallerAgents(info.UserID, commandAgents)
+	if err != nil {
+		return nil, nil, err
+	}
+	info.Agents = terminalControlAgents(agents, openers)
+	return svc.ControlIPC.TerminalSpawning(info)
+}
+
+// The request that chose a command can arrive just before its caller's
+// ancestry changes. Keep remote callers and resolve locally retired callers.
+func (svc *Service) resolveControlCallerAgents(owner userid.UserID, callers []channel.CallingAgent) ([]channel.CallingAgent, error) {
+	if len(callers) == 0 {
+		return nil, nil
+	}
+	agents := make([]channel.CallingAgent, 0, len(callers))
+	for _, caller := range callers {
+		row, err := svc.getAgentByID(bgCtx(), caller.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil && row.ReplacedByAgentID != "" {
+			row, err = svc.liveAgentAttempt(bgCtx(), owner, row)
+			if err != nil {
+				return nil, err
+			}
+			caller = channel.CallingAgent{ID: row.ID, Provider: row.AgentProvider}
+		}
+		agents = append(agents, caller)
+	}
+	return agents, nil
 }
 
 // agentLauncher is the shape of the ways a relaunch reaches a process:

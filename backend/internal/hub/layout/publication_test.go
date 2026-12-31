@@ -2,6 +2,7 @@ package layout_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // agentPublication is a request for an agent tab at the end of the first tile of workspaceID.
@@ -289,7 +291,6 @@ func TestCancelTabPublication_ClosedByWorker(t *testing.T) {
 		require.NoError(t, err)
 	})
 }
-
 func TestPlaceNativeAgentTab_RequiresTheCapturedLeafOnFirstPlacement(t *testing.T) {
 	t.Parallel()
 	f := newLayoutFixture(t, nil)
@@ -337,5 +338,400 @@ func TestPlaceNativeAgentTab_RequiresTheCapturedLeafOnFirstPlacement(t *testing.
 		require.NoError(t, err)
 		assert.Equal(t, root.TabId, row.NativeRootAgentID)
 		assert.Equal(t, before.Rev+1, row.CreatedRev)
+	}
+}
+
+func TestReplacePublishedTab_PreservesPlacementAndReplaysAfterRetirement(t *testing.T) {
+	t.Parallel()
+
+	f := newLayoutFixture(t, nil)
+	ctx := t.Context()
+	publication := agentPublication(f.ws1, "source")
+	publication.Creation.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED
+	initial, err := f.engine.PublishTab(ctx, f.owner, f.worker1, publication, nil)
+	require.NoError(t, err)
+	require.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, initial.GetPublished().GetAttentionMode())
+	f.setPinned(t, "source", true)
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "child", "x", "source")
+	f.placeView(t, f.ws2, "source", "view")
+
+	request := &leapmuxv1.ReplacePublishedTabRequest{
+		OldTabId:    "source",
+		Publication: agentPublication(f.ws2, "successor"),
+	}
+	before := f.layoutState(t)
+	source, err := f.st.Layout().GetTab(ctx, f.owner, "source")
+	require.NoError(t, err)
+
+	response, err := f.engine.ReplacePublishedTab(ctx, f.owner, f.worker1, request)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, response.GetReparentedChildren())
+	assert.Equal(t, source.WorkspaceID, response.GetTab().GetWorkspaceId())
+	assert.Equal(t, source.TileID, response.GetTab().GetTileId())
+	assert.Equal(t, source.Position, response.GetTab().GetPosition())
+	assert.Equal(t, source.AttentionMode, response.GetTab().GetAttentionMode())
+	successor, err := f.st.Layout().GetTab(ctx, f.owner, "successor")
+	require.NoError(t, err)
+	assert.True(t, successor.Pinned)
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, successor.AttentionMode)
+	child, err := f.st.Layout().GetTab(ctx, f.owner, "child")
+	require.NoError(t, err)
+	assert.Equal(t, "successor", child.ParentTabID)
+	assert.Equal(t, successor.UpdatedRev, child.UpdatedRev)
+	assert.Equal(t, before.rev+1, successor.UpdatedRev)
+	for _, retired := range []string{"source", "view"} {
+		_, err := f.st.Layout().GetTab(ctx, f.owner, retired)
+		assert.ErrorIs(t, err, store.ErrNotFound)
+	}
+
+	page, err := f.st.LayoutEvents().ReadPage(ctx, f.owner, "", 0, 100)
+	require.NoError(t, err)
+	var sourceClose, successorOpen *leapmuxv1.LayoutTabChange
+	for _, row := range page.Rows {
+		fact := &leapmuxv1.LayoutEventFact{}
+		require.NoError(t, proto.Unmarshal(row.Fact, fact))
+		change := fact.GetTab()
+		if change.GetTab().GetTabId() == "source" && change.GetKind() == leapmuxv1.LayoutTabChangeKind_LAYOUT_TAB_CHANGE_KIND_CLOSED {
+			require.Nil(t, sourceClose)
+			sourceClose = change
+		}
+		if change.GetTab().GetTabId() == "successor" && change.GetKind() == leapmuxv1.LayoutTabChangeKind_LAYOUT_TAB_CHANGE_KIND_OPENED {
+			require.Nil(t, successorOpen)
+			successorOpen = change
+		}
+	}
+	require.NotNil(t, sourceClose)
+	assert.True(t, proto.Equal(response.GetTab().GetTab(), sourceClose.GetReplacementTab()))
+	require.NotNil(t, successorOpen)
+	assert.True(t, proto.Equal(response.GetTab().GetTab(), successorOpen.GetTab()))
+
+	f.archiveWorkspace(t, f.ws1)
+	replayed, err := f.engine.ReplacePublishedTab(ctx, f.owner, f.worker1, request)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(response, replayed))
+	conflict := proto.CloneOf(request)
+	conflict.OldTabId = "other-source"
+	_, err = f.engine.ReplacePublishedTab(ctx, f.owner, f.worker1, conflict)
+	assert.ErrorIs(t, err, layout.ErrTabPublicationConflict)
+	f.unarchiveWorkspace(t, f.ws1)
+
+	next := &leapmuxv1.ReplacePublishedTabRequest{
+		OldTabId:    "successor",
+		Publication: agentPublication(f.ws1, "latest"),
+	}
+	_, err = f.engine.ReplacePublishedTab(ctx, f.owner, f.worker1, next)
+	require.NoError(t, err)
+	snapshot, err := f.engine.BeginWorkerTabInventory(ctx, f.owner, f.worker1)
+	require.NoError(t, err)
+	snapshot.RecordHostedTabs([]*leapmuxv1.TabIdent{
+		{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "latest"},
+		{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "child"},
+	})
+	require.NoError(t, f.engine.FinishWorkerTabInventory(ctx, snapshot))
+	retired, err := f.engine.CheckTabRetirement(ctx, f.owner, f.worker1, []*leapmuxv1.TabIdent{response.GetTab().GetTab()})
+	require.NoError(t, err)
+	require.Len(t, retired, 1)
+	require.NoError(t, f.engine.RetireNativeAgentTabs(ctx, f.owner, f.worker1, retired[0]))
+	after := f.layoutState(t)
+	replayed, err = f.engine.ReplacePublishedTab(ctx, f.owner, f.worker1, request)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(response, replayed))
+	assert.Equal(t, after, f.layoutState(t))
+}
+
+func TestReplacePublishedTab_RefusesPinnedNativeViewInAnotherWorkspace(t *testing.T) {
+	t.Parallel()
+
+	f := newLayoutFixture(t, nil)
+	ctx := t.Context()
+	_, err := f.engine.PublishTab(ctx, f.owner, f.worker1, agentPublication(f.ws1, "source"), nil)
+	require.NoError(t, err)
+	f.setPinned(t, "source", true)
+	f.placeView(t, f.ws2, "source", "view")
+	f.setPinned(t, "view", true)
+
+	request := &leapmuxv1.ReplacePublishedTabRequest{
+		OldTabId:    "source",
+		Publication: agentPublication(f.ws1, "refused"),
+	}
+	before := f.layoutState(t)
+	_, err = f.engine.ReplacePublishedTab(ctx, f.owner, f.worker1, request)
+	require.ErrorIs(t, err, layout.ErrTabPinned)
+	assert.Equal(t, before, f.layoutState(t))
+	assert.False(t, f.receiptExists(t, f.worker1, "refused"))
+
+	f.setPinned(t, "view", false)
+	request.Publication.Creation.TabId = "successor"
+	_, err = f.engine.ReplacePublishedTab(ctx, f.owner, f.worker1, request)
+	require.NoError(t, err)
+	successor, err := f.st.Layout().GetTab(ctx, f.owner, "successor")
+	require.NoError(t, err)
+	assert.True(t, successor.Pinned)
+}
+
+func TestReplacePublishedTab_RefusesUnavailableSourceWithoutRecordingReplacement(t *testing.T) {
+	t.Parallel()
+
+	f := newLayoutFixture(t, nil)
+	ctx := t.Context()
+	_, err := f.engine.PublishTab(ctx, f.owner, f.worker1, agentPublication(f.ws1, "source"), nil)
+	require.NoError(t, err)
+	before := f.layoutState(t)
+
+	for _, testCase := range []struct {
+		name, sourceID, workerID string
+		wantErr                  error
+	}{
+		{name: "missing source ID", workerID: f.worker1, wantErr: store.ErrInvalidArgument},
+		{name: "unknown source", sourceID: "unknown", workerID: f.worker1, wantErr: layout.ErrTabReplacementUnavailable},
+		{name: "wrong Worker", sourceID: "source", workerID: f.worker2, wantErr: layout.ErrTabReplacementUnavailable},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			response, err := f.engine.ReplacePublishedTab(ctx, f.owner, testCase.workerID, &leapmuxv1.ReplacePublishedTabRequest{
+				OldTabId:    testCase.sourceID,
+				Publication: agentPublication(f.ws1, "successor"),
+			})
+			require.ErrorIs(t, err, testCase.wantErr)
+			assert.Nil(t, response)
+			assert.Equal(t, before, f.layoutState(t))
+			assert.False(t, f.receiptExists(t, testCase.workerID, "successor"))
+			_, err = f.st.Layout().GetTabReplacement(ctx, f.owner, "source")
+			assert.ErrorIs(t, err, store.ErrNotFound)
+			_, err = f.st.Layout().GetTab(ctx, f.owner, "successor")
+			assert.ErrorIs(t, err, store.ErrNotFound)
+		})
+	}
+
+	response, err := f.engine.ReplacePublishedTab(ctx, f.owner, f.worker1, &leapmuxv1.ReplacePublishedTabRequest{
+		OldTabId:    "source",
+		Publication: agentPublication(f.ws1, "successor"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "successor", response.GetTab().GetTab().GetTabId())
+}
+
+func TestReplacePublishedTab_RefusesRemoteIndependentChild(t *testing.T) {
+	t.Parallel()
+
+	f := newLayoutFixture(t, nil)
+	ctx := t.Context()
+	_, err := f.engine.PublishTab(ctx, f.owner, f.worker1, agentPublication(f.ws1, "source"), nil)
+	require.NoError(t, err)
+	child := agentPublication(f.ws1, "remote")
+	child.Creation.Placement.ParentTabId = "source"
+	published, err := f.engine.PublishTab(ctx, f.owner, f.worker2, child,
+		func(context.Context, store.Store, ...string) (bool, error) { return true, nil })
+	require.NoError(t, err)
+	require.NotNil(t, published.GetPublished())
+
+	before := f.layoutState(t)
+	_, err = f.engine.ReplacePublishedTab(ctx, f.owner, f.worker1, &leapmuxv1.ReplacePublishedTabRequest{
+		OldTabId:    "source",
+		Publication: agentPublication(f.ws1, "successor"),
+	})
+	require.Error(t, err)
+	assert.Equal(t, before, f.layoutState(t))
+	assert.False(t, f.receiptExists(t, f.worker1, "successor"))
+}
+
+type delayedLayoutCommit struct {
+	store.Store
+	once         sync.Once
+	beforeCommit chan struct{}
+	allowCommit  chan struct{}
+}
+
+func (s *delayedLayoutCommit) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
+	pause := false
+	s.once.Do(func() { pause = true })
+	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
+		err := fn(tx)
+		if pause {
+			close(s.beforeCommit)
+			<-s.allowCommit
+		}
+		return err
+	})
+}
+
+// holdLayoutCommit waits for a second operation to contend for the user lock
+// while the first transaction still holds it.
+func holdLayoutCommit(t *testing.T, f *layoutFixture) (*layout.Engine, func(func(), func())) {
+	t.Helper()
+	delayed := &delayedLayoutCommit{Store: f.st, beforeCommit: make(chan struct{}), allowCommit: make(chan struct{})}
+	contended := make(chan struct{})
+	engine := layout.NewEngine(delayed, f.broadcaster, stubAuthChecker{}, layout.WithUserLockContention(func() { close(contended) }))
+	t.Cleanup(engine.Close)
+	release := sync.OnceFunc(func() { close(delayed.allowCommit) })
+	t.Cleanup(release)
+	return engine, func(first, second func()) {
+		t.Helper()
+		ctx := testutil.DeadlineContext(t)
+		go first()
+		select {
+		case <-delayed.beforeCommit:
+		case <-ctx.Done():
+			t.Fatal("the first operation did not enter its transaction")
+		}
+		go second()
+		select {
+		case <-contended:
+		case <-ctx.Done():
+			t.Fatal("the second operation did not contend for the user layout lock")
+		}
+		release()
+	}
+}
+
+func TestReplacePublishedTab_ReplaysConcurrentRequestDuringCommit(t *testing.T) {
+	t.Parallel()
+
+	f := newLayoutFixture(t, nil)
+	ctx := t.Context()
+	_, err := f.engine.PublishTab(ctx, f.owner, f.worker1, agentPublication(f.ws1, "source"), nil)
+	require.NoError(t, err)
+	before := f.layoutState(t)
+	request := &leapmuxv1.ReplacePublishedTabRequest{
+		OldTabId:    "source",
+		Publication: agentPublication(f.ws1, "successor"),
+	}
+	engine, contend := holdLayoutCommit(t, f)
+
+	type outcome struct {
+		response *leapmuxv1.ReplacePublishedTabResponse
+		err      error
+	}
+	done := make(chan outcome, 2)
+	run := func() {
+		response, err := engine.ReplacePublishedTab(ctx, f.owner, f.worker1, request)
+		done <- outcome{response, err}
+	}
+	contend(run, run)
+	first, second := <-done, <-done
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+	assert.True(t, proto.Equal(first.response, second.response))
+	assert.Equal(t, before.rev+1, f.layoutState(t).rev)
+	assert.Equal(t, before.events+2, f.layoutState(t).events)
+}
+
+func TestReplacePublishedTab_SerializesRemoteChildPublication(t *testing.T) {
+	t.Parallel()
+
+	for _, first := range []string{"remote child", "replacement"} {
+		t.Run(first+" commits first", func(t *testing.T) {
+			t.Parallel()
+			f := newLayoutFixture(t, nil)
+			ctx := t.Context()
+			_, err := f.engine.PublishTab(ctx, f.owner, f.worker1, agentPublication(f.ws1, "source"), nil)
+			require.NoError(t, err)
+			before := f.layoutState(t)
+			child := agentPublication(f.ws1, "remote")
+			child.Creation.Placement.ParentTabId = "source"
+			request := &leapmuxv1.ReplacePublishedTabRequest{
+				OldTabId: "source", Publication: agentPublication(f.ws1, "successor"),
+			}
+			engine, contend := holdLayoutCommit(t, f)
+			type childOutcome struct {
+				response *leapmuxv1.PublishTabResponse
+				err      error
+			}
+			published := make(chan childOutcome, 1)
+			replaced := make(chan error, 1)
+			attemptChild := func() {
+				response, err := engine.PublishTab(ctx, f.owner, f.worker2, child,
+					func(context.Context, store.Store, ...string) (bool, error) { return true, nil })
+				published <- childOutcome{response, err}
+			}
+			attemptReplacement := func() {
+				_, err := engine.ReplacePublishedTab(ctx, f.owner, f.worker1, request)
+				replaced <- err
+			}
+			firstRequest, secondRequest := attemptChild, attemptReplacement
+			if first == "replacement" {
+				firstRequest, secondRequest = secondRequest, firstRequest
+			}
+			contend(firstRequest, secondRequest)
+
+			childResult, replacementErr := <-published, <-replaced
+			require.NoError(t, childResult.err)
+			if first == "remote child" {
+				require.NotNil(t, childResult.response.GetPublished())
+				require.Error(t, replacementErr)
+				assert.False(t, f.receiptExists(t, f.worker1, "successor"))
+			} else {
+				require.NoError(t, replacementErr)
+				require.NotNil(t, childResult.response.GetRejected())
+				assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID, childResult.response.GetRejected().GetReason())
+			}
+			assert.Equal(t, before.rev+1, f.layoutState(t).rev)
+		})
+	}
+}
+
+func TestReplacePublishedTab_SerializesNativeViewPlacement(t *testing.T) {
+	t.Parallel()
+	for _, replacementFirst := range []bool{false, true} {
+		name := "native view commits first"
+		if replacementFirst {
+			name = "replacement commits first"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLayoutFixture(t, nil)
+			ctx := t.Context()
+			_, err := f.engine.PublishTab(ctx, f.owner, f.worker1, agentPublication(f.ws1, "source"), nil)
+			require.NoError(t, err)
+			before := f.layoutState(t)
+
+			replacement := &leapmuxv1.ReplacePublishedTabRequest{
+				OldTabId: "source", Publication: agentPublication(f.ws1, "successor"),
+			}
+			placement := &leapmuxv1.PlaceNativeAgentTabRequest{
+				Creation: agentPublication(f.ws2, "view").GetCreation(), RootAgentId: "source",
+				InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}},
+			}
+			engine, contend := holdLayoutCommit(t, f)
+
+			type placementOutcome struct {
+				tab *leapmuxv1.PublishedTab
+				err error
+			}
+			viewPlaced := make(chan placementOutcome, 1)
+			replaced := make(chan error, 1)
+			place := func() {
+				tab, err := engine.PlaceNativeAgentTab(ctx, f.owner, f.worker1, placement,
+					func(context.Context, store.Store, ...string) (bool, error) { return true, nil })
+				viewPlaced <- placementOutcome{tab, err}
+			}
+			replace := func() {
+				_, err := engine.ReplacePublishedTab(ctx, f.owner, f.worker1, replacement)
+				replaced <- err
+			}
+			first, second := place, replace
+			if replacementFirst {
+				first, second = second, first
+			}
+			contend(first, second)
+
+			result := <-viewPlaced
+			require.NoError(t, <-replaced)
+			assert.True(t, f.receiptExists(t, f.worker1, "successor"))
+			_, err = f.st.Layout().GetTab(ctx, f.owner, "view")
+			require.ErrorIs(t, err, store.ErrNotFound)
+			lineage, err := f.st.Layout().GetNativeAgentLineage(ctx, f.owner, "view")
+			if replacementFirst {
+				require.ErrorContains(t, result.err, "the transcript's root agent is unavailable")
+				assert.Nil(t, result.tab)
+				assert.ErrorIs(t, err, store.ErrNotFound)
+				assert.Equal(t, before.rev+1, f.layoutState(t).rev)
+			} else {
+				require.NoError(t, result.err)
+				require.Equal(t, "view", result.tab.GetTab().GetTabId())
+				require.NoError(t, err)
+				assert.Equal(t, "source", lineage.RootAgentID)
+				assert.Equal(t, before.rev+2, f.layoutState(t).rev)
+			}
+		})
 	}
 }

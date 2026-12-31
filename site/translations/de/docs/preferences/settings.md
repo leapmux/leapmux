@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
+source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -67,6 +67,8 @@ Nach Ihren Festbreitenschriften greift LeapMux auf seine mitgelieferte Schriftar
 | **Turn-end sound** | Konto | **Ding dong** | Spielt einen Ton ab, wenn ein Agent einen Durchgang beendet, auf Ihre Antwort wartet oder sich beendet. |
 | **Turn-end volume** | Konto | 100 % | Legt die Lautstärke dieses Tons fest. |
 | **Desktop notifications** | Dieses Gerät | Aus | Zeigt Benachrichtigungen Ihres Betriebssystems. LeapMux bittet um die Berechtigung, wenn Sie die Einstellung einschalten. |
+| **Web Push** | Dieses Gerät (pro Worker) | Aus | Sendet verschlüsselte Browser-Push-Benachrichtigungen direkt von jedem abonnierten Worker, während LeapMux geschlossen ist. |
+| **Messaging channels** | Konto | Keine | Verbindet Slack-, Discord- oder Telegram-Bots, um Benachrichtigungen zu erhalten und Genehmigungsanfragen sowie Fragen, die kein Secret verlangen, aus der Ferne zu beantworten. |
 
 LeapMux spielt den Ton nicht jedes Mal ab:
 
@@ -79,7 +81,13 @@ Wenn **Desktop notifications** eingeschaltet ist, lösen zwei Dinge eine Benachr
 - Ein Terminal-Alarm (OSC 9, 777 oder 99) löst eine aus, wenn dieses Terminal nicht auf dem Bildschirm zu sehen ist und den Benachrichtigungsmodus **Normal** verwendet. Ein Signalton des Terminals (Bell) löst keine aus.
 - Der Befehl `leapmux notify` löst eine aus, während das LeapMux-Fenster ausgeblendet ist, es sei denn, der sendende Tab ist auf **Muted** eingestellt.
 
-Wenn die Einstellung ausgeschaltet ist, zeigt LeapMux diese Meldungen in seinem eigenen Fenster. LeapMux sendet keine Push-Benachrichtigungen. Ein Smartphone zeigt deshalb nichts an, solange LeapMux darauf geschlossen ist.
+Wenn **Desktop notifications** ausgeschaltet ist, zeigt LeapMux diese Meldungen im eigenen Fenster an.
+
+Wenn **Web Push** für einen Worker eingeschaltet ist, sendet dieser Worker nach RFC 8291 verschlüsselte Push-Benachrichtigungen direkt an den Push-Dienst Ihres Browsers, sobald eine Genehmigungsanfrage, eine Frage, eine fehlgeschlagene Automatisierung, ein Fehler in einem Durchgang oder `leapmux notify` auftritt – auch wenn LeapMux auf diesem Gerät geschlossen ist. Ein Klick auf eine Push-Benachrichtigung bringt genau den zugehörigen LeapMux-Tab in den Vordergrund oder öffnet ihn. Abonnieren oder kündigen Sie Push-Benachrichtigungen pro Worker unter **Preferences → Notifications**, oder verwalten Sie Abonnements mit `leapmux notification push list`, `test` und `remove`.
+
+Bei **Messaging channels** teilen sich Ihre Worker die verschlüsselte Kanalkonfiguration über Ihr gesamtes Konto. Klicken Sie auf **Add Channel…**, um Slack (Socket Mode mit `xoxb-`- und `xapp-`-Token), Discord (Gateway-Bot-Token) oder Telegram (Long-Polling-Bot-Token und Chat-ID) zu verbinden, wählen Sie aus, welche Ereignisse an den Kanal weitergeleitet werden, und geben Sie die Benutzer-IDs der Plattform an, die Genehmigungsanfragen genehmigen oder ablehnen dürfen. Für jeden Kanal hält jeweils ein Worker, der online ist, die aktive Listener-Lease des Hubs: Ist Ihr optionaler **Preferred listener Worker** online, verwendet LeapMux diesen, und bei einem Verbindungsabbruch übernimmt automatisch ein anderer Worker. Anfragen, die ein Secret verlangen, senden nur einen Link ohne Schaltflächen zum Genehmigen oder Ablehnen. Verwalten Sie Kanäle in der App oder mit `leapmux notification channel list`, `create`, `update`, `test` und `delete`.
+
+{{< screenshot src="preferences-notifications" alt="Die Kategorie Notifications in Preferences mit Turn-end sound, Desktop notifications, Abonnements für Web Push pro Worker und kontoweiten Messaging channels" caption="Konfigurieren Sie Web-Push-Abonnements pro Worker und kontoweite Messaging-Kanäle für Slack, Discord oder Telegram." >}}
 
 ## Chat und Composer (Chat & Composer) {#chat--composer}
 

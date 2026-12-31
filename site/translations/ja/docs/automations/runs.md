@@ -3,7 +3,7 @@ title: "実行、クリーンアップ、エージェントによる変更"
 description: "オートメーション実行の仕組みを説明します。制限時間、通知、worktreeとブランチのクリーンアップ、フォルダーの信頼、エージェントによる変更の復元方法を扱います。"
 type: docs
 weight: 3
-source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
+source_blob: 960da7e3a1daa8ad05a47c902b0e0af1a2a3b884
 ---
 
 オートメーションが起動するたびに、LeapMuxはそのオートメーションのワークスペースで新しい実行を開きます。このページでは、実行に含まれる対象、クリーンアップ時のファイルやブランチの扱い、通知の仕組み、エージェントがオートメーションに加えた変更を確認・復元する方法を説明します。
@@ -20,7 +20,7 @@ source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
 
 {{< screenshot src="automation-runs" alt="Automation Runsダイアログ。最近の実行の状態、経過時間、開く・停止・一時停止・今すぐ実行のボタンを表示した画面" caption="最近の実行を確認したり、オートメーションを一時停止・再開したり、今すぐ実行を開始したりできます。" >}}
 
-各行には、実行の状態、起動のきっかけ、経過時間、クリーンアップ時に残されたフォルダーやブランチが表示されます。実行の一覧表示と確認は、`leapmux automation runs <automation>`でも行えます。
+各行には、実行の状態、起動のきっかけ（スケジュール、チェック、Webhookイベント、または手動起動）、経過時間、クリーンアップ時に残されたフォルダーやブランチが表示されます。実行の一覧表示と確認は、`leapmux automation runs <automation>`でも行えます。また、受理・拒否・重複排除・レート制限されたWebhookイベントは、`leapmux automation webhook deliveries <automation>`で確認できます。
 
 ## 実行に含まれる対象と終了のタイミング {#what-belongs-to-a-run-and-when-it-ends}
 

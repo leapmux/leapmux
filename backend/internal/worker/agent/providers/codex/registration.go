@@ -119,13 +119,20 @@ func codexPermissionPresets() agent.PermissionPresets {
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Memory:              agent.MemorySupport{StartText: agent.MemoryStartNative, KeepsBlocks: true},
-		OwnMemory:           agent.OwnMemory{StartsWithout: true, Notes: agent.NoteReaderFunc(readNotes)},
-		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
-		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true, Fork: true},
-		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-		Plugin:              codexProvider{},
-		Start:               Start,
+		Memory:      agent.MemorySupport{StartText: agent.MemoryStartNative, KeepsBlocks: true},
+		OwnMemory:   agent.OwnMemory{StartsWithout: true, Notes: agent.NoteReaderFunc(readNotes)},
+		Fork:        agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
+		Directories: agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true, Fork: true},
+		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		Plugin:      codexProvider{},
+		Start:       Start,
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(base, map[string]string{
+				agent.OptionIDPermissionMode:           ModeNever,
+				contracts.CodexOptionPermissionProfile: ProfileReadOnly,
+				contracts.CodexOptionCollaborationMode: CollaborationDefault,
+			}, agent.OptionIDModel, agent.OptionIDEffort, contracts.CodexOptionServiceTier)
+		},
 		ProbeCatalog:        ProbeCatalog,
 		CredentialVariables: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
 		Locator:             codexLocator,

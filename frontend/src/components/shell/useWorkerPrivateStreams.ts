@@ -53,6 +53,8 @@ import { openWorkerPrivateEventStream } from '~/lib/workerPrivateEvents'
 import { createWorkerRetryWaits } from '~/lib/workerRetryWaits'
 import { accountStore } from '~/stores/accountStore.store'
 import { automationsStore, newFailedRunAgent } from '~/stores/automations.store'
+import { browserProfilesStore } from '~/stores/browserProfiles.store'
+import { notificationChannelsStore } from '~/stores/notificationChannels.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { attentionStorageTabKey, attentionTabKindFromProto } from '~/stores/tabAttentionAck.store'
 import { tabAttentionKey, tabPayloadMetadata } from '~/stores/tabMetadata.store'
@@ -1074,6 +1076,14 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         onAutomationRunsChanged: (automationId) => {
           if (isCurrent())
             automations.runsChanged(workerId, automationId)
+        },
+        onBrowserProfilesChanged: () => {
+          if (isCurrent())
+            void browserProfilesStore.refresh(workerId)
+        },
+        onNotificationChannelsChanged: () => {
+          if (isCurrent())
+            void notificationChannelsStore.refreshWorker(workerId)
         },
         onAgentTurnEnd: (evt) => {
           if (!isCurrent())

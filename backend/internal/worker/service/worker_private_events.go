@@ -344,6 +344,10 @@ func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey,
 		return privateStateKey{domain: automationsDomain, entityKey: v.AutomationRemoved.GetAutomationId()}, true
 	case *leapmuxv1.WorkerStateUpdate_AutomationRunsChanged:
 		return privateStateKey{domain: automationsDomain, entityKey: "runs:" + v.AutomationRunsChanged.GetAutomationId()}, true
+	case *leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged:
+		return privateStateKey{domain: browserProfilesDomain, entityKey: "profiles"}, true
+	case *leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged:
+		return privateStateKey{domain: notificationChannelsDomain, entityKey: "channels"}, true
 	default:
 		return privateStateKey{}, false
 	}
@@ -716,10 +720,10 @@ func (b *PrivateEventsBus) PublishAgentState(owner userid.UserID, level *leapmux
 	}, clientID, clientSeq)
 }
 
-func (b *PrivateEventsBus) PublishAgentRemoved(owner userid.UserID, agentID string) {
+func (b *PrivateEventsBus) PublishAgentRemoved(owner userid.UserID, removal *leapmuxv1.AgentStateRemoved) {
 	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_AgentRemoved{
-			AgentRemoved: &leapmuxv1.AgentStateRemoved{AgentId: agentID},
+			AgentRemoved: removal,
 		},
 	})
 }

@@ -31,6 +31,7 @@ type Store interface {
 	WorkspaceSections() WorkspaceSectionStore
 	WorkspaceSectionItems() WorkspaceSectionItemStore
 	AccountStore() AccountStoreRows
+	AutomationMailbox() AutomationMailboxStore
 	OAuthProviders() OAuthProviderStore
 	OAuthUserLinks() OAuthUserLinkStore
 	PasskeyCredentials() PasskeyCredentialStore
@@ -459,6 +460,11 @@ type LayoutStore interface {
 	// ListNativeViewsByRoots returns the live tabs on workerID that show a native
 	// subagent of one of rootAgentIDs. A lineage without a live tab gives no row.
 	ListNativeViewsByRoots(ctx context.Context, userID userid.UserID, workerID string, rootAgentIDs []string) ([]LayoutTab, error)
+
+	InsertTabReplacement(ctx context.Context, owner userid.UserID, oldTabID, newTabID, workerID string) error
+	GetTabReplacement(ctx context.Context, owner userid.UserID, oldTabID string) (TabReplacement, error)
+	ListTabReplacementsByOldIDs(ctx context.Context, owner userid.UserID, oldTabIDs []string) (map[string]TabReplacement, error)
+	DeleteExpiredTabReplacements(ctx context.Context, cutoff time.Time, limit int32) (int64, error)
 	UpsertNativeAgentLineage(ctx context.Context, p UpsertNativeAgentLineageParams) error
 
 	// Workspace checkout pins

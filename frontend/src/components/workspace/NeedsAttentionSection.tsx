@@ -9,6 +9,7 @@ import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-po
 import X from 'lucide-solid/icons/x'
 import Zap from 'lucide-solid/icons/zap'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
+import { Dynamic } from 'solid-js/web'
 import { dismissEntry } from '~/components/automation/automationActions'
 import { RelativeTime } from '~/components/chat/RelativeTime'
 import { shouldShowWorkerIcon } from '~/components/common/EntityRef'
@@ -43,6 +44,7 @@ export interface NeedsAttentionSectionProps {
   onDismiss: (item: AttentionItem) => void
   onFocusAfterEmpty?: () => void
   actions: AttentionQueueActions
+  showJumpToTab?: boolean
 }
 
 const icons = { action: MessageCircleQuestionMark, question: MessageCircleQuestionMark, warning: TriangleExclamationPoint, news: Zap, error: CircleExclamationPoint, ready: CircleCheck } satisfies Record<AttentionTier, LucideIcon>
@@ -230,6 +232,20 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
               ? shown
               : undefined
           })
+          const showJump = () => props.showJumpToTab && !!tabItem()
+          const jumpToTab = (standalone: boolean) => (
+            <Show when={showJump()}>
+              <button
+                type="button"
+                class={`outline ${css.action} ${standalone ? css.jumpToTab : ''}`}
+                data-attention-open=""
+                aria-description={rowAriaLabel(item())}
+                onClick={() => props.onSelect(item())}
+              >
+                Jump to Tab
+              </button>
+            </Show>
+          )
           const memoryItem = createMemo(() => {
             const shown = item()
             return shown.kind === 'memory'
@@ -275,18 +291,19 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
                 ? `${rowAriaLabel(item())} · ${time()}`
                 : rowAriaLabel(item())}
               >
-                <button
-                  type="button"
-                  class={css.open}
-                  data-attention-open=""
-                  aria-label={rowAriaLabel(item())}
-                  aria-description={time()}
+                <Dynamic
+                  component={showJump() ? 'div' : 'button'}
+                  type={showJump() ? undefined : 'button'}
+                  class={showJump() ? css.rowDetails : css.open}
+                  data-attention-open={showJump() ? undefined : ''}
+                  aria-label={showJump() ? undefined : rowAriaLabel(item())}
+                  aria-description={showJump() ? undefined : time()}
                   onPointerDown={touchGuard.onPointerDown}
                   onPointerUp={touchGuard.onPointerUp}
                   onPointerCancel={touchGuard.onPointerCancel}
                   onContextMenu={touchGuard.onContextMenu}
                   onClick={() => {
-                    if (!touchGuard.shouldIgnoreClick())
+                    if (!showJump() && !touchGuard.shouldIgnoreClick())
                       props.onSelect(item())
                   }}
                 >
@@ -323,7 +340,7 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
                       <span ref={setPlace} class={`${css.label} ${css.holds}`} data-testid="needs-attention-place">{item().subtitle}</span>
                     </Show>
                   </span>
-                </button>
+                </Dynamic>
               </Tooltip>
               <Show when={item().dismissable}>
                 <div class={css.dismissAction}>
@@ -342,8 +359,8 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
               </Show>
               <Show when={tabItem()}>
                 {shown => (
-                  <Show when={shown().request}>
-                    {request => <AttentionActions item={shown()} request={request()} row={row} actions={props.actions} place={place()} />}
+                  <Show when={shown().request} fallback={jumpToTab(true)}>
+                    {request => <AttentionActions item={shown()} request={request()} row={row} actions={props.actions} place={place()} jumpToTab={jumpToTab(false)} />}
                   </Show>
                 )}
               </Show>

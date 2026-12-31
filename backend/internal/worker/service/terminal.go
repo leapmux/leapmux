@@ -452,8 +452,10 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				WorkerID:   svc.WorkerID,
 				TabID:      terminalID,
 				WorkingDir: dbTerm.WorkingDir,
-				Agents:     restartedShellAgents(caller, command, dbTerm.OpenedByAgents),
 				Run:        callerRun,
+			}
+			if command != "" {
+				spawnInfo.commandAgents = caller.Agents
 			}
 			restartOpts := terminal.Options{
 				ID:                terminalID,
@@ -1016,7 +1018,7 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 	remoteEnvs, ownsIPCToken, ipcErr := svc.spawnControlIPC(string(tabKindTerminal), terminalID, "open", func(tabID string, fn func()) bool {
 		return svc.terminalCleanups.registerResource(tabID, controlIPCResource{cleanup: fn, launchID: launchID})
 	}, func() ([]string, func(), error) {
-		return svc.ControlIPC.TerminalSpawning(spawnInfo)
+		return svc.spawnTerminalControlSocket(spawnInfo)
 	})
 	if ipcErr != nil {
 		// Only a missing identity is fatal here; every other factory failure
@@ -1213,7 +1215,7 @@ func (svc *Service) runTerminalRestart(
 	}
 	remoteEnvs, ownsIPCToken, ipcErr := svc.remintControlIPC(tabKindTerminal, terminalID, "restart", spawnInfo.UserID, launchID,
 		func() ([]string, func(), error) {
-			return svc.ControlIPC.TerminalSpawning(spawnInfo)
+			return svc.spawnTerminalControlSocket(spawnInfo)
 		})
 	if ipcErr != nil {
 		// See the open path: a spawn that cannot name its user fails the

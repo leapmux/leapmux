@@ -21,6 +21,7 @@ export interface BrowserStatusViewProps {
   status: BrowserSessionStatus | undefined
   /** The Worker's own words for the status, such as how to install a browser. */
   statusMessage: string
+  profileName?: string | undefined
   connection: BrowserConnection
   /** Why the stream failed, while `connection` is `error`. */
   connectionError: string | undefined
@@ -94,6 +95,9 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
   }
 
   const canShowRestart = () => props.onScreen && props.status === BrowserSessionStatus.READY
+  const signInStatus = () => props.profileName === undefined
+    ? 'Sign-ins were lost.'
+    : `Cookies and sign-ins are saved in ${props.profileName || 'this profile'}.`
   const statusNotice = () => (props.status === BrowserSessionStatus.READY
     ? message()
     : '')
@@ -150,7 +154,7 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
         <Match when={props.status === BrowserSessionStatus.SUSPENDED}>
           <div class={styles.statusOverlay} data-testid="browser-status-suspended">
             <p class={styles.statusMessage}>
-              {message() || 'Restart the browser to reopen its last page. Sign-ins were lost.'}
+              {message() || `Restart the browser to reopen its last page. ${signInStatus()}`}
             </p>
             <button type="button" class="outline" data-testid="browser-start-again" onClick={() => props.onStartAgain()}>
               Start Again
@@ -184,7 +188,7 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
               <div class={styles.notice} role="status" data-testid="browser-restart-notice">
                 <Icon icon={Info} size="sm" />
                 <span>
-                  The browser restarted and reloaded this page. Sign-ins were lost.
+                  {`The browser restarted and reloaded this page. ${signInStatus()}`}
                 </span>
                 <IconButton icon={X} size="sm" title="Dismiss" data-testid="browser-restart-notice-dismiss" onClick={() => props.onDismissRestartNotice(id)} />
               </div>

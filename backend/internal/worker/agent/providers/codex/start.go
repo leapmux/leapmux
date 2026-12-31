@@ -119,6 +119,9 @@ func codexInitializeParams() map[string]any {
 
 // Start starts a Codex agent process and performs the JSON-RPC handshake.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	if opts.SideQuestion && (opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) != 0 || opts.LoginShell) {
+		return nil, errors.New("a Codex side question requires isolated launch settings")
+	}
 	a, cleanup, modelCatalog, permissions, err := connectCodex(ctx, opts, sink)
 	if err != nil {
 		return nil, err
@@ -292,6 +295,8 @@ func connectCodex(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 		workingDir:        opts.WorkingDir,
 		additionalDirs:    slices.Clone(opts.AdditionalDirs),
 		sink:              sink,
+		sideQuestion:      opts.SideQuestion,
+		sideQuestionText:  opts.SideQuestionText,
 		permissionMode:    cmp.Or(opts.PermissionMode(), DefaultPermissionMode),
 		permissionProfile: cmp.Or(opts.Options[contracts.CodexOptionPermissionProfile], contracts.CodexOptionDefaultPermissionProfile),
 		collaborationMode: cmp.Or(opts.Options[contracts.CodexOptionCollaborationMode], contracts.CodexOptionDefaultCollaborationMode),
@@ -355,7 +360,7 @@ func connectCodex(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 // The own memory of Codex is on, unless the shared memory of LeapMux takes its place.
 func codexBaseArgs(opts agent.Options) []string {
 	ownMemory := "--enable"
-	if opts.SharedMemory {
+	if opts.SharedMemory || opts.SideQuestion {
 		ownMemory = "--disable"
 	}
 	return []string{

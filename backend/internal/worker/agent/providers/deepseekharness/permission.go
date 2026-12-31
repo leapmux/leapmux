@@ -113,6 +113,20 @@ func (a *Agent) deliverControlOutcome(id string, control *nativeControl, outcome
 	return err
 }
 
+func (a *Agent) denySideQuestionControl(id string, control *nativeControl) {
+	outcome := map[string]any{"kind": "next"}
+	if control.event == contracts.DeepseekHarnessControlEventApproval {
+		outcome = map[string]any{"kind": "result", "value": "rejected"}
+	} else if parsed := parseWaterfallRequest(control.event, control.request); parsed.Kind == nativeControlKindPlanReview && len(parsed.Questions) > 0 {
+		if label, err := planReviewLabel(parsed.Questions[0], false, ""); err == nil {
+			outcome = map[string]any{"kind": "result", "value": map[string]any{"answers": []map[string]any{{"id": parsed.Questions[0].ID, "selected": []string{label}}}}}
+		}
+	}
+	if err := a.replyRemoteEvent(id, outcome); err != nil {
+		slog.Warn("DeepSeek Harness side question could not deny control request", "request_id", id, "error", err)
+	}
+}
+
 func (a *Agent) sendControlOutcome(id string, control *nativeControl, instanceID string, outcome map[string]any) error {
 	a.Mu.Lock()
 	if current := a.controls[id]; current != control {

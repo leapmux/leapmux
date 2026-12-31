@@ -66,6 +66,7 @@ func Registration() agent.Registration {
 		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		Plugin:              claudeProvider{},
 		Start:               Start,
+		SideQuestionOptions: sideQuestionOptions,
 		ProbeCatalog:        ProbeCatalog,
 		CheckSignIn:         CheckSignIn,
 		CredentialVariables: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},

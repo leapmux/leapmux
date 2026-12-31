@@ -111,6 +111,8 @@ Your password is not on this list. An app with the permission `account:write` ca
 
 The permissions `memory:write` and `automation:write` need the same care. An app with `memory:write` can write the [instructions](/docs/workspace/shared-memory/) that your agents follow on every machine, and an app with `automation:write` can schedule [Automations](/docs/automations/) that run commands and start agents even after the app disconnects.
 
+Automation webhook ingress endpoints accept only OAuth bearer tokens with `automation:fire` (for Doorbell endpoints) or `automation:deposit` (for Sealed Mailbox endpoints) and always refuse browser session cookies. Managing Web Push subscriptions and Messaging channels on a Worker requires a direct owner session with `worker:admin`; agents inside tabs cannot create, modify, or delete notification channels.
+
 When the Hub can send email and your address is verified, it writes to you each time an app gets a credential for your account, and each time a Worker registers. A Worker keeps its access when you change your password, so [deregister](/docs/machines/workers/#remove-a-machine) one that you do not know.
 
 ## Protection against guessing

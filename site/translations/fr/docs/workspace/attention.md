@@ -3,7 +3,7 @@ title: "Onglets qui ont besoin de vous"
 description: "Agents en attente dans tous vos espaces de travail, approbations dans la barre latérale, examen des modifications et coupure du son de fin de tour par appareil."
 type: docs
 weight: 4
-source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
+source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
 ---
 
 Regardez sous **Workspaces** dans la barre latérale gauche pour voir quels agents attendent une réponse. Vous pouvez y approuver une commande sans quitter la discussion que vous lisez.
@@ -31,6 +31,16 @@ La liste ignore normalement les [onglets en sourdine et les onglets délégués]
 
 - L’onglet parent s’arrête ou reste inactif alors qu’un onglet enfant délégué attend une autorisation ou une réponse.
 - Une [exécution d’automatisation](/docs/automations/runs/#notifications-and-attention) attend votre réponse, même si vous avez mis son onglet en sourdine.
+
+## Ouvrir Overview {#open-overview}
+
+Appuyez sur `⇧⌘M` / `Ctrl+Shift+M`, choisissez **Toggle Overview** dans la palette de commandes ou choisissez **Overview** dans le menu de la section des espaces de travail. Choisissez **Current Workspace** ou **All Workspaces** pour changer la portée de la vue.
+
+Overview réunit les éléments qui requièrent votre attention, les agents au travail et un résumé de l’activité récente. Dans **Since you were away (digest)**, choisissez **Last Visit**, **1h**, **24h** ou **7d**. Le résumé compte les tours terminés, les tâches et les exécutions d’automatisations, et inclut l’utilisation enregistrée par les Workers connectés.
+
+{{< screenshot src="workspace-overview" alt="Overview avec les sections Needs attention, Active & working et Since you were away (digest)." >}}
+
+En ligne de commande, utilisez `leapmux tree` pour consulter l’état actuel et `leapmux digest --since 24h` pour l’activité récente.
 
 ## Répondre à un agent {#answer-an-agent}
 

@@ -58,6 +58,7 @@ func newBrowserCommand() *cobra.Command {
 		newBrowserCloseLeaf(),
 		newBrowserPageCommand(),
 		newBrowserDevServersLeaf(),
+		newBrowserProfileCommand(),
 		newBrowserGotoLeaf(),
 		newBrowserHistoryLeaf("back", leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_BACK),
 		newBrowserHistoryLeaf("forward", leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_FORWARD),
@@ -104,6 +105,7 @@ const (
 	browserPageFlag      = "page"
 	browserExpectURLFlag = "expect-url"
 	browserNetworkFlag   = "network"
+	browserProfileFlag   = "profile"
 	// browserTargetGroup is the help section of the flags that address a tab
 	// and its page, --worker included.
 	browserTargetGroup = "Target"
@@ -470,7 +472,8 @@ func newBrowserOpenLeaf() *cobra.Command {
 Inside a LeapMux tab, open with a URL uses the newest browser tab that this
 tab owns or is bound to. If there is none, it creates one. Use --tab to
 target an existing browser tab explicitly. The --new, --after, --tile,
-and --network flags create a new tab.
+--network, and --profile flags create a new tab. A profile keeps cookies and
+site storage on the Worker that runs the browser.
 
 With no destination, the new tab follows the calling tab in manual order
 when possible. It goes last if it runs on another Worker or cannot inherit
@@ -508,6 +511,8 @@ localhost is a server on that Worker's machine.`,
 			}
 			fs.String(browserNetworkFlag, "", `open a new browser tab whose connections leave from this Worker: an id, a unique id prefix, "name:<name>", or "self" (implies --new; default: the Worker that runs the browser)`)
 			cli.SetFlagGroup(fs, browserNetworkFlag, browserNewTabGroup)
+			fs.String(browserProfileFlag, "", "use a persistent profile on the browser Worker by ID or name (implies --new)")
+			cli.SetFlagGroup(fs, browserProfileFlag, browserNewTabGroup)
 			addBrowserActionFlags(fs)
 		},
 		FlagComplete: map[string]cobra.CompletionFunc{"after": completeTabPositionFlag},
@@ -517,7 +522,7 @@ localhost is a server on that Worker's machine.`,
 
 // newBrowserTabFlags are the flags of open that only a new browser tab takes:
 // each one makes open create a tab, as --new does.
-var newBrowserTabFlags = []string{"after", "tile", browserNetworkFlag}
+var newBrowserTabFlags = []string{"after", "tile", browserNetworkFlag, browserProfileFlag}
 
 // runBrowserOpen navigates the addressed browser tab, or creates one.
 func runBrowserOpen(inv *cli.Invocation) (any, error) {
@@ -662,6 +667,13 @@ func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (
 	}
 	var resp *leapmuxv1.RegisterTabPayloadResponse
 	err = withWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
+		if inv.Changed(browserProfileFlag) {
+			profile, err := findBrowserProfile(s.ctx, w, stringFlag(inv, browserProfileFlag))
+			if err != nil {
+				return err
+			}
+			payload.GetBrowser().ProfileId = profile.GetId()
+		}
 		var regErr error
 		resp, regErr = registerTabPayload(s.ctx, w, leapmuxv1.TabType_TAB_TYPE_BROWSER, creation, payload, focus)
 		return regErr

@@ -25,13 +25,19 @@ var grokLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentP
 // of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Memory:       agent.MemorySupport{StartText: agent.MemoryStartWithInput},
-		OwnMemory:    agent.OwnMemory{Notes: agent.NoteReaderFunc(readNotes)},
-		Fork:         agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
-		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true},
-		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
-		Plugin:       grokProvider{},
-		Start:        Start,
+		Memory:      agent.MemorySupport{StartText: agent.MemoryStartWithInput},
+		OwnMemory:   agent.OwnMemory{Notes: agent.NoteReaderFunc(readNotes)},
+		Fork:        agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
+		Directories: agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true},
+		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
+		Plugin:      grokProvider{},
+		Start:       Start,
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(base, map[string]string{
+				agent.OptionIDPermissionMode:     contracts.GrokModeAsk,
+				contracts.GrokOptionApprovalMode: contracts.GrokApprovalModeAsk,
+			}, agent.OptionIDModel, contracts.GrokConfigReasoningEffort)
+		},
 		ProbeCatalog: ProbeCatalog,
 		Locator:      grokLocator,
 		// Grok lists its models in config.toml and in its remote catalog, so the

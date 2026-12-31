@@ -185,6 +185,7 @@ type Base struct {
 	model               string
 	permissionMode      string
 	currentPrimaryAgent string
+	sideQuestionText    func(string)
 	// secondaryReports counts native reports, including repeats of the current value. Mu protects it.
 	secondaryReports uint64
 	availableModels  []*agentapi.ModelInfo
@@ -2266,6 +2267,9 @@ func ProbeCatalog[T any](ctx context.Context, opts agentapi.Options, services ag
 }
 
 func startACP[T any](ctx context.Context, opts agentapi.Options, sink agentapi.ProviderServices, spec StartSpec[T]) (_ *T, _ *Base, _ *SessionResult, _ context.CancelFunc, retErr error) {
+	if opts.SideQuestion && (opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) != 0 || opts.LoginShell) {
+		return nil, nil, nil, nil, errors.New("a side question requires isolated launch settings")
+	}
 	launched, err := launchACP(ctx, opts, sink, spec, nil)
 	if err != nil {
 		return nil, nil, nil, nil, err
@@ -2369,6 +2373,7 @@ func launchACP[T any](ctx context.Context, opts agentapi.Options, sink agentapi.
 	}
 	b.Process = providerkit.NewProcess(opts, processLaunch, pipes, ctx, cancel)
 	b.sink = sink
+	b.sideQuestionText = opts.SideQuestionText
 	b.bind(b)
 	b.wireTurnActive()
 	b.model = opts.Model()

@@ -51,7 +51,7 @@ import {
   UserSyncBootstrapSchema,
   UserSyncDeltaSchema,
 } from '~/generated/proto/leapmux/v1/user_sync_pb'
-import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { LayoutTabChangeKind, WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import {
   flushStorageWrites,
   KEY_LAYOUT_RELOAD,
@@ -1513,6 +1513,33 @@ describe('useLayoutRuntime', () => {
     })
   })
 
+  it('returns the explicit close fact with the applied replacement layout', () => {
+    createRoot((dispose) => {
+      const runtime = useLayoutRuntime({
+        storageAccount: () => ACCOUNT,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => 'ws-1',
+      })
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        layout: makeSnapshot({ tabs: [{ tabId: 'retired' }] }),
+      }))
+      const delta = create(UserSyncDeltaSchema, {
+        layout: makeSnapshot({ rev: 2n, tabs: [{ tabId: 'successor' }, { tabId: 'unrelated' }] }),
+        tabReplacements: [{
+          tab: { tabType: TabType.AGENT, tabId: 'retired' },
+          kind: LayoutTabChangeKind.CLOSED,
+          before: { workspaceId: 'ws-1', tileId: 'root-1', workerId: 'w-1' },
+          replacementTab: { tabType: TabType.AGENT, tabId: 'successor' },
+        }],
+      })
+      expect(runtime.applySyncDelta(delta)).toEqual(delta.tabReplacements)
+      expect(runtime.liveLayoutState()?.tabs).toHaveProperty('successor')
+      expect(runtime.liveLayoutState()?.tabs).not.toHaveProperty('retired')
+      expect(runtime.applySyncDelta(delta)).toEqual([])
+      dispose()
+    })
+  })
   it('refuses bootstrap for another tenant and adopts matching tenant bootstrap', async () => {
     await createRoot(async (dispose) => {
       const [account] = createSignal(ACCOUNT)

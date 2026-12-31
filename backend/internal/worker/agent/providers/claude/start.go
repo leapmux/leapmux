@@ -161,7 +161,11 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	// Run the control-protocol startup handshake (initialize -> extract settings ->
 	// permission mode -> apply persisted flag settings -> refresh). On a hard failure
 	// tear down the just-spawned process so no orphan process or goroutine survives.
-	if err := a.runStartupHandshake(ctx, opts); err != nil {
+	handshake := a.runStartupHandshake
+	if opts.SideQuestion {
+		handshake = a.initializeControl
+	}
+	if err := handshake(ctx, opts); err != nil {
 		cleanup()
 		removeStagedTranscript()
 		return nil, a.FormatStartupError("", err)
@@ -187,7 +191,7 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	// If detected, we omit --model/--effort entirely (simple command).
 	// If not detected, we use a conditional shell command that checks env
 	// vars at runtime (the user may have them in their shell profile).
-	thirdPartyFromSettings := detectThirdPartyProvider(opts.HomeDir, opts.WorkingDir)
+	thirdPartyFromSettings := !opts.SideQuestion && detectThirdPartyProvider(opts.HomeDir, opts.WorkingDir)
 
 	baseArgs := []string{
 		"--output-format", "stream-json",
@@ -195,9 +199,7 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 		"--replay-user-messages",
 		"--include-partial-messages",
 		"--verbose",
-		"--dangerously-skip-permissions",
 		"--permission-prompt-tool", "stdio",
-		"--setting-sources", "user,project,local",
 		// Emit summarized thinking text in thinking blocks; without this,
 		// thinking blocks arrive with an empty `thinking` field.
 		"--thinking-display", "summarized",
@@ -207,6 +209,15 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 		// output into its OWN transcript (a virtual child agent) rather than
 		// rendering it inline in the parent. Verified live against 2.1.220.
 		"--forward-subagent-text",
+	}
+	if opts.SideQuestion {
+		if err := validateSideQuestionLaunch(opts); err != nil {
+			cancel()
+			return nil, nil, nil, err
+		}
+		baseArgs = append(baseArgs, sideQuestionArgs()...)
+	} else {
+		baseArgs = append(baseArgs, "--dangerously-skip-permissions", "--setting-sources", "user,project,local")
 	}
 
 	if err := opts.ValidateSessionSource(); err != nil {
@@ -225,7 +236,7 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 
 	// A file, because the argument list of a process has a limit, and every user of
 	// this machine can read it.
-	directory, memoryFile, err := writeMemoryStartText(ctx, opts)
+	directory, memoryFile, err := prepareClaudeLaunchDirectory(ctx, opts)
 	if err != nil {
 		cancel()
 		return nil, nil, nil, err
@@ -273,12 +284,18 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	if !thirdPartyFromSettings {
 		modelEffortGate = claudeModelEffortGate(modelEffortArgs)
 	}
+	pinnedEnv := claudePinnedEnv(opts)
+	// Preserve the user's CLAUDE_CONFIG_DIR on side questions so Claude OAuth
+	// credentials remain usable; --no-session-persistence keeps the turn off disk.
+	if opts.SideQuestion && directory != nil {
+		pinnedEnv = append(pinnedEnv, "TMPDIR="+directory.Path())
+	}
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:        opts.Shell,
 		LoginShell:   opts.LoginShell,
 		Launch:       launchSpec,
 		StripEnvKeys: []string{"CLAUDECODE"},
-		SetEnv:       claudePinnedEnv(opts),
+		SetEnv:       pinnedEnv,
 		BaseArgs:     baseArgs,
 		EnvGated:     modelEffortGate,
 		WorkingDir:   opts.WorkingDir,
@@ -336,6 +353,7 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 		thirdPartyFromSettings: thirdPartyFromSettings,
 		alwaysThinking:         AlwaysThinkingOn,
 		directory:              directory,
+		sideQuestionText:       opts.SideQuestionText,
 	}
 
 	agent.TraceStartupPhase(opts.AgentID, "before_exec_start")
@@ -365,9 +383,13 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	return a, cleanup, removeStagedTranscript, nil
 }
 
-// writeMemoryStartText writes the start text of the shared memory into a file of this
-// launch. It creates nothing without a text.
-func writeMemoryStartText(ctx context.Context, opts agent.Options) (*agentdir.Dir, string, error) {
+// prepareClaudeLaunchDirectory stores the shared memory text for a normal
+// launch or provides an isolated configuration directory for a side question.
+func prepareClaudeLaunchDirectory(ctx context.Context, opts agent.Options) (*agentdir.Dir, string, error) {
+	if opts.SideQuestion {
+		directory, err := opts.AgentDirs.New(ctx, *Registration().AgentDir)
+		return directory, "", err
+	}
 	if opts.MemoryStartText == "" {
 		return nil, "", nil
 	}
@@ -396,6 +418,11 @@ func (a *Agent) initializeControl(ctx context.Context, opts agent.Options) error
 	initResp, err := a.sendControlAndWait(ctx, `{"subtype":"initialize"}`, timeout)
 	if err != nil {
 		return fmt.Errorf("initialize: %w", err)
+	}
+	if opts.SideQuestion {
+		if err := a.confirmSideQuestionLaunch(initResp.RawResponse); err != nil {
+			return err
+		}
 	}
 	agent.TraceStartupPhase(opts.AgentID, "after_initialize")
 

@@ -70,6 +70,8 @@ message UserSyncDelta {
   optional UserSettingsDelta user_settings = 6;
   optional WorkersDelta workers = 7;
   LayoutSync layout_sync = 8;
+  // Close facts for replaced tabs that disappeared from the previous layout.
+  repeated LayoutTabChange tab_replacements = 9;
 }
 
 message LayoutSync {

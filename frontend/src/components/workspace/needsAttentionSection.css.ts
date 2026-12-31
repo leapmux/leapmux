@@ -250,6 +250,9 @@ export const open = style({
   },
 })
 
+export const rowDetails = style([open, { cursor: 'inherit' }])
+export const jumpToTab = style({ marginInlineStart: 'auto', marginInlineEnd: 'var(--space-1)', marginBlockEnd: 'var(--space-1)' })
+
 export const symbol = style({
   gridColumn: 1,
   gridRow: 1,

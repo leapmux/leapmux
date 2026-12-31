@@ -5,6 +5,7 @@ import type { NativeStartupWrapper } from '../helpers/nativeStartupWrapper'
 import type { NativeWorker } from '../helpers/nativeWorker'
 import type { RpcMark } from '../helpers/timingFixture'
 import { expect } from '@playwright/test'
+import { capturePhase2 } from '../../../scripts/site-media/phase2'
 import { AgentInputQueuePauseReason, AgentInputState, WorkerAgentInputService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { procedureOf } from '../../../src/lib/rpcProcedure'
 import { codexTest } from '../codex-fixtures'
@@ -267,6 +268,9 @@ codexTest('recovers after approval when the refresh token expires and the same a
     // and tries it before the refresh exchange reports permanent rejection.
     await sendFailingTurn(context, auth, 'Turn whose login cannot refresh.', ['old-1', 'expired'])
     expectContentGenerations(auth, refusedBefore, ['old-1', 'expired'])
+    const warning = page.getByTestId('queue-pause-banner').filter({ visible: true })
+    await expect(warning.getByRole('button', { name: 'Failover…' })).toBeVisible()
+    await capturePhase2(warning, 'login-recovery-banner')
 
     // A fresh login exists. Approval replaces the process and delivers the queued input once.
     auth.login(CODEX_AUTH_SAME_ACCOUNT)

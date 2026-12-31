@@ -151,6 +151,8 @@ export interface OpenWorkerPrivateEventStreamOpts {
   onAutomationRemoved?: (automationId: string, meta: WorkerPrivateEventMeta) => void
   /** The runs of one Automation changed. No bootstrap replays it. */
   onAutomationRunsChanged?: (automationId: string, meta: WorkerPrivateEventMeta) => void
+  onBrowserProfilesChanged?: (meta: WorkerPrivateEventMeta) => void
+  onNotificationChannelsChanged?: (meta: WorkerPrivateEventMeta) => void
   /**
    * Optional callback for `TabPayloadRegistered` events — fires both
    * during the bootstrap replay and on live updates. Idempotent on the
@@ -574,6 +576,12 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                 break
               case 'automationRunsChanged':
                 opts.onAutomationRunsChanged?.(u.value.automationId, meta)
+                break
+              case 'browserProfilesChanged':
+                opts.onBrowserProfilesChanged?.(meta)
+                break
+              case 'notificationChannelsChanged':
+                opts.onNotificationChannelsChanged?.(meta)
                 break
               case undefined:
                 throw new Error('Missing private state update')

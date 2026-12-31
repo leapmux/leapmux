@@ -51,9 +51,11 @@ type Agent struct {
 	providerkit.Process
 	providerkit.Correlator[string]
 
-	sink       agent.ProviderServices
-	workingDir string
-	directory  *agentdir.Dir
+	sink             agent.ProviderServices
+	workingDir       string
+	directory        *agentdir.Dir
+	sideQuestion     bool
+	sideQuestionText func(string)
 
 	// nextReqID mints the command ids.
 	nextReqID atomic.Int64

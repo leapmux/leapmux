@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 能看到和不能看到的内容，为什么加密无法在 Hub 被攻陷时保护您，以及智能体、标签页和 SSH 机器可以访问的内容。"
 type: docs
 weight: 1
-source_blob: d3aee2e4db2b8d9ea23490986e5ca158751fddb0
+source_blob: 62b050cd5feccfac801c934515456cce13ec5bba
 ---
 
 本页说明 Hub 能看到哪些内容、加密无法防范哪些风险，以及智能体可以访问哪些内容。Hub 是位于应用与您的机器之间的服务器。LeapMux 主页将其称为中继服务器。
@@ -47,6 +47,7 @@ flowchart LR
 | 某个工作空间是否固定了文件夹，以及该文件夹位于哪个 Worker 上 | 该文件夹的路径 |
 | 您的账户偏好设置，以及您的哪个客户端处于活动状态 | 您的 token 用量和费用 |
 | 客户端何时请求 Hub 关闭您其他设备上的设置提醒 | Worker 上的哪些文件需要修复 |
+| Webhook 接入元数据（目标 Worker、事件 ID、时间戳和密文大小），以及哪个 Worker 持有消息监听租约 | Sealed Mailbox webhook 载荷、Web Push 通知文本，以及消息渠道的令牌、目标和允许列表 |
 | 每条加密消息的时间和大小 | 任何加密消息的内容 |
 
 ### LeapMux 如何保护工作空间标题 {#how-leapmux-protects-workspace-titles}
@@ -161,7 +162,8 @@ LeapMux 会检查两种身份，两者不能相互替代：
   - 启动器会在您启动前显示权限，`leapmux role get` 也会输出权限。`leapmux agent open --role <role>` 只有在智能体启动后才会输出说明；通过 `leapmux workspace apply`、分叉或自动化启动时，不会输出任何说明。
   - 智能体可以写入 `.leapmux/conf/roles.yaml`，然后使用其中的角色启动另一个智能体。该命令的审批请求只会显示角色的名称，而不会显示其权限。
 - **自动化：**\ 检查命令的输出和 **Run Now with Text…** 的文本在传给智能体时会标记为数据。该标记不能保护智能体免受植入不受信任文本中的指令影响，因此检查命令切勿输出陌生人的文本。请参阅[检查与条件](/docs/automations/checks/)。
-- **网页：**\ 浏览器标签页在 Worker 所在的机器上运行，可以访问该机器的网络。当您在其中登录时，智能体可以读取您发送的内容，包括[密码](/docs/workspace/browser/#sign-in-for-an-agent)。
+- **网页与持久化 profile：**\ 浏览器标签页在 Worker 所在的机器上运行，可以访问该机器的网络。当您在其中登录时，智能体可以读取您发送的内容，包括[密码](/docs/workspace/browser/#sign-in-for-an-agent)。在您将控制权交给智能体之前，智能体无法查看或控制使用持久化 profile 的浏览器标签页；在您将标签页交还后，智能体可以访问该 profile 的页面和 cookie，直到您收回控制权或关闭该标签页。
+- **外部通知集成：**\ 为设备订阅 **Web Push** 后，每个已订阅的 Worker 会直接向您浏览器厂商的推送端点发送采用 RFC 8291 加密的推送载荷，Hub 无法看到通知文本。为 Slack、Discord 或 Telegram 启用 **Messaging channel** 后，每个在线的 Worker 会通过 HTTPS REST 将其自身配置的提醒标题、摘要，以及不涉及机密信息的审批请求和问题直接发送到该外部平台，同时由单个处于活动状态的监听 Worker 接收该平台上允许列表中的用户 ID 发来的回复，并将其路由到拥有该请求的 Worker。要求提供机密信息的请求绝不包含审批按钮，只会发送链接。
 
 ## 相关页面 {#related}
 

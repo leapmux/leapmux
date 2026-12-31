@@ -35,6 +35,16 @@ The list normally skips [muted and delegated tabs](/docs/workspace/tabs/#tab-not
 - A delegated child waits for permission or an answer and its parent stops or stays idle.
 - An [Automation run](/docs/automations/runs/#notifications-and-attention) waits for your answer, even if you muted its tab.
 
+## Open Overview
+
+Press `⇧⌘M` / `Ctrl+Shift+M`, choose **Toggle Overview** in the command palette, or choose **Overview** in the workspace section menu. Choose **Current Workspace** or **All Workspaces** to change what it shows.
+
+Overview combines the items that need you, the agents that are working, and a digest of recent activity. In **Since you were away (digest)**, choose **Last Visit**, **1h**, **24h**, or **7d**. The digest counts finished turns, to-dos, Automation runs, and recorded usage from online Workers.
+
+{{< screenshot src="workspace-overview" alt="Overview with the Needs attention, Active & working, and Since you were away (digest) sections." >}}
+
+Use `leapmux tree` for live state and `leapmux digest --since 24h` for recent activity from the command line.
+
 ## Answer an agent
 
 Read the command or file name below the tab title before you decide.

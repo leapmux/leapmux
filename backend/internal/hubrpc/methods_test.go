@@ -65,6 +65,7 @@ func TestRegistry_KnowsEverySupportedMethod(t *testing.T) {
 		leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
 		leapmuxv1connect.WorkerManagementServiceGetWorkerInventoryProcedure,
 		leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure,
+		leapmuxv1connect.WorkerManagementServiceGetWorkerPublicKeysProcedure,
 	}
 	for _, procedure := range expected {
 		desc, err := hubrpc.Lookup(procedure)

@@ -223,7 +223,7 @@ func TestPrivateEventsBus_CoalescesStateAndRemovalOverwritesLevel(t *testing.T) 
 		}, "", 0)
 	}
 	bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: "agent-2", Title: "live"}, "", 0)
-	bus.PublishAgentRemoved(owner, "agent-2")
+	bus.PublishAgentRemoved(owner, &leapmuxv1.AgentStateRemoved{AgentId: "agent-2"})
 	close(releaseSnapshot)
 
 	require.Eventually(t, func() bool {
@@ -835,6 +835,12 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 		}},
 		"automation_runs_changed": {Update: &leapmuxv1.WorkerStateUpdate_AutomationRunsChanged{
 			AutomationRunsChanged: &leapmuxv1.AutomationRunsChanged{AutomationId: "automation"},
+		}},
+		"browser_profiles_changed": {Update: &leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged{
+			BrowserProfilesChanged: &leapmuxv1.BrowserProfilesChanged{},
+		}},
+		"notification_channels_changed": {Update: &leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged{
+			NotificationChannelsChanged: &leapmuxv1.NotificationChannelsChanged{},
 		}},
 	}
 

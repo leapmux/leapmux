@@ -38,6 +38,10 @@ const TWO_SPELLINGS = new Set([
   'earlier versions',
   // The fallback name of a gone level, and the title prefix of a notice card.
   'deleted role',
+  // The menu item opens the list, and the stat label in Overview is in sentence case.
+  'automation runs',
+  // The field of the failover dialog, and the menu that chooses the recipient of review drafts.
+  'target agent',
 ])
 
 /** The texts that a button or a title shows and that are not the name of an action. */
@@ -53,6 +57,8 @@ const NOT_AN_ACTION = new Set([
   'p1',
   'vs Staged',
   'vs Working',
+  // The exact slash command that the button opens.
+  '/btw',
   // The header of a table column. Its button sorts the column.
   'Cache hit',
   'Est. cost',

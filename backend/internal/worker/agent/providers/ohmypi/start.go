@@ -172,6 +172,11 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	if err := opts.ValidateSessionSource(); err != nil {
 		return nil, err
 	}
+	if opts.SideQuestion {
+		if opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) > 0 || opts.LoginShell {
+			return nil, errors.New("the Oh My Pi side question requires an isolated launch without resume, fork, additional directories, or a login shell")
+		}
+	}
 	if opts.AgentDirs == nil {
 		return nil, fmt.Errorf("the Oh My Pi provider requires the Worker's private agent directories")
 	}
@@ -224,7 +229,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	// Native goals otherwise continue only in interactive mode. This overlay changes
 	// this process alone and leaves the user's persistent configuration untouched.
 	configPath := filepath.Join(directory.Path(), "config.yml")
-	configuration := map[string]any{"goal": map[string]any{"enabled": true, "continuationModes": []string{"rpc"}}}
+	configuration := map[string]any{"goal": map[string]any{"enabled": !opts.SideQuestion, "continuationModes": []string{"rpc"}}}
 	if outputStyle != outputStyleGroup.DefaultValue {
 		configuration["personality"] = outputStyle
 	}
@@ -235,11 +240,20 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	if err := os.WriteFile(configPath, configBytes, 0o600); err != nil {
 		return failPrepare(fmt.Errorf("write the Oh My Pi runtime configuration: %w", err))
 	}
-	steerExtension, steerBridge, err := writeOMPSteerBridge(directory.Path(), opts.AdditionalDirs...)
-	if err != nil {
-		return failPrepare(err)
+	var (
+		steerBridge ompSteerBridge
+		baseArgs    []string
+	)
+	if opts.SideQuestion {
+		baseArgs = append(launchArgs(opts, nil), "--no-session", "--no-tools", "--tools", "read", "--no-extensions", "--config", configPath)
+	} else {
+		var steerExtension string
+		steerExtension, steerBridge, err = writeOMPSteerBridge(directory.Path(), opts.AdditionalDirs...)
+		if err != nil {
+			return failPrepare(err)
+		}
+		baseArgs = append(launchArgs(opts, resume), "--config", configPath, "--extension", steerExtension)
 	}
-	baseArgs := append(launchArgs(opts, resume), "--config", configPath, "--extension", steerExtension)
 
 	a, cleanup, err := launchOhMyPi(ctx, opts, sink, clock, ohMyPiLaunchSpec{
 		baseArgs:            baseArgs,
@@ -300,7 +314,9 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	a.resumeFrames.Release()
 	a.clearSuppressedPlanCommandOutput()
 	a.startupSnapshot.Store(false)
-	a.refreshSessionStatsAsync()
+	if !opts.SideQuestion {
+		a.refreshSessionStatsAsync()
+	}
 	return a, nil
 }
 
@@ -354,16 +370,18 @@ func launchOhMyPi(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 
 	a := &Agent{
 		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
-		directory:     spec.directory,
-		Process:       providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "omp", ShutdownGrace: registration.ShutdownGrace, Clock: clock}, pipes, ctx, cancel),
-		sink:          agent.NewModelProgressResetSink(sink),
-		workingDir:    opts.WorkingDir,
-		ready:         make(chan readyFrame, 1),
-		model:         opts.Model(),
-		thinkingLevel: opts.Effort(),
-		approvalMode:  launchApprovalMode(opts),
-		outputStyle:   spec.outputStyle,
-		steerBridge:   spec.steerBridge,
+		directory:        spec.directory,
+		Process:          providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "omp", ShutdownGrace: registration.ShutdownGrace, Clock: clock}, pipes, ctx, cancel),
+		sink:             agent.NewModelProgressResetSink(sink),
+		workingDir:       opts.WorkingDir,
+		sideQuestion:     opts.SideQuestion,
+		sideQuestionText: opts.SideQuestionText,
+		ready:            make(chan readyFrame, 1),
+		model:            opts.Model(),
+		thinkingLevel:    opts.Effort(),
+		approvalMode:     launchApprovalMode(opts),
+		outputStyle:      spec.outputStyle,
+		steerBridge:      spec.steerBridge,
 	}
 	a.startupSnapshot.Store(true)
 

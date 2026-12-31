@@ -1,6 +1,7 @@
 syntax = "proto3";
 package leapmux.v1;
 
+import "google/protobuf/timestamp.proto";
 import "leapmux/v1/access.proto";
 
 // WorkerBrowserService drives the Chromium that a Worker runs for its BROWSER
@@ -92,6 +93,19 @@ service WorkerBrowserService {
   // Captures a multi-viewport screenshot matrix payload for a browser tab so
   // cross-Worker callers can publish it as a Markdown artifact.
   rpc CaptureBrowserViewportMatrix(CaptureBrowserViewportMatrixRequest) returns (CaptureBrowserViewportMatrixResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
+  }
+
+  rpc ListBrowserProfiles(ListBrowserProfilesRequest) returns (ListBrowserProfilesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
+  }
+  rpc CreateBrowserProfile(CreateBrowserProfileRequest) returns (CreateBrowserProfileResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
+  }
+  rpc UpdateBrowserProfile(UpdateBrowserProfileRequest) returns (UpdateBrowserProfileResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
+  }
+  rpc DeleteBrowserProfile(DeleteBrowserProfileRequest) returns (DeleteBrowserProfileResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
   }
 }
@@ -242,6 +256,10 @@ message BrowserState {
   string restart_id = 18;
   // The current picker activation ID, or empty when the picker is off.
   string picker_activation_id = 19;
+  string profile_id = 20;
+  string profile_name = 21;
+  string bound_agent_id = 22;
+  string profile_session_id = 23;
 }
 
 // ---- WatchBrowser ---------------------------------------------------------------
@@ -369,6 +387,8 @@ message SetBrowserControlRequest {
   string tab_id = 1;
   // USER takes control; AGENT hands it back.
   BrowserController controller = 2;
+  string expected_bound_agent_id = 3;
+  string expected_profile_session_id = 4;
 }
 
 message SetBrowserControlResponse {
@@ -828,6 +848,8 @@ message BrowserTabSummary {
   // session is suspended or unavailable.
   repeated BrowserPage pages = 8;
   string active_page_id = 9;
+  string profile_id = 10;
+  string profile_name = 11;
 }
 
 message ListBrowserTabsResponse {
@@ -1189,3 +1211,19 @@ message CaptureBrowserViewportMatrixResponse {
   int32 viewport_width = 5;
   int32 viewport_height = 6;
 }
+
+message BrowserProfile {
+  string id = 1;
+  string name = 2;
+  string active_tab_id = 3; // Empty when no open browser tab uses this profile.
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+message ListBrowserProfilesRequest {}
+message ListBrowserProfilesResponse { repeated BrowserProfile profiles = 1; }
+message CreateBrowserProfileRequest { string name = 1; }
+message CreateBrowserProfileResponse { BrowserProfile profile = 1; }
+message UpdateBrowserProfileRequest { string profile_id = 1; string name = 2; }
+message UpdateBrowserProfileResponse { BrowserProfile profile = 1; }
+message DeleteBrowserProfileRequest { string profile_id = 1; }
+message DeleteBrowserProfileResponse {}

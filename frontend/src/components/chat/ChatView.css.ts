@@ -680,3 +680,22 @@ export const editorPanelWrapper = style({
   flexShrink: 0,
   backgroundColor: 'var(--background)',
 })
+
+export const infoAttemptLink = style({
+  display: 'inline',
+  padding: 0,
+  height: 'auto',
+  minHeight: 0,
+  fontSize: 'inherit',
+  lineHeight: 'inherit',
+  fontWeight: 'inherit',
+  verticalAlign: 'baseline',
+  color: 'var(--primary)',
+  background: 'transparent',
+  border: 'none',
+  textDecoration: 'underline',
+  selectors: {
+    '&:hover': { background: 'transparent' },
+    '&:focus-visible': { outline: '2px solid var(--ring)', outlineOffset: '2px' },
+  },
+})

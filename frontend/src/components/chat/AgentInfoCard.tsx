@@ -52,6 +52,7 @@ export interface AgentInfoCardProps {
    * row, as the store holds no info for the worker yet.
    */
   workerName?: string
+  onPreviousAttempt?: ((agentId: string) => void) | undefined
 }
 
 export function formatAgentSessionIdForDisplay(agentProvider: AgentProvider | undefined, sessionId: string): string {
@@ -257,6 +258,20 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
             </span>
           </div>
         )}
+      </Show>
+      <Show when={(agent()?.attemptNumber ?? 0) > 1}>
+        <div class={styles.infoRow} data-testid="info-row-attempt">
+          <span class={styles.infoLabel}>Attempt</span>
+          <span class={styles.infoValueText}>
+            {agent()?.attemptNumber}
+            <Show when={agent()?.replacesAgentId && props.onPreviousAttempt}>
+              {' · '}
+              <button class={styles.infoAttemptLink} type="button" onClick={() => props.onPreviousAttempt?.(agent()!.replacesAgentId)} data-testid="previous-agent-attempt">
+                Previous Attempt
+              </button>
+            </Show>
+          </span>
+        </div>
       </Show>
       <Show when={workerName()} keyed>
         {workerName => (

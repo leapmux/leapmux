@@ -31,15 +31,17 @@ type Agent struct {
 	replies           providerkit.NativeReplyLedger
 	pendingSteers     []*pendingCommandCodeSteer
 	// dispatchMu guards the error while the next native row determines whether it repeats.
-	pendingRunError *agent.CapturedTranscript
-	clock           quartz.Clock
-	directory       *agentdir.Dir // Private. It is nil in a test without a process.
-	bridgeSecret    string
-	bridge          *providerkit.HTTPEndpoint
-	cleanupOnce     sync.Once
-	outputDone      chan struct{}
-	workingDir      string
-	homeDir         string
+	pendingRunError  *agent.CapturedTranscript
+	clock            quartz.Clock
+	directory        *agentdir.Dir // Private. It is nil in a test without a process.
+	bridgeSecret     string
+	bridge           *providerkit.HTTPEndpoint
+	cleanupOnce      sync.Once
+	outputDone       chan struct{}
+	workingDir       string
+	homeDir          string
+	sideQuestion     bool
+	sideQuestionText func(string)
 
 	// Mu guards the session, turn, settings, tool and child state below.
 	sessionID string

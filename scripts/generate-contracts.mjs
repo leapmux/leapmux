@@ -111,6 +111,8 @@ export const WIRE_GO_NAMES = {
   closeReasonControlFlood: 'CloseReasonControlFlood',
   wsRouteUserEvents: 'WSRouteUserEvents',
   wsRouteChannel: 'WSRouteChannel',
+  automationDoorbellPath: 'AutomationDoorbellPath',
+  automationMailboxPath: 'AutomationMailboxPath',
   wsParamWorkspaceIds: 'WSParamWorkspaceIDs',
   wsParamClientId: 'WSParamClientID',
   wsParamLayoutSync: 'WSParamLayoutSync',
@@ -156,6 +158,8 @@ export const WIRE_TS_NAMES = {
   closeReasonControlFlood: 'CLOSE_REASON_CONTROL_FLOOD',
   wsRouteUserEvents: 'WS_USER_EVENTS_ROUTE',
   wsRouteChannel: 'WS_CHANNEL_ROUTE',
+  automationDoorbellPath: 'AUTOMATION_DOORBELL_PATH',
+  automationMailboxPath: 'AUTOMATION_MAILBOX_PATH',
   wsParamWorkspaceIds: 'WS_PARAM_WORKSPACE_IDS',
   wsParamClientId: 'WS_PARAM_CLIENT_ID',
   wsParamLayoutSync: 'WS_PARAM_LAYOUT_SYNC',
@@ -202,6 +206,8 @@ function flattenWire(w, d) {
     closeReasonControlFlood: w.closeReasons.controlFlood,
     wsRouteUserEvents: w.ws.routes.userEvents,
     wsRouteChannel: w.ws.routes.channel,
+    automationDoorbellPath: w.automationWebhookRoutes.doorbell,
+    automationMailboxPath: w.automationWebhookRoutes.mailbox,
     wsParamWorkspaceIds: w.ws.queryParams.workspaceIds,
     wsParamClientId: w.ws.queryParams.clientId,
     wsParamLayoutSync: w.ws.queryParams.layoutSync,
@@ -6895,6 +6901,14 @@ ${goConstBlock([
     value: jsonString(flat.wsRouteChannel),
   },
   {
+    name: WIRE_GO_NAMES.automationDoorbellPath,
+    value: jsonString(flat.automationDoorbellPath),
+  },
+  {
+    name: WIRE_GO_NAMES.automationMailboxPath,
+    value: jsonString(flat.automationMailboxPath),
+  },
+  {
     name: WIRE_GO_NAMES.wsParamWorkspaceIds,
     value: jsonString(flat.wsParamWorkspaceIds),
   },
@@ -7010,6 +7024,8 @@ ${line('closeReasonControlFlood')}
 // spell the same vocabulary.
 ${line('wsRouteUserEvents')}
 ${line('wsRouteChannel')}
+${line('automationDoorbellPath')}
+${line('automationMailboxPath')}
 ${line('wsParamWorkspaceIds')}
 ${line('wsParamClientId')}
 ${line('wsParamLayoutSync')}

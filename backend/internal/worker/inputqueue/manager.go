@@ -312,7 +312,9 @@ func (m *Manager) mutateAndDrain(agentID string, mutate func() (Snapshot, bool, 
 		return snapshot, err
 	}
 	if changed {
-		m.scheduleDrain(agentID)
+		if !snapshot.Paused || snapshot.SteersAnswerAutomatically || snapshot.preemptionWaits() {
+			m.scheduleDrain(agentID)
+		}
 		return snapshot, nil
 	}
 	// A mutation that moved nothing still restarts a drain loop that a store
@@ -698,12 +700,12 @@ func (m *Manager) BeginEdit(ctx context.Context, agentID, inputID, clientID stri
 	defer m.endActivity()
 	var text string
 	var attachments []Attachment
-	snapshot, err := m.mutateLocked(agentID, func() (Snapshot, bool, error) {
+	snapshot, err := m.mutateLocked(agentID, m.publicQueueMutation(ctx, agentID, func() (Snapshot, error) {
 		var inner Snapshot
 		var innerErr error
 		inner, text, attachments, innerErr = m.store.BeginEdit(ctx, agentID, inputID, clientID, takeover)
-		return inner, true, innerErr
-	})
+		return inner, innerErr
+	}))
 	return snapshot, text, attachments, err
 }
 
@@ -718,27 +720,39 @@ func (m *Manager) Update(ctx context.Context, request UpdateRequest) (Snapshot, 
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return Snapshot{}, err
 	}
-	return m.mutateAndDrain(request.AgentID, alwaysChanged(func() (Snapshot, error) {
+	return m.mutateAndDrain(request.AgentID, m.publicQueueMutation(ctx, request.AgentID, func() (Snapshot, error) {
 		return m.store.Update(ctx, request)
 	}))
 }
 
 func (m *Manager) CancelEdit(ctx context.Context, agentID, inputID, clientID string) (Snapshot, error) {
-	return m.mutateAndDrain(agentID, alwaysChanged(func() (Snapshot, error) {
+	return m.mutateAndDrain(agentID, m.publicQueueMutation(ctx, agentID, func() (Snapshot, error) {
 		return m.store.CancelEdit(ctx, agentID, inputID, clientID)
 	}))
 }
 
 func (m *Manager) Delete(ctx context.Context, agentID, inputID string) (Snapshot, error) {
-	return m.mutateAndDrain(agentID, alwaysChanged(func() (Snapshot, error) {
+	return m.mutateAndDrain(agentID, m.publicQueueMutation(ctx, agentID, func() (Snapshot, error) {
 		return m.store.Delete(ctx, agentID, inputID)
 	}))
 }
 
 func (m *Manager) Move(ctx context.Context, agentID, inputID, beforeInputID string) (Snapshot, error) {
-	return m.mutateAndDrain(agentID, alwaysChanged(func() (Snapshot, error) {
+	return m.mutateAndDrain(agentID, m.publicQueueMutation(ctx, agentID, func() (Snapshot, error) {
 		return m.store.Move(ctx, agentID, inputID, beforeInputID)
 	}))
+}
+
+// publicQueueMutation runs after the queue coordinator is locked. Internal
+// archive and retirement operations never enter this admission path.
+func (m *Manager) publicQueueMutation(ctx context.Context, agentID string, mutate func() (Snapshot, error)) func() (Snapshot, bool, error) {
+	return func() (Snapshot, bool, error) {
+		if err := m.store.checkFailoverMutationAdmission(ctx, agentID); err != nil {
+			return Snapshot{}, false, err
+		}
+		snapshot, err := mutate()
+		return snapshot, true, err
+	}
 }
 
 func (m *Manager) SetPaused(ctx context.Context, agentID string, paused bool) (Snapshot, error) {
@@ -752,6 +766,10 @@ func (m *Manager) SetPaused(ctx context.Context, agentID string, paused bool) (S
 		reason = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL
 	}
 	c.mu.Lock()
+	if err := m.store.checkFailoverMutationAdmission(ctx, agentID); err != nil {
+		c.mu.Unlock()
+		return Snapshot{}, err
+	}
 	var snapshot Snapshot
 	var err error
 	if !paused && c.restart.manual() {
@@ -880,7 +898,7 @@ func (m *Manager) Retry(ctx context.Context, agentID, inputID string, confirmUnc
 		if c.retired || c.forkReaders != 0 {
 			return ErrConflict
 		}
-		return nil
+		return m.store.checkFailoverMutationAdmission(ctx, agentID)
 	}
 	c.mu.Lock()
 	if err := check(); err != nil {
@@ -1022,6 +1040,10 @@ func (m *Manager) Steer(ctx context.Context, agentID, inputID string) (Snapshot,
 	}
 	supported := m.dispatcher != nil && m.dispatcher.SupportsSteering(agentID)
 	c.mu.Lock()
+	if err := m.store.checkFailoverMutationAdmission(ctx, agentID); err != nil {
+		c.mu.Unlock()
+		return Snapshot{}, err
+	}
 	if c.restart.manual() {
 		c.mu.Unlock()
 		return Snapshot{}, ErrPlannedRestart
@@ -1400,6 +1422,10 @@ func (m *Manager) Preempt(ctx context.Context, agentID, inputID string) (Preempt
 	}
 	supported := m.dispatcher != nil && m.dispatcher.SupportsPreemption(agentID)
 	c.mu.Lock()
+	if err := m.store.checkFailoverMutationAdmission(ctx, agentID); err != nil {
+		c.mu.Unlock()
+		return PreemptResult{}, err
+	}
 	if c.restart.manual() {
 		c.mu.Unlock()
 		return PreemptResult{}, ErrPlannedRestart
@@ -1518,6 +1544,10 @@ func (m *Manager) Advance(ctx context.Context, agentID string, hasRecovery func(
 
 	c := m.coordinator(agentID)
 	c.mu.Lock()
+	if err := m.store.checkFailoverMutationAdmission(ctx, agentID); err != nil {
+		c.mu.Unlock()
+		return Snapshot{}, err
+	}
 	if c.retired || c.restart.manual() || c.advancing || c.forkReaders != 0 {
 		snapshot, err := m.store.Snapshot(ctx, agentID)
 		c.applyForkHold(snapshot)
@@ -1729,6 +1759,9 @@ func (m *Manager) beginRestart(ctx context.Context, agentID string, kind restart
 		} else if snapshot.Dispatching {
 			refusal = ErrConflict
 		}
+	}
+	if refusal == nil {
+		refusal = m.store.checkFailoverMutationAdmission(ctx, agentID)
 	}
 	if refusal != nil {
 		c.mu.Unlock()
@@ -2232,4 +2265,66 @@ func (m *Manager) SettleUnsentChild(ctx context.Context, agentID string) error {
 	}
 	m.unlockAndPublish(c)
 	return err
+}
+
+// AdmitFailover excludes dispatch and restart while the Worker records ownership
+// of the source. The durable failover record protects the queue after admission.
+func (m *Manager) AdmitFailover(ctx context.Context, sourceID string, claim func() error) error {
+	if !m.beginActivity() {
+		return ErrManagerStopped
+	}
+	defer m.endActivity()
+	c := m.coordinator(sourceID)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.retired || c.restart != nil || c.forkReaders != 0 || c.advancing || c.preempting != 0 {
+		return ErrConflict
+	}
+	select {
+	case <-c.dispatches.DoneChan():
+	default:
+		return ErrConflict
+	}
+	state, err := m.store.restartState(ctx, sourceID)
+	if err != nil {
+		return err
+	}
+	if state.Dispatching {
+		return ErrConflict
+	}
+	return claim()
+}
+
+// MigrateQueueForFailover commits the queue with the caller's other attempt
+// updates while both coordinator locks exclude dispatch.
+func (m *Manager) MigrateQueueForFailover(ctx context.Context, sourceID, successorID string, finish func(*sql.Tx, FailoverQueueTransfer) error) error {
+	if sourceID == successorID {
+		return ErrInvalidInput
+	}
+	if !m.beginActivity() {
+		return ErrManagerStopped
+	}
+	defer m.endActivity()
+	firstID, secondID := sourceID, successorID
+	if firstID > secondID {
+		firstID, secondID = secondID, firstID
+	}
+	first, second := m.coordinator(firstID), m.coordinator(secondID)
+	first.mu.Lock()
+	defer first.mu.Unlock()
+	second.mu.Lock()
+	defer second.mu.Unlock()
+	tx, err := m.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	transfer, err := m.store.MigrateQueueForFailover(ctx, tx, sourceID, successorID)
+	if err != nil {
+		return err
+	}
+	if err := finish(tx, transfer); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

@@ -157,6 +157,11 @@ func openCopilotCatalogSession(ctx context.Context, opts agent.Options, sink age
 }
 
 func startNativeCopilotWithClock(ctx context.Context, opts agent.Options, sink agent.ProviderServices, clock quartz.Clock) (agent.Agent, error) {
+	if opts.SideQuestion {
+		if opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) > 0 || opts.LoginShell {
+			return nil, errors.New("GitHub Copilot side questions require an isolated launch without resume, fork, additional directories, or a login shell")
+		}
+	}
 	a, cleanup, err := openCopilotCatalogSession(ctx, opts, sink, clock)
 	if err != nil {
 		return nil, err
@@ -169,9 +174,11 @@ func startNativeCopilotWithClock(ctx context.Context, opts agent.Options, sink a
 	// process states what it starts with. A session that opens AGAIN takes the same
 	// two steps through prepareNativeSession, which RESTORES the stored values
 	// instead: the session it replaces already settled them.
-	if err := a.registerNativeControlEvents(); err != nil {
-		cleanup()
-		return nil, err
+	if !opts.SideQuestion {
+		if err := a.registerNativeControlEvents(); err != nil {
+			cleanup()
+			return nil, err
+		}
 	}
 	startupSettings := optionmap.Map{}
 	for _, key := range []string{copilotOptionSessionMode, agent.OptionIDPermissionMode} {
@@ -205,9 +212,13 @@ func startNativeCopilotWithClock(ctx context.Context, opts agent.Options, sink a
 	}
 	// A resumed session can already hold an objective. Read it before the first
 	// broadcast so the goal card opens on the stored objective rather than empty.
-	a.refreshNativeGoal(opts.Session.IsResume())
+	if !opts.SideQuestion {
+		a.refreshNativeGoal(opts.Session.IsResume())
+	}
 	a.sink.BroadcastStatusActive(id)
-	a.checkFolderTrustInBackground()
+	if !opts.SideQuestion {
+		a.checkFolderTrustInBackground()
+	}
 	return a, nil
 }
 

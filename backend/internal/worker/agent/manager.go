@@ -78,6 +78,7 @@ type Manager struct {
 	catalogProbes       map[catalogProbeKey]*catalogProbeCall
 	activeCatalogProbes map[*catalogProbeCall]struct{}
 	catalogProbeCache   map[catalogProbeKey]cachedCatalogProbe
+	sideQuestionProbes  map[leapmuxv1.AgentProvider]*sideQuestionProbeState
 	catalogProbeWG      sync.WaitGroup
 
 	// catalogProbeSlots caps how many catalog probes run at once. The model
@@ -126,6 +127,7 @@ func NewManager(registry *Registry, onExit ExitHandler) *Manager {
 		catalogProbes:       make(map[catalogProbeKey]*catalogProbeCall),
 		activeCatalogProbes: make(map[*catalogProbeCall]struct{}),
 		catalogProbeCache:   make(map[catalogProbeKey]cachedCatalogProbe),
+		sideQuestionProbes:  make(map[leapmuxv1.AgentProvider]*sideQuestionProbeState),
 		onExit:              onExit,
 		startupSlots:        newStartupSlots(config.ResolveStartupConcurrency(0)),
 		catalogProbeSlots:   newStartupSlots(config.ResolveStartupConcurrency(0)),
@@ -157,6 +159,27 @@ func (m *Manager) SetStartupConcurrency(n int) {
 
 // errAgentDirsPrepared refuses a second PrepareAgentDirs.
 var errAgentDirsPrepared = errors.New("agent: the agent directories are prepared already")
+
+// StartSideQuestion starts an ephemeral provider without adding it to the live
+// agent registry. The caller owns the resulting process and joins it after use.
+func (m *Manager) StartSideQuestion(ctx context.Context, opts Options, sink ProviderServices) (Agent, error) {
+	reg := m.registry.byProvider[opts.AgentProvider]
+	if reg.SideQuestionOptions == nil {
+		return nil, errors.New("this agent does not support read-only side questions")
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, ErrManagerClosed
+	}
+	opts.AgentDirs = m.agentDirs
+	m.mu.Unlock()
+	opts.SideQuestion = true
+	opts.SkipGitExclude = true
+	opts.LoginShell = false
+	opts.Options = reg.SideQuestionOptions(opts.Options)
+	return reg.Start(ctx, opts, sink)
+}
 
 // PrepareAgentDirs prepares the private directories of this worker's agents,
 // with the spec of each provider that the registry states one for, and with a
@@ -1539,11 +1562,21 @@ func (m *Manager) StopAll(timeout time.Duration) []string {
 		delete(m.activeCatalogProbes, probe)
 	}
 	clear(m.catalogProbes)
+	sideQuestionCancels := make([]context.CancelFunc, 0, len(m.sideQuestionProbes))
+	for _, state := range m.sideQuestionProbes {
+		if state.cancel != nil {
+			sideQuestionCancels = append(sideQuestionCancels, state.cancel)
+			state.cancel = nil
+		}
+	}
 	m.mu.Unlock()
 
 	for _, probe := range activeProbes {
 		probe.closedByStopAll.Store(true)
 		probe.cancel()
+	}
+	for _, cancel := range sideQuestionCancels {
+		cancel()
 	}
 
 	var drain drain.Counter

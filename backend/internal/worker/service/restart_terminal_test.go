@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/terminput"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/eventjournal"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
@@ -842,6 +843,8 @@ func TestRestartTerminal_RejectsAClosedRowBeforeTheShellStarts(t *testing.T) {
 }
 
 func (f *fakeRemoteIPC) HoldDelegation(userid.UserID) func() { return func() {} }
+func (f *fakeRemoteIPC) RewriteCallingAgent(userid.UserID, string, string, channel.CallingAgent) {
+}
 
 func TestRestartTerminalGuardsSelectedWorktree(t *testing.T) {
 	t.Parallel()

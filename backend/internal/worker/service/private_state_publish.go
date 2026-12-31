@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/validate"
@@ -325,6 +327,7 @@ func (svc *Service) publishAgentControls(ctx context.Context, agentID string) {
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ClosedAt.Valid) {
 		svc.PrivateEvents.PublishAgentControls(owner, agentID, nil)
+		svc.Notifications.ObservePrompts(owner, agentID, "", "", nil)
 		return
 	}
 	if err != nil {
@@ -341,6 +344,7 @@ func (svc *Service) publishAgentControls(ctx context.Context, agentID string) {
 		return
 	}
 	svc.PrivateEvents.PublishAgentControls(owner, agentID, controls)
+	svc.Notifications.ObservePrompts(owner, agentID, cmp.Or(row.Title, "Agent needs a response"), notificationTabLink(agentID), controls)
 }
 
 // optionValuesForAgent returns the compact map of active option values for a
@@ -487,9 +491,28 @@ func (svc *Service) agentStateLevelWithFacts(ctx context.Context, a *db.Agent, i
 			inputs.presets[a.AgentProvider] = catalog
 		}
 	}
+	var failedTurnSeq uint64
+	var failedTurnSummary string
+	if !a.ParentAgentID.Valid && !svc.Output.TurnActive(a.ID) {
+		if startupError != "" {
+			failedTurnSummary = strings.Join(strings.Fields(startupError), " ")
+		} else if exited, ok := svc.failoverProcessExits.Load(a.ID); ok {
+			failedTurnSeq, failedTurnSummary = exited.(uint64), "The agent process stopped unexpectedly."
+		} else if signal, err := svc.Queries.GetLatestAgentTurnSignal(ctx, db.GetLatestAgentTurnSignalParams{
+			AgentID: a.ID, AgentError: workerdb.OptionalStorageEnum(leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR),
+			TurnEnd: workerdb.OptionalStorageEnum(leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END),
+			Failed:  workerdb.OptionalStorageEnum(leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR), UserSource: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+		}); err == nil && ((signal.Completion != nil && *signal.Completion == leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR) ||
+			signal.LandmarkKind != nil && *signal.LandmarkKind == leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR) {
+			failedTurnSeq, failedTurnSummary = uint64(signal.Seq), "The agent turn failed."
+		}
+	}
 	level := &leapmuxv1.AgentStateLevel{
-		AgentId:                a.ID,
-		Provider:               a.AgentProvider,
+		FailedTurnSeq: failedTurnSeq, FailedTurnSummary: failedTurnSummary,
+		AgentId:              a.ID,
+		Provider:             a.AgentProvider,
+		SupportsSideQuestion: svc.Agents.OffersSideQuestion(a.AgentProvider),
+		ReplacesAgentId:      a.ReplacesAgentID, ReplacedByAgentId: a.ReplacedByAgentID, AttemptNumber: uint32(a.AttemptNumber),
 		Status:                 derived.status,
 		PublishedActivityState: publishedState,
 		SettleSeq:              settleSeq,
@@ -565,7 +588,13 @@ func (svc *Service) publishAgentState(ctx context.Context, agentID, clientID str
 
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ClosedAt.Valid) {
-		svc.PrivateEvents.PublishAgentRemoved(owner, agentID)
+		removal := &leapmuxv1.AgentStateRemoved{AgentId: agentID}
+		if row.ReplacedByAgentID != "" {
+			if _, err := svc.agentAttemptCreation(ctx, owner, agentID); err == nil {
+				removal.ReplacedByAgentId = row.ReplacedByAgentID
+			}
+		}
+		svc.PrivateEvents.PublishAgentRemoved(owner, removal)
 		return
 	}
 	if err != nil {
@@ -817,6 +846,10 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 		return caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ)
 	case automationsDomain:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ)
+	case browserProfilesDomain:
+		return caller.IsLiveDirectAccount() && caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ)
+	case notificationChannelsDomain:
+		return caller.IsLiveDirectAccount() && caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_ADMIN)
 	default:
 		return false
 	}
@@ -882,7 +915,11 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 		if err != nil {
 			return false
 		}
-		return callerReadsTabType(caller, tabType)
+		return callerReadsTabType(caller, tabType) && browserProfilePayloadVisible(caller, v.TabPayloadRegistered.GetPayload())
+	case *leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged:
+		return privateDomainAllowed(caller, browserProfilesDomain)
+	case *leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged:
+		return privateDomainAllowed(caller, notificationChannelsDomain)
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRevoked:
 		tabType := v.TabPayloadRevoked.GetTabType()
 		if tabcreation.IsArtifactViewerTabType(tabType) {
@@ -1284,8 +1321,18 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		res.payloadsIncomplete = payloads.incomplete
 		res.priorityPayloadPresent = payloads.priorityPresent
 		for _, u := range payloads.updates {
-			appendUpdate(u)
+			if browserProfilePayloadVisible(caller, u.GetTabPayloadRegistered().GetPayload()) {
+				appendUpdate(u)
+			}
 		}
+	}
+	if wantDomain(browserProfilesDomain) {
+		captureVersions(browserProfilesDomain)
+		appendUpdate(&leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged{BrowserProfilesChanged: &leapmuxv1.BrowserProfilesChanged{}}})
+	}
+	if wantDomain(notificationChannelsDomain) {
+		captureVersions(notificationChannelsDomain)
+		appendUpdate(&leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged{NotificationChannelsChanged: &leapmuxv1.NotificationChannelsChanged{}}})
 	}
 
 	// Tab statuses.

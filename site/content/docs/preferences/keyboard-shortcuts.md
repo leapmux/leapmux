@@ -164,6 +164,7 @@ These keys work in the launcher, the form that opens an agent, a terminal, or a 
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Makes two columns. |
 | Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
 | Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Shows working agents, items that need attention, and the digest. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | For agent and terminal tabs. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | For agent and terminal tabs. |
 

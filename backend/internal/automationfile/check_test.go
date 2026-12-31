@@ -98,7 +98,7 @@ func TestRead_SaysTheLineOfEachWrongValue(t *testing.T) {
 		"an empty list of events":      {"name: x\ninstruction: x\nevents: []\n", []string{"line 3: An Automation needs at least one event."}},
 		"events without a value":       {"name: x\ninstruction: x\nevents:\n", []string{"line 3: An Automation needs at least one event."}},
 		"21 events":                    {"name: x\ninstruction: x\nevents:\n" + strings.Repeat("  - {time: daily 09:00, title: x}\n", 20) + "  - time: daily 09:00\n", manyTitles()},
-		"an event of no kind":          {"name: x\ninstruction: x\nevents:\n  - title: x\n", []string{"line 4: An event needs a time or a check."}},
+		"an event of no kind":          {"name: x\ninstruction: x\nevents:\n  - title: x\n", []string{"line 4: An event needs a time, a check, or a webhook."}},
 		"an event of two kinds":        {valid + "    check: x\n", []string{"line 5: An event has a time or a check, and not both. Write two events."}},
 		"an empty time":                {"name: x\ninstruction: x\nevents:\n  - time: ''\n", []string{`line 4: a schedule has the days and a time, such as "weekdays 09:00", or the five fields of cron`}},
 		"a wrong time":                 {"name: x\ninstruction: x\nevents:\n  - time: monday 09:00\n", []string{`line 4: "monday" is not a day: use daily, weekdays, or a list such as mon,thu`}},
@@ -308,7 +308,7 @@ func TestCheck_ASpecFromACall(t *testing.T) {
 	assert.Equal(t, "The condition has no command.", faults["only_if"])
 	assert.Equal(t, "scratch cannot be combined with working_dir", faults["agent"])
 	assert.Equal(t, "This gives no valid branch name: it must not contain ' '.", faults["agent.worktree"])
-	assert.Equal(t, "An event needs a time or a check.", faults["events[0]"])
+	assert.Equal(t, "An event needs a time, a check, or a webhook.", faults["events[0]"])
 	assert.Contains(t, faults["events[1].time"], "a schedule has the days and a time")
 	assert.Equal(t, "The check has no command.", faults["events[2].check"])
 	assert.Equal(t, "The interval is 0 minutes. Use 1 minute to 24 hours.", faults["events[2].every"])

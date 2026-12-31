@@ -36,15 +36,17 @@ const (
 type Agent struct {
 	resumeOutput *agent.ResumeOutput
 	providerkit.JSONRPCProcess
-	sink       agent.ProviderServices
-	rpc        antigravityRPC
-	workingDir string
-	workspaces []string
-	homeDir    string
-	version    string
-	clock      quartz.Clock
-	agentDir   *agentdir.Dir
-	logPath    string
+	sink             agent.ProviderServices
+	rpc              antigravityRPC
+	workingDir       string
+	workspaces       []string
+	homeDir          string
+	version          string
+	clock            quartz.Clock
+	agentDir         *agentdir.Dir
+	logPath          string
+	sideQuestion     bool
+	sideQuestionText func(string)
 
 	streamCtx          context.Context
 	streamCancel       context.CancelFunc

@@ -429,8 +429,12 @@ func Resolve(ctx context.Context, deps Deps, need Need, in Inputs) (Resolved, er
 			outTabType = in.TabType
 		}
 	}
+	outTabID := in.TabID
+	if locatedID := locatedTab.GetTab().GetTabId(); locatedID != "" {
+		outTabID = locatedID
+	}
 	out := Resolved{
-		TabID:       in.TabID,
+		TabID:       outTabID,
 		TabType:     outTabType,
 		TileID:      agg.value(fieldTileID),
 		WorkspaceID: agg.value(fieldWorkspaceID),

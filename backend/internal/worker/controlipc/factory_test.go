@@ -2,6 +2,7 @@ package controlipc_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -882,4 +883,93 @@ func TestFactory_ResumeAuthority(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []byte("terminal"), reply.GetPayload())
 	assert.EqualValues(t, 3, recorder.local.Load())
+}
+
+func TestFactory_RewritesCallingAgentForOwnerAndWorker(t *testing.T) {
+	t.Parallel()
+
+	const method = "/leapmux.v1.WorkerAgentService/ListAgents"
+	const worker = "worker-A"
+	old := channel.CallingAgent{ID: "source", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
+	replacement := channel.CallingAgent{ID: "replacement", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
+	owner := userid.MustNew("owner")
+	dispatchEntered := make(chan struct{})
+	releaseDispatch := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseDispatch) })
+	defer release()
+	dispatcher := channel.NewDispatcher()
+	dispatcher.Handle(method, channel.Registration{}, func(ctx context.Context, caller channel.Caller, request *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+		if string(request.GetPayload()) == "in-progress" {
+			close(dispatchEntered)
+			select {
+			case <-releaseDispatch:
+			case <-ctx.Done():
+				return
+			}
+		}
+		payload, err := json.Marshal(caller.Agents)
+		if err != nil {
+			panic(err)
+		}
+		_ = w.SendResponse(channelwire.NewPayloadResponse(payload))
+	})
+
+	f := &controlipc.Factory{SocketDir: socketDirectory(t), WorkerID: worker, Dispatcher: dispatcher}
+	t.Cleanup(func() { require.NoError(t, f.Close()) })
+
+	caller := func(user userid.UserID, tab, host string) func(string) ([]channel.CallingAgent, error) {
+		t.Helper()
+		envs, cleanup, err := f.TerminalSpawning(service.TerminalSpawnInfo{
+			UserID: user, WorkerID: host, TabID: tab, Agents: []channel.CallingAgent{old},
+		})
+		require.NoError(t, err)
+		t.Cleanup(cleanup)
+		client := ipcServiceClient(t, envValue(t, envs, "LEAPMUX_CONTROL_SOCK"), envValue(t, envs, "LEAPMUX_CONTROL_TOKEN"), unaryTestClient)
+		return func(payload string) ([]channel.CallingAgent, error) {
+			out, err := client.CallInner(t.Context(), &leapmuxv1.CallInnerRequest{Method: "worker." + method, Payload: []byte(payload)})
+			if err != nil {
+				return nil, err
+			}
+			var agents []channel.CallingAgent
+			err = json.Unmarshal(out.GetPayload(), &agents)
+			return agents, err
+		}
+	}
+	target := caller(owner, "same", worker)
+	foreign := caller(userid.MustNew("other"), "foreign", worker)
+	remote := caller(owner, "remote", "worker-B")
+	expect := func(call func(string) ([]channel.CallingAgent, error), agent channel.CallingAgent) {
+		t.Helper()
+		ancestry, err := call("")
+		require.NoError(t, err)
+		assert.Equal(t, []channel.CallingAgent{agent}, ancestry)
+	}
+	expect(target, old)
+	type result struct {
+		ancestry []channel.CallingAgent
+		err      error
+	}
+	accepted := make(chan result, 1)
+	go func() {
+		ancestry, err := target("in-progress")
+		accepted <- result{ancestry, err}
+	}()
+	ctx := testutil.WallClockContext(t)
+	select {
+	case <-dispatchEntered:
+	case <-ctx.Done():
+		t.Fatal("the request did not enter IPC dispatch")
+	}
+	f.RewriteCallingAgent(owner, worker, old.ID, replacement)
+	expect(target, replacement)
+	expect(foreign, old)
+	expect(remote, old)
+	release()
+	select {
+	case result := <-accepted:
+		require.NoError(t, result.err)
+		assert.Equal(t, []channel.CallingAgent{old}, result.ancestry)
+	case <-ctx.Done():
+		t.Fatal("the in-progress request did not complete")
+	}
 }

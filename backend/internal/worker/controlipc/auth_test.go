@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
@@ -106,4 +107,29 @@ func TestTokenStore_DistinctTokensResolveDistinctly(t *testing.T) {
 	gotB, err := s.Lookup(tokB)
 	require.NoError(t, err)
 	assert.Equal(t, userid.MustNew("user-B"), gotB.UserID, "distinct tokens must resolve to distinct TokenInfo")
+}
+
+func TestTokenStore_RewriteRefusesUnmintedOwner(t *testing.T) {
+	t.Parallel()
+
+	store := controlipc.NewTokenStore()
+	source := channel.CallingAgent{ID: "source", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
+	successor := channel.CallingAgent{ID: "successor", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
+	owner := userid.MustNew("owner")
+	store.Register("missing-owner", controlipc.TokenInfo{WorkerID: "worker", TabID: "child", Agents: []channel.CallingAgent{source}})
+	store.Register("owned", controlipc.TokenInfo{UserID: owner, WorkerID: "worker", TabID: "child", Agents: []channel.CallingAgent{source}})
+
+	store.RewriteCallingAgent(userid.UserID{}, "worker", source.ID, successor)
+	for _, token := range []string{"missing-owner", "owned"} {
+		info, err := store.Lookup(token)
+		require.NoError(t, err)
+		assert.Equal(t, []channel.CallingAgent{source}, info.Agents)
+	}
+	store.RewriteCallingAgent(owner, "worker", source.ID, successor)
+	info, err := store.Lookup("missing-owner")
+	require.NoError(t, err)
+	assert.Equal(t, []channel.CallingAgent{source}, info.Agents)
+	info, err = store.Lookup("owned")
+	require.NoError(t, err)
+	assert.Equal(t, []channel.CallingAgent{successor}, info.Agents)
 }

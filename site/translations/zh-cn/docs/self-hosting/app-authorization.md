@@ -3,7 +3,7 @@ title: "应用授权"
 description: "注册向用户请求 LeapMux Hub 访问权限的程序，选择它可以请求的权限，为其担保，并在不再信任它时将其停用。"
 type: docs
 weight: 10
-source_blob: 49897020213d431e900d53e726ec2c906dbd6e65
+source_blob: 7de6a76f5d689bb3afe079594b7d54c37238f9eb
 ---
 
 本页向管理员介绍如何为 Hub 上的所有用户注册应用、限制其权限以及终止其访问。应用是指在用户允许后使用该用户账户的程序。`leapmux` 命令和 LeapMux Desktop 也采用这种方式。
@@ -70,6 +70,8 @@ leapmux admin app register "Release board" \
 | `memory:write` | Change the shared memory of your agents, including the instructions that every agent follows on all your machines.（更改您的智能体的共享记忆，包括您所有机器上的每个智能体都会遵循的指令。） | `memory:read` |
 | `automation:read` | Read your Automations, their events and their runs.（读取您的自动化、其事件及其运行。） | `worker:read` |
 | `automation:write` | Create and change Automations. They start agents and run commands on your machines later, also when this app is not connected.（创建和更改自动化。它们稍后会在您的机器上启动智能体和运行命令，即使此应用未连接时也是如此。） | `automation:read`、`worker:exec` |
+| `automation:fire` | Start your automations through their Doorbell endpoints.（通过 Doorbell 端点启动您的自动化。） | |
+| `automation:deposit` | Send sealed events to your automations.（向您的自动化发送加密封装的事件。） | |
 | `artifact:read` | Read your saved artifacts and their revision history.（读取您保存的 artifact 及其修订历史。） | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs.（发布、修订、链接、隐藏或恢复您保存的 artifact，以及打开或关闭 artifact 查看器标签页。） | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions.（读取您的终端会话的输出。） | `worker:read` |

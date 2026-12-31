@@ -1225,3 +1225,23 @@ func TestStore_HeldTransactionAcrossProcesses(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, revision)
 }
+
+func TestStore_RequireMatchingPinRefusesAnAbsentRemovedOrDifferentPin(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "pins.json")
+	reader := openStore(t, path)
+	writer := openStore(t, path)
+	ctx := t.Context()
+	keys := workerkeystest.Keys(1)
+	require.Error(t, reader.RequireMatchingPin(ctx, "worker", keys))
+	require.Empty(t, snapshot(t, reader))
+
+	require.NoError(t, resolveCommit(ctx, writer, "worker", keys))
+	before := snapshot(t, reader)
+	require.NoError(t, reader.RequireMatchingPin(ctx, "worker", keys))
+	require.Equal(t, before, snapshot(t, reader))
+	require.Error(t, reader.RequireMatchingPin(ctx, "worker", workerkeystest.Keys(2)))
+	require.NoError(t, writer.Remove(ctx, "worker"))
+	require.Error(t, reader.RequireMatchingPin(ctx, "worker", keys))
+	require.Empty(t, snapshot(t, reader))
+}

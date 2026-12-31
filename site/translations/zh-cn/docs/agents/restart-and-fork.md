@@ -3,7 +3,7 @@ title: "重启、恢复与分叉"
 description: "更新或重新登录后在原标签页中重启智能体、在新标签页中恢复旧会话、分叉对话，以及解决智能体无法启动的问题。"
 type: docs
 weight: 5
-source_blob: a173e480a2fa94b1ef648e02dd6fe99a4513e1fb
+source_blob: 49b2011dcbf6fe3fe497a4fab4b873a2675caba3
 ---
 
 本页介绍如何加载智能体的新版本、如何继续旧的对话，以及如何从同一对话尝试另一个方向。
@@ -47,6 +47,18 @@ leapmux agent restart <agent> <agent>
 ```
 
 除非添加 `--allow-busy`，否则该命令会拒绝重启正忙的智能体。它会逐个重启智能体，并在第一次失败时停止。错误信息会说明哪些智能体已重启，哪些没有。
+
+## 通过故障转移切换智能体 {#switch-agents-with-failover}
+
+打开智能体标签页的菜单，选择 **Failover to Another Agent…**。选择接替的智能体，根据需要添加交接说明，然后点击 **Fail Over**。轮次失败时，composer 上方也会显示 **Failover…**。
+
+LeapMux 会先启动接替的智能体，再停止前一提供方的智能体。接替的智能体会保留 tile、worktree、角色以及可迁移的排队消息。依赖前一提供方原生审批请求或提问的输入会留在上一次尝试中。LeapMux 会将这些输入报告为未送达。
+
+打开 **Info**，点击 **Previous Attempt** 即可阅读上一次尝试的对话记录。只要 LeapMux 还保留关联，使用旧智能体的 ID 查找当前标签页时，就会找到接替的智能体。分叉会创建一个单独的标签页，并为其启动独立会话。
+
+{{< screenshot src="agent-failover" alt="Failover to Another Agent 对话框，显示当前标签页、接替选项、交接说明和 Fail Over 按钮。" >}}
+
+若要在命令行中切换，请运行 `leapmux agent failover <agent> --provider codex`。
 
 ## 恢复旧会话 {#resume-an-old-session}
 

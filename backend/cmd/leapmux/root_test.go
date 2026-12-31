@@ -295,13 +295,14 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"\n" +
 	"Daily Work:\n" +
 	"  tree          Show a hierarchical overview of sections, workspaces, tiles, agents, terminals and files\n" +
+	"  digest        Summarize recent agent work from online Workers\n" +
 	"  workspace     List, create, organize, export, apply, and delete workspaces\n" +
 	"  section       List and move built-in sidebar sections\n" +
 	"  tab           List, close, pin, rename, move, reveal and snooze tabs of every type, and set their status\n" +
 	"  agent         Start, message, watch and configure coding agents\n" +
 	"  memory        Read and change the memory that your agents share\n" +
 	"  role          Give agents a role with its own instructions and memory\n" +
-	"  automation    Run agents at a time, or when a check finds a problem\n" +
+	"  automation    Run agents on a schedule, a failed check, or a webhook\n" +
 	"  artifact      Publish, download, and manage saved artifacts\n" +
 	"  terminal      Open, type into, read and resize terminals\n" +
 	"  browser       Open, read, and act on web pages in browser tabs that a Worker runs\n" +
@@ -789,7 +790,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 		topLevel[top] = true
 	}
 	for _, wantTop := range []string{
-		"tree", "agent", "memory", "role", "automation", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
+		"tree", "digest", "agent", "memory", "role", "automation", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
 		"notify", "notification", "usage", "file", "git", "worktree", "tile", "window",
 		"layout", "worker", "ssh", "tunnel", "whoami", "auth", "context", "settings",
 		"doctor", "up", "down", "daemon", "admin", "recover", "rpc", "guide",
@@ -878,7 +879,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		icon:        "collection",
 		subtitle:    "Manage workspaces, sidebar sections, tabs, and the tree overview.",
 		weight:      4,
-		commands:    []string{"workspace", "section", "tab", "tree"},
+		commands:    []string{"workspace", "section", "tab", "tree", "digest"},
 	},
 	{
 		slug:        "layout-and-windows",

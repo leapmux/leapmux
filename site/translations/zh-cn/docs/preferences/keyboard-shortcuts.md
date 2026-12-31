@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
+source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -145,6 +145,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Split Tile Vertically（垂直拆分 tile） | `⇧⌘\` | `Ctrl+Shift+\` | 拆分为两列。 |
 | Toggle Left Sidebar（显示或隐藏左侧边栏） | `⇧⌘[` | `Ctrl+Shift+[` | |
 | Toggle Right Sidebar（显示或隐藏右侧边栏） | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Overview（显示或隐藏概览） | `⇧⌘M` | `Ctrl+Shift+M` | 显示正在工作的智能体、需要处理的条目和活动摘要。 |
 | Scroll Active Tab Up One Page（将当前标签页向上滚动一页） | `⌥PageUp` | `Alt+PageUp` | 适用于智能体标签页和终端标签页。 |
 | Scroll Active Tab Down One Page（将当前标签页向下滚动一页） | `⌥PageDown` | `Alt+PageDown` | 适用于智能体标签页和终端标签页。 |
 

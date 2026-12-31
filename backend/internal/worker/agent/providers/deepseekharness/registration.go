@@ -76,5 +76,16 @@ func Registration() agent.Registration {
 		PermissionDefaults: agent.PermissionDefaults{Fallback: contracts.DeepseekHarnessModeAct, NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.DeepseekHarnessModeAct}},
 		EnvModelKey:        "LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_EFFORT",
 		AgentDir: new(agentDirSpec()),
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(
+				base,
+				map[string]string{
+					agent.OptionIDPermissionMode:               contracts.DeepseekHarnessModeAct,
+					contracts.DeepseekHarnessOptionPermissions: contracts.DeepseekHarnessPermissionPresetReadOnly,
+				},
+				agent.OptionIDModel,
+				agent.OptionIDEffort,
+			)
+		},
 	}
 }

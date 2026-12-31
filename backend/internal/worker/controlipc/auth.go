@@ -9,6 +9,7 @@ package controlipc
 import (
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -111,6 +112,25 @@ func (s *TokenStore) Lookup(rawToken string) (TokenInfo, error) {
 		return TokenInfo{}, ErrUnknownToken
 	}
 	return info, nil
+}
+
+// RewriteCallingAgent updates the ancestry of calls admitted after failover.
+// Lookups already in progress keep their original immutable ancestry.
+func (s *TokenStore) RewriteCallingAgent(owner userid.UserID, workerID, sourceID string, replacement channel.CallingAgent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for hash, info := range s.byHash {
+		if !info.UserID.MatchesUser(owner) || info.WorkerID != workerID || info.TabID == sourceID {
+			continue
+		}
+		at := slices.IndexFunc(info.Agents, func(agent channel.CallingAgent) bool { return agent.ID == sourceID })
+		if at == -1 {
+			continue
+		}
+		info.Agents = slices.Clone(info.Agents)
+		info.Agents[at] = replacement
+		s.byHash[hash] = info
+	}
 }
 
 // SetDelegationTokenID records that a delegation token has been minted

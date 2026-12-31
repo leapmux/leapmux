@@ -23,6 +23,16 @@ The composer is the message box below the chat. Type your message, and press `�
 
 You can also send a message while the agent works. [Queue, Schedule, and Steer Messages](/docs/agents/input-queue/) explains when the agent reads it.
 
+## Ask a side question
+
+Type `/btw <question>` in the composer and send it, or click **/btw** below the composer. The answer streams in a panel above the composer while the agent continues its turn. Click **Copy** to copy the answer, **Insert into Draft** to add it to the current draft, or **Dismiss** to close the panel.
+
+The Worker starts a separate read-only helper session. It keeps the question and answer out of the chat history and input queue. Each supported agent runs with its strongest available read-only, plan, ask, or non-persistent settings, and the Worker denies any approval prompt from the helper session. Side questions work with all supported agents — including Claude Code with OAuth or API keys — except Hermes. Hermes is excluded because it connects to a shared daemon gateway rather than an isolated helper session.
+
+{{< screenshot src="side-question" alt="The side question panel above the composer, with a streamed answer and the Copy, Insert into Draft, and Dismiss buttons." >}}
+
+The Worker owner can also run `leapmux agent btw <agent> "<question>"`.
+
 ## Attach files
 
 Use one of these ways:

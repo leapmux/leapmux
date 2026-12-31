@@ -3,7 +3,7 @@ title: "Tabs, die Ihre Aufmerksamkeit erfordern"
 description: "Wartende Agents aller Workspaces finden, Genehmigungsanfragen in der Seitenleiste klären, Änderungen prüfen und den Ton am Durchgangsende pro Gerät ausschalten."
 type: docs
 weight: 4
-source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
+source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
 ---
 
 In der linken Seitenleiste sehen Sie unter **Workspaces**, welche Agents auf eine Antwort warten. Dort können Sie einen Befehl genehmigen, ohne den Chat zu verlassen, den Sie gerade lesen.
@@ -31,6 +31,16 @@ Die Liste überspringt normalerweise [stummgeschaltete und delegierte Tabs](/doc
 
 - Ein delegierter untergeordneter Tab wartet auf eine Berechtigung oder eine Antwort, und der übergeordnete Tab stoppt oder bleibt inaktiv.
 - Eine [Ausführung einer Automatisierung](/docs/automations/runs/#notifications-and-attention) wartet auf Ihre Antwort, auch wenn Sie den zugehörigen Tab stummgeschaltet haben.
+
+## Overview öffnen {#open-overview}
+
+Drücken Sie `⇧⌘M` / `Ctrl+Shift+M`, wählen Sie **Toggle Overview** in der Befehlspalette oder wählen Sie **Overview** im Menü des Workspace-Abschnitts. Wählen Sie **Current Workspace** oder **All Workspaces**, um den Umfang der Ansicht zu ändern.
+
+Overview zeigt die Einträge, die Ihre Aufmerksamkeit brauchen, die gerade arbeitenden Agents und eine Zusammenfassung der letzten Aktivitäten. Wählen Sie unter **Since you were away (digest)** den Zeitraum **Last Visit**, **1h**, **24h** oder **7d**. Die Zusammenfassung zählt abgeschlossene Durchgänge, To-dos und Automatisierungsläufe und zeigt die erfasste Nutzung der verbundenen Worker.
+
+{{< screenshot src="workspace-overview" alt="Overview mit den Abschnitten Needs attention, Active & working und Since you were away (digest)." >}}
+
+Verwenden Sie auf der Befehlszeile `leapmux tree` für den aktuellen Stand und `leapmux digest --since 24h` für die letzten Aktivitäten.
 
 ## Einem Agent antworten {#answer-an-agent}
 

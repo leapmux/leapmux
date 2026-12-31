@@ -34,7 +34,7 @@ While you control the tab, the page takes your clicks and keys, and copy and pas
 
 - **Several pages:** One browser tab holds up to 16 pages. A link that opens a new window adds a page. Switch between the pages in the **Pages** menu, which shows the current page, such as `p1`.
 - **Test a phone layout:** Open **Viewport Size** and choose **390 × 844**. **Fit to Pane** makes the page follow the size of the tile again.
-- **Two accounts at once:** Each browser tab has its own cookies. Sign in with a different account in each tab.
+- **Two accounts at once:** Each ephemeral browser tab has its own cookies. Sign in with a different account in each tab, or use a persistent profile below.
 - **Files:** When the page asks for a file, choose one **From this device** or **From Artifacts**. You can give at most 8 files at a time, with 15 MiB in total.
 - **On a phone:** Tap a text field to type. If the keyboard does not open, tap **Show Keyboard**. The page has no pinch zoom. **Select Element**, **Activity**, and **Record** are in the **More** (`⋯`) menu.
 
@@ -137,10 +137,25 @@ A page normally uses the network of the machine that runs the browser. You can s
 
 For example, run the browser on your laptop and reach the network of a build server that cannot run a browser. To change the network later, open a new tab.
 
+## Keep sign-ins with a profile
+
+By default, a browser tab starts with an empty profile and forgets its sign-ins when the browser stops. To keep cookies and local storage across idle stops and restarts of the machine, choose a **persistent profile**:
+
+1. Click **New Browser** (`⇧⌘B` / `Ctrl+Shift+B`) to open the browser launcher.
+2. Under **Browser profile**, choose an existing profile, or click **Manage Profiles…** to create, rename, or delete profiles on that Worker.
+3. Click **Open**.
+
+{{< screenshot src="browser-profiles" alt="The Manage Browser Profiles dialog showing persistent profiles, their idle status, and Rename and Delete buttons" caption="Create, rename, or delete persistent browser profiles on that Worker." >}}
+
+- **One tab at a time:** Each profile belongs to one browser tab at a time on its Worker. Open a profile only when no other tab uses it.
+- **Stored on the Worker:** LeapMux keeps the profile directory on the Worker that owns it. Stopping the browser or restarting the Worker keeps the profile.
+- **Delete to clear:** Click **Delete** in **Manage Profiles…** (or run `leapmux browser profile delete`) to remove the profile and its saved browser data. You cannot delete a profile while a tab uses it.
+- **Browser toolbar:** A tab that uses a persistent profile shows the profile name in the browser toolbar beside the address bar.
+
 ## When the browser stops
 
 {{< tip-of-the-day >}}
-A browser that nobody uses for 15 minutes stops and forgets its sign-ins. Finish a task that needs your sign-in before you leave.
+An ephemeral browser tab that nobody uses for 15 minutes stops and forgets its sign-ins. Use a persistent profile when you want cookies to survive restarts.
 {{< /tip-of-the-day >}}
 
 A page keeps running while you use another tab, another workspace, or another device. It stops in these cases:
@@ -149,7 +164,7 @@ A page keeps running while you use another tab, another workspace, or another de
 - **You archived the workspace.**
 - **LeapMux restarted on that machine.**
 
-When you open the tab again, or click **Start Again** in it, LeapMux loads the last address of the current page. The other pages of the tab, the sign-ins, and unsaved text are gone.
+When you open the tab again, or click **Start Again** in it, LeapMux loads the last address of the current page. For an ephemeral tab, the other pages, the sign-ins, and unsaved text are gone. For a tab with a persistent profile, its cookies and local storage return when the browser starts again.
 
 ## If something goes wrong
 

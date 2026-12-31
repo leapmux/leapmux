@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"hash"
+	"strings"
 
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -114,6 +115,18 @@ func writeHashHeader(h hash.Hash) {
 	_, _ = h.Write([]byte("leapmux.input.idempotency.v1\x00"))
 }
 
+// matchesInputRequest compares repetitions against the immutable content of
+// the first request. A moved receipt carries its original destination after @,
+// so a retry stays comparable even after the original agent is purged.
+func matchesInputRequest(storedKey, incomingKey string, input NewItem) bool {
+	firstKey, originalAgentID, moved := strings.Cut(storedKey, "@")
+	if !moved {
+		return firstKey == incomingKey
+	}
+	input.AgentID = originalAgentID
+	return firstKey == inputIdempotencyKey(input)
+}
+
 type storedInputRequest struct {
 	key         string
 	acceptedSeq int64
@@ -144,9 +157,40 @@ func storedRequest(ctx context.Context, tx db.DBTX, agentID, inputID string) (st
 			return storedInputRequest{}, false, err
 		}
 		if owner != agentID {
-			return storedInputRequest{}, false, ErrConflict
+			related, err := sameFailoverLineage(ctx, tx, agentID, owner)
+			if err != nil {
+				return storedInputRequest{}, false, err
+			}
+			if !related {
+				return storedInputRequest{}, false, ErrConflict
+			}
+			if !strings.Contains(request.key, "@") {
+				request.key = request.key + "@" + owner
+			}
 		}
 		return request, true, nil
 	}
 	return storedInputRequest{}, false, nil
+}
+
+// sameFailoverLineage reports whether agentID and owner are attempts in the
+// same failover replacement chain (either as predecessor or successor).
+func sameFailoverLineage(ctx context.Context, tx db.DBTX, agentID, owner string) (bool, error) {
+	var related bool
+	err := tx.QueryRowContext(ctx, `
+		WITH RECURSIVE lineage(id, depth) AS (
+			SELECT replaces_agent_id, 1 FROM agents WHERE id = ?1 AND replaces_agent_id <> ''
+			UNION ALL
+			SELECT a.replaces_agent_id, l.depth + 1 FROM agents a JOIN lineage l ON a.id = l.id
+			WHERE a.replaces_agent_id <> '' AND l.depth < 64
+		),
+		reverse_lineage(id, depth) AS (
+			SELECT replaces_agent_id, 1 FROM agents WHERE id = ?2 AND replaces_agent_id <> ''
+			UNION ALL
+			SELECT a.replaces_agent_id, r.depth + 1 FROM agents a JOIN reverse_lineage r ON a.id = r.id
+			WHERE a.replaces_agent_id <> '' AND r.depth < 64
+		)
+		SELECT EXISTS(SELECT 1 FROM lineage WHERE id = ?2) OR EXISTS(SELECT 1 FROM reverse_lineage WHERE id = ?1)
+	`, agentID, owner).Scan(&related)
+	return related, err
 }

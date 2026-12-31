@@ -173,6 +173,14 @@ export interface BaseTab {
  * the single source of truth for every per-agent reader.
  */
 export interface AgentTab extends BaseTab {
+  replacesAgentId?: string | undefined
+  replacedByAgentId?: string | undefined
+  attemptNumber?: number | undefined
+  supportsSideQuestion?: boolean | undefined
+  failedTurnSeq?: bigint | undefined
+  failedTurnSummary?: string | undefined
+  todoInProgress?: number | undefined
+  todoCurrent?: string | undefined
   /** The scratch folder that the agent started in. */
   scratchId?: string | undefined
   additionalDirs?: string[] | undefined
@@ -368,6 +376,7 @@ export interface BrowserTab extends BaseTab {
   boundAgentId?: string | undefined
   /** The network Worker, or empty or absent for the Worker that runs the browser. */
   networkWorkerId?: string | undefined
+  profileId?: string | undefined
   /** True when the tab runs in hermetic offline artifact preview mode. */
   offline?: boolean | undefined
 }
@@ -493,6 +502,7 @@ export interface TabDestination {
 
 export interface TabItemOps {
   destinations?: (tab: Tab) => readonly TabDestination[]
+  onFailover?: (tab: AgentTab) => void
   restartAction?: (tab: AgentTab) => AgentRestartAction | undefined
   /** Undefined while there is no role to give. */
   roleMenu?: (tab: AgentTab) => TabRoleMenu | undefined

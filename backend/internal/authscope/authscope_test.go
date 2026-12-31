@@ -457,6 +457,22 @@ func TestDelegationCeilingIncludesTheAutomations(t *testing.T) {
 	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_WRITE), "an agent creates an Automation with its own credential")
 }
 
+func TestWebhookScopesRequireAnExplicitGrant(t *testing.T) {
+	t.Parallel()
+	for _, token := range []string{"automation:fire", "automation:deposit"} {
+		t.Run(token, func(t *testing.T) {
+			t.Parallel()
+			scope, ok := authscope.ScopeFor(token)
+			require.True(t, ok)
+			requested, err := authscope.Parse(token)
+			require.NoError(t, err)
+			assert.Equal(t, []leapmuxv1.Scope{scope}, requested.Close().Scopes())
+			assert.False(t, authscope.DefaultGrant(authscope.EveryGrantableScope()).Allows(scope))
+			assert.False(t, authscope.DelegationCeiling().Allows(scope))
+		})
+	}
+}
+
 func TestDevelopmentScopes(t *testing.T) {
 	t.Parallel()
 	for _, token := range []string{"file:write", "worker:exec"} {

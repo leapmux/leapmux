@@ -312,4 +312,99 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     expect(warn).toHaveBeenCalled()
     stop()
   })
+
+  it('delivers browserProfilesChanged and notificationChannelsChanged on live updates and on reconnect snapshots', async () => {
+    const onBrowserProfilesChanged = vi.fn()
+    const onNotificationChannelsChanged = vi.fn()
+    const subscription = openWorkerPrivateEventStream({
+      workerId: 'w1',
+      onBrowserProfilesChanged,
+      onNotificationChannelsChanged,
+    })
+    try {
+      await advance(0)
+      const [first] = liveStreamIds()
+      expect(first).toBeDefined()
+
+      // Initial snapshot batch carries both invalidation signals.
+      const initialBatch = toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
+        rev: 1n,
+        ackedClientSeq: 2n,
+        payload: {
+          case: 'stateBatch',
+          value: {
+            baseCheckpointId: '',
+            updates: [
+              { update: { case: 'browserProfilesChanged', value: {} } },
+              { update: { case: 'notificationChannelsChanged', value: {} } },
+            ],
+          },
+        },
+      }))
+      await h.sendStreamMessageFromWorker(channelId, first!, initialBatch)
+      await completeBootstrap(first!)
+
+      expect(onBrowserProfilesChanged).toHaveBeenCalledTimes(1)
+      expect(onBrowserProfilesChanged).toHaveBeenLastCalledWith({ rev: 1n, ackedClientSeq: 2n })
+      expect(onNotificationChannelsChanged).toHaveBeenCalledTimes(1)
+      expect(onNotificationChannelsChanged).toHaveBeenLastCalledWith({ rev: 1n, ackedClientSeq: 2n })
+
+      // Live delivery after bootstrap.
+      const liveProfiles = toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
+        rev: 3n,
+        ackedClientSeq: 4n,
+        payload: {
+          case: 'stateUpdate',
+          value: { update: { case: 'browserProfilesChanged', value: {} } },
+        },
+      }))
+      const liveChannels = toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
+        rev: 4n,
+        ackedClientSeq: 5n,
+        payload: {
+          case: 'stateUpdate',
+          value: { update: { case: 'notificationChannelsChanged', value: {} } },
+        },
+      }))
+      await h.sendStreamMessageFromWorker(channelId, first!, liveProfiles)
+      await h.sendStreamMessageFromWorker(channelId, first!, liveChannels)
+
+      expect(onBrowserProfilesChanged).toHaveBeenCalledTimes(2)
+      expect(onBrowserProfilesChanged).toHaveBeenLastCalledWith({ rev: 3n, ackedClientSeq: 4n })
+      expect(onNotificationChannelsChanged).toHaveBeenCalledTimes(2)
+      expect(onNotificationChannelsChanged).toHaveBeenLastCalledWith({ rev: 4n, ackedClientSeq: 5n })
+
+      // Disconnect and reconnect: snapshot batch reloads both domains on the new stream.
+      await h.sendStreamEndFromWorker(channelId, first!)
+      await advance(250)
+      const [second] = liveStreamIds()
+      expect(second).toBeDefined()
+      expect(second).not.toBe(first)
+
+      const reconnectBatch = toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
+        rev: 9n,
+        ackedClientSeq: 6n,
+        payload: {
+          case: 'stateBatch',
+          value: {
+            baseCheckpointId: '',
+            updates: [
+              { update: { case: 'browserProfilesChanged', value: {} } },
+              { update: { case: 'notificationChannelsChanged', value: {} } },
+            ],
+          },
+        },
+      }))
+      await h.sendStreamMessageFromWorker(channelId, second!, reconnectBatch)
+      await completeBootstrap(second!)
+
+      expect(onBrowserProfilesChanged).toHaveBeenCalledTimes(3)
+      expect(onBrowserProfilesChanged).toHaveBeenLastCalledWith({ rev: 9n, ackedClientSeq: 6n })
+      expect(onNotificationChannelsChanged).toHaveBeenCalledTimes(3)
+      expect(onNotificationChannelsChanged).toHaveBeenLastCalledWith({ rev: 9n, ackedClientSeq: 6n })
+    }
+    finally {
+      subscription.close()
+    }
+  })
 })

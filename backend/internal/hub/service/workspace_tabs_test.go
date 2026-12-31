@@ -2,8 +2,11 @@ package service_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -97,6 +100,88 @@ func TestWorkspaceService_LocateTab_BindsTheCallerAsOwner(t *testing.T) {
 	located = locate(strangerID).GetTab()
 	assert.Equal(t, strangerTile, located.GetTileId(), "the stranger must locate their own row, not the owner's")
 	assert.Equal(t, strangerWS, located.GetWorkspaceId())
+}
+
+func TestWorkspaceService_LocateTab_FollowsOnlyAuthorizedReplacementLinks(t *testing.T) {
+	t.Parallel()
+
+	st := hubtestutil.OpenTestStore(t)
+	ownerID, strangerID, ownerWS, _, _, _ := renderedTabCollision(t, st)
+	owner := userid.MustNew(ownerID)
+	ctx := t.Context()
+	live, err := st.Layout().GetTab(ctx, owner, "shared-tab-id")
+	require.NoError(t, err)
+	workerID := live.WorkerID
+	foreignWorker := storetest.SeedWorker(t, st, strangerID)
+	secondWorker := storetest.SeedWorker(t, st, ownerID)
+
+	add := func(oldID, newID, workerID string) {
+		t.Helper()
+		require.NoError(t, st.Layout().InsertTabReplacement(ctx, owner, oldID, newID, workerID))
+	}
+	add("older", "retired", workerID)
+	add("retired", "shared-tab-id", workerID)
+	add("foreign", "shared-tab-id", foreignWorker.ID)
+	add("wrong-worker", "retired", secondWorker.ID)
+	add("loop1", "loop2", workerID)
+	add("loop2", "loop1", workerID)
+	add("missing", "gone", workerID)
+	for hop := 1; hop <= 17; hop++ {
+		next := "shared-tab-id"
+		if hop > 1 {
+			next = fmt.Sprintf("hop-%d", hop-1)
+		}
+		add(fmt.Sprintf("hop-%d", hop), next, workerID)
+	}
+
+	svc := service.NewWorkspaceService(st, nil)
+	agentType := leapmuxv1.TabType_TAB_TYPE_AGENT
+	locate := func(user auth.UserInfo, tabType leapmuxv1.TabType, tabID string) (*leapmuxv1.LocateTabResponse, error) {
+		return svc.LocateTab(auth.WithUser(ctx, &user), &leapmuxv1.LocateTabRequest{TabType: tabType, TabId: tabID})
+	}
+	user := auth.UserInfo{ID: owner}
+	agent := auth.UserInfo{ID: owner, Credential: auth.DelegationCredential("test", workerID)}
+	for _, test := range []struct {
+		user    auth.UserInfo
+		tabType leapmuxv1.TabType
+		tabID   string
+	}{
+		{user, agentType, "older"},
+		{agent, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, "retired"},
+		{user, agentType, "hop-16"},
+	} {
+		response, err := locate(test.user, test.tabType, test.tabID)
+		require.NoError(t, err)
+		assert.Equal(t, "shared-tab-id", response.GetTab().GetTab().GetTabId())
+		assert.Equal(t, ownerWS, response.GetTab().GetWorkspaceId())
+	}
+	for _, test := range []struct {
+		user    auth.UserInfo
+		tabType leapmuxv1.TabType
+		tabID   string
+	}{
+		{user, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "older"},
+		{auth.UserInfo{ID: userid.MustNew(strangerID)}, agentType, "older"},
+		{auth.UserInfo{ID: owner, Credential: auth.DelegationCredential("test", foreignWorker.ID)}, agentType, "older"},
+		{user, agentType, "wrong-worker"},
+		{user, agentType, "foreign"},
+		{user, agentType, "loop1"},
+		{user, agentType, "missing"},
+		{user, agentType, "hop-17"},
+	} {
+		response, err := locate(test.user, test.tabType, test.tabID)
+		assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err), test.tabID)
+		assert.Nil(t, response)
+	}
+
+	deleted, err := st.Layout().DeleteExpiredTabReplacements(ctx, time.Now().UTC().Add(-30*24*time.Hour), 256)
+	require.NoError(t, err)
+	assert.Zero(t, deleted)
+	deleted, err = st.Layout().DeleteExpiredTabReplacements(ctx, time.Now().UTC().Add(time.Hour), 256)
+	require.NoError(t, err)
+	assert.EqualValues(t, 24, deleted)
+	_, err = locate(user, agentType, "older")
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 }
 
 // TestWorkspaceService_ListTabs_ListsOnlyTheCallersRows pins the tenancy of the

@@ -32,10 +32,25 @@ leapmux role list --dir <working_dir> --json
 
 ## 3. The event
 
-An Automation needs 1 to 20 events. Each event is either a **time** or a **check**:
+A webhook event starts a run from outside LeapMux. Choose a Doorbell for an
+empty request to an online Worker. Choose a sealed mailbox when you need to
+send a body or deliver while the Worker is offline. The Hub holds sealed
+events for up to 24 hours.
+
+Set the event's signing secret with `leapmux automation webhook secret set`
+using protected standard input, or use `rotate` to generate a secret. The
+Worker stores the secret outside the Automation file. Check delivery results
+with `leapmux automation webhook deliveries`.
+
+Use `leapmux automation fire` for a Doorbell. Use `fire --seal` to submit a
+sealed event, or run `leapmux automation relay` beside the producer. Connect
+to the Worker once to establish its key pin before sealing while it is offline.
+
+An Automation needs 1 to 20 events. Each event is a **time**, a **check**, or a **webhook**:
 
 - **Time:** a schedule such as `daily 09:00`, `weekdays 09:00`, `mon 09:00`, `mon,thu 14:30`, or a 5-field cron expression. Set `zone` (IANA name such as `UTC` or `Asia/Seoul`, otherwise the Worker's zone), optional `random_delay` (`0` to `60m`), and `missed` (`run-once` default, or `skip`).
 - **Check:** a command that runs every `every` interval (default `10m`), optionally in a specific `shell`, with a short `title`.
+- **Webhook:** an external trigger with `mode` (`doorbell` or `mailbox`), optional `signature_header` (sealed mailbox only), `max_runs_per_hour`, and `dedup_window_seconds`.
 
 Several events mean **OR**: each event starts its own run. Combine conditions with **AND** inside one command using `&&`.
 

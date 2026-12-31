@@ -1,0 +1,166 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "google/protobuf/timestamp.proto";
+import "leapmux/v1/access.proto";
+import "leapmux/v1/agent.proto";
+
+service WorkerNotificationChannelService {
+  option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+
+  rpc GetWebPushVapidKey(GetWebPushVapidKeyRequest) returns (GetWebPushVapidKeyResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc SubscribeWebPush(SubscribeWebPushRequest) returns (SubscribeWebPushResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc ListWebPushSubscriptions(ListWebPushSubscriptionsRequest) returns (ListWebPushSubscriptionsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc DeleteWebPushSubscription(DeleteWebPushSubscriptionRequest) returns (DeleteWebPushSubscriptionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc TestWebPushSubscription(TestWebPushSubscriptionRequest) returns (TestWebPushSubscriptionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc ListMessagingChannels(ListMessagingChannelsRequest) returns (ListMessagingChannelsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc CreateMessagingChannel(CreateMessagingChannelRequest) returns (CreateMessagingChannelResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc UpdateMessagingChannel(UpdateMessagingChannelRequest) returns (UpdateMessagingChannelResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc DeleteMessagingChannel(DeleteMessagingChannelRequest) returns (DeleteMessagingChannelResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc TestMessagingChannel(TestMessagingChannelRequest) returns (TestMessagingChannelResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc ResolveMessagingAction(ResolveMessagingActionRequest) returns (ResolveMessagingActionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+}
+
+message GetWebPushVapidKeyRequest {}
+message GetWebPushVapidKeyResponse {
+  bytes public_key = 1;
+  string worker_id = 2;
+}
+message SubscribeWebPushRequest {
+  string endpoint = 1;
+  bytes p256dh = 2;
+  bytes auth = 3;
+  string label = 4;
+  string user_agent = 5;
+}
+message SubscribeWebPushResponse { WebPushSubscription subscription = 1; }
+message ListWebPushSubscriptionsRequest {}
+message ListWebPushSubscriptionsResponse { repeated WebPushSubscription subscriptions = 1; }
+message DeleteWebPushSubscriptionRequest { string subscription_id = 1; }
+message DeleteWebPushSubscriptionResponse {}
+message TestWebPushSubscriptionRequest { string subscription_id = 1; }
+message TestWebPushSubscriptionResponse {}
+message WebPushSubscription {
+  string id = 1;
+  string label = 2;
+  string user_agent = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp last_sent_at = 5;
+  string last_error = 6;
+}
+
+enum MessagingChannelKind {
+  MESSAGING_CHANNEL_KIND_UNSPECIFIED = 0;
+  MESSAGING_CHANNEL_KIND_SLACK = 1;
+  MESSAGING_CHANNEL_KIND_DISCORD = 2;
+  MESSAGING_CHANNEL_KIND_TELEGRAM = 3;
+}
+enum MessagingChannelStatus {
+  MESSAGING_CHANNEL_STATUS_UNSPECIFIED = 0;
+  MESSAGING_CHANNEL_STATUS_DISABLED = 1;
+  MESSAGING_CHANNEL_STATUS_STANDBY = 2;
+  MESSAGING_CHANNEL_STATUS_CONNECTING = 3;
+  MESSAGING_CHANNEL_STATUS_CONNECTED = 4;
+  MESSAGING_CHANNEL_STATUS_ERROR = 5;
+}
+message MessagingChannelRouting {
+  bool agent_prompts = 1;
+  bool automation_failures = 2;
+  bool notify_commands = 3;
+  bool turn_errors = 4;
+}
+message MessagingChannelConfig {
+  string id = 1;
+  MessagingChannelKind kind = 2;
+  string display_name = 3;
+  bool enabled = 4;
+  string target_channel_id = 5;
+  repeated string allowed_user_ids = 6;
+  MessagingChannelRouting routing = 7;
+  string bot_token = 8;
+  string app_token = 9;
+  string preferred_worker_id = 10;
+}
+message MessagingChannel {
+  string id = 1;
+  MessagingChannelKind kind = 2;
+  string display_name = 3;
+  bool enabled = 4;
+  string target_channel_id = 5;
+  repeated string allowed_user_ids = 6;
+  MessagingChannelRouting routing = 7;
+  bool has_bot_token = 8;
+  bool has_app_token = 9;
+  string preferred_worker_id = 10;
+  string active_listener_worker_id = 11;
+  MessagingChannelStatus status = 12;
+  string last_error = 13;
+  google.protobuf.Timestamp connected_at = 14;
+  google.protobuf.Timestamp updated_at = 15;
+  string config_change_id = 16;
+}
+message MessagingChannelSettings {
+  string display_name = 1;
+  bool enabled = 2;
+  string target_channel_id = 3;
+  repeated string allowed_user_ids = 4;
+  MessagingChannelRouting routing = 5;
+  string preferred_worker_id = 6;
+  string bot_token = 7;
+  string app_token = 8;
+}
+message ListMessagingChannelsRequest {}
+message ListMessagingChannelsResponse { repeated MessagingChannel channels = 1; }
+message CreateMessagingChannelRequest {
+  MessagingChannelKind kind = 1;
+  MessagingChannelSettings settings = 2;
+}
+message CreateMessagingChannelResponse { MessagingChannel channel = 1; }
+message UpdateMessagingChannelRequest {
+  string channel_id = 1;
+  MessagingChannelSettings settings = 2;
+  string expected_change_id = 3;
+}
+message UpdateMessagingChannelResponse { MessagingChannel channel = 1; }
+message DeleteMessagingChannelRequest {
+  string channel_id = 1;
+  string expected_change_id = 2;
+}
+message DeleteMessagingChannelResponse {}
+message TestMessagingChannelRequest { string channel_id = 1; }
+message TestMessagingChannelResponse {}
+message ResolveMessagingActionRequest {
+  string token = 1;
+  string channel_id = 2;
+  string external_user_id = 3;
+  string external_destination_id = 4;
+  uint64 config_revision = 5;
+  string lease_id = 6;
+}
+message ResolveMessagingActionResponse {
+  string resolved_summary = 1;
+  bool answered_before = 2;
+  ControlResponseState state = 3;
+}

@@ -969,15 +969,19 @@ CREATE TABLE worker_tab_publications (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     tab_id TEXT NOT NULL,
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
+    -- 0 = PublishTabResponse, 1 = ReplacePublishedTabResponse.
+    receipt_kind INTEGER NOT NULL DEFAULT 0 CHECK (typeof(receipt_kind) = 'integer' AND receipt_kind IN (0, 1)),
     -- Encrypted payload carries 44 bytes of XChaCha20-Poly1305 envelope overhead
     -- (4-byte version + 24-byte nonce + 16-byte tag), so > 44 rejects empty plaintext.
     response_payload BLOB NOT NULL CHECK (length(response_payload) > 44),
+    created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     PRIMARY KEY (user_id, worker_id, tab_id),
     UNIQUE (user_id, tab_id)
 );
 
 -- Serves the worker_id foreign key and its ON DELETE CASCADE.
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
+CREATE INDEX idx_worker_tab_publications_kind_created ON worker_tab_publications(receipt_kind, created_at);
 
 CREATE TABLE artifact_viewer_lifetimes (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -990,7 +994,34 @@ CREATE TABLE artifact_viewer_lifetimes (
 
 CREATE INDEX idx_artifact_viewer_lifetimes_workspace ON artifact_viewer_lifetimes(user_id, workspace_id);
 
+CREATE TABLE tab_replacements (
+  old_tab_id TEXT NOT NULL CHECK (old_tab_id <> ''),
+  new_tab_id TEXT NOT NULL CHECK (new_tab_id <> ''),
+  owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+  created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (owner_user_id, old_tab_id)
+);
+CREATE INDEX idx_tab_replacements_owner_new ON tab_replacements(owner_user_id, new_tab_id);
+CREATE INDEX idx_tab_replacements_created ON tab_replacements(created_at);
+CREATE INDEX idx_tab_replacements_worker ON tab_replacements(worker_id);
+
+CREATE TABLE sealed_automation_events (
+  id TEXT PRIMARY KEY CHECK (id <> ''),
+  owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+  automation_id TEXT NOT NULL CHECK (automation_id <> ''),
+  event_id TEXT NOT NULL CHECK (event_id <> ''),
+  sealed_payload BLOB NOT NULL CHECK (length(sealed_payload) BETWEEN 1722 AND 262144),
+  created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  expires_at DATETIME NOT NULL
+);
+CREATE INDEX idx_sealed_automation_events_worker_fifo ON sealed_automation_events(worker_id, created_at ASC, id ASC);
+CREATE INDEX idx_sealed_automation_events_expires ON sealed_automation_events(expires_at);
+
 -- +goose Down
+DROP TABLE IF EXISTS sealed_automation_events;
+DROP TABLE IF EXISTS tab_replacements;
 DROP TABLE IF EXISTS artifact_viewer_lifetimes;
 DROP TABLE IF EXISTS worker_tab_publications;
 DROP TABLE IF EXISTS oauth_authorization_codes;

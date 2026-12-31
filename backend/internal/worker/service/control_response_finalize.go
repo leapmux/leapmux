@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/notify"
 )
 
 var (
@@ -266,7 +267,14 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 	}
 	unlock := release
 	release = nil
-	svc.Output.finishControlPublication(st, agentID, "", publication, unlock)
+	svc.Output.finishControlPublication(st, agentID, "", publication, func() {
+		unlock()
+		svc.Notifications.ResolvePrompt(
+			svc.agentPublicationOwner(agentID),
+			notify.Claim{AgentID: agentID, RequestID: answer.RequestID, Token: answer.ClaimToken},
+			leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
+		)
+	})
 	if answer.InputID != "" {
 		svc.InputQueue.NotifyDependencyReady(agentID)
 	}

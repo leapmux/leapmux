@@ -433,6 +433,7 @@ Inside a LeapMux tab, the socket of the tab relays these Hub procedures alone:
 - leapmux.v1.SystemService/GetSystemInfo
 - leapmux.v1.WorkerManagementService/GetWorker
 - leapmux.v1.WorkerManagementService/GetWorkerInventory
+- leapmux.v1.WorkerManagementService/GetWorkerPublicKeys
 - leapmux.v1.WorkerManagementService/ListWorkers
 - leapmux.v1.WorkspaceService/CreateWorkspace
 - leapmux.v1.WorkspaceService/DeleteWorkspace

@@ -3,7 +3,7 @@ title: "에이전트가 브라우저를 사용하게 하기"
 description: "leapmux browser 명령으로 에이전트나 스크립트가 페이지를 열어 텍스트로 읽고, 클릭하고, 입력하고, 결과를 확인하고, 사용자에게 로그인을 요청하는 방법을 설명합니다."
 type: docs
 weight: 6
-source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
+source_blob: 36b18b02d62a70c9dbc461c2ebfdfc7c622f68c8
 ---
 
 `leapmux browser`를 쓰면 에이전트나 스크립트가 웹 페이지를 열고, 읽고, 조작하고, 결과를 확인할 수 있습니다. 페이지는 사용자가 지켜볼 수 있는 [브라우저 탭](/docs/workspace/browser/)에 표시됩니다. 주된 용도는 에이전트가 자신의 작업을 확인하는 것입니다. 에이전트가 페이지를 수정하고, 열어 보고, 제대로 작동하는지 확인합니다.
@@ -126,6 +126,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **특정 탭:** `--tab <tab>`을 추가하세요. `leapmux browser list`는 Worker에 있는 모든 브라우저 탭의 ID를 출력합니다.
 - **다른 위치:** `open --tile <tile>`은 지정한 타일에, `open --after <tab>`은 지정한 탭 뒤에 탭을 만듭니다. `open --focus`는 탭을 맨 앞으로 가져옵니다.
 - **다른 컴퓨터:** `open --worker <worker>`는 다른 Worker에서 브라우저를 실행합니다. `open --network <worker>`는 브라우저를 원래 Worker에 두고 다른 Worker의 네트워크를 사용하므로, `localhost`가 그 컴퓨터를 가리킵니다.
+- **영구 프로필:** `open --profile <profile>`은 해당 Worker에서 지정한 이름의 프로필로 탭을 열어, 브라우저가 중지되거나 다시 시작된 뒤에도 쿠키와 저장소 데이터가 유지되게 합니다. 프로필은 `leapmux browser profile list`, `create`, `rename`, `delete`로 관리하세요. 각 프로필은 한 번에 탭 하나에서만 사용할 수 있으며, 프로필을 사용하는 탭은 사용자가 에이전트 제어 상태로 두는 동안에만 에이전트가 보거나 제어할 수 있습니다.
 - **닫기:** `leapmux browser close`는 기본 탭을 닫습니다. 에이전트가 닫혀도 브라우저 탭은 열린 채로 남습니다.
 
 ## 파일 업로드와 다운로드 {#upload-and-download-files}

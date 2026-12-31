@@ -103,7 +103,7 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 				finalResp = tabPublicationRejection(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, duplicateIDMessage)
 				return layoutTxResult{}, nil
 			}
-			if !bytes.Equal(hash, previous.RequestHash) {
+			if previous.ReceiptKind != store.WorkerTabPublicationReceiptKindPublish || !bytes.Equal(hash, previous.RequestHash) {
 				return layoutTxResult{}, ErrTabPublicationConflict
 			}
 			resp, decErr := decodePublishTabResponse(previous.ResponsePayload)
@@ -420,7 +420,7 @@ func (e *Engine) CancelTabPublication(ctx context.Context, owner userid.UserID, 
 		if err != nil {
 			return layoutTxResult{}, err
 		}
-		if previous.WorkerID != workerID || !bytes.Equal(previous.RequestHash, hash) {
+		if previous.WorkerID != workerID || previous.ReceiptKind != store.WorkerTabPublicationReceiptKindPublish || !bytes.Equal(previous.RequestHash, hash) {
 			return layoutTxResult{}, ErrTabPublicationConflict
 		}
 		prevResp, err := decodePublishTabResponse(previous.ResponsePayload)
@@ -538,7 +538,7 @@ func (e *Engine) ResolveTabPublication(ctx context.Context, owner userid.UserID,
 		if err != nil {
 			return err
 		}
-		if !bytes.Equal(pub.RequestHash, hash) {
+		if pub.ReceiptKind != store.WorkerTabPublicationReceiptKindPublish || !bytes.Equal(pub.RequestHash, hash) {
 			return errors.New("the tab ID belongs to a different creation request")
 		}
 		receiptResp, err := decodePublishTabResponse(pub.ResponsePayload)
@@ -642,11 +642,11 @@ func (e *Engine) CheckTabRetirement(ctx context.Context, owner userid.UserID, wo
 			if pub == nil || pub.WorkerID != workerID {
 				continue
 			}
-			resp, err := decodePublishTabResponse(pub.ResponsePayload)
+			publishedTab, err := receiptPublishedTab(&pub.WorkerTabPublication)
 			if err != nil {
 				return err
 			}
-			if !proto.Equal(tab, resp.GetPublished().GetTab()) {
+			if !proto.Equal(tab, publishedTab) {
 				continue
 			}
 			matchedTabs = append(matchedTabs, tab)
@@ -866,11 +866,11 @@ func (e *Engine) RetireNativeAgentTabs(ctx context.Context, owner userid.UserID,
 		if err != nil {
 			return layoutTxResult{}, err
 		}
-		pubResp, err := decodePublishTabResponse(pub.ResponsePayload)
+		publishedTab, err := receiptPublishedTab(&pub.WorkerTabPublication)
 		if err != nil {
 			return layoutTxResult{}, err
 		}
-		if pub.WorkerID != workerID || !proto.Equal(root, pubResp.GetPublished().GetTab()) {
+		if pub.WorkerID != workerID || !proto.Equal(root, publishedTab) {
 			return layoutTxResult{}, errors.New("the ordinary root has no retirement proof")
 		}
 		if _, err := tx.Layout().GetTab(ctx, owner, root.GetTabId()); err == nil {
@@ -1159,7 +1159,7 @@ func (s *WorkerTabInventorySnapshot) RecordClosingTabs(tabs []*leapmuxv1.TabIden
 // detached first; artifact_viewer_lifetimes are NEVER revoked here because
 // inventory absence carries no close proof.
 //
-// It also deletes the receipts that the Worker no longer needs: those of the
+// It also deletes ordinary publication receipts for
 // tabs that were closed at admission and that the Worker reported neither as
 // hosted nor as closing. Until then a receipt proves the retirement to the
 // Worker (CheckTabRetirement, RetireNativeAgentTabs) and answers a repeated
@@ -1178,8 +1178,12 @@ func (e *Engine) FinishWorkerTabInventory(ctx context.Context, snapshot *WorkerT
 	finishedReceipts := slices.Sorted(maps.Keys(snapshot.retiredReceipts))
 
 	_, err := e.runUserLayoutTx(ctx, snapshot.owner, func(tx store.Store, now time.Time, _ uint64, nextRev uint64) (layoutTxResult, error) {
-		if err := tx.WorkerTabPublications().DeleteRetired(ctx, snapshot.owner, snapshot.workerID, finishedReceipts); err != nil {
-			return layoutTxResult{}, err
+		// DeleteRetired filters to ordinary publication receipts in SQL;
+		// replacement receipts remain until cleanup expires them.
+		if len(finishedReceipts) > 0 {
+			if err := tx.WorkerTabPublications().DeleteRetired(ctx, snapshot.owner, snapshot.workerID, finishedReceipts); err != nil {
+				return layoutTxResult{}, err
+			}
 		}
 		if len(snapshot.candidates) == 0 {
 			return layoutTxResult{}, nil

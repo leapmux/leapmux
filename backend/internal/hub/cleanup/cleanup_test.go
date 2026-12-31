@@ -3,6 +3,7 @@ package cleanup
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -140,6 +143,46 @@ func TestRun_RetainsRecentlyDeleted(t *testing.T) {
 	user, err := st.Users().GetByIDIncludeDeleted(ctx, userID)
 	require.NoError(t, err)
 	require.NotNil(t, user.DeletedAt)
+}
+
+func TestRun_RetainsTabReplacementsForThirtyDays(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "hub.db")
+	st, err := sqlite.OpenTestable(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	database, err := sqlitedb.Open(path, sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	owner := userid.MustNew(storetest.SeedUser(t, st, "replacement-owner").ID)
+	worker := storetest.SeedWorker(t, st, owner.String())
+
+	now := time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-30 * 24 * time.Hour)
+	for _, row := range []struct {
+		id string
+		at time.Time
+	}{
+		{"expired", cutoff.Add(-time.Millisecond)},
+		{"at-cutoff", cutoff},
+		{"recent", cutoff.Add(time.Millisecond)},
+	} {
+		require.NoError(t, st.Layout().InsertTabReplacement(ctx, owner, row.id, row.id+"-new", worker.ID))
+		_, err := database.ExecContext(ctx, "UPDATE tab_replacements SET created_at = ? WHERE owner_user_id = ? AND old_tab_id = ?",
+			sqltime.NewSQLiteTime(row.at), owner.String(), row.id)
+		require.NoError(t, err)
+	}
+
+	runAt(ctx, st, now)
+
+	_, err = st.Layout().GetTabReplacement(ctx, owner, "expired")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	for _, id := range []string{"at-cutoff", "recent"} {
+		replacement, err := st.Layout().GetTabReplacement(ctx, owner, id)
+		require.NoError(t, err)
+		assert.Equal(t, id+"-new", replacement.NewTabID)
+	}
 }
 
 func TestRun_CompactsPublishedRevocationEvents(t *testing.T) {

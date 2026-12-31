@@ -292,3 +292,12 @@ SELECT
 SELECT seq, landmark_kind, completion, created_at FROM messages
 WHERE agent_id = ? AND (landmark_kind IS NOT NULL OR completion = 3)
 ORDER BY seq ASC;
+
+-- name: GetLatestAgentTurnSignal :one
+SELECT seq, landmark_kind, completion
+FROM messages
+WHERE agent_id = sqlc.arg(agent_id)
+    AND (landmark_kind IN (sqlc.arg(agent_error), sqlc.arg(turn_end))
+        OR completion = sqlc.arg(failed) OR (source = sqlc.arg(user_source) AND from_input_queue))
+ORDER BY seq DESC
+LIMIT 1;

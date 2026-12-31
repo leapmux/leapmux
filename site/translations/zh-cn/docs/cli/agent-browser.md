@@ -3,7 +3,7 @@ title: "让智能体使用浏览器"
 description: "使用 leapmux browser 命令，让智能体或脚本打开页面、以文本形式读取内容、点击、输入、确认结果，并在需要时请您登录。"
 type: docs
 weight: 6
-source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
+source_blob: 36b18b02d62a70c9dbc461c2ebfdfc7c622f68c8
 ---
 
 借助 `leapmux browser`，智能体或脚本可以打开网页、读取内容、进行操作并确认结果。页面显示在[浏览器标签页](/docs/workspace/browser/)中，用户可以观看操作过程。它的主要用途是让智能体检查自己的工作成果：智能体修改页面，打开页面，然后确认页面是否正常工作。
@@ -126,6 +126,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **特定标签页：**\ 添加 `--tab <tab>`。`leapmux browser list` 输出您在该 Worker 上的所有浏览器标签页的 ID。
 - **其他位置：**\ `open --tile <tile>` 在某个 tile 中创建标签页，`open --after <tab>` 在某个标签页之后创建，`open --focus` 则将标签页切换到前台。
 - **其他机器：**\ `open --worker <worker>` 在另一个 Worker 上运行浏览器。`open --network <worker>` 让浏览器留在原来的 Worker 上，但使用另一个 Worker 的网络，因此 `localhost` 指的是那台机器。
+- **持久化 profile：**\ `open --profile <profile>` 使用该 Worker 上已命名的 profile 打开标签页，使 cookie 和存储数据在浏览器停止和重启后得以保留。使用 `leapmux browser profile list`、`create`、`rename` 和 `delete` 管理 profile。每个 profile 同一时间只能供一个标签页使用。对于使用持久化 profile 的标签页，只有在用户让其处于智能体控制状态时，智能体才能查看或控制。
 - **关闭：**\ `leapmux browser close` 关闭默认标签页。智能体关闭后，标签页仍会保持打开。
 
 ## 上传和下载文件 {#upload-and-download-files}

@@ -58,6 +58,7 @@ func registerAutomationHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerUserOnly(d, leapmuxv1connect.WorkerAutomationServiceSetAutomationNoticeProcedure, dispatchTracked, svc.handleSetAutomationNotice)
 	registerUserOnly(d, leapmuxv1connect.WorkerAutomationServiceSetAutomationSettingsProcedure, dispatchTracked, svc.handleSetAutomationSettings)
+	registerAutomationWebhookHandlers(d, svc)
 }
 
 // sendAutomationError answers with the refusal in err. For a fault of this machine, what says in the log what failed.

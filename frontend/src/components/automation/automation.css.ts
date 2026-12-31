@@ -344,3 +344,54 @@ export const restValues = style({
 })
 globalStyle(`${restValues} dt`, { color: 'var(--muted-foreground)', fontWeight: 'var(--font-normal)' })
 globalStyle(`${restValues} dd`, { margin: 0, overflowWrap: 'anywhere' })
+
+export const webhookEndpointRow = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'flex-start',
+  gap: 'var(--space-2)',
+  marginBlockStart: 'var(--space-1)',
+  minWidth: 0,
+})
+
+export const webhookRow = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+})
+
+export const webhookSecretStatus = style({
+  fontSize: 'var(--text-8)',
+  lineHeight: 'var(--leading-normal)',
+  color: 'var(--muted-foreground)',
+})
+
+export const webhookSecretActions = style({
+  display: 'inline-flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+})
+
+export const webhookField = style({
+  display: 'grid',
+  gap: 'var(--space-1)',
+  flex: 1,
+  minWidth: '128px',
+})
+
+export const webhookEndpoint = style({
+  flex: 1,
+  minWidth: '12rem',
+  minHeight: 'auto',
+  margin: 0,
+  padding: 'var(--space-2) var(--space-3)',
+  resize: 'none',
+  fieldSizing: 'content',
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 'var(--leading-normal)',
+  overflowWrap: 'anywhere',
+})

@@ -71,6 +71,9 @@ func (svc *Service) resolvePendingTabCreations(ctx context.Context, waitForClean
 	if !ownerOK {
 		return errCreationOwnerMissing
 	}
+	if err := svc.recoverAgentFailovers(ctx, validatedOwner); err != nil {
+		return err
+	}
 	rows, err := svc.Queries.ListPendingTabCreations(ctx, db.ListPendingTabCreationsParams{UserID: validatedOwner, WorkerID: svc.WorkerID, PendingState: creationPending, CancelRequestedState: creationCancelRequested, PublishedState: creationPublished, CanceledState: creationCanceled, RejectedState: creationRejected})
 	if err != nil {
 		return err
@@ -121,6 +124,17 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 	owner, ok := userid.New(row.UserID)
 	if !ok || !svc.RegisteredBy().Matches(row.UserID) {
 		return errors.New("pending tab creation has no matching Worker owner")
+	}
+	if row.TabType == int64(leapmuxv1.TabType_TAB_TYPE_AGENT) {
+		failover, err := svc.Queries.IsFailoverSuccessorCreation(ctx, db.IsFailoverSuccessorCreationParams{
+			NewAgentID: row.TabID, OwnerUserID: owner.String(), WorkerID: row.WorkerID,
+		})
+		if err != nil {
+			return err
+		}
+		if failover {
+			return &rpcStatusError{code: codes.FailedPrecondition, message: "the agent has a pending failover"}
+		}
 	}
 	if row.State == creationRejected {
 		return svc.drainRejectedTabCreation(ctx, row)

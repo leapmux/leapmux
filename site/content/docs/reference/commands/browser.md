@@ -21,7 +21,7 @@ Aliases: `br`.
 
 Open a web page in your browser tab, or in a new browser tab.
 
-Inside a LeapMux tab, open with a URL uses the newest browser tab that this tab owns or is bound to. If there is none, it creates one. Use `--tab` to target an existing browser tab explicitly. The `--new`, `--after`, `--tile`, and `--network` flags create a new tab.
+Inside a LeapMux tab, open with a URL uses the newest browser tab that this tab owns or is bound to. If there is none, it creates one. Use `--tab` to target an existing browser tab explicitly. The `--new`, `--after`, `--tile`, `--network`, and `--profile` flags create a new tab. A profile keeps cookies and site storage on the Worker that runs the browser.
 
 With no destination, the new tab follows the calling tab in manual order when possible. It goes last if it runs on another Worker or cannot inherit the calling tab's directory. Use `--after` to choose a reference tab. Use `--tile` to choose another tile in the same workspace, including one in a floating window. Outside a LeapMux tab, give `--tab` to navigate an existing tab, or `--after` or `--tile` to create one. Open prints the new tab's id. It opens in the background unless you pass `--focus`. It runs on this tab's Worker or on `--worker`, and reaches that Worker's network unless you pass `--network`.
 
@@ -44,6 +44,7 @@ leapmux browser open [url] [flags]
 | `--after string` | when open creates a browser tab, put it after this tab in manual workspace order. Pinned tabs stay first |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--network string` | open a new browser tab whose connections leave from this Worker: an id, a unique id prefix, "name:&lt;name&gt;", or "self" (implies `--new`; default: the Worker that runs the browser) |
+| `--profile string` | use a persistent profile on the browser Worker by ID or name (implies `--new`) |
 
 _Common: `--tab`, `--page`, `--expect-url`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -207,6 +208,85 @@ _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flag
 
 ```sh
 leapmux browser devservers
+```
+
+### `leapmux browser profile`
+
+Manage persistent browser profiles on a Worker.
+
+#### `leapmux browser profile list`
+
+List browser profiles on a Worker.
+
+```text
+leapmux browser profile list [flags]
+```
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux browser profile list
+```
+
+#### `leapmux browser profile create`
+
+Create a persistent browser profile.
+
+_Aliases: `new` · Mutates state._
+
+```text
+leapmux browser profile create <name> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<name>` | The name to show in the profile picker. |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux browser profile create Staging
+```
+
+#### `leapmux browser profile rename`
+
+Rename a persistent browser profile.
+
+_Mutates state._
+
+```text
+leapmux browser profile rename <profile> <name> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<profile>` | The profile ID or current name. |
+| `<name>` | The new profile name. |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux browser profile rename Staging QA
+```
+
+#### `leapmux browser profile delete`
+
+Delete an idle profile and its saved browser data.
+
+_Mutates state._
+
+```text
+leapmux browser profile delete <profile> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<profile>` | The profile ID or name. |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux browser profile delete Staging
 ```
 
 ### `leapmux browser goto`

@@ -3,7 +3,7 @@ title: "Abas de navegador"
 description: "Abra uma página da web interativa ao lado dos seus agentes, use-a ou veja um agente usá-la, pergunte sobre um elemento e faça login quando um agente precisar."
 type: docs
 weight: 10
-source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
+source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
 ---
 
 Uma **aba de navegador** mostra uma página da web interativa ao lado dos seus agentes. Você e seus agentes compartilham a página: um lado a controla, e o outro acompanha. O navegador roda na máquina do seu agente, portanto `localhost` é essa máquina. O servidor de desenvolvimento de um agente abre sem um túnel, mesmo em uma máquina remota.
@@ -31,7 +31,7 @@ Enquanto você controla a aba, a página recebe seus cliques e teclas, e as aç�
 
 - **Várias páginas:** Uma aba de navegador pode ter até 16 páginas. Um link que abre uma nova janela adiciona uma página. Alterne entre as páginas no menu **Pages**, que mostra a página atual, como `p1`.
 - **Testar um layout para celular:** Abra **Viewport Size** e escolha **390 × 844**. Com **Fit to Pane**, a página volta a acompanhar o tamanho do tile.
-- **Duas contas ao mesmo tempo:** Cada aba de navegador tem os próprios cookies. Faça login com uma conta diferente em cada aba.
+- **Duas contas ao mesmo tempo:** Cada aba de navegador efêmera tem os próprios cookies. Faça login com uma conta diferente em cada aba ou use um perfil persistente, conforme descrito abaixo.
 - **Arquivos:** Quando a página pedir um arquivo, escolha um em **From this device** ou **From Artifacts**. Você pode fornecer no máximo 8 arquivos por vez e 15 MiB no total.
 - **No celular:** Toque em um campo de texto para digitar. Se o teclado não abrir, toque em **Show Keyboard**. A página não tem zoom com o gesto de pinça. **Select Element**, **Activity** e **Record** ficam no menu **More** (`⋯`).
 
@@ -110,6 +110,21 @@ Uma página normalmente usa a rede da máquina que roda o navegador. Você pode 
 
 Por exemplo, rode o navegador no seu notebook e use a rede de um servidor de compilação que não pode rodar um navegador. Para mudar a rede mais tarde, abra uma nova aba.
 
+## Manter logins com um perfil {#keep-sign-ins-with-a-profile}
+
+Por padrão, uma aba de navegador inicia com um perfil vazio e esquece os logins quando o navegador é encerrado. Para manter cookies e armazenamento local após encerramentos por inatividade e reinicializações da máquina, escolha um **perfil persistente**:
+
+1. Clique em **New Browser** (`⇧⌘B` / `Ctrl+Shift+B`) para abrir o launcher do navegador.
+2. Em **Browser profile**, escolha um perfil existente ou clique em **Manage Profiles…** para criar, renomear ou excluir perfis naquele Worker.
+3. Clique em **Open**.
+
+{{< screenshot src="browser-profiles" alt="A caixa de diálogo Manage Browser Profiles mostrando perfis persistentes, o status inativo deles e os botões Rename e Delete" caption="Crie, renomeie ou exclua perfis persistentes do navegador naquele Worker." >}}
+
+- **Uma aba por vez:** Cada perfil pertence a uma aba de navegador por vez no Worker desse perfil. Abra um perfil apenas quando nenhuma outra aba estiver usando esse perfil.
+- **Armazenado no Worker:** O LeapMux mantém o diretório do perfil no Worker ao qual esse perfil pertence. Encerrar o navegador ou reiniciar o Worker mantém o perfil.
+- **Excluir para limpar:** Clique em **Delete** em **Manage Profiles…** (ou rode `leapmux browser profile delete`) para remover o perfil e os dados salvos do navegador. Não é possível excluir um perfil enquanto uma aba estiver usando esse perfil.
+- **Barra de ferramentas do navegador:** Uma aba que usa um perfil persistente mostra o nome do perfil na barra de ferramentas do navegador, ao lado da barra de endereços.
+
 ## Quando o navegador é encerrado {#when-the-browser-stops}
 
 Uma página continua em execução enquanto você usa outra aba, outro workspace ou outro dispositivo. Ela é encerrada nestes casos:
@@ -118,7 +133,7 @@ Uma página continua em execução enquanto você usa outra aba, outro workspace
 - **Você arquivou o workspace.**
 - **O LeapMux foi reiniciado nessa máquina.**
 
-Quando você abre a aba novamente ou clica em **Start Again** nela, o LeapMux carrega o último endereço da página atual. As outras páginas da aba, os logins e o texto não salvo são perdidos.
+Quando você abre a aba novamente ou clica em **Start Again** nela, o LeapMux carrega o último endereço da página atual. Em uma aba efêmera, as outras páginas, os logins e o texto não salvo são perdidos. Em uma aba com perfil persistente, os cookies e o armazenamento local retornam quando o navegador é iniciado novamente.
 
 ## Se algo der errado {#if-something-goes-wrong}
 

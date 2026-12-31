@@ -308,6 +308,11 @@ func (a *Agent) publishControl(state *cascadeState, control *antigravityControl)
 					return nil
 				}
 				if err := sink.PublishControlRequest(request); err != nil {
+					if a.sideQuestion && errors.Is(err, agent.ErrCatalogProbeControlRefused) {
+						a.finishControlPublication(control, publicationOwner, false)
+						go a.denySideQuestionControl(state, control)
+						return nil
+					}
 					return err
 				}
 				a.Mu.Lock()
@@ -344,6 +349,31 @@ func (a *Agent) publishControl(state *cascadeState, control *antigravityControl)
 	control.steerBinding = tickets[1]
 	a.Mu.Unlock()
 	a.flushControlPublications(queue)
+}
+
+func (a *Agent) denySideQuestionControl(state *cascadeState, control *antigravityControl) {
+	a.Mu.Lock()
+	generationCtx := a.streamCtx
+	current := generationCtx != nil && generationCtx.Err() == nil && a.controlCurrentLocked(state, control)
+	a.Mu.Unlock()
+	if !current {
+		return
+	}
+	interaction := map[string]any{
+		"trajectoryId": control.trajectoryID,
+		"stepIndex":    control.stepIndex,
+	}
+	switch control.kind {
+	case antigravityControlPermission:
+		interaction["permission"] = map[string]any{"allow": false, "scope": antigravityPermissionScopeOnce}
+	case antigravityControlQuestion:
+		interaction["askQuestion"] = map[string]any{"cancelled": true}
+	default:
+		return
+	}
+	if err := a.rpc.handleInteraction(generationCtx, state.id, interaction); err != nil {
+		slog.Warn("Antigravity side question could not deny control request", "agent_id", a.AgentID(), "request_id", control.requestID, "error", err)
+	}
 }
 
 // The stream can deliver a control before the echo it follows. Refresh

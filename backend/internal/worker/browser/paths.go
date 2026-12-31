@@ -30,6 +30,14 @@ const (
 // manager's start sweep, which remove them all.
 var TabDirKinds = []TabDirKind{TabDirRecordings, TabDirDownloads, TabDirUploads, TabDirDocuments}
 
+// ProfileDir gives a persistent profile its own directory outside the tab sweeper.
+func ProfileDir(dataDir, profileID string) (string, error) {
+	if dataDir == "" {
+		return "", errors.New("the Worker has no data directory for browser profiles")
+	}
+	return ChildDir(filepath.Join(dataDir, "browser", "profiles"), profileID)
+}
+
 // TabDir is the one helper that builds a per-tab path:
 // <DataDir>/browser/<kind>/<tab_id>. It refuses a tab id that
 // tabcreation.ValidTabID refuses before it joins anything, so no id reaches a

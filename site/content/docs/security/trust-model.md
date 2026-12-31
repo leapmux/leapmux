@@ -46,6 +46,7 @@ In this table, "the Hub" means everybody who can read its RAM, its logs, or its 
 | That a workspace has a pinned folder, and on which Worker | The path of that folder |
 | Your account preferences, and which of your clients is active | Your token usage and costs |
 | When a client asks the Hub to close a setup reminder on your other devices | Which files on a Worker need repair |
+| Webhook ingress metadata (target Worker, event ID, timestamp, and ciphertext size) and which Worker holds a messaging listener lease | Sealed Mailbox webhook payloads, Web Push notification text, and Messaging channel tokens, targets, and allowlists |
 | The time and the size of each encrypted message | The content of any encrypted message |
 
 ### How LeapMux protects workspace titles
@@ -160,7 +161,8 @@ On a Worker that connects to no other machine, turn the gateway off with `--ssh-
   - The launcher shows the permissions before you start, and `leapmux role get` prints them. `leapmux agent open --role <role>` prints its note only after the agent starts; starts from `leapmux workspace apply`, a fork, or an Automation print no note.
   - An agent can write `.leapmux/conf/roles.yaml` and then start another agent with a role from it. The approval prompt for that command shows the name of the role, not its permissions.
 - **Automations.** The output of a check command and the text of **Run Now with Text…** reach the agent marked as data. That mark does not protect the agent against an instruction planted in untrusted text, so a check must not print text from strangers. See [Checks and Conditions](/docs/automations/checks/).
-- **Web pages.** A browser tab runs on the Worker machine and reaches the network of that machine. When you sign in there, an agent can read what you send, also [the password](/docs/workspace/browser/#sign-in-for-an-agent).
+- **Web pages and persistent profiles.** A browser tab runs on the Worker machine and reaches the network of that machine. When you sign in there, an agent can read what you send, also [the password](/docs/workspace/browser/#sign-in-for-an-agent). An agent cannot observe or control a browser tab that uses a persistent profile until you hand it over; after you hand the tab back, the agent can access that profile's pages and cookies until you reclaim control or close the tab.
+- **External notification integrations.** When you subscribe a device to **Web Push**, each subscribed Worker sends RFC 8291 encrypted push payloads directly to your browser vendor's push endpoint; the Hub does not see the notification text. When you enable a **Messaging channel** for Slack, Discord, or Telegram, each online Worker sends its own configured alert titles, summaries, and non-secret approval prompts and questions directly to that external platform over HTTPS REST, while the single active listener Worker receives inbound replies from allowlisted user IDs on that platform and routes them to the prompt's owning Worker. Requests that ask for a secret never include approval buttons and send a link only.
 
 ## Related
 

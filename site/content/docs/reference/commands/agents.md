@@ -104,7 +104,6 @@ leapmux agent open [prompt] [flags]
 | `--model string` | model |
 | `--effort string` | reasoning effort |
 | `--permission-mode string` | permission mode |
-| `--permissions string` | a standard permission preset (smart, bypass), or default for the provider's own default (one of: smart, bypass, default) |
 | `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run `agent get --options` to list options (repeatable) |
 | `--title string` | tab title (default: the Worker picks one) |
 | `--role string` | the role of the agent: its name, its id, or a unique prefix of its id. "none" means no role, also for a fork of an agent with one. The role fills each choice that no flag states. Run `leapmux role list` to list the roles |
@@ -157,7 +156,7 @@ leapmux agent open [prompt] [flags]
 | `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
 | `--no-focus` | keep the new tab in the background |
 
-_Common: `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--permissions`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent open --scratch
@@ -1454,7 +1453,6 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--model string` | override model id |
 | `--effort string` | override reasoning effort |
 | `--permission-mode string` | override permission mode |
-| `--permissions string` | a standard permission preset (smart, bypass), or default for the provider's own default (one of: smart, bypass, default) |
 | `--option string` | override provider option as key=value; repeat for more than one (repeatable) |
 | `--title string` | tab title (default: "&lt;source title&gt; (fork)") |
 | `--role string` | the role of the agent: its name, its id, or a unique prefix of its id. "none" means no role, also for a fork of an agent with one. The role fills each choice that no flag states. Run `leapmux role list` to list the roles |
@@ -1506,7 +1504,7 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
 | `--no-focus` | keep the new tab in the background |
 
-_Common: `<agent>`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<agent>`, `--permissions`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent fork 87a19d5f
@@ -1698,6 +1696,48 @@ leapmux agent reveal 87a19d5f
 leapmux agent reveal self
 ```
 
+### `leapmux agent btw`
+
+Ask a read-only side question without interrupting the agent.
+
+```text
+leapmux agent btw <agent> <question> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--timeout duration` | maximum time for the side question (default: 1m30s) |
+
+_Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux agent btw 87a19d5f "What is this change testing?"
+```
+
+### `leapmux agent failover`
+
+Replace an agent with a different agent in the same tab position.
+
+_Mutates state._
+
+```text
+leapmux agent failover <agent> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--provider string` | replacement agent |
+| `--model string` | model for the replacement |
+| `--effort string` | reasoning effort for the replacement |
+| `--note string` | handoff note for the replacement |
+| `--request-id string` | idempotency key for a repeat of the same failover |
+
+_Common: `<agent>`, `--permissions`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux agent failover 87a19d5f --provider codex --note "Continue the review"
+```
+
 ## Common arguments and flags
 
 Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
@@ -1708,6 +1748,12 @@ Several commands on this page take these arguments and flags. The section of eac
 | `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
 | `[request]` | The request's handle, as "agent requests" prints it, or a unique prefix of it. |
 | `<input>` | A queued input's id, as "agent queue list" prints it, or a unique prefix of it. |
+
+**Agent**
+
+| Argument or flag | Description |
+|---|---|
+| `--permissions string` | a standard permission preset (smart, bypass), or default for the provider's own default (one of: smart, bypass, default) |
 
 **Session &amp; Input**
 

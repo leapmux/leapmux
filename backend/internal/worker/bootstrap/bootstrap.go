@@ -26,8 +26,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/devtools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/tofupins"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -42,6 +44,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
+	"github.com/leapmux/leapmux/internal/worker/notify/messaging"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/usage"
@@ -52,6 +55,8 @@ import (
 	"github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/drain"
 	"golang.org/x/net/http/httpproxy"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 )
 
 // Params is everything Wire needs that worker.Run already knows.
@@ -322,6 +327,10 @@ func Wire(p Params) *Wiring {
 		ResolveTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
 			return p.Client.ResolveTabPublication(ctx, p.AuthToken, request)
 		},
+		HubAuthorityID: p.HubAuthorityID,
+		ReplacePublishedTab: func(ctx context.Context, request *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error) {
+			return p.Client.ReplacePublishedTab(ctx, p.AuthToken, request)
+		},
 		PublishTab: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 			return p.Client.PublishTab(ctx, p.AuthToken, request)
 		},
@@ -398,6 +407,13 @@ func Wire(p Params) *Wiring {
 	svc.SetUpAccountStore(service.AccountStoreParams{
 		Hub: p.Client, Sealer: accountstore.NewSealer(p.CompositeKey), Keys: keys, Pins: siblings.accountPins(), Connected: p.Client.Connected,
 	})
+	svc.ConfigureNotifications(p.Ctx, p.Client, newMessagingActionResolver(p.WorkerID, svc, siblings.client))
+	if siblings.delegation != nil && svc.Messaging != nil {
+		siblings.delegation.AllowMessagingListener = svc.Messaging.HasActiveListener
+	}
+	p.Client.OnMessagingListenerAssignment = svc.Messaging.Assignment
+	svc.ConfigureAutomationWebhooks(p.Client, p.CompositeKey)
+	p.Client.OnAutomationNudge = svc.NoteAutomationNudge
 	// One egress dialer for every browser egress path: the sessions of this
 	// Worker's browser, and a browser_egress tunnel open, through which a
 	// routed session of a sibling Worker reaches this Worker's network. It
@@ -583,6 +599,25 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		// store so streaming and unary share a single user -> bearer cache
 		// and one revoke path.
 		hubBridge = controlipc.NewHubUnaryBridge(p.Client.Endpoint(), delegation)
+		svc.LocateBrowserAgent = func(ctx context.Context, owner userid.UserID, agentID string) (string, error) {
+			payload, err := proto.Marshal(&leapmuxv1.LocateTabRequest{TabId: agentID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT})
+			if err != nil {
+				return "", err
+			}
+			data, err := hubBridge.CallHub(ctx, owner, leapmuxv1connect.WorkspaceServiceLocateTabProcedure, payload)
+			if err != nil {
+				return "", err
+			}
+			var response leapmuxv1.LocateTabResponse
+			if err := proto.Unmarshal(data, &response); err != nil {
+				return "", err
+			}
+			tab := response.GetTab()
+			if tab.GetTab().GetTabId() != agentID || tab.GetTab().GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT || tab.GetWorkerId() == "" {
+				return "", errors.New("the Hub could not locate the bound agent")
+			}
+			return tab.GetWorkerId(), nil
+		}
 	}
 
 	factory := &controlipc.Factory{
@@ -744,6 +779,12 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		return done
 	})
 	loops.start("the account store", svc.AccountStore.Start)
+	if svc.Messaging != nil {
+		loops.start("the messaging channels", func(ctx context.Context) <-chan struct{} {
+			go svc.Messaging.Run(ctx)
+			return svc.Messaging.Done()
+		})
+	}
 	loops.start("the Automations", svc.StartAutomationLoop)
 	loops.start("the workspaces of the Automations", svc.StartAutomationWorkspaceLoop)
 	loops.start("the cleanup of old Automation runs", svc.StartAutomationCleanupLoop)
@@ -1124,6 +1165,44 @@ func (r tunnelRoute) Dial(ctx context.Context, host string, port uint16, pin bro
 func (r tunnelRoute) Done() <-chan struct{} { return r.session.Done() }
 
 func (r tunnelRoute) Close() { r.session.Close() }
+
+func newMessagingActionResolver(selfWorkerID string, svc *service.Service, siblings *crossworker.Client) messaging.Resolver {
+	return func(ctx context.Context, targetWorkerID string, req *leapmuxv1.ResolveMessagingActionRequest) (*leapmuxv1.ResolveMessagingActionResponse, error) {
+		if targetWorkerID == selfWorkerID {
+			return svc.ResolveLocalMessagingAction(ctx, req)
+		}
+		if siblings == nil {
+			return nil, errors.New("cross-worker client unavailable")
+		}
+		owner := svc.RegisteredBy()
+		if owner.IsZero() {
+			return nil, errors.New("worker owner unknown")
+		}
+		payload, err := proto.Marshal(req)
+		if err != nil {
+			return nil, err
+		}
+		data, err := siblings.CallInner(ctx, targetWorkerID, owner, &leapmuxv1.InnerRpcRequest{
+			Method:  leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure,
+			Payload: payload,
+		})
+		if err != nil {
+			if rpcErr, ok := errors.AsType[*channelwire.RPCError](err); ok {
+				switch codes.Code(rpcErr.Code) {
+				case codes.PermissionDenied, codes.InvalidArgument, codes.FailedPrecondition, codes.NotFound:
+					return nil, messaging.Refusal{}
+				default:
+				}
+			}
+			return nil, err
+		}
+		var reply leapmuxv1.ResolveMessagingActionResponse
+		if err := proto.Unmarshal(data, &reply); err != nil {
+			return nil, err
+		}
+		return &reply, nil
+	}
+}
 
 // browserLiveTabIDs lists the tabs that have a BROWSER payload row, of every
 // user: the browser manager's start removes the per-tab directories of every

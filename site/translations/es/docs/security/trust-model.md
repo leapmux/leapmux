@@ -3,7 +3,7 @@ title: "Modelo de confianza"
 description: "Qué puede ver y qué no un Hub de LeapMux, por qué el cifrado no protege de un Hub comprometido y a qué pueden acceder un agente, una pestaña y una máquina SSH."
 type: docs
 weight: 1
-source_blob: d3aee2e4db2b8d9ea23490986e5ca158751fddb0
+source_blob: 62b050cd5feccfac801c934515456cce13ec5bba
 ---
 
 Esta página indica qué puede ver el Hub, frente a qué no protege el cifrado y a qué puede acceder un agente. El Hub es el servidor situado entre su aplicación y sus máquinas. La página de inicio de LeapMux lo llama servidor de retransmisión.
@@ -47,6 +47,7 @@ En esta tabla, “el Hub” se refiere a cualquiera que pueda leer su memoria RA
 | Que un espacio de trabajo tiene una carpeta anclada, y en qué Worker | La ruta de esa carpeta |
 | Las preferencias de su cuenta y cuál de sus clientes está activo | Su uso de tokens y sus costos |
 | Cuándo un cliente pide al Hub que cierre un recordatorio de instalación en sus otros dispositivos | Qué archivos de un Worker necesitan reparación |
+| Los metadatos de entrada de webhooks (el Worker de destino, el ID del evento, la marca de tiempo y el tamaño del texto cifrado) y qué Worker mantiene una concesión de escucha de mensajería | Las cargas útiles de los webhooks Sealed Mailbox, el texto de las notificaciones de Web Push y los tokens, los destinos y las listas de permitidos de los canales de mensajería |
 | La hora y el tamaño de cada mensaje cifrado | El contenido de cualquier mensaje cifrado |
 
 ### Cómo protege LeapMux los títulos de los espacios de trabajo {#how-leapmux-protects-workspace-titles}
@@ -161,7 +162,8 @@ En un Worker que no se conecta a ninguna otra máquina, desactive el gateway con
   - El lanzador muestra los permisos antes de iniciar el agente, y `leapmux role get` los imprime. `leapmux agent open --role <role>` muestra su nota solo después de que se inicia el agente; los inicios desde `leapmux workspace apply`, una bifurcación o una automatización no muestran ninguna nota.
   - Un agente puede escribir `.leapmux/conf/roles.yaml` y luego iniciar otro agente con un rol de ese archivo. La solicitud de aprobación de ese comando muestra el nombre del rol, no sus permisos.
 - **Automatizaciones.** La salida de un comando de comprobación y el texto de **Run Now with Text…** llegan al agente marcados como datos. Esa marca no protege al agente frente a una instrucción oculta en texto no confiable, así que una comprobación no debe imprimir texto de desconocidos. Consulte [Comprobaciones y condiciones](/docs/automations/checks/).
-- **Páginas web.** Una pestaña de navegador se ejecuta en la máquina del Worker y accede a la red de esa máquina. Cuando usted inicia sesión allí, un agente puede leer lo que envía, incluida [la contraseña](/docs/workspace/browser/#sign-in-for-an-agent).
+- **Páginas web y perfiles persistentes.** Una pestaña de navegador se ejecuta en la máquina del Worker y accede a la red de esa máquina. Cuando usted inicia sesión allí, un agente puede leer lo que envía, incluida [la contraseña](/docs/workspace/browser/#sign-in-for-an-agent). Un agente no puede observar ni controlar una pestaña de navegador que usa un perfil persistente hasta que usted le ceda el control; después de que usted devuelve la pestaña, el agente puede acceder a las páginas y las cookies de ese perfil hasta que usted recupere el control o cierre la pestaña.
+- **Integraciones externas de notificaciones.** Cuando usted suscribe un dispositivo a **Web Push**, cada Worker suscrito envía las cargas útiles push cifradas según RFC 8291 directamente al endpoint push del proveedor de su navegador; el Hub no ve el texto de la notificación. Cuando usted activa un **Messaging channel** para Slack, Discord o Telegram, cada Worker en línea envía sus propios títulos de alertas configurados, resúmenes y solicitudes de aprobación y preguntas que no piden un secreto directamente a esa plataforma externa por HTTPS REST, mientras que el único Worker con la concesión de escucha activa recibe las respuestas entrantes de los ID de usuario incluidos en la lista de permitidos de esa plataforma y las dirige al Worker propietario de la solicitud. Las solicitudes que piden un secreto nunca incluyen botones de aprobación y envían solo un enlace.
 
 ## Páginas relacionadas {#related}
 

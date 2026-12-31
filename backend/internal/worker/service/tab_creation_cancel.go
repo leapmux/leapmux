@@ -58,6 +58,11 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 		sendInternalError(sender, err.Error())
 		return true
 	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_AGENT && svc.hasFailoverAttempt(c.ctx, key.owner, key.tabID) {
+		unlock()
+		sendFailedPrecondition(sender, "the agent has a failover in progress")
+		return true
+	}
 	if storedKind := leapmuxv1.TabType(row.TabType); tabcreation.IsArtifactViewerTabType(storedKind) &&
 		(kind != storedKind || !canWriteArtifactViewer(caller)) {
 		unlock()

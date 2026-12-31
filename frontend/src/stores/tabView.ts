@@ -519,6 +519,14 @@ export function createTabView(opts: CreateTabViewOpts) {
           acceptsInterrupt: m.acceptsInterrupt,
           supportsFork: m.supportsFork,
           supportsAgentRestart: m.supportsAgentRestart,
+          supportsSideQuestion: m.supportsSideQuestion,
+          replacesAgentId: m.replacesAgentId,
+          replacedByAgentId: m.replacedByAgentId,
+          attemptNumber: m.attemptNumber,
+          failedTurnSeq: m.failedTurnSeq,
+          failedTurnSummary: m.failedTurnSummary,
+          todoInProgress: m.todoInProgress,
+          todoCurrent: m.todoCurrent,
           roleId: m.roleId,
           withoutWorkspaceMemory: m.withoutWorkspaceMemory,
           quietTurnEnd: m.quietTurnEnd,
@@ -631,6 +639,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           ownerTabId: m.browserOwnerTabId,
           boundAgentId: m.browserBoundAgentId,
           networkWorkerId: m.browserNetworkWorkerId,
+          profileId: m.browserProfileId,
           offline: m.browserOffline === true,
         } satisfies Complete<BrowserTab>
       case TabType.UNSPECIFIED:

@@ -158,6 +158,9 @@ func (c *conversation) bufferChunk(updateType string, content json.RawMessage, m
 		}
 	} else {
 		c.out.appendAssistant(text, messageID)
+		if c.childSink == nil && c.b.sideQuestionText != nil {
+			c.b.sideQuestionText(text)
+		}
 	}
 	c.sink().ReportProgress(agent.ModelTextProgress("acp:"+updateType, text))
 }

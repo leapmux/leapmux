@@ -510,6 +510,7 @@ func (a *Agent) handleDelta(raw []byte, state *sessionState) {
 		}
 	}
 	retired := !a.currentSessionState(delta.SessionID, state)
+	isRoot := delta.SessionID == a.sessionID
 	a.stateMu.Unlock()
 	switch kind {
 	case contracts.MuseItemKindAgentMessage, contracts.MuseItemKindReasoning:
@@ -523,6 +524,9 @@ func (a *Agent) handleDelta(raw []byte, state *sessionState) {
 		state.generation.Append(scope, assembled, delta.Delta, providerkit.JoinVerbatim)
 		if !retired {
 			state.sink.ReportProgress(agent.ModelTextProgress(delta.ItemID, delta.Delta))
+			if isRoot && kind == contracts.MuseItemKindAgentMessage && delta.Delta != "" && a.opts.SideQuestionText != nil {
+				a.opts.SideQuestionText(delta.Delta)
+			}
 		}
 	case contracts.MuseItemKindToolCall, contracts.MuseItemKindUserShell:
 		if field == "output" && !retired {

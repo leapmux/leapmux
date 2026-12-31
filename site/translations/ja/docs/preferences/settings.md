@@ -4,7 +4,7 @@ description: "LeapMuxのPreferencesダイアログにあるすべての設定に
 type: docs
 weight: 1
 llms_full: false
-source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
+source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -67,6 +67,8 @@ LeapMuxは、一覧のフォントのうち、デバイスにある最初のフ�
 | **Turn-end sound** | アカウント | **Ding dong** | エージェントがターンを完了したとき、回答待ちになったとき、または終了したときに、音を鳴らします。 |
 | **Turn-end volume** | アカウント | 100% | その音の音量を設定します。 |
 | **Desktop notifications** | このデバイス | オフ | オペレーティングシステムの通知を表示します。オンにすると、LeapMuxが許可を求めます。 |
+| **Web Push** | このデバイス（Workerごと） | オフ | LeapMuxを閉じている間、購読した各Workerから暗号化されたブラウザーのプッシュ通知を直接送信します。 |
+| **Messaging channels** | アカウント | なし | Slack、Discord、またはTelegramのボットを接続し、通知を受け取ったり、シークレットを求めない承認リクエストや質問にリモートで回答したりします。 |
 
 音は、毎回鳴るわけではありません。
 
@@ -79,7 +81,13 @@ LeapMuxは、一覧のフォントのうち、デバイスにある最初のフ�
 - ターミナルのアラート（OSC 9、777、または99）は、そのターミナルが画面に表示されておらず、通知モードが**Normal**のときに通知されます。ターミナルのベルは通知されません。
 - `leapmux notify`コマンドのメッセージは、LeapMuxのウィンドウが隠れているときに通知されます。ただし、送信元のタブが**Muted**の場合は通知されません。
 
-この設定がオフの場合、LeapMuxは、これらのメッセージを自身のウィンドウに表示します。LeapMuxはプッシュ通知を送信しないため、スマートフォンでLeapMuxを閉じている間は、そのスマートフォンに何も表示されません。
+**Desktop notifications**がオフの場合、LeapMuxは、これらのメッセージを自身のウィンドウに表示します。
+
+Workerで**Web Push**をオンにすると、そのデバイスでLeapMuxを閉じているときでも、承認リクエスト、質問、オートメーションの失敗、ターンエラー、または`leapmux notify`が発生するたびに、そのWorkerがRFC 8291で暗号化したプッシュ通知をブラウザーのプッシュサービスへ直接送信します。プッシュ通知をクリックすると、該当するLeapMuxのタブが前面に表示されるか、開きます。Workerごとの購読と解除は**Preferences → Notifications**で行えます。購読の一覧表示、テスト、削除は、`leapmux notification push list`、`test`、`remove`でも行えます。
+
+**Messaging channels**では、暗号化されたチャンネル設定がアカウント内のすべてのWorkerで共有されます。**Add Channel…**\ をクリックし、Slack（`xoxb-`と`xapp-`のトークンを使うSocket Mode）、Discord（Gatewayのボットトークン）、またはTelegram（ロングポーリングのボットトークンとチャットID）を接続してください。そのうえで、チャンネルへ送るイベントを選択し、承認リクエストを承認または拒否できるプラットフォームのユーザーIDを指定してください。各チャンネルでHubの有効なリスナーリースを保持するのは、一度に1台のオンラインのWorkerだけです。任意で設定した**Preferred listener Worker**がオンラインのときはそのWorkerが使われ、切断されると別のWorkerへ自動的にフェイルオーバーします。シークレットを求めるリクエストでは、承認や拒否のボタンは付かず、リンクだけが送信されます。チャンネルの管理はアプリで行うか、`leapmux notification channel list`、`create`、`update`、`test`、`delete`で行ってください。
+
+{{< screenshot src="preferences-notifications" alt="PreferencesのNotificationsパネル。Turn-end sound、Desktop notifications、WorkerごとのWeb Pushの購読、アカウント全体のMessaging channelsを表示した画面" caption="WorkerごとのWeb Pushの購読と、アカウント全体のSlack、Discord、またはTelegramのメッセージングチャンネルを設定できます。" >}}
 
 ## チャットとコンポーザー（Chat & Composer） {#chat--composer}
 

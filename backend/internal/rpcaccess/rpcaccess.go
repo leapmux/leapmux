@@ -26,7 +26,9 @@ const Package protoreflect.FullName = "leapmux.v1"
 // MetadataOnlyLogging identifies procedures whose request contents, results,
 // and error diagnostics may contain private source bytes, paths, titles or keys.
 func MetadataOnlyLogging(procedure string) bool {
-	return procedure == leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure ||
+	return procedure == leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure ||
+		procedure == leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure ||
+		procedure == leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure ||
 		procedure == leapmuxv1connect.WorkerSystemServiceApplyWorkerLifecycleProcedure ||
 		procedure == leapmuxv1connect.WorkerSystemServiceStageSshWorkerRefreshProcedure ||
 		procedure == leapmuxv1connect.WorkerSystemServiceDiscardSshWorkerRefreshProcedure ||
@@ -35,6 +37,7 @@ func MetadataOnlyLogging(procedure string) bool {
 		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") ||
 		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerMemoryServiceName+"/") ||
 		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerAutomationServiceName+"/") ||
+		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerNotificationChannelServiceName+"/") ||
 		procedure == leapmuxv1connect.WorkerFileServiceReadFileProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceGetGitFileMetadataProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceReadGitFileProcedure ||
@@ -56,7 +59,8 @@ func MetadataOnlyLogging(procedure string) bool {
 		procedure == leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure ||
-		procedure == leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
+		procedure == leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure
 }
 
 // CoalescesClientStreamFrames reports whether a server-streaming procedure's

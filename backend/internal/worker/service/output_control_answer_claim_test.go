@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,9 +25,32 @@ func TestControlResponseReservationRequiresTheCurrentRequestInstance(t *testing.
 	})
 	deliveryID, err := svc.Output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
 		AgentID: "agent-1", RequestID: "request", ClaimToken: "old-claim", RequestPayload: []byte(`{"id":"request"}`),
-	}, false, "")
+	}, false, "", func() error {
+		t.Error("the Worker verified a listener for a retired instance")
+		return nil
+	})
 	require.NoError(t, err)
 	require.Empty(t, deliveryID, "an earlier metadata read must not reserve a replaced request")
+}
+
+func TestControlResponseReservationChecksAdmissionBeforeWriting(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	createClaimTestAgent(t, svc, "agent-1")
+	params := testControlRequestParams{
+		AgentID: "agent-1", RequestID: "request", ClaimToken: "claim", Payload: []byte(`{"id":"request"}`),
+	}
+	createTestControlRequest(t, t.Context(), svc.Output, params)
+	stale := errors.New("the messaging listener lease expired")
+	deliveryID, err := svc.Output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
+		AgentID: params.AgentID, RequestID: params.RequestID, ClaimToken: params.ClaimToken, RequestPayload: params.Payload,
+	}, false, "", func() error { return stale })
+	require.ErrorIs(t, err, stale)
+	require.Empty(t, deliveryID)
+	_, err = svc.Queries.GetControlResponseAnswer(t.Context(), db.GetControlResponseAnswerParams{
+		AgentID: params.AgentID, RequestID: params.RequestID, ClaimToken: params.ClaimToken,
+	})
+	require.ErrorIs(t, err, sql.ErrNoRows)
 }
 
 // createClaimTestAgent creates a minimal agent row so the durable answer claim (a control_response_answers

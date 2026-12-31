@@ -727,6 +727,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
 
   return {
     providerStore,
+    failoverAgent: workerAgent.failoverAgent,
     openAgentInWorkspace,
     handleOpenAgent,
     handleControlAnswer,

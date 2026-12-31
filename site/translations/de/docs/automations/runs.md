@@ -3,7 +3,7 @@ title: "Ausführungen, Bereinigung und Änderungen durch Agents"
 description: "Ausführungen von Automatisierungen: Zeitlimits, Benachrichtigungen, Bereinigung von Worktrees und Branches, Ordnervertrauen und Wiederherstellung."
 type: docs
 weight: 3
-source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
+source_blob: 960da7e3a1daa8ad05a47c902b0e0af1a2a3b884
 ---
 
 Jedes Mal, wenn eine Automatisierung startet, öffnet LeapMux eine Ausführung im Workspace der Automatisierung. Diese Seite erklärt, was zu einer Ausführung gehört, wie die Bereinigung mit ihren Dateien und Branches umgeht, wie Benachrichtigungen funktionieren und wie Sie Änderungen prüfen oder rückgängig machen, die ein Agent an einer Automatisierung vorgenommen hat.
@@ -20,7 +20,7 @@ Wenn der Workspace keine Tabs enthält, klicken Sie auf seinen Namen. Sie sehen 
 
 {{< screenshot src="automation-runs" alt="Dialog Automation Runs mit einer Liste der letzten Ausführungen samt Status, Laufzeit und Schaltflächen zum Öffnen, Stoppen, Anhalten oder sofortigen Starten" caption="Prüfen Sie die letzten Ausführungen, halten Sie die Automatisierung an, setzen Sie diese fort oder starten Sie sofort eine Ausführung." >}}
 
-Jede Zeile zeigt den Status der Ausführung, den Auslöser, die Laufzeit sowie alle Ordner und Branches, die die Bereinigung behalten hat. Sie können Ausführungen auch mit `leapmux automation runs <automation>` auflisten und prüfen.
+Jede Zeile zeigt den Status der Ausführung, den Auslöser (einen Zeitplan, eine Prüfung, ein Webhook-Ereignis oder einen manuellen Start), die Laufzeit sowie alle Ordner und Branches, die die Bereinigung behalten hat. Sie können Ausführungen auch mit `leapmux automation runs <automation>` auflisten und prüfen sowie angenommene, abgelehnte, deduplizierte oder durch das Ratenlimit begrenzte Webhook-Ereignisse mit `leapmux automation webhook deliveries <automation>` prüfen.
 
 ## Was zu einer Ausführung gehört und wann sie endet {#what-belongs-to-a-run-and-when-it-ends}
 
