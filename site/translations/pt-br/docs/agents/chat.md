@@ -3,7 +3,7 @@ title: "Conversar com um agente"
 description: "Envie mensagens e arquivos a um agente, interrompa o turno, leia diffs e chamadas de ferramentas, acompanhe objetivos e subagentes e mude o modelo."
 type: docs
 weight: 2
-source_blob: 37cc4253a19c22f8abc0fbd7a8f838db0db95951
+source_blob: 13f919d5dc1435a280f53270569782a5509b5b73
 ---
 
 Esta página mostra como enviar mensagens e arquivos a um agente, como interrompê-lo, como ler o trabalho dele e como mudar as configurações dele.
@@ -114,6 +114,16 @@ Alguns agentes aceitam mensagens na aba de um subagente. Nos demais, a aba é so
 {{< screenshot src="composer-plus-menu" alt="Menu + do composer aberto, com Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, o branch, Agent Info, Restart Agent, Smart permissions, Bypass permissions e as opções Send with, Send and Steer e Show Status Bar" caption="O menu + contém todas as configurações do agente." >}}
 
 A barra de status abaixo do composer mostra o branch, o modelo, o nível de esforço e o modo do agente. Clique em um deles para mudá-lo. O menu **+** contém as mesmas configurações e todas as outras, e também funciona quando **Show Status Bar** está desativada.
+
+Você também pode mudar uma configuração pelo teclado, no composer de um chat ou de um rascunho de agente:
+
+- **Digite o valor.** `/opus`, `/xhigh` ou `/bypass` encontra a opção com esse nome. Pressione `Enter` para aplicá-la.
+- **Digite primeiro a configuração.** Digite `/model`, `/effort` ou `/permissions` e pressione `Enter` para abrir a lista das opções dela. Continue digitando para pesquisar na lista, por exemplo `/model opus`.
+- **Ative ou desative o modo Plan** com `/plan`.
+
+O popup mostra apenas as configurações que o agente tem. Alguns agentes também têm outras configurações, como `/mode`. O LeapMux remove o comando digitado e não envia nenhuma mensagem, e o prompt depois do comando permanece. Se o agente tiver um comando próprio com o nome de uma configuração que você pode mudar, como `/model`, o LeapMux mostrará a configuração no lugar do comando.
+
+A [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) encontra as mesmas configurações.
 
 A maioria das alterações é aplicada imediatamente. Para algumas configurações, o LeapMux reinicia o programa do agente, e a conversa continua.
 

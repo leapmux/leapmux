@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: eaab906a9e7d743824523dd8e5682ea63eac3fc6
+source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -56,12 +56,13 @@ Firefox 还会保留 `⇧⌘P` / `Ctrl+Shift+P`，用于打开隐私窗口。在
 - 当前分支更改的文件。
 - [共享记忆](/docs/workspace/shared-memory/)的条目，至少输入一个词后才会显示。
 - 目标智能体的技能和命令。
+- 目标智能体或草稿的[设置](/docs/agents/chat/#change-the-settings-during-a-session)，至少输入一个字母后才会显示。`opus` 或 `xhigh` 会直接找到选项。`model` 会找到 **Switch Model…**，选择它会打开模型列表。按 `Esc` 可从该列表返回搜索。
 - LeapMux 的命令。条目还会显示该命令的快捷键。
 
 使用前缀开始搜索以缩小列表范围：
 
-- `/` 仅搜索目标智能体的技能和命令。点击 **Change…** 可以选择其他目标智能体或草稿。按 `Enter` 可在 composer 中准备技能，按 `⌘Enter` / `Ctrl+Enter`（或点击 **Run**）可立即运行技能或将其加入队列。当前智能体空闲且其 composer 为空时，`/compact` 和 `/clear` 等内置命令在按 `Enter` 后会立即运行。
-- `>` 仅搜索 LeapMux 的命令。
+- `/` 仅搜索目标智能体的技能、命令和设置。点击 **Change…** 可以选择其他目标智能体或草稿。按 `Enter` 可在 composer 中准备技能，按 `⌘Enter` / `Ctrl+Enter`（或点击 **Run**）可立即运行技能或将其加入队列。当前智能体空闲且其 composer 为空时，`/compact` 和 `/clear` 等内置命令在按 `Enter` 后会立即运行。
+- `>` 仅搜索 LeapMux 的命令和目标智能体的设置。
 - `@` 仅搜索工作空间、标签页、共享记忆和分支中更改的文件。
 
 如果其他工具也使用连按两次 `Shift` 的操作，请打开 **Preferences → Keyboard Shortcuts**，然后关闭 **Open the command palette with Shift Shift**。此更改只影响您当前使用的设备。
@@ -247,7 +248,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | 行内代码的边缘 | `←`、`→` | 将光标移入或移出代码。光标的位置表明输入的内容在代码内还是代码外。 |
 | 任意文本 | `Shift+Tab` | 如果智能体支持，则开启或关闭 Plan 模式。 |
 | 刚输入的格式（例如粗体文本或链接）的末尾 | `Backspace`，或 `⌘Z` / `Ctrl+Z` | 撤销格式，恢复您输入的字符。 |
-| 打开的自动补全弹窗（`/`、`$`、`@`、`:`、`&`） | `↑`、`↓`、`Tab`、`Enter`、`Esc` | 在匹配项之间移动、接受高亮显示的条目或关闭弹窗。 |
+| 打开的自动补全弹窗（`/`、`$`、`@`、`:`、`&`） | `↑`、`↓`、`Tab`、`Enter`、`Esc` | 在匹配项之间移动、接受高亮显示的条目或关闭弹窗。接受智能体的设置（例如 `/model opus`）后，该设置会立即生效。 |
 | 带有类别标签页的提及弹窗或表情符号弹窗 | `⌥←`、`⌥→` / `Alt+←`、`Alt+→` | 切换提及类别或表情符号的肤色。 |
 | 在 composer 中选中的提及项 | `Shift+F10` | 显示该提及项的可用操作。 |
 | 紧接在自动替换的表情符号（`:laugh:`）或 HTML 实体（`&middot;`）之后 | `Backspace` | 一步恢复原始短代码或实体文本。 |

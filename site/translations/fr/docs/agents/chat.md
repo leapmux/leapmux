@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: 37cc4253a19c22f8abc0fbd7a8f838db0db95951
+source_blob: 13f919d5dc1435a280f53270569782a5509b5b73
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -114,6 +114,16 @@ Certains agents acceptent des messages dans l’onglet d’un sous-agent. Pour l
 {{< screenshot src="composer-plus-menu" alt="Le menu + ouvert du composer avec Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, la branche, Agent Info, Restart Agent, Smart permissions, Bypass permissions, et les interrupteurs Send with, Send and Steer et Show Status Bar" caption="Le menu + contient tous les paramètres de l’agent." >}}
 
 La barre d’état située sous le composer affiche la branche, le modèle, le niveau d’effort et le mode de l’agent. Cliquez sur l’un de ces éléments pour le modifier. Le menu **+** contient les mêmes paramètres et tous les autres, et il fonctionne aussi lorsque **Show Status Bar** est désactivé.
+
+Vous pouvez aussi modifier un paramètre au clavier, dans le composer d’une discussion ou d’un brouillon d’agent :
+
+- **Saisissez la valeur.** `/opus`, `/xhigh` ou `/bypass` trouve l’option qui porte ce nom. Appuyez sur `Enter` pour l’appliquer.
+- **Saisissez d’abord le paramètre.** Saisissez `/model`, `/effort` ou `/permissions`, puis appuyez sur `Enter` pour ouvrir la liste de ses options. Continuez la saisie pour rechercher dans la liste, par exemple `/model opus`.
+- **Activez ou désactivez le mode Plan** avec `/plan`.
+
+Le menu affiche uniquement les paramètres dont dispose l’agent. Certains agents ont aussi d’autres paramètres, comme `/mode`. LeapMux supprime la commande saisie et n’envoie aucun message, et le prompt qui suit la commande est conservé. Si l’agent possède sa propre commande du même nom qu’un paramètre que vous pouvez modifier, comme `/model`, LeapMux affiche le paramètre à la place.
+
+La [palette de commandes](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) trouve les mêmes paramètres.
 
 La plupart des modifications s’appliquent immédiatement. Pour quelques paramètres, LeapMux redémarre le programme de l’agent, et la conversation continue.
 

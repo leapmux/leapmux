@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: eaab906a9e7d743824523dd8e5682ea63eac3fc6
+source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -56,12 +56,13 @@ Digite algumas letras, selecione uma entrada com `↑` e `↓` e pressione `Ente
 - Os arquivos que o branch ativo altera.
 - As entradas da [memória compartilhada](/docs/workspace/shared-memory/), depois que você digita pelo menos uma palavra.
 - As skills e os comandos do agente de destino.
+- As [configurações](/docs/agents/chat/#change-the-settings-during-a-session) do agente ou rascunho de destino, depois que você digita pelo menos uma letra. `opus` ou `xhigh` encontra a própria opção. `model` encontra **Switch Model…**, que abre a lista dos modelos. Pressione `Esc` para voltar dessa lista à pesquisa.
 - Os comandos do LeapMux. Uma entrada também mostra o atalho do respectivo comando.
 
 Comece a pesquisa com um prefixo para filtrar a lista:
 
-- `/` pesquisa apenas skills e comandos do agente de destino. Clique em **Change…** para escolher outro agente de destino ou rascunho. Pressione `Enter` para preparar uma skill no composer, ou pressione `⌘Enter` / `Ctrl+Enter` (ou clique em **Run**) para rodá-la ou enfileirá-la imediatamente. Comandos integrados, como `/compact` e `/clear`, rodam imediatamente com `Enter` quando o agente ativo está ocioso e o composer dele está vazio.
-- `>` pesquisa apenas comandos do LeapMux.
+- `/` pesquisa apenas skills, comandos e configurações do agente de destino. Clique em **Change…** para escolher outro agente de destino ou rascunho. Pressione `Enter` para preparar uma skill no composer, ou pressione `⌘Enter` / `Ctrl+Enter` (ou clique em **Run**) para rodá-la ou enfileirá-la imediatamente. Comandos integrados, como `/compact` e `/clear`, rodam imediatamente com `Enter` quando o agente ativo está ocioso e o composer dele está vazio.
+- `>` pesquisa apenas comandos do LeapMux e configurações do agente de destino.
 - `@` pesquisa apenas workspaces, abas, memória compartilhada e arquivos alterados do branch.
 
 Se outra ferramenta usa dois toques em `Shift`, abra **Preferences → Keyboard Shortcuts** e desative **Open the command palette with Shift Shift**. Essa mudança vale somente para o dispositivo que você usa agora.
@@ -247,7 +248,7 @@ Você não pode mudar estas teclas.
 | A borda do código em linha | `←`, `→` | Move o cursor para dentro ou para fora do código. A posição do cursor mostra de que lado você digita. |
 | Qualquer texto | `Shift+Tab` | Ativa ou desativa o modo Plan, quando o agente é compatível com ele. |
 | O fim de um formato que você acabou de digitar, como texto em negrito ou um link | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Recupera os caracteres que você digitou. |
-| Um popup de preenchimento automático aberto (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Percorre as correspondências, aceita o item destacado ou fecha o popup. |
+| Um popup de preenchimento automático aberto (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Percorre as correspondências, aceita o item destacado ou fecha o popup. Quando você aceita uma configuração do agente, como `/model opus`, ela é aplicada imediatamente. |
 | Um popup de menções com abas de categorias ou um popup de emojis | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Muda a categoria das menções ou o tom de pele do emoji. |
 | Uma menção selecionada no composer | `Shift+F10` | Mostra as ações disponíveis para a menção. |
 | Logo após um emoji (`:laugh:`) ou uma entidade HTML (`&middot;`) substituídos automaticamente | `Backspace` | Restaura o texto literal do código curto ou da entidade em uma única etapa. |

@@ -3,7 +3,7 @@ title: "エージェントとチャットする"
 description: "コーディングエージェントへのメッセージやファイルの送信、ターンの停止、ツール呼び出しと差分の閲覧、目標とサブエージェントの確認、モデルや推論強度の変更について説明します。"
 type: docs
 weight: 2
-source_blob: 37cc4253a19c22f8abc0fbd7a8f838db0db95951
+source_blob: 13f919d5dc1435a280f53270569782a5509b5b73
 ---
 
 このページでは、エージェントにメッセージやファイルを送る方法、エージェントを停止する方法、作業内容を確認する方法、設定を変更する方法を説明します。
@@ -114,6 +114,16 @@ Mermaidの図では、**Expand Diagram**をクリックしてください。図�
 {{< screenshot src="composer-plus-menu" alt="Attach File、Model、Effort、Extended Thinking、Fast Mode、Output Style、Permission Mode、ブランチ、Agent Info、Restart Agent、Smart permissions、Bypass permissionsと、スイッチSend with、Send and Steer、Show Status Barが並ぶ、開いた状態のコンポーザーの+メニュー" caption="+メニューには、エージェントのすべての設定があります。" >}}
 
 コンポーザーの下にあるステータスバーには、エージェントのブランチ、モデル、推論強度、モードが表示されます。変更するには、いずれかをクリックしてください。**+**\ メニューには、同じ設定とそのほかのすべての設定があり、**Show Status Bar**がオフのときも使用できます。
+
+チャットまたはエージェントの下書きのコンポーザーでは、キーボードからも設定を変更できます。
+
+- **値を直接入力:** `/opus`、`/xhigh`、`/bypass`のように入力すると、その名前の選択肢が見つかります。`Enter`を押すと適用されます。
+- **設定名を先に入力:** `/model`、`/effort`、`/permissions`のように入力して`Enter`を押すと、その設定の選択肢の一覧が開きます。`/model opus`のように続けて入力すると、一覧を検索できます。
+- **Planモードのオンとオフの切り替え:** `/plan`を使用します。
+
+ポップアップには、エージェントにある設定だけが表示されます。`/mode`など、ほかの設定があるエージェントもあります。LeapMuxは入力されたコマンドを削除し、メッセージは送信しません。コマンドの後ろにあるプロンプトは残ります。変更できる設定と同じ名前のコマンド（`/model`など）がエージェントにもある場合は、LeapMuxはそのコマンドの代わりに設定を表示します。
+
+[コマンドパレット](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)でも、同じ設定を検索できます。
 
 ほとんどの変更は、すぐに適用されます。一部の設定では、LeapMuxがエージェントのプログラムを再起動しますが、会話は続きます。
 

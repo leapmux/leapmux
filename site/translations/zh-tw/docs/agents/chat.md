@@ -3,7 +3,7 @@ title: "與代理程式聊天"
 description: "向程式開發代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
 type: docs
 weight: 2
-source_blob: 37cc4253a19c22f8abc0fbd7a8f838db0db95951
+source_blob: 13f919d5dc1435a280f53270569782a5509b5b73
 ---
 
 本頁說明如何向代理程式傳送訊息與檔案、如何停止代理程式、如何檢視其工作內容，以及如何變更其設定。
@@ -114,6 +114,16 @@ LeapMux 會將檔案儲存在 Git worktree 根目錄下的 `.leapmux/uploads/`�
 {{< screenshot src="composer-plus-menu" alt="composer 已開啟的加號選單，其中有 Attach File、Model、Effort、Extended Thinking、Fast Mode、Output Style、Permission Mode、分支、Agent Info、Restart Agent、Smart permissions、Bypass permissions，以及 Send with、Send and Steer 與 Show Status Bar 開關" caption="+ 選單包含代理程式的所有設定。" >}}
 
 composer 下方的狀態列會顯示代理程式的分支、模型、推理強度與模式。按一下其中一項即可變更。**+** 選單包含相同的設定與其他所有設定，在 **Show Status Bar** 停用時也能使用。
+
+在聊天或代理程式草稿的 composer 中，也可以使用鍵盤變更設定：
+
+- **直接輸入值。**\ `/opus`、`/xhigh` 或 `/bypass` 會找到具有該名稱的選項。按 `Enter` 即可套用。
+- **先輸入設定名稱。**\ 輸入 `/model`、`/effort` 或 `/permissions`，然後按 `Enter` 開啟該設定的選項清單。繼續輸入即可搜尋清單，例如 `/model opus`。
+- **啟用或停用 Plan 模式：**\ 使用 `/plan`。
+
+彈出式選單只會顯示該代理程式具有的設定。有些代理程式還有更多設定，例如 `/mode`。LeapMux 會移除輸入的命令，不會傳送訊息，命令後面的提示詞會保留。如果代理程式本身的命令與您可以變更的設定同名（例如 `/model`），LeapMux 會改為顯示該設定。
+
+在[命令選擇區](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)中也可以找到相同的設定。
 
 大多數變更會立即生效。對於少數設定，LeapMux 會重新啟動代理程式的處理程序，對話則會繼續。
 

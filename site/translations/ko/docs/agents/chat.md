@@ -3,7 +3,7 @@ title: "에이전트와 채팅하기"
 description: "코딩 에이전트에 메시지와 파일을 보내고, 턴을 중단하고, 도구 호출과 diff를 읽고, 목표와 하위 에이전트를 확인하고, 모델이나 추론 강도를 바꾸는 방법을 설명합니다."
 type: docs
 weight: 2
-source_blob: 37cc4253a19c22f8abc0fbd7a8f838db0db95951
+source_blob: 13f919d5dc1435a280f53270569782a5509b5b73
 ---
 
 이 페이지에서는 에이전트에 메시지와 파일을 보내는 방법, 에이전트를 중단하는 방법, 작업 내용을 읽는 방법, 설정을 바꾸는 방법을 설명합니다.
@@ -114,6 +114,16 @@ Mermaid 다이어그램에서 **Expand Diagram**을 클릭하세요. 다이어�
 {{< screenshot src="composer-plus-menu" alt="컴포저의 + 메뉴를 연 화면. Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, 브랜치, Agent Info, Restart Agent, Smart permissions, Bypass permissions 항목과 Send with, Send and Steer, Show Status Bar 스위치가 있습니다." caption="+ 메뉴에는 에이전트의 모든 설정이 있습니다." >}}
 
 컴포저 아래의 상태 표시줄에는 에이전트의 브랜치, 모델, 추론 강도, 모드가 표시됩니다. 항목을 클릭하면 바꿀 수 있습니다. **+** 메뉴에는 같은 설정과 나머지 모든 설정이 있으며, **Show Status Bar**가 꺼져 있어도 사용할 수 있습니다.
+
+채팅이나 에이전트 초안의 컴포저에서는 키보드로도 설정을 바꿀 수 있습니다.
+
+- **값을 입력하세요.** `/opus`, `/xhigh`, `/bypass`처럼 입력하면 해당 이름의 옵션을 찾습니다. `Enter`를 누르면 적용됩니다.
+- **설정 이름을 먼저 입력하세요.** `/model`, `/effort`, `/permissions`처럼 입력하고 `Enter`를 누르면 해당 설정의 옵션 목록이 열립니다. `/model opus`처럼 이어서 입력하면 목록에서 검색합니다.
+- **Plan 모드를 켜거나 끄려면** `/plan`을 사용하세요.
+
+팝업에는 에이전트에 있는 설정만 표시됩니다. 에이전트에 따라 `/mode` 같은 설정이 더 있을 수 있습니다. LeapMux는 입력한 명령을 지우며, 메시지는 보내지 않습니다. 명령 뒤에 있는 프롬프트는 그대로 둡니다. 바꿀 수 있는 설정과 이름이 같은 명령(예: `/model`)이 에이전트에도 있으면, LeapMux는 그 명령 대신 설정을 표시합니다.
+
+[명령 팔레트](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)에서도 같은 설정을 찾을 수 있습니다.
 
 대부분의 변경은 바로 적용됩니다. 몇 가지 설정을 바꾸면 LeapMux가 에이전트의 프로그램을 다시 시작하지만, 대화는 그대로 이어집니다.
 

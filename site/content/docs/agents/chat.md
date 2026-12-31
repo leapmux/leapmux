@@ -122,6 +122,16 @@ Some agents accept messages in the tab of a subagent. For the others, the tab is
 
 The status bar below the composer shows the branch, the model, the effort, and the mode of the agent. Click one of them to change it. The **+** menu holds the same settings and all others, and it also works when **Show Status Bar** is off.
 
+You can also change a setting from the keyboard, in the composer of a chat or of an agent draft:
+
+- **Type the value.** `/opus`, `/xhigh`, or `/bypass` finds the option with this name. Press `Enter` to apply it.
+- **Type the setting first.** Type `/model`, `/effort`, or `/permissions`, and press `Enter` to open the list of its options. Continue to type to search the list, such as `/model opus`.
+- **Turn plan mode on or off** with `/plan`.
+
+The popup shows only the settings that the agent has. Some agents have other settings too, such as `/mode`. LeapMux removes the typed command and sends no message, and a prompt after the command stays. If the agent has its own command with the name of a setting that you can change, such as `/model`, LeapMux shows the setting instead.
+
+The [command palette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) finds the same settings.
+
 Most changes apply at once. For a few settings, LeapMux restarts the program of the agent, and the conversation continues.
 
 **Agent Info** in the **+** menu shows the session and how full the context is. With Claude Code, 100% is the size at which it compacts the context, and not the whole context window. When the agent reports them, **Agent Info** also shows the usage limits and the cost of the session.

@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: 37cc4253a19c22f8abc0fbd7a8f838db0db95951
+source_blob: 13f919d5dc1435a280f53270569782a5509b5b73
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -114,6 +114,16 @@ LeapMux 将文件保存在 Git worktree 根目录下的 `.leapmux/uploads/` 中�
 {{< screenshot src="composer-plus-menu" alt="composer 打开的加号菜单，其中有 Attach File、Model、Effort、Extended Thinking、Fast Mode、Output Style、Permission Mode、分支、Agent Info、Restart Agent、Smart permissions、Bypass permissions，以及 Send with、Send and Steer 和 Show Status Bar 开关" caption="+ 菜单包含智能体的所有设置。" >}}
 
 composer 下方的状态栏显示智能体的分支、模型、推理强度和模式。点击其中一项即可更改。**+** 菜单包含这些设置以及所有其他设置，即使关闭了 **Show Status Bar**，该菜单也可以使用。
+
+在聊天或智能体草稿的 composer 中，也可以用键盘更改设置：
+
+- **直接输入值。**\ `/opus`、`/xhigh` 或 `/bypass` 会找到具有该名称的选项。按 `Enter` 即可应用。
+- **先输入设置名称。**\ 输入 `/model`、`/effort` 或 `/permissions`，然后按 `Enter` 打开该设置的选项列表。继续输入即可搜索列表，例如 `/model opus`。
+- **开启或关闭 Plan 模式：**\ 使用 `/plan`。
+
+弹窗仅显示该智能体具有的设置。有些智能体还有更多设置，例如 `/mode`。LeapMux 会移除输入的命令，不会发送消息，命令后面的提示词会保留。如果智能体自身的命令与您可以更改的设置同名（例如 `/model`），LeapMux 会改为显示该设置。
+
+在[命令面板](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)中也可以找到这些设置。
 
 大多数更改会立即生效。对于少数设置，LeapMux 会重启智能体的程序，对话会继续。
 

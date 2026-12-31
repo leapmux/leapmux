@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: 37cc4253a19c22f8abc0fbd7a8f838db0db95951
+source_blob: 13f919d5dc1435a280f53270569782a5509b5b73
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -114,6 +114,16 @@ Einige Agents nehmen im Tab eines Subagents Nachrichten an. Bei den anderen ist 
 {{< screenshot src="composer-plus-menu" alt="Das geöffnete Plus-Menü des Composers mit Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, dem Branch, Agent Info, Restart Agent, Smart permissions, Bypass permissions und den Schaltern Send with, Send and Steer und Show Status Bar" caption="Das Menü + enthält jede Einstellung des Agents." >}}
 
 Die Statusleiste unter dem Composer zeigt den Branch, das Modell, den Denkaufwand und den Modus des Agents. Klicken Sie auf eine dieser Angaben, um sie zu ändern. Das Menü **+** enthält dieselben Einstellungen und alle weiteren, und es funktioniert auch, wenn **Show Status Bar** ausgeschaltet ist.
+
+Sie können eine Einstellung auch über die Tastatur ändern, im Composer eines Chats oder eines Agent-Entwurfs:
+
+- **Geben Sie den Wert ein.** `/opus`, `/xhigh` oder `/bypass` findet die Option mit diesem Namen. Drücken Sie `Enter`, um sie anzuwenden.
+- **Geben Sie zuerst die Einstellung ein.** Geben Sie `/model`, `/effort` oder `/permissions` ein und drücken Sie `Enter`, um die Liste ihrer Optionen zu öffnen. Geben Sie weitere Zeichen ein, um die Liste zu durchsuchen, zum Beispiel `/model opus`.
+- **Schalten Sie den Plan-Modus ein oder aus**, indem Sie `/plan` eingeben.
+
+Das Popup zeigt nur die Einstellungen, die der Agent hat. Einige Agents haben auch andere Einstellungen, zum Beispiel `/mode`. LeapMux entfernt den eingegebenen Befehl und sendet keine Nachricht, und ein Prompt nach dem Befehl bleibt erhalten. Wenn der Agent einen eigenen Befehl mit dem Namen einer Einstellung hat, die Sie ändern können, zum Beispiel `/model`, zeigt LeapMux stattdessen die Einstellung.
+
+Die [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) findet dieselben Einstellungen.
 
 Die meisten Änderungen gelten sofort. Bei einigen wenigen Einstellungen startet LeapMux das Programm des Agents neu, und die Unterhaltung geht weiter.
 

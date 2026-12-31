@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: 37cc4253a19c22f8abc0fbd7a8f838db0db95951
+source_blob: 13f919d5dc1435a280f53270569782a5509b5b73
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -114,6 +114,16 @@ Algunos agentes aceptan mensajes en la pestaña de un subagente. En los demás, 
 {{< screenshot src="composer-plus-menu" alt="El menú + del composer, abierto, con Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, la rama, Agent Info, Restart Agent, Smart permissions, Bypass permissions y los interruptores Send with, Send and Steer y Show Status Bar" caption="El menú + contiene todos los ajustes del agente." >}}
 
 La barra de estado situada debajo del composer muestra la rama, el modelo, el nivel de esfuerzo y el modo del agente. Haga clic en uno de ellos para cambiarlo. El menú **+** contiene los mismos ajustes y todos los demás, y también funciona cuando **Show Status Bar** está desactivado.
+
+También puede cambiar un ajuste desde el teclado, en el composer de un chat o de un borrador de agente:
+
+- **Escriba el valor.** `/opus`, `/xhigh` o `/bypass` encuentra la opción con ese nombre. Presione `Enter` para aplicarla.
+- **Escriba primero el ajuste.** Escriba `/model`, `/effort` o `/permissions` y presione `Enter` para abrir la lista de sus opciones. Siga escribiendo para buscar en la lista, por ejemplo `/model opus`.
+- **Active o desactive el modo Plan** con `/plan`.
+
+El menú emergente muestra solo los ajustes que tiene el agente. Algunos agentes tienen también otros ajustes, como `/mode`. LeapMux elimina el comando escrito y no envía ningún mensaje, y el prompt que sigue al comando se conserva. Si el agente tiene un comando propio con el nombre de un ajuste que usted puede cambiar, como `/model`, LeapMux muestra el ajuste en su lugar.
+
+La [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) encuentra los mismos ajustes.
 
 La mayoría de los cambios se aplican de inmediato. En el caso de unos pocos ajustes, LeapMux reinicia el programa del agente, y la conversación continúa.
 
