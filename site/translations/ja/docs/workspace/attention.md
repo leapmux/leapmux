@@ -3,7 +3,7 @@ title: "対応が必要なタブ"
 description: "各ワークスペースで応答を待つエージェントを探し、サイドバーで承認リクエストに応答します。変更のレビュー方法と、1台のデバイスだけでターン終了時の音をオフにする方法も説明します。"
 type: docs
 weight: 4
-source_blob: cd60f9f576e4fadfc8bff90015a4da6c9f33e64a
+source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
 ---
 
 左サイドバーの**Workspaces**の下に、応答を待っているエージェントが表示されます。今読んでいるチャットを開いたまま、ここでコマンドの実行を許可できます。
@@ -36,9 +36,9 @@ source_blob: cd60f9f576e4fadfc8bff90015a4da6c9f33e64a
 
 `⇧⌘M` / `Ctrl+Shift+M`を押すか、コマンドパレットで**Toggle Overview**を選択するか、ワークスペースセクションのメニューで**Overview**を選択してください。**Current Workspace**または**All Workspaces**を選ぶと、表示対象を切り替えられます。
 
-Overviewでは、対応が必要な項目、作業中のエージェント、最近のアクティビティの集計をまとめて確認できます。**Since You Were Away (Digest)**\ で、**Last Visit**、**1h**、**24h**、**7d**のいずれかを選んでください。集計には、オンラインのWorkerで完了したターン、To-do、オートメーションの実行、記録済みの使用量が含まれます。
+Overviewでは、対応が必要な項目、作業中のエージェント、最近のアクティビティの集計をまとめて確認できます。**Since you were away (digest)**\ で、**Last Visit**、**1h**、**24h**、**7d**のいずれかを選んでください。集計には、オンラインのWorkerで完了したターン、To-do、オートメーションの実行、記録済みの使用量が含まれます。
 
-{{< screenshot src="workspace-overview" alt="Needs Attention、Active & Working、Since You Were Awayの各セクションを表示するOverview" >}}
+{{< screenshot src="workspace-overview" alt="Needs attention、Active & working、Since you were away (digest)の各セクションを表示するOverview" >}}
 
 コマンドラインでは、現在の状態を確認するには`leapmux tree`を、最近のアクティビティを確認するには`leapmux digest --since 24h`を実行してください。
 

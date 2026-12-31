@@ -39,9 +39,9 @@ The list normally skips [muted and delegated tabs](/docs/workspace/tabs/#tab-not
 
 Press `⇧⌘M` / `Ctrl+Shift+M`, choose **Toggle Overview** in the command palette, or choose **Overview** in the workspace section menu. Choose **Current Workspace** or **All Workspaces** to change what it shows.
 
-Overview combines the items that need you, the agents that are working, and a digest of recent activity. In **Since You Were Away (Digest)**, choose **Last Visit**, **1h**, **24h**, or **7d**. The digest counts finished turns, to-dos, Automation runs, and recorded usage from online Workers.
+Overview combines the items that need you, the agents that are working, and a digest of recent activity. In **Since you were away (digest)**, choose **Last Visit**, **1h**, **24h**, or **7d**. The digest counts finished turns, to-dos, Automation runs, and recorded usage from online Workers.
 
-{{< screenshot src="workspace-overview" alt="Overview with the Needs attention, Active & Working, and Since You Were Away sections." >}}
+{{< screenshot src="workspace-overview" alt="Overview with the Needs attention, Active & working, and Since you were away (digest) sections." >}}
 
 Use `leapmux tree` for live state and `leapmux digest --since 24h` for recent activity from the command line.
 

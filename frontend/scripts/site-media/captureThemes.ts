@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
-import { requireBox, setSiteMediaSnapFilter, snap } from '../sitePageHelpers'
+import { setSiteMediaSnapFilter } from '../sitePageHelpers'
 
 export async function captureSnapshot(envVar: string, component: Locator, name: string) {
   const shots = process.env[envVar]
@@ -14,10 +14,8 @@ export async function captureSnapshot(envVar: string, component: Locator, name: 
 
 export async function captureInBothThemes(
   page: Page,
-  component: Locator,
   envVar: string,
-  label: string,
-  snapName: string,
+  capture: (theme: 'light' | 'dark') => Promise<void>,
 ) {
   const names = process.env[envVar]
   if (!names)
@@ -26,7 +24,7 @@ export async function captureInBothThemes(
   try {
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme })
-      await snap(page, snapName, theme, await requireBox(component, label), {})
+      await capture(theme)
     }
   }
   finally {
