@@ -25,7 +25,6 @@ import type { BranchRef, PendingReason } from '~/components/workspace/workspaceT
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
-import type { SearchHit } from '~/generated/proto/leapmux/v1/search_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
@@ -43,7 +42,6 @@ import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
 import type { AgentTab, ArtifactViewMode, FileDiffBase, FileOpenSource, Tab, TabItemOps, TerminalTab, UsageViewMode } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
-import { create } from '@bufbuild/protobuf'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
@@ -114,7 +112,6 @@ import { TunnelProvider } from '~/context/TunnelContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerLifecycleAction } from '~/generated/proto/leapmux/v1/worker_system_pb'
@@ -222,6 +219,7 @@ import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
 import { paletteContent } from './commandPalette'
+import { createSearchController } from './createSearchController'
 import { createWorkerReconnect } from './createWorkerReconnect'
 import { CustomTitlebar } from './CustomTitlebar'
 import * as titlebarStyles from './CustomTitlebar.css'
@@ -245,7 +243,7 @@ import { renameTab } from './renameTab'
 import { resolveActiveWorkspace } from './resolveActiveWorkspace'
 import { createTabSelectionRestorer } from './restoreTabSelection'
 import { forgetRetiredAgents } from './retiredTabCleanup'
-import { buildArtifactSearchQuery, buildCodeHitOpenPlan, createPendingSearchJumps, extractHighlightQuery, memoryTargetFromSearchHit } from './searchHitTargets'
+import { createPendingSearchJumps } from './searchHitTargets'
 import { SectionDragProvider } from './SectionDragContext'
 import { bootstrapWatchdogKey, isShellReady } from './shellReady'
 import { createLeftSidebarElement, createRightSidebarElement } from './SidebarElements'
@@ -4142,95 +4140,12 @@ export const AppShell: Component = () => {
     if (launcher.expandedDraft() || searchStore.dialogOpen() || searchStore.mobileOpen())
       setOverviewOpen(false)
   })
-  const [searchPreviousAttempt, setSearchPreviousAttempt] = createSignal<{
-    agentId: string
-    workerId: string
-    workingDir?: string | undefined
-    targetSeq?: bigint | undefined
-    targetMessageId?: string | undefined
-    targetPartId?: string | undefined
-    highlightQuery?: string | undefined
-  } | undefined>(undefined)
   onCleanup(auth.onAccountEnd(() => {
     setOverviewOpen(false)
-    setSearchPreviousAttempt(undefined)
   }))
-
-  const resolveTabForSearch = async (tabId: string): Promise<Tab | undefined> => {
-    const existing = tabView.all().find(candidate => candidate.id === tabId)
-    if (existing)
-      return existing
-    let targetId = tabId
-    const located = await archivedWorkspaces.loadWorkspaceOfTab(targetId).catch(() => undefined)
-    if (typeof located === 'string' && located)
-      targetId = located
-    const afterArchived = tabView.all().find(candidate => candidate.id === targetId)
-    if (afterArchived)
-      return afterArchived
-    try {
-      const { tab } = await workspaceClient.locateTab({ tabId: targetId })
-      const resolvedId = tab?.tab?.tabId
-      if (resolvedId && resolvedId !== targetId) {
-        targetId = resolvedId
-        let successor = tabView.all().find(candidate => candidate.id === targetId)
-        if (!successor) {
-          await archivedWorkspaces.loadWorkspaceOfTab(targetId).catch(() => undefined)
-          successor = tabView.all().find(candidate => candidate.id === targetId)
-        }
-        return successor
-      }
-    }
-    catch {
-      // Ignore lookup failures; caller falls back gracefully.
-    }
-    return undefined
-  }
-
-  const searchWorkerOptions = createMemo(() =>
-    workerSection.workers().map(w => ({
-      id: w.id,
-      label: workerInfoStore.getName(w.id) || w.id,
-    })),
-  )
 
   const resolveArtifactTargetTileId = (wsId: string): string =>
     layoutStore.focusedTileId() ?? layoutStore.tileOrderFor(wsId)[0] ?? ''
-
-  const readSearchContext = () => {
-    const wsId = workspace.activeWorkspaceId() ?? ''
-    const onlineIds: string[] = []
-    const offlineIds: string[] = []
-    for (const w of workerSection.workers()) {
-      if (w.online)
-        onlineIds.push(w.id)
-      else
-        offlineIds.push(w.id)
-    }
-    const workspaceRootsByWorker = new Map<string, string[]>()
-    if (wsId) {
-      for (const tab of tabView.forWorkspace(wsId)) {
-        const wid = tab.workerId
-        const wd = tab.workingDir?.trim()
-        if (!wid || !wd)
-          continue
-        const list = workspaceRootsByWorker.get(wid) ?? []
-        if (!list.includes(wd))
-          list.push(wd)
-        workspaceRootsByWorker.set(wid, list)
-      }
-    }
-    return {
-      activeWorkspaceId: wsId,
-      activeWorkingDir: getLocalActiveWorkingDir() ?? '',
-      onlineWorkerIds: onlineIds,
-      offlineWorkerIds: offlineIds,
-      workspaceRootsByWorker,
-    }
-  }
-
-  onMount(() => {
-    onCleanup(searchStore.setContextProvider(readSearchContext))
-  })
 
   const consumeDraftCommentJump = (nonce: number) => {
     if (activeDraftCommentJump()?.nonce === nonce)
@@ -4367,168 +4282,44 @@ export const AppShell: Component = () => {
     }
   }
 
-  const handleOpenSearchHit = (hit: SearchHit): void => {
-    setOverviewOpen(false)
-    const query = searchStore.rawQuery().trim()
-    const highlightQuery = extractHighlightQuery(query)
-    switch (hit.target.case) {
-      case 'chat': {
-        const chatTarget = hit.target.value
-        if (chatTarget.isHistoricalAttempt) {
-          if (hit.isClosed && !chatTarget.liveAgentId)
-            return
-          void (async () => {
-            let workingDir: string | undefined
-            if (chatTarget.liveAgentId) {
-              const liveTab = await resolveTabForSearch(chatTarget.liveAgentId)
-              if (liveTab) {
-                revealTab(liveTab)
-                workingDir = liveTab.workingDir
-              }
-            }
-            setSearchPreviousAttempt({
-              agentId: chatTarget.agentId,
-              workerId: hit.workerId,
-              workingDir,
-              targetSeq: chatTarget.seq,
-              targetMessageId: chatTarget.messageId,
-              targetPartId: hit.locator?.partId || undefined,
-              highlightQuery,
-            })
-          })()
-          return
-        }
-        if (hit.isClosed)
-          return
-        void (async () => {
-          const resolved = await resolveTabForSearch(chatTarget.agentId)
-          if (resolved && resolved.id !== chatTarget.agentId) {
-            revealTab(resolved)
-            setSearchPreviousAttempt({
-              agentId: chatTarget.agentId,
-              workerId: hit.workerId,
-              workingDir: resolved.workingDir,
-              targetSeq: chatTarget.seq,
-              targetMessageId: chatTarget.messageId,
-              targetPartId: hit.locator?.partId || undefined,
-              highlightQuery,
-            })
-            return
-          }
-          await tileRenderer.revealChatTarget({
-            workerId: hit.workerId,
-            agentId: chatTarget.agentId,
-            seq: chatTarget.seq,
-            messageId: chatTarget.messageId,
-            partId: hit.locator?.partId || undefined,
-            query: highlightQuery,
-          })
-        })()
-        return
-      }
-      case 'code': {
-        const plan = buildCodeHitOpenPlan(hit, query, pendingSearchJumps.fileSearchWindow.nextNonce())
-        if (!plan)
-          return
-        pendingSearchJumps.fileSearchWindow.set(plan.windowRequest)
-        void tabOps.handleFileOpen(plan.path, undefined, plan.at, plan.target)
-        return
-      }
-      case 'artifact': {
-        const artTarget = hit.target.value
-        const wsId = workspace.activeWorkspaceId()
-        const tileId = wsId ? resolveArtifactTargetTileId(wsId) : ''
-        if (!wsId || !tileId)
-          return
-        if (artTarget.isGroup && artTarget.groupId) {
-          void tabOps.handleArtifactGroupOpen(
-            artifactGroupLinkAddress({
-              workspaceId: wsId,
-              workerId: hit.workerId,
-              groupId: artTarget.groupId,
-              sourceKind: 'library',
-              sourceId: '',
-            }),
-            { workerId: hit.workerId, tileId, workspaceId: wsId, title: hit.title },
-          )
-        }
-        else if (artTarget.artifactId && artTarget.revisionId) {
-          pendingSearchJumps.artifactSearchQuery.set(
-            buildArtifactSearchQuery(hit, query, pendingSearchJumps.artifactSearchQuery.nextNonce()),
-          )
-          void tabOps.handleArtifactOpen(
-            artifactLinkAddress({
-              workspaceId: wsId,
-              workerId: hit.workerId,
-              artifactId: artTarget.artifactId,
-              revisionId: artTarget.revisionId,
-              sourceKind: 'library',
-              sourceId: '',
-            }),
-            { workerId: hit.workerId, tileId, workspaceId: wsId, title: hit.title },
-          )
-        }
-        return
-      }
-      case 'memory': {
-        openMemory(memoryTargetFromSearchHit(hit.target.value))
-        return
-      }
-      case 'review': {
-        const revTarget = hit.target.value
-        if (revTarget.workspaceId && revTarget.workspaceId !== workspace.activeWorkspaceId())
-          showWorkspace(revTarget.workspaceId)
-        const existing = draftComments.allDrafts().find(
-          entry => entry.workerId === hit.workerId && entry.comment.id === revTarget.commentId,
-        )
-        if (existing) {
-          jumpToDraftComment(existing)
-          return
-        }
-        if (revTarget.anchor) {
-          const synthesized: WorkspaceDraftComment = {
-            workerId: hit.workerId,
-            comment: create(ReviewDraftCommentSchema, {
-              id: revTarget.commentId,
-              workspaceId: revTarget.workspaceId,
-              repoRoot: revTarget.repoRoot,
-              branchName: revTarget.branch,
-              anchor: revTarget.anchor,
-              body: hit.snippet.map(s => s.text).join(''),
-            }),
-          }
-          jumpToDraftComment(synthesized)
-          return
-        }
-        openDraftsDrawer()
-        return
-      }
-      case 'automation': {
-        const autoTarget = hit.target.value
-        if (autoTarget.workspaceId && autoTarget.workspaceId !== workspace.activeWorkspaceId()) {
-          showWorkspace(autoTarget.workspaceId)
-        }
-        if (autoTarget.automationId) {
-          const known = automationsStore.find(autoTarget.automationId)
-          const ref = {
-            automationId: autoTarget.automationId,
-            name: known?.automation.name || hit.title,
-            workerId: known?.workerId || hit.workerId,
-            workspaceId: known?.automation.workspaceId || autoTarget.workspaceId,
-          }
-          if (autoTarget.isRun || autoTarget.runId) {
-            openAutomationDialog({ kind: 'runs', automation: ref })
-          }
-          else {
-            editAutomation(ref)
-          }
-        }
-        break
-      }
-      case undefined:
-        break
-    }
-  }
+  const searchController = createSearchController({
+    searchStore,
+    pendingSearchJumps,
+    isMobileLayout,
+    activeWorkspaceId: () => workspace.activeWorkspaceId(),
+    getLocalActiveWorkingDir,
+    workers: () => workerSection.workers(),
+    getWorkerName: id => workerInfoStore.getName(id),
+    allTabs: () => tabView.all(),
+    tabsForWorkspace: wsId => tabView.forWorkspace(wsId),
+    loadArchivedWorkspaceOfTab: tabId => archivedWorkspaces.loadWorkspaceOfTab(tabId),
+    locateTabOnHub: async (tabId) => {
+      const { tab } = await workspaceClient.locateTab({ tabId })
+      return tab?.tab?.tabId
+    },
+    revealTab,
+    revealChatTarget: opts => tileRenderer.revealChatTarget(opts),
+    openFile: (path, title, at, target) => {
+      void tabOps.handleFileOpen(path, title, at, target)
+    },
+    resolveArtifactTargetTileId,
+    openArtifactGroup: (address, opts) => {
+      void tabOps.handleArtifactGroupOpen(address, opts)
+    },
+    openArtifact: (address, opts) => {
+      void tabOps.handleArtifactOpen(address, opts)
+    },
+    openMemory,
+    showWorkspace,
+    allDraftComments: () => draftComments.allDrafts(),
+    jumpToDraftComment,
+    openDraftsDrawer,
+    findAutomation: id => automationsStore.find(id),
+    openAutomationRuns: ref => openAutomationDialog({ kind: 'runs', automation: ref }),
+    editAutomation,
+    closeOverview: () => setOverviewOpen(false),
+    onAccountEnd: auth.onAccountEnd,
+  })
   useShortcuts({
     onToggleOverview: toggleOverview,
     view: tabView,
@@ -4557,23 +4348,10 @@ export const AppShell: Component = () => {
     onNextAttentionTab: handleNextAttentionTab,
     onOpenCommandPalette: openCommandPalette,
     navigationHistory: navHistory,
-    onOpenGlobalSearch: () => {
-      if (isMobileLayout())
-        searchStore.openMobile()
-      else
-        searchStore.openDialog()
-    },
+    onOpenGlobalSearch: () => searchController.openGlobalSearch(),
     onFindInPane: () => tileRenderer.openFocusedPaneFind(),
-    onSearchNextResult: () => {
-      const next = searchStore.stepNextResult()
-      if (next)
-        handleOpenSearchHit(next)
-    },
-    onSearchPreviousResult: () => {
-      const prev = searchStore.stepPreviousResult()
-      if (prev)
-        handleOpenSearchHit(prev)
-    },
+    onSearchNextResult: () => searchController.stepNextResult(),
+    onSearchPreviousResult: () => searchController.stepPreviousResult(),
     doubleTapShift: preferences.doubleTapShiftCommandPalette,
     onLocateActiveTab: () => locateWorkspaceTab(),
     activeTabType,
@@ -5097,8 +4875,8 @@ export const AppShell: Component = () => {
           dockedSearchPanel={(
             <DockedSearchPanel
               store={searchStore}
-              workers={searchWorkerOptions()}
-              onOpenHit={handleOpenSearchHit}
+              workers={searchController.workerOptions()}
+              onOpenHit={searchController.handleOpenHit}
             />
           )}
           floatingWindowLayer={(
@@ -5320,19 +5098,19 @@ export const AppShell: Component = () => {
                           open={searchStore.dialogOpen()}
                           mode="dialog"
                           store={searchStore}
-                          workers={searchWorkerOptions()}
-                          onOpenHit={handleOpenSearchHit}
+                          workers={searchController.workerOptions()}
+                          onOpenHit={searchController.handleOpenHit}
                           onClose={() => searchStore.closeDialog()}
                         />
                         <GlobalSearchDialog
                           open={searchStore.mobileOpen()}
                           mode="mobile"
                           store={searchStore}
-                          workers={searchWorkerOptions()}
-                          onOpenHit={handleOpenSearchHit}
+                          workers={searchController.workerOptions()}
+                          onOpenHit={searchController.handleOpenHit}
                           onClose={() => searchStore.closeMobile()}
                         />
-                        <Show when={searchPreviousAttempt()} keyed>
+                        <Show when={searchController.previousAttempt()} keyed>
                           {target => (
                             <PreviousAttemptDialog
                               agentId={target.agentId}
@@ -5341,8 +5119,9 @@ export const AppShell: Component = () => {
                               targetSeq={target.targetSeq}
                               targetMessageId={target.targetMessageId}
                               targetPartId={target.targetPartId}
+                              targetPartField={target.targetPartField}
                               highlightQuery={target.highlightQuery}
-                              onClose={() => setSearchPreviousAttempt(undefined)}
+                              onClose={() => searchController.clearPreviousAttempt()}
                             />
                           )}
                         </Show>
@@ -5376,12 +5155,7 @@ export const AppShell: Component = () => {
                           onActivateLocalLink={handleActivateLocalLink}
                           draftCommentJump={activeDraftCommentJump()}
                           onDraftCommentJumpConsumed={consumeDraftCommentJump}
-                          onSearchEverything={(q) => {
-                            if (isMobileLayout())
-                              searchStore.openMobile(q)
-                            else
-                              searchStore.openDialog(q)
-                          }}
+                          onSearchEverything={q => searchController.openGlobalSearch(q)}
                         />
 
                         <workerSection.Dialogs />

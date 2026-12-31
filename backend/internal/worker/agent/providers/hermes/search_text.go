@@ -190,7 +190,7 @@ func unwrapHermesToolCall(name string, argsObj map[string]json.RawMessage, argsR
 	return innerName, innerArgs, inner["arguments"]
 }
 
-func extractHermesAnswer(toolName, toolKind string, raw json.RawMessage, isErr bool) (text string, failed bool, truncated bool) {
+func extractHermesAnswer(toolName string, toolKind contracts.ToolKind, raw json.RawMessage, isErr bool) (text string, failed bool, truncated bool) {
 	rawText, isStr := providerkit.RawString(raw)
 	var value map[string]json.RawMessage
 	if isStr {
@@ -232,7 +232,7 @@ func extractHermesAnswer(toolName, toolKind string, raw json.RawMessage, isErr b
 		}
 
 		switch toolKind {
-		case "execute":
+		case contracts.ToolKindExecute:
 			out := providerkit.JoinSearchLines(
 				providerkit.ObjectString(value, "output"),
 				providerkit.ObjectString(value, "error"),
@@ -241,7 +241,7 @@ func extractHermesAnswer(toolName, toolKind string, raw json.RawMessage, isErr b
 			isBackground := providerkit.ObjectString(value, "session_id") != ""
 			cmdFailed := !isBackground && hasExit && exitCode != 0
 			return out, cmdFailed, providerkit.RawPresent(value["output_total_chars"])
-		case "read":
+		case contracts.ToolKindRead:
 			if toolName == contracts.HermesToolVisionAnalyze {
 				if analysis := providerkit.ObjectString(value, "analysis"); analysis != "" {
 					return analysis, false, false
@@ -250,17 +250,18 @@ func extractHermesAnswer(toolName, toolKind string, raw json.RawMessage, isErr b
 			if content := providerkit.ObjectString(value, "content"); content != "" {
 				return content, false, false
 			}
-		case "memory", "message", "trigger":
+		case contracts.ToolKindMemory, contracts.ToolKindMessage, contracts.ToolKindTrigger:
 			if msg := providerkit.ObjectString(value, "message"); msg != "" {
 				return msg, false, false
 			}
-		case "mcp":
+		case contracts.ToolKindMCP:
 			if res := providerkit.ObjectString(value, "result"); res != "" {
 				return res, false, false
 			}
 			if errStr := providerkit.ObjectString(value, "error"); errStr != "" {
 				return errStr, false, false
 			}
+		default:
 		}
 		if out := providerkit.JoinSearchLines(
 			providerkit.ObjectString(value, "output"),
@@ -275,58 +276,58 @@ func extractHermesAnswer(toolName, toolKind string, raw json.RawMessage, isErr b
 	return rawText, isErr, false
 }
 
-func hermesToolKind(name string, args map[string]json.RawMessage) string {
+func hermesToolKind(name string, args map[string]json.RawMessage) contracts.ToolKind {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return ""
 	}
 	if trimmed == contracts.HermesToolSearchFiles && providerkit.ObjectString(args, "target") == "files" {
-		return "glob"
+		return contracts.ToolKindGlob
 	}
 	if trimmed == contracts.HermesToolDelegateTask {
 		switch providerkit.ObjectString(args, "action") {
 		case "list":
-			return "agents"
+			return contracts.ToolKindAgents
 		case "steer", "continue":
-			return "message"
+			return contracts.ToolKindMessage
 		case "stop":
-			return "task"
+			return contracts.ToolKindTask
 		default:
-			return "agent"
+			return contracts.ToolKindAgent
 		}
 	}
 	switch trimmed {
 	case contracts.HermesToolTerminal, contracts.HermesToolBrowserExec, contracts.HermesToolExecuteCode:
-		return "execute"
+		return contracts.ToolKindExecute
 	case contracts.HermesToolProcessManage:
-		return "task"
+		return contracts.ToolKindTask
 	case contracts.HermesToolReadFile, contracts.HermesToolVisionAnalyze:
-		return "read"
+		return contracts.ToolKindRead
 	case contracts.HermesToolWriteFile:
-		return "write"
+		return contracts.ToolKindWrite
 	case contracts.HermesToolPatch:
-		return "edit"
+		return contracts.ToolKindEdit
 	case contracts.HermesToolSearchFiles:
-		return "grep"
+		return contracts.ToolKindGrep
 	case contracts.HermesToolWebSearch:
-		return "web_search"
+		return contracts.ToolKindWebSearch
 	case contracts.HermesToolWebExtract:
-		return "fetch"
+		return contracts.ToolKindFetch
 	case contracts.HermesToolTodoList:
-		return "todo"
+		return contracts.ToolKindTodo
 	case contracts.HermesToolClarify:
-		return "question"
+		return contracts.ToolKindQuestion
 	case contracts.HermesToolImageGenerate:
-		return "image"
+		return contracts.ToolKindImage
 	case contracts.HermesToolSkillsList, contracts.HermesToolSkillView, contracts.HermesToolSkillManage:
-		return "skill"
+		return contracts.ToolKindSkill
 	case contracts.HermesToolMemory:
-		return "memory"
+		return contracts.ToolKindMemory
 	case contracts.HermesToolSessionSearch, contracts.HermesToolToolSearch, contracts.HermesToolToolDescribe:
-		return "search"
+		return contracts.ToolKindSearch
 	case contracts.HermesToolCronjobManage:
-		return "trigger"
+		return contracts.ToolKindTrigger
 	default:
-		return "mcp"
+		return contracts.ToolKindMCP
 	}
 }

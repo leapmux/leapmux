@@ -174,11 +174,14 @@ func runFileSearch(inv *cli.Invocation) (any, error) {
 	}
 
 	regexMode := boolFlag(inv, "regex")
+	queryMode := leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL
+	if regexMode {
+		queryMode = leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX
+	}
 	req := &leapmuxv1.SearchCodeRequest{
 		Common: &leapmuxv1.SearchCommonQuery{
 			RawQuery:     pattern,
-			Literal:      !regexMode,
-			Regex:        regexMode,
+			QueryMode:    queryMode,
 			CaseMode:     caseMode,
 			Sort:         leapmuxv1.SearchSort_SEARCH_SORT_SOURCE,
 			Limit:        uint32(limit),

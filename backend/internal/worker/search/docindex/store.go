@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,12 +12,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite"
-
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
+	"github.com/leapmux/leapmux/internal/worker/search/sqliteindex"
 )
 
 const (
@@ -40,22 +38,26 @@ CREATE TABLE IF NOT EXISTS index_meta (
 );
 
 CREATE TABLE IF NOT EXISTS search_docs (
-    doc_id         INTEGER PRIMARY KEY,
-    domain         INTEGER NOT NULL,
-    source_id      TEXT    NOT NULL UNIQUE,
-    parent_id      TEXT    NOT NULL DEFAULT '',
-    workspace_id   TEXT    NOT NULL DEFAULT '',
-    provider       INTEGER NOT NULL DEFAULT 0,
-    flags          INTEGER NOT NULL DEFAULT 0,
-    source_version TEXT    NOT NULL DEFAULT '',
-    created_at_ms  INTEGER NOT NULL,
-    updated_at_ms  INTEGER NOT NULL,
-    token_len      INTEGER NOT NULL DEFAULT 0
+    doc_id          INTEGER PRIMARY KEY,
+    domain          INTEGER NOT NULL,
+    source_id       TEXT    NOT NULL UNIQUE,
+    parent_id       TEXT    NOT NULL DEFAULT '',
+    workspace_id    TEXT    NOT NULL DEFAULT '',
+    provider        INTEGER NOT NULL DEFAULT 0,
+    flags           INTEGER NOT NULL DEFAULT 0,
+    source_version  TEXT    NOT NULL DEFAULT '',
+    created_at_ms   INTEGER NOT NULL,
+    updated_at_ms   INTEGER NOT NULL,
+    token_len       INTEGER NOT NULL DEFAULT 0,
+    artifact_kind   INTEGER NOT NULL DEFAULT 0,
+    author_agent_id TEXT    NOT NULL DEFAULT '',
+    working_dir     TEXT    NOT NULL DEFAULT ''
 );
 
-CREATE INDEX IF NOT EXISTS idx_search_docs_domain_time ON search_docs(domain, flags, updated_at_ms DESC);
-CREATE INDEX IF NOT EXISTS idx_search_docs_parent      ON search_docs(parent_id, domain);
-CREATE INDEX IF NOT EXISTS idx_search_docs_workspace   ON search_docs(workspace_id, domain);
+CREATE INDEX IF NOT EXISTS idx_search_docs_domain_time   ON search_docs(domain, flags, updated_at_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_search_docs_parent        ON search_docs(parent_id, domain);
+CREATE INDEX IF NOT EXISTS idx_search_docs_workspace     ON search_docs(workspace_id, domain);
+CREATE INDEX IF NOT EXISTS idx_search_docs_artifact_meta ON search_docs(domain, artifact_kind, author_agent_id, working_dir);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
     title,
@@ -115,6 +117,13 @@ CREATE TABLE IF NOT EXISTS search_domain_stats (
     doc_count       INTEGER NOT NULL DEFAULT 0,
     total_token_len INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS search_vocab_domain_freq (
+    term_id  INTEGER NOT NULL REFERENCES search_vocab(term_id) ON DELETE CASCADE,
+    domain   INTEGER NOT NULL,
+    doc_freq INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (term_id, domain)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS search_artifact_family_groups (
     family_id     TEXT PRIMARY KEY,
@@ -240,7 +249,7 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 
 	needRebuild := false
 	if _, statErr := os.Stat(s.dbPath); statErr == nil {
-		w, r, err := openSearchSQLite(ctx, s.dbPath)
+		w, r, err := sqliteindex.OpenWriterReader(ctx, s.dbPath, "search.db")
 		if err != nil {
 			needRebuild = true
 		} else {
@@ -266,9 +275,9 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 	}
 
 	if needRebuild {
-		_ = removeSQLiteFiles(s.dbPath)
+		_ = sqliteindex.RemoveFiles(s.dbPath)
 	}
-	w, r, err := openSearchSQLite(ctx, s.dbPath)
+	w, r, err := sqliteindex.OpenWriterReader(ctx, s.dbPath, "search.db")
 	if err != nil {
 		return err
 	}
@@ -293,8 +302,7 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 }
 
 func (s *Store) verifyAndAdoptMeta(ctx context.Context, w *sql.DB, ownerUserID string) (bool, error) {
-	var check string
-	if err := w.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&check); err != nil || check != "ok" {
+	if err := sqliteindex.QuickCheck(ctx, w); err != nil {
 		return false, err
 	}
 	// Ensure tables exist.
@@ -311,6 +319,23 @@ func (s *Store) verifyAndAdoptMeta(ctx context.Context, w *sql.DB, ownerUserID s
 				SELECT domain, COUNT(*), COALESCE(SUM(token_len), 0)
 				FROM search_docs
 				GROUP BY domain`); err != nil {
+				return false, err
+			}
+		}
+	}
+	var domFreqRows int
+	_ = w.QueryRowContext(ctx, `SELECT COUNT(*) FROM search_vocab_domain_freq`).Scan(&domFreqRows)
+	if domFreqRows == 0 {
+		if docsExist == 0 {
+			_ = w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM search_docs)`).Scan(&docsExist)
+		}
+		if docsExist != 0 {
+			if _, err := w.ExecContext(ctx, `
+				INSERT INTO search_vocab_domain_freq(term_id, domain, doc_freq)
+				SELECT dt.term_id, d.domain, COUNT(*)
+				FROM search_doc_terms dt
+				JOIN search_docs d ON d.doc_id = dt.doc_id
+				GROUP BY dt.term_id, d.domain`); err != nil {
 				return false, err
 			}
 		}
@@ -373,75 +398,12 @@ func initFreshSearchDB(ctx context.Context, w *sql.DB, ownerUserID string, quota
 	return nil
 }
 
-func openSearchSQLite(ctx context.Context, dbPath string) (*sql.DB, *sql.DB, error) {
-	// Ensure 0600 file permissions if creating fresh.
-	if f, err := os.OpenFile(dbPath, os.O_RDWR|os.O_CREATE, 0o600); err == nil {
-		_ = f.Close()
-		_ = os.Chmod(dbPath, 0o600)
-	}
-	basePragmas := "_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=secure_delete(1)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_pragma=busy_timeout(5000)"
-	writerDSN := (&url.URL{
-		Scheme:   "file",
-		OmitHost: true,
-		Path:     filepath.ToSlash(dbPath),
-		RawQuery: basePragmas + "&_txlock=immediate",
-	}).String()
-	readerDSN := (&url.URL{
-		Scheme:   "file",
-		OmitHost: true,
-		Path:     filepath.ToSlash(dbPath),
-		RawQuery: basePragmas,
-	}).String()
-	writer, err := sql.Open("sqlite", writerDSN)
-	if err != nil {
-		return nil, nil, fmt.Errorf("open search.db writer: %w", err)
-	}
-	writer.SetMaxOpenConns(1)
-	if err := writer.PingContext(ctx); err != nil {
-		_ = writer.Close()
-		return nil, nil, fmt.Errorf("ping search.db writer: %w", err)
-	}
-	reader, err := sql.Open("sqlite", readerDSN)
-	if err != nil {
-		_ = writer.Close()
-		return nil, nil, fmt.Errorf("open search.db reader: %w", err)
-	}
-	reader.SetMaxOpenConns(4)
-	if err := reader.PingContext(ctx); err != nil {
-		_ = reader.Close()
-		_ = writer.Close()
-		return nil, nil, fmt.Errorf("ping search.db reader: %w", err)
-	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		_ = os.Chmod(dbPath+suffix, 0o600)
-	}
-	return writer, reader, nil
+func readMeta(ctx context.Context, q sqliteindex.RowQuerier, key string) string {
+	return sqliteindex.ReadMeta(ctx, q, sqliteindex.MetaTableDocIndex, key)
 }
 
-func removeSQLiteFiles(dbPath string) error {
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(dbPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
-}
-
-func readMeta(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, key string) string {
-	var v string
-	if err := q.QueryRowContext(ctx, `SELECT value FROM index_meta WHERE key = ?`, key).Scan(&v); err != nil {
-		return ""
-	}
-	return v
-}
-
-func writeMeta(ctx context.Context, execer interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, key, value string) error {
-	_, err := execer.ExecContext(ctx, `INSERT INTO index_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
-	return err
+func writeMeta(ctx context.Context, execer sqliteindex.Execer, key, value string) error {
+	return sqliteindex.WriteMeta(ctx, execer, sqliteindex.MetaTableDocIndex, key, value)
 }
 
 func (s *Store) closeHandlesLocked() {
@@ -532,13 +494,7 @@ func (s *Store) SetQuotaBytes(ctx context.Context, quotaBytes uint64) error {
 }
 
 func (s *Store) diskBytes() uint64 {
-	var total uint64
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if info, err := os.Stat(s.dbPath + suffix); err == nil {
-			total += uint64(info.Size())
-		}
-	}
-	return total
+	return sqliteindex.DiskBytes(s.dbPath)
 }
 
 func (s *Store) quotaBytes() uint64 {
@@ -655,7 +611,7 @@ func (s *Store) resetDB(ctx context.Context, pauseAfter bool) error {
 		return err
 	}
 
-	if err := removeSQLiteFiles(s.dbPath); err != nil {
+	if err := sqliteindex.RemoveFiles(s.dbPath); err != nil {
 		return failReset(err)
 	}
 	s.vocabCache.Clear()
@@ -673,7 +629,7 @@ func (s *Store) resetDB(ctx context.Context, pauseAfter bool) error {
 	if err := os.MkdirAll(filepath.Dir(s.dbPath), 0o700); err != nil {
 		return failReset(err)
 	}
-	w, r, err := openSearchSQLite(ctx, s.dbPath)
+	w, r, err := sqliteindex.OpenWriterReader(ctx, s.dbPath, "search.db")
 	if err != nil {
 		return failReset(err)
 	}

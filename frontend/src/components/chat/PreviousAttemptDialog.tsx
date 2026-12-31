@@ -24,6 +24,7 @@ export function PreviousAttemptDialog(props: {
   targetSeq?: bigint | undefined
   targetMessageId?: string | undefined
   targetPartId?: string | undefined
+  targetPartField?: string | undefined
   highlightQuery?: string | undefined
   onClose: () => void
 }) {
@@ -145,7 +146,7 @@ export function PreviousAttemptDialog(props: {
     if (seq === undefined || seq <= 0n || !api?.revealSearchMatch || loaded.length === 0)
       return
     revealApplied = true
-    void api.revealSearchMatch(seq, props.targetMessageId ?? '', props.targetPartId, props.highlightQuery)
+    void api.revealSearchMatch(seq, props.targetMessageId ?? '', props.targetPartId, props.highlightQuery, props.targetPartField)
   })
 
   return (

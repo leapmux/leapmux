@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { SettingBinding } from '../types'
-import type { SearchIndexDomainStatus } from '~/generated/proto/leapmux/v1/search_pb'
+import type { SearchIndexDomainStatus, SearchIndexStoreStatus } from '~/generated/proto/leapmux/v1/search_pb'
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { workerSearch } from '~/api/workerRpc'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -53,42 +53,45 @@ export interface SearchSettingsPanelProps {
 interface WorkerIndexView {
   readonly workerId: string
   readonly name: string
+  readonly docStore?: SearchIndexStoreStatus | undefined
+  readonly codeStore?: SearchIndexStoreStatus | undefined
   readonly domains: readonly SearchIndexDomainStatus[]
   readonly error?: string | undefined
 }
 
 function summarizeWorker(view: WorkerIndexView) {
-  let docBytes = 0n
+  const docStore = view.docStore
+  const codeStore = view.codeStore
+  const stores = [docStore, codeStore].filter((s): s is SearchIndexStoreStatus => s !== undefined)
+
+  const docBytes = docStore?.diskBytes ?? 0n
+  const codeBytes = codeStore?.diskBytes ?? 0n
+  const docQuotaBytes = (docStore && docStore.quotaBytes > 0n)
+    ? docStore.quotaBytes
+    : BigInt(SEARCH_DEFAULT_DOC_QUOTA_BYTES)
+  const codeQuotaBytes = (codeStore && codeStore.quotaBytes > 0n)
+    ? codeStore.quotaBytes
+    : BigInt(SEARCH_DEFAULT_CODE_QUOTA_BYTES)
+
   let docCount = 0n
-  let codeBytes = 0n
-  let docQuotaBytes = BigInt(SEARCH_DEFAULT_DOC_QUOTA_BYTES)
-  let codeQuotaBytes = BigInt(SEARCH_DEFAULT_CODE_QUOTA_BYTES)
+  for (const d of view.domains) {
+    if (d.domain !== SearchDomain.CODE)
+      docCount += d.docCount
+  }
+
   let paused = false
   let indexing = false
   let progress = 100
-  const roots = new Set<string>()
-
-  for (const d of view.domains) {
-    if (d.paused || d.state === SearchIndexState.PAUSED)
+  for (const s of stores) {
+    if (s.paused || s.state === SearchIndexState.PAUSED)
       paused = true
-    if (d.state === SearchIndexState.INDEXING || d.state === SearchIndexState.REBUILDING) {
+    if (s.state === SearchIndexState.INDEXING || s.state === SearchIndexState.REBUILDING) {
       indexing = true
-      progress = Math.min(progress, d.progressPercent)
-    }
-    if (d.docQuotaBytes > 0n)
-      docQuotaBytes = d.docQuotaBytes
-    if (d.codeQuotaBytes > 0n)
-      codeQuotaBytes = d.codeQuotaBytes
-    if (d.domain === SearchDomain.CODE) {
-      codeBytes = d.diskBytes
-      for (const r of d.indexedRoots) roots.add(r)
-    }
-    else {
-      if (d.diskBytes > docBytes)
-        docBytes = d.diskBytes
-      docCount += d.docCount
+      progress = Math.min(progress, s.progressPercent)
     }
   }
+
+  const roots = [...new Set(codeStore?.indexedRoots ?? [])].sort()
 
   return {
     docBytes,
@@ -99,7 +102,7 @@ function summarizeWorker(view: WorkerIndexView) {
     paused,
     indexing,
     progress,
-    roots: [...roots].sort(),
+    roots,
   }
 }
 
@@ -156,7 +159,13 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
     const results = await Promise.all(list.map(async (w): Promise<WorkerIndexView> => {
       try {
         const resp = await fetchStatus(w.id, {}, signal ? { signal } : undefined)
-        return { workerId: w.id, name: w.name, domains: resp.domains }
+        return {
+          workerId: w.id,
+          name: w.name,
+          docStore: resp.docStore,
+          codeStore: resp.codeStore,
+          domains: resp.domains,
+        }
       }
       catch (err) {
         return {
@@ -204,7 +213,7 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
     try {
       const resp = await manageIndex()(workerId, req)
       setViews(prev => prev.map(v => (v.workerId === workerId
-        ? { ...v, domains: resp.domains, error: undefined }
+        ? { ...v, docStore: resp.docStore, codeStore: resp.codeStore, domains: resp.domains, error: undefined }
         : v)))
     }
     catch (err) {

@@ -356,14 +356,14 @@ func TestDeepReviewClusterERegressions(t *testing.T) {
 	})
 
 	t.Run("HANDOFF-43 REMOVALS-8 DUPLICATION-30 agent search literal default sort and strict sort validation", func(t *testing.T) {
-		var sawLiteral bool
+		var sawQueryMode leapmuxv1.SearchQueryMode
 		var sawSort leapmuxv1.SearchSort
 		disp := &unifiedSearchMockDispatcher{
 			onCall: func(method string, payload []byte, w channel.ResponseWriter) {
 				if method == leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure {
 					var req leapmuxv1.SearchTranscriptsRequest
 					require.NoError(t, proto.Unmarshal(payload, &req))
-					sawLiteral = req.GetCommon().GetLiteral()
+					sawQueryMode = req.GetCommon().GetQueryMode()
 					sawSort = req.GetCommon().GetSort()
 					sendMockSearchStream(w, nil, &leapmuxv1.SearchStreamEnd{Complete: true})
 					return
@@ -376,7 +376,7 @@ func TestDeepReviewClusterERegressions(t *testing.T) {
 		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 
 		_ = runControl(t, "agent", "search", "[unclosed").Data(t)
-		assert.True(t, sawLiteral, "agent search without --regex must set Literal: true")
+		assert.Equal(t, leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL, sawQueryMode, "agent search without --regex must set SEARCH_QUERY_MODE_LITERAL")
 		assert.Equal(t, leapmuxv1.SearchSort_SEARCH_SORT_NEWEST, sawSort, "agent search default sort must send SEARCH_SORT_NEWEST")
 
 		bad := runControl(t, "agent", "search", "hello", "--sort", "bogus")

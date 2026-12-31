@@ -651,6 +651,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     seq: bigint
     messageId: string
     partId?: string | undefined
+    partField?: string | undefined
     query?: string | undefined
     signal?: AbortSignal | undefined
     notifyOnUnavailable?: boolean | undefined
@@ -663,6 +664,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       seq,
       messageId,
       partId,
+      partField,
       query,
       signal,
       notifyOnUnavailable = false,
@@ -708,14 +710,16 @@ export function createTileRenderer(opts: TileRendererOpts) {
     activeArtifactSeek = { navigation: sourceNavigation, controller: seekController }
     try {
       const api = (await chatHandlers.waitFor(agentId, seekController.signal))?.api
-      const useReveal = (query !== undefined || partId !== undefined) && api?.revealSearchMatch !== undefined
+      const useReveal = (query !== undefined || partId !== undefined || partField !== undefined) && api?.revealSearchMatch !== undefined
       if ((!useReveal && !api?.jumpToMessage) || seekController.signal.aborted || untrack(navigation) !== sourceNavigation)
         return false
       const jumpOpts = (ownsArrivalHistory || !recordHistory)
         ? { recordHistory: false }
         : undefined
       const outcome = useReveal
-        ? await api!.revealSearchMatch!(seq, messageId, partId, query, jumpOpts)
+        ? (jumpOpts
+            ? await api!.revealSearchMatch!(seq, messageId, partId, query, partField, jumpOpts)
+            : await api!.revealSearchMatch!(seq, messageId, partId, query, partField))
         : (jumpOpts
             ? await api!.jumpToMessage!(seq, messageId, jumpOpts)
             : await api!.jumpToMessage!(seq, messageId))

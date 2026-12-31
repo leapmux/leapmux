@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -419,24 +418,30 @@ func clampSnippetChars(requested uint32) int {
 	return int(requested)
 }
 
-// filterIndexStatusByCallerScope strips SearchIndexDomainStatus entries and
-// indexed_roots for domains whose required read scope is not held by caller.
-func filterIndexStatusByCallerScope(domains []*leapmuxv1.SearchIndexDomainStatus, caller channel.Caller) []*leapmuxv1.SearchIndexDomainStatus {
+// filterIndexStatusByCallerScope omits doc_store, code_store, and per-domain
+// counts whose required read scope is not held by caller.
+func filterIndexStatusByCallerScope(
+	docStore *leapmuxv1.SearchIndexStoreStatus,
+	codeStore *leapmuxv1.SearchIndexStoreStatus,
+	domains []*leapmuxv1.SearchIndexDomainStatus,
+	caller channel.Caller,
+) (*leapmuxv1.SearchIndexStoreStatus, *leapmuxv1.SearchIndexStoreStatus, []*leapmuxv1.SearchIndexDomainStatus) {
+	var filteredDoc *leapmuxv1.SearchIndexStoreStatus
+	if docStore != nil && (caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ) || caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)) {
+		filteredDoc = proto.CloneOf(docStore)
+	}
+	var filteredCode *leapmuxv1.SearchIndexStoreStatus
+	if codeStore != nil && caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) {
+		filteredCode = proto.CloneOf(codeStore)
+	}
 	out := make([]*leapmuxv1.SearchIndexDomainStatus, 0, len(domains))
 	for _, d := range domains {
-		if d == nil {
+		if d == nil || !callerAllowsSearchDomain(caller, d.GetDomain()) {
 			continue
 		}
-		if !callerAllowsSearchDomain(caller, d.GetDomain()) {
-			continue
-		}
-		cp := proto.CloneOf(d)
-		if d.GetDomain() != leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE || !caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) {
-			cp.IndexedRoots = nil
-		}
-		out = append(out, cp)
+		out = append(out, proto.CloneOf(d))
 	}
-	return out
+	return filteredDoc, filteredCode, out
 }
 
 func callerAllowsSearchDomain(caller channel.Caller, domain leapmuxv1.SearchDomain) bool {
@@ -750,18 +755,22 @@ type searchQueryPlan struct {
 	regex         bool
 	regexRe       *regexp.Regexp
 	inlineRegexes []*regexp.Regexp
-	nodeRegexes   map[*query.Node]*regexp.Regexp
 }
 
 func buildSearchQueryPlan(common *leapmuxv1.SearchCommonQuery) (searchQueryPlan, error) {
 	raw := common.GetRawQuery()
 	plan := searchQueryPlan{
 		wholeWord: common.GetWholeWord(),
-		literal:   common.GetLiteral(),
-		regex:     common.GetRegex(),
 	}
-	if plan.regex && plan.literal {
-		return searchQueryPlan{}, errors.New("cannot combine regex and literal modes")
+	switch common.GetQueryMode() {
+	case leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_UNSPECIFIED,
+		leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_QUERY:
+	case leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL:
+		plan.literal = true
+	case leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX:
+		plan.regex = true
+	default:
+		return searchQueryPlan{}, errors.New("unsupported query mode")
 	}
 	if strings.TrimSpace(raw) == "" {
 		plan.caseSensitive = resolveCaseSensitive(common.GetCaseMode(), raw)
@@ -808,50 +817,38 @@ func buildSearchQueryPlan(common *leapmuxv1.SearchCommonQuery) (searchQueryPlan,
 	}
 	plan.parsed = parsed
 	plan.caseSensitive = resolveCaseSensitiveExpr(common.GetCaseMode(), parsed.Expr)
-	plan.compiledExpr = docindex.CompileExpression(parsed.Expr, plan.caseSensitive)
-	plan.nodeRegexes = make(map[*query.Node]*regexp.Regexp)
-	collectCompiledNodeRegexes(parsed.Expr, plan.caseSensitive, false, plan.nodeRegexes, &plan.inlineRegexes)
+	plan.compiledExpr = docindex.CompileExpressionWithOptions(parsed.Expr, docindex.CompileOptions{
+		CaseSensitive:  plan.caseSensitive,
+		WholeWord:      plan.wholeWord,
+		AllowSubstring: true,
+	})
+	plan.inlineRegexes = plan.compiledExpr.PositiveRegexes()
 	return plan, nil
 }
 
-func collectCompiledNodeRegexes(node *query.Node, caseSensitive, negated bool, byNode map[*query.Node]*regexp.Regexp, positive *[]*regexp.Regexp) {
-	if node == nil {
-		return
+// withDocIndexMatcher returns a copy of p whose compiled expression matches
+// docindex analyzed + compound semantics (AllowSubstring: false) instead of the
+// permissive substring fallback used by unindexed domains (Memory/Reviews/Automations).
+func (p searchQueryPlan) withDocIndexMatcher(vocabLookup func(terms []string) map[string]struct{}) searchQueryPlan {
+	if p.literal || p.regex || p.parsed.Expr == nil {
+		return p
 	}
-	switch node.Kind {
-	case query.NodeNot:
-		if len(node.Children) > 0 {
-			collectCompiledNodeRegexes(node.Children[0], caseSensitive, !negated, byNode, positive)
-		}
-	case query.NodeRegex:
-		pat := node.Value
-		if !caseSensitive {
-			pat = "(?i)" + pat
-		}
-		if re, err := regexp.Compile(pat); err == nil {
-			byNode[node] = re
-			if !negated {
-				*positive = append(*positive, re)
-			}
-		}
-	default:
-		for _, ch := range node.Children {
-			collectCompiledNodeRegexes(ch, caseSensitive, negated, byNode, positive)
-		}
-	}
+	p.compiledExpr = docindex.CompileExpressionWithOptions(p.parsed.Expr, docindex.CompileOptions{
+		CaseSensitive:  p.caseSensitive,
+		WholeWord:      p.wholeWord,
+		AllowSubstring: false,
+		VocabLookup:    vocabLookup,
+	})
+	p.inlineRegexes = p.compiledExpr.PositiveRegexes()
+	return p
 }
 
 func (p searchQueryPlan) docindexOptions(opts docindex.SearchOptions) docindex.SearchOptions {
-	if p.literal && p.parsed.Expr != nil {
-		litParsed := p.parsed
-		litParsed.Expr = &query.Node{
-			Kind:  query.NodeRegex,
-			Value: regexp.QuoteMeta(p.parsed.Raw),
-		}
-		opts.Parsed = litParsed
-		return opts
-	}
 	opts.Parsed = p.parsed
+	opts.Literal = p.literal
+	opts.Regex = p.regex
+	opts.CaseSensitive = p.caseSensitive
+	opts.WholeWord = p.wholeWord
 	return opts
 }
 
@@ -865,13 +862,13 @@ func (p searchQueryPlan) matches(text string) bool {
 	if p.literal {
 		return matchesLiteralWithBoundary(text, p.parsed.Raw, p.caseSensitive, p.wholeWord)
 	}
-	if !p.wholeWord {
-		if p.compiledExpr != nil {
-			return p.compiledExpr.Matches(text)
-		}
-		return docindex.MatchesExpression(text, p.parsed.Expr, p.caseSensitive)
+	if p.compiledExpr != nil {
+		return p.compiledExpr.Matches(text)
 	}
-	return p.matchesExpressionWholeWord(text, p.parsed.Expr)
+	return docindex.CompileExpressionWithOptions(p.parsed.Expr, docindex.CompileOptions{
+		CaseSensitive: p.caseSensitive,
+		WholeWord:     p.wholeWord,
+	}).Matches(text)
 }
 
 // matchesAnyPositive reports whether text contains at least one positive literal
@@ -903,12 +900,12 @@ func (p searchQueryPlan) matchesAnyPositive(text string) bool {
 func (p searchQueryPlan) buildSnippet(text string, maxChars int) ([]*leapmuxv1.SearchTextSegment, uint64, uint64) {
 	if p.regex && p.regexRe != nil {
 		if start, end, ok := findFirstRegexSpan(text, p.regexRe, p.wholeWord); ok && end > start {
-			return buildSnippetForByteSpan(text, start, end, maxChars)
+			return docindex.BuildSnippetForByteSpan(text, start, end, maxChars)
 		}
 	}
 	if p.literal && p.parsed.Raw != "" {
 		if start, end := analyze.FindLiteralSpan(text, p.parsed.Raw, p.caseSensitive, p.wholeWord); start >= 0 && end > start {
-			return buildSnippetForByteSpan(text, start, end, maxChars)
+			return docindex.BuildSnippetForByteSpan(text, start, end, maxChars)
 		}
 	}
 	if p.wholeWord || len(p.inlineRegexes) > 0 {
@@ -928,7 +925,7 @@ func (p searchQueryPlan) buildSnippet(text string, maxChars int) ([]*leapmuxv1.S
 			}
 		}
 		if bestStart >= 0 {
-			return buildSnippetForByteSpan(text, bestStart, bestEnd, maxChars)
+			return docindex.BuildSnippetForByteSpan(text, bestStart, bestEnd, maxChars)
 		}
 	}
 	return docindex.BuildVerifiedSnippet(text, p.parsed.PositiveTerms, maxChars, p.caseSensitive)
@@ -1018,85 +1015,4 @@ func countLiteralOccurrencesWithBoundary(text, needle string, caseSensitive, who
 		return true
 	})
 	return total
-}
-
-func (p searchQueryPlan) matchesExpressionWholeWord(text string, node *query.Node) bool {
-	if node == nil {
-		return true
-	}
-	switch node.Kind {
-	case query.NodeAnd:
-		for _, ch := range node.Children {
-			if !p.matchesExpressionWholeWord(text, ch) {
-				return false
-			}
-		}
-		return true
-	case query.NodeOr:
-		for _, ch := range node.Children {
-			if p.matchesExpressionWholeWord(text, ch) {
-				return true
-			}
-		}
-		return false
-	case query.NodeNot:
-		if len(node.Children) == 0 {
-			return true
-		}
-		return !p.matchesExpressionWholeWord(text, node.Children[0])
-	case query.NodeTerm, query.NodePhrase:
-		if !docindex.MatchesExpression(text, node, p.caseSensitive) {
-			return false
-		}
-		return matchesLiteralWithBoundary(text, node.Value, p.caseSensitive, true)
-	case query.NodeRegex:
-		re := p.nodeRegexes[node]
-		if re == nil {
-			pat := node.Value
-			if !p.caseSensitive {
-				pat = "(?i)" + pat
-			}
-			var err error
-			re, err = regexp.Compile(pat)
-			if err != nil {
-				return false
-			}
-		}
-		return matchesRegexWithBoundary(text, re, true)
-	default:
-		return true
-	}
-}
-
-func buildSnippetForByteSpan(text string, matchStart, matchEnd, maxChars int) ([]*leapmuxv1.SearchTextSegment, uint64, uint64) {
-	if maxChars <= 0 {
-		maxChars = contracts.SearchDefaultSnippetChars
-	}
-	halfBytes := maxChars
-	winStart := max(matchStart-halfBytes/2, 0)
-	for winStart > 0 && !utf8.RuneStart(text[winStart]) {
-		winStart--
-	}
-	winEnd := min(matchEnd+halfBytes/2, len(text))
-	for winEnd < len(text) && !utf8.RuneStart(text[winEnd]) {
-		winEnd++
-	}
-	window := text[winStart:winEnd]
-	var segments []*leapmuxv1.SearchTextSegment
-	if winStart > 0 {
-		segments = append(segments, &leapmuxv1.SearchTextSegment{Text: "…", Matched: false})
-	}
-	relStart := matchStart - winStart
-	relEnd := matchEnd - winStart
-	if relStart > 0 {
-		segments = append(segments, &leapmuxv1.SearchTextSegment{Text: window[:relStart], Matched: false})
-	}
-	segments = append(segments, &leapmuxv1.SearchTextSegment{Text: window[relStart:relEnd], Matched: true})
-	if relEnd < len(window) {
-		segments = append(segments, &leapmuxv1.SearchTextSegment{Text: window[relEnd:], Matched: false})
-	}
-	if winEnd < len(text) {
-		segments = append(segments, &leapmuxv1.SearchTextSegment{Text: "…", Matched: false})
-	}
-	return segments, uint64(matchStart), uint64(matchEnd)
 }

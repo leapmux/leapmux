@@ -93,38 +93,38 @@ func (museProvider) SearchText(message agent.MessageContent) []agent.SearchPart 
 	return nil
 }
 
-func museToolKind(name string) string {
+func museToolKind(name string) contracts.ToolKind {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return ""
 	}
 	switch trimmed {
 	case "bash", "bash_input":
-		return "execute"
+		return contracts.ToolKindExecute
 	case "read_file":
-		return "read"
+		return contracts.ToolKindRead
 	case "edit_file":
-		return "edit"
+		return contracts.ToolKindEdit
 	case "write_file":
-		return "write"
+		return contracts.ToolKindWrite
 	case "search":
-		return "grep"
+		return contracts.ToolKindGrep
 	case "write_todos":
-		return "todo"
+		return contracts.ToolKindTodo
 	case "subagent_spawn":
-		return "agent"
+		return contracts.ToolKindAgent
 	case "subagent_read_result", "subagent_wait":
-		return "task"
+		return contracts.ToolKindTask
 	case "web_fetch":
-		return "fetch"
+		return contracts.ToolKindFetch
 	case "web_search":
-		return "web_search"
+		return contracts.ToolKindWebSearch
 	case "read_skill":
-		return "skill"
+		return contracts.ToolKindSkill
 	default:
 		if strings.HasPrefix(trimmed, "mcp__") {
-			return "mcp"
+			return contracts.ToolKindMCP
 		}
-		return "other"
+		return contracts.ToolKindOther
 	}
 }

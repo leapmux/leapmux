@@ -64,7 +64,7 @@ func (codexProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 			parts = append(parts, agent.SearchPart{
 				Field:    agent.SearchFieldToolCall,
 				Text:     providerkit.JoinSearchLines(contracts.CodexItemTypeCommandExecution, cmd),
-				ToolKind: "execute",
+				ToolKind: contracts.ToolKindExecute,
 				SpanID:   spanID,
 			})
 		}
@@ -76,7 +76,7 @@ func (codexProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 			parts = append(parts, agent.SearchPart{
 				Field:    field,
 				Text:     out,
-				ToolKind: "execute",
+				ToolKind: contracts.ToolKindExecute,
 				SpanID:   spanID,
 			})
 		}
@@ -93,7 +93,7 @@ func (codexProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 			parts = append(parts, agent.SearchPart{
 				Field:    agent.SearchFieldToolCall,
 				Text:     callText,
-				ToolKind: "mcp",
+				ToolKind: contracts.ToolKindMCP,
 				SpanID:   spanID,
 			})
 		}
@@ -101,7 +101,7 @@ func (codexProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 			parts = append(parts, agent.SearchPart{
 				Field:    agent.SearchFieldToolOutput,
 				Text:     res,
-				ToolKind: "mcp",
+				ToolKind: contracts.ToolKindMCP,
 				SpanID:   spanID,
 			})
 		}
@@ -110,7 +110,7 @@ func (codexProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 				parts = append(parts, agent.SearchPart{
 					Field:    agent.SearchFieldError,
 					Text:     msg,
-					ToolKind: "mcp",
+					ToolKind: contracts.ToolKindMCP,
 					SpanID:   spanID,
 				})
 			}
@@ -125,7 +125,7 @@ func (codexProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 func extractCodexFileChangeParts(item map[string]json.RawMessage, spanID string, completion agent.MessageCompletion) []agent.SearchPart {
 	var paths []string
 	var diffLines []string
-	var ops []string
+	var ops []contracts.ToolKind
 	if changes, ok := providerkit.RawArray(item["changes"]); ok {
 		for _, rawChange := range changes {
 			change, ok := providerkit.RawObject(rawChange)
@@ -145,21 +145,21 @@ func extractCodexFileChangeParts(item map[string]json.RawMessage, spanID string,
 			if filePath == "" {
 				continue
 			}
-			op := "edit"
+			op := contracts.ToolKindEdit
 			switch {
 			case kindType == "add":
-				op = "write"
+				op = contracts.ToolKindWrite
 			case kindType == "delete":
-				op = "delete"
+				op = contracts.ToolKindDelete
 			case movePath != "":
-				op = "move"
+				op = contracts.ToolKindMove
 			}
 			ops = append(ops, op)
 			paths = append(paths, filePath)
 			diffLines = append(diffLines, providerkit.JoinSearchLines(filePath, providerkit.ObjectString(change, "diff")))
 		}
 	}
-	toolKind := "edit"
+	toolKind := contracts.ToolKindEdit
 	if len(ops) > 0 {
 		firstOp := ops[0]
 		allSame := true
@@ -217,11 +217,11 @@ func extractCodexWebSearchParts(item map[string]json.RawMessage, spanID string) 
 	actionType := providerkit.ObjectString(action, "type")
 	query := providerkit.ObjectString(item, "query")
 
-	toolKind := "web_search"
+	toolKind := contracts.ToolKindWebSearch
 	var lines []string
 	switch actionType {
 	case "openPage":
-		toolKind = "fetch"
+		toolKind = contracts.ToolKindFetch
 		url := providerkit.ObjectString(action, "url")
 		if url == "" {
 			url = query

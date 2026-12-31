@@ -64,7 +64,7 @@ func (antigravityProvider) SearchText(message agent.MessageContent) []agent.Sear
 				parts = append(parts, agent.SearchPart{
 					Field:    agent.SearchFieldToolCall,
 					Text:     callText,
-					ToolKind: "execute",
+					ToolKind: contracts.ToolKindExecute,
 					SpanID:   toolID,
 				})
 			}
@@ -93,7 +93,7 @@ func (antigravityProvider) SearchText(message agent.MessageContent) []agent.Sear
 				parts = append(parts, agent.SearchPart{
 					Field:    field,
 					Text:     out,
-					ToolKind: "execute",
+					ToolKind: contracts.ToolKindExecute,
 					SpanID:   toolID,
 				})
 			}
@@ -111,7 +111,7 @@ func (antigravityProvider) SearchText(message agent.MessageContent) []agent.Sear
 				parts = append(parts, agent.SearchPart{
 					Field:    agent.SearchFieldToolCall,
 					Text:     callText,
-					ToolKind: "read",
+					ToolKind: contracts.ToolKindRead,
 					SpanID:   toolID,
 				})
 			}
@@ -122,7 +122,7 @@ func (antigravityProvider) SearchText(message agent.MessageContent) []agent.Sear
 				parts = append(parts, agent.SearchPart{
 					Field:    agent.SearchFieldToolOutput,
 					Text:     content,
-					ToolKind: "read",
+					ToolKind: contracts.ToolKindRead,
 					SpanID:   toolID,
 				})
 			}

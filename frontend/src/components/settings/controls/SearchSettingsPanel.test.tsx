@@ -8,34 +8,39 @@ import {
   SearchIndexAction,
   SearchIndexDomainStatusSchema,
   SearchIndexState,
+  SearchIndexStoreStatusSchema,
 } from '~/generated/proto/leapmux/v1/search_pb'
 import { SearchSettingsPanel } from './SearchSettingsPanel'
 
 describe('SearchSettingsPanel', () => {
   it('displays Worker index status and invokes Save Quotas, Forget, Pause, Rebuild, and Clear Search Data', async () => {
+    const docStore = create(SearchIndexStoreStatusSchema, {
+      state: SearchIndexState.READY,
+      diskBytes: 10n * 1024n * 1024n,
+      quotaBytes: 512n * 1024n * 1024n,
+      progressPercent: 100,
+    })
+    const codeStore = create(SearchIndexStoreStatusSchema, {
+      state: SearchIndexState.READY,
+      diskBytes: 25n * 1024n * 1024n,
+      quotaBytes: 1024n * 1024n * 1024n,
+      indexedRoots: ['/Users/dev/src/leapmux'],
+      progressPercent: 100,
+    })
     const initialDomains = [
-      create(SearchIndexDomainStatusSchema, {
-        domain: SearchDomain.CHAT,
-        state: SearchIndexState.READY,
-        docCount: 1200n,
-        diskBytes: 10n * 1024n * 1024n,
-        docQuotaBytes: 512n * 1024n * 1024n,
-        codeQuotaBytes: 1024n * 1024n * 1024n,
-        progressPercent: 100,
-      }),
-      create(SearchIndexDomainStatusSchema, {
-        domain: SearchDomain.CODE,
-        state: SearchIndexState.READY,
-        diskBytes: 25n * 1024n * 1024n,
-        indexedRoots: ['/Users/dev/src/leapmux'],
-        progressPercent: 100,
-      }),
+      create(SearchIndexDomainStatusSchema, { domain: SearchDomain.CHAT, docCount: 1000n }),
+      create(SearchIndexDomainStatusSchema, { domain: SearchDomain.ARTIFACT, docCount: 200n }),
+      create(SearchIndexDomainStatusSchema, { domain: SearchDomain.CODE, docCount: 500n }),
     ]
 
     const getStatusFn = vi.fn(async () => create(GetSearchIndexStatusResponseSchema, {
+      docStore,
+      codeStore,
       domains: initialDomains,
     }))
     const manageIndexFn = vi.fn(async () => create(ManageSearchIndexResponseSchema, {
+      docStore,
+      codeStore,
       domains: initialDomains,
     }))
 
@@ -48,7 +53,11 @@ describe('SearchSettingsPanel', () => {
     ))
 
     await waitFor(() => {
-      expect(getByTestId('search-worker-card-w1')).toBeTruthy()
+      const card = getByTestId('search-worker-card-w1')
+      expect(card).toBeTruthy()
+      // DESIGN-9: docStore diskBytes is reported once (10 MB), not doubled across CHAT and ARTIFACT,
+      // while docCount sums CHAT (1,000) + ARTIFACT (200) = 1,200.
+      expect(card.textContent).toContain('1,200 docs')
     })
 
     // Save Quotas
@@ -126,40 +135,31 @@ describe('SearchSettingsPanel', () => {
   })
 
   it('shows INDEXING progress percentage and PAUSED state with Resume Indexing action', async () => {
-    const indexingDomains = [
-      create(SearchIndexDomainStatusSchema, {
-        domain: SearchDomain.CHAT,
-        state: SearchIndexState.INDEXING,
-        docCount: 300n,
-        diskBytes: 4n * 1024n * 1024n,
-        progressPercent: 45,
-      }),
-    ]
-    const pausedDomains = [
-      create(SearchIndexDomainStatusSchema, {
-        domain: SearchDomain.CHAT,
-        state: SearchIndexState.PAUSED,
-        paused: true,
-        docCount: 300n,
+    const indexingStore = create(SearchIndexStoreStatusSchema, {
+      state: SearchIndexState.INDEXING,
+      diskBytes: 4n * 1024n * 1024n,
+      progressPercent: 45,
+    })
+    const pausedStore = create(SearchIndexStoreStatusSchema, {
+      state: SearchIndexState.PAUSED,
+      paused: true,
+      diskBytes: 4n * 1024n * 1024n,
+      progressPercent: 100,
+    })
+    const chatDomains = [create(SearchIndexDomainStatusSchema, { domain: SearchDomain.CHAT, docCount: 300n })]
+
+    const getStatusFn = vi.fn(async (workerId: string) => create(GetSearchIndexStatusResponseSchema, {
+      docStore: workerId === 'w-indexing' ? indexingStore : pausedStore,
+      domains: chatDomains,
+    }))
+    const manageIndexFn = vi.fn(async () => create(ManageSearchIndexResponseSchema, {
+      docStore: create(SearchIndexStoreStatusSchema, {
+        state: SearchIndexState.READY,
+        paused: false,
         diskBytes: 4n * 1024n * 1024n,
         progressPercent: 100,
       }),
-    ]
-
-    const getStatusFn = vi.fn(async (workerId: string) => create(GetSearchIndexStatusResponseSchema, {
-      domains: workerId === 'w-indexing' ? indexingDomains : pausedDomains,
-    }))
-    const manageIndexFn = vi.fn(async () => create(ManageSearchIndexResponseSchema, {
-      domains: [
-        create(SearchIndexDomainStatusSchema, {
-          domain: SearchDomain.CHAT,
-          state: SearchIndexState.READY,
-          paused: false,
-          docCount: 300n,
-          diskBytes: 4n * 1024n * 1024n,
-          progressPercent: 100,
-        }),
-      ],
+      domains: chatDomains,
     }))
 
     const { getByTestId } = render(() => (
@@ -192,17 +192,19 @@ describe('SearchSettingsPanel', () => {
   })
 
   it('rejects invalid quota inputs without calling SET_QUOTAS and surfaces inline validation feedback', async () => {
-    const domains = [
-      create(SearchIndexDomainStatusSchema, {
-        domain: SearchDomain.CHAT,
-        state: SearchIndexState.READY,
-        docQuotaBytes: 512n * 1024n * 1024n,
-        codeQuotaBytes: 1024n * 1024n * 1024n,
-        progressPercent: 100,
-      }),
-    ]
-    const getStatusFn = vi.fn(async () => create(GetSearchIndexStatusResponseSchema, { domains }))
-    const manageIndexFn = vi.fn(async () => create(ManageSearchIndexResponseSchema, { domains }))
+    const docStore = create(SearchIndexStoreStatusSchema, {
+      state: SearchIndexState.READY,
+      quotaBytes: 512n * 1024n * 1024n,
+      progressPercent: 100,
+    })
+    const codeStore = create(SearchIndexStoreStatusSchema, {
+      state: SearchIndexState.READY,
+      quotaBytes: 1024n * 1024n * 1024n,
+      progressPercent: 100,
+    })
+    const domains = [create(SearchIndexDomainStatusSchema, { domain: SearchDomain.CHAT })]
+    const getStatusFn = vi.fn(async () => create(GetSearchIndexStatusResponseSchema, { docStore, codeStore, domains }))
+    const manageIndexFn = vi.fn(async () => create(ManageSearchIndexResponseSchema, { docStore, codeStore, domains }))
 
     const { getByTestId } = render(() => (
       <SearchSettingsPanel
@@ -236,16 +238,13 @@ describe('SearchSettingsPanel', () => {
   })
 
   it('catches ManageSearchIndex RPC errors and shows an inline error banner without hiding the card', async () => {
-    const domains = [
-      create(SearchIndexDomainStatusSchema, {
-        domain: SearchDomain.CHAT,
-        state: SearchIndexState.READY,
-        docCount: 100n,
-        diskBytes: 2n * 1024n * 1024n,
-        progressPercent: 100,
-      }),
-    ]
-    const getStatusFn = vi.fn(async () => create(GetSearchIndexStatusResponseSchema, { domains }))
+    const docStore = create(SearchIndexStoreStatusSchema, {
+      state: SearchIndexState.READY,
+      diskBytes: 2n * 1024n * 1024n,
+      progressPercent: 100,
+    })
+    const domains = [create(SearchIndexDomainStatusSchema, { domain: SearchDomain.CHAT, docCount: 100n })]
+    const getStatusFn = vi.fn(async () => create(GetSearchIndexStatusResponseSchema, { docStore, domains }))
     const manageIndexFn = vi.fn(async () => {
       throw new Error('permission denied on Worker')
     })
@@ -272,24 +271,21 @@ describe('SearchSettingsPanel', () => {
   })
 
   it('tracks busy state independently per Worker so actions on one Worker do not block another (HANDOFF-50)', async () => {
-    const domains = [
-      create(SearchIndexDomainStatusSchema, {
-        domain: SearchDomain.CHAT,
-        state: SearchIndexState.READY,
-        docCount: 50n,
-        diskBytes: 1024n * 1024n,
-        progressPercent: 100,
-      }),
-    ]
+    const docStore = create(SearchIndexStoreStatusSchema, {
+      state: SearchIndexState.READY,
+      diskBytes: 1024n * 1024n,
+      progressPercent: 100,
+    })
+    const domains = [create(SearchIndexDomainStatusSchema, { domain: SearchDomain.CHAT, docCount: 50n })]
     let resolveW1!: (val: ReturnType<typeof create<typeof ManageSearchIndexResponseSchema>>) => void
     const w1Pending = new Promise<ReturnType<typeof create<typeof ManageSearchIndexResponseSchema>>>((resolve) => {
       resolveW1 = resolve
     })
-    const getStatusFn = vi.fn(async () => create(GetSearchIndexStatusResponseSchema, { domains }))
+    const getStatusFn = vi.fn(async () => create(GetSearchIndexStatusResponseSchema, { docStore, domains }))
     const manageIndexFn = vi.fn(async (workerId: string) => {
       if (workerId === 'w1')
         return await w1Pending
-      return create(ManageSearchIndexResponseSchema, { domains })
+      return create(ManageSearchIndexResponseSchema, { docStore, domains })
     })
 
     const { getByTestId } = render(() => (
@@ -308,12 +304,13 @@ describe('SearchSettingsPanel', () => {
       expect(getByTestId('search-toggle-pause-w2')).toBeTruthy()
     })
 
+    // Start slow rebuild on w1; w2 remains clickable while w1 is busy.
     fireEvent.click(getByTestId('search-rebuild-w1'))
     await waitFor(() => {
       expect((getByTestId('search-rebuild-w1') as HTMLButtonElement).disabled).toBe(true)
     })
-    // Worker w2 remains enabled while w1's rebuild is in flight.
     expect((getByTestId('search-toggle-pause-w2') as HTMLButtonElement).disabled).toBe(false)
+
     fireEvent.click(getByTestId('search-toggle-pause-w2'))
     await waitFor(() => {
       expect(manageIndexFn).toHaveBeenCalledWith('w2', expect.objectContaining({
@@ -321,7 +318,7 @@ describe('SearchSettingsPanel', () => {
       }))
     })
 
-    resolveW1(create(ManageSearchIndexResponseSchema, { domains }))
+    resolveW1(create(ManageSearchIndexResponseSchema, { docStore, domains }))
     await waitFor(() => {
       expect((getByTestId('search-rebuild-w1') as HTMLButtonElement).disabled).toBe(false)
     })

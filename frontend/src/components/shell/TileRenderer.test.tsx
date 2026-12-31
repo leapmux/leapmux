@@ -6988,16 +6988,17 @@ describe('TileRenderer draft comment jump routing', () => {
     await expect(backPromise).resolves.toBe(true)
     expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith(12n, 'm-origin')
 
-    // 3. Global Search revealChatTarget with partId & query invokes revealSearchMatch.
+    // 3. Global Search revealChatTarget with partId, partField & query invokes revealSearchMatch.
     await expect(renderer.revealChatTarget({
       workerId: 'worker-1',
       agentId: 'agent-search',
       seq: 18n,
       messageId: 'm-18',
       partId: 'tool-out-1',
+      partField: 'tool_output',
       query: 'retryDelay',
     })).resolves.toBe(true)
-    expect(revealSearchMatch).toHaveBeenCalledExactlyOnceWith(18n, 'm-18', 'tool-out-1', 'retryDelay')
+    expect(revealSearchMatch).toHaveBeenCalledExactlyOnceWith(18n, 'm-18', 'tool-out-1', 'retryDelay', 'tool_output')
 
     // 4. FileViewer receives searchWindowRequest only for matching worker + path and clears on consume.
     s.selection.setActiveById(TabType.FILE, 'file-search')

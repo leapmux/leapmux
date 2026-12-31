@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -25,7 +26,7 @@ func TestSearchText_ExitPlanModeWithoutPlanKeepsToolCallPath(t *testing.T) {
 		PartID:   "tool_call:0",
 		Field:    agent.SearchFieldToolCall,
 		Text:     "ExitPlanMode",
-		ToolKind: "other",
+		ToolKind: contracts.ToolKindOther,
 		SpanID:   "toolu_empty_plan",
 	}}, got)
 }

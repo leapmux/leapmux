@@ -1453,3 +1453,319 @@ func TestDeepReviewClusterARegressions(t *testing.T) {
 		assert.LessOrEqual(t, after.DiskBytes, uint64(1048576), "disk usage must shrink to or below doc_quota_bytes")
 	})
 }
+
+func TestCorpusStatsDocFreqsAreDomainScoped(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+		Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+		SourceID:    "chat-1",
+		CreatedAtMs: 1000,
+		UpdatedAtMs: 1000,
+		Body:        "rarecrossterm commonchatterm",
+	}))
+	require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+		Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+		SourceID:    "chat-2",
+		CreatedAtMs: 1001,
+		UpdatedAtMs: 1001,
+		Body:        "commonchatterm",
+	}))
+	for i := range 5 {
+		require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+			Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+			SourceID:    fmt.Sprintf("art-%d", i),
+			CreatedAtMs: int64(2000 + i),
+			UpdatedAtMs: int64(2000 + i),
+			Body:        "rarecrossterm artifactbody",
+		}))
+	}
+
+	dfOf := func(stats *leapmuxv1.SearchCorpusStats, term string) uint32 {
+		for _, tc := range stats.GetDocFreqs() {
+			if tc.GetTerm() == term {
+				return tc.GetCount()
+			}
+		}
+		return 0
+	}
+
+	chatRes, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:  query.Parse("rarecrossterm commonchatterm"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(2), chatRes.CorpusStats.GetDocCount())
+	assert.Equal(t, uint32(1), dfOf(chatRes.CorpusStats, "rarecrossterm"), "CHAT doc_freq must not include ARTIFACT docs")
+	assert.Equal(t, uint32(2), dfOf(chatRes.CorpusStats, "commonchatterm"))
+
+	artRes, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT},
+		Parsed:  query.Parse("rarecrossterm"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(5), artRes.CorpusStats.GetDocCount())
+	assert.Equal(t, uint32(5), dfOf(artRes.CorpusStats, "rarecrossterm"), "ARTIFACT doc_freq must not include CHAT docs")
+
+	bothRes, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{
+			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+		},
+		Parsed: query.Parse("rarecrossterm"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(6), dfOf(bothRes.CorpusStats, "rarecrossterm"))
+
+	// Replace one artifact doc removing the term, and delete another artifact doc.
+	require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+		Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+		SourceID:    "art-0",
+		CreatedAtMs: 2000,
+		UpdatedAtMs: 3000,
+		Body:        "replacementonly",
+	}))
+	require.NoError(t, store.DeleteDocumentBySourceID(ctx, "art-1"))
+
+	artResAfter, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT},
+		Parsed:  query.Parse("rarecrossterm"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(3), dfOf(artResAfter.CorpusStats, "rarecrossterm"))
+
+	chatResAfter, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:  query.Parse("rarecrossterm"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(1), dfOf(chatResAfter.CorpusStats, "rarecrossterm"))
+}
+
+func TestCompiledExpressionWholeWordPositiveRegexesAndSnippetSpan(t *testing.T) {
+	t.Parallel()
+
+	// DESIGN-5: CompileExpressionWithOptions supports WholeWord and PositiveRegexes.
+	parsed := query.Parse(`foo /err_\d+/ -/skip_\d+/`)
+	ce := docindex.CompileExpressionWithOptions(parsed.Expr, docindex.CompileOptions{
+		CaseSensitive: false,
+		WholeWord:     true,
+	})
+	assert.Len(t, ce.PositiveRegexes(), 1, "only non-negated inline regexes belong in PositiveRegexes")
+	assert.True(t, ce.Matches("foo err_42 ok"))
+	assert.False(t, ce.Matches("foobar err_42 ok"), "wholeWord must reject substring match")
+	assert.False(t, ce.Matches("foo err_42x ok"), "wholeWord must reject regex match lacking word boundary")
+	assert.False(t, ce.Matches("foo err_42 skip_99"), "negated inline regex must still exclude")
+
+	// BuildSnippetForByteSpan preserves UTF-8 rune boundaries around multibyte neighbors.
+	text := "가나다라 target 마바사아"
+	start := strings.Index(text, "target")
+	end := start + len("target")
+	segs, gotStart, gotEnd := docindex.BuildSnippetForByteSpan(text, start, end, 12)
+	assert.Equal(t, uint64(start), gotStart)
+	assert.Equal(t, uint64(end), gotEnd)
+	var matched string
+	for _, seg := range segs {
+		if seg.GetMatched() {
+			matched = seg.GetText()
+		}
+	}
+	assert.Equal(t, "target", matched)
+}
+
+func TestPendingMergeHonorsCaseSensitiveAndWholeWord(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	insertAgent(t, wdb, "ag-pend", "", "ws-1", "Pending Agent", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	_, err := wdb.ExecContext(ctx, `
+		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+		VALUES
+			('mp-1', 'ag-pend', 1, 's1', ?, ?, 1, '2026-01-05T12:00:00.000Z'),
+			('mp-2', 'ag-pend', 2, 's1', ?, ?, 1, '2026-01-05T12:01:00.000Z')`,
+		int(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER), []byte(`{"content":"alpha lowerbeta pending"}`),
+		int(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER), []byte(`{"content":"alpha betaGamma pending"}`))
+	require.NoError(t, err)
+	// Intentionally do NOT drain so rows stay in search_dirty and go through mergePendingRows.
+
+	resCase, err := store.Search(ctx, docindex.SearchOptions{
+		Domains:       []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:        query.Parse("alpha -Lowerbeta"),
+		CaseSensitive: true,
+	})
+	require.NoError(t, err)
+	var caseIDs []string
+	for _, c := range resCase.Candidates {
+		caseIDs = append(caseIDs, c.SourceID)
+	}
+	assert.Contains(t, caseIDs, "mp-1", "pending merge must honor CaseSensitive on NOT")
+
+	resWord, err := store.Search(ctx, docindex.SearchOptions{
+		Domains:   []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:    query.Parse("alpha -beta"),
+		WholeWord: true,
+	})
+	require.NoError(t, err)
+	var wordIDs []string
+	for _, c := range resWord.Candidates {
+		wordIDs = append(wordIDs, c.SourceID)
+	}
+	assert.Contains(t, wordIDs, "mp-2", "pending merge must honor WholeWord on NOT")
+}
+
+func TestAltitude5_AnalyzedVsSubstringAndVocabCompound(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	// Seed indexed German compound doc + standalone remainder "Verbindung" so
+	// Tier 4 checked-compound splitting can verify "datenbank" + "verbindung".
+	require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+		Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+		SourceID:    "idx-de-1",
+		CreatedAtMs: 1000,
+		UpdatedAtMs: 1000,
+		Body:        "Datenbankverbindung stabil",
+	}))
+	require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+		Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+		SourceID:    "idx-de-2",
+		CreatedAtMs: 1001,
+		UpdatedAtMs: 1001,
+		Body:        "Verbindung hergestellt",
+	}))
+
+	// 1. Analyzed mode (AllowSubstring: false) rejects substring false positives and accepts compound via VocabLookup.
+	ceTable := docindex.CompileExpressionWithOptions(query.Parse("table").Expr, docindex.CompileOptions{
+		AllowSubstring: false,
+	})
+	assert.False(t, ceTable.Matches("very comfortable chair"), "analyzed mode must reject substring 'table' inside 'comfortable'")
+	assert.True(t, ceTable.Matches("database table schema"), "analyzed mode must match real token 'table'")
+
+	ceRunNotTable := docindex.CompileExpressionWithOptions(query.Parse("running -table").Expr, docindex.CompileOptions{
+		AllowSubstring: false,
+	})
+	assert.True(t, ceRunNotTable.Matches("running comfortably in a comfortable room"), "NOT -table must not exclude 'comfortable'")
+
+	cePhrase := docindex.CompileExpressionWithOptions(query.Parse(`"he cat"`).Expr, docindex.CompileOptions{
+		AllowSubstring: false,
+	})
+	assert.False(t, cePhrase.Matches("bathe caterpillar"), "analyzed phrase must not match across word interiors")
+	assert.True(t, cePhrase.Matches("he cat jumped"), "analyzed phrase must match real token sequence")
+
+	ceCompound := docindex.CompileExpressionWithOptions(query.Parse("datenbank").Expr, docindex.CompileOptions{
+		AllowSubstring: false,
+		VocabLookup:    store.VocabLookup(ctx),
+	})
+	assert.True(t, ceCompound.Matches("Datenbankverbindung stabil"), "VocabLookup must preserve Tier 4 compound matches")
+
+	// 2. Pending-row merge uses AllowSubstring: false so pending rows match FTS5 semantics.
+	insertAgent(t, wdb, "ag-alt5", "", "ws-1", "ALT5 Agent", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	_, err := wdb.ExecContext(ctx, `
+		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+		VALUES
+			('m-alt5-comf', 'ag-alt5', 1, 's1', ?, ?, 1, '2026-01-05T12:00:00.000Z'),
+			('m-alt5-real', 'ag-alt5', 2, 's1', ?, ?, 1, '2026-01-05T12:01:00.000Z')`,
+		int(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER), []byte(`{"content":"running comfortable setup"}`),
+		int(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER), []byte(`{"content":"running table setup"}`))
+	require.NoError(t, err)
+
+	resTable, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:  query.Parse("table"),
+	})
+	require.NoError(t, err)
+	var tableIDs []string
+	for _, c := range resTable.Candidates {
+		tableIDs = append(tableIDs, c.SourceID)
+	}
+	assert.Contains(t, tableIDs, "m-alt5-real")
+	assert.NotContains(t, tableIDs, "m-alt5-comf", "pending merge must not match 'table' inside 'comfortable'")
+
+	resNotTable, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:  query.Parse("running -table"),
+	})
+	require.NoError(t, err)
+	var notTableIDs []string
+	for _, c := range resNotTable.Candidates {
+		notTableIDs = append(notTableIDs, c.SourceID)
+	}
+	assert.Contains(t, notTableIDs, "m-alt5-comf", "pending merge running -table must keep 'comfortable'")
+	assert.NotContains(t, notTableIDs, "m-alt5-real")
+
+	// 3. Unindexed substring mode (AllowSubstring: true) stays intact for Memory/Reviews/Automations.
+	ceSub := docindex.CompileExpressionWithOptions(query.Parse("table").Expr, docindex.CompileOptions{
+		AllowSubstring: true,
+	})
+	assert.True(t, ceSub.Matches("comfortable"))
+}
+
+func TestAltitude8_ArtifactMetaColumnPushdown(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+		Domain:        leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+		SourceID:      "rev-md-a",
+		ParentID:      "art-1",
+		Flags:         docindex.FlagLatestVersion,
+		ArtifactKind:  leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+		AuthorAgentID: "ag-1",
+		WorkingDir:    "/repo/alpha",
+		CreatedAtMs:   1000,
+		UpdatedAtMs:   1000,
+		Body:          "shared_meta_pushdown_token",
+	}))
+	require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+		Domain:        leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+		SourceID:      "rev-html-b",
+		ParentID:      "art-2",
+		Flags:         docindex.FlagLatestVersion,
+		ArtifactKind:  leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
+		AuthorAgentID: "ag-2",
+		WorkingDir:    "/repo/beta",
+		CreatedAtMs:   1001,
+		UpdatedAtMs:   1001,
+		Body:          "shared_meta_pushdown_token",
+	}))
+	require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+		Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
+		SourceID:    "grp-1",
+		ParentID:    "grp-1",
+		CreatedAtMs: 1002,
+		UpdatedAtMs: 1002,
+		Body:        "shared_meta_pushdown_token",
+	}))
+
+	res, err := store.Search(ctx, docindex.SearchOptions{
+		Domains:        []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT},
+		Parsed:         query.Parse("shared_meta_pushdown_token"),
+		ArtifactKinds:  []leapmuxv1.ArtifactKind{leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML},
+		AuthorAgentIDs: []string{"ag-2"},
+		WorkingDirs:    []string{"/repo/beta"},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Candidates, 1)
+	assert.Equal(t, "rev-html-b", res.Candidates[0].SourceID)
+}

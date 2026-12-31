@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
+	"github.com/leapmux/leapmux/internal/worker/search/query"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
@@ -63,6 +64,7 @@ type ScanOptions struct {
 	MaxMatches      int
 	MaxPerFile      int
 	MatchMode       LineMatcher
+	FileFilter      func(content string) bool
 	CollectAllFiles bool // when true with nil MatchMode, enumerates matching file paths (for glob)
 	// BinaryNulOnly restricts binary detection to NUL bytes (for legacy SearchFiles compatibility with non-UTF-8 text files).
 	BinaryNulOnly bool
@@ -104,20 +106,178 @@ func (m LiteralMatcher) FindLineMatch(line string) (int, int, bool) {
 	return start, end, true
 }
 
-// RegexMatcher matches lines using a compiled regular expression.
+// RegexMatcher matches lines using a compiled regular expression with optional Unicode whole-word boundaries.
 type RegexMatcher struct {
-	Re *regexp.Regexp
+	Re        *regexp.Regexp
+	WholeWord bool
 }
 
 func (m RegexMatcher) FindLineMatch(line string) (int, int, bool) {
 	if m.Re == nil {
 		return 0, 0, false
 	}
-	loc := m.Re.FindStringIndex(line)
-	if loc == nil {
+	if !m.WholeWord {
+		loc := m.Re.FindStringIndex(line)
+		if loc == nil {
+			return 0, 0, false
+		}
+		return loc[0], loc[1], true
+	}
+	for _, loc := range m.Re.FindAllStringIndex(line, -1) {
+		if analyze.IsWordBoundary(line, loc[0], loc[1]) {
+			return loc[0], loc[1], true
+		}
+	}
+	return 0, 0, false
+}
+
+// MultiMatcher matches the earliest positive literal or regex match span on a line.
+type MultiMatcher struct {
+	Literals []LiteralMatcher
+	Regexes  []RegexMatcher
+}
+
+// FindLineMatch returns the earliest match span among all positive sub-matchers.
+func (m MultiMatcher) FindLineMatch(line string) (int, int, bool) {
+	bestStart, bestEnd := -1, -1
+	for _, lit := range m.Literals {
+		if s, e, ok := lit.FindLineMatch(line); ok {
+			if bestStart < 0 || s < bestStart {
+				bestStart, bestEnd = s, e
+			}
+		}
+	}
+	for _, rx := range m.Regexes {
+		if s, e, ok := rx.FindLineMatch(line); ok {
+			if bestStart < 0 || s < bestStart {
+				bestStart, bestEnd = s, e
+			}
+		}
+	}
+	if bestStart < 0 {
 		return 0, 0, false
 	}
-	return loc[0], loc[1], true
+	return bestStart, bestEnd, true
+}
+
+// BuildExprMatchers compiles a parsed boolean query AST into a file-level
+// predicate and a line-level positive matcher using literal/regex semantics
+// (never docindex Snowball stemming) respecting caseSensitive and wholeWord.
+func BuildExprMatchers(expr *query.Node, caseSensitive, wholeWord bool) (func(string) bool, LineMatcher, error) {
+	if expr == nil {
+		return nil, nil, errors.New("query is required")
+	}
+	compiledRegexes := make(map[*query.Node]RegexMatcher)
+	var positives MultiMatcher
+	seenLit := make(map[string]struct{})
+	var walk func(n *query.Node, negated bool) error
+	walk = func(n *query.Node, negated bool) error {
+		if n == nil {
+			return nil
+		}
+		switch n.Kind {
+		case query.NodeNot:
+			if len(n.Children) > 0 {
+				return walk(n.Children[0], !negated)
+			}
+			return nil
+		case query.NodeTerm, query.NodePhrase:
+			if !negated && n.Value != "" {
+				if _, dup := seenLit[n.Value]; !dup {
+					seenLit[n.Value] = struct{}{}
+					positives.Literals = append(positives.Literals, LiteralMatcher{
+						Needle:        n.Value,
+						CaseSensitive: caseSensitive,
+						WholeWord:     wholeWord,
+					})
+				}
+			}
+			return nil
+		case query.NodeRegex:
+			if _, err := regexp.Compile(n.Value); err != nil {
+				return err
+			}
+			pat := n.Value
+			if !caseSensitive {
+				pat = "(?i)" + pat
+			}
+			re, err := regexp.Compile(pat)
+			if err != nil {
+				return err
+			}
+			rm := RegexMatcher{Re: re, WholeWord: wholeWord}
+			compiledRegexes[n] = rm
+			if !negated {
+				positives.Regexes = append(positives.Regexes, rm)
+			}
+			return nil
+		default:
+			for _, ch := range n.Children {
+				if err := walk(ch, negated); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	if err := walk(expr, false); err != nil {
+		return nil, nil, err
+	}
+	if len(positives.Literals) == 0 && len(positives.Regexes) == 0 {
+		return nil, nil, errors.New("query requires at least one positive search term or regex")
+	}
+
+	var evalFile func(content string, n *query.Node) bool
+	evalFile = func(content string, n *query.Node) bool {
+		if n == nil {
+			return true
+		}
+		switch n.Kind {
+		case query.NodeAnd:
+			for _, ch := range n.Children {
+				if !evalFile(content, ch) {
+					return false
+				}
+			}
+			return true
+		case query.NodeOr:
+			for _, ch := range n.Children {
+				if evalFile(content, ch) {
+					return true
+				}
+			}
+			return false
+		case query.NodeNot:
+			if len(n.Children) == 0 {
+				return true
+			}
+			return !evalFile(content, n.Children[0])
+		case query.NodeTerm, query.NodePhrase:
+			if n.Value == "" {
+				return true
+			}
+			s, _ := analyze.FindLiteralSpan(content, n.Value, caseSensitive, wholeWord)
+			return s >= 0
+		case query.NodeRegex:
+			rm, ok := compiledRegexes[n]
+			if !ok {
+				return false
+			}
+			_, _, matched := rm.FindLineMatch(content)
+			return matched
+		default:
+			return true
+		}
+	}
+
+	// Single leaf term/phrase/regex needs no separate whole-file pass.
+	if expr.Kind == query.NodeTerm || expr.Kind == query.NodePhrase {
+		return nil, positives.Literals[0], nil
+	}
+	if expr.Kind == query.NodeRegex {
+		return nil, positives.Regexes[0], nil
+	}
+	return func(content string) bool { return evalFile(content, expr) }, positives, nil
 }
 
 // ReadTextFile reads a regular file safely (no symlinks, capped at maxBytes),
@@ -528,7 +688,7 @@ func VerifyFiles(ctx context.Context, canonRoot string, singleFile bool, relFile
 			scannedFiles.Add(1)
 			scannedBytes.Add(uint64(len(content)))
 
-			fileMatches := scanContentLines(canonRoot, rel, absPath, content, fi, opts.MatchMode, opts.ContextLines, maxPerFile)
+			fileMatches := scanContentLines(canonRoot, rel, absPath, content, fi, opts.FileFilter, opts.MatchMode, opts.ContextLines, maxPerFile)
 			if len(fileMatches) == 0 {
 				continue
 			}
@@ -582,11 +742,14 @@ func VerifyFiles(ctx context.Context, canonRoot string, singleFile bool, relFile
 	return res, ctx.Err()
 }
 
-func scanContentLines(rootPath, relPath, absPath string, content []byte, fi os.FileInfo, matcher LineMatcher, contextLines, maxPerFile int) []LineMatch {
+func scanContentLines(rootPath, relPath, absPath string, content []byte, fi os.FileInfo, fileFilter func(string) bool, matcher LineMatcher, contextLines, maxPerFile int) []LineMatch {
 	if len(content) == 0 {
 		return nil
 	}
 	text := string(content)
+	if fileFilter != nil && !fileFilter(text) {
+		return nil
+	}
 	rawLines := strings.Split(text, "\n")
 	lang := DetectLanguage(relPath)
 	var fileSize uint64

@@ -234,10 +234,11 @@ func TestSearchService_TranscriptsCodeArtifactsReviewsAndIndexStatus(t *testing.
 	require.Empty(t, wStatus.rejections())
 	var statusResp leapmuxv1.GetSearchIndexStatusResponse
 	require.NoError(t, proto.Unmarshal(wStatus.responsesSnapshot()[0].GetPayload(), &statusResp))
+	require.NotNil(t, statusResp.GetDocStore(), "caller with SCOPE_AGENT_READ sees doc_store")
+	assert.Nil(t, statusResp.GetCodeStore(), "caller without SCOPE_FILE_READ must not see code_store or indexed_roots")
 	for _, dom := range statusResp.GetDomains() {
 		assert.Equal(t, leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT, dom.GetDomain(),
-			"caller holding only SCOPE_AGENT_READ must not see CODE or ARTIFACT index status or roots")
-		assert.Empty(t, dom.GetIndexedRoots())
+			"caller holding only SCOPE_AGENT_READ must not see CODE or ARTIFACT index status")
 	}
 
 	// Agent calling ManageSearchIndex is refused by registerUserOnly.
@@ -903,7 +904,7 @@ func TestSearchService_RegexLiteralWholeWordAcrossDomains(t *testing.T) {
 	// Invalid regex returns InvalidArgument.
 	wBadRe := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, &leapmuxv1.SearchTranscriptsRequest{
-		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "[unclosed", Regex: true},
+		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "[unclosed", QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX},
 	}, wBadRe)
 	badErr := collectSearchStreamError(wBadRe)
 	require.NotNil(t, badErr)
@@ -912,7 +913,7 @@ func TestSearchService_RegexLiteralWholeWordAcrossDomains(t *testing.T) {
 	// Regex alternation matches both err_404 and err_500.
 	wRe := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, &leapmuxv1.SearchTranscriptsRequest{
-		Common: &leapmuxv1.SearchCommonQuery{RawQuery: `err_(404|500)`, Regex: true},
+		Common: &leapmuxv1.SearchCommonQuery{RawQuery: `err_(404|500)`, QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX},
 	}, wRe)
 	reHits, _, _ := collectSearchEvents(t, wRe)
 	assert.Len(t, reHits, 2)
@@ -929,7 +930,7 @@ func TestSearchService_RegexLiteralWholeWordAcrossDomains(t *testing.T) {
 	// Literal "-excluded" matches m-qm-2 literally without treating '-' as negation.
 	wLit := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, &leapmuxv1.SearchTranscriptsRequest{
-		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "-excluded", Literal: true},
+		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "-excluded", QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL},
 	}, wLit)
 	litHits, _, _ := collectSearchEvents(t, wLit)
 	require.Len(t, litHits, 1)
@@ -954,7 +955,7 @@ func TestSearchService_RegexLiteralWholeWordAcrossDomains(t *testing.T) {
 
 	wRevLit := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchReviewsProcedure, &leapmuxv1.SearchReviewsRequest{
-		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "-excluded", Literal: true},
+		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "-excluded", QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL},
 	}, wRevLit)
 	revLitHits, _, _ := collectSearchEvents(t, wRevLit)
 	require.Len(t, revLitHits, 1)
@@ -962,7 +963,7 @@ func TestSearchService_RegexLiteralWholeWordAcrossDomains(t *testing.T) {
 
 	wRevBadRe := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchReviewsProcedure, &leapmuxv1.SearchReviewsRequest{
-		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "(bad", Regex: true},
+		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "(bad", QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX},
 	}, wRevBadRe)
 	require.NotNil(t, collectSearchStreamError(wRevBadRe))
 	assert.Equal(t, int32(codes.InvalidArgument), collectSearchStreamError(wRevBadRe).GetCode())
@@ -1015,16 +1016,16 @@ func TestSearchService_ManageSearchIndexActionsQuotasAndScopeFiltering(t *testin
 		Action: leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_PAUSE,
 	})
 	require.Empty(t, errs)
-	require.True(t, findDomain(resp.GetDomains(), leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT).GetPaused())
-	require.True(t, findDomain(resp.GetDomains(), leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE).GetPaused())
+	require.True(t, resp.GetDocStore().GetPaused())
+	require.True(t, resp.GetCodeStore().GetPaused())
 
 	// RESUME
 	resp, errs = callManage(adminCaller, &leapmuxv1.ManageSearchIndexRequest{
 		Action: leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_RESUME,
 	})
 	require.Empty(t, errs)
-	require.False(t, findDomain(resp.GetDomains(), leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT).GetPaused())
-	require.False(t, findDomain(resp.GetDomains(), leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE).GetPaused())
+	require.False(t, resp.GetDocStore().GetPaused())
+	require.False(t, resp.GetCodeStore().GetPaused())
 
 	// SET_QUOTAS (valid)
 	const wantDocQuota = 64 * 1024 * 1024
@@ -1035,8 +1036,8 @@ func TestSearchService_ManageSearchIndexActionsQuotasAndScopeFiltering(t *testin
 		CodeQuotaBytes: wantCodeQuota,
 	})
 	require.Empty(t, errs)
-	assert.Equal(t, uint64(wantDocQuota), findDomain(resp.GetDomains(), leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT).GetDocQuotaBytes())
-	assert.Equal(t, uint64(wantCodeQuota), findDomain(resp.GetDomains(), leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE).GetCodeQuotaBytes())
+	assert.Equal(t, uint64(wantDocQuota), resp.GetDocStore().GetQuotaBytes())
+	assert.Equal(t, uint64(wantCodeQuota), resp.GetCodeStore().GetQuotaBytes())
 
 	// SET_QUOTAS (invalid < 1 MiB)
 	_, errs = callManage(adminCaller, &leapmuxv1.ManageSearchIndexRequest{
@@ -1065,20 +1066,20 @@ func TestSearchService_ManageSearchIndexActionsQuotasAndScopeFiltering(t *testin
 		RootPath: codeRoot,
 	})
 	require.Empty(t, errs)
-	assert.NotContains(t, findDomain(resp.GetDomains(), leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE).GetIndexedRoots(), pathutil.Canonicalize(codeRoot))
+	assert.NotContains(t, resp.GetCodeStore().GetIndexedRoots(), pathutil.Canonicalize(codeRoot))
 
 	// CLEAR & REBUILD
 	resp, errs = callManage(adminCaller, &leapmuxv1.ManageSearchIndexRequest{
 		Action: leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_CLEAR,
 	})
 	require.Empty(t, errs)
-	assert.True(t, findDomain(resp.GetDomains(), leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT).GetPaused())
+	assert.True(t, resp.GetDocStore().GetPaused())
 
 	resp, errs = callManage(adminCaller, &leapmuxv1.ManageSearchIndexRequest{
 		Action: leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_REBUILD,
 	})
 	require.Empty(t, errs)
-	assert.False(t, findDomain(resp.GetDomains(), leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT).GetPaused())
+	assert.False(t, resp.GetDocStore().GetPaused())
 
 	// Invalid actions (UNSPECIFIED and unknown enum value)
 	for _, badAction := range []leapmuxv1.SearchIndexAction{
@@ -1090,8 +1091,8 @@ func TestSearchService_ManageSearchIndexActionsQuotasAndScopeFiltering(t *testin
 		assert.Equal(t, int32(codes.InvalidArgument), errs[0].code)
 	}
 
-	// Response scope filtering on ManageSearchIndexResponse.domains:
-	// caller with WORKER_ADMIN + AGENT_READ (no FILE_READ or ARTIFACT_READ) sees only CHAT, never CODE or indexed_roots.
+	// Response scope filtering on ManageSearchIndexResponse:
+	// caller with WORKER_ADMIN + AGENT_READ (no FILE_READ or ARTIFACT_READ) sees doc_store and CHAT only, never code_store or indexed_roots.
 	require.NoError(t, svc.Search.Code.PromoteRoot(ctx, codeRoot))
 	scopedAdmin := channel.Caller{
 		UserID: svc.RegisteredBy(),
@@ -1101,9 +1102,11 @@ func TestSearchService_ManageSearchIndexActionsQuotasAndScopeFiltering(t *testin
 		Action: leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_RESUME,
 	})
 	require.Empty(t, errs)
+	require.NotNil(t, resp.GetDocStore())
+	assert.Nil(t, resp.GetCodeStore())
 	require.Len(t, resp.GetDomains(), 1)
 	assert.Equal(t, leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT, resp.GetDomains()[0].GetDomain())
-	assert.Empty(t, resp.GetDomains()[0].GetIndexedRoots())
+	_ = findDomain(resp.GetDomains(), leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT)
 }
 
 func TestApplyWorkerIdentity_SearchIndexRestartPreservationSeededAndOwnerChangeReset(t *testing.T) {
@@ -1631,7 +1634,7 @@ func TestSearchService_SearchMemoryAdmitsLevelsOutboxArchiveToggleAndFlags(t *te
 	assert.Empty(t, memWWHits, "whole_word 'cat' must not match 'catalog'")
 
 	wMemRe := runMemSearch(direct(), &leapmuxv1.SearchMemoryRequest{
-		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "replaced_(outbox|other)_needle", Regex: true},
+		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "replaced_(outbox|other)_needle", QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX},
 	})
 	memReHits, _, _ := collectSearchEvents(t, wMemRe)
 	require.Len(t, memReHits, 1)
@@ -1734,7 +1737,7 @@ func TestSearchService_SearchAutomationsWithRunsAndQueryModes(t *testing.T) {
 
 	wLit := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchAutomationsProcedure, &leapmuxv1.SearchAutomationsRequest{
-		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "-excluded", Literal: true},
+		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "-excluded", QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL},
 	}, wLit)
 	litHits, _, _ := collectSearchEvents(t, wLit)
 	require.Len(t, litHits, 1)
@@ -1742,7 +1745,7 @@ func TestSearchService_SearchAutomationsWithRunsAndQueryModes(t *testing.T) {
 
 	wRe := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchAutomationsProcedure, &leapmuxv1.SearchAutomationsRequest{
-		Common: &leapmuxv1.SearchCommonQuery{RawQuery: `err_(503|504)`, Regex: true},
+		Common: &leapmuxv1.SearchCommonQuery{RawQuery: `err_(503|504)`, QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX},
 	}, wRe)
 	reHits, _, _ := collectSearchEvents(t, wRe)
 	assert.Len(t, reHits, 2)
@@ -2203,7 +2206,7 @@ func TestSearchService_RegexNarrowingAndLiteralPartialTokenSubstrings(t *testing
 	require.NoError(t, err)
 
 	// 1. Regex query passes NodeRegex directly to docindex so FTS5 + search_vocab_tri narrows candidates.
-	rePlan, err := buildSearchQueryPlan(&leapmuxv1.SearchCommonQuery{RawQuery: `err_(404|500)`, Regex: true})
+	rePlan, err := buildSearchQueryPlan(&leapmuxv1.SearchCommonQuery{RawQuery: `err_(404|500)`, QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX})
 	require.NoError(t, err)
 	reOpts := rePlan.docindexOptions(docindex.SearchOptions{
 		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
@@ -2225,7 +2228,7 @@ func TestSearchService_RegexNarrowingAndLiteralPartialTokenSubstrings(t *testing
 	} {
 		w := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, &leapmuxv1.SearchTranscriptsRequest{
-			Common: &leapmuxv1.SearchCommonQuery{RawQuery: tc.query, Literal: true},
+			Common: &leapmuxv1.SearchCommonQuery{RawQuery: tc.query, QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL},
 		}, w)
 		hits, _, _ := collectSearchEvents(t, w)
 		require.Len(t, hits, 1, "literal SearchTranscripts %q must match partial token", tc.query)
@@ -2242,7 +2245,7 @@ func TestSearchService_RegexNarrowingAndLiteralPartialTokenSubstrings(t *testing
 	} {
 		w := newTestWriter()
 		rawReq, mErr := proto.Marshal(&leapmuxv1.SearchArtifactsRequest{
-			Common: &leapmuxv1.SearchCommonQuery{RawQuery: tc.query, Literal: true},
+			Common: &leapmuxv1.SearchCommonQuery{RawQuery: tc.query, QueryMode: leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL},
 		})
 		require.NoError(t, mErr)
 		d.DispatchWith(ctx, artCaller, &leapmuxv1.InnerRpcRequest{

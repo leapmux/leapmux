@@ -7525,6 +7525,87 @@ export type SearchDomainToken = typeof SEARCH_DOMAIN_TOKENS[number]
 `
 }
 
+const TOOL_KIND_GO_NAMES = {
+  unspecified: 'ToolKindUnspecified',
+  agent: 'ToolKindAgent',
+  agents: 'ToolKindAgents',
+  chart: 'ToolKindChart',
+  delete: 'ToolKindDelete',
+  edit: 'ToolKindEdit',
+  execute: 'ToolKindExecute',
+  fetch: 'ToolKindFetch',
+  glob: 'ToolKindGlob',
+  grep: 'ToolKindGrep',
+  image: 'ToolKindImage',
+  list: 'ToolKindList',
+  mcp: 'ToolKindMCP',
+  memory: 'ToolKindMemory',
+  message: 'ToolKindMessage',
+  move: 'ToolKindMove',
+  other: 'ToolKindOther',
+  question: 'ToolKindQuestion',
+  read: 'ToolKindRead',
+  report: 'ToolKindReport',
+  search: 'ToolKindSearch',
+  skill: 'ToolKindSkill',
+  switch_mode: 'ToolKindSwitchMode',
+  task: 'ToolKindTask',
+  think: 'ToolKindThink',
+  todo: 'ToolKindTodo',
+  trigger: 'ToolKindTrigger',
+  wait: 'ToolKindWait',
+  web_search: 'ToolKindWebSearch',
+  write: 'ToolKindWrite',
+}
+
+export function checkToolKinds(v) {
+  const file = 'tool-kinds.json'
+  mustBe(Array.isArray(v.kinds) && v.kinds.length > 0, file, 'kinds must be a non-empty array')
+  const seen = new Set()
+  for (const kind of v.kinds) {
+    mustBe(!seen.has(kind), file, `duplicate tool kind ${jsonString(kind)}`)
+    seen.add(kind)
+    mustBe(TOOL_KIND_GO_NAMES[kind] != null, file, `kinds entry ${jsonString(kind)} has no TOOL_KIND_GO_NAMES entry`)
+  }
+  for (const key of Object.keys(TOOL_KIND_GO_NAMES)) {
+    mustBe(seen.has(key), file, `TOOL_KIND_GO_NAMES entry ${jsonString(key)} is missing from kinds`)
+  }
+}
+
+export function emitGoToolKinds(v) {
+  const consts = goConstBlock(v.kinds.map(k => ({
+    name: TOOL_KIND_GO_NAMES[k],
+    value: `ToolKind(${jsonString(k)})`,
+  })))
+  const list = v.kinds.map(k => `\t${TOOL_KIND_GO_NAMES[k]},`).join('\n')
+  return `${GO_HEADER('tool-kinds.json')}package contracts
+
+// ToolKind is the closed vocabulary of canonical tool kinds shared across Go
+// provider search extractors and the TypeScript chat renderer.
+type ToolKind string
+
+const (
+${consts}
+)
+
+// ToolKinds lists every canonical ToolKind in contract order.
+var ToolKinds = []ToolKind{
+${list}
+}
+`
+}
+
+export function emitTsToolKinds(v) {
+  const items = v.kinds.map(k => `  ${jsonString(k)},`).join('\n')
+  return `${TS_HEADER('tool-kinds.json')}
+export const TOOL_KINDS = [
+${items}
+] as const
+
+export type ToolKind = (typeof TOOL_KINDS)[number]
+`
+}
+
 export function emitGoBrowserActivity(v) {
   return `${GO_HEADER('browser-activity.json')}package contracts
 
@@ -8053,6 +8134,15 @@ const DOMAINS = [
       checkSearch(v)
       out['backend/generated/contracts/search.go'] = emitGoSearch(v)
       out['frontend/src/generated/contracts/search.ts'] = emitTsSearch(v)
+    },
+  },
+  {
+    name: 'tool-kinds',
+    emit(out, read) {
+      const v = read('tool-kinds')
+      checkToolKinds(v)
+      out['backend/generated/contracts/tool-kinds.go'] = emitGoToolKinds(v)
+      out['frontend/src/generated/contracts/tool-kinds.ts'] = emitTsToolKinds(v)
     },
   },
   {

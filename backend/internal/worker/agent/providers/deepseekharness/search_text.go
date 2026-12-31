@@ -136,33 +136,33 @@ func deepseekContentText(blocks []json.RawMessage) string {
 	return b.String()
 }
 
-func deepseekToolKind(name string) string {
+func deepseekToolKind(name string) contracts.ToolKind {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return ""
 	}
 	switch trimmed {
 	case contracts.DeepseekHarnessToolBash, contracts.DeepseekHarnessToolWorkflow, contracts.DeepseekHarnessToolRunCode:
-		return "execute"
+		return contracts.ToolKindExecute
 	case contracts.DeepseekHarnessToolRead, contracts.DeepseekHarnessToolReadImage:
-		return "read"
+		return contracts.ToolKindRead
 	case contracts.DeepseekHarnessToolEdit:
-		return "edit"
+		return contracts.ToolKindEdit
 	case contracts.DeepseekHarnessToolWrite:
-		return "write"
+		return contracts.ToolKindWrite
 	case contracts.DeepseekHarnessToolAskUserQuestion:
-		return "question"
+		return contracts.ToolKindQuestion
 	case contracts.DeepseekHarnessToolExitPlanMode:
-		return "switch_mode"
+		return contracts.ToolKindSwitchMode
 	case contracts.DeepseekHarnessToolTodoWrite:
-		return "todo"
+		return contracts.ToolKindTodo
 	case contracts.DeepseekHarnessToolSubagent, contracts.DeepseekHarnessToolSubagentFork:
-		return "agent"
+		return contracts.ToolKindAgent
 	case contracts.DeepseekHarnessToolSendMessage, contracts.DeepseekHarnessToolInterruptAgent:
-		return "message"
+		return contracts.ToolKindMessage
 	case contracts.DeepseekHarnessToolListAgents:
-		return "agents"
+		return contracts.ToolKindAgents
 	default:
-		return "mcp"
+		return contracts.ToolKindMCP
 	}
 }

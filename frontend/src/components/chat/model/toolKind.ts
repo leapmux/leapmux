@@ -37,41 +37,14 @@
  * lists must never take either, and the per-provider `toolVocabulary` tests fail
  * the suite when one does: the generic row draws a wrench, the word "Other" and
  * a dump of the arguments, which identifies nothing the agent ran.
+ *
+ * Source of truth: `contracts/tool-kinds.json`, compiled into both Go
+ * (`generated/contracts/tool_kinds.go`) and TypeScript (`~/generated/contracts/tool-kinds`).
  */
-export const TOOL_KINDS = [
-  'unspecified',
-  'agent',
-  'agents',
-  'chart',
-  'delete',
-  'edit',
-  'execute',
-  'fetch',
-  'glob',
-  'grep',
-  'image',
-  'list',
-  'mcp',
-  'memory',
-  'message',
-  'move',
-  'other',
-  'question',
-  'read',
-  'report',
-  'search',
-  'skill',
-  'switch_mode',
-  'task',
-  'think',
-  'todo',
-  'trigger',
-  'wait',
-  'web_search',
-  'write',
-] as const
+import type { ToolKind } from '~/generated/contracts/tool-kinds'
+import { TOOL_KINDS } from '~/generated/contracts/tool-kinds'
 
-export type ToolKind = (typeof TOOL_KINDS)[number]
+export { TOOL_KINDS, type ToolKind }
 
 const KNOWN_TOOL_KINDS: ReadonlySet<string> = new Set(TOOL_KINDS)
 

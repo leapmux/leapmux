@@ -22,6 +22,7 @@ import type {
   SearchReviewsRequestSchema,
   SearchTranscriptsRequestSchema,
 } from '~/generated/proto/leapmux/v1/search_pb'
+import type { SearchDomainTabKey, TranslatedSearchFilters } from '~/lib/search/filterTranslator'
 import { batch, createMemo, createRoot, createSignal, onCleanup } from 'solid-js'
 import {
   collectSearchStream,
@@ -33,11 +34,11 @@ import {
   streamSearchTranscripts,
 } from '~/api/workerSearch'
 import { SEARCH_DEBOUNCE_MS, SEARCH_DEFAULT_LIMIT } from '~/generated/contracts/search'
-import { AgentProvider, AgentProviderSchema } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import {
   SearchCaseMode,
   SearchDomain,
+  SearchQueryMode,
   SearchResultMode,
   SearchSort,
 } from '~/generated/proto/leapmux/v1/search_pb'
@@ -59,17 +60,18 @@ import {
   sortHits,
 } from '~/lib/search/distributedRank'
 import {
-  filterValues,
-  hasFilterValue,
-  hasIsFilter,
-  negatedFilterValues,
+  ALL_SEARCH_DOMAINS,
+  parseSearchDomainToken,
+  translateSearchFilters,
+} from '~/lib/search/filterTranslator'
+import {
   parseSearchQuery,
   validateSearchRegex,
 } from '~/lib/search/queryParser'
 import { registerTestResetHook } from '~/lib/testResetHooks'
 import { accountStore } from '~/stores/accountStore.store'
 
-export type SearchDomainTab = 'all' | 'chat' | 'code' | 'artifact' | 'memory' | 'review' | 'automation'
+export type SearchDomainTab = 'all' | SearchDomainTabKey
 export type SearchScopeMode = 'workspace' | 'everywhere'
 
 export interface SearchWorkerFailure {
@@ -125,170 +127,14 @@ const INVERTED_INDEX_DOMAINS: ReadonlySet<SearchDomain> = new Set([
   SearchDomain.AUTOMATION,
 ])
 
-const ALL_DOMAINS: readonly SearchDomain[] = [
-  SearchDomain.CHAT,
-  SearchDomain.CODE,
-  SearchDomain.ARTIFACT,
-  SearchDomain.MEMORY,
-  SearchDomain.REVIEW,
-  SearchDomain.AUTOMATION,
-]
-
-function domainTabToDomains(tab: SearchDomainTab, inlineTypes: readonly string[]): SearchDomain[] {
+function domainTabToDomains(tab: SearchDomainTab, inlineDomains: readonly SearchDomain[]): SearchDomain[] {
   if (tab !== 'all') {
-    switch (tab) {
-      case 'chat': return [SearchDomain.CHAT]
-      case 'code': return [SearchDomain.CODE]
-      case 'artifact': return [SearchDomain.ARTIFACT]
-      case 'memory': return [SearchDomain.MEMORY]
-      case 'review': return [SearchDomain.REVIEW]
-      case 'automation': return [SearchDomain.AUTOMATION]
-    }
+    const resolved = parseSearchDomainToken(tab)
+    return resolved !== undefined ? [resolved] : [...ALL_SEARCH_DOMAINS]
   }
-  if (inlineTypes.length > 0) {
-    const out: SearchDomain[] = []
-    for (const raw of inlineTypes) {
-      let dom: SearchDomain | null = null
-      switch (raw.toLowerCase().trim()) {
-        case 'chat':
-        case 'chats':
-          dom = SearchDomain.CHAT
-          break
-        case 'code':
-        case 'file':
-        case 'files':
-          dom = SearchDomain.CODE
-          break
-        case 'artifact':
-        case 'artifacts':
-          dom = SearchDomain.ARTIFACT
-          break
-        case 'memory':
-        case 'memories':
-          dom = SearchDomain.MEMORY
-          break
-        case 'review':
-        case 'reviews':
-          dom = SearchDomain.REVIEW
-          break
-        case 'automation':
-        case 'automations':
-          dom = SearchDomain.AUTOMATION
-          break
-      }
-      if (dom !== null && !out.includes(dom))
-        out.push(dom)
-    }
-    if (out.length > 0)
-      return out
-  }
-  return [...ALL_DOMAINS]
-}
-
-function parseArtifactKindTokens(tokens: readonly string[]): ArtifactKind[] {
-  const out: ArtifactKind[] = []
-  for (const raw of tokens) {
-    switch (raw.toLowerCase().trim()) {
-      case 'markdown':
-      case 'md':
-        out.push(ArtifactKind.MARKDOWN)
-        break
-      case 'html':
-        out.push(ArtifactKind.HTML)
-        break
-      case 'svg':
-        out.push(ArtifactKind.SVG)
-        break
-      case 'mermaid':
-        out.push(ArtifactKind.MERMAID)
-        break
-      case 'table':
-        out.push(ArtifactKind.TABLE)
-        break
-      case 'chart':
-        out.push(ArtifactKind.CHART)
-        break
-      case 'csv':
-        out.push(ArtifactKind.CSV)
-        break
-      case 'tsv':
-        out.push(ArtifactKind.TSV)
-        break
-      case 'image':
-        out.push(ArtifactKind.IMAGE)
-        break
-      case 'pdf':
-        out.push(ArtifactKind.PDF)
-        break
-      case 'carousel':
-        out.push(ArtifactKind.CAROUSEL)
-        break
-      case 'binary':
-        out.push(ArtifactKind.BINARY)
-        break
-    }
-  }
-  return out
-}
-
-function parseProviderTokens(tokens: readonly string[]): AgentProvider[] {
-  const out: AgentProvider[] = []
-  const byNorm = new Map<string, AgentProvider>()
-  for (const val of AgentProviderSchema.values) {
-    if (val.number === AgentProvider.UNSPECIFIED)
-      continue
-    const short = val.name.replace(/^AGENT_PROVIDER_/, '').toLowerCase()
-    byNorm.set(short, val.number as AgentProvider)
-    byNorm.set(short.replace(/_/g, ''), val.number as AgentProvider)
-    byNorm.set(short.replace(/_/g, '-'), val.number as AgentProvider)
-  }
-  byNorm.set('claude', AgentProvider.CLAUDE_CODE)
-  byNorm.set('copilot', AgentProvider.GITHUB_COPILOT)
-  byNorm.set('antigravity', AgentProvider.ANTIGRAVITY_CLI)
-
-  for (const raw of tokens) {
-    const key = raw.toLowerCase().trim()
-    const resolved = byNorm.get(key) ?? byNorm.get(key.replace(/[-_]/g, ''))
-    if (resolved !== undefined && !out.includes(resolved))
-      out.push(resolved)
-  }
-  return out
-}
-
-const RELATIVE_TIME_RE = /^(\d+)([smhdw])$/i
-
-function parseSearchTimeFilter(raw: string): string {
-  const trimmed = raw.trim()
-  if (!trimmed)
-    return ''
-  const rel = RELATIVE_TIME_RE.exec(trimmed)
-  if (rel) {
-    const amount = Number(rel[1])
-    const unit = rel[2]!.toLowerCase()
-    const mult = unit === 's'
-      ? 1000
-      : unit === 'm'
-        ? 60_000
-        : unit === 'h'
-          ? 3_600_000
-          : unit === 'd'
-            ? 86_400_000
-            : 604_800_000
-    return new Date(Date.now() - amount * mult).toISOString()
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    return `${trimmed}T00:00:00.000Z`
-  }
-  const ts = Date.parse(trimmed)
-  if (!Number.isNaN(ts)) {
-    return new Date(ts).toISOString()
-  }
-  return ''
-}
-
-function extToGlob(raw: string): string {
-  const cleaned = raw.trim().replace(/^\.+/, '')
-  return cleaned ? `**/*.${cleaned}` : ''
+  if (inlineDomains.length > 0)
+    return [...inlineDomains]
+  return [...ALL_SEARCH_DOMAINS]
 }
 
 function clampDockedWidth(width: number): number {
@@ -461,66 +307,56 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
     workerId: string,
     common: MessageInitShape<typeof SearchCommonQuerySchema>,
     ctx: SearchRuntimeContext,
-    parsed: ReturnType<typeof parseSearchQuery>,
+    tr: TranslatedSearchFilters,
     signal: AbortSignal,
   ): Promise<SearchStreamHandle> => {
-    const archived = includeArchived() || hasIsFilter(parsed, 'archived')
-    const closed = includeClosed() || hasIsFilter(parsed, 'closed')
-    const hidden = includeHidden() || hasIsFilter(parsed, 'hidden')
-    const noIgnore = hasIsFilter(parsed, 'noignore') || hasIsFilter(parsed, 'unignored')
-    const versionsAll = allVersions() || hasFilterValue(parsed, 'versions', 'all')
-    const explicitWorkspaces = filterValues(parsed, 'workspace')
-    const wsId = explicitWorkspaces[0] ?? (scope() === 'workspace' ? ctx.activeWorkspaceId : '')
-    const agentIds = filterValues(parsed, 'agent')
-    const dirFilters = filterValues(parsed, 'dir')
-    const pathFilters = filterValues(parsed, 'path')
-    const globFilters = filterValues(parsed, 'glob')
-    const extGlobs = filterValues(parsed, 'ext').map(extToGlob).filter(Boolean)
-    const excludeGlobs = [
-      ...negatedFilterValues(parsed, 'path'),
-      ...negatedFilterValues(parsed, 'glob'),
-      ...negatedFilterValues(parsed, 'ext').map(extToGlob).filter(Boolean),
-    ]
+    const archived = includeArchived() || tr.includeArchived
+    const closed = includeClosed() || tr.includeClosed
+    const hidden = includeHidden() || tr.includeHidden
+    const versionsAll = allVersions() || tr.allVersions
+    const wsId = tr.workspace || (scope() === 'workspace' ? ctx.activeWorkspaceId : '')
+    const agentIds = [...tr.agents]
 
     switch (domain) {
       case SearchDomain.CHAT: {
+        const roles = tr.invalidRole ? [MessageSource.UNSPECIFIED] : [...tr.roles]
         const req: MessageInitShape<typeof SearchTranscriptsRequestSchema> = {
           common,
           agentIds,
           workspaceId: wsId,
-          providers: parseProviderTokens(filterValues(parsed, 'provider')),
-          parts: filterValues(parsed, 'in').concat(filterValues(parsed, 'part')),
+          providers: [...tr.providers],
+          parts: [...tr.parts],
+          roles,
+          excludeRoles: [...tr.excludeRoles],
           includeArchived: archived,
           includeClosed: closed,
-          includeSuperseded: hasIsFilter(parsed, 'superseded'),
+          includeSuperseded: tr.includeSuperseded,
         }
         return transport.streamTranscripts(workerId, req, signal)
       }
       case SearchDomain.CODE: {
-        const roots = dirFilters.length > 0
-          ? dirFilters
+        const roots = tr.repoRoots.length > 0
+          ? [...tr.repoRoots]
           : (scope() === 'workspace'
               ? [...(ctx.workspaceRootsByWorker.get(workerId) ?? [])]
               : [])
         const req: MessageInitShape<typeof SearchCodeRequestSchema> = {
           common,
           roots,
-          glob: [...pathFilters, ...globFilters, ...extGlobs],
-          excludeGlob: excludeGlobs,
-          languages: filterValues(parsed, 'lang'),
+          glob: [...tr.includeGlobs],
+          excludeGlob: [...tr.excludeGlobs],
+          languages: [...tr.languages],
           includeHidden: hidden,
-          noIgnore,
+          noIgnore: tr.noIgnore,
         }
         return transport.streamCode(workerId, req, signal)
       }
       case SearchDomain.ARTIFACT: {
         const req: MessageInitShape<typeof SearchArtifactsRequestSchema> = {
           common,
-          kinds: parseArtifactKindTokens(filterValues(parsed, 'kind')),
+          kinds: [...tr.artifactKinds],
           agentIds,
-          workingDirs: dirFilters,
-          groupIds: filterValues(parsed, 'group'),
-          sourcePath: pathFilters[0] ?? '',
+          sourcePath: tr.paths[0] ?? '',
           allVersions: versionsAll,
           includeHidden: hidden,
           includeArchived: archived,
@@ -530,17 +366,17 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
       case SearchDomain.MEMORY: {
         const req: MessageInitShape<typeof SearchMemoryRequestSchema> = {
           common,
-          levels: filterValues(parsed, 'level'),
+          levels: [...tr.levels],
           agentId: agentIds[0] ?? '',
-          includeDeleted: hasIsFilter(parsed, 'deleted'),
+          includeDeleted: tr.includeDeleted,
           includeRoles: true,
           includeInstructions: true,
         }
         return transport.streamMemory(workerId, req, signal)
       }
       case SearchDomain.REVIEW: {
-        const roots = dirFilters.length > 0
-          ? dirFilters
+        const roots = tr.repoRoots.length > 0
+          ? [...tr.repoRoots]
           : (scope() === 'workspace'
               ? [...(ctx.workspaceRootsByWorker.get(workerId) ?? [])]
               : [])
@@ -548,8 +384,8 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
           common,
           workspaceId: wsId,
           repoRoots: roots,
-          branch: filterValues(parsed, 'branch')[0] ?? '',
-          pathGlob: globFilters[0] ?? pathFilters[0] ?? '',
+          branch: tr.branch,
+          pathGlob: tr.includeGlobs[0] ?? '',
         }
         return transport.streamReviews(workerId, req, signal)
       }
@@ -557,7 +393,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
         const req: MessageInitShape<typeof SearchAutomationsRequestSchema> = {
           common,
           workspaceId: wsId,
-          includeRuns: !hasIsFilter(parsed, 'definition'),
+          includeRuns: !tr.isDefinition,
         }
         return transport.streamAutomations(workerId, req, signal)
       }
@@ -645,9 +481,16 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
     activeAbort = abortCtrl
 
     const ctx = contextProvider()
-    const domains = domainTabToDomains(activeDomain(), filterValues(parsed, 'type'))
-    const effectiveSort = sort()
-    const caseMode = caseSensitive() ? SearchCaseMode.SENSITIVE : SearchCaseMode.SMART
+    const queryMode = regexMode()
+      ? SearchQueryMode.REGEX
+      : (literalMode() ? SearchQueryMode.LITERAL : SearchQueryMode.QUERY)
+    const tr = translateSearchFilters(queryMode === SearchQueryMode.QUERY ? parsed.filters : [])
+    const domains = domainTabToDomains(activeDomain(), tr.domains)
+    const effectiveSort = tr.sort ?? sort()
+    const caseMode = caseSensitive()
+      ? SearchCaseMode.SENSITIVE
+      : (tr.caseMode ?? SearchCaseMode.SMART)
+    const effectiveWholeWord = wholeWord() || tr.wholeWord
 
     batch(() => {
       setErrorMessage(null)
@@ -671,7 +514,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
     const warmingSet = new Set<string>()
     const failures: SearchWorkerFailure[] = []
     const warnings: string[] = []
-    const inlineWorkers = filterValues(parsed, 'worker')
+    const inlineWorkers = tr.workers
     const explicitWorker = selectedWorkerId()
     const relevantOfflineWorkers = explicitWorker
       ? ctx.offlineWorkerIds.filter(w => w === explicitWorker)
@@ -722,8 +565,8 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
       })
     }
 
-    const sinceRfc3339 = parseSearchTimeFilter(filterValues(parsed, 'since')[0] ?? '')
-    const beforeRfc3339 = parseSearchTimeFilter(filterValues(parsed, 'before')[0] ?? '')
+    const sinceRfc3339 = tr.sinceRfc3339
+    const beforeRfc3339 = tr.beforeRfc3339
 
     const buildBaseCommon = (overrides: {
       cursor?: string
@@ -731,10 +574,9 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
       globalCorpusStats?: SearchCorpusStats
     } = {}): MessageInitShape<typeof SearchCommonQuerySchema> => ({
       rawQuery: q,
-      literal: literalMode(),
-      regex: regexMode(),
+      queryMode,
       caseMode,
-      wholeWord: wholeWord(),
+      wholeWord: effectiveWholeWord,
       sort: effectiveSort,
       resultMode: SearchResultMode.RANKED,
       limit: SEARCH_DEFAULT_LIMIT,
@@ -784,7 +626,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
         const statsResults = await Promise.all(workers.map(async (wid) => {
           try {
             const res = await collectSearchStream(
-              openDomainStream(domain, wid, buildBaseCommon({ statsOnly: true }), ctx, parsed, abortCtrl.signal),
+              openDomainStream(domain, wid, buildBaseCommon({ statsOnly: true }), ctx, tr, abortCtrl.signal),
               undefined,
               abortCtrl.signal,
             )
@@ -817,7 +659,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
             ...(frozenDomainStats ? { globalCorpusStats: frozenDomainStats } : {}),
           })
           const result = await collectSearchStream(
-            openDomainStream(domain, wid, common, ctx, parsed, abortCtrl.signal),
+            openDomainStream(domain, wid, common, ctx, tr, abortCtrl.signal),
             {
               onHits: (batchHits) => {
                 if (runGen !== generation)

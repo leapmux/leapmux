@@ -59,6 +59,13 @@ enum SearchResultMode {
   SEARCH_RESULT_MODE_MATCH_LOCATIONS = 2;
 }
 
+enum SearchQueryMode {
+  SEARCH_QUERY_MODE_UNSPECIFIED = 0;
+  SEARCH_QUERY_MODE_QUERY = 1;
+  SEARCH_QUERY_MODE_LITERAL = 2;
+  SEARCH_QUERY_MODE_REGEX = 3;
+}
+
 enum SearchCaseMode {
   SEARCH_CASE_MODE_UNSPECIFIED = 0;
   SEARCH_CASE_MODE_INSENSITIVE = 1;
@@ -87,35 +94,34 @@ enum SearchIndexAction {
 
 message SearchCommonQuery {
   string raw_query = 1;
-  bool literal = 2;
-  bool regex = 3;
-  SearchCaseMode case_mode = 4;
-  bool whole_word = 5;
-  SearchSort sort = 6;
-  SearchResultMode result_mode = 7;
-  uint32 limit = 8;
-  string cursor = 9;
+  SearchQueryMode query_mode = 2;
+  SearchCaseMode case_mode = 3;
+  bool whole_word = 4;
+  SearchSort sort = 5;
+  SearchResultMode result_mode = 6;
+  uint32 limit = 7;
+  string cursor = 8;
   // Per-Worker consumed hit offset used by multi-Worker composite pagination.
-  uint32 offset = 10;
-  string active_workspace_id = 11;
-  string active_working_dir = 12;
-  string since_rfc3339 = 13;
-  string before_rfc3339 = 14;
-  string ui_locale = 15;
-  uint32 max_snippet_chars = 16;
-  uint32 context_lines = 17;
-  bool exhaustive = 18;
-  uint64 query_generation = 19;
+  uint32 offset = 9;
+  string active_workspace_id = 10;
+  string active_working_dir = 11;
+  string since_rfc3339 = 12;
+  string before_rfc3339 = 13;
+  string ui_locale = 14;
+  uint32 max_snippet_chars = 15;
+  uint32 context_lines = 16;
+  bool exhaustive = 17;
+  uint64 query_generation = 18;
   // Merged global corpus statistics computed across all queried Workers for
   // multi-Worker SEARCH_SORT_BEST on inverted-index domains (fetched via a fast
   // stats_only pre-pass before page 1 and carried in the composite cursor for
   // page 2+), ensuring every Worker ranks under identical global IDF/avgdl so
   // per-Worker offset resumption neither drops nor duplicates hits.
-  SearchCorpusStats global_corpus_stats = 20;
+  SearchCorpusStats global_corpus_stats = 19;
   // When true, return only a single SearchStreamEnd frame with SearchCorpusStats
   // from search_vocab/index_meta (skipping FTS5 scan and hit verification) for
   // the multi-Worker SEARCH_SORT_BEST pre-pass.
-  bool stats_only = 21;
+  bool stats_only = 20;
 }
 
 message SearchTranscriptsRequest {
@@ -127,6 +133,8 @@ message SearchTranscriptsRequest {
   bool include_archived = 6;
   bool include_closed = 7;
   bool include_superseded = 8;
+  repeated MessageSource roles = 9;
+  repeated MessageSource exclude_roles = 10;
 }
 
 message SearchCodeRequest {
@@ -351,22 +359,26 @@ message SearchStreamEvent {
 
 message GetSearchIndexStatusRequest {}
 
+message SearchIndexStoreStatus {
+  SearchIndexState state = 1;
+  uint64 disk_bytes = 2;
+  uint64 quota_bytes = 3;
+  uint32 progress_percent = 4;
+  bool paused = 5;
+  repeated string indexed_roots = 6;
+  int64 last_reconciled_ms = 7;
+  string last_error = 8;
+}
+
 message SearchIndexDomainStatus {
   SearchDomain domain = 1;
-  SearchIndexState state = 2;
-  uint64 doc_count = 3;
-  uint64 disk_bytes = 4;
-  uint32 progress_percent = 5;
-  bool paused = 6;
-  repeated string indexed_roots = 7;
-  uint64 doc_quota_bytes = 8;
-  uint64 code_quota_bytes = 9;
-  int64 last_reconciled_ms = 10;
-  string last_error = 11;
+  uint64 doc_count = 2;
 }
 
 message GetSearchIndexStatusResponse {
-  repeated SearchIndexDomainStatus domains = 1;
+  SearchIndexStoreStatus doc_store = 1;
+  SearchIndexStoreStatus code_store = 2;
+  repeated SearchIndexDomainStatus domains = 3;
 }
 
 message ManageSearchIndexRequest {
@@ -378,5 +390,7 @@ message ManageSearchIndexRequest {
 }
 
 message ManageSearchIndexResponse {
-  repeated SearchIndexDomainStatus domains = 1;
+  SearchIndexStoreStatus doc_store = 1;
+  SearchIndexStoreStatus code_store = 2;
+  repeated SearchIndexDomainStatus domains = 3;
 }

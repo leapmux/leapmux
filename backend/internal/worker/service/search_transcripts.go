@@ -25,6 +25,27 @@ type transcriptRoleFilter struct {
 	unknownInclude bool
 }
 
+func buildTranscriptRoleFilter(r *leapmuxv1.SearchTranscriptsRequest, filters []query.Filter) transcriptRoleFilter {
+	if len(r.GetRoles()) > 0 || len(r.GetExcludeRoles()) > 0 {
+		var rf transcriptRoleFilter
+		for _, src := range r.GetRoles() {
+			if src == leapmuxv1.MessageSource_MESSAGE_SOURCE_UNSPECIFIED {
+				rf.unknownInclude = true
+				continue
+			}
+			rf.positive = append(rf.positive, src)
+		}
+		for _, src := range r.GetExcludeRoles() {
+			if src == leapmuxv1.MessageSource_MESSAGE_SOURCE_UNSPECIFIED {
+				continue
+			}
+			rf.negated = append(rf.negated, src)
+		}
+		return rf
+	}
+	return parseTranscriptRoleFilter(filters)
+}
+
 func parseTranscriptRoleFilter(filters []query.Filter) transcriptRoleFilter {
 	var rf transcriptRoleFilter
 	for _, f := range filters {
@@ -88,7 +109,7 @@ func (svc *Service) handleSearchTranscripts(parentCtx context.Context, caller ch
 	}
 	plan := meta.plan
 	partFilter := normalizeLowerSet(r.GetParts())
-	roleFilter := parseTranscriptRoleFilter(plan.parsed.Filters)
+	roleFilter := buildTranscriptRoleFilter(r, plan.parsed.Filters)
 	useIndex := svc.ensureSearchOwnerReady(stream.ctx, caller)
 
 	if useIndex {
@@ -99,6 +120,12 @@ func (svc *Service) handleSearchTranscripts(parentCtx context.Context, caller ch
 			return
 		}
 	}
+
+	var vocabLookup func(terms []string) map[string]struct{}
+	if useIndex && svc.Search.Docs != nil {
+		vocabLookup = svc.Search.Docs.VocabLookup(stream.ctx)
+	}
+	plan = plan.withDocIndexMatcher(vocabLookup)
 
 	opts := plan.docindexOptions(docindex.SearchOptions{
 		Domains:         []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
@@ -358,7 +385,7 @@ func (svc *Service) verifyTranscriptHits(
 					Seq:                 vm.msg.Seq,
 					Provider:            vm.provider,
 					PartField:           matchedPart.Field,
-					ToolKind:            matchedPart.ToolKind,
+					ToolKind:            string(matchedPart.ToolKind),
 					SpanId:              matchedPart.SpanID,
 					IsHistoricalAttempt: vm.isHistoricalAttempt,
 					LiveAgentId:         vm.liveAgentID,

@@ -108,51 +108,51 @@ func commandCodeErrorText(raw json.RawMessage) string {
 	return ""
 }
 
-func commandCodeToolKind(name string) string {
+func commandCodeToolKind(name string) contracts.ToolKind {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return ""
 	}
 	switch trimmed {
 	case contracts.CommandCodeToolShellCommand, "powershell", contracts.CommandCodeToolMonitorCommand:
-		return "execute"
+		return contracts.ToolKindExecute
 	case "read_file":
-		return "read"
+		return contracts.ToolKindRead
 	case "edit_file":
-		return "edit"
+		return contracts.ToolKindEdit
 	case "write_file":
-		return "write"
+		return contracts.ToolKindWrite
 	case "read_directory":
-		return "list"
+		return contracts.ToolKindList
 	case "grep":
-		return "grep"
+		return contracts.ToolKindGrep
 	case "glob":
-		return "glob"
+		return contracts.ToolKindGlob
 	case "activate_skill":
-		return "skill"
+		return contracts.ToolKindSkill
 	case "sleep":
-		return "wait"
+		return contracts.ToolKindWait
 	case "web_search":
-		return "web_search"
+		return contracts.ToolKindWebSearch
 	case "web_fetch":
-		return "fetch"
+		return contracts.ToolKindFetch
 	case contracts.CommandCodeToolAgent:
-		return "agent"
+		return contracts.ToolKindAgent
 	case contracts.CommandCodeToolTodoWrite,
 		contracts.CommandCodeToolTaskCreate,
 		contracts.CommandCodeToolTaskUpdate,
 		"task_list",
 		"task_get":
-		return "todo"
+		return contracts.ToolKindTodo
 	case contracts.CommandCodeToolShellOutput,
 		contracts.CommandCodeToolKillShell,
 		contracts.CommandCodeToolAgentOutput,
 		"shell_tasks":
-		return "task"
+		return contracts.ToolKindTask
 	default:
 		if strings.HasPrefix(trimmed, "mcp__") {
-			return "mcp"
+			return contracts.ToolKindMCP
 		}
-		return "other"
+		return contracts.ToolKindOther
 	}
 }

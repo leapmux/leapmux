@@ -193,12 +193,32 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 		}
 	}
 
+	var vocabLookup func(terms []string) map[string]struct{}
+	if useIndex && svc.Search.Docs != nil {
+		vocabLookup = svc.Search.Docs.VocabLookup(stream.ctx)
+	}
+	plan = plan.withDocIndexMatcher(vocabLookup)
+
+	domains := []leapmuxv1.SearchDocDomain{
+		leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+		leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
+	}
+	if len(r.GetKinds()) > 0 || len(r.GetArtifactIds()) > 0 || strings.TrimSpace(r.GetSourcePath()) != "" {
+		domains = []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT}
+	}
+	normWorkingDirs := make([]string, 0, len(r.GetWorkingDirs()))
+	for _, wd := range r.GetWorkingDirs() {
+		if strings.TrimSpace(wd) != "" {
+			normWorkingDirs = append(normWorkingDirs, pathutil.Canonicalize(wd))
+		}
+	}
+
 	opts := plan.docindexOptions(docindex.SearchOptions{
-		Domains: []leapmuxv1.SearchDocDomain{
-			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
-			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
-		},
+		Domains:         domains,
 		ParentIDs:       r.GetArtifactIds(),
+		ArtifactKinds:   r.GetKinds(),
+		AuthorAgentIDs:  r.GetAgentIds(),
+		WorkingDirs:     normWorkingDirs,
 		IncludeArchived: r.GetIncludeArchived() && directAccount,
 		IncludeHidden:   r.GetIncludeHidden(),
 		IncludeClosed:   true,

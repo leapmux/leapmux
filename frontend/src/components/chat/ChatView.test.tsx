@@ -399,6 +399,7 @@ vi.mock('./useChatScroll', async () => {
         isAtBottomFresh: () => false,
         jumpToBottom: vi.fn(),
         jumpToSeq: vi.fn(async () => 'moved' as const),
+        jumpToLoadedMessage: vi.fn(async () => 'moved' as const),
         jumpToAnchor: vi.fn(async () => 'moved' as const),
         previewScrollTo: vi.fn(),
         takeReaderInput: vi.fn(),
@@ -8215,6 +8216,51 @@ describe('chat view virtualized with stubbed deps', () => {
         applySpy.mockRestore()
         streamSpy.mockRestore()
       }
+    })
+
+    it('auto-expands only the matching collapsible section by partField including subagent tool_call prompts (ALTITUDE-14)', async () => {
+      let api!: ChatScrollApi
+      const msgs = [
+        { ...makeMessage('assistant', 'plain reply text', 'm-reply'), seq: 1n },
+        { ...makeMessage('assistant', 'tool call text', 'm-agent'), seq: 2n },
+        { ...makeMessage('assistant', 'tool output text', 'm-tool'), seq: 3n },
+      ]
+
+      render(() => (
+        <PreferencesProvider>
+          <ChatView
+            messages={msgs}
+            artifactWorkerId="w1"
+            agentId="ag-1"
+            onScrollApiReady={(a) => { api = a }}
+          />
+        </PreferencesProvider>
+      ))
+      virtualizerState.setRange?.({ start: 0, end: 3 })
+      admitRows()
+
+      // Plain reply must NOT expand collapsed tool/plan/prompt UI state.
+      await api.revealSearchMatch?.(1n, 'm-reply', 'reply:0', 'plain', 'reply')
+      const replyHost = bubbleHostState.byId.get('m-reply')
+      expect(replyHost).toBeDefined()
+      expect(replyHost?.getMessageUiState?.(MESSAGE_UI_KEY.TOOL_RESULT_EXPANDED)).toBeUndefined()
+      expect(replyHost?.getMessageUiState?.(MESSAGE_UI_KEY.PLAN_EXECUTION)).toBeUndefined()
+      expect(replyHost?.getMessageUiState?.(MESSAGE_UI_KEY.AGENT_PROMPT)).toBeUndefined()
+
+      // Subagent launch prompt has partId='tool_call:0' and partField='tool_call': must expand AGENT_PROMPT.
+      await api.revealSearchMatch?.(2n, 'm-agent', 'tool_call:0', 'tool', 'tool_call')
+      const agentHost = bubbleHostState.byId.get('m-agent')
+      expect(agentHost).toBeDefined()
+      expect(agentHost?.getMessageUiState?.(MESSAGE_UI_KEY.AGENT_PROMPT)).toBe(true)
+      expect(agentHost?.getMessageUiState?.(MESSAGE_UI_KEY.PLAN_EXECUTION)).toBeUndefined()
+
+      // tool_output must expand TOOL_RESULT_EXPANDED without expanding PLAN_EXECUTION or AGENT_PROMPT.
+      await api.revealSearchMatch?.(3n, 'm-tool', 'tool_output:0', 'output', 'tool_output')
+      const toolHost = bubbleHostState.byId.get('m-tool')
+      expect(toolHost).toBeDefined()
+      expect(toolHost?.getMessageUiState?.(MESSAGE_UI_KEY.TOOL_RESULT_EXPANDED)).toBe(true)
+      expect(toolHost?.getMessageUiState?.(MESSAGE_UI_KEY.PLAN_EXECUTION)).toBeUndefined()
+      expect(toolHost?.getMessageUiState?.(MESSAGE_UI_KEY.AGENT_PROMPT)).toBeUndefined()
     })
   })
 })

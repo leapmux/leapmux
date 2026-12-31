@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from '
 import { collectSearchStream, streamSearchCode } from '~/api/workerSearch'
 import { PaneFindBar } from '~/components/common/PaneFindBar'
 import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
-import { SearchCaseMode, SearchResultMode, SearchSort } from '~/generated/proto/leapmux/v1/search_pb'
+import { SearchCaseMode, SearchQueryMode, SearchResultMode, SearchSort } from '~/generated/proto/leapmux/v1/search_pb'
 import {
   buildFindMatcher,
   clearPaneHighlights,
@@ -216,8 +216,7 @@ export function FileFindBar(props: FileFindBarProps) {
           {
             common: {
               rawQuery: trimmed,
-              literal: !opts.regex,
-              regex: Boolean(opts.regex),
+              queryMode: opts.regex ? SearchQueryMode.REGEX : SearchQueryMode.LITERAL,
               caseMode: opts.caseSensitive ? SearchCaseMode.SENSITIVE : SearchCaseMode.INSENSITIVE,
               wholeWord: Boolean(opts.wholeWord),
               sort: SearchSort.SOURCE,

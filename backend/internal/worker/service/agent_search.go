@@ -273,8 +273,8 @@ func (svc *Service) trySearchAgentMessagesFastPath(
 	parsed := searchquery.ParsedQuery{
 		Raw: rawQuery,
 		Expr: &searchquery.Node{
-			Kind:  searchquery.NodeRegex,
-			Value: regexp.QuoteMeta(rawQuery),
+			Kind:  searchquery.NodeTerm,
+			Value: rawQuery,
 		},
 		PositiveTerms: []string{rawQuery},
 		HasPositive:   true,
@@ -303,6 +303,8 @@ func (svc *Service) trySearchAgentMessagesFastPath(
 	idxRes, idxErr := svc.Search.Docs.Search(ctx, docindex.SearchOptions{
 		Domains:         []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
 		Parsed:          parsed,
+		Literal:         true,
+		CaseSensitive:   r.GetCaseSensitive(),
 		ParentIDs:       r.GetAgentIds(),
 		Providers:       provs,
 		IncludeArchived: true,

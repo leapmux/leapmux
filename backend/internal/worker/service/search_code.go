@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -14,6 +13,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/search/codeindex"
+	"github.com/leapmux/leapmux/internal/worker/search/docindex"
 	"github.com/leapmux/leapmux/internal/worker/search/query"
 	"github.com/leapmux/leapmux/internal/worker/search/rank"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -31,10 +31,6 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 	queryText := strings.TrimSpace(common.GetRawQuery())
 	if queryText == "" {
 		stream.SendError(codes.InvalidArgument, "query is required")
-		return
-	}
-	if common.GetRegex() && common.GetLiteral() {
-		stream.SendError(codes.InvalidArgument, "cannot combine regex and literal modes")
 		return
 	}
 	meta, metaErr := parseSearchRequestMeta(common, false, false)
@@ -56,65 +52,43 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 	noIgnore := r.GetNoIgnore()
 
 	codeQuery := queryText
-	useRegex := common.GetRegex()
+	rankQuery := queryText
+	useRegex := false
 	caseSensitive := resolveCaseSensitive(common.GetCaseMode(), queryText)
-	var postPlan searchQueryPlan
-	needPostVerify := false
+	var codeExpr *query.Node
 
-	if !common.GetLiteral() && !common.GetRegex() {
+	switch common.GetQueryMode() {
+	case leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL:
+		useRegex = false
+	case leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX:
+		useRegex = true
+	case leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_UNSPECIFIED,
+		leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_QUERY:
 		plan, planErr := buildSearchQueryPlan(common)
 		if planErr != nil {
 			stream.SendError(codes.InvalidArgument, planErr.Error())
 			return
 		}
-		for _, f := range plan.parsed.Filters {
-			val := strings.TrimSpace(f.Value)
-			if val == "" {
-				continue
-			}
-			switch f.Key {
-			case "lang", "language":
-				if !f.Negated {
-					languages = append(languages, val)
-				}
-			case "glob", "path", "file":
-				if f.Negated {
-					excludeGlobs = append(excludeGlobs, val)
-				} else {
-					includeGlobs = append(includeGlobs, val)
-				}
-			case "is":
-				if !f.Negated {
-					switch strings.ToLower(val) {
-					case "hidden":
-						includeHidden = true
-					case "noignore", "unignored":
-						noIgnore = true
-					}
-				}
-			}
-		}
 		if plan.parsed.Expr == nil {
 			stream.SendError(codes.InvalidArgument, "query is required")
 			return
 		}
-		caseSensitive = plan.caseSensitive
-		switch plan.parsed.Expr.Kind {
-		case query.NodeTerm, query.NodePhrase:
-			codeQuery = plan.parsed.Expr.Value
-			useRegex = false
-		case query.NodeRegex:
-			codeQuery = plan.parsed.Expr.Value
-			useRegex = true
-		default:
-			needPostVerify = true
-			postPlan = plan
-			codeQuery, useRegex = extractCodeIndexQuery(plan)
-			if codeQuery == "" {
-				stream.SendError(codes.InvalidArgument, "code search requires at least one positive term or regex")
-				return
-			}
+		if !plan.parsed.HasPositive {
+			stream.SendError(codes.InvalidArgument, "code search requires at least one positive term or regex")
+			return
 		}
+		caseSensitive = plan.caseSensitive
+		codeExpr = plan.parsed.Expr
+		if len(plan.parsed.PositiveTerms) > 0 {
+			rankQuery = plan.parsed.PositiveTerms[0]
+		}
+		if codeExpr.Kind == query.NodeTerm || codeExpr.Kind == query.NodePhrase {
+			codeQuery = codeExpr.Value
+			rankQuery = codeExpr.Value
+		}
+	default:
+		stream.SendError(codes.InvalidArgument, "unsupported query mode")
+		return
 	}
 
 	useIndex := svc.ensureSearchOwnerReady(stream.ctx, caller)
@@ -176,6 +150,7 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 		Roots:               roots,
 		ActiveWorkingDir:    common.GetActiveWorkingDir(),
 		QueryText:           codeQuery,
+		Expr:                codeExpr,
 		Regex:               useRegex,
 		CaseSensitive:       caseSensitive,
 		WholeWord:           common.GetWholeWord(),
@@ -205,11 +180,8 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 
 	hits := make([]*leapmuxv1.SearchHit, 0, len(res.Matches))
 	for _, m := range res.Matches {
-		if needPostVerify && !postPlan.matches(m.LineText) {
-			continue
-		}
 		wsMatch := canonActive != "" && m.RootPath == canonActive
-		score := rank.ScoreCodeHit(m.RelPath, m.LineText, codeQuery, m.MatchStart, m.MatchEnd, m.TotalInFile, m.MtimeMs, nowMs)
+		score := rank.ScoreCodeHit(m.RelPath, m.LineText, rankQuery, m.MatchStart, m.MatchEnd, m.TotalInFile, m.MtimeMs, nowMs)
 		segs := buildCodeLineSegments(m.LineText, m.MatchStart, m.MatchEnd, snippetChars)
 		hits = append(hits, &leapmuxv1.SearchHit{
 			Domain:             leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
@@ -251,46 +223,6 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 		SkippedBinaryFiles: res.SkippedBinaryFiles,
 		SkippedLargeFiles:  res.SkippedLargeFiles,
 	})
-}
-
-func extractCodeIndexQuery(plan searchQueryPlan) (string, bool) {
-	if len(plan.parsed.PositiveTerms) == 1 && len(plan.inlineRegexes) == 0 {
-		return plan.parsed.PositiveTerms[0], false
-	}
-	var branches []string
-	for _, term := range plan.parsed.PositiveTerms {
-		if term != "" {
-			branches = append(branches, regexp.QuoteMeta(term))
-		}
-	}
-	collectRawPositiveRegexes(plan.parsed.Expr, false, &branches)
-	if len(branches) == 0 {
-		return "", false
-	}
-	if len(branches) == 1 && len(plan.inlineRegexes) == 0 && len(plan.parsed.PositiveTerms) == 1 {
-		return plan.parsed.PositiveTerms[0], false
-	}
-	return strings.Join(branches, "|"), true
-}
-
-func collectRawPositiveRegexes(node *query.Node, negated bool, out *[]string) {
-	if node == nil {
-		return
-	}
-	switch node.Kind {
-	case query.NodeNot:
-		if len(node.Children) > 0 {
-			collectRawPositiveRegexes(node.Children[0], !negated, out)
-		}
-	case query.NodeRegex:
-		if !negated && node.Value != "" {
-			*out = append(*out, "(?:"+node.Value+")")
-		}
-	default:
-		for _, ch := range node.Children {
-			collectRawPositiveRegexes(ch, negated, out)
-		}
-	}
 }
 
 // discoverWorkerCodeRoots collects deduplicated canonical roots for Worker-wide
@@ -394,6 +326,6 @@ func buildCodeLineSegments(line string, matchStart, matchEnd, maxChars int) []*l
 		}
 		return segs
 	}
-	segs, _, _ := buildSnippetForByteSpan(line, matchStart, matchEnd, maxChars)
+	segs, _, _ := docindex.BuildSnippetForByteSpan(line, matchStart, matchEnd, maxChars)
 	return segs
 }

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,10 +14,10 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/fsnotify/fsnotify"
-	_ "modernc.org/sqlite"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/search/sqliteindex"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
@@ -225,7 +224,7 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 
 	needRebuild := false
 	if _, statErr := os.Stat(s.dbPath); statErr == nil {
-		w, r, err := openCodeSQLite(ctx, s.dbPath)
+		w, r, err := sqliteindex.OpenWriterReader(ctx, s.dbPath, "search-code.db")
 		if err != nil {
 			needRebuild = true
 		} else {
@@ -249,9 +248,9 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 	}
 
 	if needRebuild {
-		_ = removeCodeSQLiteFiles(s.dbPath)
+		_ = sqliteindex.RemoveFiles(s.dbPath)
 	}
-	w, r, err := openCodeSQLite(ctx, s.dbPath)
+	w, r, err := sqliteindex.OpenWriterReader(ctx, s.dbPath, "search-code.db")
 	if err != nil {
 		return err
 	}
@@ -271,8 +270,7 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 }
 
 func (s *Store) verifyAndAdoptMeta(ctx context.Context, w *sql.DB, ownerUserID string) (bool, error) {
-	var check string
-	if err := w.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&check); err != nil || check != "ok" {
+	if err := sqliteindex.QuickCheck(ctx, w); err != nil {
 		return false, err
 	}
 	if _, err := w.ExecContext(ctx, codeDBSchema); err != nil {
@@ -333,74 +331,12 @@ func initFreshCodeDB(ctx context.Context, w *sql.DB, ownerUserID string, quota u
 	return nil
 }
 
-func openCodeSQLite(ctx context.Context, dbPath string) (*sql.DB, *sql.DB, error) {
-	if f, err := os.OpenFile(dbPath, os.O_RDWR|os.O_CREATE, 0o600); err == nil {
-		_ = f.Close()
-		_ = os.Chmod(dbPath, 0o600)
-	}
-	basePragmas := "_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=secure_delete(1)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_pragma=busy_timeout(5000)"
-	writerDSN := (&url.URL{
-		Scheme:   "file",
-		OmitHost: true,
-		Path:     filepath.ToSlash(dbPath),
-		RawQuery: basePragmas + "&_txlock=immediate",
-	}).String()
-	readerDSN := (&url.URL{
-		Scheme:   "file",
-		OmitHost: true,
-		Path:     filepath.ToSlash(dbPath),
-		RawQuery: basePragmas,
-	}).String()
-	writer, err := sql.Open("sqlite", writerDSN)
-	if err != nil {
-		return nil, nil, fmt.Errorf("open search-code.db writer: %w", err)
-	}
-	writer.SetMaxOpenConns(1)
-	if err := writer.PingContext(ctx); err != nil {
-		_ = writer.Close()
-		return nil, nil, fmt.Errorf("ping search-code.db writer: %w", err)
-	}
-	reader, err := sql.Open("sqlite", readerDSN)
-	if err != nil {
-		_ = writer.Close()
-		return nil, nil, fmt.Errorf("open search-code.db reader: %w", err)
-	}
-	reader.SetMaxOpenConns(4)
-	if err := reader.PingContext(ctx); err != nil {
-		_ = reader.Close()
-		_ = writer.Close()
-		return nil, nil, fmt.Errorf("ping search-code.db reader: %w", err)
-	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		_ = os.Chmod(dbPath+suffix, 0o600)
-	}
-	return writer, reader, nil
+func readCodeMeta(ctx context.Context, q sqliteindex.RowQuerier, key string) string {
+	return sqliteindex.ReadMeta(ctx, q, sqliteindex.MetaTableCodeIndex, key)
 }
 
-func removeCodeSQLiteFiles(dbPath string) error {
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(dbPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
-}
-
-func readCodeMeta(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, key string) string {
-	var v string
-	if err := q.QueryRowContext(ctx, `SELECT value FROM code_index_meta WHERE key = ?`, key).Scan(&v); err != nil {
-		return ""
-	}
-	return v
-}
-
-func writeCodeMeta(ctx context.Context, execer interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, key, value string) error {
-	_, err := execer.ExecContext(ctx, `INSERT INTO code_index_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
-	return err
+func writeCodeMeta(ctx context.Context, execer sqliteindex.Execer, key, value string) error {
+	return sqliteindex.WriteMeta(ctx, execer, sqliteindex.MetaTableCodeIndex, key, value)
 }
 
 func (s *Store) closeHandlesLocked() {
@@ -513,7 +449,7 @@ func (s *Store) resetCodeDB(ctx context.Context, pauseAfter bool) error {
 		return err
 	}
 
-	if err := removeCodeSQLiteFiles(s.dbPath); err != nil {
+	if err := sqliteindex.RemoveFiles(s.dbPath); err != nil {
 		return failReset(err)
 	}
 
@@ -527,7 +463,7 @@ func (s *Store) resetCodeDB(ctx context.Context, pauseAfter bool) error {
 	if err := os.MkdirAll(filepath.Dir(s.dbPath), 0o700); err != nil {
 		return failReset(err)
 	}
-	w, r, err := openCodeSQLite(ctx, s.dbPath)
+	w, r, err := sqliteindex.OpenWriterReader(ctx, s.dbPath, "search-code.db")
 	if err != nil {
 		return failReset(err)
 	}
@@ -881,13 +817,7 @@ func (s *Store) reclaimCodeDBSpace(ctx context.Context, w *sql.DB, quotaBytes ui
 }
 
 func (s *Store) diskBytes() uint64 {
-	var total uint64
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if info, err := os.Stat(s.dbPath + suffix); err == nil {
-			total += uint64(info.Size())
-		}
-	}
-	return total
+	return sqliteindex.DiskBytes(s.dbPath)
 }
 
 // ListIndexedWorktrees returns all distinct canonical worktree roots stored in search-code.db.

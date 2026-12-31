@@ -119,6 +119,7 @@ it('loads around targetSeq, preserves the cursor on initial retry, and reveals t
       targetSeq={42n}
       targetMessageId="Target message"
       targetPartId="part-1"
+      targetPartField="tool_output"
       highlightQuery="retryDelay"
       onClose={() => {}}
     />
@@ -132,5 +133,5 @@ it('loads around targetSeq, preserves the cursor on initial retry, and reveals t
     ['worker', 'source', true, MessagePageAnchor.BEFORE, 43n],
     ['worker', 'source', true, MessagePageAnchor.BEFORE, 43n],
   ])
-  expect(revealSearchMatchMock).toHaveBeenCalledWith(42n, 'Target message', 'part-1', 'retryDelay')
+  expect(revealSearchMatchMock).toHaveBeenCalledWith(42n, 'Target message', 'part-1', 'retryDelay', 'tool_output')
 })

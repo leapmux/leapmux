@@ -17,6 +17,7 @@ import (
 	gendb "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
 	"github.com/leapmux/leapmux/internal/worker/search/query"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 const commonTermDocFreqCap = 50000
@@ -44,9 +45,16 @@ type Candidate struct {
 type SearchOptions struct {
 	Domains         []leapmuxv1.SearchDocDomain
 	Parsed          query.ParsedQuery
+	Literal         bool
+	Regex           bool
+	CaseSensitive   bool
+	WholeWord       bool
 	WorkspaceID     string
 	ParentIDs       []string
 	Providers       []leapmuxv1.AgentProvider
+	ArtifactKinds   []leapmuxv1.ArtifactKind
+	AuthorAgentIDs  []string
+	WorkingDirs     []string
 	IncludeArchived bool
 	IncludeHidden   bool
 	IncludeClosed   bool
@@ -111,7 +119,7 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 	}
 
 	seen := make(map[string]Candidate)
-	if opts.Parsed.Expr == nil {
+	if opts.Parsed.Expr == nil && !opts.Literal && !opts.Regex {
 		// Filter-only search: return newest matching rows directly from search_docs.
 		cands, truncated, err := s.queryFilterOnly(ctx, r, opts, fetchLimit)
 		if err != nil {
@@ -124,8 +132,17 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 			seen[c.SourceID] = c
 		}
 	} else {
-		// Tier 1 / Tier 2: exact normalized FTS5 match.
-		tier1Expr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 1)
+		// Tier 1 / Tier 2: exact normalized FTS5 match (or trigram narrowing for literal/regex).
+		allowFTSNot := !opts.CaseSensitive && !opts.WholeWord
+		var tier1Expr string
+		switch {
+		case opts.Literal && opts.Parsed.Raw != "":
+			tier1Expr = regexLiteralToFTS(ctx, r, opts.Parsed.Raw)
+		case opts.Regex && opts.Parsed.Raw != "":
+			tier1Expr = buildRegexFTSQuery(ctx, r, opts.Parsed.Raw)
+		default:
+			tier1Expr = buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 1, allowFTSNot)
+		}
 		if tier1Expr == "" {
 			// Expression cannot be narrowed safely via FTS5 (e.g., alternation/short-literal
 			// regex or purely negative query); fall back to a capped metadata-filtered scan
@@ -153,9 +170,13 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 					seen[c.SourceID] = c
 				}
 			}
+			// Tier 3 and Tier 4 expansions apply only to parsed non-strict queries;
+			// literal, regex, case-sensitive, and whole-word queries cannot match
+			// stemmed or compound-expanded terms.
+			allowExpansions := !opts.Literal && !opts.Regex && !opts.CaseSensitive && !opts.WholeWord
 			// Tier 3: stems + Korean particle alternatives + Chinese SC<->TC folding
-			if len(seen) < limit {
-				if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 3); ftsExpr != "" && ftsExpr != tier1Expr {
+			if allowExpansions && len(seen) < limit {
+				if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 3, allowFTSNot); ftsExpr != "" && ftsExpr != tier1Expr {
 					cands, truncated, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 3, fetchLimit, useCommonWindowCap)
 					if err != nil {
 						return res, fmt.Errorf("tier 3 query %q: %w", ftsExpr, err)
@@ -171,8 +192,8 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 				}
 			}
 			// Tier 4: checked-compound trigrams from search_vocab_tri (for terms len >= 5)
-			if len(seen) < limit {
-				if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 4); ftsExpr != "" && ftsExpr != tier1Expr {
+			if allowExpansions && len(seen) < limit {
+				if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 4, allowFTSNot); ftsExpr != "" && ftsExpr != tier1Expr {
 					cands, truncated, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 4, fetchLimit, useCommonWindowCap)
 					if err != nil {
 						return res, fmt.Errorf("tier 4 query %q: %w", ftsExpr, err)
@@ -226,7 +247,24 @@ func (s *Store) computeCorpusStats(ctx context.Context, r *sql.DB, domains []lea
 	for i, term := range terms {
 		termArgs[i] = term
 	}
-	rows, err := r.QueryContext(ctx, `SELECT term, doc_freq FROM search_vocab WHERE term IN (`+ph+`)`, termArgs...)
+	var rows *sql.Rows
+	var err error
+	if len(domains) == 0 {
+		rows, err = r.QueryContext(ctx, `SELECT term, doc_freq FROM search_vocab WHERE term IN (`+ph+`)`, termArgs...)
+	} else {
+		domPh := strings.TrimSuffix(strings.Repeat("?,", len(domains)), ",")
+		queryArgs := make([]any, 0, len(termArgs)+len(domains))
+		queryArgs = append(queryArgs, termArgs...)
+		for _, dom := range domains {
+			queryArgs = append(queryArgs, int(dom))
+		}
+		rows, err = r.QueryContext(ctx, `
+			SELECT v.term, COALESCE(SUM(f.doc_freq), 0)
+			FROM search_vocab v
+			JOIN search_vocab_domain_freq f ON f.term_id = v.term_id
+			WHERE v.term IN (`+ph+`) AND f.domain IN (`+domPh+`)
+			GROUP BY v.term`, queryArgs...)
+	}
 	if err == nil {
 		for rows.Next() {
 			var term string
@@ -418,7 +456,15 @@ func (s *Store) mergePendingRows(ctx context.Context, owner string, opts SearchO
 	q := gendb.New(s.workerDB)
 	agentCache := make(map[string]cachedAgentMeta)
 	artCache := newArtifactLoadCache()
-	compiledExpr := CompileExpression(opts.Parsed.Expr, false)
+	compiledExpr := CompileExpressionWithOptions(opts.Parsed.Expr, CompileOptions{
+		CaseSensitive:  opts.CaseSensitive,
+		WholeWord:      opts.WholeWord,
+		Literal:        opts.Literal,
+		Regex:          opts.Regex,
+		Raw:            opts.Parsed.Raw,
+		AllowSubstring: false,
+		VocabLookup:    s.VocabLookup(ctx),
+	})
 	evaluatedDocs := 0
 	evaluatedIDs := make(map[string]struct{})
 
@@ -442,7 +488,7 @@ func (s *Store) mergePendingRows(ctx context.Context, owner string, opts SearchO
 		combined := strings.Join([]string{doc.Title, doc.Path, doc.Identifier, doc.Body, doc.Auxiliary}, "\n")
 		var evalState docEvalState
 		evalState.text = combined
-		if opts.Parsed.Expr != nil && !compiledExpr.matchesState(&evalState) {
+		if (opts.Parsed.Expr != nil || opts.Literal || opts.Regex) && !compiledExpr.matchesState(&evalState) {
 			delete(seen, sourceID)
 			return nil
 		}
@@ -787,6 +833,30 @@ func docMatchesMetaFilters(doc DocInput, opts SearchOptions) bool {
 	if len(opts.Providers) > 0 && !slices.Contains(opts.Providers, doc.Provider) {
 		return false
 	}
+	if doc.Domain == leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT {
+		if len(opts.ArtifactKinds) > 0 && !slices.Contains(opts.ArtifactKinds, doc.ArtifactKind) {
+			return false
+		}
+		if len(opts.AuthorAgentIDs) > 0 && !slices.Contains(opts.AuthorAgentIDs, doc.AuthorAgentID) {
+			return false
+		}
+		if len(opts.WorkingDirs) > 0 {
+			docWD := doc.WorkingDir
+			if docWD != "" {
+				docWD = pathutil.Canonicalize(docWD)
+			}
+			matchedWD := false
+			for _, wd := range opts.WorkingDirs {
+				if wd != "" && pathutil.Canonicalize(wd) == docWD {
+					matchedWD = true
+					break
+				}
+			}
+			if !matchedWD {
+				return false
+			}
+		}
+	}
 	if opts.SinceMs > 0 && doc.UpdatedAtMs < opts.SinceMs {
 		return false
 	}
@@ -830,6 +900,36 @@ func buildMetaWhereSQL(opts SearchOptions, alias string) (string, []any) {
 			args = append(args, int(p))
 		}
 	}
+	artDom := int(leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT)
+	if len(opts.ArtifactKinds) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(opts.ArtifactKinds)), ",")
+		clauses = append(clauses, fmt.Sprintf("(%s.domain <> %d OR %s.artifact_kind IN (%s))", alias, artDom, alias, ph))
+		for _, k := range opts.ArtifactKinds {
+			args = append(args, int(k))
+		}
+	}
+	if len(opts.AuthorAgentIDs) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(opts.AuthorAgentIDs)), ",")
+		clauses = append(clauses, fmt.Sprintf("(%s.domain <> %d OR %s.author_agent_id IN (%s))", alias, artDom, alias, ph))
+		for _, id := range opts.AuthorAgentIDs {
+			args = append(args, id)
+		}
+	}
+	if len(opts.WorkingDirs) > 0 {
+		canonDirs := make([]string, 0, len(opts.WorkingDirs))
+		for _, wd := range opts.WorkingDirs {
+			if wd != "" {
+				canonDirs = append(canonDirs, pathutil.Canonicalize(wd))
+			}
+		}
+		if len(canonDirs) > 0 {
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(canonDirs)), ",")
+			clauses = append(clauses, fmt.Sprintf("(%s.domain <> %d OR %s.working_dir IN (%s))", alias, artDom, alias, ph))
+			for _, wd := range canonDirs {
+				args = append(args, wd)
+			}
+		}
+	}
 	if opts.SinceMs > 0 {
 		clauses = append(clauses, alias+".updated_at_ms >= ?")
 		args = append(args, opts.SinceMs)
@@ -871,7 +971,7 @@ func normalizedPositiveTerms(parsed query.ParsedQuery) []string {
 	return out
 }
 
-func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.Node, tier int) string {
+func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.Node, tier int, allowNot bool) string {
 	if node == nil {
 		return ""
 	}
@@ -880,6 +980,11 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 		var pos, neg []string
 		for _, ch := range node.Children {
 			if ch.Kind == query.NodeNot && len(ch.Children) == 1 {
+				if !allowNot {
+					// Case-sensitive and whole-word NOT cannot be safely evaluated on
+					// case-folded, camelCase-split FTS5 tokens; leave to authoritative verification.
+					continue
+				}
 				inner := ch.Children[0]
 				switch inner.Kind {
 				case query.NodePhrase:
@@ -891,13 +996,13 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 				case query.NodeRegex:
 					// Regex FTS narrowing is a superset; leave negated regex to MatchesExpression.
 				default:
-					if sub := buildFTSQuery(ctx, r, cache, inner, 1); sub != "" {
+					if sub := buildFTSQuery(ctx, r, cache, inner, 1, true); sub != "" {
 						neg = append(neg, sub)
 					}
 				}
 				continue
 			}
-			if sub := buildFTSQuery(ctx, r, cache, ch, tier); sub != "" {
+			if sub := buildFTSQuery(ctx, r, cache, ch, tier, allowNot); sub != "" {
 				pos = append(pos, "("+sub+")")
 			}
 		}
@@ -913,7 +1018,7 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 	case query.NodeOr:
 		var parts []string
 		for _, ch := range node.Children {
-			sub := buildFTSQuery(ctx, r, cache, ch, tier)
+			sub := buildFTSQuery(ctx, r, cache, ch, tier, allowNot)
 			if sub == "" {
 				// Any branch that cannot be narrowed in FTS5 forces the whole OR
 				// expression to fall back to a capped metadata scan rather than drop hits.
@@ -1377,31 +1482,105 @@ func regexLiteralToFTS(ctx context.Context, r *sql.DB, lit string) string {
 	return strings.Join(clauses, " AND ")
 }
 
+// VocabLookup returns a query-scoped lookup function against search_vocab for
+// Tier 4 checked-compound verification, or nil if search.db is not open.
+func (s *Store) VocabLookup(ctx context.Context) func(terms []string) map[string]struct{} {
+	s.mu.RLock()
+	r := s.reader
+	s.mu.RUnlock()
+	if r == nil {
+		return nil
+	}
+	return func(terms []string) map[string]struct{} {
+		return existingVocabTerms(ctx, r, terms)
+	}
+}
+
+// CompileOptions configures a CompiledExpression matcher.
+type CompileOptions struct {
+	CaseSensitive  bool
+	WholeWord      bool
+	Literal        bool
+	Regex          bool
+	Raw            string
+	AllowSubstring bool
+	VocabLookup    func(terms []string) map[string]struct{}
+}
+
 // CompiledExpression holds pre-compiled regexes for evaluating a parsed query
 // AST across many documents without recompiling patterns per candidate.
 type CompiledExpression struct {
-	root          *query.Node
-	caseSensitive bool
-	regexes       map[*query.Node]*regexp.Regexp
+	root            *query.Node
+	caseSensitive   bool
+	wholeWord       bool
+	literal         bool
+	regex           bool
+	raw             string
+	allowSubstring  bool
+	vocabLookup     func(terms []string) map[string]struct{}
+	topRegex        *regexp.Regexp
+	regexes         map[*query.Node]*regexp.Regexp
+	positiveRegexes []*regexp.Regexp
 }
 
-// CompileExpression pre-compiles regex nodes in root for repeated evaluation.
+// CompileExpression pre-compiles regex nodes in root for repeated evaluation
+// with substring fallback enabled (suitable for small in-memory corpora).
 func CompileExpression(root *query.Node, caseSensitive bool) *CompiledExpression {
+	return CompileExpressionWithOptions(root, CompileOptions{
+		CaseSensitive:  caseSensitive,
+		AllowSubstring: true,
+	})
+}
+
+// CompileExpressionWithOptions pre-compiles a query AST or literal/regex matcher
+// with explicit case sensitivity, whole-word, substring, and vocab options.
+func CompileExpressionWithOptions(root *query.Node, opts CompileOptions) *CompiledExpression {
 	ce := &CompiledExpression{
-		root:          root,
-		caseSensitive: caseSensitive,
+		root:           root,
+		caseSensitive:  opts.CaseSensitive,
+		wholeWord:      opts.WholeWord,
+		literal:        opts.Literal,
+		regex:          opts.Regex,
+		raw:            opts.Raw,
+		allowSubstring: opts.AllowSubstring,
+		vocabLookup:    opts.VocabLookup,
 	}
-	if root != nil {
-		ce.collectRegexes(root)
+	if opts.Regex && opts.Raw != "" {
+		pat := opts.Raw
+		if !opts.CaseSensitive {
+			pat = "(?i)" + pat
+		}
+		if re, err := regexp.Compile(pat); err == nil {
+			ce.topRegex = re
+			ce.positiveRegexes = []*regexp.Regexp{re}
+		}
+		return ce
+	}
+	if !opts.Literal && root != nil {
+		ce.collectRegexes(root, false)
 	}
 	return ce
 }
 
-func (ce *CompiledExpression) collectRegexes(node *query.Node) {
+// PositiveRegexes returns all pre-compiled non-negated inline regex patterns in
+// the expression, for snippet highlighting and match counting.
+func (ce *CompiledExpression) PositiveRegexes() []*regexp.Regexp {
+	if ce == nil {
+		return nil
+	}
+	return ce.positiveRegexes
+}
+
+func (ce *CompiledExpression) collectRegexes(node *query.Node, negated bool) {
 	if node == nil {
 		return
 	}
-	if node.Kind == query.NodeRegex {
+	switch node.Kind {
+	case query.NodeNot:
+		if len(node.Children) > 0 {
+			ce.collectRegexes(node.Children[0], !negated)
+		}
+	case query.NodeRegex:
 		pat := node.Value
 		if !ce.caseSensitive {
 			pat = "(?i)" + pat
@@ -1411,18 +1590,24 @@ func (ce *CompiledExpression) collectRegexes(node *query.Node) {
 				ce.regexes = make(map[*query.Node]*regexp.Regexp)
 			}
 			ce.regexes[node] = re
+			if !negated {
+				ce.positiveRegexes = append(ce.positiveRegexes, re)
+			}
 		}
-		return
-	}
-	for _, ch := range node.Children {
-		ce.collectRegexes(ch)
+	default:
+		for _, ch := range node.Children {
+			ce.collectRegexes(ch, negated)
+		}
 	}
 }
 
 // Matches evaluates the compiled expression against text, reusing lazily
 // computed lowercasing, tokenization, stems, and phrase sequences across nodes.
 func (ce *CompiledExpression) Matches(text string) bool {
-	if ce == nil || ce.root == nil {
+	if ce == nil {
+		return true
+	}
+	if !ce.literal && !ce.regex && ce.root == nil {
 		return true
 	}
 	state := docEvalState{text: text}
@@ -1430,10 +1615,38 @@ func (ce *CompiledExpression) Matches(text string) bool {
 }
 
 func (ce *CompiledExpression) matchesState(state *docEvalState) bool {
-	if ce == nil || ce.root == nil {
+	if ce == nil {
+		return true
+	}
+	if ce.literal {
+		if ce.raw == "" {
+			return true
+		}
+		start, _ := analyze.FindLiteralSpan(state.text, ce.raw, ce.caseSensitive, ce.wholeWord)
+		return start >= 0
+	}
+	if ce.regex {
+		return matchesCompiledRegex(state.text, ce.topRegex, ce.wholeWord)
+	}
+	if ce.root == nil {
 		return true
 	}
 	return ce.evalNode(state, ce.root)
+}
+
+func matchesCompiledRegex(text string, re *regexp.Regexp, wholeWord bool) bool {
+	if re == nil {
+		return false
+	}
+	if !wholeWord {
+		return re.MatchString(text)
+	}
+	for _, loc := range re.FindAllStringIndex(text, -1) {
+		if analyze.IsWordBoundary(text, loc[0], loc[1]) {
+			return true
+		}
+	}
+	return false
 }
 
 type docEvalState struct {
@@ -1515,25 +1728,53 @@ func (ce *CompiledExpression) evalNode(state *docEvalState, node *query.Node) bo
 		}
 		return !ce.evalNode(state, node.Children[0])
 	case query.NodeTerm:
-		if ce.caseSensitive {
-			return strings.Contains(state.text, node.Value)
+		if ce.wholeWord {
+			if node.Value == "" {
+				return true
+			}
+			start, _ := analyze.FindLiteralSpan(state.text, node.Value, ce.caseSensitive, true)
+			return start >= 0
 		}
-		if strings.Contains(state.lower(), strings.ToLower(node.Value)) {
+		if ce.caseSensitive {
+			if ce.allowSubstring {
+				return strings.Contains(state.text, node.Value)
+			}
+			if node.Value == "" {
+				return true
+			}
+			start, _ := analyze.FindLiteralSpan(state.text, node.Value, true, true)
+			return start >= 0
+		}
+		if ce.allowSubstring && strings.Contains(state.lower(), strings.ToLower(node.Value)) {
 			return true
 		}
-		return matchesAnalyzedTermState(state, node.Value)
+		return matchesAnalyzedTermState(state, node.Value, ce.vocabLookup)
 	case query.NodePhrase:
-		if ce.caseSensitive {
-			return strings.Contains(state.text, node.Value)
+		if ce.wholeWord {
+			if node.Value == "" {
+				return true
+			}
+			start, _ := analyze.FindLiteralSpan(state.text, node.Value, ce.caseSensitive, true)
+			return start >= 0
 		}
-		if strings.Contains(state.lower(), strings.ToLower(node.Value)) {
+		if ce.caseSensitive {
+			if ce.allowSubstring {
+				return strings.Contains(state.text, node.Value)
+			}
+			if node.Value == "" {
+				return true
+			}
+			start, _ := analyze.FindLiteralSpan(state.text, node.Value, true, true)
+			return start >= 0
+		}
+		if ce.allowSubstring && strings.Contains(state.lower(), strings.ToLower(node.Value)) {
 			return true
 		}
 		return matchesAnalyzedPhraseState(state, node.Value)
 	case query.NodeRegex:
 		if ce.regexes != nil {
 			if re, ok := ce.regexes[node]; ok {
-				return re.MatchString(state.text)
+				return matchesCompiledRegex(state.text, re, ce.wholeWord)
 			}
 			return false
 		}
@@ -1545,7 +1786,7 @@ func (ce *CompiledExpression) evalNode(state *docEvalState, node *query.Node) bo
 		if err != nil {
 			return false
 		}
-		return re.MatchString(state.text)
+		return matchesCompiledRegex(state.text, re, ce.wholeWord)
 	}
 	return true
 }
@@ -1558,7 +1799,7 @@ func MatchesExpression(text string, node *query.Node, caseSensitive bool) bool {
 	return CompileExpression(node, caseSensitive).Matches(text)
 }
 
-func matchesAnalyzedTermState(state *docEvalState, rawTerm string) bool {
+func matchesAnalyzedTermState(state *docEvalState, rawTerm string, vocabLookup func([]string) map[string]struct{}) bool {
 	docToks, docSet := state.ensureTokens()
 	if len(docToks) == 0 {
 		return false
@@ -1620,6 +1861,31 @@ func matchesAnalyzedTermState(state *docEvalState, rawTerm string) bool {
 					if _, ok := dStems[st]; ok {
 						matched = true
 						break
+					}
+				}
+			}
+			if matched {
+				break
+			}
+			// Tier 4 checked-compound parity: match compound tokens containing qt
+			// when the remaining prefix/suffix exists in search_vocab.
+			if vocabLookup != nil && len([]rune(qt)) >= 5 && !analyze.IsCJKOrHangul(qt) {
+				var cands []string
+				for _, dt := range docToks {
+					if len(dt) > len(qt) && strings.Contains(dt, qt) {
+						cands = append(cands, dt)
+					}
+				}
+				if len(cands) > 0 {
+					lookups := collectCompoundRemainderLookups(cands, qt)
+					if len(lookups) > 0 {
+						known := vocabLookup(lookups)
+						for _, cand := range cands {
+							if isCheckedCompoundWithSet(cand, qt, known) {
+								matched = true
+								break
+							}
+						}
 					}
 				}
 			}
@@ -1696,7 +1962,15 @@ func BuildVerifiedSnippet(text string, terms []string, maxChars int, caseSensiti
 		return []*leapmuxv1.SearchTextSegment{{Text: prefix, Matched: false}}, 0, 0
 	}
 
-	// Build a rune-safe window centered around [matchStart, matchEnd).
+	return BuildSnippetForByteSpan(text, matchStart, matchEnd, maxChars)
+}
+
+// BuildSnippetForByteSpan builds a rune-safe snippet window around exact UTF-8
+// byte offsets [matchStart, matchEnd) in text.
+func BuildSnippetForByteSpan(text string, matchStart, matchEnd, maxChars int) ([]*leapmuxv1.SearchTextSegment, uint64, uint64) {
+	if maxChars <= 0 {
+		maxChars = contracts.SearchDefaultSnippetChars
+	}
 	halfBytes := maxChars
 	winStart := max(matchStart-halfBytes/2, 0)
 	for winStart > 0 && !utf8.RuneStart(text[winStart]) {

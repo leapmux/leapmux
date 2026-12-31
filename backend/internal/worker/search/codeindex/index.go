@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
+	"github.com/leapmux/leapmux/internal/worker/search/query"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
@@ -31,6 +33,7 @@ type SearchRootOptions struct {
 	Roots               []string
 	ActiveWorkingDir    string
 	QueryText           string
+	Expr                *query.Node
 	Regex               bool
 	CaseSensitive       bool
 	WholeWord           bool
@@ -68,9 +71,27 @@ type MultiRootResult struct {
 // otherwise, automatically promoting slow/large roots and collapsing identical
 // linked-worktree hits when IncludeAllWorktrees is false.
 func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiRootResult, error) {
-	matcher, literals, err := buildMatcherAndLiterals(opts.QueryText, opts.Regex, opts.CaseSensitive, opts.WholeWord)
-	if err != nil {
-		return MultiRootResult{}, err
+	var (
+		matcher    LineMatcher
+		fileFilter func(string) bool
+		literals   []string
+		astExpr    *query.Node
+		err        error
+	)
+	if opts.Expr != nil && !opts.Regex {
+		astExpr = opts.Expr
+		fileFilter, matcher, err = BuildExprMatchers(opts.Expr, opts.CaseSensitive, opts.WholeWord)
+		if err != nil {
+			return MultiRootResult{}, err
+		}
+	} else {
+		matcher, literals, err = buildMatcherAndLiterals(opts.QueryText, opts.Regex, opts.CaseSensitive, opts.WholeWord)
+		if err != nil {
+			return MultiRootResult{}, err
+		}
+		if opts.Regex {
+			astExpr = &query.Node{Kind: query.NodeRegex, Value: opts.QueryText}
+		}
 	}
 
 	filter, err := compilePathFilter(opts.IncludeGlobs, opts.ExcludeGlobs, opts.Languages)
@@ -120,6 +141,7 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 			MaxMatches:    opts.MaxMatches,
 			MaxPerFile:    opts.MaxPerFile,
 			MatchMode:     matcher,
+			FileFilter:    fileFilter,
 		}
 
 		var rootRes ScanResult
@@ -127,7 +149,7 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 		usedIndex := false
 		maxFileOK := opts.MaxFileBytes == 0 || opts.MaxFileBytes <= contracts.SearchMaxIndexedCodeFileBytes
 		if info.IsDir() && !opts.NoIgnore && !opts.IncludeHidden && maxFileOK && s.isRootIndexed(ctx, root) {
-			if candPaths, ok, idxErr := s.queryIndexedCandidates(ctx, root, literals, filter); idxErr == nil && ok {
+			if candPaths, ok, idxErr := s.queryIndexedCandidates(ctx, root, astExpr, literals, filter); idxErr == nil && ok {
 				usedIndex = true
 				s.touchRepoLastUsed(ctx, root)
 				rootRes, runErr = VerifyFiles(ctx, root, false, candPaths, scanOpts, false)
@@ -565,6 +587,7 @@ func (s *Store) isRootIndexed(ctx context.Context, canonRoot string) bool {
 func (s *Store) queryIndexedCandidates(
 	ctx context.Context,
 	canonRoot string,
+	expr *query.Node,
 	literals []string,
 	filter compiledPathFilter,
 ) ([]string, bool, error) {
@@ -598,12 +621,17 @@ func (s *Store) queryIndexedCandidates(
 		}
 	}
 
-	// Build trigram or CJK-bigram SQL filter from required literals.
-	triExpr := buildTrigramANDQuery(literals)
-	cjkExpr := buildCJKBigramANDQuery(literals)
-	if triExpr == "" && cjkExpr == "" {
-		// Query has no required 3-rune trigram or 2-rune CJK bigram (e.g. 2-char ASCII "io" or ".*");
-		// fall back to full live parallel scan so recall stays 100%.
+	// Quick pre-check before launching concurrent reconciliation when using flat literals.
+	var triExpr, cjkExpr string
+	if expr == nil {
+		triExpr = buildTrigramANDQuery(literals)
+		cjkExpr = buildCJKBigramANDQuery(literals)
+		if triExpr == "" && cjkExpr == "" {
+			// Query has no required 3-rune trigram or 2-rune CJK bigram (e.g. 2-char ASCII "io" or ".*");
+			// fall back to full live parallel scan so recall stays 100%.
+			return nil, false, nil
+		}
+	} else if !exprIsIndexNarrowable(expr) {
 		return nil, false, nil
 	}
 
@@ -634,53 +662,106 @@ func (s *Store) queryIndexedCandidates(
 		}
 	}()
 
-	var rows *sql.Rows
-	var err error
-	if triExpr != "" && cjkExpr != "" {
-		rows, err = r.QueryContext(ctx, `
-			SELECT DISTINCT e.rel_path
-			FROM code_entries e
-			JOIN file_trigrams t ON t.rowid = e.blob_id
-			JOIN file_cjk_bigrams c ON c.rowid = e.blob_id
-			WHERE e.worktree = ? AND file_trigrams MATCH ? AND file_cjk_bigrams MATCH ?`,
-			canonRoot, triExpr, cjkExpr)
-	} else if triExpr != "" {
-		rows, err = r.QueryContext(ctx, `
-			SELECT DISTINCT e.rel_path
-			FROM code_entries e
-			JOIN file_trigrams t ON t.rowid = e.blob_id
-			WHERE e.worktree = ? AND file_trigrams MATCH ?`,
-			canonRoot, triExpr)
-	} else {
-		rows, err = r.QueryContext(ctx, `
-			SELECT DISTINCT e.rel_path
-			FROM code_entries e
-			JOIN file_cjk_bigrams c ON c.rowid = e.blob_id
-			WHERE e.worktree = ? AND file_cjk_bigrams MATCH ?`,
-			canonRoot, cjkExpr)
-	}
-	if err != nil {
-		<-diffCh
-		return nil, false, err
-	}
-	defer func() { _ = rows.Close() }()
-
 	var cands []string
 	seen := make(map[string]struct{})
-	for rows.Next() {
-		var rel string
-		if err := rows.Scan(&rel); err != nil {
+	if expr != nil {
+		blobSet, constrained, err := evalASTCandidateBlobs(ctx, r, canonRoot, expr)
+		if err != nil {
 			<-diffCh
 			return nil, false, err
 		}
-		if filter.matches(rel) {
-			cands = append(cands, rel)
-			seen[rel] = struct{}{}
+		if !constrained {
+			<-diffCh
+			return nil, false, nil
 		}
-	}
-	if err := rows.Err(); err != nil {
-		<-diffCh
-		return nil, false, err
+		if len(blobSet) > 0 {
+			blobIDs := make([]int64, 0, len(blobSet))
+			for id := range blobSet {
+				blobIDs = append(blobIDs, id)
+			}
+			for start := 0; start < len(blobIDs); start += 500 {
+				end := min(start+500, len(blobIDs))
+				chunk := blobIDs[start:end]
+				ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+				args := make([]any, 0, len(chunk)+1)
+				args = append(args, canonRoot)
+				for _, id := range chunk {
+					args = append(args, id)
+				}
+				rows, err := r.QueryContext(ctx, `
+					SELECT DISTINCT rel_path FROM code_entries
+					WHERE worktree = ? AND blob_id IN (`+ph+`)`, args...)
+				if err != nil {
+					<-diffCh
+					return nil, false, err
+				}
+				for rows.Next() {
+					var rel string
+					if scanErr := rows.Scan(&rel); scanErr != nil {
+						_ = rows.Close()
+						<-diffCh
+						return nil, false, scanErr
+					}
+					if _, dup := seen[rel]; !dup && filter.matches(rel) {
+						cands = append(cands, rel)
+						seen[rel] = struct{}{}
+					}
+				}
+				if rowsErr := rows.Err(); rowsErr != nil {
+					_ = rows.Close()
+					<-diffCh
+					return nil, false, rowsErr
+				}
+				_ = rows.Close()
+			}
+		}
+	} else {
+		var rows *sql.Rows
+		var err error
+		if triExpr != "" && cjkExpr != "" {
+			rows, err = r.QueryContext(ctx, `
+				SELECT DISTINCT e.rel_path
+				FROM code_entries e
+				JOIN file_trigrams t ON t.rowid = e.blob_id
+				JOIN file_cjk_bigrams c ON c.rowid = e.blob_id
+				WHERE e.worktree = ? AND file_trigrams MATCH ? AND file_cjk_bigrams MATCH ?`,
+				canonRoot, triExpr, cjkExpr)
+		} else if triExpr != "" {
+			rows, err = r.QueryContext(ctx, `
+				SELECT DISTINCT e.rel_path
+				FROM code_entries e
+				JOIN file_trigrams t ON t.rowid = e.blob_id
+				WHERE e.worktree = ? AND file_trigrams MATCH ?`,
+				canonRoot, triExpr)
+		} else {
+			rows, err = r.QueryContext(ctx, `
+				SELECT DISTINCT e.rel_path
+				FROM code_entries e
+				JOIN file_cjk_bigrams c ON c.rowid = e.blob_id
+				WHERE e.worktree = ? AND file_cjk_bigrams MATCH ?`,
+				canonRoot, cjkExpr)
+		}
+		if err != nil {
+			<-diffCh
+			return nil, false, err
+		}
+		defer func() { _ = rows.Close() }()
+
+		for rows.Next() {
+			var rel string
+			if err := rows.Scan(&rel); err != nil {
+				<-diffCh
+				return nil, false, err
+			}
+			if filter.matches(rel) {
+				cands = append(cands, rel)
+				seen[rel] = struct{}{}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			<-diffCh
+			return nil, false, err
+		}
 	}
 
 	diff := <-diffCh
@@ -706,6 +787,190 @@ func (s *Store) queryIndexedCandidates(
 		s.schedulePromotion(canonRoot)
 	}
 	return cands, true, nil
+}
+
+func exprIsIndexNarrowable(node *query.Node) bool {
+	if node == nil {
+		return false
+	}
+	switch node.Kind {
+	case query.NodeTerm, query.NodePhrase:
+		return buildTrigramANDQuery([]string{node.Value}) != "" || buildCJKBigramANDQuery([]string{node.Value}) != ""
+	case query.NodeRegex:
+		re, err := syntax.Parse(node.Value, syntax.Perl)
+		if err != nil {
+			return false
+		}
+		return syntaxExprIsIndexNarrowable(re.Simplify())
+	case query.NodeAnd:
+		return slices.ContainsFunc(node.Children, exprIsIndexNarrowable)
+	case query.NodeOr:
+		if len(node.Children) == 0 {
+			return false
+		}
+		for _, ch := range node.Children {
+			if !exprIsIndexNarrowable(ch) {
+				return false
+			}
+		}
+		return true
+	case query.NodeNot:
+		return false
+	default:
+		return false
+	}
+}
+
+func syntaxExprIsIndexNarrowable(re *syntax.Regexp) bool {
+	if re == nil {
+		return false
+	}
+	if re.Op == syntax.OpAlternate {
+		if len(re.Sub) == 0 {
+			return false
+		}
+		for _, sub := range re.Sub {
+			if !syntaxExprIsIndexNarrowable(sub) {
+				return false
+			}
+		}
+		return true
+	}
+	lits := collectRequiredLiterals(re)
+	return buildTrigramANDQuery(lits) != "" || buildCJKBigramANDQuery(lits) != ""
+}
+
+func queryCandidateBlobsForLiterals(ctx context.Context, r *sql.DB, canonRoot string, lits []string) (map[int64]struct{}, bool, error) {
+	triExpr := buildTrigramANDQuery(lits)
+	cjkExpr := buildCJKBigramANDQuery(lits)
+	if triExpr == "" && cjkExpr == "" {
+		return nil, false, nil
+	}
+	var rows *sql.Rows
+	var err error
+	if triExpr != "" && cjkExpr != "" {
+		rows, err = r.QueryContext(ctx, `
+			SELECT DISTINCT e.blob_id
+			FROM code_entries e
+			JOIN file_trigrams t ON t.rowid = e.blob_id
+			JOIN file_cjk_bigrams c ON c.rowid = e.blob_id
+			WHERE e.worktree = ? AND file_trigrams MATCH ? AND file_cjk_bigrams MATCH ?`,
+			canonRoot, triExpr, cjkExpr)
+	} else if triExpr != "" {
+		rows, err = r.QueryContext(ctx, `
+			SELECT DISTINCT e.blob_id
+			FROM code_entries e
+			JOIN file_trigrams t ON t.rowid = e.blob_id
+			WHERE e.worktree = ? AND file_trigrams MATCH ?`,
+			canonRoot, triExpr)
+	} else {
+		rows, err = r.QueryContext(ctx, `
+			SELECT DISTINCT e.blob_id
+			FROM code_entries e
+			JOIN file_cjk_bigrams c ON c.rowid = e.blob_id
+			WHERE e.worktree = ? AND file_cjk_bigrams MATCH ?`,
+			canonRoot, cjkExpr)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[int64]struct{})
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, false, err
+		}
+		out[id] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
+func evalSyntaxCandidateBlobs(ctx context.Context, r *sql.DB, canonRoot string, re *syntax.Regexp) (map[int64]struct{}, bool, error) {
+	if re == nil {
+		return nil, false, nil
+	}
+	if re.Op == syntax.OpAlternate {
+		if len(re.Sub) == 0 {
+			return nil, false, nil
+		}
+		union := make(map[int64]struct{})
+		for _, sub := range re.Sub {
+			blobs, ok, err := evalSyntaxCandidateBlobs(ctx, r, canonRoot, sub)
+			if err != nil || !ok {
+				return nil, false, err
+			}
+			for id := range blobs {
+				union[id] = struct{}{}
+			}
+		}
+		return union, true, nil
+	}
+	return queryCandidateBlobsForLiterals(ctx, r, canonRoot, collectRequiredLiterals(re))
+}
+
+func evalASTCandidateBlobs(ctx context.Context, r *sql.DB, canonRoot string, node *query.Node) (map[int64]struct{}, bool, error) {
+	if node == nil {
+		return nil, false, nil
+	}
+	switch node.Kind {
+	case query.NodeTerm, query.NodePhrase:
+		return queryCandidateBlobsForLiterals(ctx, r, canonRoot, []string{node.Value})
+	case query.NodeRegex:
+		re, err := syntax.Parse(node.Value, syntax.Perl)
+		if err != nil {
+			return nil, false, nil
+		}
+		return evalSyntaxCandidateBlobs(ctx, r, canonRoot, re.Simplify())
+	case query.NodeNot:
+		return nil, false, nil
+	case query.NodeAnd:
+		var acc map[int64]struct{}
+		constrained := false
+		for _, ch := range node.Children {
+			blobs, ok, err := evalASTCandidateBlobs(ctx, r, canonRoot, ch)
+			if err != nil {
+				return nil, false, err
+			}
+			if !ok {
+				continue
+			}
+			if !constrained {
+				acc = blobs
+				constrained = true
+			} else {
+				for id := range acc {
+					if _, keep := blobs[id]; !keep {
+						delete(acc, id)
+					}
+				}
+			}
+			if len(acc) == 0 {
+				return acc, true, nil
+			}
+		}
+		return acc, constrained, nil
+	case query.NodeOr:
+		if len(node.Children) == 0 {
+			return nil, false, nil
+		}
+		union := make(map[int64]struct{})
+		for _, ch := range node.Children {
+			blobs, ok, err := evalASTCandidateBlobs(ctx, r, canonRoot, ch)
+			if err != nil || !ok {
+				return nil, false, err
+			}
+			for id := range blobs {
+				union[id] = struct{}{}
+			}
+		}
+		return union, true, nil
+	default:
+		return nil, false, nil
+	}
 }
 
 // reconcileNonGitRoot walks an indexed non-Git root and runs capped parallel
@@ -915,14 +1180,11 @@ func buildMatcherAndLiterals(queryText string, isRegex, caseSensitive, wholeWord
 	if !caseSensitive {
 		expr = "(?i)" + expr
 	}
-	if wholeWord {
-		expr = `\b(?:` + expr + `)\b`
-	}
 	re, err := regexp.Compile(expr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid regular expression: %w", err)
 	}
-	return RegexMatcher{Re: re}, lits, nil
+	return RegexMatcher{Re: re, WholeWord: wholeWord}, lits, nil
 }
 
 func (s *Store) schedulePromotion(canonRoot string) {

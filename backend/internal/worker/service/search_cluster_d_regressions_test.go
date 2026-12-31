@@ -156,33 +156,34 @@ func TestDeepReviewClusterDRegressions(t *testing.T) {
 		}
 		require.NoError(t, os.WriteFile(filepath.Join(root, "many.txt"), []byte(many.String()), 0o600))
 
-		// HANDOFF-35: regex && literal rejected.
-		wBoth := newTestWriter()
+		// DESIGN-8: unknown query_mode rejected with InvalidArgument.
+		wBadMode := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchCodeProcedure, &leapmuxv1.SearchCodeRequest{
-			Common: &leapmuxv1.SearchCommonQuery{RawQuery: "targetFn", Regex: true, Literal: true},
+			Common: &leapmuxv1.SearchCommonQuery{RawQuery: "targetFn", QueryMode: leapmuxv1.SearchQueryMode(99)},
 			Roots:  []string{root},
-		}, wBoth)
-		bothErr := collectSearchStreamError(wBoth)
-		require.NotNil(t, bothErr)
-		assert.EqualValues(t, codes.InvalidArgument, bothErr.GetCode())
+		}, wBadMode)
+		badModeErr := collectSearchStreamError(wBadMode)
+		require.NotNil(t, badModeErr)
+		assert.EqualValues(t, codes.InvalidArgument, badModeErr.GetCode())
 
-		// WRAPPERS-1: inline filter lang:go parsed instead of literal match.
-		wInline := newTestWriter()
+		// ALTITUDE-9: typed Languages filter narrows SearchCode to app.go cleanly.
+		wLang := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchCodeProcedure, &leapmuxv1.SearchCodeRequest{
-			Common: &leapmuxv1.SearchCommonQuery{RawQuery: "lang:go targetFn"},
-			Roots:  []string{root},
-		}, wInline)
-		hitsInline, _, endInline := collectSearchEvents(t, wInline)
-		require.NotNil(t, endInline)
-		require.Len(t, hitsInline, 1, "lang:go inline filter must narrow SearchCode to app.go")
-		assert.Equal(t, "app.go", hitsInline[0].GetCode().GetRelPath())
+			Common:    &leapmuxv1.SearchCommonQuery{RawQuery: "targetFn"},
+			Roots:     []string{root},
+			Languages: []string{"go"},
+		}, wLang)
+		hitsLang, _, endLang := collectSearchEvents(t, wLang)
+		require.NotNil(t, endLang)
+		require.Len(t, hitsLang, 1, "typed Languages filter must narrow SearchCode to app.go")
+		assert.Equal(t, "app.go", hitsLang[0].GetCode().GetRelPath())
 
 		// WRAPPERS-2: Exhaustive allows >50 per file and >500 total limit.
 		wEx := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchCodeProcedure, &leapmuxv1.SearchCodeRequest{
 			Common: &leapmuxv1.SearchCommonQuery{
 				RawQuery:   "repeated_exhaustive_token",
-				Literal:    true,
+				QueryMode:  leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL,
 				Exhaustive: true,
 				Limit:      600,
 			},
@@ -535,5 +536,132 @@ func TestDeepReviewClusterDRegressions(t *testing.T) {
 		streamErr := collectSearchStreamError(w)
 		require.NotNil(t, streamErr)
 		assert.EqualValues(t, codes.NotFound, streamErr.GetCode())
+	})
+
+	t.Run("ALTITUDE-3 case-sensitive and whole-word NOT queries stay sound across FTS5 and pending merge", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		svc, d, _ := setupTestService(t)
+		svc.Search = NewSearchEngine(t.TempDir(), svc.DB, svc.Agents.Registry())
+		t.Cleanup(func() { svc.Search.CloseDatabases() })
+		require.NoError(t, svc.Search.ApplyOwner(ctx, svc.RegisteredBy()))
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: "ag-alt3", WorkspaceID: "ws-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			WorkingDir: t.TempDir(), Title: "ALT3 Agent", Options: "{}",
+		}))
+		_, err := svc.DB.ExecContext(ctx, `
+			INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+			VALUES
+				('m-alt3-1', 'ag-alt3', 1, 's1', ?, ?, 1, '2026-01-05T12:00:00.000Z'),
+				('m-alt3-2', 'ag-alt3', 2, 's1', ?, ?, 1, '2026-01-05T12:01:00.000Z')`,
+			int(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER), []byte(`{"content":"alpha lowerbeta indexed"}`),
+			int(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER), []byte(`{"content":"alpha betaGamma indexed"}`))
+		require.NoError(t, err)
+		// Drain indexed rows into search.db so FTS5 handles them.
+		for range 10 {
+			n, drainErr := svc.Search.Docs.DrainDirtyOnce(ctx)
+			require.NoError(t, drainErr)
+			if n == 0 {
+				break
+			}
+		}
+
+		// Case-sensitive NOT: "alpha -Lowerbeta" must NOT drop "alpha lowerbeta indexed".
+		wCase := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, &leapmuxv1.SearchTranscriptsRequest{
+			Common: &leapmuxv1.SearchCommonQuery{
+				RawQuery: "alpha -Lowerbeta",
+				CaseMode: leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_SENSITIVE,
+			},
+		}, wCase)
+		hitsCase, _, _ := collectSearchEvents(t, wCase)
+		var caseSeqs []int64
+		for _, h := range hitsCase {
+			caseSeqs = append(caseSeqs, h.GetChat().GetSeq())
+		}
+		assert.Contains(t, caseSeqs, int64(1), "case-sensitive NOT must not drop lowercase match via FTS5")
+
+		// Whole-word NOT: "alpha -beta" must NOT drop "alpha betaGamma indexed" (camelCase split token "beta").
+		wWord := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, &leapmuxv1.SearchTranscriptsRequest{
+			Common: &leapmuxv1.SearchCommonQuery{
+				RawQuery:  "alpha -beta",
+				WholeWord: true,
+			},
+		}, wWord)
+		hitsWord, _, _ := collectSearchEvents(t, wWord)
+		var wordSeqs []int64
+		for _, h := range hitsWord {
+			wordSeqs = append(wordSeqs, h.GetChat().GetSeq())
+		}
+		assert.Contains(t, wordSeqs, int64(2), "whole-word NOT must not drop camelCase compound via FTS5")
+	})
+
+	t.Run("ALTITUDE-5 and ALTITUDE-9 SearchTranscripts analyzed verification compound match and typed roles", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		svc, d, _ := setupTestService(t)
+		svc.Search = NewSearchEngine(t.TempDir(), svc.DB, svc.Agents.Registry())
+		t.Cleanup(func() { svc.Search.CloseDatabases() })
+		require.NoError(t, svc.Search.ApplyOwner(ctx, svc.RegisteredBy()))
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: "ag-alt59", WorkspaceID: "ws-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			WorkingDir: t.TempDir(), Title: "ALT59 Agent", Options: "{}",
+		}))
+		_, err := svc.DB.ExecContext(ctx, `
+			INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+			VALUES
+				('m-de-1', 'ag-alt59', 1, 's1', ?, ?, 1, '2026-01-05T12:00:00.000Z'),
+				('m-de-2', 'ag-alt59', 2, 's1', ?, ?, 1, '2026-01-05T12:00:30.000Z'),
+				('m-role-user', 'ag-alt59', 3, 's1', ?, ?, 1, '2026-01-05T12:01:00.000Z'),
+				('m-role-agent', 'ag-alt59', 4, 's1', ?, ?, 1, '2026-01-05T12:02:00.000Z')`,
+			int(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER), []byte(`{"content":"Datenbankverbindung aktiv"}`),
+			int(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER), []byte(`{"content":"Verbindung hergestellt"}`),
+			int(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER), []byte(`{"content":"role_filter_needle from user"}`),
+			int(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT), []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"role_filter_needle from agent"}]}}`))
+		require.NoError(t, err)
+		for range 10 {
+			n, drainErr := svc.Search.Docs.DrainDirtyOnce(ctx)
+			require.NoError(t, drainErr)
+			if n == 0 {
+				break
+			}
+		}
+
+		// ALTITUDE-5: Tier 4 German compound match survives full SearchTranscripts verification.
+		wDe := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, &leapmuxv1.SearchTranscriptsRequest{
+			Common: &leapmuxv1.SearchCommonQuery{RawQuery: "datenbank"},
+		}, wDe)
+		hitsDe, _, _ := collectSearchEvents(t, wDe)
+		require.Len(t, hitsDe, 1)
+		assert.Equal(t, "m-de-1", hitsDe[0].GetChat().GetMessageId())
+
+		// ALTITUDE-9: Typed Roles + ExcludeRoles on SearchTranscriptsRequest.
+		wUser := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, &leapmuxv1.SearchTranscriptsRequest{
+			Common: &leapmuxv1.SearchCommonQuery{RawQuery: "role_filter_needle"},
+			Roles:  []leapmuxv1.MessageSource{leapmuxv1.MessageSource_MESSAGE_SOURCE_USER},
+		}, wUser)
+		hitsUser, _, _ := collectSearchEvents(t, wUser)
+		require.Len(t, hitsUser, 1)
+		assert.Equal(t, "m-role-user", hitsUser[0].GetChat().GetMessageId())
+
+		wExcl := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, &leapmuxv1.SearchTranscriptsRequest{
+			Common:       &leapmuxv1.SearchCommonQuery{RawQuery: "role_filter_needle"},
+			ExcludeRoles: []leapmuxv1.MessageSource{leapmuxv1.MessageSource_MESSAGE_SOURCE_USER},
+		}, wExcl)
+		hitsExcl, _, _ := collectSearchEvents(t, wExcl)
+		require.Len(t, hitsExcl, 1)
+		assert.Equal(t, "m-role-agent", hitsExcl[0].GetChat().GetMessageId())
+
+		wUnknown := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, &leapmuxv1.SearchTranscriptsRequest{
+			Common: &leapmuxv1.SearchCommonQuery{RawQuery: "role_filter_needle"},
+			Roles:  []leapmuxv1.MessageSource{leapmuxv1.MessageSource_MESSAGE_SOURCE_UNSPECIFIED},
+		}, wUnknown)
+		hitsUnknown, _, _ := collectSearchEvents(t, wUnknown)
+		assert.Empty(t, hitsUnknown, "UNSPECIFIED in Roles must match zero messages")
 	})
 }

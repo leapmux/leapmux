@@ -80,7 +80,7 @@ func RunSearchTextConformance(t *testing.T, registration agent.Registration) {
 				actual = append(actual, searchTextExpectedPart{
 					Field:     part.Field,
 					Text:      part.Text,
-					ToolKind:  part.ToolKind,
+					ToolKind:  string(part.ToolKind),
 					Truncated: part.Truncated,
 				})
 			}

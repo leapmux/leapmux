@@ -110,29 +110,29 @@ func copilotOutputText(obj map[string]json.RawMessage) string {
 	return ""
 }
 
-func copilotToolKind(name string) string {
+func copilotToolKind(name string) contracts.ToolKind {
 	trimmed := strings.ToLower(strings.TrimSpace(name))
 	if trimmed == "" {
 		return ""
 	}
 	switch trimmed {
 	case "bash", "shell", "powershell", "run_in_terminal":
-		return "execute"
+		return contracts.ToolKindExecute
 	case "view", "read_file":
-		return "read"
+		return contracts.ToolKindRead
 	case "edit", "replace_string_in_file":
-		return "edit"
+		return contracts.ToolKindEdit
 	case "create", "create_file":
-		return "write"
+		return contracts.ToolKindWrite
 	case "grep", "grep_search":
-		return "grep"
+		return contracts.ToolKindGrep
 	case "glob", "file_search":
-		return "glob"
+		return contracts.ToolKindGlob
 	case "web_fetch":
-		return "fetch"
+		return contracts.ToolKindFetch
 	case "web_search":
-		return "web_search"
+		return contracts.ToolKindWebSearch
 	default:
-		return "other"
+		return contracts.ToolKindOther
 	}
 }

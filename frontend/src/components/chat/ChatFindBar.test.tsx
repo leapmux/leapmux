@@ -61,7 +61,7 @@ describe('ChatFindBar', () => {
         workerId="w1"
         agentId="ag-1"
         initialQuery="retry"
-        liveMessages={() => [{ seq: 20n, id: 'm-20', text: 'live retry tail' }]}
+        liveMessages={() => [{ seq: 20n, id: 'm-20', text: 'live retry tail', partField: 'tool_call' }]}
         streamFn={streamFn}
         onNavigateMatch={onNavigate}
         onSearchEverywhere={onEverywhere}
@@ -84,7 +84,7 @@ describe('ChatFindBar', () => {
     fireEvent.click(getByTestId('chat-find-next'))
     expect(getByTestId('chat-find-count').textContent).toBe('3 / 3')
     expect(onNavigate).toHaveBeenLastCalledWith(
-      expect.objectContaining({ seq: 20n }),
+      expect.objectContaining({ seq: 20n, partField: 'tool_call' }),
       'retry',
       expect.any(Object),
     )

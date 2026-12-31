@@ -93,32 +93,32 @@ func claudeExitPlanText(tu providerkit.AnthropicToolUse) string {
 	return agent.TrimJavaScriptSpace(providerkit.ObjectString(input, "plan"))
 }
 
-func claudeToolKind(name string) string {
+func claudeToolKind(name string) contracts.ToolKind {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "bash":
-		return "execute"
+		return contracts.ToolKindExecute
 	case "read":
-		return "read"
+		return contracts.ToolKindRead
 	case "edit", "multiedit", "notebookedit":
-		return "edit"
+		return contracts.ToolKindEdit
 	case "write":
-		return "write"
+		return contracts.ToolKindWrite
 	case "grep":
-		return "grep"
+		return contracts.ToolKindGrep
 	case "glob":
-		return "glob"
+		return contracts.ToolKindGlob
 	case "webfetch":
-		return "fetch"
+		return contracts.ToolKindFetch
 	case "websearch":
-		return "web_search"
+		return contracts.ToolKindWebSearch
 	case "todowrite", "taskcreate", "taskupdate", "tasklist", "taskget":
-		return "todo"
+		return contracts.ToolKindTodo
 	case "agent", "task":
-		return "agent"
+		return contracts.ToolKindAgent
 	default:
 		if strings.HasPrefix(strings.ToLower(name), "mcp__") {
-			return "mcp"
+			return contracts.ToolKindMCP
 		}
-		return "other"
+		return contracts.ToolKindOther
 	}
 }

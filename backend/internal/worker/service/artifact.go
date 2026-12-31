@@ -955,7 +955,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 	if err != nil {
 		return nil, err
 	}
-	svc.augmentArtifactFilterWithSearch(ctx, caller, req, direct, &filter)
+	svc.augmentArtifactFilterWithSearch(ctx, caller, req, mode, direct, &filter)
 
 	tx, err := svc.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -977,13 +977,45 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 	return response, nil
 }
 
-func (svc *Service) augmentArtifactFilterWithSearch(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListArtifactsRequest, direct bool, filter *parsedArtifactFilter) {
+func (svc *Service) augmentArtifactFilterWithSearch(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListArtifactsRequest, mode leapmuxv1.ArtifactListMode, direct bool, filter *parsedArtifactFilter) {
 	if filter.queryLower == "" || !svc.ensureSearchOwnerReady(ctx, caller) || svc.Search == nil || svc.Search.Docs == nil {
 		return
 	}
 	parsed := query.Parse(strings.TrimSpace(req.GetQuery()))
 	if parsed.Error != "" || parsed.Expr == nil {
 		return
+	}
+
+	restrictToRevisions := len(req.GetKinds()) > 0 || len(req.GetArtifactIds()) > 0 || strings.TrimSpace(req.GetSourcePath()) != ""
+	var domains []leapmuxv1.SearchDocDomain
+	switch mode {
+	case leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY:
+		if restrictToRevisions {
+			filter.searchMatchedArtifacts = make(map[string]struct{})
+			filter.searchMatchedGroups = make(map[string]struct{})
+			filter.sqlQueryLower = ""
+			filter.unicodeFilterInGo = true
+			return
+		}
+		domains = []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP}
+	case leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ALL:
+		if restrictToRevisions {
+			domains = []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT}
+		} else {
+			domains = []leapmuxv1.SearchDocDomain{
+				leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+				leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
+			}
+		}
+	default:
+		domains = []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT}
+	}
+
+	normWorkingDirs := make([]string, 0, len(req.GetWorkingDirs()))
+	for _, wd := range req.GetWorkingDirs() {
+		if strings.TrimSpace(wd) != "" {
+			normWorkingDirs = append(normWorkingDirs, pathutil.Canonicalize(wd))
+		}
 	}
 
 	svc.Search.ownerMu.RLock()
@@ -996,12 +1028,14 @@ func (svc *Service) augmentArtifactFilterWithSearch(ctx context.Context, caller 
 		svc.Search.ownerMu.RUnlock()
 		return
 	}
+	vocabLookup := svc.Search.Docs.VocabLookup(ctx)
 	res, err := svc.Search.Docs.Search(ctx, docindex.SearchOptions{
-		Domains: []leapmuxv1.SearchDocDomain{
-			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
-			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
-		},
+		Domains:         domains,
 		Parsed:          parsed,
+		ParentIDs:       req.GetArtifactIds(),
+		ArtifactKinds:   req.GetKinds(),
+		AuthorAgentIDs:  req.GetAgentIds(),
+		WorkingDirs:     normWorkingDirs,
 		IncludeArchived: direct,
 		IncludeHidden:   req.GetIncludeHidden(),
 		AllVersions:     false,
@@ -1014,14 +1048,11 @@ func (svc *Service) augmentArtifactFilterWithSearch(ctx context.Context, caller 
 
 	owner := caller.UserID.String()
 	includeHidden := req.GetIncludeHidden()
-	compiledExpr := docindex.CompileExpression(parsed.Expr, false)
+	compiledExpr := docindex.CompileExpressionWithOptions(parsed.Expr, docindex.CompileOptions{
+		AllowSubstring: false,
+		VocabLookup:    vocabLookup,
+	})
 	cache := newArtifactVerifyCache()
-	normWorkingDirs := make([]string, 0, len(req.GetWorkingDirs()))
-	for _, wd := range req.GetWorkingDirs() {
-		if strings.TrimSpace(wd) != "" {
-			normWorkingDirs = append(normWorkingDirs, pathutil.Canonicalize(wd))
-		}
-	}
 	matchedArtifacts := make(map[string]struct{})
 	matchedGroups := make(map[string]struct{})
 	for _, c := range res.Candidates {

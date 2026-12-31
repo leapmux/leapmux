@@ -93,22 +93,10 @@ func (r agentSearchResult) QuietLines() []string {
 }
 
 func parseSinceFlag(raw string, now time.Time) (string, error) {
-	v := strings.TrimSpace(raw)
-	if v == "" {
-		return "", nil
+	if formatted, ok := parseSearchTimeValue(raw, now); ok {
+		return formatted, nil
 	}
-	if t, err := time.Parse(time.RFC3339, v); err == nil {
-		return timefmt.Format(t.UTC()), nil
-	}
-	if !strings.HasPrefix(v, "+") {
-		durRaw := strings.TrimPrefix(v, "-")
-		if !strings.HasPrefix(durRaw, "+") {
-			if d, err := time.ParseDuration(durRaw); err == nil && d > 0 {
-				return timefmt.Format(now.Add(-d).UTC()), nil
-			}
-		}
-	}
-	return "", cli.Usagef("--since %q must be an RFC 3339 timestamp or positive duration (such as 24h or 30m)", raw)
+	return "", cli.Usagef("--since %q must be an RFC 3339 timestamp, YYYY-MM-DD date, or positive duration (such as 7d, 24h, 30m)", raw)
 }
 
 func runAgentSearch(inv *cli.Invocation) (any, error) {
@@ -258,6 +246,10 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 		provs = []leapmuxv1.AgentProvider{provider}
 	}
 
+	queryMode := leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL
+	if regexMode {
+		queryMode = leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX
+	}
 	fanRes := executeDomainFanout(s.ctx, s.c, searchFanoutSpec{
 		domain:    leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
 		procedure: leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure,
@@ -267,8 +259,7 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 		cursor:    cursor,
 		baseCommon: &leapmuxv1.SearchCommonQuery{
 			RawQuery:     queryText,
-			Literal:      !regexMode,
-			Regex:        regexMode,
+			QueryMode:    queryMode,
 			CaseMode:     caseMode,
 			Sort:         sortMode,
 			ResultMode:   leapmuxv1.SearchResultMode_SEARCH_RESULT_MODE_RANKED,

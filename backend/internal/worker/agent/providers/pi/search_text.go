@@ -84,21 +84,21 @@ func (piProvider) SearchText(message agent.MessageContent) []agent.SearchPart {
 	return nil
 }
 
-func piToolKind(name string) string {
+func piToolKind(name string) contracts.ToolKind {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "bash", "shell":
-		return "execute"
+		return contracts.ToolKindExecute
 	case "read":
-		return "read"
+		return contracts.ToolKindRead
 	case "edit":
-		return "edit"
+		return contracts.ToolKindEdit
 	case "write":
-		return "write"
+		return contracts.ToolKindWrite
 	case "grep":
-		return "grep"
+		return contracts.ToolKindGrep
 	case "find", "ls":
-		return "glob"
+		return contracts.ToolKindGlob
 	default:
-		return "other"
+		return contracts.ToolKindOther
 	}
 }

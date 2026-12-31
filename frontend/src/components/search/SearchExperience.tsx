@@ -1,5 +1,5 @@
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
-import type { SearchHit } from '~/generated/proto/leapmux/v1/search_pb'
+import type { SearchDomain, SearchHit } from '~/generated/proto/leapmux/v1/search_pb'
 import type { SearchDomainTab, SearchScopeMode, SearchStore } from '~/stores/search.store'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import PanelRight from 'lucide-solid/icons/panel-right'
@@ -10,7 +10,8 @@ import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { Tooltip } from '~/components/common/Tooltip'
-import { SearchDomain, SearchSort } from '~/generated/proto/leapmux/v1/search_pb'
+import { SearchSort } from '~/generated/proto/leapmux/v1/search_pb'
+import { SEARCH_DOMAIN_TABLE, searchDomainTitle, searchDomainToTab } from '~/lib/search/filterTranslator'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { searchStore } from '~/stores/search.store'
 import * as styles from './SearchExperience.css'
@@ -33,25 +34,6 @@ export interface SearchExperienceProps {
   readonly onPopOut?: (() => void) | undefined
   readonly onClose?: (() => void) | undefined
   readonly inputRef?: ((el: HTMLInputElement) => void) | undefined
-}
-
-const DOMAIN_SECTION_TITLES: Record<SearchDomain, string> = {
-  [SearchDomain.UNSPECIFIED]: 'Results',
-  [SearchDomain.CHAT]: 'Chats',
-  [SearchDomain.CODE]: 'Files',
-  [SearchDomain.ARTIFACT]: 'Artifacts',
-  [SearchDomain.MEMORY]: 'Memory',
-  [SearchDomain.REVIEW]: 'Reviews',
-  [SearchDomain.AUTOMATION]: 'Automations',
-}
-
-const DOMAIN_TAB_FOR_ENUM: Partial<Record<SearchDomain, SearchDomainTab>> = {
-  [SearchDomain.CHAT]: 'chat',
-  [SearchDomain.CODE]: 'code',
-  [SearchDomain.ARTIFACT]: 'artifact',
-  [SearchDomain.MEMORY]: 'memory',
-  [SearchDomain.REVIEW]: 'review',
-  [SearchDomain.AUTOMATION]: 'automation',
 }
 
 const SORT_OPTIONS: readonly SelectMenuOption[] = [
@@ -100,12 +82,10 @@ export function SearchExperience(props: SearchExperienceProps) {
     const fmt = (label: string, n: number) => (n > 0 ? `${label} ${n}` : label)
     return [
       { key: 'all' as const, label: fmt('All', total) },
-      { key: 'chat' as const, label: fmt('Chats', c.get(SearchDomain.CHAT) ?? 0) },
-      { key: 'code' as const, label: fmt('Files', c.get(SearchDomain.CODE) ?? 0) },
-      { key: 'artifact' as const, label: fmt('Artifacts', c.get(SearchDomain.ARTIFACT) ?? 0) },
-      { key: 'memory' as const, label: fmt('Memory', c.get(SearchDomain.MEMORY) ?? 0) },
-      { key: 'review' as const, label: fmt('Reviews', c.get(SearchDomain.REVIEW) ?? 0) },
-      { key: 'automation' as const, label: fmt('Automations', c.get(SearchDomain.AUTOMATION) ?? 0) },
+      ...SEARCH_DOMAIN_TABLE.map(entry => ({
+        key: entry.tab,
+        label: fmt(entry.label, c.get(entry.domain) ?? 0),
+      })),
     ]
   })
 
@@ -255,12 +235,12 @@ export function SearchExperience(props: SearchExperienceProps) {
               <>
                 <Show when={store().activeDomain() === 'all'}>
                   <div class={styles.sectionHeader}>
-                    <span>{`${DOMAIN_SECTION_TITLES[group.domain]} (${group.hits.length})`}</span>
+                    <span>{`${searchDomainTitle(group.domain)} (${group.hits.length})`}</span>
                     <button
                       type="button"
                       class={styles.sectionShowAll}
                       onClick={() => {
-                        const tab = DOMAIN_TAB_FOR_ENUM[group.domain]
+                        const tab = searchDomainToTab(group.domain)
                         if (tab)
                           store().setActiveDomain(tab)
                       }}

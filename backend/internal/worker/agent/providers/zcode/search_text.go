@@ -104,7 +104,7 @@ func (zcodeProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 	return nil
 }
 
-func zcodeToolKind(name string) string {
+func zcodeToolKind(name string) contracts.ToolKind {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return ""
@@ -115,31 +115,31 @@ func zcodeToolKind(name string) string {
 		contracts.ZCodeToolNameJsAddNodeModuleDir,
 		contracts.ZCodeToolNameJsReset,
 		contracts.ZCodeToolNameEvalWorkflowSnippet:
-		return "execute"
+		return contracts.ToolKindExecute
 	case contracts.ZCodeToolNameRead,
 		contracts.ZCodeToolNameGoalRead,
 		contracts.ZCodeToolNameReadSessionContext:
-		return "read"
+		return contracts.ToolKindRead
 	case contracts.ZCodeToolNameEdit, contracts.ZCodeToolNameApplyPatch:
-		return "edit"
+		return contracts.ToolKindEdit
 	case contracts.ZCodeToolNameWrite:
-		return "write"
+		return contracts.ToolKindWrite
 	case contracts.ZCodeToolNameGrep:
-		return "grep"
+		return contracts.ToolKindGrep
 	case contracts.ZCodeToolNameGlob:
-		return "glob"
+		return contracts.ToolKindGlob
 	case contracts.ZCodeToolNameWebFetch:
-		return "fetch"
+		return contracts.ToolKindFetch
 	case contracts.ZCodeToolNameWebSearch, contracts.ZCodeToolNameServerWebSearch:
-		return "web_search"
+		return contracts.ToolKindWebSearch
 	case contracts.ZCodeToolNameAgent, contracts.ZCodeToolNameTask:
-		return "agent"
+		return contracts.ToolKindAgent
 	case contracts.ZCodeToolNameTodoWrite, contracts.ZCodeToolNameTodoRead:
-		return "todo"
+		return contracts.ToolKindTodo
 	case contracts.ZCodeToolNameAskUserQuestion:
-		return "question"
+		return contracts.ToolKindQuestion
 	case contracts.ZCodeToolNameEnterPlanMode, contracts.ZCodeToolNameExitPlanMode:
-		return "switch_mode"
+		return contracts.ToolKindSwitchMode
 	case contracts.ZCodeToolNameTaskOutput,
 		contracts.ZCodeToolNameTaskStop,
 		contracts.ZCodeToolNameCreateWorkflow,
@@ -151,20 +151,20 @@ func zcodeToolKind(name string) string {
 		contracts.ZCodeToolNameGetWorkflowRun,
 		contracts.ZCodeToolNameResumeWorkflowRun,
 		contracts.ZCodeToolNameResolveWorkflowQuestion:
-		return "task"
+		return contracts.ToolKindTask
 	case contracts.ZCodeToolNameSendMessage, contracts.ZCodeToolNameRespondToCoordinator:
-		return "message"
+		return contracts.ToolKindMessage
 	case contracts.ZCodeToolNameCronCreate,
 		contracts.ZCodeToolNameCronList,
 		contracts.ZCodeToolNameCronUpdate,
 		contracts.ZCodeToolNameCronDelete:
-		return "trigger"
+		return contracts.ToolKindTrigger
 	case contracts.ZCodeToolNameSkill:
-		return "skill"
+		return contracts.ToolKindSkill
 	default:
 		if strings.HasPrefix(trimmed, "mcp__") {
-			return "mcp"
+			return contracts.ToolKindMCP
 		}
-		return "other"
+		return contracts.ToolKindOther
 	}
 }

@@ -29,7 +29,7 @@ func TestPhase4_AgentSearchAndFileSearchGlob(t *testing.T) {
 					return
 				}
 				assert.Equal(t, "timeout", req.GetCommon().GetRawQuery())
-				assert.True(t, req.GetCommon().GetRegex())
+				assert.Equal(t, leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX, req.GetCommon().GetQueryMode())
 				sendMockSearchStream(w, []*leapmuxv1.SearchHit{{
 					Domain:      leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
 					HitId:       "chat:" + agID + ":42",

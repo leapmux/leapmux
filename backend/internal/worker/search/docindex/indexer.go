@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	gendb "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 const (
@@ -44,6 +45,9 @@ type DocInput struct {
 	Body          string
 	Auxiliary     string
 	RootGroupID   string
+	ArtifactKind  leapmuxv1.ArtifactKind
+	AuthorAgentID string
+	WorkingDir    string
 }
 
 // Nudge wakes the background drainer promptly after new writes or owner apply.
@@ -239,8 +243,8 @@ func upsertDocsBatchTx(ctx context.Context, tx *sql.Tx, docs []DocInput) error {
 	}
 	defer func() { _ = selExisting.Close() }()
 	insDoc, err := tx.PrepareContext(ctx, `
-		INSERT INTO search_docs (domain, source_id, parent_id, workspace_id, provider, flags, source_version, created_at_ms, updated_at_ms, token_len)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		INSERT INTO search_docs (domain, source_id, parent_id, workspace_id, provider, flags, source_version, created_at_ms, updated_at_ms, token_len, artifact_kind, author_agent_id, working_dir)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -272,6 +276,14 @@ func upsertDocsBatchTx(ctx context.Context, tx *sql.Tx, docs []DocInput) error {
 		return err
 	}
 	defer func() { _ = updVocabFreq.Close() }()
+	upsertDomVocabFreq, err := tx.PrepareContext(ctx, `
+		INSERT INTO search_vocab_domain_freq (term_id, domain, doc_freq)
+		VALUES (?, ?, ?)
+		ON CONFLICT(term_id, domain) DO UPDATE SET doc_freq = doc_freq + excluded.doc_freq`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = upsertDomVocabFreq.Close() }()
 	insDocTerm, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO search_doc_terms (doc_id, term_id) VALUES (?, ?)`)
 	if err != nil {
 		return err
@@ -294,9 +306,14 @@ func upsertDocsBatchTx(ctx context.Context, tx *sql.Tx, docs []DocInput) error {
 		docs   int64
 		tokens int64
 	}
+	type domainTermKey struct {
+		domain int
+		termID int64
+	}
 	domainDeltas := make(map[int]domainDelta, 4)
 	vocabIDs := make(map[string]int64, 256)
 	freqDeltas := make(map[int64]int, 256)
+	domFreqDeltas := make(map[domainTermKey]int, 256)
 	flushFreqDeltas := func() error {
 		for termID, delta := range freqDeltas {
 			if delta == 0 {
@@ -307,6 +324,15 @@ func upsertDocsBatchTx(ctx context.Context, tx *sql.Tx, docs []DocInput) error {
 			}
 		}
 		clear(freqDeltas)
+		for key, delta := range domFreqDeltas {
+			if delta == 0 {
+				continue
+			}
+			if _, err := upsertDomVocabFreq.ExecContext(ctx, key.termID, key.domain, delta); err != nil {
+				return err
+			}
+		}
+		clear(domFreqDeltas)
 		return nil
 	}
 
@@ -354,9 +380,14 @@ func upsertDocsBatchTx(ctx context.Context, tx *sql.Tx, docs []DocInput) error {
 			return err
 		}
 
+		canonWD := doc.WorkingDir
+		if canonWD != "" {
+			canonWD = pathutil.Canonicalize(canonWD)
+		}
 		res, err := insDoc.ExecContext(ctx,
 			int(doc.Domain), doc.SourceID, doc.ParentID, doc.WorkspaceID, int(doc.Provider),
-			doc.Flags, doc.SourceVersion, doc.CreatedAtMs, doc.UpdatedAtMs, tokenLen)
+			doc.Flags, doc.SourceVersion, doc.CreatedAtMs, doc.UpdatedAtMs, tokenLen,
+			int(doc.ArtifactKind), doc.AuthorAgentID, canonWD)
 		if err != nil {
 			return err
 		}
@@ -408,6 +439,7 @@ func upsertDocsBatchTx(ctx context.Context, tx *sql.Tx, docs []DocInput) error {
 				vocabIDs[term] = termID
 			}
 			freqDeltas[termID]++
+			domFreqDeltas[domainTermKey{domain: int(doc.Domain), termID: termID}]++
 			if _, err := insDocTerm.ExecContext(ctx, docID, termID); err != nil {
 				return err
 			}
@@ -507,8 +539,13 @@ func deleteDocsByIDsTx(ctx context.Context, tx *sql.Tx, docIDs []int64) error {
 		docs   int64
 		tokens int64
 	}
+	type domainTermKey struct {
+		domain int
+		termID int64
+	}
 	domainDeltas := make(map[int]domainDelta, 4)
 	termDecs := make(map[int64]int, 64)
+	domTermDecs := make(map[domainTermKey]int, 64)
 
 	for start := 0; start < len(docIDs); start += 500 {
 		end := min(start+500, len(docIDs))
@@ -541,18 +578,25 @@ func deleteDocsByIDsTx(ctx context.Context, tx *sql.Tx, docIDs []int64) error {
 		}
 		_ = dRows.Close()
 
-		tRows, err := tx.QueryContext(ctx, `SELECT term_id, COUNT(*) FROM search_doc_terms WHERE doc_id IN (`+ph+`) GROUP BY term_id`, args...)
+		tRows, err := tx.QueryContext(ctx, `
+			SELECT d.domain, dt.term_id, COUNT(*)
+			FROM search_doc_terms dt
+			JOIN search_docs d ON d.doc_id = dt.doc_id
+			WHERE dt.doc_id IN (`+ph+`)
+			GROUP BY d.domain, dt.term_id`, args...)
 		if err != nil {
 			return err
 		}
 		for tRows.Next() {
+			var dom int
 			var termID int64
 			var cnt int
-			if err := tRows.Scan(&termID, &cnt); err != nil {
+			if err := tRows.Scan(&dom, &termID, &cnt); err != nil {
 				_ = tRows.Close()
 				return err
 			}
 			termDecs[termID] += cnt
+			domTermDecs[domainTermKey{domain: dom, termID: termID}] += cnt
 		}
 		if err := tRows.Err(); err != nil {
 			_ = tRows.Close()
@@ -565,6 +609,50 @@ func deleteDocsByIDsTx(ctx context.Context, tx *sql.Tx, docIDs []int64) error {
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM search_docs WHERE doc_id IN (`+ph+`)`, args...); err != nil {
 			return err
+		}
+	}
+
+	if len(domTermDecs) > 0 {
+		type domDecGroup struct {
+			domain int
+			dec    int
+		}
+		byDomDec := make(map[domDecGroup][]int64)
+		byDom := make(map[int][]int64)
+		for key, dec := range domTermDecs {
+			g := domDecGroup{domain: key.domain, dec: dec}
+			byDomDec[g] = append(byDomDec[g], key.termID)
+			byDom[key.domain] = append(byDom[key.domain], key.termID)
+		}
+		for g, tids := range byDomDec {
+			for start := 0; start < len(tids); start += 500 {
+				end := min(start+500, len(tids))
+				chunk := tids[start:end]
+				ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+				args := make([]any, 0, len(chunk)+2)
+				args = append(args, g.dec, g.domain)
+				for _, tid := range chunk {
+					args = append(args, tid)
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE search_vocab_domain_freq SET doc_freq = doc_freq - ? WHERE domain = ? AND term_id IN (`+ph+`)`, args...); err != nil {
+					return err
+				}
+			}
+		}
+		for dom, tids := range byDom {
+			for start := 0; start < len(tids); start += 500 {
+				end := min(start+500, len(tids))
+				chunk := tids[start:end]
+				ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+				args := make([]any, 0, len(chunk)+1)
+				args = append(args, dom)
+				for _, tid := range chunk {
+					args = append(args, tid)
+				}
+				if _, err := tx.ExecContext(ctx, `DELETE FROM search_vocab_domain_freq WHERE doc_freq <= 0 AND domain = ? AND term_id IN (`+ph+`)`, args...); err != nil {
+					return err
+				}
+			}
 		}
 	}
 
@@ -1669,6 +1757,7 @@ func (s *Store) loadArtifactRevisionDocWithCache(ctx context.Context, owner, rev
 		familyHiddenAt   sql.NullString
 		familyRootGrpID  string
 		familyGrpPath    string
+		familyWorkingDir string
 		snapKind         int32
 		snapFileName     string
 		snapSource       []byte
@@ -1681,7 +1770,7 @@ func (s *Store) loadArtifactRevisionDocWithCache(ctx context.Context, owner, rev
 	err := s.workerDB.QueryRowContext(ctx, `
 		SELECT r.artifact_id, r.snapshot_id, r.title, r.summary, r.author_agent_id, r.author_terminal_id,
 		       r.source_path, r.working_dir, r.created_at,
-		       f.owner_user_id, f.latest_revision_id, f.hidden_from_library_at, f.root_group_id, f.group_relative_path,
+		       f.owner_user_id, f.latest_revision_id, f.hidden_from_library_at, f.root_group_id, f.group_relative_path, f.working_dir,
 		       s.kind, s.file_name, s.source, s.content_compression, s.uncompressed_size,
 		       s.markdown_preview, s.markdown_preview_compression, s.markdown_preview_size
 		FROM artifact_revisions r
@@ -1690,7 +1779,7 @@ func (s *Store) loadArtifactRevisionDocWithCache(ctx context.Context, owner, rev
 		WHERE r.id = ?`, revisionID).Scan(
 		&artifactID, &snapshotID, &title, &summary, &authorAgentID, &authorTerminalID,
 		&sourcePath, &workingDir, &createdAtStr,
-		&familyOwner, &familyLatestID, &familyHiddenAt, &familyRootGrpID, &familyGrpPath,
+		&familyOwner, &familyLatestID, &familyHiddenAt, &familyRootGrpID, &familyGrpPath, &familyWorkingDir,
 		&snapKind, &snapFileName, &snapSource, &snapComp, &snapSize,
 		&snapPreview, &snapPreviewComp, &snapPreviewSize)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1735,6 +1824,13 @@ func (s *Store) loadArtifactRevisionDocWithCache(ctx context.Context, owner, rev
 
 	tsMs := parseSQLiteTimeMs(createdAtStr)
 	pathText := strings.TrimSpace(strings.Join([]string{sourcePath, snapFileName, familyGrpPath}, " "))
+	effectiveWD := workingDir
+	if effectiveWD == "" {
+		effectiveWD = familyWorkingDir
+	}
+	if effectiveWD != "" {
+		effectiveWD = pathutil.Canonicalize(effectiveWD)
+	}
 	return DocInput{
 		Domain:        leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
 		SourceID:      revisionID,
@@ -1748,6 +1844,9 @@ func (s *Store) loadArtifactRevisionDocWithCache(ctx context.Context, owner, rev
 		Body:          strings.TrimSpace(summary + "\n" + extracted.Body),
 		Auxiliary:     extracted.SourceText,
 		RootGroupID:   familyRootGrpID,
+		ArtifactKind:  leapmuxv1.ArtifactKind(snapKind),
+		AuthorAgentID: authorAgentID,
+		WorkingDir:    effectiveWD,
 	}, familyRootGrpID, true, nil
 }
 

@@ -31,7 +31,7 @@ func TestSearchText_CapsGiantToolOutputAndStripsBase64(t *testing.T) {
 		parts: []agent.SearchPart{{
 			Field:    agent.SearchFieldToolOutput,
 			Text:     head + "\n" + mid + "\n" + tail,
-			ToolKind: "execute",
+			ToolKind: contracts.ToolKindExecute,
 		}},
 	}
 

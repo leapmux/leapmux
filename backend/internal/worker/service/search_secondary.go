@@ -248,6 +248,20 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 	sendRankedSearchPage(stream, common, hits, stats, svc.Clock.Now().UnixMilli(), meta.offset, meta.limit, nil)
 }
 
+func formatFileReviewDisplay(filePath, branch, fallbackSubtitle string, start, end int64) (title, subtitle string, line uint32) {
+	if start > 0 {
+		line = uint32(start)
+		title = fmt.Sprintf("%s:%d-%d", filePath, start, max(start, end))
+	} else {
+		title = filePath
+	}
+	subtitle = branch
+	if subtitle == "" {
+		subtitle = fallbackSubtitle
+	}
+	return title, subtitle, line
+}
+
 func formatReviewHitDisplay(row db.ReviewDraftComment) (title, subtitle string, line uint32) {
 	switch row.AnchorKind {
 	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_DIFF:
@@ -255,38 +269,11 @@ func formatReviewHitDisplay(row db.ReviewDraftComment) (title, subtitle string, 
 		if start == 0 {
 			start, end = row.OldStartLine, row.OldEndLine
 		}
-		if start > 0 {
-			line = uint32(start)
-			title = fmt.Sprintf("%s:%d-%d", row.FilePath, start, max(start, end))
-		} else {
-			title = row.FilePath
-		}
-		subtitle = row.BranchName
-		if subtitle == "" {
-			subtitle = "Diff comment"
-		}
+		return formatFileReviewDisplay(row.FilePath, row.BranchName, "Diff comment", start, end)
 	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_LINES:
-		if row.NewStartLine > 0 {
-			line = uint32(row.NewStartLine)
-			title = fmt.Sprintf("%s:%d-%d", row.FilePath, row.NewStartLine, max(row.NewStartLine, row.NewEndLine))
-		} else {
-			title = row.FilePath
-		}
-		subtitle = row.BranchName
-		if subtitle == "" {
-			subtitle = "File comment"
-		}
+		return formatFileReviewDisplay(row.FilePath, row.BranchName, "File comment", row.NewStartLine, row.NewEndLine)
 	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_QUOTE:
-		if row.NewStartLine > 0 {
-			line = uint32(row.NewStartLine)
-			title = fmt.Sprintf("%s:%d-%d", row.FilePath, row.NewStartLine, max(row.NewStartLine, row.NewEndLine))
-		} else {
-			title = row.FilePath
-		}
-		subtitle = row.BranchName
-		if subtitle == "" {
-			subtitle = "Quote comment"
-		}
+		return formatFileReviewDisplay(row.FilePath, row.BranchName, "Quote comment", row.NewStartLine, row.NewEndLine)
 	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_ARTIFACT:
 		title = row.ArtifactTitle
 		if row.ArtifactElementLabel != "" {
@@ -538,51 +525,55 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 	sendRankedSearchPage(stream, common, hits, stats, svc.Clock.Now().UnixMilli(), meta.offset, meta.limit, nil)
 }
 
-func (svc *Service) collectSearchIndexStatus(ctx context.Context, caller channel.Caller) []*leapmuxv1.SearchIndexDomainStatus {
-	var all []*leapmuxv1.SearchIndexDomainStatus
+func (svc *Service) collectSearchIndexStatus(
+	ctx context.Context,
+	caller channel.Caller,
+) (*leapmuxv1.SearchIndexStoreStatus, *leapmuxv1.SearchIndexStoreStatus, []*leapmuxv1.SearchIndexDomainStatus) {
+	var (
+		docStore  *leapmuxv1.SearchIndexStoreStatus
+		codeStore *leapmuxv1.SearchIndexStoreStatus
+		all       []*leapmuxv1.SearchIndexDomainStatus
+	)
 	if svc.Search != nil && svc.Search.Docs != nil {
 		snap := svc.Search.Docs.Status(ctx)
+		docStore = &leapmuxv1.SearchIndexStoreStatus{
+			State:            snap.State,
+			DiskBytes:        snap.DiskBytes,
+			QuotaBytes:       snap.DocQuotaBytes,
+			ProgressPercent:  snap.ProgressPercent,
+			Paused:           snap.Paused,
+			LastReconciledMs: snap.LastReconciledMs,
+			LastError:        snap.LastError,
+		}
 		all = append(all,
 			&leapmuxv1.SearchIndexDomainStatus{
-				Domain:           leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
-				State:            snap.State,
-				DocCount:         snap.ChatDocCount,
-				DiskBytes:        snap.DiskBytes,
-				ProgressPercent:  snap.ProgressPercent,
-				Paused:           snap.Paused,
-				DocQuotaBytes:    snap.DocQuotaBytes,
-				LastReconciledMs: snap.LastReconciledMs,
-				LastError:        snap.LastError,
+				Domain:   leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
+				DocCount: snap.ChatDocCount,
 			},
 			&leapmuxv1.SearchIndexDomainStatus{
-				Domain:           leapmuxv1.SearchDomain_SEARCH_DOMAIN_ARTIFACT,
-				State:            snap.State,
-				DocCount:         snap.ArtifactDocCount,
-				DiskBytes:        snap.DiskBytes,
-				ProgressPercent:  snap.ProgressPercent,
-				Paused:           snap.Paused,
-				DocQuotaBytes:    snap.DocQuotaBytes,
-				LastReconciledMs: snap.LastReconciledMs,
-				LastError:        snap.LastError,
+				Domain:   leapmuxv1.SearchDomain_SEARCH_DOMAIN_ARTIFACT,
+				DocCount: snap.ArtifactDocCount,
 			},
 		)
 	}
 	if svc.Search != nil && svc.Search.Code != nil {
 		snap := svc.Search.Code.Status(ctx)
-		all = append(all, &leapmuxv1.SearchIndexDomainStatus{
-			Domain:           leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
+		codeStore = &leapmuxv1.SearchIndexStoreStatus{
 			State:            snap.State,
-			DocCount:         snap.DocCount,
 			DiskBytes:        snap.DiskBytes,
+			QuotaBytes:       snap.CodeQuotaBytes,
 			ProgressPercent:  snap.ProgressPercent,
 			Paused:           snap.Paused,
 			IndexedRoots:     snap.IndexedRoots,
-			CodeQuotaBytes:   snap.CodeQuotaBytes,
 			LastReconciledMs: snap.LastReconciledMs,
 			LastError:        snap.LastError,
+		}
+		all = append(all, &leapmuxv1.SearchIndexDomainStatus{
+			Domain:   leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
+			DocCount: snap.DocCount,
 		})
 	}
-	return filterIndexStatusByCallerScope(all, caller)
+	return filterIndexStatusByCallerScope(docStore, codeStore, all, caller)
 }
 
 func (svc *Service) handleGetSearchIndexStatus(ctx context.Context, caller channel.Caller, _ *leapmuxv1.GetSearchIndexStatusRequest, sender channel.ResponseWriter) {
@@ -597,8 +588,11 @@ func (svc *Service) handleGetSearchIndexStatus(ctx context.Context, caller chann
 		sendPermissionDenied(sender, workerOwnerDenial)
 		return
 	}
+	docStore, codeStore, domains := svc.collectSearchIndexStatus(ctx, caller)
 	sendProtoResponse(sender, &leapmuxv1.GetSearchIndexStatusResponse{
-		Domains: svc.collectSearchIndexStatus(ctx, caller),
+		DocStore:  docStore,
+		CodeStore: codeStore,
+		Domains:   domains,
 	})
 }
 
@@ -637,36 +631,34 @@ func (svc *Service) handleManageSearchIndex(ctx context.Context, caller channel.
 	applyCode := dom == leapmuxv1.SearchDomain_SEARCH_DOMAIN_UNSPECIFIED ||
 		dom == leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE
 
+	type lifecycleStore interface {
+		Rebuild(context.Context) error
+		Pause(context.Context) error
+		Resume(context.Context) error
+		Clear(context.Context) error
+	}
+	applyLifecycle := func(fn func(lifecycleStore) error) error {
+		if applyDoc && svc.Search.Docs != nil {
+			if e := fn(svc.Search.Docs); e != nil {
+				return e
+			}
+		}
+		if applyCode && svc.Search.Code != nil {
+			return fn(svc.Search.Code)
+		}
+		return nil
+	}
+
 	var err error
 	switch action {
 	case leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_REBUILD:
-		if applyDoc && svc.Search.Docs != nil {
-			err = svc.Search.Docs.Rebuild(ctx)
-		}
-		if err == nil && applyCode && svc.Search.Code != nil {
-			err = svc.Search.Code.Rebuild(ctx)
-		}
+		err = applyLifecycle(func(st lifecycleStore) error { return st.Rebuild(ctx) })
 	case leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_PAUSE:
-		if applyDoc && svc.Search.Docs != nil {
-			err = svc.Search.Docs.Pause(ctx)
-		}
-		if err == nil && applyCode && svc.Search.Code != nil {
-			err = svc.Search.Code.Pause(ctx)
-		}
+		err = applyLifecycle(func(st lifecycleStore) error { return st.Pause(ctx) })
 	case leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_RESUME:
-		if applyDoc && svc.Search.Docs != nil {
-			err = svc.Search.Docs.Resume(ctx)
-		}
-		if err == nil && applyCode && svc.Search.Code != nil {
-			err = svc.Search.Code.Resume(ctx)
-		}
+		err = applyLifecycle(func(st lifecycleStore) error { return st.Resume(ctx) })
 	case leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_CLEAR:
-		if applyDoc && svc.Search.Docs != nil {
-			err = svc.Search.Docs.Clear(ctx)
-		}
-		if err == nil && applyCode && svc.Search.Code != nil {
-			err = svc.Search.Code.Clear(ctx)
-		}
+		err = applyLifecycle(func(st lifecycleStore) error { return st.Clear(ctx) })
 	case leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_FORGET_ROOT:
 		if strings.TrimSpace(r.GetRootPath()) == "" {
 			sendInvalidArgument(sender, "root_path is required for FORGET_ROOT")
@@ -695,7 +687,10 @@ func (svc *Service) handleManageSearchIndex(ctx context.Context, caller channel.
 		sendInvalidArgument(sender, err.Error())
 		return
 	}
+	docStore, codeStore, domains := svc.collectSearchIndexStatus(ctx, caller)
 	sendProtoResponse(sender, &leapmuxv1.ManageSearchIndexResponse{
-		Domains: svc.collectSearchIndexStatus(ctx, caller),
+		DocStore:  docStore,
+		CodeStore: codeStore,
+		Domains:   domains,
 	})
 }

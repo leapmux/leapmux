@@ -177,37 +177,37 @@ func joinOpenCodeParagraphs(a, b string) string {
 	}
 }
 
-func opencodeToolKind(name string) string {
+func opencodeToolKind(name string) contracts.ToolKind {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return ""
 	}
 	switch trimmed {
 	case contracts.OpenCodeNativeToolShell, "execute":
-		return "execute"
+		return contracts.ToolKindExecute
 	case "read":
-		return "read"
+		return contracts.ToolKindRead
 	case "edit":
-		return "edit"
+		return contracts.ToolKindEdit
 	case "write":
-		return "write"
+		return contracts.ToolKindWrite
 	case "grep":
-		return "grep"
+		return contracts.ToolKindGrep
 	case "glob":
-		return "glob"
+		return contracts.ToolKindGlob
 	case "webfetch":
-		return "fetch"
+		return contracts.ToolKindFetch
 	case "websearch":
-		return "web_search"
+		return contracts.ToolKindWebSearch
 	case contracts.OpenCodeNativeToolSubagent:
-		return "agent"
+		return contracts.ToolKindAgent
 	case contracts.OpenCodeNativeToolTodoWrite:
-		return "todo"
+		return contracts.ToolKindTodo
 	case "question":
-		return "question"
+		return contracts.ToolKindQuestion
 	case "skill":
-		return "skill"
+		return contracts.ToolKindSkill
 	default:
-		return "mcp"
+		return contracts.ToolKindMCP
 	}
 }

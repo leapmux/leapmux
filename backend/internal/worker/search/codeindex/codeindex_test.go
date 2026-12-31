@@ -18,6 +18,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/search/codeindex"
+	"github.com/leapmux/leapmux/internal/worker/search/query"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
@@ -1009,4 +1010,78 @@ func TestDeepReviewClusterBRegressions(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, res.Matches, 1, "nested refs/heads/feat/nested update must invalidate stale index")
 	})
+}
+
+func TestSearchRoots_BooleanFileLevelAndIndexParity_Altitude1(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+
+	// Cross-line AND: foo on line 1, bar on line 5.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "cross_line.go"), []byte("package p\n// foo here\n// middle\n// middle\n// bar here\n"), 0o600))
+	// File with oauth AND mock on different lines: oauth -mock must exclude the whole file.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "oauth_mock.go"), []byte("package p\n// mock helper\n// oauth token\n"), 0o600))
+	// File with only oauth: oauth -mock must keep this file.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "oauth_real.go"), []byte("package p\n// oauth live client\n"), 0o600))
+	// Regex + CJK + stemming check files.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "regex_ok.go"), []byte("package p\n// foo err_404\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "cjk_only.go"), []byte("package p\n// 인증 서비스\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "stem_check.go"), []byte("package p\n// foo running\n"), 0o600))
+	// >50 foo-only lines followed by bar on line 60: MaxPerFile must not hide the file.
+	var manyFoo strings.Builder
+	manyFoo.WriteString("package p\n")
+	for range 55 {
+		manyFoo.WriteString("// foo line\n")
+	}
+	manyFoo.WriteString("// bar tail\n")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "many_foo.go"), []byte(manyFoo.String()), 0o600))
+
+	unindexed := codeindex.NewStore("")
+	indexed := codeindex.NewStore(t.TempDir())
+	defer func() { _ = indexed.Close() }()
+	require.NoError(t, indexed.ApplyOwner(ctx, "user-1"))
+	require.NoError(t, indexed.PromoteRoot(ctx, root))
+
+	matchedFiles := func(store *codeindex.Store, rawQuery string) []string {
+		parsed := query.Parse(rawQuery)
+		require.Empty(t, parsed.Error, "query %q", rawQuery)
+		res, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
+			Roots:      []string{root},
+			Expr:       parsed.Expr,
+			MaxMatches: 500,
+			MaxPerFile: 50,
+		})
+		require.NoError(t, err, "query %q", rawQuery)
+		seen := make(map[string]struct{})
+		var files []string
+		for _, m := range res.Matches {
+			if _, ok := seen[m.RelPath]; !ok {
+				seen[m.RelPath] = struct{}{}
+				files = append(files, m.RelPath)
+			}
+		}
+		return files
+	}
+
+	cases := []struct {
+		name      string
+		query     string
+		wantFiles []string
+	}{
+		{"cross-line AND and >50 foo lines", "foo bar", []string{"cross_line.go", "many_foo.go"}},
+		{"file-level NOT across lines", "oauth -mock", []string{"oauth_real.go"}},
+		{"OR union", "oauth_real OR 인증", []string{"cjk_only.go"}},
+		{"AND with regex", `foo /err_\d+/`, []string{"regex_ok.go"}},
+		{"OR with CJK", "oauth OR 인증", []string{"oauth_mock.go", "oauth_real.go", "cjk_only.go"}},
+		{"no accidental stemming", "foo runs", nil},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotUnindexed := matchedFiles(unindexed, tc.query)
+			gotIndexed := matchedFiles(indexed, tc.query)
+			assert.ElementsMatch(t, tc.wantFiles, gotUnindexed, "unindexed %q", tc.query)
+			assert.ElementsMatch(t, tc.wantFiles, gotIndexed, "indexed %q", tc.query)
+		})
+	}
 }

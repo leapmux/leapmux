@@ -4,12 +4,15 @@ import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bufferStreamHandle } from '~/api/streamBuffer'
+import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import {
+  SearchCaseMode,
   SearchCorpusStatsSchema,
   SearchDomain,
   SearchHitsBatchSchema,
   SearchHitSchema,
   SearchHitStatsSchema,
+  SearchQueryMode,
   SearchSort,
   SearchStreamEndSchema,
   SearchStreamEventSchema,
@@ -572,6 +575,65 @@ describe('search.store', () => {
 
       expect(store.coverage().complete).toBe(false)
       expect(store.coverage().warnings).toContain('2 offline Worker(s) not searched')
+      dispose()
+    })
+  })
+
+  it('forwards inline case, word, exact, sort, repo, and role filters via SearchQueryMode (ALTITUDE-9 / DESIGN-8)', async () => {
+    await createRoot(async (dispose) => {
+      let seenChatReq: unknown
+      let seenCodeReq: unknown
+      let seenMemReq: unknown
+      const endStream = () => makeMockStream([
+        create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+      ])
+      const store = createSearchStore({
+        debounceMs: 0,
+        getContext: () => ({
+          activeWorkspaceId: 'ws-1',
+          activeWorkingDir: '/repo/default',
+          onlineWorkerIds: ['w1'],
+          offlineWorkerIds: [],
+          workspaceRootsByWorker: new Map([['w1', ['/repo/default']]]),
+        }),
+        transport: {
+          streamTranscripts: async (_w, req) => {
+            seenChatReq = req
+            return endStream()
+          },
+          streamCode: async (_w, req) => {
+            seenCodeReq = req
+            return endStream()
+          },
+          streamMemory: async (_w, req) => {
+            seenMemReq = req
+            return endStream()
+          },
+          streamArtifacts: async () => endStream(),
+          streamReviews: async () => endStream(),
+          streamAutomations: async () => endStream(),
+        },
+      })
+
+      store.setRawQuery('case:sensitive word:true sort:newest role:user -role:system repo:/repo/custom needle', true)
+      await vi.waitFor(() => expect(store.loading()).toBe(false))
+
+      expect(seenChatReq).toMatchObject({
+        common: expect.objectContaining({
+          caseMode: SearchCaseMode.SENSITIVE,
+          wholeWord: true,
+          sort: SearchSort.NEWEST,
+          queryMode: SearchQueryMode.QUERY,
+        }),
+        roles: [MessageSource.USER],
+        excludeRoles: [MessageSource.LEAPMUX],
+      })
+      expect(seenCodeReq).toMatchObject({
+        roots: ['/repo/custom'],
+      })
+      expect(seenMemReq).toMatchObject({
+        levels: ['repo:/repo/custom'],
+      })
       dispose()
     })
   })

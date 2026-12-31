@@ -98,37 +98,37 @@ func extractACPPlanParts(frame map[string]json.RawMessage) []agent.SearchPart {
 		{
 			Field:    agent.SearchFieldToolCall,
 			Text:     providerkit.JoinSearchLines(contracts.ACPUpdatePlan, joined),
-			ToolKind: "todo",
+			ToolKind: contracts.ToolKindTodo,
 		},
 		{
 			Field:    agent.SearchFieldToolOutput,
 			Text:     joined,
-			ToolKind: "todo",
+			ToolKind: contracts.ToolKindTodo,
 		},
 	}
 }
 
-func normalizeACPToolKind(raw string) string {
+func normalizeACPToolKind(raw string) contracts.ToolKind {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "execute", "command", "bash", "shell":
-		return "execute"
+		return contracts.ToolKindExecute
 	case "read":
-		return "read"
+		return contracts.ToolKindRead
 	case "edit":
-		return "edit"
+		return contracts.ToolKindEdit
 	case "write":
-		return "write"
+		return contracts.ToolKindWrite
 	case "delete":
-		return "delete"
+		return contracts.ToolKindDelete
 	case "move":
-		return "move"
+		return contracts.ToolKindMove
 	case "search":
-		return "search"
+		return contracts.ToolKindSearch
 	case "fetch":
-		return "fetch"
+		return contracts.ToolKindFetch
 	case "think":
-		return "think"
+		return contracts.ToolKindThink
 	default:
-		return "other"
+		return contracts.ToolKindOther
 	}
 }

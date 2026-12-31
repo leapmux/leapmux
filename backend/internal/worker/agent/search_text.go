@@ -30,7 +30,7 @@ type SearchPart struct {
 	PartID    string
 	Field     string
 	Text      string
-	ToolKind  string
+	ToolKind  contracts.ToolKind
 	SpanID    string
 	Truncated bool
 }

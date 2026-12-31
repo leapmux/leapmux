@@ -5,6 +5,7 @@ import { PaneFindBar, paneFindBarTextActionButton } from '~/components/common/Pa
 import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
 import {
   SearchCaseMode,
+  SearchQueryMode,
   SearchResultMode,
   SearchSort,
 } from '~/generated/proto/leapmux/v1/search_pb'
@@ -23,6 +24,7 @@ export interface ChatFindLiveMessage {
   readonly seq: bigint
   readonly id: string
   readonly text: string
+  readonly partField?: string | undefined
 }
 
 export interface ChatFindBarProps {
@@ -126,7 +128,7 @@ export function ChatFindBar(props: ChatFindBarProps) {
             seq: msg.seq,
             messageId: msg.id,
             partId: '',
-            partField: 'reply',
+            partField: msg.partField ?? '',
             matchCount: hits.length,
           }
           mergedByKey.set(matchKey(item), item)
@@ -176,8 +178,7 @@ export function ChatFindBar(props: ChatFindBarProps) {
         {
           common: {
             rawQuery: trimmed,
-            regex: Boolean(opts.regex),
-            literal: !opts.regex,
+            queryMode: opts.regex ? SearchQueryMode.REGEX : SearchQueryMode.LITERAL,
             caseMode: opts.caseSensitive ? SearchCaseMode.SENSITIVE : SearchCaseMode.INSENSITIVE,
             wholeWord: Boolean(opts.wholeWord),
             sort: SearchSort.SOURCE,

@@ -124,11 +124,15 @@ func TestSearchStatusAndRebuildCommands(t *testing.T) {
 			switch method {
 			case leapmuxv1connect.WorkerSearchServiceGetSearchIndexStatusProcedure:
 				writeProtoResponse(w, &leapmuxv1.GetSearchIndexStatusResponse{
-					Domains: []*leapmuxv1.SearchIndexDomainStatus{{
-						Domain:          leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
+					DocStore: &leapmuxv1.SearchIndexStoreStatus{
 						State:           leapmuxv1.SearchIndexState_SEARCH_INDEX_STATE_READY,
-						DocCount:        42,
+						DiskBytes:       4096,
+						QuotaBytes:      512 * 1024 * 1024,
 						ProgressPercent: 100,
+					},
+					Domains: []*leapmuxv1.SearchIndexDomainStatus{{
+						Domain:   leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
+						DocCount: 42,
 					}},
 				})
 			case leapmuxv1connect.WorkerSearchServiceManageSearchIndexProcedure:
@@ -136,10 +140,12 @@ func TestSearchStatusAndRebuildCommands(t *testing.T) {
 				require.NoError(t, proto.Unmarshal(payload, &req))
 				lastAction = req.GetAction()
 				writeProtoResponse(w, &leapmuxv1.ManageSearchIndexResponse{
-					Domains: []*leapmuxv1.SearchIndexDomainStatus{{
-						Domain: leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
+					CodeStore: &leapmuxv1.SearchIndexStoreStatus{
 						State:  leapmuxv1.SearchIndexState_SEARCH_INDEX_STATE_PAUSED,
 						Paused: true,
+					},
+					Domains: []*leapmuxv1.SearchIndexDomainStatus{{
+						Domain: leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
 					}},
 				})
 			default:

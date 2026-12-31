@@ -1,0 +1,146 @@
+{
+  "_readme": "Shared 23-key search filter translation conformance vectors verified identically by Go CLI (backend/internal/cli/control/cmd) and TypeScript frontend (frontend/src/lib/search/filterTranslator.ts). Keep every key in contracts/search.json covered.",
+  "now_rfc3339": "2026-06-15T12:00:00.000Z",
+  "cases": [
+    {
+      "name": "empty query produces zeroed defaults",
+      "input": "plain needle",
+      "expect": {}
+    },
+    {
+      "name": "domain aliases deduplication and unknown domain reporting",
+      "input": "type:chat type:file type:files type:code type:artifacts type:memories type:reviews type:automations type:bogus needle",
+      "expect": {
+        "domains": ["chat", "code", "artifact", "memory", "review", "automation"],
+        "unknown_domains": ["bogus"]
+      }
+    },
+    {
+      "name": "transcript parts and roles with negation",
+      "input": "in:reply part:tool_output in:reply role:user role:assistant -role:leapmux needle",
+      "expect": {
+        "parts": ["reply", "tool_output"],
+        "roles": ["user", "agent"],
+        "exclude_roles": ["system"]
+      }
+    },
+    {
+      "name": "unknown positive role sets invalid_role while unknown negated role is ignored",
+      "input": "role:alien -role:ghost needle",
+      "expect": {
+        "invalid_role": true
+      }
+    },
+    {
+      "name": "scope filters worker workspace agent provider with last-value-wins workspace",
+      "input": "worker:w1 worker:w2 worker:w1 workspace:ws-old workspace:ws-new agent:ag-1 agent:ag-2 provider:claude provider:copilot provider:antigravity provider:codex provider:unknown_p needle",
+      "expect": {
+        "workers": ["w1", "w2"],
+        "workspace": "ws-new",
+        "agents": ["ag-1", "ag-2"],
+        "providers": ["claude_code", "github_copilot", "antigravity_cli", "codex"],
+        "unknown_providers": ["unknown_p"]
+      }
+    },
+    {
+      "name": "repo path and symbolic repo branch path ext lang filters",
+      "input": "repo:/work/app repo:github.com/acme/api branch:main branch:feat/search path:src/** -path:vendor/** ext:go ext:.ts -ext:test.ts lang:go lang:ts needle",
+      "expect": {
+        "repos": ["/work/app", "github.com/acme/api"],
+        "repo_roots": ["/work/app"],
+        "branch": "feat/search",
+        "paths": ["src/**"],
+        "include_globs": ["src/**", "**/*.go", "**/*.ts"],
+        "exclude_globs": ["vendor/**", "**/*.test.ts"],
+        "languages": ["go", "ts"],
+        "levels": ["repo:/work/app", "repo:github.com/acme/api"]
+      }
+    },
+    {
+      "name": "artifact kinds md alias deduplication versions and memory levels",
+      "input": "kind:md kind:markdown kind:html kind:pdf versions:all level:user level:workspace:ws-1 needle",
+      "expect": {
+        "artifact_kinds": ["markdown", "html", "pdf"],
+        "all_versions": true,
+        "levels": ["user", "workspace:ws-1"]
+      }
+    },
+    {
+      "name": "relative since and before durations with d w h m s units and last-value-wins",
+      "input": "since:2w since:7d before:24h needle",
+      "expect": {
+        "since_rfc3339": "2026-06-08T12:00:00.000Z",
+        "before_rfc3339": "2026-06-14T12:00:00.000Z"
+      }
+    },
+    {
+      "name": "calendar date and RFC3339 timestamps",
+      "input": "since:2026-01-01 before:2026-12-31T23:59:59Z needle",
+      "expect": {
+        "since_rfc3339": "2026-01-01T00:00:00.000Z",
+        "before_rfc3339": "2026-12-31T23:59:59.000Z"
+      }
+    },
+    {
+      "name": "minutes and seconds relative durations",
+      "input": "since:30m before:45s needle",
+      "expect": {
+        "since_rfc3339": "2026-06-15T11:30:00.000Z",
+        "before_rfc3339": "2026-06-15T11:59:15.000Z"
+      }
+    },
+    {
+      "name": "invalid since and before report raw strings",
+      "input": "since:notadate before:+5h needle",
+      "expect": {
+        "invalid_since": "notadate",
+        "invalid_before": "+5h"
+      }
+    },
+    {
+      "name": "all is flags including superseded noignore and definition",
+      "input": "is:archived is:closed is:hidden is:deleted is:superseded is:noignore is:definition needle",
+      "expect": {
+        "include_archived": true,
+        "include_closed": true,
+        "include_hidden": true,
+        "include_deleted": true,
+        "include_superseded": true,
+        "no_ignore": true,
+        "is_definition": true
+      }
+    },
+    {
+      "name": "is unignored alias maps to no_ignore",
+      "input": "is:unignored needle",
+      "expect": {
+        "no_ignore": true
+      }
+    },
+    {
+      "name": "case word exact and sort modifiers with last-value-wins",
+      "input": "case:insensitive case:sensitive word:false word:true sort:oldest sort:newest needle",
+      "expect": {
+        "case_mode": "sensitive",
+        "whole_word": true,
+        "sort": "newest"
+      }
+    },
+    {
+      "name": "exact true enables whole_word and case ignore maps to insensitive",
+      "input": "case:ignore exact:true sort:source needle",
+      "expect": {
+        "case_mode": "insensitive",
+        "whole_word": true,
+        "sort": "source"
+      }
+    },
+    {
+      "name": "invalid sort reports raw string",
+      "input": "sort:random needle",
+      "expect": {
+        "invalid_sort": "random"
+      }
+    }
+  ]
+}

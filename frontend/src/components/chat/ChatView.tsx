@@ -6,6 +6,7 @@ import type { SeekOutcome } from './chatSeek'
 import type { MessageBubbleHost } from './MessageBubble'
 import type { MessageContextResolver } from './messageContextResolver'
 import type { MessageUiKey } from './messageUiKeys'
+import type { ChatRow } from './model/row'
 import type { RenderReadiness } from './renderReadiness'
 import type { ChatHistoryBridge, StepTarget } from './timeline/chatNavigator'
 import type { ChatTimelineSource } from './timeline/createChatTimeline'
@@ -45,6 +46,7 @@ import { usePreferences } from '~/context/PreferencesContext'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { messageSpanIdentity } from '~/lib/messageSpan'
+import { SEARCH_PART_FIELD } from '~/lib/search/chatPartFields'
 import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { searchStore } from '~/stores/search.store'
@@ -172,7 +174,7 @@ export interface ChatScrollApi {
   navigateBack: () => void
   jumpToMessage?: (seq: bigint, messageId: string, options?: { recordHistory?: boolean }) => Promise<'found' | 'missing' | 'interrupted'>
   seekFromHistory?: (position: ChatHistoryPosition, signal: AbortSignal) => Promise<SeekOutcome>
-  revealSearchMatch?: (seq: bigint, messageId: string, partId?: string, query?: string, options?: { recordHistory?: boolean }) => Promise<'found' | 'missing' | 'interrupted'>
+  revealSearchMatch?: (seq: bigint, messageId: string, partId?: string, query?: string, partField?: string, options?: { recordHistory?: boolean }) => Promise<'found' | 'missing' | 'interrupted'>
   openFind?: (initialQuery?: string) => void
   noteReaderInput: () => void
 }
@@ -572,15 +574,60 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     autoExpandedByFind.clear()
   }
 
-  const autoExpandMessageForFind = (messageId: string, partId?: string): void => {
-    const keysToExpand: MessageUiKey[] = [
-      MESSAGE_UI_KEY.THINKING,
-      MESSAGE_UI_KEY.TOOL_RESULT_EXPANDED,
-      MESSAGE_UI_KEY.PLAN_EXECUTION,
-    ]
-    if (partId && partId.includes('prompt')) {
-      keysToExpand.push(MESSAGE_UI_KEY.AGENT_PROMPT)
+  const expandKeysForSearchPartField = (partField?: string): readonly MessageUiKey[] => {
+    switch (partField) {
+      case SEARCH_PART_FIELD.THINKING:
+        return [MESSAGE_UI_KEY.THINKING]
+      case SEARCH_PART_FIELD.PLAN:
+        return [MESSAGE_UI_KEY.PLAN_EXECUTION]
+      case SEARCH_PART_FIELD.TOOL_CALL:
+        return REQUEST_ROW_EXPAND_KEYS
+      case SEARCH_PART_FIELD.TOOL_OUTPUT:
+      case SEARCH_PART_FIELD.ERROR:
+      case SEARCH_PART_FIELD.NOTIFICATION:
+        return [MESSAGE_UI_KEY.TOOL_RESULT_EXPANDED]
+      case SEARCH_PART_FIELD.REPLY:
+      case SEARCH_PART_FIELD.PROMPT:
+        return []
+      default:
+        return [
+          MESSAGE_UI_KEY.THINKING,
+          MESSAGE_UI_KEY.TOOL_RESULT_EXPANDED,
+          MESSAGE_UI_KEY.PLAN_EXECUTION,
+          MESSAGE_UI_KEY.AGENT_PROMPT,
+        ]
     }
+  }
+
+  const liveSearchPartFieldForRow = (row: ChatRow | null | undefined): string => {
+    if (!row)
+      return ''
+    switch (row.kind) {
+      case 'assistant-thinking':
+        return SEARCH_PART_FIELD.THINKING
+      case 'plan-execution':
+      case 'assistant-plan':
+        return SEARCH_PART_FIELD.PLAN
+      case 'tool':
+        return rowDrawsResult(row) ? SEARCH_PART_FIELD.TOOL_OUTPUT : SEARCH_PART_FIELD.TOOL_CALL
+      case 'notification':
+      case 'artifactPublication':
+      case 'artifactGroupPublication':
+        return SEARCH_PART_FIELD.NOTIFICATION
+      case 'user':
+      case 'control-response':
+        return SEARCH_PART_FIELD.PROMPT
+      case 'assistant-text':
+        return SEARCH_PART_FIELD.REPLY
+      default:
+        return ''
+    }
+  }
+
+  const autoExpandMessageForFind = (messageId: string, partField?: string): void => {
+    const keysToExpand = expandKeysForSearchPartField(partField)
+    if (keysToExpand.length === 0)
+      return
     const defaultCtx = { expandAgentThoughts: prefs.expandAgentThoughts() }
     let expandedAny = false
     for (const key of keysToExpand) {
@@ -1265,6 +1312,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
           seq: entry.message.seq,
           id: entry.message.id,
           text,
+          partField: liveSearchPartFieldForRow(row),
         })
       }
     }
@@ -1862,8 +1910,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
             return scroll.jumpToSeq(BigInt(position.seq), undefined, undefined, signal)
         }
       },
-      revealSearchMatch: async (seq, messageId, partId, query, options) => {
-        autoExpandMessageForFind(messageId, partId)
+      revealSearchMatch: async (seq, messageId, _partId, query, partField, options) => {
+        autoExpandMessageForFind(messageId, partField)
         const outcome = await timeline.navigator.jumpToLoadedMessage(seq, () => scroll.jumpToLoadedMessage(seq, messageId), options)
         setActiveSearchMatchSeq(seq)
         if (query !== undefined) {
@@ -1996,7 +2044,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               setActiveSearchMatchSeq(match.seq)
               setActiveFindQuery(q)
               setActiveFindOpts(opts)
-              autoExpandMessageForFind(match.messageId, match.partId)
+              autoExpandMessageForFind(match.messageId, match.partField)
               void Promise.resolve(timeline.navigator.jumpTo(match.seq)).finally(() => {
                 setFindHighlightTick(t => t + 1)
               })
