@@ -100,13 +100,10 @@ export const gridRow = style({
   paddingBlock: '1px',
 })
 
-export const cell = style([
+const gridCell = style([
   choice,
   {
-    'width': 'min(36px, 100%)',
     'height': '36px',
-    'lineHeight': 1,
-    'fontSize': '22px',
     'borderRadius': 'var(--radius-medium)',
     'selectors': {
       '&[aria-selected="true"]': {
@@ -116,12 +113,31 @@ export const cell = style([
     },
     '@media': {
       '(pointer: coarse), (max-width: 640px)': {
-        width: 'min(42px, 100%)',
         height: '42px',
       },
     },
   },
 ])
+
+export const emojiCell = style([gridCell, {
+  'width': 'min(36px, 100%)',
+  'lineHeight': 1,
+  'fontSize': '22px',
+  '@media': {
+    '(pointer: coarse), (max-width: 640px)': {
+      width: 'min(42px, 100%)',
+    },
+  },
+}])
+
+export const unicodeCell = style([gridCell, {
+  boxSizing: 'border-box',
+  width: '100%',
+  fontSize: '18px',
+  lineHeight: 1.4,
+  // The symbol font draws arrows just below the center of its line box.
+  paddingBottom: '2px',
+}])
 
 export const empty = style({
   display: 'flex',

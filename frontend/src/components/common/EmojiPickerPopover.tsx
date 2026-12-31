@@ -333,7 +333,7 @@ export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
                       tabIndex={-1}
                       aria-label={label(item())}
                       aria-selected={isActive(index)}
-                      class={styles.cell}
+                      class={emojiMode() ? styles.emojiCell : styles.unicodeCell}
                       onPointerMove={() => setActive(index)}
                       onFocus={() => setActive(index)}
                       onMouseDown={event => event.preventDefault()}

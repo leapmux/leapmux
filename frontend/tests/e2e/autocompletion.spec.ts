@@ -291,6 +291,65 @@ test.describe('Autocompletion and Command Palette skills', () => {
     await expect(draft).toBeFocused()
   })
 
+  test('centers long Unicode arrows inside their selected cells', async ({ page, completionSession: _session }) => {
+    await focusComposer(page)
+    await page.keyboard.press(`${platformModifier(process.platform)}+Alt+Period`)
+    const picker = page.getByTestId('emoji-picker')
+    await picker.getByRole('tab', { name: 'Arrows' }).click()
+    for (const arrow of ['⟶', '⟺']) {
+      const cell = picker.getByRole('gridcell').filter({ hasText: arrow })
+      await cell.hover()
+      await expect(cell).toHaveAttribute('aria-selected', 'true')
+      expect(await cell.textContent()).toBe(arrow)
+      const box = (await cell.boundingBox())!
+      const x = Math.round(box.x)
+      const y = Math.round(box.y)
+      const clip = { x, y, width: Math.round(box.x + box.width) - x, height: Math.round(box.y + box.height) - y }
+      // Measure painted pixels. A text range includes the font's ascent and descent.
+      const png = await page.screenshot({ clip, scale: 'css', animations: 'disabled' })
+      const ink = await page.evaluate(async (encoded) => {
+        const bytes = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0))
+        const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+        const { width, height } = image
+        const ctx = new OffscreenCanvas(width, height).getContext('2d')!
+        ctx.drawImage(image, 0, 0)
+        image.close()
+        const { data } = ctx.getImageData(0, 0, width, height)
+        const background = 4 * (width + Math.floor(width / 2))
+        let left = width
+        let right = width
+        let top = height
+        let bottom = height
+        // Skip the rounded corners and ignore faint antialiasing at the edges.
+        for (let row = 4; row < height - 4; row++) {
+          for (let col = 0; col < width; col++) {
+            const pixel = 4 * (row * width + col)
+            if (Math.max(
+              Math.abs(data[pixel]! - data[background]!),
+              Math.abs(data[pixel + 1]! - data[background + 1]!),
+              Math.abs(data[pixel + 2]! - data[background + 2]!),
+            ) < 48) {
+              continue
+            }
+            left = Math.min(left, col)
+            right = Math.min(right, width - 1 - col)
+            top = Math.min(top, row)
+            bottom = Math.min(bottom, height - 1 - row)
+          }
+        }
+        return { left, right, top, bottom, width: width - left - right, height: height - top - bottom }
+      }, png.toString('base64'))
+      expect(ink.width).toBeGreaterThan(0)
+      expect(ink.height).toBeGreaterThan(0)
+      expect(Math.min(ink.left, ink.right)).toBeGreaterThanOrEqual(4)
+      expect(Math.abs(ink.left - ink.right)).toBeLessThanOrEqual(2)
+      expect(Math.abs(ink.top - ink.bottom)).toBeLessThanOrEqual(3)
+      expect(await cell.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+      await expect(cell).toHaveCSS('font-size', '18px')
+      expect(box.width).toBeCloseTo(await cell.evaluate(el => el.parentElement!.clientWidth / 8), 0)
+    }
+  })
+
   test('opens the Unicode grid from the shortcut and switches modes without losing the selection', async ({ page, completionSession: _session }) => {
     const editor = await focusComposer(page)
     await page.keyboard.type('A?B')
