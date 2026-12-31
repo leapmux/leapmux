@@ -430,3 +430,42 @@ func TestOpenCodeCommandCatalogEnvelope(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenCodeCatalogDistinguishesUnavailableAndEmpty(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"absent", "{}"},
+		{"null", `{"data":null}`},
+		{"malformed", `{"data":"invalid"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var available atomic.Bool
+			rpc := openCodeTestRPC(t, func(w http.ResponseWriter, _ *http.Request) {
+				if available.Load() {
+					_, _ = w.Write([]byte(`{"data":[]}`))
+					return
+				}
+				_, _ = w.Write([]byte(tc.body))
+			})
+			sink := &agenttest.Sink{}
+			a := &Agent{rpc: rpc, sink: agent.NewProviderServices(sink)}
+			a.commands.load(t.Context(), rpc, a.sink, false)
+			_, ready, revision := a.LiveCommands(t.Context())
+			assert.False(t, ready)
+			assert.Zero(t, revision)
+			assert.Empty(t, sink.CommandUpdates())
+
+			available.Store(true)
+			a.commands.load(t.Context(), rpc, a.sink, false)
+			entries, ready, revision := a.LiveCommands(t.Context())
+			assert.True(t, ready)
+			assert.Empty(t, entries)
+			assert.EqualValues(t, 1, revision)
+			assert.Len(t, sink.CommandUpdates(), 1)
+		})
+	}
+}

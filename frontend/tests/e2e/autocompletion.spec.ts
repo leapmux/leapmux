@@ -137,6 +137,22 @@ test.describe('Autocompletion and Command Palette skills', () => {
     await page.getByTestId('composer-plus-popover').getByRole('menuitemcheckbox', { name: /^Send with / }).click()
   })
 
+  test('filters mentions from the keyboard without leaving the composer', async ({ page, completionSession: _session }) => {
+    const editor = await focusComposer(page)
+    await page.keyboard.type('@retryInv')
+    const popover = page.getByTestId('completion-popover')
+    await expect(popover.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Alt+ArrowRight')
+    await expect(popover.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true')
+    await expect(popover.getByRole('option', { name: /retryInvoice\.ts/ })).toBeVisible()
+    await expect(editor).toBeFocused()
+    await page.keyboard.press('Alt+ArrowLeft')
+    await expect(popover.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Escape')
+    await expect(popover).toBeHidden()
+    await expect(editor).toContainText('@retryInv')
+  })
+
   test('opens, removes, sends, and quotes mention chips', async ({ page, completionSession, modelScript }) => {
     const { secondAgentId } = completionSession
     const editor = composerEditor(page)

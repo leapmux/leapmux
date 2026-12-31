@@ -515,3 +515,40 @@ func TestFindFilesInvalidationDuringBuild(t *testing.T) {
 	_, hit := cache.get(root)
 	assert.False(t, hit)
 }
+
+func TestFindFilesCachesAllRequestedRoots(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	svc.HomeDir = t.TempDir()
+	var builds atomic.Int32
+	svc.fileFinder.buildFn = func(_ context.Context, root string) (*cachedRootIndex, error) {
+		builds.Add(1)
+		return &cachedRootIndex{
+			root:    root,
+			entries: []indexedFilePath{makeIndexedFilePath("entry.txt", false, false)},
+			builtAt: svc.fileFinder.now(),
+		}, nil
+	}
+	req := &leapmuxv1.FindFilesRequest{}
+	for i := range 18 {
+		dir := filepath.Join(svc.HomeDir, fmt.Sprintf("repo%d", i))
+		require.NoError(t, os.Mkdir(dir, 0o755))
+		if i == 0 {
+			req.RootPath = dir
+		} else {
+			req.AdditionalRoots = append(req.AdditionalRoots, dir)
+		}
+	}
+	// The seventeenth additional root exceeds the request limit. Typing
+	// another character must reuse every index from the first request.
+	for _, query := range []string{"e", "en"} {
+		req.Query = query
+		resp, errs := callFindFiles(t, dispatcher, req)
+		require.Empty(t, errs)
+		require.Len(t, resp.Entries, 17)
+		for i, entry := range resp.Entries {
+			assert.EqualValues(t, i, entry.RootIndex)
+		}
+		assert.EqualValues(t, 17, builds.Load())
+	}
+}

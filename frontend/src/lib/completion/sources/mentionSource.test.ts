@@ -1,6 +1,8 @@
+import type { FindFilesResponse } from '~/generated/proto/leapmux/v1/file_pb'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FindFilesResponseSchema, FoundFileEntrySchema } from '~/generated/proto/leapmux/v1/file_pb'
+import { deferred } from '~/test-support/async'
 import {
   resolveMentionCompletions,
   setCompletionMentionsProviderForTests,
@@ -83,12 +85,33 @@ describe('mentionSource', () => {
     expect(res.items[1]?.insertMention?.href).toContain('dir=C:/repo')
   })
 
-  it('publishes local mentions before the remote request resolves', async () => {
+  it.each(['success', 'failure'])('keeps local mentions available during a remote lookup and after %s', async (outcome) => {
     setCompletionMentionsProviderForTests(() => [{ kind: 'role', id: 'dev', label: 'Developer' }])
+    const response = deferred<FindFilesResponse>()
+    const rpc = vi.fn(() => response.promise)
+    setFindFilesRpcForTests(rpc)
     const publishPartial = vi.fn()
-    const result = resolveMentionCompletions({ trigger: 'mention', prefix: '@', from: 0, to: 1, query: '' }, { workerId: 'w', workingDir: '/src', workerOnline: false }, { category: 'all', publishPartial })
+    const result = resolveMentionCompletions(
+      { trigger: 'mention', prefix: '@', from: 0, to: 1, query: '' },
+      { workerId: 'w', workingDir: '/src', workerName: 'Builder' },
+      { category: 'all', publishPartial },
+    )
+    expect(rpc).toHaveBeenCalledOnce()
     expect(publishPartial).toHaveBeenCalledWith(expect.objectContaining({ items: [expect.objectContaining({ label: 'Developer' })] }))
-    await result
+
+    if (outcome === 'failure') {
+      response.reject(new Error('connection lost'))
+      const final = await result
+      expect(final.items.map(item => item.label)).toEqual(['Developer'])
+      expect(final.statusNote).toBe('Builder is offline')
+      return
+    }
+    response.resolve(create(FindFilesResponseSchema, {
+      entries: [create(FoundFileEntrySchema, { path: 'build.sh', score: 10 })],
+    }))
+    const final = await result
+    expect(final.items.map(item => item.label)).toEqual(['build.sh', 'Developer'])
+    expect(final.statusNote).toBeUndefined()
   })
 
   it('debounces rapid FindFiles queries so aborted keystrokes coalesce into a single RPC', async () => {
