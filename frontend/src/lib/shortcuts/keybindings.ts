@@ -1,11 +1,11 @@
-import type { ContextValue, Keybinding, UserKeybindingOverride } from './types'
+import type { ContextValue, Keybinding, Platform, UserKeybindingOverride } from './types'
 import { createSignal } from 'solid-js'
 import { matchKeybindingPress, parseKeybinding, tinykeys } from 'tinykeys'
 import { createLogger } from '~/lib/logger'
 import { isAltGrPress } from './altGraph'
-import { executeCommand } from './commands'
+import { executeCommand, getCommand } from './commands'
 import { canSatisfyWhen, evaluateWhen, getContext, whenReferencesKey } from './context'
-import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from './defaults'
+import { COMMAND_DEFAULT_WHEN, CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from './defaults'
 import { getPlatform } from './platform'
 
 const log = createLogger('shortcuts')
@@ -51,6 +51,7 @@ const RESERVED_KEYS: ReadonlySet<string> = new Set(['Escape'])
 export function mergeKeybindings(
   defaults: readonly Keybinding[],
   overrides: readonly UserKeybindingOverride[],
+  defaultWhen?: Readonly<Record<string, string>>,
 ): Keybinding[] {
   const overrideMap = new Map<string, UserKeybindingOverride[]>()
   for (const o of overrides) {
@@ -78,7 +79,7 @@ export function mergeKeybindings(
       for (const o of commandOverrides) {
         if (o.key === '')
           continue
-        const when = o.when ?? def.when
+        const when = o.when ?? defaultWhen?.[def.command] ?? def.when
         result.push({
           key: o.key,
           command: def.command,
@@ -89,12 +90,9 @@ export function mergeKeybindings(
         })
       }
     }
-    else if (def.key !== '') {
+    else {
       result.push({ ...def })
     }
-    // An empty default key means the command has NO default chord, and the
-    // entry exists only to declare the `when` clause every user binding of it
-    // inherits above. Emitting it would register a binding on the empty key.
   }
 
   for (const [command, commandOverrides] of overrideMap) {
@@ -103,11 +101,12 @@ export function mergeKeybindings(
     for (const o of commandOverrides) {
       if (o.key === '')
         continue
+      const when = o.when ?? defaultWhen?.[command]
       result.push({
         key: o.key,
         command: o.command,
-        ...(o.when !== undefined
-          ? { when: o.when }
+        ...(when !== undefined
+          ? { when }
           : {}),
       })
     }
@@ -141,7 +140,13 @@ function slotOf(command: string): BindingSlot {
  * workspace slot would bind a second key and leave the default key active.
  */
 export function slotKeybindings(slot: BindingSlot, overrides: readonly UserKeybindingOverride[]): Keybinding[] {
-  return mergeKeybindings(DEFAULT_KEYBINDINGS[slot], overrides.filter(o => slotOf(o.command) === slot))
+  return mergeKeybindings(
+    DEFAULT_KEYBINDINGS[slot],
+    overrides.filter(o => slotOf(o.command) === slot),
+    slot === 'workspace'
+      ? COMMAND_DEFAULT_WHEN
+      : undefined,
+  )
 }
 
 function sameKeys(a: readonly Keybinding[], b: readonly Keybinding[]): boolean {
@@ -314,11 +319,17 @@ export function keyPressMatches(e: KeyboardEvent, key: string): boolean {
   return press !== undefined && rest.length === 0 && matchKeybindingPress(e, press)
 }
 
-/** Check if a key string is a plain function key like F5 or F12. */
-function isPlainFunctionKey(key: string): boolean {
+const DEDICATED_HARDWARE_KEYS: ReadonlySet<string> = new Set([
+  'BrowserBack',
+  'BrowserForward',
+])
+
+/** Check if a key string is a single-chord function key (F1–F12) or dedicated hardware navigation key. */
+function isDedicatedShortcutKey(key: string): boolean {
   const firstChord = key.split(' ')[0] ?? ''
   const parts = firstChord.split('+')
-  return parts.length === 1 && FUNCTION_KEY_RE.test(parts[0] ?? '')
+  const single = parts[0] ?? ''
+  return parts.length === 1 && (FUNCTION_KEY_RE.test(single) || DEDICATED_HARDWARE_KEYS.has(single))
 }
 
 /**
@@ -328,7 +339,7 @@ function isPlainFunctionKey(key: string): boolean {
 export function resolve(bindings: readonly Keybinding[], key: string): string | null {
   const inputFocused = !!getContext('inputFocused')
   const modifier = hasModifier(key)
-  const dedicated = isPlainFunctionKey(key)
+  const dedicated = isDedicatedShortcutKey(key)
 
   for (const binding of bindings) {
     // Non-modifier shortcuts are suppressed when input is focused,
@@ -402,7 +413,7 @@ export function activateBindings(bindings: readonly Keybinding[], slot: BindingS
       if (commandId) {
         e.preventDefault()
         e.stopPropagation()
-        executeCommand(commandId)
+        executeCommand(commandId, { source: 'keyboard', event: e })
       }
     }
   }
@@ -444,19 +455,52 @@ export function unbindAll(slot?: BindingSlot): void {
  * always available.
  */
 export function isCommandAvailable(commandId: string): boolean {
+  const cmd = getCommand(commandId)
+  if (cmd?.paletteAvailable)
+    return cmd.paletteAvailable()
   const own = activeBindings().filter(binding => binding.command === commandId)
   return own.length === 0 || own.some(binding => evaluateWhen(binding.when))
+}
+
+export interface StaticShortcutContextOverrides {
+  platform?: Platform | undefined
+  isDesktop?: boolean | undefined
+  isFirefoxWeb?: boolean | undefined
+}
+
+/**
+ * Resolve the static environment context shared across keybinding hint lookup,
+ * Tauri menu accelerator sync, Keybindings Settings filtering, and the escape guard.
+ */
+export function getStaticShortcutContext(
+  overrides?: StaticShortcutContextOverrides,
+): Record<string, ContextValue> {
+  const ctx: Record<string, ContextValue> = {
+    platform: overrides?.platform ?? getContext('platform') ?? getPlatform(),
+  }
+  const isDesktop = overrides?.isDesktop !== undefined
+    ? overrides.isDesktop
+    : getContext('isDesktop')
+  if (isDesktop !== undefined)
+    ctx.isDesktop = isDesktop
+  const isFirefoxWeb = overrides?.isFirefoxWeb !== undefined
+    ? overrides.isFirefoxWeb
+    : getContext('isFirefoxWeb')
+  if (isFirefoxWeb !== undefined)
+    ctx.isFirefoxWeb = isFirefoxWeb
+  return ctx
 }
 
 /**
  * Get all active key strings for a command ID, preferring currently-enabled
  * bindings. Bindings whose `when` clause cannot hold under the static
  * environment values of `fixedContext` are excluded. By default that is the
- * current platform, so a key of another platform never becomes a hint.
+ * current platform (plus `isDesktop` and `isFirefoxWeb` when set), so keys
+ * from another environment never become hints.
  */
 export function getBindingsForCommand(
   commandId: string,
-  fixedContext: Readonly<Record<string, ContextValue>> = { platform: getContext('platform') ?? getPlatform() },
+  fixedContext: Readonly<Record<string, ContextValue>> = getStaticShortcutContext(),
 ): string[] {
   const active: string[] = []
   const fallback: string[] = []

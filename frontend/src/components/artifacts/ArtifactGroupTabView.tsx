@@ -1,8 +1,10 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactGroupFolderNode, ArtifactGroupLeafNode, ArtifactGroupLeafSelection } from './artifactGroupData'
 import type { ArtifactGroupHeaderAction } from './ArtifactGroupMobileBar'
-import type { ArtifactRevisionMeta, ArtifactViewerHandlers } from './ArtifactTabView'
+import type { ArtifactGroupSelection } from './artifactGroupTreeState'
+import type { ArtifactRevisionMeta, ArtifactScrollHandle, ArtifactScrollRestoreRequest, ArtifactViewerHandlers } from './ArtifactTabView'
 import type { ArtifactAddress, ArtifactGroupAddress, ArtifactGroupNode, ArtifactGroupSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactGroupHistoryHandle, ArtifactGroupSubLocation } from '~/stores/navigationHistory.types'
 import type { ArtifactGroupLeafTarget } from '~/stores/tabMetadata.store'
 import { create } from '@bufbuild/protobuf'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
@@ -12,7 +14,7 @@ import ExternalLink from 'lucide-solid/icons/external-link'
 import Folder from 'lucide-solid/icons/folder'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelLeft from 'lucide-solid/icons/panel-left'
-import { batch, createEffect, createMemo, createSignal, For, Match, on, Show, Switch, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
@@ -21,6 +23,7 @@ import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerSession } from '~/components/common/viewerPosition'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
+import { getStaticShortcutContext } from '~/lib/shortcuts/keybindings'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { sameArtifactAddress } from './artifactData'
@@ -71,6 +74,8 @@ export interface ArtifactGroupTabViewProps extends ArtifactViewerHandlers {
   onRevisionMeta?: ((meta: ArtifactRevisionMeta) => void) | undefined
   onOpenGroupInTab?: ((address: ArtifactGroupAddress, title: string) => void) | undefined
   onOpenStandaloneTab?: ((address: ArtifactAddress, title: string) => void) | undefined
+  onSubLocationChange?: ((sub: ArtifactGroupSubLocation, cause: 'visit' | 'cycle') => void) | undefined
+  onRegisterHistoryHandle?: ((handle: ArtifactGroupHistoryHandle) => (() => void) | void) | undefined
 }
 
 /** The tab of an artifact group: its tree on the left, and its gallery or one artifact on the right. */
@@ -119,6 +124,20 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
   const treeLimit = createMemo(() => groupTreeWidthLimit(groupWidth()))
   let detailElement: HTMLDivElement | undefined
   let treeElement: HTMLElement | undefined
+  let restoringFromHistory = false
+  let scrollHandle: ArtifactScrollHandle | undefined
+  let pendingLeafScroll: ArtifactScrollRestoreRequest | undefined
+  let currentHeadingId: string | undefined
+
+  function emitSubLocation(nextSelection: ArtifactGroupSelection, cause: 'visit' | 'cycle', headingId?: string) {
+    if (restoringFromHistory)
+      return
+    props.onSubLocationChange?.({
+      kind: 'artifact-group',
+      selection: nextSelection,
+      ...(headingId ? { headingId } : {}),
+    }, cause)
+  }
 
   const pendingRequest = () => props.leafTarget ?? undefined
   /** The artifact that somebody asked this tab to show and that it does not show yet. */
@@ -186,21 +205,24 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
       setExpanded(new Set([...current, ...wanted]))
   }
 
-  function showLeaf(leaf: ArtifactGroupLeafNode, revisionId?: string) {
+  function showLeaf(leaf: ArtifactGroupLeafNode, revisionId?: string, cause: 'visit' | 'cycle' = 'visit') {
     const ref = leaf.entry.value.latest?.revision?.ref
     if (!ref)
       return
+    const nextSelection: ArtifactGroupSelection = {
+      kind: 'leaf',
+      artifactId: ref.artifactId,
+      revisionId: revisionId || ref.revisionId,
+      relativePath: leaf.relativePath,
+    }
+    emitSubLocation(nextSelection, cause)
+    currentHeadingId = undefined
     batch(() => {
       setNotice('')
       const shown = selection()
       if (shown.kind === 'folder')
         setReturnFolder(shown.groupId)
-      setSelection({
-        kind: 'leaf',
-        artifactId: ref.artifactId,
-        revisionId: revisionId || ref.revisionId,
-        relativePath: leaf.relativePath,
-      })
+      setSelection(nextSelection)
       expandTo(leaf.relativePath)
     })
   }
@@ -209,7 +231,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
   function openLeaf(leaf: ArtifactGroupLeafNode, order: readonly string[] | undefined, revisionId?: string) {
     batch(() => {
       setGalleryOrder(order)
-      showLeaf(leaf, revisionId)
+      showLeaf(leaf, revisionId, 'visit')
     })
     focusDetail()
   }
@@ -223,15 +245,18 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
     const folder = groupId === rootId()
       ? undefined
       : findFolder(nodes(), groupId)
+    const nextSelection: ArtifactGroupSelection = folder
+      ? { kind: 'folder', groupId, relativePath: folder.relativePath }
+      : rootSelection()
+    emitSubLocation(nextSelection, 'visit')
+    currentHeadingId = undefined
     batch(() => {
       setNotice('')
       if (previous !== groupId)
         setView(current => ({ ...current, kind: undefined }))
       if (folder)
         expandTo(folder.relativePath)
-      setSelection(folder
-        ? { kind: 'folder', groupId, relativePath: folder.relativePath }
-        : rootSelection())
+      setSelection(nextSelection)
     })
     focusDetail(shown.kind === 'leaf'
       ? shown.artifactId
@@ -252,7 +277,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
     const shown = selection()
     return shown.kind === 'leaf' ? shown.artifactId : undefined
   }, (target) => {
-    showLeaf(target)
+    showLeaf(target, undefined, 'cycle')
     // The browser drops the focus of a button that becomes disabled at the end of the list.
     if (!rootElement.contains(document.activeElement))
       focusDetail()
@@ -387,7 +412,10 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
     if (!ref || shown.kind !== 'leaf')
       return
     if (ref.artifactId === shown.artifactId) {
-      setSelection({ ...shown, revisionId: ref.revisionId })
+      const nextSelection: ArtifactGroupSelection = { ...shown, revisionId: ref.revisionId }
+      emitSubLocation(nextSelection, 'visit')
+      currentHeadingId = undefined
+      setSelection(nextSelection)
       return
     }
     // "Save as Version" can add the version to another artifact.
@@ -397,6 +425,84 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
     else
       props.onOpenStandaloneTab?.(address, '')
   }
+
+  createEffect(() => {
+    const register = props.onRegisterHistoryHandle
+    if (!register)
+      return
+    const handle: ArtifactGroupHistoryHandle = {
+      capture: () => {
+        const shown = selection()
+        const scrollTop = shown.kind === 'leaf' ? scrollHandle?.captureScrollTop() : undefined
+        return {
+          kind: 'artifact-group',
+          selection: shown,
+          ...(currentHeadingId ? { headingId: currentHeadingId } : {}),
+          ...(scrollTop !== undefined ? { scrollTop } : {}),
+        }
+      },
+      restore: (sub) => {
+        restoringFromHistory = true
+        try {
+          currentHeadingId = sub.headingId
+          if (sub.selection.kind === 'folder') {
+            pendingLeafScroll = undefined
+            scrollHandle?.restoreScroll(undefined)
+            const folderTarget = sub.selection
+            const loadedFolder = folderTarget.groupId === rootId()
+              ? undefined
+              : findFolder(nodes(), folderTarget.groupId)
+            batch(() => {
+              setPreviewSelection(undefined)
+              setNotice('')
+              if (loadedFolder)
+                expandTo(loadedFolder.relativePath)
+              else if (folderTarget.relativePath)
+                expandTo(folderTarget.relativePath)
+              setSelection(folderTarget)
+            })
+            return
+          }
+          const leafTarget = sub.selection
+          const loadedLeaf = findLeaf(nodes(), leafTarget.artifactId)
+          batch(() => {
+            setPreviewSelection(undefined)
+            setNotice('')
+            if (loadedLeaf)
+              expandTo(loadedLeaf.relativePath)
+            else if (leafTarget.relativePath)
+              expandTo(leafTarget.relativePath)
+            setSelection(leafTarget)
+          })
+          if (sub.headingId !== undefined || sub.scrollTop !== undefined) {
+            const req: ArtifactScrollRestoreRequest = {
+              revisionId: leafTarget.revisionId,
+              headingId: sub.headingId,
+              scrollTop: sub.scrollTop,
+            }
+            if (scrollHandle) {
+              pendingLeafScroll = undefined
+              scrollHandle.restoreScroll(req)
+            }
+            else {
+              pendingLeafScroll = req
+            }
+          }
+          else {
+            pendingLeafScroll = undefined
+            scrollHandle?.restoreScroll(undefined)
+          }
+        }
+        finally {
+          restoringFromHistory = false
+        }
+      },
+    }
+    const unregister = register(handle)
+    onCleanup(() => {
+      unregister?.()
+    })
+  })
 
   const leafAddress = createMemo(() => {
     const shown = selection()
@@ -423,7 +529,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
         : rootId())
       return
     }
-    handleArtifactStepKey(event, stepping())
+    handleArtifactStepKey(event, stepping(), getStaticShortcutContext().platform === 'mac')
   }
 
   const setFolderExpanded = (groupId: string, open: boolean) => setExpanded((current) => {
@@ -625,6 +731,20 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
                         onOpenStandaloneTab={props.onOpenStandaloneTab}
                         embeddedBreadcrumb={breadcrumb}
                         embeddedStepping={stepping()}
+                        onAnchorJump={(anchor) => {
+                          const shown = selection()
+                          if (shown.kind === 'leaf')
+                            emitSubLocation(shown, 'visit', anchor)
+                          currentHeadingId = anchor
+                        }}
+                        onRegisterScrollHandle={(handle) => {
+                          scrollHandle = handle
+                          if (handle && pendingLeafScroll) {
+                            const req = pendingLeafScroll
+                            pendingLeafScroll = undefined
+                            handle.restoreScroll(req)
+                          }
+                        }}
                       />
                     )}
                   </Match>

@@ -3233,6 +3233,8 @@ export const DESKTOP_RS_EVENT_NAMES = {
   menuShowPreferences: 'EVENT_MENU_SHOW_PREFERENCES',
   menuShowDeveloperTools: 'EVENT_MENU_SHOW_DEVELOPER_TOOLS',
   menuShowTroubleshooting: 'EVENT_MENU_SHOW_TROUBLESHOOTING',
+  menuGoBack: 'EVENT_MENU_GO_BACK',
+  menuGoForward: 'EVENT_MENU_GO_FORWARD',
   tunnelsChanged: 'EVENT_TUNNELS_CHANGED',
   localWorkerStatusChanged: 'EVENT_LOCAL_WORKER_STATUS_CHANGED',
   appConfirmQuit: 'EVENT_APP_CONFIRM_QUIT',
@@ -3245,7 +3247,14 @@ export const DESKTOP_RS_EVENT_NAMES = {
 // #[cfg(target_os = "macos")] code (the native app menu; Linux and Windows
 // render the menu in the webview). Their consts carry a non-macOS
 // dead_code allow so `cargo clippy -D warnings` stays green off macOS.
-export const DESKTOP_RS_MACOS_ONLY_EVENTS = new Set(['menuShowAbout', 'menuShowPreferences', 'menuShowDeveloperTools', 'menuShowTroubleshooting'])
+export const DESKTOP_RS_MACOS_ONLY_EVENTS = new Set([
+  'menuShowAbout',
+  'menuShowPreferences',
+  'menuShowDeveloperTools',
+  'menuShowTroubleshooting',
+  'menuGoBack',
+  'menuGoForward',
+])
 
 export const DESKTOP_TS_EVENT_NAMES = {
   sidecarLog: 'TAURI_EVENT_SIDECAR_LOG',
@@ -3254,12 +3263,32 @@ export const DESKTOP_TS_EVENT_NAMES = {
   menuShowPreferences: 'TAURI_EVENT_MENU_SHOW_PREFERENCES',
   menuShowDeveloperTools: 'TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS',
   menuShowTroubleshooting: 'TAURI_EVENT_MENU_SHOW_TROUBLESHOOTING',
+  menuGoBack: 'TAURI_EVENT_MENU_GO_BACK',
+  menuGoForward: 'TAURI_EVENT_MENU_GO_FORWARD',
   tunnelsChanged: 'TAURI_EVENT_TUNNELS_CHANGED',
   localWorkerStatusChanged: 'TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED',
   appConfirmQuit: 'TAURI_EVENT_APP_CONFIRM_QUIT',
   sshAuthPrompt: 'TAURI_EVENT_SSH_AUTH_PROMPT',
   sshAuthPromptClosed: 'TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED',
   sshAuthStateChanged: 'TAURI_EVENT_SSH_AUTH_STATE_CHANGED',
+}
+
+export const DESKTOP_RS_MENU_ID_NAMES = {
+  showAbout: 'MENU_ID_SHOW_ABOUT',
+  showPreferences: 'MENU_ID_SHOW_PREFERENCES',
+  showDeveloperTools: 'MENU_ID_SHOW_DEVELOPER_TOOLS',
+  showTroubleshooting: 'MENU_ID_SHOW_TROUBLESHOOTING',
+  goBack: 'MENU_ID_GO_BACK',
+  goForward: 'MENU_ID_GO_FORWARD',
+}
+
+export const DESKTOP_TS_MENU_ID_NAMES = {
+  showAbout: 'TAURI_MENU_ID_SHOW_ABOUT',
+  showPreferences: 'TAURI_MENU_ID_SHOW_PREFERENCES',
+  showDeveloperTools: 'TAURI_MENU_ID_SHOW_DEVELOPER_TOOLS',
+  showTroubleshooting: 'TAURI_MENU_ID_SHOW_TROUBLESHOOTING',
+  goBack: 'TAURI_MENU_ID_GO_BACK',
+  goForward: 'TAURI_MENU_ID_GO_FORWARD',
 }
 
 export const DESKTOP_RS_IPC_HEADER_NAMES = {
@@ -3456,6 +3485,17 @@ export function checkDesktop(d) {
     ['DESKTOP_TS_EVENT_NAMES', DESKTOP_TS_EVENT_NAMES],
   ])
   mustBe(
+    d.menuIds && typeof d.menuIds === 'object' && !Array.isArray(d.menuIds),
+    'desktop.json',
+    'menuIds must be an object',
+  )
+  const menuIds = Object.values(d.menuIds)
+  mustBe(new Set(menuIds).size === menuIds.length, 'desktop.json', 'two menu IDs share one name')
+  checkTableCoverage('desktop.json', 'menuIds', Object.keys(d.menuIds), [
+    ['DESKTOP_RS_MENU_ID_NAMES', DESKTOP_RS_MENU_ID_NAMES],
+    ['DESKTOP_TS_MENU_ID_NAMES', DESKTOP_TS_MENU_ID_NAMES],
+  ])
+  mustBe(
     d.ipcHeaders && typeof d.ipcHeaders === 'object' && !Array.isArray(d.ipcHeaders),
     'desktop.json',
     'ipcHeaders must be an object',
@@ -3580,6 +3620,9 @@ export function emitTsDesktop(d) {
   const lines = Object.keys(DESKTOP_TS_EVENT_NAMES)
     .map(k => `export const ${DESKTOP_TS_EVENT_NAMES[k]} = ${jsonString(d.tauriEvents[k])} as const\n`)
     .join('')
+  const menuIds = Object.keys(DESKTOP_TS_MENU_ID_NAMES)
+    .map(k => `export const ${DESKTOP_TS_MENU_ID_NAMES[k]} = ${jsonString(d.menuIds[k])} as const\n`)
+    .join('')
   const ipcHeaders = Object.keys(DESKTOP_TS_IPC_HEADER_NAMES)
     .map(k => `export const ${DESKTOP_TS_IPC_HEADER_NAMES[k]} = ${jsonString(d.ipcHeaders[k])} as const\n`)
     .join('')
@@ -3601,6 +3644,8 @@ export function emitTsDesktop(d) {
 // names from its generated module). The env vars are Rust<->Go only and
 // ride in those outputs.
 ${lines}
+// macOS native menu item IDs shared with the Rust desktop shell.
+${menuIds}
 // Header names of raw Tauri invokes. Rust reads these same generated values.
 ${ipcHeaders}
 // Enum tokens of the Desktop account settings. \`as const\` is what lets the
@@ -3635,6 +3680,9 @@ export function emitRsDesktop(d) {
       return `${attr}pub const ${DESKTOP_RS_EVENT_NAMES[k]}: &str = ${rustString(d.tauriEvents[k])};`
     })
     .join('\n')
+  const menuIds = Object.keys(DESKTOP_RS_MENU_ID_NAMES)
+    .map(k => `#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu uses this item ID"))]\npub const ${DESKTOP_RS_MENU_ID_NAMES[k]}: &str = ${rustString(d.menuIds[k])};`)
+    .join('\n')
   const ipcHeaders = Object.keys(DESKTOP_RS_IPC_HEADER_NAMES)
     .map(k => `pub const ${DESKTOP_RS_IPC_HEADER_NAMES[k]}: &str = ${rustString(d.ipcHeaders[k])};`)
     .join('\n')
@@ -3661,6 +3709,9 @@ ${env}
 
 /// Tauri events this shell emits and the webview subscribes to.
 ${events}
+
+/// macOS native menu item IDs shared with the webview.
+${menuIds}
 
 /// Header names of raw Tauri invokes. The TypeScript sender imports the same
 /// values from its generated desktop contract.

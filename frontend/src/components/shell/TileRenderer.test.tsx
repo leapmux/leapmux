@@ -76,7 +76,7 @@ import { createAgentRestart } from './agentRestart'
 import { DraftLauncherLayer } from './DraftLauncherLayer'
 import { createMobileOverlayState } from './MobileLayout'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
-import { createTileRenderer } from './TileRenderer'
+import { createSurfaceHandleRegistry, createTileRenderer } from './TileRenderer'
 import { TilingLayout } from './TilingLayout'
 import { useLauncher } from './useLauncher'
 import { useVisibleFocusedAttentionAutoAck } from './useVisibleFocusedAttentionAutoAck'
@@ -493,6 +493,7 @@ interface RenderRendererOptions {
   onDirectInput?: NonNullable<Parameters<typeof createTileRenderer>[0]['onDirectInput']>
   storageAccount?: () => StorageAccount | null
   draftCommentJump?: Parameters<typeof createTileRenderer>[0]['draftCommentJump']
+  navigationHistory?: Parameters<typeof createTileRenderer>[0]['navigationHistory']
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
@@ -584,6 +585,9 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         : {}),
       ...(options.openInSystemBrowser
         ? { openInSystemBrowser: options.openInSystemBrowser }
+        : {}),
+      ...(options.navigationHistory
+        ? { navigationHistory: options.navigationHistory }
         : {}),
       ops: {
         agentOps: {
@@ -3122,6 +3126,158 @@ describe('TileRenderer history jumps', () => {
     expect(jumpToOldest).toHaveBeenCalledWith('worker-1', 'a1', signal)
     expect(jumpToLatest).toHaveBeenCalledWith('worker-1', 'a1', signal)
     expect(jumpAroundSeq).toHaveBeenCalledWith('worker-1', 'a1', 5n, signal)
+  })
+
+  it('keeps seeking the revealed agent message when the caller artifact signal aborts after reveal', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const chatStore = createChatStore()
+    s.addAgent('a1', tileId)
+    addTestTab({
+      type: TabType.ARTIFACT,
+      id: 'viewer',
+      tileId,
+      position: 'b',
+      workerId: 'worker-1',
+    })
+    s.metadata.patch('viewer', {
+      artifactAddress: create(ArtifactAddressSchema, {
+        ref: { artifactId: 'report', revisionId: 'v1' },
+        source: {
+          reference: { case: 'tabId', value: 'viewer' },
+        },
+      }),
+    })
+    s.selection.setActive(s.view.getArtifactTab('viewer')!)
+    const jumpToMessage = vi.fn().mockResolvedValue('found')
+    const scrollApi = deferred<() => void>()
+    chatViewState.onScrollApiReady = api => scrollApi.resolve(() => {
+      chatViewState.props?.onScrollApiReady?.({ ...api, jumpToMessage })
+    })
+    onTestFinished(() => {
+      chatViewState.onScrollApiReady = undefined
+    })
+    vi.spyOn(chatStore, 'jumpToMessagesAroundSeq').mockImplementationOnce(async () => {
+      chatStore.setMessages('a1', [
+        makeMessage({
+          id: 'original-message',
+          seq: 5n,
+          source: MessageSource.USER,
+          content: rawContent({ content: 'Source' }),
+        }),
+      ])
+      return true
+    })
+    artifactViewState.props = undefined
+    renderRenderer(s, tileId, { chatStore, onRevealArtifactOrigin: s.selection.setActive })
+    await screen.findByTestId('artifact-reader')
+
+    const callerController = new AbortController()
+    const pending = artifactViewState.props!.backToMessage!('worker-1', 'a1', 5n, 'original-message', callerController.signal)
+    await waitFor(() => expect(s.selection.activeTabForTile(tileId)?.id).toBe('a1'))
+
+    // Simulate a sibling artifact viewer updating its subject after the agent tab is already revealed.
+    callerController.abort()
+    const register = await scrollApi.promise
+    register()
+
+    await expect(pending).resolves.toBe(true)
+    expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith(5n, 'original-message')
+  })
+
+  it('routes cross-tab backToMessage through withArrivalSubLocation and suppresses duplicate chat history recording', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const chatStore = createChatStore()
+    s.addAgent('a1', tileId)
+    addTestTab({ type: TabType.ARTIFACT, id: 'viewer', tileId, position: 'b', workerId: 'worker-1' })
+    s.metadata.patch('viewer', {
+      artifactAddress: create(ArtifactAddressSchema, {
+        ref: { artifactId: 'report', revisionId: 'v1' },
+        source: {
+          reference: { case: 'tabId', value: 'viewer' },
+        },
+      }),
+    })
+    s.selection.setActive(s.view.getArtifactTab('viewer')!)
+
+    const jumpToMessage = vi.fn().mockResolvedValue('found')
+    const scrollApi = deferred<() => void>()
+    chatViewState.onScrollApiReady = api => scrollApi.resolve(() => {
+      chatViewState.props?.onScrollApiReady?.({ ...api, jumpToMessage })
+    })
+    onTestFinished(() => {
+      chatViewState.onScrollApiReady = undefined
+    })
+    vi.spyOn(chatStore, 'jumpToMessagesAroundSeq').mockImplementationOnce(async () => {
+      chatStore.setMessages('a1', [
+        makeMessage({
+          id: 'original-message',
+          seq: 5n,
+          source: MessageSource.USER,
+          content: rawContent({ content: 'Source' }),
+        }),
+      ])
+      return true
+    })
+    const events: string[] = []
+    const withArrivalSubLocationSpy = vi.fn()
+    const onRevealArtifactOrigin = vi.fn((tab: Tab) => {
+      events.push(`reveal:${tab.id}`)
+      s.selection.setActive(tab)
+    })
+    artifactViewState.props = undefined
+    renderRenderer(s, tileId, {
+      chatStore,
+      onRevealArtifactOrigin,
+      navigationHistory: {
+        withArrivalSubLocation: <T,>(tab: Tab, sub: unknown, fn: () => T): T => {
+          withArrivalSubLocationSpy(tab, sub, fn)
+          events.push('withArrivalSubLocation:start')
+          const result = fn()
+          events.push('withArrivalSubLocation:end')
+          return result
+        },
+      },
+    })
+    await screen.findByTestId('artifact-reader')
+
+    const pending = artifactViewState.props!.backToMessage!('worker-1', 'a1', 5n, 'original-message', new AbortController().signal)
+    const register = await scrollApi.promise
+    register()
+
+    await expect(pending).resolves.toBe(true)
+    expect(events).toEqual(['withArrivalSubLocation:start', 'reveal:a1', 'withArrivalSubLocation:end'])
+    expect(withArrivalSubLocationSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'a1' }),
+      { kind: 'chat', position: { kind: 'message', seq: '5', messageId: 'original-message' } },
+      expect.any(Function),
+    )
+    expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith(5n, 'original-message', { recordHistory: false })
+  })
+
+  it('preserves a newer surface handle when an older mount unregisters and resolves undefined after disposal', async () => {
+    const registry = createSurfaceHandleRegistry<{ id: string }>()
+    const first = { id: 'first' }
+    const second = { id: 'second' }
+
+    const unregisterFirst = registry.register('tab-1', first)
+    const unregisterSecond = registry.register('tab-1', second)
+
+    // Stale unmount cleanup from the first mount must not clobber the second mount's handle.
+    expect(unregisterFirst()).toBe(false)
+    expect(registry.get('tab-1')).toBe(second)
+    expect([...registry.values()]).toEqual([second])
+
+    expect(unregisterSecond()).toBe(true)
+    expect(registry.get('tab-1')).toBeUndefined()
+
+    const signal = new AbortController().signal
+    const waiting = registry.waitFor('tab-2', signal)
+    registry.dispose()
+    await expect(waiting).resolves.toBeUndefined()
+    // Calling waitFor after disposal settles immediately instead of hanging forever.
+    await expect(registry.waitFor('tab-2', signal)).resolves.toBeUndefined()
   })
 })
 

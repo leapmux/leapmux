@@ -111,7 +111,7 @@ export function ArtifactDocument(props: {
   onStaticMount?: ((element: HTMLElement | undefined) => void) | undefined
   onContentApplied?: (() => void) | undefined
   openMermaidInTab?: (() => void) | undefined
-  onFragmentNavigation?: (() => void) | undefined
+  onFragmentNavigation?: ((anchor?: string) => void) | undefined
   onOpenInOfflineBrowserTab?: (() => void) | undefined
 }): JSX.Element {
   const revisionId = () => props.body.revision.ref?.revisionId ?? ''
@@ -227,7 +227,7 @@ export function ArtifactDocument(props: {
                 keepPreviousWhileRendering: props.inline !== true,
                 get onContentApplied() { return props.onContentApplied },
                 onAnchorJump: props.onFragmentNavigation
-                  ? () => props.onFragmentNavigation?.()
+                  ? anchor => props.onFragmentNavigation?.(anchor)
                   : undefined,
               }}
             />

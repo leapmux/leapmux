@@ -37,7 +37,7 @@ When you use LeapMux in a web browser, the browser acts on some keys and never p
 | `⌘W` / `Ctrl+W` | Closes the browser tab that shows LeapMux | The **×** on the LeapMux tab |
 | `⇧⌘T` / `Ctrl+Shift+T` | Reopens a browser tab | **Reopen Closed Tab** in the right-click menu of a tab |
 | `⇧⌘N` / `Ctrl+Shift+N` | Opens a private window | **Reopen Closed Tab** in the right-click menu of a tab |
-| `Ctrl+PageUp`, `Ctrl+PageDown` (Windows and Linux) | Changes the browser tab | `Ctrl+[`, `Ctrl+]` |
+| `Ctrl+PageUp`, `Ctrl+PageDown` (Windows and Linux) | Changes the browser tab | `Ctrl+Shift+[`, `Ctrl+Shift+]` |
 
 Firefox also keeps `⇧⌘P` / `Ctrl+Shift+P`, which opens a private window. Press `Shift` twice to open the [command palette](#find-anything-with-the-command-palette) there.
 
@@ -58,6 +58,7 @@ The command palette is one search field for everything that you can open. Press 
 Type a few letters, select an entry with `↑` and `↓`, and press `Enter`. The palette searches these things:
 
 - The approval prompts and the questions that wait for you, in every workspace. An entry opens the tab and shows the prompt. It never answers the prompt.
+- Your recent navigation history, right below the prompts that need you.
 - Your workspaces and open tabs, also the tabs after the ninth one.
 - The files that the active branch changes.
 - The entries of the [shared memory](/docs/workspace/shared-memory/), after you type at least one word.
@@ -132,12 +133,22 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` or `⇧⌘N` | `Ctrl+Shift+T` or `Ctrl+Shift+N` | |
 | Switch to Tab 1 to 9 | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9`, or `Alt+1` to `Alt+9` | Counts tabs in the order shown in the focused tile, including drafts. The digits of the numeric keypad do not work here. |
-| Previous Tab | `⌘[` or `⌘PageUp` | `Ctrl+[` or `Ctrl+PageUp` | |
-| Next Tab | `⌘]` or `⌘PageDown` | `Ctrl+]` or `Ctrl+PageDown` | |
+| Previous Tab | `⇧⌘[` or `⌘PageUp` | `Ctrl+Shift+[` or `Ctrl+PageUp` | In LeapMux Desktop, `Ctrl+Shift+Tab` also steps to the previous tab. |
+| Next Tab | `⇧⌘]` or `⌘PageDown` | `Ctrl+Shift+]` or `Ctrl+PageDown` | In LeapMux Desktop, `Ctrl+Tab` also steps to the next tab. |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Searches all workspaces. Questions and approval prompts come first. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Moves the tab into a floating window, or back into the main window. |
 | Locate Active Tab | Unbound | Unbound | Shows the current tab in the sidebar. |
 | Toggle Pin Tab | Unbound | Unbound | Pins or unpins the active tab. |
+
+### Navigation
+
+| Action | macOS | Windows / Linux | Notes |
+| --- | --- | --- | --- |
+| Go Back | `⌘[`, `⌘←`, `⌃-`, or `BrowserBack` | `Alt+←` or `BrowserBack` | Steps back through visited tabs, workspaces, and places inside tabs. On macOS, `⌘←` works outside text fields, editors, and terminals. |
+| Go Forward | `⌘]`, `⌘→`, `⌃⇧-`, or `BrowserForward` | `Alt+→` or `BrowserForward` | Steps forward through navigation history. On macOS, `⌘→` works outside text fields, editors, and terminals. |
+| Show Navigation History… | Unbound | Unbound | Opens the navigation history list. Right-click or press and hold **Go Back** or **Go Forward** in the title bar to open it with the mouse. |
+
+`BrowserBack` and `BrowserForward` work everywhere except when running LeapMux in Firefox. Mouse Back and Forward buttons work on every platform. On Windows and Linux, `Ctrl+[` and `Ctrl+]` pass through to a focused terminal. See [Navigate back and forward](/docs/workspace/tabs/#navigate-back-and-forward) for what navigation history restores.
 
 ### Launcher
 
@@ -162,8 +173,8 @@ These keys work in the launcher, the form that opens an agent, a terminal, or a 
 | --- | --- | --- | --- |
 | Split Tile Horizontally | `⌘\` | `Ctrl+\` | Makes two rows. |
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Makes two columns. |
-| Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
-| Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
+| Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
 | Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Shows working agents, items that need attention, and the digest. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | For agent and terminal tabs. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | For agent and terminal tabs. |
@@ -203,7 +214,7 @@ In a long chat, press [[cmd:chat.previousPrompt]] and [[cmd:chat.nextPrompt]] to
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
-| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Returns to the place before the last jump. |
+| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Returns to where you were before you started jumping through the chat. |
 | Send Message | Unbound | Unbound | Adds one more key that sends a message. |
 
 ### Terminal
@@ -310,7 +321,7 @@ Write letters in lower case, and write these keys by name: `Comma`, `Backslash`,
 
 ### Limit a shortcut to one situation
 
-An entry can have a condition in `when`, such as `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Without `when`, the entry uses the condition of the first default key of its command. You can use `&&`, `||`, `!`, `==`, `!=`, and parentheses.
+An entry can have a condition in `when`, such as `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Without `when`, the entry uses the default condition of its command. You can use `&&`, `||`, `!`, `==`, `!=`, and parentheses.
 
 | Name | Value |
 | --- | --- |
@@ -335,6 +346,7 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 | --- | --- |
 | App and workspaces | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
 | Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` to `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
+| Navigation | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout and view | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Files | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |

@@ -50,7 +50,7 @@ function memoryQuestionItem(): AttentionItem {
 
 const BASH: ControlRequest['prompt'] = { kind: 'permission', permission: { title: 'Bash', command: 'task  test-backend-fast\n-- -short', options: [] } }
 
-let actions: { [K in keyof PaletteActions]: ReturnType<typeof vi.fn<PaletteActions[K]>> }
+let actions: { [K in keyof PaletteActions]-?: ReturnType<typeof vi.fn<NonNullable<PaletteActions[K]>>> }
 const run = vi.fn()
 const onClose = vi.fn()
 const onOpenPreferences = vi.fn()
@@ -69,14 +69,14 @@ beforeEach(() => {
     { key: '$mod+Shift+a', command: 'app.nextAttentionTab' },
     { key: 'Control+a', command: 'terminal.lineStart', when: 'terminalFocused' },
   ], 'workspace')
-  actions = { openPrompt: vi.fn(), openWorkspace: vi.fn(), openTab: vi.fn(), openMemory: vi.fn(), openFile: vi.fn(), runCommand: vi.fn() }
+  actions = { openPrompt: vi.fn(), openHistoryEntry: vi.fn(), openWorkspace: vi.fn(), openTab: vi.fn(), openMemory: vi.fn(), openFile: vi.fn(), runCommand: vi.fn() }
 })
 afterEach(() => {
   unbindAll()
   fireEvent(window, new Event('blur'))
 })
 
-function content(sources: { approvals?: AttentionItem[], workspaces?: Record<string, Tab[]>, pins?: Record<string, ResolvedPin[]>, files?: string[], memory?: MemoryEntryView[], automations?: Record<string, string | undefined> } = {}) {
+function content(sources: { approvals?: AttentionItem[], historyEntries?: import('./useNavigationHistory').ResolvedNavigationHistoryItem[], workspaces?: Record<string, Tab[]>, pins?: Record<string, ResolvedPin[]>, files?: string[], memory?: MemoryEntryView[], automations?: Record<string, string | undefined> } = {}) {
   const workspaces = sources.workspaces ?? {}
   const repoGitStore = createRepoGitStore()
   repoGitStore.upsert(repoKey('w1', '/repo'), { workerId: 'w1', toplevel: '/repo', branch: 'feat/pkce' })
@@ -98,6 +98,7 @@ function content(sources: { approvals?: AttentionItem[], workspaces?: Record<str
     automationStateOf: id => sources.automations && id in sources.automations ? { text: sources.automations[id] } : undefined,
     memoryEntries: sources.memory ?? [],
     levelName: key => key === 'user:' ? 'You' : key.replace('repository:github.com/', ''),
+    ...(sources.historyEntries ? { historyEntries: sources.historyEntries } : {}),
   }, actions)
 }
 
@@ -322,6 +323,58 @@ describe('Enter in the palette', () => {
     palette.press('ArrowDown')
     palette.press('Enter')
     expect(actions.runCommand).toHaveBeenCalledExactlyOnceWith('app.openPreferences')
+  })
+
+  it('orders Navigation History after Needs attention and before Workspaces and tabs, and keeps navigation commands available in terminals', () => {
+    registerCommand({ id: 'app.goBack', title: 'Go Back', category: 'Navigation', paletteAvailable: () => true, handler: () => run('app.goBack') })
+    registerCommand({ id: 'app.goForward', title: 'Go Forward', category: 'Navigation', paletteAvailable: () => true, handler: () => run('app.goForward') })
+    registerCommand({ id: 'app.showNavigationHistory', title: 'Show Navigation History\u2026', category: 'Navigation', paletteAvailable: () => true, handler: () => run('app.showNavigationHistory') })
+    activateBindings([
+      { key: 'Alt+ArrowLeft', command: 'app.goBack', when: '!dialogOpen && !terminalFocused' },
+    ], 'workspace')
+    setContext('terminalFocused', true)
+
+    const approval = waiting(agent('a1', 'PKCE verifier'), BASH)
+    const histTab = agent('a2', 'Fix login')
+    const palette = open(content({
+      approvals: [approval],
+      historyEntries: [{
+        visitId: 'v-1',
+        entry: {
+          visitId: 'v-1',
+          target: { kind: 'tab', tabType: TabType.AGENT, tabId: 'a2', workspaceHintId: 'Storefront' },
+          recordedAt: 100,
+        },
+        title: 'Fix login',
+        workspaceName: 'Storefront',
+        detail: 'Line 142',
+        tabType: TabType.AGENT,
+        tab: histTab,
+        kind: 'tab',
+        section: 'back',
+      }],
+      workspaces: { Storefront: [histTab] },
+    }))
+
+    // Needs attention remains #1 and keeps initial highlight.
+    expect(palette.highlighted()).toContain('Approval: task test-backend-fast')
+    const dialogText = screen.getByTestId('command-palette').textContent ?? ''
+    const idxNeeds = dialogText.indexOf('Needs attention')
+    const idxHistory = dialogText.indexOf('Navigation History')
+    const idxWorkspaces = dialogText.indexOf('Workspaces and tabs')
+    expect(idxNeeds).toBeGreaterThan(-1)
+    expect(idxHistory).toBeGreaterThan(idxNeeds)
+    expect(idxWorkspaces).toBeGreaterThan(idxHistory)
+
+    // Navigation commands stay visible in Commands even while terminalFocused is true.
+    expect(dialogText).toContain('Go Back')
+    expect(dialogText).toContain('Go Forward')
+    expect(dialogText).toContain('Show Navigation History\u2026')
+
+    // Clicking the Navigation History row invokes openHistoryEntry with visitId.
+    const historyRow = screen.getAllByRole('menuitemradio').find(el => el.textContent?.includes('Line 142'))!
+    fireEvent.click(historyRow)
+    expect(actions.openHistoryEntry).toHaveBeenCalledExactlyOnceWith('v-1')
   })
 })
 

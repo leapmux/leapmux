@@ -5,6 +5,7 @@ import { createMemoryHistory, MemoryRouter, Route } from '@solidjs/router'
 import { cleanup, render, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { showWarnToast } from '~/components/common/Toast'
+import { hostToasts } from '~/components/common/toastLayer'
 import { DEFAULT_NAV_GROUP_ID } from '~/components/settings/navGroups'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
@@ -12,6 +13,7 @@ import { collectFiles, frontendRoot, posixRelative } from '~/test-support/source
 import {
   clearPreferencesTarget,
   closePreferences,
+  isPreferencesTopmostDialog,
   openAgentDiagnostics,
   openDevtools,
   openDevtoolsFromNativeMenu,
@@ -245,6 +247,81 @@ describe('preferences address', () => {
     }
     finally {
       clearScopeReader()
+    }
+  })
+
+  it('reports isPreferencesTopmostDialog true only when Preferences is open and last in OPEN_DIALOG_SELECTOR order', async () => {
+    mountAddress()
+    expect(isPreferencesTopmostDialog()).toBe(false)
+
+    const prefsDialog = document.createElement('dialog')
+    const confirmDialog = document.createElement('dialog')
+    const sheet = document.createElement('div')
+    try {
+      // Sole Preferences dialog open -> true.
+      openPreferences('appearance')
+      await waitFor(() => expect(showPreferencesDialog()).toBe('appearance'))
+      prefsDialog.setAttribute('open', '')
+      prefsDialog.setAttribute('data-testid', 'preferences-dialog')
+      document.body.appendChild(prefsDialog)
+      expect(isPreferencesTopmostDialog()).toBe(true)
+
+      // Stacked native <dialog open> after Preferences -> false.
+      confirmDialog.setAttribute('open', '')
+      document.body.appendChild(confirmDialog)
+      expect(isPreferencesTopmostDialog()).toBe(false)
+      confirmDialog.remove()
+      expect(isPreferencesTopmostDialog()).toBe(true)
+
+      // Stacked non-native [role="dialog"] (e.g. TabSheet) after Preferences -> false.
+      sheet.setAttribute('role', 'dialog')
+      document.body.appendChild(sheet)
+      expect(isPreferencesTopmostDialog()).toBe(false)
+      sheet.remove()
+      expect(isPreferencesTopmostDialog()).toBe(true)
+
+      // Closing Preferences -> false even if DOM element remains.
+      closePreferences()
+      await waitFor(() => expect(showPreferencesDialog()).toBeNull())
+      expect(isPreferencesTopmostDialog()).toBe(false)
+    }
+    finally {
+      confirmDialog.remove()
+      sheet.remove()
+      prefsDialog.remove()
+    }
+  })
+
+  it('uses toastLayer open order so an earlier-DOM modal opened above Preferences returns false', async () => {
+    mountAddress()
+    const earlierDialog = document.createElement('dialog')
+    const prefsDialog = document.createElement('dialog')
+    earlierDialog.setAttribute('open', '')
+    prefsDialog.setAttribute('open', '')
+    prefsDialog.setAttribute('data-testid', 'preferences-dialog')
+    // Earlier DOM node, but opened AFTER Preferences.
+    document.body.appendChild(earlierDialog)
+    document.body.appendChild(prefsDialog)
+    let releasePrefs: (() => void) | undefined
+    let releaseEarlier: (() => void) | undefined
+    try {
+      openPreferences('appearance')
+      await waitFor(() => expect(showPreferencesDialog()).toBe('appearance'))
+      releasePrefs = hostToasts(prefsDialog)
+      expect(isPreferencesTopmostDialog()).toBe(true)
+
+      releaseEarlier = hostToasts(earlierDialog)
+      expect(isPreferencesTopmostDialog()).toBe(false)
+
+      releaseEarlier()
+      releaseEarlier = undefined
+      expect(isPreferencesTopmostDialog()).toBe(true)
+    }
+    finally {
+      releaseEarlier?.()
+      releasePrefs?.()
+      earlierDialog.remove()
+      prefsDialog.remove()
     }
   })
 })

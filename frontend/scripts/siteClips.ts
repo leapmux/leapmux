@@ -191,7 +191,7 @@ export async function captureBrowserTabClip(
         await rightSidebar.first().waitFor({ state: 'attached', timeout: 5_000 })
         const expandedRightSidebar = visibleOnly(rightSidebar).first()
         if (await expandedRightSidebar.isVisible())
-          await page.keyboard.press(`${MOD_KEY}+Shift+BracketRight`)
+          await page.keyboard.press(`${MOD_KEY}+Alt+BracketRight`)
         await expandedRightSidebar.waitFor({ state: 'hidden', timeout: 5_000 })
         const editor = composer(page)
         const input = editor.locator(':scope > :first-child')
@@ -330,7 +330,7 @@ export async function captureBrowserTabClip(
 async function hideRightSidebar(page: Page): Promise<void> {
   const filesHeader = page.locator('[data-testid="section-header-files"]:visible').first()
   await filesHeader.waitFor({ state: 'visible', timeout: 15_000 })
-  await page.keyboard.press(`${MOD_KEY}+Shift+BracketRight`)
+  await page.keyboard.press(`${MOD_KEY}+Alt+BracketRight`)
   await filesHeader.waitFor({ state: 'hidden', timeout: 5_000 })
 }
 
@@ -1825,7 +1825,7 @@ export async function captureUsageDashboardClip(
         await rightSidebar.first().waitFor({ state: 'attached', timeout: 5_000 })
         const expandedRightSidebar = visibleOnly(rightSidebar).first()
         if (await expandedRightSidebar.isVisible())
-          await p.keyboard.press(`${MOD_KEY}+Shift+BracketRight`)
+          await p.keyboard.press(`${MOD_KEY}+Alt+BracketRight`)
         await expandedRightSidebar.waitFor({ state: 'hidden', timeout: 5_000 })
 
         // Wait for Claude, Codex, and OpenCode meters in the left sidebar Usage section.

@@ -2142,4 +2142,18 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     expect(await s.coordinator.openAgent({ ...s.origin, select: false, request: { ...s.request, title: 'bg-tab' } })).toBe(true)
     expect(onTabActivated).toHaveBeenCalledTimes(1)
   })
+
+  it('activates a newly created tab through selection.setActive and skips it when select is false', async () => {
+    const s = setup()
+    const setActiveSpy = vi.spyOn(s.selection, 'setActive')
+
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await s.coordinator.openAgent({ ...s.origin, request: { ...s.request, title: 'active-tab' } })).toBe(true)
+    expect(setActiveSpy).toHaveBeenCalledTimes(1)
+
+    // Background opens (select: false) do not call selection.setActive.
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await s.coordinator.openAgent({ ...s.origin, select: false, request: { ...s.request, title: 'bg-tab' } })).toBe(true)
+    expect(setActiveSpy).toHaveBeenCalledTimes(1)
+  })
 })

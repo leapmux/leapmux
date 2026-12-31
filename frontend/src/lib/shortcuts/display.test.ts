@@ -170,4 +170,11 @@ describe('formatShortcut', () => {
     expect(formatShortcut('Control+grave', 'mac')).toBe('\u2303`')
     expect(formatShortcut('Control+grave', 'windows')).toBe('Ctrl+`')
   })
+
+  it('formats browser hardware navigation keys and Control+Minus chords', () => {
+    expect(formatShortcut('BrowserBack', 'linux')).toBe('Browser Back')
+    expect(formatShortcut('BrowserForward', 'linux')).toBe('Browser Forward')
+    expect(formatShortcut('Control+Minus', 'mac')).toBe('\u2303-')
+    expect(formatShortcut('Control+Shift+Minus', 'mac')).toBe('\u2303\u21E7-')
+  })
 })

@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
+source_blob: e56fd201f749ec4e2dd39c76931eb9522eb11a0d
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -34,7 +34,7 @@ source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
 | `⌘W` / `Ctrl+W` | 关闭显示 LeapMux 的浏览器标签页 | LeapMux 标签页上的 **×** |
 | `⇧⌘T` / `Ctrl+Shift+T` | 重新打开浏览器标签页 | 标签页右键菜单中的 **Reopen Closed Tab** |
 | `⇧⌘N` / `Ctrl+Shift+N` | 打开无痕窗口 | 标签页右键菜单中的 **Reopen Closed Tab** |
-| `Ctrl+PageUp`、`Ctrl+PageDown`（Windows 和 Linux） | 切换浏览器标签页 | `Ctrl+[`、`Ctrl+]` |
+| `Ctrl+PageUp`、`Ctrl+PageDown`（Windows 和 Linux） | 切换浏览器标签页 | `Ctrl+Shift+[`、`Ctrl+Shift+]` |
 
 Firefox 还会保留 `⇧⌘P` / `Ctrl+Shift+P`，用于打开隐私窗口。在 Firefox 中，请连按两次 `Shift` 打开[命令面板](#find-anything-with-the-command-palette)。
 
@@ -51,6 +51,7 @@ Firefox 还会保留 `⇧⌘P` / `Ctrl+Shift+P`，用于打开隐私窗口。在
 输入几个字母，使用 `↑` 和 `↓` 选择条目，然后按 `Enter`。命令面板会搜索以下内容：
 
 - 所有工作空间中等待您处理的审批请求和问题。选择条目会打开相应的标签页并显示该请求，但绝不会代您回应。
+- 您最近的导航历史记录，紧接在等待您处理的审批请求和问题下方。
 - 您的工作空间和已打开的标签页，包括第九个之后的标签页。
 - 当前分支更改的文件。
 - [共享记忆](/docs/workspace/shared-memory/)的条目，至少输入一个词后才会显示。
@@ -117,12 +118,22 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Close Active Tab（关闭当前标签页） | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab（重新打开已关闭的标签页） | `⇧⌘T` 或 `⇧⌘N` | `Ctrl+Shift+T` 或 `Ctrl+Shift+N` | |
 | Switch to Tab 1 到 9（切换到第 1 到 9 个标签页） | `⌘1` 到 `⌘9` | `Ctrl+1` 到 `Ctrl+9`，或 `Alt+1` 到 `Alt+9` | 按获得焦点的 tile 中显示的顺序对标签页计数，包括草稿。数字小键盘上的数字在此处无效。 |
-| Previous Tab（上一个标签页） | `⌘[` 或 `⌘PageUp` | `Ctrl+[` 或 `Ctrl+PageUp` | |
-| Next Tab（下一个标签页） | `⌘]` 或 `⌘PageDown` | `Ctrl+]` 或 `Ctrl+PageDown` | |
+| Previous Tab（上一个标签页） | `⇧⌘[` 或 `⌘PageUp` | `Ctrl+Shift+[` 或 `Ctrl+PageUp` | 在 LeapMux Desktop 中，`Ctrl+Shift+Tab` 也可以切换到上一个标签页。 |
+| Next Tab（下一个标签页） | `⇧⌘]` 或 `⌘PageDown` | `Ctrl+Shift+]` 或 `Ctrl+PageDown` | 在 LeapMux Desktop 中，`Ctrl+Tab` 也可以切换到下一个标签页。 |
 | Jump to Next Tab Needing Attention（跳转到下一个需要处理的标签页） | `⇧⌘A` | `Ctrl+Shift+A` | 在所有工作空间中查找。问题和审批请求优先。 |
 | Toggle Floating Tab（切换标签页的浮动状态） | `⇧⌘O` | `Ctrl+Shift+O` | 将标签页移到浮动窗口中，或移回主窗口。 |
 | Locate Active Tab（定位当前标签页） | Unbound | Unbound | 在侧边栏中显示当前标签页。 |
 | Toggle Pin Tab（切换标签页的固定状态） | Unbound | Unbound | 固定或取消固定当前标签页。 |
+
+### 导航 {#navigation}
+
+| 操作 | macOS | Windows / Linux | 备注 |
+| --- | --- | --- | --- |
+| Go Back（后退） | `⌘[`、`⌘←`、`⌃-` 或 `BrowserBack` | `Alt+←` 或 `BrowserBack` | 在访问过的标签页、工作空间和标签页内的位置中后退一步。在 macOS 上，`⌘←` 在文本字段、编辑器和终端之外有效。 |
+| Go Forward（前进） | `⌘]`、`⌘→`、`⌃⇧-` 或 `BrowserForward` | `Alt+→` 或 `BrowserForward` | 在导航历史记录中前进一步。在 macOS 上，`⌘→` 在文本字段、编辑器和终端之外有效。 |
+| Show Navigation History…（显示导航历史记录） | Unbound | Unbound | 打开导航历史记录列表。如需用鼠标打开，请在标题栏中右键点击或按住 **Go Back** 或 **Go Forward**。 |
+
+`BrowserBack` 和 `BrowserForward` 在所有情况下都有效，但在 Firefox 中运行 LeapMux 时除外。鼠标的后退和前进按键在所有平台上都有效。在 Windows 和 Linux 上，`Ctrl+[` 和 `Ctrl+]` 会直接传递给获得焦点的终端。如需了解导航历史记录恢复的内容，请参阅[后退与前进导航](/docs/workspace/tabs/#navigate-back-and-forward)。
 
 ### 启动器 {#launcher}
 
@@ -143,8 +154,8 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | --- | --- | --- | --- |
 | Split Tile Horizontally（水平拆分 tile） | `⌘\` | `Ctrl+\` | 拆分为两行。 |
 | Split Tile Vertically（垂直拆分 tile） | `⇧⌘\` | `Ctrl+Shift+\` | 拆分为两列。 |
-| Toggle Left Sidebar（显示或隐藏左侧边栏） | `⇧⌘[` | `Ctrl+Shift+[` | |
-| Toggle Right Sidebar（显示或隐藏右侧边栏） | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Left Sidebar（显示或隐藏左侧边栏） | `⌥⌘[` | `Ctrl+Alt+[` | |
+| Toggle Right Sidebar（显示或隐藏右侧边栏） | `⌥⌘]` | `Ctrl+Alt+]` | |
 | Toggle Overview（显示或隐藏概览） | `⇧⌘M` | `Ctrl+Shift+M` | 显示正在工作的智能体、需要处理的条目和活动摘要。 |
 | Scroll Active Tab Up One Page（将当前标签页向上滚动一页） | `⌥PageUp` | `Alt+PageUp` | 适用于智能体标签页和终端标签页。 |
 | Scroll Active Tab Down One Page（将当前标签页向下滚动一页） | `⌥PageDown` | `Alt+PageDown` | 适用于智能体标签页和终端标签页。 |
@@ -180,7 +191,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Go to Next Landmark That Needs You（转到下一个需要您处理的标记点） | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error（转到下一个错误） | `⌥⌘E` | `Ctrl+Alt+E` | |
 | Toggle Chat Outline（显示或隐藏聊天大纲） | `⌥⌘O` | `Ctrl+Alt+O` | |
-| Go Back in Chat（在聊天中返回） | `⌥⌘B` | `Ctrl+Alt+B` | 返回上次跳转之前的位置。 |
+| Go Back in Chat（在聊天中返回） | `⌥⌘B` | `Ctrl+Alt+B` | 返回在聊天中开始跳转之前的位置。 |
 | Send Message（发送消息） | Unbound | Unbound | 再添加一个用于发送消息的按键。 |
 
 ### 终端 {#terminal}
@@ -275,7 +286,7 @@ leapmux settings set keybindings '[
 
 ### 让快捷键仅在特定情况下生效 {#limit-a-shortcut-to-one-situation}
 
-条目可以在 `when` 中包含条件，例如 `"when": "activeTabType == \"terminal\" && !dialogOpen"`。如果没有 `when`，该条目会使用其命令的第一个默认按键的条件。可以使用 `&&`、`||`、`!`、`==`、`!=` 和括号。
+条目可以在 `when` 中包含条件，例如 `"when": "activeTabType == \"terminal\" && !dialogOpen"`。如果没有 `when`，该条目会使用其命令的默认条件。可以使用 `&&`、`||`、`!`、`==`、`!=` 和括号。
 
 | 名称 | 值 |
 | --- | --- |
@@ -300,6 +311,7 @@ leapmux settings set keybindings '[
 | --- | --- |
 | 应用与工作空间 | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal`、`app.newAutomation` |
 | 标签页 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 到 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
+| 导航 | `app.goBack`、`app.goForward`、`app.showNavigationHistory` |
 | 启动器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 布局与视图 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | 文件 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |

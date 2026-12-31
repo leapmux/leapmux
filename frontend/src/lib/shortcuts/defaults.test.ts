@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { canSatisfyWhen } from './context'
-import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from './defaults'
+import { COMMAND_DEFAULT_WHEN, CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from './defaults'
 
 const ALL_DEFAULTS = [
   ...CORE_KEYBINDINGS,
@@ -58,24 +58,16 @@ describe('default keybindings', () => {
   })
 
   // Enter and Cmd+Enter in the composer already send, so the command keeps no
-  // default CHORD -- but it keeps its ENTRY, and the empty key is what says so.
-  //
-  // The entry is load-bearing. `mergeKeybindings` gives a user override
-  // `when: o.when ?? def.when`, so a command absent from this table hands every
-  // rebinding of it a clause of `undefined`: the chord would then resolve
-  // everywhere, and `activateBindings` calls preventDefault for any binding
-  // that resolves. A user who bound Send Message to `$mod+k` would find `$mod+k`
-  // swallowed in the terminal and in every other surface.
-  it('leaves send message with no chord but keeps the clause a rebinding inherits', () => {
-    expect(ALL_DEFAULTS.filter(b => b.command === 'chat.sendMessage')).toEqual([
-      { key: '', command: 'chat.sendMessage', when: 'chatInputFocused' },
-    ])
+  // physical default chord, and declares its default clause in
+  // `COMMAND_DEFAULT_WHEN` so a user rebinding inherits `chatInputFocused`.
+  it('leaves send message with no chord and keeps the clause a rebinding inherits in COMMAND_DEFAULT_WHEN', () => {
+    expect(ALL_DEFAULTS.filter(b => b.command === 'chat.sendMessage')).toEqual([])
+    expect(COMMAND_DEFAULT_WHEN['chat.sendMessage']).toBe('chatInputFocused')
   })
 
-  it('registers app.togglePinTab unbound by default with !dialogOpen', () => {
-    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.togglePinTab')).toEqual([
-      { key: '', command: 'app.togglePinTab', when: '!dialogOpen' },
-    ])
+  it('registers app.togglePinTab unbound by default with !dialogOpen in COMMAND_DEFAULT_WHEN', () => {
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.togglePinTab')).toEqual([])
+    expect(COMMAND_DEFAULT_WHEN['app.togglePinTab']).toBe('!dialogOpen')
   })
 
   it('gives keys to the new workspace, the next tab that needs attention, and the palette', () => {
@@ -163,15 +155,56 @@ describe('default keybindings', () => {
     }
   })
 
-  it('binds no key twice in the same when-context', () => {
+  it('stores only non-empty physical chords in ALL_DEFAULTS and binds no key twice in the same when-context', () => {
+    expect(ALL_DEFAULTS.every(b => b.key !== '')).toBe(true)
     const seen = new Map<string, string>()
-    // An empty key is "no chord by default", not a chord, so several commands
-    // may carry one without colliding.
-    for (const b of ALL_DEFAULTS.filter(b => b.key !== '')) {
+    for (const b of ALL_DEFAULTS) {
       const slot = JSON.stringify([b.key, b.when ?? ''])
       const holder = seen.get(slot)
       expect(holder, `${b.key} is bound to both ${holder} and ${b.command}`).toBeUndefined()
       seen.set(slot, b.command)
     }
+  })
+
+  it('realigns tab switching, sidebars, and global navigation history defaults with COMMAND_DEFAULT_WHEN', () => {
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.previousTab')).toEqual([
+      { key: '$mod+Shift+BracketLeft', command: 'app.previousTab' },
+      { key: '$mod+PageUp', command: 'app.previousTab' },
+      { key: 'Control+Shift+Tab', command: 'app.previousTab', when: 'isDesktop' },
+    ])
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.nextTab')).toEqual([
+      { key: '$mod+Shift+BracketRight', command: 'app.nextTab' },
+      { key: '$mod+PageDown', command: 'app.nextTab' },
+      { key: 'Control+Tab', command: 'app.nextTab', when: 'isDesktop' },
+    ])
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.toggleLeftSidebar')).toEqual([
+      { key: '$mod+Alt+BracketLeft', command: 'app.toggleLeftSidebar' },
+    ])
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.toggleRightSidebar')).toEqual([
+      { key: '$mod+Alt+BracketRight', command: 'app.toggleRightSidebar' },
+    ])
+
+    const backBindings = WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.goBack')
+    expect(COMMAND_DEFAULT_WHEN['app.goBack']).toBe('!dialogOpen')
+    expect(backBindings.map(b => b.key)).toEqual([
+      '$mod+BracketLeft',
+      '$mod+ArrowLeft',
+      'Control+Minus',
+      'Alt+ArrowLeft',
+      'BrowserBack',
+    ])
+
+    const forwardBindings = WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.goForward')
+    expect(COMMAND_DEFAULT_WHEN['app.goForward']).toBe('!dialogOpen')
+    expect(forwardBindings.map(b => b.key)).toEqual([
+      '$mod+BracketRight',
+      '$mod+ArrowRight',
+      'Control+Shift+Minus',
+      'Alt+ArrowRight',
+      'BrowserForward',
+    ])
+
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.showNavigationHistory')).toEqual([])
+    expect(COMMAND_DEFAULT_WHEN['app.showNavigationHistory']).toBe('!dialogOpen')
   })
 })

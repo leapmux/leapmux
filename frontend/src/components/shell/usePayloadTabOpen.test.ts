@@ -6,12 +6,13 @@ import { workerGit } from '~/api/workerRpc'
 import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
 import { TabArtifactViewMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { browserTabPayload } from '~/lib/tabPayload'
 import { deferred } from '~/test-support/async'
-import { withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { addTestTab, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { usePayloadTabOpen } from './usePayloadTabOpen'
@@ -695,5 +696,177 @@ describe('handleFileOpen', () => {
     expect(stores.metadata.get('arch-pending-1')?.fileDiffBase).toBe('head-vs-working')
     archivedOpens[0]!.result.resolve(true)
     await expect(pendingArchived).resolves.toBe(true)
+  }))
+
+  it('notifies onFileNavigationTarget when reopening an existing file tab with a line range or fragment', () => withTestLayoutBridge(async ({ workspaceId, rootTileId }) => {
+    const stores = createTestTabStores(workspaceId)
+    addTestTab({
+      id: 'file-tab-1',
+      type: TabType.FILE,
+      workerId: 'w-1',
+      tileId: rootTileId,
+      workspaceId,
+    })
+    stores.metadata.patch('file-tab-1', {
+      filePath: '/repo/auth.go',
+      workingDir: '/repo',
+      fileViewMode: 'working',
+    })
+    const onFileNavigationTarget = vi.fn((_tab, _target, runReveal?: () => void) => {
+      runReveal?.()
+    })
+    const payload = usePayloadTabOpen({
+      ...stores,
+      creation: { registerPayload: vi.fn() } as unknown as TabCreationCoordinator,
+      getActiveWorkspaceId: () => workspaceId,
+      getCurrentTabContext: () => ({ workerId: 'w-1', workingDir: '/repo', homeDir: '/home', gitToplevel: '/repo' }),
+      diffView: () => 'unified',
+      onFileNavigationTarget,
+    })
+
+    await payload.handleFileOpen(
+      '/repo/auth.go',
+      undefined,
+      { workerId: 'w-1', workingDir: '/repo' },
+      { lineRange: { startLine: 42, endLine: 45 } },
+    )
+
+    expect(onFileNavigationTarget).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'file-tab-1' }),
+      expect.objectContaining({ lineRange: { startLine: 42, endLine: 45 } }),
+      expect.any(Function),
+    )
+  }))
+
+  it('notifies onFileNavigationTarget when opening a new child file tab via explicitFile with a line range', () => withTestLayoutBridge(async ({ workspaceId, rootTileId }) => {
+    const stores = createTestTabStores(workspaceId)
+    const gitInfoSpy = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({
+      checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND,
+      checkoutRoot: '/repo',
+    } as never)
+    const onFileNavigationTarget = vi.fn((_tab, _target, runReveal?: () => void) => {
+      runReveal?.()
+    })
+    const observerOnObserved = vi.fn()
+    let registeredOnObserved: ((tab?: unknown) => void) | undefined
+    const registerPayload = vi.fn((arg: { onObserved?: (tab?: unknown) => void }) => {
+      registeredOnObserved = arg.onObserved
+      return Promise.resolve(true)
+    })
+
+    try {
+      const payload = usePayloadTabOpen({
+        ...stores,
+        creation: { registerPayload } as unknown as TabCreationCoordinator,
+        getActiveWorkspaceId: () => workspaceId,
+        getCurrentTabContext: () => ({ workerId: 'w-1', workingDir: '/repo', homeDir: '/home', gitToplevel: '/repo' }),
+        diffView: () => 'unified',
+        onFileNavigationTarget,
+      })
+
+      const ok = await payload.handleFileOpen(
+        '/repo/sample.ts',
+        undefined,
+        { workerId: 'w-1', workingDir: '/repo', parentTabId: 'agent-1', workspaceId, tileId: rootTileId },
+        { lineRange: { startLine: 32, endLine: 35 } },
+        { onObserved: observerOnObserved, onError: vi.fn() },
+      )
+      expect(ok).toBe(true)
+      expect(registerPayload).toHaveBeenCalledOnce()
+
+      const createdFileTab = {
+        id: 'file-child-1',
+        type: TabType.FILE,
+        workerId: 'w-1',
+        tileId: rootTileId,
+        workspaceId,
+        filePath: '/repo/sample.ts',
+        workingDir: '/repo',
+        parentTabId: 'agent-1',
+      }
+      registeredOnObserved?.(createdFileTab)
+
+      expect(observerOnObserved).toHaveBeenCalledWith(createdFileTab)
+      expect(onFileNavigationTarget).toHaveBeenCalledWith(
+        createdFileTab,
+        expect.objectContaining({ lineRange: { startLine: 32, endLine: 35 } }),
+      )
+    }
+    finally {
+      gitInfoSpy.mockRestore()
+    }
+  }))
+
+  it('preserves forceModes on draft comment jumps without clobbering fileTarget and notifies onFileNavigationTarget before selection activates', () => withTestLayoutBridge(async ({ workspaceId, rootTileId }) => {
+    const stores = createTestTabStores(workspaceId)
+    addTestTab({
+      id: 'file-diff-1',
+      type: TabType.FILE,
+      workerId: 'w-1',
+      tileId: rootTileId,
+      workspaceId,
+    })
+    stores.metadata.patch('file-diff-1', {
+      filePath: '/repo/auth.go',
+      workingDir: '/repo',
+      fileViewMode: 'working',
+    })
+
+    const callOrder: string[] = []
+    const origSetActive = stores.selection.setActive
+    const setActiveSpy = vi.spyOn(stores.selection, 'setActive').mockImplementation((...args) => {
+      callOrder.push('setActive')
+      return origSetActive(...args)
+    })
+    const onFileNavigationTarget = vi.fn((_tab, _target, runReveal?: () => void) => {
+      callOrder.push('onFileNavigationTarget')
+      runReveal?.()
+    })
+
+    const payload = usePayloadTabOpen({
+      ...stores,
+      creation: { registerPayload: vi.fn() } as unknown as TabCreationCoordinator,
+      getActiveWorkspaceId: () => workspaceId,
+      getCurrentTabContext: () => ({ workerId: 'w-1', workingDir: '/repo', homeDir: '/home', gitToplevel: '/repo' }),
+      diffView: () => 'unified',
+      onFileNavigationTarget,
+    })
+
+    // 1. DraftCommentsDrawer jump passes forceModes without a FileNavigationRequest target:
+    // preserves forced diff mode and neither sets fileTarget nor triggers onFileNavigationTarget.
+    await payload.handleFileOpen(
+      '/repo/auth.go',
+      undefined,
+      {
+        workerId: 'w-1',
+        workingDir: '/repo',
+        workspaceId,
+        forceModes: { fileViewMode: 'unified-diff', fileDiffBase: 'merge-base-vs-working' },
+      },
+    )
+    expect(stores.metadata.get('file-diff-1')?.fileTarget).toBeUndefined()
+    expect(onFileNavigationTarget).not.toHaveBeenCalled()
+    expect(callOrder).toEqual(['setActive'])
+
+    // 2. Reopening with both forceModes and a target notifies onFileNavigationTarget BEFORE setActive
+    // so global history attaches the target to the arrival entry instead of pushing a duplicate entry.
+    callOrder.length = 0
+    await payload.handleFileOpen(
+      '/repo/auth.go',
+      undefined,
+      {
+        workerId: 'w-1',
+        workingDir: '/repo',
+        workspaceId,
+        forceModes: { fileViewMode: 'head' },
+      },
+      { lineRange: { startLine: 18, endLine: 20 } },
+    )
+    expect(callOrder).toEqual(['onFileNavigationTarget', 'setActive'])
+    expect(stores.metadata.get('file-diff-1')?.fileTarget).toEqual(
+      expect.objectContaining({ lineRange: { startLine: 18, endLine: 20 } }),
+    )
+
+    setActiveSpy.mockRestore()
   }))
 })

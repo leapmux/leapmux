@@ -3,7 +3,7 @@ title: "标签页"
 description: "切换、重命名、关闭、重新打开和移动工作空间中的标签页，并找回消失的标签页。"
 type: docs
 weight: 3
-source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
+source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
 ---
 
 一个标签页包含一个智能体、一个终端、一个网页或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
@@ -26,7 +26,8 @@ source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 
 ## 在标签页之间切换 {#switch-between-tabs}
 
-- **在同一个 tile 中：**\ 点击标签页。按 `⌘[` 和 `⌘]` / `Ctrl+[` 和 `Ctrl+]` 可以转到上一个和下一个标签页。
+- **在同一个 tile 中：**\ 点击标签页。按 `⇧⌘[` 和 `⇧⌘]` / `Ctrl+Shift+[` 和 `Ctrl+Shift+]` 可以转到上一个和下一个标签页。在 LeapMux Desktop 中，`Ctrl+Shift+Tab` 和 `Ctrl+Tab` 具有相同的作用。
+- **按历史记录后退与前进：**\ 在 macOS 上按 `⌘[` 和 `⌘]`，在 Windows 和 Linux 上按 `Alt+←` 和 `Alt+→`，或者使用标题栏中的 **Go Back** 和 **Go Forward**。请参阅[后退与前进导航](#navigate-back-and-forward)。
 - **在另一个 tile 或工作空间中：**\ 在左侧边栏中点击标签页。
 - **在手机上：**\ 点按顶部当前标签页的名称，可以查看此 tile 的标签页。如需转到其他 tile 的标签页，请打开左侧边栏。
 
@@ -43,6 +44,37 @@ source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 在标签栏、标签页列表或侧边栏中，将指针悬停在智能体标签页的图标、标题或状态徽标上。无需切换标签页，即可在 **Agent Info** 中查看会话详情。如果有状态徽标，卡片中也会显示。将指针移入卡片，然后点击所需值旁边的复制按钮。
 
 如果[子标签页](/docs/workspace/open-a-tab/#open-a-child-tab)与父标签页使用不同的 checkout 或文件夹，侧边栏会在子标签页标题前显示分支或文件夹图标。将指针悬停在图标上即可查看位置。在未归档的工作空间中，点击图标即可打开该位置的菜单。
+
+## 后退与前进导航 {#navigate-back-and-forward}
+
+LeapMux 会记录您跨工作空间、标签页和标签页内视图访问过的位置，保留可后退和前进的访问轨迹。
+
+### 逐步后退与前进 {#step-back-and-forward}
+
+- **键盘：**\ 在 macOS 上按 `⌘[` 和 `⌘]`，在 Windows 和 Linux 上按 `Alt+←` 和 `Alt+→`。在 macOS 上，`⌘←` 和 `⌘→` 在文本字段、编辑器和终端之外也可以后退和前进，`⌃-` 和 `⌃⇧-` 在所有位置都有效。硬件 `BrowserBack` 和 `BrowserForward` 键在所有情况下都有效，但在 Firefox 中运行 LeapMux 时除外。
+- **鼠标：**\ 点击鼠标上的后退和前进侧键。
+- **标题栏和菜单：**\ 点击标题栏中的 **Go Back** 和 **Go Forward**。在 macOS 的 LeapMux Desktop 中，菜单栏的 **Go** 菜单也包含相同的命令。
+- **在手机上：**\ 打开左上角菜单以使用 **Go Back**、**Go Forward** 和 **Navigation History…**，或使用标签页列表顶部的 **Go Back** 和 **Go Forward** 箭头。
+
+### 跳转到更早的位置 {#jump-to-an-earlier-place}
+
+在标题栏中右键点击或按住 **Go Back** 或 **Go Forward**，打开 **Navigation History**，然后点击任意访问记录即可直接跳转。前进记录显示在分隔线上方，当前访问记录带有对勾，更早的记录显示在下方。当列表中的访问记录超过 8 条时，顶部会出现筛选框。
+
+{{< screenshot src="navigation-history-popover" alt="标题栏中的 Go Back 和 Go Forward 箭头，旁边是打开的 Navigation History 列表：分隔线上方为 Test shell，带有对勾的当前项为 backoff.go（L12-L16），下方为 Check retries 和 Telemetry" caption="在标题栏中右键点击或按住 Go Back 或 Go Forward，即可跳转到任意最近的访问记录。" >}}
+
+也可以打开[命令面板](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（按 `⇧⌘P` / `Ctrl+Shift+P`，或连按两次 `Shift`），然后在 **Navigation History** 下选择条目，该分区紧接在需要您处理的条目下方。如需通过键盘打开 **Navigation History** 列表，请在 **Preferences → Keyboard Shortcuts** 中为 **Show Navigation History…** 指定快捷键。
+
+{{< screenshot src="command-palette-navigation-history" alt="Command Palette 顶部显示 Navigation History 分区，其中位于 Payments #L12-L16 的 backoff.go 处于高亮状态，其后是 Check retries 和 Telemetry，下方为 Workspaces and tabs 和 Commands" caption="最近的访问记录会显示在命令面板顶部，并附带所属工作空间和标签页内的位置。" >}}
+
+### 历史记录恢复的内容 {#what-history-restores}
+
+- **工作空间、标签页和草稿：**\ 后退或前进会切换工作空间、打开草稿，并将焦点移到您访问过的标签页。如果目标标签页已在另一个拆分 tile 中可见，LeapMux 会将焦点移到该 tile，并在其周围短暂显示高亮边框。
+- **标签页内的位置：**\ 历史记录会恢复您在标签页内的位置，包括聊天的滚动位置和跳转位置，文件的路径、选中行、差异和滚动位置，artifact 分组中的文件，以及用量视图。如果只想返回当前聊天中开始跳转之前的位置，请使用 **Go Back in Chat**（`⌥⌘B` / `Ctrl+Alt+B`）。
+- **浏览器标签页：**\ 当[浏览器标签页](/docs/workspace/browser/)获得焦点时，后退或前进会先在该网页自身的历史记录中移动。当网页到达历史记录的起点或终点后，下一次操作会继续在 LeapMux 的历史记录中移动。
+
+### 仅限每个窗口本地 {#local-to-each-window}
+
+导航历史记录仅保存在各个窗口和网页浏览器 profile 本地，不会跨设备同步。LeapMux 在内存中最多保留 100 条访问记录，并在该窗口重新加载页面后保留最近的 50 条访问记录。
 
 ## 标签页通知 {#tab-notifications}
 

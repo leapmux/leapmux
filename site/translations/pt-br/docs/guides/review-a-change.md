@@ -3,7 +3,7 @@ title: "Revisar uma alteração e enviar comentários"
 description: "Leia o que um agente alterou em um branch, comente as linhas e envie todos os comentários de uma vez. Depois, faça commit e push e abra um pull request."
 type: docs
 weight: 2
-source_blob: 59cbc6f223d8c43c1861817ca817b2e9caadfc65
+source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
 ---
 
 Este guia mostra como revisar o trabalho de um agente da mesma forma que o trabalho de um colega: leia o diff, deixe comentários nas linhas, verifique a correção e faça push do resultado.
@@ -16,7 +16,7 @@ Este guia mostra como revisar o trabalho de um agente da mesma forma que o traba
 
 ## Revisar a alteração no aplicativo {#review-the-change-in-the-app}
 
-1. Selecione a aba do agente. A seção **Files**, à direita, mostra a pasta desse agente. Se a barra lateral direita estiver oculta, pressione `⇧⌘]` / `Ctrl+Shift+]`.
+1. Selecione a aba do agente. A seção **Files**, à direita, mostra a pasta desse agente. Se a barra lateral direita estiver oculta, pressione `⌥⌘]` / `Ctrl+Alt+]`.
 2. Escolha **Branch**. A lista mostra cada arquivo que difere do branch base, como `main`: os commits do branch, as alterações sem commit e os arquivos novos.
 3. Clique em um arquivo. O diff dele é aberto em uma aba. Para ver o chat ao mesmo tempo, clique em **Split Vertically** na barra de abas. Clique com o botão direito na aba do arquivo, escolha **Move to Tile** e selecione o tile vazio.
 4. Arraste o mouse sobre os números das linhas que você quer discutir — incluindo linhas removidas e adicionadas juntas — e clique em **Comment** na pequena barra de ferramentas. Escreva o seu comentário em Markdown dentro do cartão embutido, clique em **Attach File** se quiser anexar arquivos e clique em **Add Comment**. Por exemplo:

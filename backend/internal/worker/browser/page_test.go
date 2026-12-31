@@ -1203,3 +1203,60 @@ func TestRingCircularBufferZeroAllocAndCursorCap(t *testing.T) {
 	assert.LessOrEqual(t, len(r2.cursors), maxRingCursors)
 	assert.Contains(t, r2.cursors, UserCaller)
 }
+
+func TestPageApplyHistoryRevision(t *testing.T) {
+	t.Parallel()
+	s := &Session{}
+	p := &Page{s: s, id: "p1"}
+
+	entries := func(ids ...int64) []*cdppage.NavigationEntry {
+		out := make([]*cdppage.NavigationEntry, len(ids))
+		for i, id := range ids {
+			out[i] = &cdppage.NavigationEntry{ID: id, URL: "http://localhost:5173/app"}
+		}
+		return out
+	}
+
+	snapshot := func() *leapmuxv1.BrowserPage {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return p.infoLocked()
+	}
+
+	// Initial history commit establishes revision 1 with middle-of-stack flags.
+	p.applyHistory(&cdppage.GetNavigationHistoryResult{
+		CurrentIndex: 1,
+		Entries:      entries(10, 11, 12),
+	})
+	info := snapshot()
+	assert.Equal(t, uint64(1), info.GetHistoryRevision())
+	assert.True(t, info.GetCanGoBack())
+	assert.True(t, info.GetCanGoForward())
+
+	// Identical poll does not bump history_revision.
+	p.applyHistory(&cdppage.GetNavigationHistoryResult{
+		CurrentIndex: 1,
+		Entries:      entries(10, 11, 12),
+	})
+	assert.Equal(t, uint64(1), snapshot().GetHistoryRevision())
+
+	// Same-URL pushState/replaceState entry ID change at identical index/flags bumps revision.
+	p.applyHistory(&cdppage.GetNavigationHistoryResult{
+		CurrentIndex: 1,
+		Entries:      entries(10, 15, 12),
+	})
+	info = snapshot()
+	assert.Equal(t, uint64(2), info.GetHistoryRevision())
+	assert.True(t, info.GetCanGoBack())
+	assert.True(t, info.GetCanGoForward())
+
+	// Middle-to-edge Back updates can_go_back=false atomically with history_revision=3.
+	p.applyHistory(&cdppage.GetNavigationHistoryResult{
+		CurrentIndex: 0,
+		Entries:      entries(10, 15, 12),
+	})
+	info = snapshot()
+	assert.Equal(t, uint64(3), info.GetHistoryRevision())
+	assert.False(t, info.GetCanGoBack())
+	assert.True(t, info.GetCanGoForward())
+}

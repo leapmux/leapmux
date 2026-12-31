@@ -694,6 +694,13 @@ export const sheetTitle = style({
   color: 'var(--muted-foreground)',
 })
 
+export const sheetNavActions = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '2px',
+  marginLeft: 'var(--space-2)',
+})
+
 export const sheetContent = style({
   minHeight: 0,
   overflowY: 'auto',

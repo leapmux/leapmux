@@ -15,7 +15,7 @@ import { browserCLI, browserElementText, browserEval, browserFrameSeq, browserPa
 import { mintCLITokenForAdmin } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { createTestDirectory } from './helpers/runDirectory'
-import { tabById, visibleLauncher } from './helpers/ui'
+import { launcherForTile, tabById, visibleLauncher } from './helpers/ui'
 
 /** The `data` of a `get value` of the browser CLI. */
 interface BrowserRead {
@@ -64,7 +64,7 @@ test.describe('a Browser tab that the user drives', () => {
     // Only the focused tile shows its actions, so focus the new tile first.
     await tile.click()
     // A tile of this size shows the compact launcher. Its Browser button opens the form in the full view.
-    await tile.getByTestId('launcher-quick-browser').click()
+    await (await launcherForTile(tile)).getByTestId('launcher-quick-browser').click()
     await expect(browserTabs(page)).toHaveCount(1)
     await page.getByTestId('launcher-full-view').getByRole('button', { name: 'Open', exact: true }).click()
     await expect(browserTabs(page)).toHaveCount(2)

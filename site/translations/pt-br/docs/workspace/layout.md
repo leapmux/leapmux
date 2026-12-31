@@ -3,7 +3,7 @@ title: "Tiles e janelas flutuantes"
 description: "Coloque um agente, o diff dele e um terminal lado a lado: divida um tile, crie uma grade, deixe uma aba flutuar acima das outras e oculte as barras laterais."
 type: docs
 weight: 5
-source_blob: b3ec1d1c847e1f8af8ef275596b2049a1ac17476
+source_blob: 69b0d579051f0a6982d3a45e3d7ba3a16481f2b4
 ---
 
 Um tile é uma área da janela com a própria barra de abas e mostra uma aba por vez. Esta página mostra como dividir a janela em vários tiles e como deixar uma aba flutuar acima deles, para que você veja várias abas ao mesmo tempo.
@@ -85,7 +85,7 @@ Para usar o formulário grande em qualquer tile, pressione `⇧⌘F` / `Ctrl+Shi
 
 A barra lateral esquerda contém seus workspaces e seus Workers. A barra lateral direita contém os arquivos, os artefatos e as tarefas em segundo plano da aba atual.
 
-- **Ocultar ou mostrar:** Pressione `⇧⌘[` / `Ctrl+Shift+[` para a barra lateral esquerda e `⇧⌘]` / `Ctrl+Shift+]` para a direita. Os dois botões de barra lateral na barra de título fazem o mesmo.
+- **Ocultar ou mostrar:** Pressione `⌥⌘[` / `Ctrl+Alt+[` para a barra lateral esquerda e `⌥⌘]` / `Ctrl+Alt+]` para a direita. Os dois botões de barra lateral na barra de título fazem o mesmo.
 - **Mudar a largura:** Arraste a borda da barra lateral.
 
 O LeapMux também oculta as barras laterais quando elas precisam de mais da metade da janela. Elas reaparecem quando a janela tem largura suficiente.

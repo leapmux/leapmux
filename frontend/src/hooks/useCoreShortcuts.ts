@@ -5,7 +5,7 @@ import { isTauriApp, openWebInspector, quitApp, resetWebviewZoom, zoomInWebview,
 import { registerCommand } from '~/lib/shortcuts/commands'
 import { setContext } from '~/lib/shortcuts/context'
 import { activateBindings, slotKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
-import { getPlatform } from '~/lib/shortcuts/platform'
+import { getPlatform, isFirefox } from '~/lib/shortcuts/platform'
 import { syncMacMenuAccelerator } from '~/lib/shortcuts/tauriAccelerator'
 
 // FFI contract: must match OPEN_WEB_INSPECTOR_MENU_ID in desktop/rust/src/main.rs.
@@ -42,8 +42,10 @@ export function useCoreShortcuts(): void {
 
   // Owned here (not in useShortcuts) because this hook always mounts first
   // and is needed for CORE_KEYBINDINGS' isDesktop when-clauses to evaluate.
-  setContext('isDesktop', isTauriApp())
+  const desktop = isTauriApp()
+  setContext('isDesktop', desktop)
   setContext('platform', getPlatform())
+  setContext('isFirefoxWeb', !desktop && isFirefox())
 
   bindCoreShortcuts([])
 

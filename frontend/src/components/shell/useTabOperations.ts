@@ -14,6 +14,7 @@ import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { BrowserArtifactDocumentSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import type { FileNavigationRequest } from '~/lib/linkFragments'
 import type { createChatStore } from '~/stores/chat.store'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
@@ -21,7 +22,8 @@ import type { ClosedTabItem } from '~/stores/closedTabs.store'
 import type { DraftTab } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { ArtifactGroupTab, ArtifactTab, Tab } from '~/stores/tab.types'
+import type { NavigationCause } from '~/stores/navigationHistory.types'
+import type { ArtifactGroupTab, ArtifactTab, FileTab, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -107,6 +109,8 @@ interface UseTabOperationsOpts {
   onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
   onFocusExistingTab?: (() => void) | undefined
   onTabsClosed?: ((workspaceId: string, items: readonly ClosedTabItem[], opts: { showUndoToast: boolean }) => void) | undefined
+  withNavigationCause?: (<T>(cause: NavigationCause, fn: () => T) => T) | undefined
+  onFileNavigationTarget?: ((tab: FileTab, target: FileNavigationRequest, runReveal?: () => void) => void) | undefined
 }
 
 /** A Browser tab to open: where its browser runs, and what it opens. */
@@ -653,8 +657,13 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     if (tabs.length > 0 || layoutStore.drafts?.displayedItem(sourceTileId, undefined, tabs))
       return
     const active = selection.activeTabForWorkspace(getActiveWorkspaceId() ?? '')
-    if (active?.tileId && active.tileId !== sourceTileId)
-      layoutStore.setFocusedTile(active.tileId)
+    const nextTileId = active?.tileId
+    if (nextTileId && nextTileId !== sourceTileId) {
+      if (opts.withNavigationCause)
+        opts.withNavigationCause('repair', () => layoutStore.setFocusedTile(nextTileId))
+      else
+        layoutStore.setFocusedTile(nextTileId)
+    }
   }
 
   /**
@@ -826,6 +835,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     onlineWorkerIds: opts.onlineWorkerIds,
     onArchivedPreview: opts.onArchivedPreview,
     onFocusExistingTab: opts.onFocusExistingTab,
+    onFileNavigationTarget: opts.onFileNavigationTarget,
   })
 
   /**

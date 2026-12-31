@@ -50,6 +50,8 @@ interface UsePayloadTabOpenDeps {
   onlineWorkerIds?: (() => ReadonlySet<string>) | undefined
   onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
   onFocusExistingTab?: (() => void) | undefined
+  /** Called when a file open or jump carries a semantic target (`lineRange` / `fragment`). When `runReveal` is provided, the callback executes it inside its arrival scope. */
+  onFileNavigationTarget?: ((tab: FileTab, target: FileNavigationRequest, runReveal?: () => void) => void) | undefined
 }
 
 export function tabArtifactAddress(artifactId: string, revisionId: string, tabId: string) {
@@ -117,6 +119,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     isWorkspaceArchived,
     onArchivedPreview,
     onFocusExistingTab,
+    onFileNavigationTarget,
   } = deps
 
   type FileModes = ReturnType<typeof initialFileModes>
@@ -288,6 +291,11 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
             applyPayloadPatch(publication.tab.tabId, open.metadataPatch)
         },
         ...open.observer,
+        onObserved: (tab) => {
+          if (tab?.type === TabType.FILE && open.metadataPatch?.fileTarget)
+            onFileNavigationTarget?.(tab, open.metadataPatch.fileTarget)
+          open.observer?.onObserved?.(tab)
+        },
         parentTabId: open.parentTabId,
       })
     }
@@ -366,6 +374,9 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         : {}),
       parentTabId: open.parentTabId,
       onObserved: (tab) => {
+        const fileTarget = payloadOpenPatches.get(key)?.fileTarget ?? open.metadataPatch?.fileTarget
+        if (tab?.type === TabType.FILE && fileTarget)
+          onFileNavigationTarget?.(tab, fileTarget)
         for (const observer of observers)
           observer.onObserved?.(tab)
       },
@@ -950,14 +961,23 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     const nextModes = resolveFileModes(tab.fileViewMode, nextTarget, modes, force)
     if (nextModes && !archived && (tab.fileViewMode !== nextModes.fileViewMode || tab.fileDiffBase !== nextModes.fileDiffBase))
       emitSetTabPresentation(TabType.FILE, tab.id, nextModes)
-    focusExistingTab(
-      tab,
-      nextTarget !== undefined
-        ? { fileTarget: nextTarget, ...(archived && nextModes ? nextModes : {}) }
-        : archived
-          ? nextModes
-          : undefined,
-    )
+    // Wrap `focusExistingTab` in `onFileNavigationTarget` so switching from another tab
+    // attaches the semantic target directly to the arrival entry instead of pushing a
+    // bare tab arrival followed by a duplicate sub-location entry.
+    const runReveal = () => {
+      focusExistingTab(
+        tab,
+        nextTarget !== undefined
+          ? { fileTarget: nextTarget, ...(archived && nextModes ? nextModes : {}) }
+          : archived
+            ? nextModes
+            : undefined,
+      )
+    }
+    if (nextTarget !== undefined && onFileNavigationTarget)
+      onFileNavigationTarget(tab, nextTarget, runReveal)
+    else
+      runReveal()
     observer?.onObserved?.(tab)
     return true
   }

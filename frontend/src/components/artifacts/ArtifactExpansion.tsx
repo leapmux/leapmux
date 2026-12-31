@@ -66,7 +66,7 @@ export function ArtifactExpansion(props: {
       title={groupEntryName(current().relativePath)}
       onClose={props.onClose}
       initialFocus={() => navigation ?? pane}
-      onKeyDown={event => handleArtifactStepKey(event, stepping())}
+      onKeyDown={event => handleArtifactStepKey(event, stepping(), true)}
       testId="artifact-expand-dialog"
     >
       <CarouselNavigation

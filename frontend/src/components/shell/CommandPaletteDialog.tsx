@@ -17,6 +17,7 @@ import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
 import { shownFiles } from './commandPalette'
 import * as styles from './CommandPaletteDialog.css'
+import { historyFallbackIcon } from './NavigationHistoryPopover'
 
 const COMMANDS = 'Commands'
 
@@ -44,11 +45,16 @@ export const CommandPaletteDialog: Component<{
 
   // The options stay the same objects while the user types, so the rows of the list stay also.
   const all = createMemo(() => {
-    const { approvals, workspaces, tabs, memory, files, commands } = props.content
+    const { approvals, history, workspaces, tabs, memory, files, commands } = props.content
     const places = `Workspaces and tabs (${tabs.length} open)`
     return {
       before: [
         ...approvals.map(entry => option('Needs attention', entry, { leading: icon(MessageCircleQuestionMark) })),
+        ...history.map(entry => option('Navigation History', entry, {
+          leading: entry.tab
+            ? () => <TabRefIcons tab={entry.tab!} />
+            : icon(historyFallbackIcon(entry.kind)),
+        })),
         ...workspaces.map(entry => option(places, entry, { leading: icon(entry.isAutomation ? Zap : GitBranch) })),
         ...tabs.map(entry => option(places, entry, { leading: () => <TabRefIcons tab={entry.tab} /> })),
       ],

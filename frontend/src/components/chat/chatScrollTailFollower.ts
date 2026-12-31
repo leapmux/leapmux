@@ -1,3 +1,4 @@
+import type { SeekOutcome } from './chatSeek'
 import type { ScrollContext } from './useChatScroll'
 import { batch } from 'solid-js'
 
@@ -45,60 +46,93 @@ export function createChatTailFollower(ctx: ScrollContext, extras: ChatTailFollo
   let latestJumpSignal: AbortSignal | undefined
 
   /** Ask the hook for the tail: its stick runs when the last rows are measured. */
-  const requestTail = (): void => {
-    void ctx.requestPlace({ kind: 'tail' })
-  }
+  const requestTail = (externalSignal?: AbortSignal): Promise<boolean> =>
+    externalSignal === undefined
+      ? ctx.requestPlace({ kind: 'tail' })
+      : ctx.requestPlace({ kind: 'tail' }, undefined, externalSignal)
 
-  const forceScrollToBottom = (): void => batch(() => {
-    // This request replaces the jump of this module: the branches of that jump then do nothing.
-    latestJumpSignal = undefined
-    // This command ends each history jump before it, also when it starts no fetch of its
-    // own: the scroll-to-bottom button with no newer page ends the fetch of Home. The jump
-    // of this module no longer counts as pending here, so the call keeps the request for
-    // the tail.
-    ctx.abandonHistoryJump()
-    ctx.cancelScrollAnimation()
-    ctx.retakeScrollControl()
+  const jumpToTail = (externalSignal?: AbortSignal): Promise<SeekOutcome> => {
+    if (externalSignal?.aborted)
+      return Promise.resolve('failed')
     if (!ctx.hasNewerMessages()) {
-      requestTail()
-      return
+      return batch(() => {
+        // This request replaces the jump of this module: the branches of that jump then do nothing.
+        latestJumpSignal = undefined
+        // This command ends each history jump before it, also when it starts no fetch of its
+        // own: the scroll-to-bottom button with no newer page ends the fetch of Home. The jump
+        // of this module no longer counts as pending here, so the call keeps the request for
+        // the tail.
+        ctx.abandonHistoryJump()
+        ctx.cancelScrollAnimation()
+        ctx.retakeScrollControl()
+        const beforeTop = ctx.getVisibleEl()?.scrollTop
+        return requestTail(externalSignal).then((shown): SeekOutcome => {
+          if (!shown || externalSignal?.aborted)
+            return 'failed'
+          const afterTop = ctx.getVisibleEl()?.scrollTop
+          return beforeTop !== undefined && afterTop !== undefined && afterTop !== beforeTop
+            ? 'moved'
+            : 'unchanged'
+        })
+      })
     }
 
-    // Before this jump counts as pending, and before the request for the tail:
-    // beginHistoryJump ends the request of a jump to the latest page that is still pending,
-    // and this jump must not count as one.
-    const signal = ctx.beginHistoryJump()
-    // The reader place becomes the tail. Follow mode does not apply until the jump settled
-    // (see ScrollContext.isFollowing).
-    ctx.followTail()
-    latestJumpSignal = signal
+    let latestSignal!: AbortSignal
+    let fetched: Promise<boolean> | undefined
+    batch(() => {
+      latestJumpSignal = undefined
+      ctx.abandonHistoryJump()
+      ctx.cancelScrollAnimation()
+      ctx.retakeScrollControl()
+      // Before this jump counts as pending, and before the request for the tail:
+      // beginHistoryJump ends the request of a jump to the latest page that is still pending,
+      // and this jump must not count as one.
+      latestSignal = externalSignal !== undefined
+        ? ctx.beginHistoryJump(externalSignal)
+        : ctx.beginHistoryJump()
+      // The reader place becomes the tail. Follow mode does not apply until the jump settled
+      // (see ScrollContext.isFollowing).
+      ctx.followTail()
+      latestJumpSignal = latestSignal
+      fetched = extras.jumpToLatest(latestSignal)
+    })
+
     // Whether this jump is still the current request, and nothing aborted it. A current
     // jump then stops being pending, here and in the hook.
     const settle = () => {
-      const current = latestJumpSignal === signal
+      const current = latestJumpSignal === latestSignal
       if (current)
         latestJumpSignal = undefined
-      return ctx.settleHistoryJump(signal) && current
+      return ctx.settleHistoryJump(latestSignal) && current
     }
-    void Promise.resolve(extras.jumpToLatest(signal))
-      .then(() => batch(() => {
-        if (!settle())
-          return
+
+    return Promise.resolve(fetched)
+      .then((): SeekOutcome | Promise<SeekOutcome> => batch(() => {
+        if (!settle() || externalSignal?.aborted)
+          return 'failed'
         if (!ctx.followRequested())
-          return
-        if (ctx.hasNewerMessages())
+          return 'failed'
+        if (ctx.hasNewerMessages()) {
           ctx.checkPosition()
-        else
-          requestTail()
+          return 'failed'
+        }
+        return requestTail(externalSignal).then((shown): SeekOutcome =>
+          !shown || externalSignal?.aborted ? 'failed' : 'moved',
+        )
       }))
-      .catch(() => batch(() => {
-        if (!settle())
-          return
-        if (ctx.followRequested())
-          ctx.leaveFollow()
-        ctx.checkPosition()
+      .catch((): SeekOutcome => batch(() => {
+        if (settle() && !externalSignal?.aborted) {
+          if (ctx.followRequested())
+            ctx.leaveFollow()
+          ctx.checkPosition()
+        }
+        return 'failed'
       }))
-  })
+  }
+
+  const forceScrollToBottom = (): void => {
+    void jumpToTail()
+  }
 
   const scrollToBottom = (): void => {
     // The animation moves inside the rows of the list. With rows staged below, or with no
@@ -123,6 +157,7 @@ export function createChatTailFollower(ctx: ScrollContext, extras: ChatTailFollo
   return {
     forceScrollToBottom,
     scrollToBottom,
+    jumpToTail,
     /**
      * The signal of the latest-page jump that did not settle yet, or `null`. A jump whose
      * signal is aborted is not pending: its landing does nothing. Not reactive: the

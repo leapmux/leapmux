@@ -15,4 +15,10 @@ describe('Tile.css', () => {
   it('keeps the z-index of the content inside the tile', () => {
     expect(extractStyleCallBlock(source, 'tile')).toContain(`isolation: 'isolate'`)
   })
+
+  it('hides the navigation focus cue overlay under prefers-reduced-motion', () => {
+    const block = extractStyleCallBlock(source, 'tileNavFocusCue')
+    expect(block).toContain('(prefers-reduced-motion: reduce)')
+    expect(block).toContain('opacity: 0')
+  })
 })

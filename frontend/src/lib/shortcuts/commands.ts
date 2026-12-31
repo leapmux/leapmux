@@ -1,9 +1,22 @@
-import type { Command } from './types'
+import type { Command, CommandInvocation } from './types'
 import { createLogger } from '~/lib/logger'
 
 const log = createLogger('shortcuts')
 
+export type CommandExecutedListener = (id: string, invocation?: CommandInvocation) => void
+
 const commands = new Map<string, Command>()
+const executedListeners = new Set<CommandExecutedListener>()
+
+/**
+ * Subscribe to registered command executions. Returns an unsubscribe function.
+ */
+export function onCommandExecuted(listener: CommandExecutedListener): () => void {
+  executedListeners.add(listener)
+  return () => {
+    executedListeners.delete(listener)
+  }
+}
 
 /**
  * Register a command. Returns an unregister function.
@@ -22,19 +35,27 @@ export function unregisterCommand(id: string): void {
   commands.delete(id)
 }
 
-export function executeCommand(id: string): void {
+export function executeCommand(id: string, invocation?: CommandInvocation): void {
   const cmd = commands.get(id)
   if (!cmd) {
     log.warn(`Unknown command: ${id}`)
     return
   }
   try {
-    const result = cmd.handler()
+    const result = cmd.handler(invocation)
     if (result instanceof Promise)
       result.catch((err: unknown) => log.warn(`Command ${id} failed`, err))
   }
   catch (err) {
     log.warn(`Command ${id} threw`, err)
+  }
+  for (const listener of [...executedListeners]) {
+    try {
+      listener(id, invocation)
+    }
+    catch (err) {
+      log.warn(`Command execution listener failed for ${id}`, err)
+    }
   }
 }
 
@@ -51,4 +72,5 @@ export function getAllCommands(): Command[] {
 /** Clear all commands — mainly useful for tests. */
 export function resetCommands(): void {
   commands.clear()
+  executedListeners.clear()
 }

@@ -64,7 +64,8 @@ export function ImageFileView(props: {
       }
       return
     }
-    showWarnToast(formatAnchorNotFoundMessage(target.fragment))
+    if (target.origin !== 'history')
+      showWarnToast(formatAnchorNotFoundMessage(target.fragment))
     lastHandledNonce = target.nonce
     props.onNavigationConsumed?.(target.nonce)
   })

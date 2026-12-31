@@ -970,4 +970,38 @@ describe('MarkdownFileView floating table of contents', () => {
       _resetLocalMarkdownImageCacheForTest()
     }
   })
+
+  it('forwards Markdown TOC heading clicks to onAnchorJump', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const onAnchorJump = vi.fn()
+    const md = '# Intro\n\nSome content\n\n## Details\n\nMore content\n'
+    const bytes = new TextEncoder().encode(md)
+    try {
+      const view = render(() => (
+        <MarkdownFileView
+          content={bytes}
+          totalSize={bytes.length}
+          mode="render"
+          filePath="/repo/readme.md"
+          onAnchorJump={onAnchorJump}
+        />
+      ))
+      await settleWorkerReplies()
+      const scrollPane = view.container.querySelector<HTMLElement>(`.${markdownContainer}`)!
+      const contentWrapper = scrollPane.firstElementChild as HTMLElement
+      stubElementBox(scrollPane, { width: 900, height: 600, scrollHeight: 1200 })
+      await stubElementBoxAndResize(contentWrapper, { width: 900, height: 1200 })
+      await stubElementBoxAndResize(scrollPane, { width: 900, height: 600, scrollHeight: 1200 })
+
+      const headingButton = view.getAllByTestId('markdown-toc-item').find(b => b.textContent?.includes('Details'))
+      expect(headingButton).toBeTruthy()
+      fireEvent.click(headingButton!)
+      expect(onAnchorJump).toHaveBeenCalledWith('details')
+      view.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
 })

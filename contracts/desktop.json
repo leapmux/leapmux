@@ -16,12 +16,22 @@
     "menuShowPreferences": "menu:show-preferences",
     "menuShowDeveloperTools": "menu:show-developer-tools",
     "menuShowTroubleshooting": "menu:show-troubleshooting",
+    "menuGoBack": "menu:go-back",
+    "menuGoForward": "menu:go-forward",
     "tunnelsChanged": "tunnel:changed",
     "localWorkerStatusChanged": "local-worker:status-changed",
     "appConfirmQuit": "app:confirm-quit",
     "sshAuthPrompt": "ssh-auth:prompt",
     "sshAuthPromptClosed": "ssh-auth:prompt-closed",
     "sshAuthStateChanged": "ssh-auth:state-changed"
+  },
+  "menuIds": {
+    "showAbout": "show-about",
+    "showPreferences": "show-preferences",
+    "showDeveloperTools": "show-developer-tools",
+    "showTroubleshooting": "show-troubleshooting",
+    "goBack": "go-back",
+    "goForward": "go-forward"
   },
   "ipcHeaders": {
     "method": "method",

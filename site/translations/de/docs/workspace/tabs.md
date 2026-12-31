@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
+source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -26,7 +26,8 @@ Tabs liegen in Kacheln. Eine Kachel ist ein rechteckiger Bereich des Fensters mi
 
 ## Zwischen Tabs wechseln {#switch-between-tabs}
 
-- **In derselben Kachel:** Klicken Sie auf den Tab. Die Tastenkürzel `⌘[` und `⌘]` / `Ctrl+[` und `Ctrl+]` wechseln zum vorherigen und zum nächsten Tab.
+- **In derselben Kachel:** Klicken Sie auf den Tab. Die Tastenkürzel `⇧⌘[` und `⇧⌘]` / `Ctrl+Shift+[` und `Ctrl+Shift+]` wechseln zum vorherigen und zum nächsten Tab. In LeapMux Desktop bewirken `Ctrl+Shift+Tab` und `Ctrl+Tab` dasselbe.
+- **Im Verlauf vor- und zurückgehen:** Drücken Sie `⌘[` und `⌘]` unter macOS oder `Alt+←` und `Alt+→` unter Windows und Linux, oder verwenden Sie **Go Back** und **Go Forward** in der Titelleiste. Siehe [Vor- und zurücknavigieren](#navigate-back-and-forward).
 - **In einer anderen Kachel oder einem anderen Workspace:** Klicken Sie in der linken Seitenleiste auf den Tab.
 - **Auf einem Smartphone:** Tippen Sie oben auf den Namen des aktuellen Tabs, um die Tabs dieser Kachel zu sehen. Für einen Tab einer anderen Kachel öffnen Sie die linke Seitenleiste.
 
@@ -43,6 +44,37 @@ Bewegen Sie den Mauszeiger über den Tab-Titel oder das Status-Badge, um den vol
 Bewegen Sie bei einem Agent den Mauszeiger über das Symbol, den Titel oder das Status-Badge des Tabs in der Tab-Leiste, der Tab-Liste oder der Seitenleiste. **Agent Info** zeigt die Sitzungsdetails und das Status-Badge, sofern vorhanden, ohne dass Sie den Tab wechseln müssen. Bewegen Sie den Mauszeiger auf die Karte und klicken Sie neben dem gewünschten Wert auf die Kopierschaltfläche.
 
 Wenn ein [untergeordneter Tab](/docs/workspace/open-a-tab/#open-a-child-tab) einen anderen Checkout oder Ordner als der übergeordnete Tab verwendet, zeigt die Seitenleiste vor dem Titel des untergeordneten Tabs ein Branch- oder Ordnersymbol. Bewegen Sie den Mauszeiger über das Symbol, um den Pfad zu sehen. Wenn der Workspace nicht archiviert ist, klicken Sie auf das Symbol, um das Menü für diesen Checkout oder Ordner zu öffnen.
+
+## Vor- und zurücknavigieren {#navigate-back-and-forward}
+
+LeapMux führt einen Verlauf der Stellen, die Sie über Workspaces, Tabs und Ansichten innerhalb von Tabs hinweg besuchen, damit Sie darin vor- und zurücknavigieren können.
+
+### Schrittweise vor- und zurückgehen {#step-back-and-forward}
+
+- **Tastatur:** Drücken Sie `⌘[` und `⌘]` unter macOS oder `Alt+←` und `Alt+→` unter Windows und Linux. Unter macOS gehen `⌘←` und `⌘→` außerhalb von Textfeldern, Editoren und Terminals ebenfalls zurück und vor, und `⌃-` und `⌃⇧-` funktionieren überall. Die Hardware-Tasten `BrowserBack` und `BrowserForward` funktionieren überall, außer wenn LeapMux in Firefox läuft.
+- **Maus:** Klicken Sie auf die Seitentasten für Zurück und Vorwärts an Ihrer Maus.
+- **Titelleiste und Menü:** Klicken Sie in der Titelleiste auf **Go Back** und **Go Forward**. In LeapMux Desktop unter macOS enthält das Menü **Go** in der Menüleiste dieselben Befehle.
+- **Auf einem Smartphone:** Öffnen Sie das Menü oben links für **Go Back**, **Go Forward** und **Navigation History…**, oder verwenden Sie die Pfeile **Go Back** und **Go Forward** oben in der Tab-Liste.
+
+### Zu einer früheren Stelle springen {#jump-to-an-earlier-place}
+
+Klicken Sie in der Titelleiste mit der rechten Maustaste auf **Go Back** oder **Go Forward** oder halten Sie die Schaltfläche gedrückt, um **Navigation History** zu öffnen. Klicken Sie dann auf einen beliebigen Eintrag, um direkt dorthin zu springen. Spätere Einträge erscheinen über der Trennlinie, der aktuelle Eintrag hat ein Häkchen und ältere Einträge stehen darunter. Wenn die Liste mehr als 8 Einträge enthält, erscheint oben ein Filterfeld.
+
+{{< screenshot src="navigation-history-popover" alt="Die Titelleiste mit den Pfeilen Go Back und Go Forward neben der geöffneten Liste Navigation History: Über der Trennlinie steht Test shell, backoff.go mit den Zeilen L12-L16 ist mit einem Häkchen als aktuell markiert, und darunter stehen Check retries und Telemetry." caption="Klicken Sie in der Titelleiste mit der rechten Maustaste auf Go Back oder Go Forward oder halten Sie die Schaltfläche gedrückt, um zu einer der zuletzt besuchten Stellen zu springen." >}}
+
+Sie können auch die [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) öffnen (`⇧⌘P` / `Ctrl+Shift+P` oder zweimal `Shift`) und einen Eintrag unter **Navigation History** auswählen, direkt unter den Einträgen, die Ihre Aufmerksamkeit erfordern. Um die Liste **Navigation History** über die Tastatur zu öffnen, weisen Sie **Show Navigation History…** unter **Preferences → Keyboard Shortcuts** ein Tastenkürzel zu.
+
+{{< screenshot src="command-palette-navigation-history" alt="Die Befehlspalette mit dem Abschnitt Navigation History ganz oben: backoff.go unter Payments #L12-L16 ist hervorgehoben, gefolgt von Check retries und Telemetry, über den Abschnitten Workspaces and tabs und Commands." caption="Zuletzt besuchte Stellen erscheinen oben in der Befehlspalette mit ihrem Workspace und der Position im Tab." >}}
+
+### Was der Verlauf wiederherstellt {#what-history-restores}
+
+- **Workspaces, Tabs und Entwürfe:** Beim Vor- und Zurückgehen wechselt LeapMux zwischen Workspaces, öffnet Entwürfe und fokussiert den besuchten Tab. Wenn der Ziel-Tab bereits in einer anderen geteilten Kachel sichtbar ist, fokussiert LeapMux diese Kachel und hebt sie kurz mit einem Rahmen hervor.
+- **Positionen in Tabs:** Der Verlauf stellt Ihre Position innerhalb eines Tabs wieder her, einschließlich Scrollpositionen und Sprüngen im Chat, Positionen in Dateien (Pfade, ausgewählte Zeilen, Diffs und Scrollpositionen), Dateien in Artefakt-Gruppen sowie Nutzungsansichten. Um nur zu der Stelle zurückzukehren, an der Sie im aktuellen Chat zu springen begonnen haben, verwenden Sie **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
+- **Browser-Tabs:** Solange ein [Browser-Tab](/docs/workspace/browser/) den Fokus hat, gehen Sie zuerst im eigenen Verlauf dieser Webseite zurück oder vor. Sobald die Seite den Anfang oder das Ende ihres Verlaufs erreicht, führt der nächste Schritt im LeapMux-Verlauf weiter.
+
+### Lokal für jedes Fenster {#local-to-each-window}
+
+Der Navigationsverlauf bleibt lokal in jedem Fenster und Webbrowserprofil und wird nicht zwischen Geräten synchronisiert. LeapMux hält bis zu 100 Einträge im Arbeitsspeicher und speichert die letzten 50 Einträge über das Neuladen der Seite in diesem Fenster hinweg.
 
 ## Tab-Benachrichtigungen {#tab-notifications}
 

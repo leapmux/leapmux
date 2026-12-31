@@ -52,6 +52,8 @@ import {
   TAURI_IPC_HEADER_RELAY_ID,
   TAURI_IPC_HEADER_REQUEST_ID,
   TAURI_IPC_HEADER_SESSION_BINDING,
+  TAURI_MENU_ID_GO_BACK,
+  TAURI_MENU_ID_GO_FORWARD,
   WINDOW_MODE_FULLSCREEN,
   WINDOW_MODE_MAXIMIZED,
   WINDOW_MODE_NORMAL,
@@ -1364,10 +1366,20 @@ export function openWebInspector(): void {
   tauriFireAndForget('open_web_inspector')
 }
 
+export const GO_BACK_MENU_ID = TAURI_MENU_ID_GO_BACK
+export const GO_FORWARD_MENU_ID = TAURI_MENU_ID_GO_FORWARD
+
 export function setMenuItemAccelerator(itemId: string, accelerator?: string): void {
   tauriFireAndForget('set_menu_item_accelerator', {
     itemId,
     accelerator: accelerator ?? null,
+  })
+}
+
+export function setMenuItemEnabled(itemId: string, enabled: boolean): void {
+  tauriFireAndForget('set_menu_item_enabled', {
+    itemId,
+    enabled,
   })
 }
 

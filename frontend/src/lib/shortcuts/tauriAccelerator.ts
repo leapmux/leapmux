@@ -1,6 +1,7 @@
-import type { Keybinding } from './types'
+import type { ContextValue, Keybinding } from './types'
 import { isTauriApp, setMenuItemAccelerator } from '~/api/platformBridge'
-import { FUNCTION_KEY_RE } from './keybindings'
+import { canSatisfyWhen } from './context'
+import { FUNCTION_KEY_RE, getStaticShortcutContext } from './keybindings'
 import { getPlatform } from './platform'
 
 const MODIFIER_MAP: Record<string, string> = {
@@ -97,8 +98,15 @@ export function tinykeysToTauriAccelerator(key: string): string | undefined {
   return [...orderedModifiers, mainKey].join('+')
 }
 
-export function getPrimaryBindingForCommand(bindings: readonly Keybinding[], commandId: string): string | undefined {
-  return bindings.find(binding => binding.command === commandId)?.key
+export function getPrimaryBindingForCommand(
+  bindings: readonly Keybinding[],
+  commandId: string,
+  fixedContext: Readonly<Record<string, ContextValue>> = getStaticShortcutContext(),
+): string | undefined {
+  return bindings.find(binding =>
+    binding.command === commandId
+    && canSatisfyWhen(binding.when, fixedContext),
+  )?.key
 }
 
 // macOS is the only platform whose Tauri menu owns visible accelerators;
@@ -106,7 +114,7 @@ export function getPrimaryBindingForCommand(bindings: readonly Keybinding[], com
 export function syncMacMenuAccelerator(menuItemId: string, commandId: string, bindings: readonly Keybinding[]): void {
   if (!isTauriApp() || getPlatform() !== 'mac')
     return
-  const binding = getPrimaryBindingForCommand(bindings, commandId)
+  const binding = getPrimaryBindingForCommand(bindings, commandId, { platform: 'mac', isDesktop: true })
   setMenuItemAccelerator(menuItemId, binding
     ? tinykeysToTauriAccelerator(binding)
     : undefined)

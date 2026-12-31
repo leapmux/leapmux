@@ -82,7 +82,7 @@ A `tmux` server keeps your programs running after you detach. To get the same wi
 | Leave, and let it run | `prefix d` | Close the window, after you read [what keeps running](/docs/machines/keep-agents-running/) | `Ctrl+]` leaves `leapmux terminal attach` |
 | Come back | `tmux attach -t api` | Open LeapMux, and click the workspace | `leapmux terminal attach <terminal>` |
 | Open a window with a shell | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
-| Go to the next window | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
+| Go to the next window | `prefix n` | `⇧⌘]` / `Ctrl+Shift+]` | `leapmux tab reveal <tab>` |
 | Split side by side | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
 | Split one above the other | `prefix "` | `⌘\` / `Ctrl+\` | `leapmux tile split <tile> --direction horizontal` |
 | Rename a window | `prefix ,` | Double-click the tab | `leapmux tab rename <tab> <title>` |
@@ -93,7 +93,7 @@ A `tmux` server keeps your programs running after you detach. To get the same wi
 
 A web browser keeps some of these shortcuts for itself, such as the one for a new tab. [Keyboard Shortcuts](/docs/preferences/keyboard-shortcuts/) lists them all and shows how to change one.
 
-In a terminal tab on Windows and Linux, `Ctrl+]` goes to the next tab, so it does not leave `leapmux terminal attach`. If you run that command in a terminal tab, add `--detach ctrl-b`. Then `Ctrl+B` leaves it.
+In a terminal tab on Windows and Linux, `Ctrl+[` and `Ctrl+]` pass through to the terminal, so `Ctrl+]` leaves `leapmux terminal attach` without changing tabs.
 
 Some parts of `tmux` have no counterpart in LeapMux:
 

@@ -3,7 +3,7 @@ title: "Eine Änderung prüfen und Kommentare senden"
 description: "Änderungen eines Agents auf einem Branch lesen, Zeilen kommentieren, alle Kommentare gesammelt senden, dann committen, pushen und einen Pull Request öffnen."
 type: docs
 weight: 2
-source_blob: 59cbc6f223d8c43c1861817ca817b2e9caadfc65
+source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
 ---
 
 Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen prüfen: Sie lesen den Diff, kommentieren Zeilen, prüfen die Korrektur und pushen das Ergebnis.
@@ -16,7 +16,7 @@ Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen pr
 
 ## Die Änderung in der App prüfen {#review-the-change-in-the-app}
 
-1. Wählen Sie den Tab des Agents aus. Der Abschnitt **Files** auf der rechten Seite zeigt den Ordner dieses Agents. Wenn die rechte Seitenleiste ausgeblendet ist, drücken Sie `⇧⌘]` / `Ctrl+Shift+]`.
+1. Wählen Sie den Tab des Agents aus. Der Abschnitt **Files** auf der rechten Seite zeigt den Ordner dieses Agents. Wenn die rechte Seitenleiste ausgeblendet ist, drücken Sie `⌥⌘]` / `Ctrl+Alt+]`.
 2. Wählen Sie **Branch** aus. Die Liste zeigt jede Datei, die vom Basis-Branch abweicht, zum Beispiel von `main`. Dazu zählen die Commits des Branches, die nicht committeten Änderungen und die neuen Dateien.
 3. Klicken Sie auf eine Datei. Der Diff öffnet sich in einem Tab. Wenn Sie gleichzeitig den Chat sehen möchten, klicken Sie in der Tab-Leiste auf **Split Vertically**. Klicken Sie mit der rechten Maustaste auf den Datei-Tab, wählen Sie **Move to Tile** und dann die leere Kachel aus.
 4. Ziehen Sie mit der Maus über die Zeilennummern der Zeilen, die Sie besprechen möchten – auch über gelöschte und hinzugefügte Zeilen zusammen –, und klicken Sie in der kleinen Symbolleiste auf **Comment**. Schreiben Sie Ihren Kommentar in Markdown in die Inline-Karte, klicken Sie bei Bedarf auf **Attach File** und klicken Sie auf **Add Comment**. Ein Beispiel:

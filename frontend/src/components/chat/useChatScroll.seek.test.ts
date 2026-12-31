@@ -1050,4 +1050,39 @@ describe('useChatScroll a seek that waits for its row', () => {
         hasMoreNewer: true,
       })
     }))
+
+  it('does not retain an abort listener on the caller signal when requestPlace settles synchronously', () =>
+    inRoot(async () => {
+      const div = makeFakeScrollDiv()
+      div.setScrollHeight(5000)
+      div.setClientHeight(500)
+      div.setScrollTop(0)
+      const [messages] = createSignal(messagesAtSeqs([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))
+      const hook = useChatScroll(withStaticAdmission({
+        virtualizer: seekVirt(),
+        messages,
+        hasOlderMessages: () => false,
+        hasNewerMessages: () => false,
+      }))
+      hook.attachListRef(div.el)
+      await Promise.resolve()
+
+      const controller = new AbortController()
+      const liveListeners = new Set<EventListenerOrEventListenerObject>()
+      const origAdd = controller.signal.addEventListener.bind(controller.signal)
+      const origRemove = controller.signal.removeEventListener.bind(controller.signal)
+      vi.spyOn(controller.signal, 'addEventListener').mockImplementation((type, listener, options) => {
+        if (type === 'abort' && listener)
+          liveListeners.add(listener)
+        return origAdd(type, listener, options)
+      })
+      vi.spyOn(controller.signal, 'removeEventListener').mockImplementation((type, listener, options) => {
+        if (type === 'abort' && listener)
+          liveListeners.delete(listener)
+        return origRemove(type, listener, options)
+      })
+
+      expect(await hook.jumpToSeq(5n, undefined, 'nearest', controller.signal)).toBe('moved')
+      expect(liveListeners.size).toBe(0)
+    }))
 })

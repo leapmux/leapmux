@@ -41,6 +41,8 @@ interface TileProps {
    * the desktop behind the window of LeapMux Desktop.
    */
   transparentContent?: boolean
+  /** Brief full-perimeter focus cue when global Back/Forward lands on an already-visible split tile. */
+  navFocusCue?: boolean | undefined
 }
 
 // Wrap an IconButton click handler so the click doesn't bubble up to the
@@ -89,10 +91,14 @@ export const Tile: Component<TileProps> = (props) => {
     <div
       ref={tileRef}
       class={styles.tile}
-      classList={{ [styles.tileFocused]: props.isFocused }}
+      classList={{
+        [styles.tileFocused]: props.isFocused,
+        [styles.tileNavFocusCue]: Boolean(props.navFocusCue),
+      }}
       onClick={() => props.onFocus()}
       data-testid="tile"
       data-tile-id={props.tileId}
+      data-nav-focus-cue={props.navFocusCue ? 'true' : undefined}
       data-tile-size={sizeClass()}
       data-tile-height={heightClass()}
     >

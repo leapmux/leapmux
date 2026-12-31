@@ -132,7 +132,7 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     await expect(expandedPopover).toHaveCount(0)
 
     // 3. View 2 (collapsed 45px rail pill) -> open frosted popover -> open Usage tab in Limits mode.
-    await page.keyboard.press(`${PLATFORM_MOD}+Shift+BracketLeft`)
+    await page.keyboard.press(`${PLATFORM_MOD}+Alt+BracketLeft`)
     const railTrigger = visibleOnly(page.getByTestId('usage-sidebar-rail-trigger')).first()
     await expect(railTrigger).toBeVisible()
     await expect(railTrigger).toContainText('92%')
@@ -148,7 +148,7 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     await expect(usageView).toHaveAttribute('data-mode', 'limits')
 
     // Expand the left sidebar back to default desktop layout.
-    await page.keyboard.press(`${PLATFORM_MOD}+Shift+BracketLeft`)
+    await page.keyboard.press(`${PLATFORM_MOD}+Alt+BracketLeft`)
     await expect(sidebarFooter).toBeVisible()
 
     // 4. Deduplicated $mod+u shortcut focuses the existing Usage tab without creating a second one.

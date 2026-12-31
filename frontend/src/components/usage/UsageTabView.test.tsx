@@ -1590,6 +1590,54 @@ describe('UsageTabView', () => {
       vi.useRealTimers()
     }
   })
+
+  it('captures and restores usage mode locally without re-emitting onModeChange, and emits onModeChange on pill and limit mini-card clicks', async () => {
+    const { store, workers } = setupHarness()
+    let handle: import('~/stores/navigationHistory.types').UsageHistoryHandle | undefined
+    const departingOnModeChange: Array<{ departing: string | undefined, next: string }> = []
+    const onModeChange = vi.fn((next: string) => {
+      departingOnModeChange.push({ departing: handle?.capture()?.mode, next })
+    })
+
+    render(withPreferences(() => (
+      <UsageTabView
+        tabId="usage-1"
+        visible={true}
+        workers={workers}
+        store={store}
+        now={() => FIXED_NOW}
+        onModeChange={onModeChange}
+        onRegisterHistoryHandle={(h) => { handle = h }}
+      />
+    )))
+
+    expect(handle?.capture()).toEqual({ kind: 'usage', mode: 'overview' })
+
+    // Wait for initial overview/quota hydration to settle before clicking a limit mini-card.
+    await waitFor(() => {
+      expect(screen.getByTestId('usage-hero-value').textContent).toBe('70.0M')
+    })
+
+    // Clicking a limit mini-card in overview exercises onJumpToLimits -> onModeChange('limits').
+    const miniCards = await screen.findAllByTestId('usage-limit-mini-card')
+    fireEvent.click(miniCards[0]!)
+    expect(onModeChange).toHaveBeenCalledExactlyOnceWith('limits')
+    expect(departingOnModeChange.at(-1)).toEqual({ departing: 'overview', next: 'limits' })
+    expect(handle?.capture()).toEqual({ kind: 'usage', mode: 'limits' })
+
+    // Clicking a mode pill also emits onModeChange before mutating mode so departing capture sees the previous mode.
+    onModeChange.mockClear()
+    fireEvent.click(screen.getByRole('radio', { name: 'Overview' }))
+    expect(onModeChange).toHaveBeenCalledExactlyOnceWith('overview')
+    expect(departingOnModeChange.at(-1)).toEqual({ departing: 'limits', next: 'overview' })
+    expect(handle?.capture()).toEqual({ kind: 'usage', mode: 'overview' })
+
+    onModeChange.mockClear()
+    handle?.restore({ kind: 'usage', mode: 'sessions' })
+    expect(onModeChange).not.toHaveBeenCalled()
+    expect(handle?.capture()).toEqual({ kind: 'usage', mode: 'sessions' })
+    expect(screen.getByRole('radio', { name: 'Sessions' })).toHaveAttribute('aria-checked', 'true')
+  })
 })
 
 describe('UsageQuotaMeter', () => {

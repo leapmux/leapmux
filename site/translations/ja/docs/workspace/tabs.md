@@ -3,7 +3,7 @@ title: "タブ"
 description: "ワークスペースのタブを切り替える、名前を変更する、閉じる、もう一度開く、移動する方法と、見当たらないタブを探す方法を説明します。"
 type: docs
 weight: 3
-source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
+source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
 ---
 
 1つのタブには、エージェント、ターミナル、Webページ、ファイルのいずれか1つが入ります。このページでは、ワークスペースのタブを切り替える方法と、タブを閉じる、もう一度開く、移動する方法を説明します。新しいタブを開くには、「[タブを開く](/docs/workspace/open-a-tab/)」を参照してください。
@@ -26,7 +26,8 @@ source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 
 ## タブを切り替える {#switch-between-tabs}
 
-- **同じタイルの場合:** タブをクリックしてください。`⌘[`と`⌘]` / `Ctrl+[`と`Ctrl+]`を押すと、前のタブと次のタブに移動します。
+- **同じタイルの場合:** タブをクリックしてください。`⇧⌘[`と`⇧⌘]` / `Ctrl+Shift+[`と`Ctrl+Shift+]`を押すと、前のタブと次のタブに移動します。LeapMux Desktopでは、`Ctrl+Shift+Tab`と`Ctrl+Tab`でも同じ操作ができます。
+- **履歴を戻る・進む場合:** macOSでは`⌘[`と`⌘]`、WindowsとLinuxでは`Alt+←`と`Alt+→`を押すか、タイトルバーの**Go Back**と**Go Forward**を使用してください。「[履歴を戻る・進む](#navigate-back-and-forward)」を参照してください。
 - **別のタイルまたはワークスペースの場合:** 左サイドバーでタブをクリックしてください。
 - **スマートフォンの場合:** 上部にある現在のタブの名前をタップすると、このタイルのタブが表示されます。別のタイルのタブに移動するには、左サイドバーを開いてください。
 
@@ -43,6 +44,37 @@ source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 タブバー、タブの一覧、サイドバーのいずれかで、エージェントのタブのアイコン、タイトル、ステータスバッジのいずれかにポインターを合わせてください。タブを切り替えずに、**Agent Info**でセッションの詳細を確認できます。ステータスバッジがあれば、あわせて表示されます。カード内にポインターを移動し、コピーしたい値の横にあるコピーボタンをクリックしてください。
 
 [子タブ](/docs/workspace/open-a-tab/#open-a-child-tab)が親タブとは異なるチェックアウトやフォルダーを使用している場合、サイドバーの子タブのタイトルの前にブランチまたはフォルダーのアイコンが表示されます。アイコンにポインターを合わせて場所を確認してください。アーカイブされていないワークスペースでは、アイコンをクリックすると、その場所のメニューが開きます。
+
+## 履歴を戻る・進む {#navigate-back-and-forward}
+
+LeapMuxは、ワークスペース、タブ、タブ内のビューをまたいで移動した場所を履歴として記録し、戻ったり進んだりできるようにします。
+
+### 1つずつ戻る・進む {#step-back-and-forward}
+
+- **キーボード:** macOSでは`⌘[`と`⌘]`、WindowsとLinuxでは`Alt+←`と`Alt+→`を押してください。macOSでは、テキスト入力欄、エディター、ターミナル以外の場所で`⌘←`と`⌘→`でも戻ったり進んだりでき、`⌃-`と`⌃⇧-`はどの場所でも機能します。ハードウェアの`BrowserBack`キーと`BrowserForward`キーは、FirefoxでLeapMuxを使用している場合を除き、すべての環境で機能します。
+- **マウス:** マウスのサイドボタン（戻る・進む）をクリックしてください。
+- **タイトルバーとメニュー:** タイトルバーの**Go Back**と**Go Forward**をクリックしてください。macOSのLeapMux Desktopでは、メニューバーの**Go**メニューにも同じコマンドがあります。
+- **スマートフォンの場合:** 左上のメニューを開いて**Go Back**、**Go Forward**、**Navigation History…**\ を使うか、タブ一覧の上部にある**Go Back**と**Go Forward**の矢印を使ってください。
+
+### 以前の場所へ直接移動する {#jump-to-an-earlier-place}
+
+タイトルバーの**Go Back**または**Go Forward**を右クリックまたは長押しすると、**Navigation History**が開きます。一覧の項目をクリックすると、その場所に直接移動します。進む先の項目は区切り線の上に表示され、現在の場所にはチェックマークが付き、古い項目はその下に表示されます。項目が8件を超えると、一覧の上部に絞り込み用の入力欄が表示されます。
+
+{{< screenshot src="navigation-history-popover" alt="タイトルバーのGo BackとGo Forwardの矢印の横に開いたNavigation Historyの一覧。区切り線の上にTest shell、現在地としてチェックマークが付いたbackoff.goのL12-L16行、その下にCheck retriesとTelemetryが表示された画面" caption="タイトルバーのGo BackまたはGo Forwardを右クリックまたは長押しすると、最近の移動先に直接移動できます。" >}}
+
+[コマンドパレット](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（`⇧⌘P` / `Ctrl+Shift+P`、または`Shift`を2回）を開き、対応が必要な項目のすぐ下にある**Navigation History**から選ぶこともできます。キーボードから**Navigation History**の一覧を開くには、**Preferences → Keyboard Shortcuts**で**Show Navigation History…**\ にキーを割り当ててください。
+
+{{< screenshot src="command-palette-navigation-history" alt="上部にNavigation Historyセクションを表示したCommand Palette。backoff.go（Payments #L12-L16）が強調表示され、その下にCheck retriesとTelemetryが並び、さらに下にWorkspaces and tabsとCommandsが表示された画面" caption="最近の移動先は、ワークスペースとタブ内の場所とあわせてコマンドパレットの上部に表示されます。" >}}
+
+### 履歴で復元されるもの {#what-history-restores}
+
+- **ワークスペース、タブ、下書き:** 履歴を戻ったり進んだりすると、ワークスペースの切り替え、下書きの表示、移動先のタブへのフォーカス移動を行います。移動先のタブが別の分割タイルにすでに表示されている場合、LeapMuxはそのタイルにフォーカスを移し、周囲にハイライト枠を一瞬表示します。
+- **タブ内の場所:** チャットのスクロール位置や移動先、ファイルのパス・選択した行・差分・スクロール位置、アーティファクトグループ内のファイル、使用量のビューなど、タブ内の表示位置も復元されます。現在のチャット内で移動を始める前にいた場所だけに戻るには、**Go Back in Chat**（`⌥⌘B` / `Ctrl+Alt+B`）を使ってください。
+- **ブラウザータブ:** [ブラウザータブ](/docs/workspace/browser/)にフォーカスがある間、戻る・進む操作はまずそのWebページ自体の履歴をたどります。ページの履歴の先頭または末尾に達すると、次の操作からはLeapMuxの履歴に沿って移動します。
+
+### ウィンドウごとのローカル履歴 {#local-to-each-window}
+
+ナビゲーション履歴はウィンドウとWebブラウザーのプロファイルごとにローカルで保持され、デバイス間では同期されません。LeapMuxはメモリ上に最大100件の履歴を保持し、そのウィンドウでページを再読み込みしても残るよう、直近50件を保存します。
 
 ## タブの通知 {#tab-notifications}
 

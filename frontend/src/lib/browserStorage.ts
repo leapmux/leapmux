@@ -250,6 +250,8 @@ export const KEY_RELAY_SEQ_FLOORS = 'relay-seq-floors'
  * field clears itself on a successful send, which is the ordinary end.
  */
 export const KEY_EMAIL_CHANGE_DRAFT = 'email-change-draft'
+/** Per-window global navigation history trail (semantic anchors only). */
+export const KEY_NAV_HISTORY = 'nav-history'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const EDITOR_DRAFT_TTL_MS = 7 * DAY_MS
@@ -880,6 +882,7 @@ export const SESSION_KEY_SPECS = {
   // hour covers a provider that asks the user to sign in again; anything the
   // user still has not sent by then, they are no longer in the middle of.
   [KEY_EMAIL_CHANGE_DRAFT]: { match: 'exact', scope: 'account', ttlMs: 30 * MINUTE_MS },
+  [KEY_NAV_HISTORY]: { match: 'exact', scope: 'account', ttlMs: 1 * DAY_MS },
 
   [PREFIX_FILE_SCROLL]: { match: 'prefix', scope: 'account', ttlMs: 1 * DAY_MS },
   [PREFIX_DIRECTORY_TREE]: { match: 'prefix', scope: 'account', ttlMs: 1 * DAY_MS },

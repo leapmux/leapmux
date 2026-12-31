@@ -14,6 +14,7 @@ import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/g
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
+import type { FileHistoryHandle, FileSubLocation } from '~/stores/navigationHistory.types'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import { createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, useContext } from 'solid-js'
@@ -215,6 +216,8 @@ interface FileViewerProps {
   onDraftCommentJumpConsumed?: ((nonce: number) => void) | undefined
   onOpenDraftsDrawer?: (() => void) | undefined
   draftsDrawerOpen?: boolean | undefined
+  onSubLocationJump?: ((sub: FileSubLocation) => void) | undefined
+  onRegisterHistoryHandle?: ((handle: FileHistoryHandle) => (() => void) | void) | undefined
 }
 
 export const FileViewer: Component<FileViewerProps> = (props) => {
@@ -237,24 +240,68 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const filePathValue = createMemo(() => props.filePath)
   const fileViewModeValue = createMemo(() => props.fileViewMode)
 
-  const [lastConsumedNonce, setLastConsumedNonce] = createSignal(0)
+  const [lastConsumedExternalNonce, setLastConsumedExternalNonce] = createSignal(0)
+  const [historyNavigationTarget, setHistoryNavigationTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
+  let nextChildNavNonce = 0
+  let lastExternalNonce = 0
+  let lastExternalChildTarget: FileNavigationTarget | undefined
   createComputed(on(() => [
     workerIdValue(),
     filePathValue(),
-  ] as const, () => {
-    setLastConsumedNonce(0)
+  ] as const, ([nextWorkerId, nextFilePath], prev) => {
+    const [prevWorkerId, prevFilePath] = prev ?? ['', '']
+    if (prevWorkerId === nextWorkerId && prevFilePath === nextFilePath)
+      return
+    // Preserve a queued history target across initial payload hydration ('' -> path)
+    // after a reload, when history restore runs before Worker metadata resolves.
+    if (!prevWorkerId || !prevFilePath)
+      return
+    setLastConsumedExternalNonce(0)
+    lastExternalNonce = 0
+    lastExternalChildTarget = undefined
+    setHistoryNavigationTarget(undefined)
   }, { defer: true }))
 
-  const pendingNavigationTarget = createMemo<FileNavigationTarget | undefined>(() => {
-    const target = props.navigationTarget
-    return target && target.nonce > lastConsumedNonce()
-      ? target
-      : undefined
+  createComputed(() => {
+    const external = props.navigationTarget
+    if (external && external.nonce > lastConsumedExternalNonce())
+      setHistoryNavigationTarget(undefined)
   })
 
-  const handleNavigationConsumed = (nonce: number): void => {
-    setLastConsumedNonce(prev => Math.max(prev, nonce))
-    props.onNavigationConsumed?.(nonce)
+  const pendingNavigationTarget = createMemo<FileNavigationTarget | undefined>(() => {
+    const external = props.navigationTarget
+    if (external && external.nonce > lastConsumedExternalNonce()) {
+      if (external.nonce !== lastExternalNonce || lastExternalChildTarget === undefined) {
+        lastExternalNonce = external.nonce
+        lastExternalChildTarget = {
+          ...external,
+          origin: external.origin ?? 'user',
+          nonce: ++nextChildNavNonce,
+        }
+      }
+      return lastExternalChildTarget
+    }
+    return historyNavigationTarget()
+  })
+
+  const displayModeRequestHandler = () => {
+    const target = pendingNavigationTarget()
+    return target?.origin === 'history'
+      ? undefined
+      : props.onDisplayModeChange
+  }
+
+  const handleNavigationConsumed = (childNonce: number): void => {
+    const history = historyNavigationTarget()
+    if (history?.nonce === childNonce) {
+      setHistoryNavigationTarget(undefined)
+      return
+    }
+    if (lastExternalChildTarget?.nonce === childNonce) {
+      const externalNonce = lastExternalNonce
+      setLastConsumedExternalNonce(prev => Math.max(prev, externalNonce))
+      props.onNavigationConsumed?.(externalNonce)
+    }
   }
 
   const flavor = createMemo(() => detectFlavor(props.filePath))
@@ -330,6 +377,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     : '')
   /** Whether the view shows the working copy as it is, with no git version. */
   const isWorkingMode = () => diffSourceMode() === 'working'
+  createComputed(on(diffSourceMode, () => setHistoryNavigationTarget(undefined), { defer: true }))
 
   const pageVisible = useDocumentVisibility()
   const [mounted, setMounted] = createSignal(false)
@@ -1265,6 +1313,42 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     position.beforeReplacement()
   }
 
+  createEffect(() => {
+    const register = props.onRegisterHistoryHandle
+    if (!register)
+      return
+    const handle: FileHistoryHandle = {
+      capture: () => {
+        const viewerPosition = position.readCurrent()
+        if (!viewerPosition)
+          return undefined
+        return {
+          kind: 'file',
+          filePath: filePathValue(),
+          viewerPosition,
+        }
+      },
+      restore: (sub) => {
+        if (isWorkingMode() && (sub.lineRange !== undefined || sub.fragment !== undefined)) {
+          setHistoryNavigationTarget({
+            ...(sub.lineRange !== undefined ? { lineRange: sub.lineRange } : {}),
+            ...(sub.fragment !== undefined ? { fragment: sub.fragment } : {}),
+            origin: 'history',
+            nonce: ++nextChildNavNonce,
+          })
+          return
+        }
+        setHistoryNavigationTarget(undefined)
+        if (sub.viewerPosition)
+          position.restoreNow(sub.viewerPosition)
+      },
+    }
+    const unregister = register(handle)
+    onCleanup(() => {
+      unregister?.()
+    })
+  })
+
   // Binary and raster-image views cannot resolve anchors or lines: consume pending
   // targets silently for non-line fragments and warn only for explicit line targets.
   createEffect(() => {
@@ -1279,7 +1363,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     if (!isBinaryOrRaster)
       return
     const explicitLine = resolveNavigationLineRange(target)
-    if (explicitLine !== null)
+    if (explicitLine !== null && target.origin !== 'history')
       showWarnToast(`Cannot jump to line ${explicitLine.startLine} in a binary or image file`)
     handleNavigationConsumed(target.nonce)
   })
@@ -1572,8 +1656,13 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                             visible={props.visible !== false}
                             isTruncated={isTruncated()}
                             navigationTarget={pendingNavigationTarget()}
-                            onRequestDisplayMode={props.onDisplayModeChange}
+                            onRequestDisplayMode={displayModeRequestHandler()}
                             onNavigationConsumed={handleNavigationConsumed}
+                            onAnchorJump={anchor => props.onSubLocationJump?.({
+                              kind: 'file',
+                              filePath: filePathValue(),
+                              fragment: anchor,
+                            })}
                             selectionDestination={props.selectionDestination}
                           />
                         </Match>
@@ -1592,7 +1681,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                                   visible={props.visible !== false}
                                   isTruncated={isTruncated()}
                                   navigationTarget={pendingNavigationTarget()}
-                                  onRequestDisplayMode={props.onDisplayModeChange}
+                                  onRequestDisplayMode={displayModeRequestHandler()}
                                   onNavigationConsumed={handleNavigationConsumed}
                                   selectionDestination={props.selectionDestination}
                                 />

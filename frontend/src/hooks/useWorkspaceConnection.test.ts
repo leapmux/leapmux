@@ -3102,6 +3102,126 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(s.chatStore.getMessages(s.agentId)).toEqual([])
   })
 
+  it('seeds landmarks at catchUpComplete when a history viewport jump already fulfilled initial load', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    // Simulate seekFromHistory loading messages around an older landmark before initialPage arrives.
+    s.chatStore.setMessages(s.agentId, [create(AgentChatMessageSchema, {
+      id: 'row-1',
+      seq: 1n,
+      source: MessageSource.USER,
+    })])
+    expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(true)
+
+    replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 1n } })
+    await flushStream()
+
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+  })
+
+  it('seeds landmarks once an in-flight history viewport jump completes after catchUpComplete', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    let intent: 'jumping' | 'history' = 'jumping'
+    s.chatStore.registerViewportReader(s.agentId, () => intent)
+
+    replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 1n } })
+    await flushStream()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    intent = 'history'
+    s.chatStore.setMessages(s.agentId, [create(AgentChatMessageSchema, {
+      id: 'row-1',
+      seq: 1n,
+      source: MessageSource.USER,
+    })])
+    await flushStream()
+
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+  })
+
+  it('seeds landmarks when an initial replay stream closes while a history viewport jump is pending', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    let intent: 'jumping' | 'history' = 'jumping'
+    s.chatStore.registerViewportReader(s.agentId, () => intent)
+
+    // Stream closes before initialPage lands while a history viewport jump is in flight.
+    s.handles[0]!.end()
+    await flushStream()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    intent = 'history'
+    s.chatStore.setMessages(s.agentId, [create(AgentChatMessageSchema, {
+      id: 'row-1',
+      seq: 1n,
+      source: MessageSource.USER,
+    })])
+    await flushStream()
+
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+  })
+
+  it('drops deferred landmark seeding when a pending history viewport jump aborts without completing initial load', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    const [intent, setIntent] = createSignal<'jumping' | 'history'>('jumping')
+    s.chatStore.registerViewportReader(s.agentId, intent)
+
+    replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 1n } })
+    await flushStream()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    // Jump aborts back to history without marking initial load complete.
+    setIntent('history')
+    await flushStream()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    // A later message arrival must not trigger stale deferred landmark seeding.
+    s.chatStore.setMessages(s.agentId, [create(AgentChatMessageSchema, {
+      id: 'row-1',
+      seq: 1n,
+      source: MessageSource.USER,
+    })])
+    await flushStream()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+  })
+
+  it('seeds landmarks when a history viewport jump supersedes an in-flight recoverInitial load', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    const pendingRecovery = deferred<ReturnType<typeof pageReply>>()
+    vi.mocked(workerAgent.listAgentMessages).mockReturnValueOnce(pendingRecovery.promise)
+
+    // catchUpComplete without initialPage starts unary recoverInitial.
+    replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 5n } })
+    await flushStream()
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledOnce()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    // A history viewport jump starts and supersedes the in-flight recovery load.
+    const [intent, setIntent] = createSignal<'jumping' | 'history'>('jumping')
+    s.chatStore.registerViewportReader(s.agentId, intent)
+    pendingRecovery.reject(new DOMException('superseded', 'AbortError'))
+    await flushStream()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    // Once the jump delivers its messages and settles back to history, the unified coordinator seeds landmarks.
+    s.chatStore.setMessages(s.agentId, [create(AgentChatMessageSchema, {
+      id: 'row-5',
+      seq: 5n,
+      source: MessageSource.USER,
+    })])
+    setIntent('history')
+    await flushStream()
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+  })
+
   function taskPart(event: AgentEvent, more: boolean) {
     if (event.event.case !== 'backgroundTasksChanged' || !event.replay)
       throw new Error('Expected a replayed task list')

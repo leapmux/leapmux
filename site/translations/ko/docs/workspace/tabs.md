@@ -3,7 +3,7 @@ title: "탭"
 description: "워크스페이스의 탭을 전환하고, 이름을 바꾸고, 닫고, 다시 열고, 옮기는 방법과 사라진 탭을 찾는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
+source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
 ---
 
 탭에는 에이전트, 터미널, 웹 페이지, 파일 중 하나가 들어 있습니다. 이 페이지에서는 워크스페이스의 탭을 전환하는 방법과, 탭을 닫고, 다시 열고, 옮기는 방법을 설명합니다. 새 탭을 시작하려면 [탭 열기](/docs/workspace/open-a-tab/)를 참고하세요.
@@ -26,7 +26,8 @@ source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 
 ## 탭 전환하기 {#switch-between-tabs}
 
-- **같은 타일에서:** 탭을 클릭하세요. `⌘[`와 `⌘]` / `Ctrl+[`와 `Ctrl+]` 키로 이전 탭과 다음 탭으로 이동합니다.
+- **같은 타일에서:** 탭을 클릭하세요. `⇧⌘[`와 `⇧⌘]` / `Ctrl+Shift+[`와 `Ctrl+Shift+]` 키로 이전 탭과 다음 탭으로 이동합니다. LeapMux Desktop에서는 `Ctrl+Shift+Tab`과 `Ctrl+Tab`도 같은 기능을 합니다.
+- **탐색 기록으로 뒤로·앞으로 이동하기:** macOS에서는 `⌘[`와 `⌘]`, Windows와 Linux에서는 `Alt+←`와 `Alt+→`를 누르거나, 제목 표시줄의 **Go Back**과 **Go Forward**를 사용하세요. [뒤로 가기와 앞으로 가기](#navigate-back-and-forward)를 참고하세요.
 - **다른 타일이나 워크스페이스로:** 왼쪽 사이드바에서 탭을 클릭하세요.
 - **휴대폰에서:** 위쪽에 있는 현재 탭의 이름을 누르면 이 타일의 탭이 표시됩니다. 다른 타일의 탭으로 이동하려면 왼쪽 사이드바를 여세요.
 
@@ -43,6 +44,37 @@ source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 탭 표시줄, 탭 목록 또는 사이드바에서 에이전트 탭의 아이콘, 제목 또는 상태 배지에 마우스 포인터를 올리세요. 탭을 전환하지 않고도 **Agent Info**에서 세션 정보를 확인할 수 있습니다. 상태 배지가 있으면 함께 표시됩니다. 포인터를 카드 안으로 옮긴 다음, 원하는 값 옆의 복사 버튼을 클릭하세요.
 
 [하위 탭](/docs/workspace/open-a-tab/#open-a-child-tab)이 상위 탭과 다른 체크아웃이나 폴더를 사용하면 사이드바의 하위 탭 제목 앞에 브랜치 또는 폴더 아이콘이 표시됩니다. 아이콘에 마우스 포인터를 올려 위치를 확인하세요. 보관하지 않은 워크스페이스에서는 아이콘을 클릭해 해당 위치의 메뉴를 열 수 있습니다.
+
+## 뒤로 가기와 앞으로 가기 {#navigate-back-and-forward}
+
+LeapMux는 워크스페이스, 탭, 탭 안의 보기를 오가며 방문한 위치를 기록해 두므로, 뒤로 가기와 앞으로 가기로 다시 이동할 수 있습니다.
+
+### 뒤로 또는 앞으로 한 단계씩 이동하기 {#step-back-and-forward}
+
+- **키보드:** macOS에서는 `⌘[`와 `⌘]`, Windows와 Linux에서는 `Alt+←`와 `Alt+→`를 누르세요. macOS에서는 텍스트 필드, 편집기, 터미널 바깥에서 `⌘←`와 `⌘→`로도 뒤로 가기와 앞으로 가기를 할 수 있으며, `⌃-`와 `⌃⇧-`는 어디서나 작동합니다. 하드웨어 `BrowserBack`과 `BrowserForward` 키는 Firefox에서 LeapMux를 실행할 때를 제외한 모든 환경에서 작동합니다.
+- **마우스:** 마우스 옆면의 뒤로 가기와 앞으로 가기 버튼을 클릭하세요.
+- **제목 표시줄과 메뉴:** 제목 표시줄에서 **Go Back**과 **Go Forward**를 클릭하세요. macOS의 LeapMux Desktop에서는 메뉴 막대의 **Go** 메뉴에도 같은 명령이 있습니다.
+- **휴대폰에서:** 왼쪽 위 메뉴를 열어 **Go Back**, **Go Forward**, **Navigation History…**\ 를 사용하거나, 탭 목록 위쪽에 있는 **Go Back**과 **Go Forward** 화살표를 사용하세요.
+
+### 이전 위치로 바로 이동하기 {#jump-to-an-earlier-place}
+
+제목 표시줄에서 **Go Back**이나 **Go Forward**를 마우스 오른쪽 버튼으로 클릭하거나 길게 눌러 **Navigation History**를 연 다음, 원하는 방문 항목을 클릭하면 그 위치로 바로 이동합니다. 구분선 위에는 앞으로 갈 방문 기록이 표시되고, 현재 위치에는 체크 표시가 붙으며, 구분선 아래에는 이전 방문 기록이 표시됩니다. 목록에 방문 기록이 8개를 넘으면 위쪽에 필터 입력란이 나타납니다.
+
+{{< screenshot src="navigation-history-popover" alt="Go Back과 Go Forward 화살표가 있는 제목 표시줄과 그 옆에 열린 Navigation History 목록. 구분선 위에 Test shell, 현재 위치로 체크 표시가 붙은 backoff.go(L12-L16 줄), 그 아래에 Check retries와 Telemetry가 표시되어 있습니다." caption="제목 표시줄에서 Go Back이나 Go Forward를 마우스 오른쪽 버튼으로 클릭하거나 길게 누르면 최근 방문한 위치로 바로 이동할 수 있습니다." >}}
+
+[명령 팔레트](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)(`⇧⌘P` / `Ctrl+Shift+P` 또는 `Shift` 두 번)를 열어 **Navigation History** 아래에서 항목을 선택할 수도 있습니다. 이 섹션은 확인이 필요한 항목 바로 아래에 표시됩니다. 키보드로 **Navigation History** 목록을 열려면 **Preferences → Keyboard Shortcuts**에서 **Show Navigation History…**\ 에 키를 지정하세요.
+
+{{< screenshot src="command-palette-navigation-history" alt="맨 위에 Navigation History 섹션이 표시된 Command Palette. Payments의 backoff.go #L12-L16이 강조 표시되어 있고, 그 아래로 Check retries와 Telemetry가 이어지며, 그 밑에 Workspaces and tabs와 Commands 섹션이 보입니다." caption="명령 팔레트 맨 위에 최근 방문 항목이 워크스페이스, 탭 안의 위치와 함께 표시됩니다." >}}
+
+### 탐색 기록이 복원하는 내용 {#what-history-restores}
+
+- **워크스페이스, 탭, 초안:** 뒤로 또는 앞으로 이동하면 워크스페이스가 전환되고, 초안이 열리며, 방문했던 탭에 포커스가 맞춰집니다. 대상 탭이 다른 분할 타일에 이미 표시되어 있으면 LeapMux가 그 타일에 포커스를 맞추고 주위에 강조 테두리를 잠시 표시합니다.
+- **탭 안의 위치:** 탐색 기록은 채팅의 스크롤 위치와 이동 지점, 파일의 경로·선택한 줄·diff·스크롤 위치, 아티팩트 그룹의 파일, 사용량 보기를 비롯해 탭 안에서의 위치를 복원합니다. 현재 채팅 안에서 이동을 시작하기 전의 위치로만 돌아가려면 **Go Back in Chat**(`⌥⌘B` / `Ctrl+Alt+B`)을 사용하세요.
+- **브라우저 탭:** [브라우저 탭](/docs/workspace/browser/)에 포커스가 있는 동안 뒤로 또는 앞으로 이동하면 먼저 그 웹 페이지 자체의 방문 기록을 따라 이동합니다. 페이지 기록의 처음이나 끝에 도달하면 다음 단계부터는 LeapMux 탐색 기록으로 이어집니다.
+
+### 창마다 따로 보관 {#local-to-each-window}
+
+탐색 기록은 각 창과 웹 브라우저 프로필에만 로컬로 보관되며, 기기 간에는 동기화되지 않습니다. LeapMux는 방문 기록을 시스템 메모리에 최대 100개까지 보관하며, 그 창에서 페이지를 새로고침해도 남아 있도록 최근 50개를 저장합니다.
 
 ## 탭 알림 {#tab-notifications}
 

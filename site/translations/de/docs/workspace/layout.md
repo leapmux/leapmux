@@ -3,7 +3,7 @@ title: "Kacheln und schwebende Fenster"
 description: "Agent, Diff und Terminal nebeneinander: Teilen Sie eine Kachel, erstellen Sie ein Raster, lassen Sie einen Tab schweben und blenden Sie die Seitenleisten aus."
 type: docs
 weight: 5
-source_blob: b3ec1d1c847e1f8af8ef275596b2049a1ac17476
+source_blob: 69b0d579051f0a6982d3a45e3d7ba3a16481f2b4
 ---
 
 Eine Kachel ist ein Bereich des Fensters mit eigener Tab-Leiste und zeigt immer nur einen Tab. Diese Seite zeigt, wie Sie das Fenster in mehrere Kacheln aufteilen und wie Sie einen Tab darüber schweben lassen, sodass Sie mehrere Tabs gleichzeitig sehen.
@@ -85,7 +85,7 @@ Um das große Formular in einer beliebigen Kachel zu verwenden, drücken Sie `�
 
 Die linke Seitenleiste enthält Ihre Workspaces und Ihre Worker. Die rechte Seitenleiste enthält die Dateien, die Artefakte und die Hintergrundaufgaben des aktuellen Tabs.
 
-- **Ein- oder ausblenden:** Drücken Sie `⇧⌘[` / `Ctrl+Shift+[` für die linke Seitenleiste und `⇧⌘]` / `Ctrl+Shift+]` für die rechte. Die beiden Schaltflächen für die Seitenleisten in der Titelleiste haben dieselbe Wirkung.
+- **Ein- oder ausblenden:** Drücken Sie `⌥⌘[` / `Ctrl+Alt+[` für die linke Seitenleiste und `⌥⌘]` / `Ctrl+Alt+]` für die rechte. Die beiden Schaltflächen für die Seitenleisten in der Titelleiste haben dieselbe Wirkung.
 - **Die Breite ändern:** Ziehen Sie am Rand der Seitenleiste.
 
 LeapMux blendet die Seitenleisten auch aus, wenn sie mehr als die Hälfte des Fensters benötigen. Die Seitenleisten erscheinen wieder, sobald das Fenster breit genug ist.

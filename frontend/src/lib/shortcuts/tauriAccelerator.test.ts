@@ -37,4 +37,11 @@ describe('getPrimaryBindingForCommand', () => {
       { key: 'F12', command: 'app.openWebInspector' },
     ], 'app.openWebInspector')).toBe('$mod+Alt+i')
   })
+
+  it('filters out bindings unsatisfiable on macOS Desktop', () => {
+    expect(getPrimaryBindingForCommand([
+      { key: 'Alt+ArrowLeft', command: 'app.goBack', when: '!dialogOpen && platform != "mac"' },
+      { key: '$mod+BracketLeft', command: 'app.goBack', when: '!dialogOpen && platform == "mac"' },
+    ], 'app.goBack', { platform: 'mac', isDesktop: true })).toBe('$mod+BracketLeft')
+  })
 })

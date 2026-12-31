@@ -18,7 +18,7 @@ import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabView } from '~/stores/tabView'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { create, mergeFromBinary } from '@bufbuild/protobuf'
-import { batch, createEffect, createMemo, onCleanup, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerAgentInput } from '~/api/workerRpc'
 import { parsePersistedControlResponse } from '~/components/chat/persistedControlResponse'
 import { showWarnToastUnlessDisconnected } from '~/components/common/Toast'
@@ -29,6 +29,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { ReplayFailure_Part, ReplayFailureReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
+import { mapWith, mapWithout } from '~/lib/immutableCollections'
 import { createLogger } from '~/lib/logger'
 import { parseMessageContent } from '~/lib/messageParser'
 import { sameKeys } from '~/lib/sameKeys'
@@ -521,11 +522,102 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     event: ListEvent
     candidates: Map<string, bigint>
   }
+  interface PendingLandmarkSeed {
+    workerId: string
+    signal: AbortSignal
+    controller?: AbortController
+    receipt?: RequestedReplay
+    requireInitialLoad: boolean
+    requireOnline?: boolean
+  }
   const staged = new Map<WatchEventsHandle, Map<string, StagedList>>()
   const recoveries = new Map<string, { controller: AbortController, receipt: RequestedReplay, reading: boolean }>()
+  const [pendingLandmarkSeeds, setPendingLandmarkSeeds] = createSignal<ReadonlyMap<string, PendingLandmarkSeed>>(new Map())
+  const standaloneLandmarkControllers = new Set<AbortController>()
   let disposed = false
 
+  function canSeedLandmarks(agentId: string, entry: PendingLandmarkSeed): boolean {
+    if (disposed || entry.signal.aborted || !isAgentVisible(agentId)
+      || view.getAgentTab(agentId)?.workerId !== entry.workerId) {
+      return false
+    }
+    if (entry.receipt) {
+      if (entry.receipt.rejection !== undefined || resumeTails.get(agentId) !== entry.receipt)
+        return false
+    }
+    else if (entry.requireOnline && !params.workerOnline.isOnline(entry.workerId)) {
+      return false
+    }
+    return true
+  }
+
+  function clearPendingLandmarkSeed(agentId: string, abortOwned = true) {
+    const existing = untrack(pendingLandmarkSeeds).get(agentId)
+    if (!existing)
+      return
+    if (abortOwned && existing.controller) {
+      existing.controller.abort()
+      standaloneLandmarkControllers.delete(existing.controller)
+    }
+    setPendingLandmarkSeeds(prev => mapWithout(prev, agentId))
+  }
+
+  function startLandmarkSeed(agentId: string, entry: PendingLandmarkSeed) {
+    const controller = entry.controller
+    const pending = chatStore.loadLandmarks(entry.workerId, agentId, entry.signal)
+    if (controller) {
+      void Promise.resolve(pending).finally(() => {
+        standaloneLandmarkControllers.delete(controller)
+      })
+    }
+  }
+
+  function scheduleLandmarkSeed(agentId: string, entry: PendingLandmarkSeed) {
+    if (!canSeedLandmarks(agentId, entry))
+      return
+    if (!entry.requireInitialLoad || chatStore.isInitialLoadComplete(agentId)) {
+      clearPendingLandmarkSeed(agentId)
+      if (entry.controller)
+        standaloneLandmarkControllers.add(entry.controller)
+      startLandmarkSeed(agentId, entry)
+      return
+    }
+    if (chatStore.isFetchingOlder(agentId) || chatStore.viewportJumpPending(agentId)) {
+      const existing = untrack(pendingLandmarkSeeds).get(agentId)
+      if (existing && !entry.controller && existing.receipt !== undefined && existing.receipt === entry.receipt)
+        return
+      if (existing?.controller) {
+        existing.controller.abort()
+        standaloneLandmarkControllers.delete(existing.controller)
+      }
+      if (entry.controller)
+        standaloneLandmarkControllers.add(entry.controller)
+      setPendingLandmarkSeeds(prev => mapWith(prev, agentId, entry))
+    }
+  }
+
+  function scheduleStandaloneOrReceiptLandmarkSeed(agentId: string, receipt: RequestedReplay, standalone = false) {
+    if (standalone) {
+      const controller = new AbortController()
+      scheduleLandmarkSeed(agentId, {
+        workerId: receipt.workerId,
+        signal: controller.signal,
+        controller,
+        requireInitialLoad: true,
+        requireOnline: true,
+      })
+      return
+    }
+    scheduleLandmarkSeed(agentId, {
+      workerId: receipt.workerId,
+      signal: receipt.lifetime,
+      receipt,
+      requireInitialLoad: true,
+    })
+  }
+
   function discardRecovery(agentId: string) {
+    clearPendingLandmarkSeed(agentId)
     const recovery = recoveries.get(agentId)
     if (recovery) {
       recovery.controller.abort()
@@ -536,6 +628,10 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
 
   function resetReads() {
     staged.clear()
+    for (const controller of standaloneLandmarkControllers)
+      controller.abort()
+    standaloneLandmarkControllers.clear()
+    setPendingLandmarkSeeds(new Map())
     for (const [id, receipt] of resumeTails) {
       chatStore.cancelInitialReplay(id, receipt.lifetime)
       agentSessionStore.finishInitialHistory(id, receipt.replayId)
@@ -708,16 +804,17 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       || view.getAgentTab(id)?.workerId !== workerId || (receipt.lifetime.aborted && !params.workerOnline.isOnline(workerId))
       || chatStore.isInitialLoadComplete(id) || chatStore.viewportJumpPending(id)) {
       agentSessionStore.finishInitialHistory(id, receipt.replayId)
+      if (chatStore.isInitialLoadComplete(id) || chatStore.viewportJumpPending(id))
+        scheduleStandaloneOrReceiptLandmarkSeed(id, receipt, receipt.lifetime.aborted || resumeTails.get(id) !== receipt)
       return
     }
     const controller = new AbortController()
     const recovery = { controller, receipt, reading: true }
     recoveries.set(id, recovery)
     const { signal } = controller
-    void chatStore.loadInitialMessages(workerId, id, signal, pageEffects(id, receipt)).then(() => {
-      if (!signal.aborted && chatStore.isInitialLoadComplete(id))
-        void chatStore.loadLandmarks(workerId, id, signal)
-    }).catch(warnChatHistoryLoadFailed).finally(() => {
+    const loadPromise = chatStore.loadInitialMessages(workerId, id, signal, pageEffects(id, receipt))
+    scheduleLandmarkSeed(id, { workerId, signal, requireInitialLoad: true })
+    void loadPromise.catch(warnChatHistoryLoadFailed).finally(() => {
       recovery.reading = false
       agentSessionStore.finishInitialHistory(id, receipt.replayId)
     })
@@ -854,8 +951,13 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             chatStore.cancelInitialReplay(agentId, requested.lifetime)
             recoverInitial(agentId, requested)
           }
-          else if (!requested.initial || requested.pageLanded) {
-            void chatStore.loadLandmarks(streamWorkerId, agentId, requested.lifetime)
+          else {
+            scheduleLandmarkSeed(agentId, {
+              workerId: streamWorkerId,
+              signal: requested.lifetime,
+              receipt: requested,
+              requireInitialLoad: requested.initial && !requested.pageLanded,
+            })
           }
           if (inner.case === 'initialReplayFailed') {
             const failures = inner.value.failedParts
@@ -1040,8 +1142,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             const { lifetime } = receipt
             const landed = () => {
               receipt.pageLanded = true
-              if (receipt.finished && !lifetime.aborted && resumeTails.get(id) === receipt && isAgentVisible(id))
-                void chatStore.loadLandmarks(workerId, id, lifetime)
             }
             void chatStore.beginInitialReplay(workerId, id, lifetime, pageEffects(id, receipt), landed)
               ?.catch(warnChatHistoryLoadFailed)
@@ -1079,11 +1179,12 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             params.setCatalogFallback?.(agentId, failed && !requested.catalogReceived
               ? { workerId, replayId }
               : undefined)
+            resumeTails.delete(agentId)
+            clearPendingLandmarkSeed(agentId)
             if (failed && requested.initial && !requested.pageLanded)
               recoverInitial(agentId, requested)
             else
               agentSessionStore.finishInitialHistory(agentId, replayId)
-            resumeTails.delete(agentId)
             replayPaging.remove(agentId)
             chatStore.setCatchingUp(agentId, false)
           }
@@ -1131,6 +1232,30 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         }
       })
     })
+  })
+
+  createEffect(() => {
+    const waiting = pendingLandmarkSeeds()
+    if (waiting.size === 0)
+      return
+    for (const [id, entry] of waiting) {
+      const loaded = chatStore.isInitialLoadComplete(id)
+      const fetchingOlder = chatStore.isFetchingOlder(id)
+      const jumpPending = chatStore.viewportJumpPending(id)
+      if (!canSeedLandmarks(id, entry)) {
+        untrack(() => clearPendingLandmarkSeed(id))
+        continue
+      }
+      if (!entry.requireInitialLoad || loaded) {
+        untrack(() => {
+          clearPendingLandmarkSeed(id, false)
+          startLandmarkSeed(id, entry)
+        })
+        continue
+      }
+      if (!fetchingOlder && !jumpPending)
+        untrack(() => clearPendingLandmarkSeed(id))
+    }
   })
 
   createEffect(() => {

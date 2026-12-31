@@ -833,38 +833,30 @@ describe('activateBindings (IME composition)', () => {
     expect(handler).toHaveBeenCalledTimes(1)
   })
 
-  // An empty default key declares a `when` clause for a command that has NO
-  // default chord, and it must not become a binding of its own.
-  //
-  // Without the entry, `mergeKeybindings` falls to its "not in defaults" tail
-  // and gives the override `when: undefined`, which resolves everywhere -- and
-  // `activateBindings` calls preventDefault for any binding that resolves, so
-  // the user's chosen chord is swallowed in the terminal and in every other
-  // surface while its handler finds nothing to do.
-  it('emits no binding for a default with an empty key', () => {
-    const merged = mergeKeybindings(
-      [
-        { key: '', command: 'chat.sendMessage', when: 'chatInputFocused' },
-      ],
+  it('applies defaultWhen to rebindings of commands without a physical default and prefers defaultWhen over platform-scoped defaults', () => {
+    const unbound = mergeKeybindings(
       [],
+      [{ key: '$mod+k', command: 'chat.sendMessage' }],
+      { 'chat.sendMessage': 'chatInputFocused' },
     )
-    expect(merged).toEqual([])
-  })
-
-  it('hands a rebinding the clause the keyless default declares', () => {
-    const merged = mergeKeybindings(
-      [
-        { key: '', command: 'chat.sendMessage', when: 'chatInputFocused' },
-      ],
-      [
-        { key: '$mod+k', command: 'chat.sendMessage' },
-      ],
-    )
-    expect(merged).toEqual([
+    expect(unbound).toEqual([
       {
         key: '$mod+k',
         command: 'chat.sendMessage',
         when: 'chatInputFocused',
+      },
+    ])
+
+    const split = mergeKeybindings(
+      [{ key: '$mod+BracketLeft', command: 'app.goBack', when: 'platform == "mac" && !dialogOpen' }],
+      [{ key: 'F7', command: 'app.goBack' }],
+      { 'app.goBack': '!dialogOpen' },
+    )
+    expect(split).toEqual([
+      {
+        key: 'F7',
+        command: 'app.goBack',
+        when: '!dialogOpen',
         args: undefined,
       },
     ])
@@ -874,6 +866,7 @@ describe('activateBindings (IME composition)', () => {
 describe('isCommandAvailable', () => {
   afterEach(() => {
     unbindAll()
+    resetCommands()
     resetContext()
   })
 
@@ -889,11 +882,26 @@ describe('isCommandAvailable', () => {
     expect(isCommandAvailable('b')).toBe(true)
     expect(isCommandAvailable('without a key')).toBe(true)
   })
+
+  it('honors paletteAvailable even when all keyboard bindings are blocked by terminalFocused', () => {
+    registerCommand({
+      id: 'app.goBack',
+      title: 'Go Back',
+      paletteAvailable: () => true,
+      handler: () => {},
+    })
+    activateBindings([
+      { key: 'Alt+ArrowLeft', command: 'app.goBack', when: '!dialogOpen && !terminalFocused' },
+    ], 'workspace')
+    setContext('terminalFocused', true)
+    expect(isCommandAvailable('app.goBack')).toBe(true)
+  })
 })
 
 describe('getBindingsForCommand', () => {
   afterEach(() => {
     unbindAll()
+    resetCommands()
     resetContext()
   })
 
@@ -909,5 +917,40 @@ describe('getBindingsForCommand', () => {
     expect(getBindingsForCommand('app.openInExternalApp', { platform: 'mac', isDesktop: true })).toEqual(['$mod+Shift+e'])
     expect(getBindingsForCommand('app.openInExternalApp', { platform: 'mac', isDesktop: false })).toEqual([])
     expect(getBindingsForCommand('chat.toggleOutline', { platform: 'linux', isDesktop: false })).toEqual(['$mod+Alt+o'])
+  })
+
+  it('filters BrowserBack by isFirefoxWeb', () => {
+    activateBindings([
+      { key: 'Alt+ArrowLeft', command: 'app.goBack', when: '!dialogOpen && platform != "mac"' },
+      { key: 'BrowserBack', command: 'app.goBack', when: '!dialogOpen && !isFirefoxWeb' },
+    ], 'workspace')
+
+    expect(getBindingsForCommand('app.goBack', { platform: 'linux', isDesktop: false, isFirefoxWeb: false })).toEqual(['Alt+ArrowLeft', 'BrowserBack'])
+    expect(getBindingsForCommand('app.goBack', { platform: 'linux', isDesktop: false, isFirefoxWeb: true })).toEqual(['Alt+ArrowLeft'])
+  })
+
+  it('dispatches BrowserBack inside form inputs with keyboard CommandInvocation unless isFirefoxWeb', () => {
+    const handler = vi.fn()
+    registerCommand({ id: 'app.goBack', title: 'Go Back', handler })
+    activateBindings([
+      { key: 'BrowserBack', command: 'app.goBack', when: '!dialogOpen && !isFirefoxWeb' },
+    ], 'workspace')
+
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    input.focus()
+
+    setContext('inputFocused', true)
+    setContext('isFirefoxWeb', false)
+    const ev = new KeyboardEvent('keydown', { key: 'BrowserBack', code: 'BrowserBack', bubbles: true, cancelable: true })
+    input.dispatchEvent(ev)
+    expect(handler).toHaveBeenCalledWith({ source: 'keyboard', event: ev })
+
+    handler.mockClear()
+    setContext('isFirefoxWeb', true)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'BrowserBack', code: 'BrowserBack', bubbles: true, cancelable: true }))
+    expect(handler).not.toHaveBeenCalled()
+
+    input.remove()
   })
 })

@@ -33,6 +33,7 @@ The address can be a port, a host, or a complete URL. Without `http://` or `http
 While you control the tab, the page takes your clicks and keys, and copy and paste use your own clipboard.
 
 - **Several pages:** One browser tab holds up to 16 pages. A link that opens a new window adds a page. Switch between the pages in the **Pages** menu, which shows the current page, such as `p1`.
+- **Back and forward:** While a browser tab has focus, **Go Back** and **Go Forward** walk the page’s own history first, then continue into your [LeapMux navigation history](/docs/workspace/tabs/#navigate-back-and-forward).
 - **Test a phone layout:** Open **Viewport Size** and choose **390 × 844**. **Fit to Pane** makes the page follow the size of the tile again.
 - **Two accounts at once:** Each ephemeral browser tab has its own cookies. Sign in with a different account in each tab, or use a persistent profile below.
 - **Files:** When the page asks for a file, choose one **From this device** or **From Artifacts**. You can give at most 8 files at a time, with 15 MiB in total.

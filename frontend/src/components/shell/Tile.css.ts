@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css'
+import { globalStyle, keyframes, style } from '@vanilla-extract/css'
 
 export const tabBarRow = style({
   display: 'flex',
@@ -38,6 +38,36 @@ export const tileFocused = style({})
 
 globalStyle(`${tileFocused} ${tabBarRow}`, {
   borderBottomColor: 'var(--primary)',
+})
+
+const tileNavFocusFade = keyframes({
+  '0%': { opacity: 1 },
+  '100%': { opacity: 0 },
+})
+
+/**
+ * Brief full-perimeter focus cue flashed on an already-visible split tile
+ * when global Back/Forward jumps focus to it without remounting content.
+ */
+export const tileNavFocusCue = style({
+  selectors: {
+    '&::after': {
+      'content': '""',
+      'position': 'absolute',
+      'inset': 0,
+      'pointerEvents': 'none',
+      'zIndex': 5,
+      'boxShadow': 'inset 0 0 0 2px var(--ring)',
+      'borderRadius': 'inherit',
+      'animation': `${tileNavFocusFade} 250ms ease-out forwards`,
+      '@media': {
+        '(prefers-reduced-motion: reduce)': {
+          animation: 'none',
+          opacity: 0,
+        },
+      },
+    },
+  },
 })
 
 export const tileContent = style({

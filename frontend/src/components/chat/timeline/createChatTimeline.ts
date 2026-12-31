@@ -4,7 +4,7 @@ import type { PreparedGeometry } from '../chatScrollRailGeometry'
 import type { RailScrollMetrics } from '../chatScrollRailMetrics'
 import type { UseChatScrollResult } from '../useChatScroll'
 import type { ChatVirtualizerRange, UseChatVirtualizerResult } from '../useChatVirtualizer'
-import type { ChatNavigator } from './chatNavigator'
+import type { ChatHistoryBridge, ChatNavigator } from './chatNavigator'
 import type { Episode } from './episodes'
 import type { TimelineEntry } from './landmark'
 import type { LabelRequest } from './landmarkLabels'
@@ -89,6 +89,7 @@ export interface CreateChatTimelineDeps {
     range: () => ChatVirtualizerRange
   }
   scroll: Pick<UseChatScrollResult, 'atBottom' | 'isFollowingTracked' | 'getScrollState' | 'jumpToSeq' | 'jumpToAnchor' | 'scrollToBottom'>
+  globalHistory?: ChatHistoryBridge | undefined
 }
 
 export interface ChatTimelineController {
@@ -233,6 +234,7 @@ export function createChatTimeline(deps: CreateChatTimelineDeps): ChatTimelineCo
       : deps.scroll.jumpToSeq(seq, alignOffsetPx),
     jumpToAnchor: anchor => deps.scroll.jumpToAnchor(anchor),
     scrollToBottom: () => deps.scroll.scrollToBottom(),
+    globalHistory: deps.globalHistory,
   })
 
   const warmLabels = (seqs: readonly bigint[]) => {

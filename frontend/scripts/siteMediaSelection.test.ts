@@ -290,6 +290,27 @@ describe('parseMediaSelection', () => {
     expect([...plan.groups]).toEqual(['phase3'])
   })
 
+  it('selects navigation history screenshots without the main workspace, SSH fixture, or video browser', () => {
+    const plan = parseMediaSelection([
+      'navigation-history-popover',
+      'site/static/images/docs/command-palette-navigation-history-dark.png',
+    ])
+    expect(plan).toMatchObject({
+      mode: 'run',
+      clips: [],
+      needsMainWorkspace: false,
+      needsSshFixture: false,
+      needsVideoBrowser: false,
+    })
+    if (plan.mode !== 'run')
+      return
+    expect([...plan.screenshots].toSorted()).toEqual([
+      'command-palette-navigation-history',
+      'navigation-history-popover',
+    ])
+    expect([...plan.groups]).toEqual(['navigation-history'])
+  })
+
   it('rejects unknown targets and unknown flags clearly', () => {
     expect(() => parseMediaSelection(['not-a-real-screenshot'])).toThrow(/Unknown site media target/)
     expect(() => parseMediaSelection(['--bogus'])).toThrow(/Unknown flag/)

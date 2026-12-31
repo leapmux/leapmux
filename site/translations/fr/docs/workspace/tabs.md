@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
+source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -26,7 +26,8 @@ Les onglets se trouvent dans des tuiles. Une tuile est une zone rectangulaire de
 
 ## Changer d’onglet {#switch-between-tabs}
 
-- **Dans la même tuile :** cliquez sur l’onglet. Les raccourcis `⌘[` et `⌘]` / `Ctrl+[` et `Ctrl+]` permettent de passer à l’onglet précédent et à l’onglet suivant.
+- **Dans la même tuile :** cliquez sur l’onglet. Les raccourcis `⇧⌘[` et `⇧⌘]` / `Ctrl+Shift+[` et `Ctrl+Shift+]` permettent de passer à l’onglet précédent et à l’onglet suivant. Dans LeapMux Desktop, `Ctrl+Shift+Tab` et `Ctrl+Tab` ont le même effet.
+- **Revenir en arrière et avancer dans l’historique :** appuyez sur `⌘[` et `⌘]` sous macOS, ou sur `Alt+←` et `Alt+→` sous Windows et Linux, ou utilisez **Go Back** et **Go Forward** dans la barre de titre. Consultez la section [Revenir en arrière et avancer](#navigate-back-and-forward).
 - **Dans une autre tuile ou un autre espace de travail :** cliquez sur l’onglet dans la barre latérale gauche.
 - **Sur un téléphone :** appuyez sur le nom de l’onglet actuel en haut de l’écran pour voir les onglets de cette tuile. Pour un onglet d’une autre tuile, ouvrez la barre latérale gauche.
 
@@ -43,6 +44,37 @@ Survolez le titre d’un onglet ou son badge d’état pour voir le titre comple
 Pour un agent, survolez l’icône, le titre ou le badge d’état de son onglet dans la barre d’onglets, la liste des onglets ou la barre latérale. **Agent Info** affiche les détails de la session et le badge d’état, le cas échéant, sans changer d’onglet. Déplacez le pointeur sur la carte et cliquez sur le bouton de copie à côté de la valeur souhaitée.
 
 Lorsqu’un [onglet enfant](/docs/workspace/open-a-tab/#open-a-child-tab) utilise un autre checkout ou un autre dossier que l’onglet parent, la barre latérale affiche une icône de branche ou de dossier avant le titre de l’onglet enfant. Survolez l’icône pour voir l’emplacement. Si l’espace de travail n’est pas archivé, cliquez sur l’icône pour ouvrir le menu de cet emplacement.
+
+## Revenir en arrière et avancer {#navigate-back-and-forward}
+
+LeapMux conserve l’historique de vos déplacements dans vos espaces de travail, vos onglets et les vues à l’intérieur des onglets, afin que vous puissiez revenir en arrière et avancer.
+
+### Reculer et avancer {#step-back-and-forward}
+
+- **Clavier :** appuyez sur `⌘[` et `⌘]` sous macOS, ou sur `Alt+←` et `Alt+→` sous Windows et Linux. Sous macOS, `⌘←` et `⌘→` permettent aussi de reculer et d’avancer en dehors des champs de texte, des éditeurs et des terminaux, tandis que `⌃-` et `⌃⇧-` fonctionnent partout. Les touches matérielles `BrowserBack` et `BrowserForward` fonctionnent partout, sauf lorsque vous utilisez LeapMux dans Firefox.
+- **Souris :** cliquez sur les boutons latéraux Précédent et Suivant de votre souris.
+- **Barre de titre et menu :** cliquez sur **Go Back** et **Go Forward** dans la barre de titre. Dans LeapMux Desktop sous macOS, le menu **Go** de la barre de menus propose les mêmes commandes.
+- **Sur un téléphone :** ouvrez le menu en haut à gauche pour accéder à **Go Back**, **Go Forward** et **Navigation History…**, ou utilisez les flèches **Go Back** et **Go Forward** en haut de la liste des onglets.
+
+### Accéder à un endroit précédent {#jump-to-an-earlier-place}
+
+Faites un clic droit ou maintenez le clic sur **Go Back** ou **Go Forward** dans la barre de titre pour ouvrir **Navigation History**, puis cliquez sur une entrée pour y accéder directement. Les entrées plus récentes apparaissent au-dessus du séparateur, l’entrée actuelle porte une coche, et les entrées plus anciennes apparaissent en dessous. Lorsque la liste contient plus de 8 entrées, un champ de filtre s’affiche en haut.
+
+{{< screenshot src="navigation-history-popover" alt="La barre de titre avec les flèches Go Back et Go Forward à côté de la liste Navigation History ouverte, qui affiche Test shell au-dessus du séparateur, backoff.go avec les lignes L12-L16 coché comme entrée actuelle, ainsi que Check retries et Telemetry en dessous." caption="Faites un clic droit ou maintenez le clic sur Go Back ou Go Forward dans la barre de titre pour accéder à n’importe quelle entrée récente." >}}
+
+Vous pouvez aussi ouvrir la [palette de commandes](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P`, ou deux appuis sur `Shift`) et choisir une entrée sous **Navigation History**, juste en dessous des éléments qui requièrent votre attention. Pour ouvrir la liste **Navigation History** au clavier, attribuez un raccourci à **Show Navigation History…** dans **Preferences → Keyboard Shortcuts**.
+
+{{< screenshot src="command-palette-navigation-history" alt="La palette de commandes affichant la section Navigation History en haut avec backoff.go dans Payments #L12-L16 mis en surbrillance, suivi de Check retries et Telemetry, au-dessus de Workspaces and tabs et Commands." caption="Les emplacements récemment consultés apparaissent en haut de la palette de commandes, avec leur espace de travail et leur position dans l’onglet." >}}
+
+### Ce que l’historique restaure {#what-history-restores}
+
+- **Espaces de travail, onglets et brouillons :** reculer ou avancer change d’espace de travail, ouvre les brouillons et donne le focus à l’onglet consulté. Lorsque l’onglet cible est déjà visible dans une autre tuile de la fenêtre divisée, LeapMux donne le focus à cette tuile et affiche brièvement un contour en surbrillance autour d’elle.
+- **Emplacements à l’intérieur des onglets :** l’historique restaure votre position dans un onglet, notamment la position de défilement et les déplacements dans une discussion, les emplacements de fichiers (chemins, lignes sélectionnées, diffs et positions de défilement), les fichiers d’un groupe d’artefacts et les vues d’utilisation. Pour revenir uniquement à l’endroit où vous étiez avant de commencer à vous déplacer dans la discussion actuelle, utilisez **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
+- **Onglets de navigateur :** lorsqu’un [onglet de navigateur](/docs/workspace/browser/) a le focus, reculer ou avancer parcourt d’abord l’historique propre à cette page web. Une fois que la page atteint le début ou la fin de son historique, le déplacement suivant passe à votre historique LeapMux.
+
+### Propre à chaque fenêtre {#local-to-each-window}
+
+L’historique de navigation reste propre à chaque fenêtre et à chaque profil de navigateur web, et n’est pas synchronisé entre vos appareils. LeapMux conserve jusqu’à 100 entrées en mémoire et enregistre les 50 dernières d’un rechargement de page à l’autre dans cette fenêtre.
 
 ## Notifications des onglets {#tab-notifications}
 

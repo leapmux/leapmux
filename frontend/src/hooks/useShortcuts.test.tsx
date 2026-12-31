@@ -3,15 +3,18 @@ import type { Launcher } from '~/components/shell/useLauncher'
 import type { WorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import type { FocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import type { BaseTab, Tab } from '~/stores/tab.types'
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { createMemoryHistory, MemoryRouter, Route } from '@solidjs/router'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { automationFormTarget, closeAutomationForm } from '~/components/automation/automationShell'
+import { openPreferences, PreferencesAddress, showPreferencesDialog } from '~/components/shell/UserMenuState'
 import { setLocationSortOrder } from '~/components/workspace/workspaceListState'
 import { createWorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/shortcuts/context'
+import { isCommandAvailable } from '~/lib/shortcuts/keybindings'
 import { isMac } from '~/lib/shortcuts/platform'
 import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { BROWSER_PANE_ATTRIBUTE, registerBrowserPane } from '~/stores/focusedBrowserPane.store'
@@ -65,10 +68,6 @@ vi.mock('~/components/common/Toast', async importOriginal => ({
   showWarnToastWithLoggedCause: (...args: unknown[]) => showWarnToastMock(...args),
 }))
 
-vi.mock('~/components/shell/UserMenuState', () => ({
-  openPreferences: vi.fn(),
-}))
-
 vi.mock('~/lib/fileTreeOps', () => ({
   refreshDialogFileTree: () => refreshDialogFileTree(),
   refreshFileTree: () => refreshFileTree(),
@@ -78,6 +77,8 @@ vi.mock('~/lib/fileTreeOps', () => ({
 afterEach(() => {
   cleanup()
   document.body.innerHTML = ''
+  deleteContext('platform')
+  deleteContext('isFirefoxWeb')
   resetCommands()
   refreshDialogFileTree.mockReset()
   refreshFileTree.mockReset()
@@ -779,9 +780,9 @@ describe('useShortcuts', () => {
       expect(props.openTerminalDraft).not.toHaveBeenCalled()
       press('Enter', 'Enter', mod)
       expect(props.advanceFocusedInputQueue).not.toHaveBeenCalled()
-      press('[', 'BracketLeft', mod)
+      press('[', 'BracketLeft', { ...mod, shiftKey: true })
       expect(props.tabOps.handleTabSelect).toHaveBeenCalledExactlyOnceWith(real)
-      press(']', 'BracketRight', mod)
+      press(']', 'BracketRight', { ...mod, shiftKey: true })
       expect(drafts.selected('tile')?.id).toBe(draft.id)
       press('w', 'KeyW', mod)
       expect(close).toHaveBeenCalledTimes(1)
@@ -1795,6 +1796,220 @@ describe('useShortcuts', () => {
       archived = true
       executeCommand('app.closeActiveTab')
       expect(props.tabOps.handleTabClose).toHaveBeenCalledOnce()
+    })
+
+    it('dispatches realigned tab, sidebar, and navigation history chords and passes Ctrl+[ through in a Linux terminal', () => {
+      const goBack = vi.fn(() => true)
+      const goForward = vi.fn(() => true)
+      const requestOpenHistoryPopover = vi.fn()
+      const withCause = <T,>(_c: unknown, fn: () => T): T => fn()
+      const props: UseShortcutsProps = {
+        ...makeProps(),
+        navigationHistory: {
+          goBack,
+          goForward,
+          requestOpenHistoryPopover,
+          withCause,
+        },
+      }
+      setContext('platform', 'linux')
+      setContext('isFirefoxWeb', false)
+      renderShortcuts(props)
+
+      // Sidebar toggles moved to $mod+Alt+BracketLeft/Right.
+      const mod = isMac() ? { metaKey: true } : { ctrlKey: true }
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', ...mod, altKey: true, cancelable: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', ...mod, altKey: true, cancelable: true }))
+      expect(props.toggleLeftSidebar).toHaveBeenCalledTimes(1)
+      expect(props.toggleRightSidebar).toHaveBeenCalledTimes(1)
+
+      // Alt+ArrowLeft / Alt+ArrowRight / BrowserBack dispatch navigation history with keyboard invocation.
+      const altLeft = new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', altKey: true, cancelable: true })
+      window.dispatchEvent(altLeft)
+      expect(goBack).toHaveBeenCalledWith('keyboard', altLeft)
+
+      const altRight = new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', altKey: true, cancelable: true })
+      window.dispatchEvent(altRight)
+      expect(goForward).toHaveBeenCalledWith('keyboard', altRight)
+
+      const browserBack = new KeyboardEvent('keydown', { key: 'BrowserBack', code: 'BrowserBack', cancelable: true })
+      window.dispatchEvent(browserBack)
+      expect(goBack).toHaveBeenCalledWith('keyboard', browserBack)
+
+      // Ctrl+[ in a focused Linux terminal is NOT swallowed (VIM Esc passthrough).
+      const xterm = document.createElement('div')
+      xterm.className = 'xterm'
+      const termInput = document.createElement('textarea')
+      xterm.appendChild(termInput)
+      document.body.appendChild(xterm)
+      termInput.focus()
+
+      const ctrlBracket = new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', ctrlKey: true, bubbles: true, cancelable: true })
+      termInput.dispatchEvent(ctrlBracket)
+      expect(ctrlBracket.defaultPrevented).toBe(false)
+
+      executeCommand('app.showNavigationHistory')
+      expect(requestOpenHistoryPopover).toHaveBeenCalledTimes(1)
+    })
+
+    it('dispatches macOS $mod+BracketLeft and $mod+BracketRight navigation history chords with keyboard invocation', () => {
+      const goBack = vi.fn(() => true)
+      const goForward = vi.fn(() => true)
+      const props: UseShortcutsProps = {
+        ...makeProps(),
+        navigationHistory: {
+          goBack,
+          goForward,
+          requestOpenHistoryPopover: vi.fn(),
+          withCause: <T,>(_c: unknown, fn: () => T): T => fn(),
+        },
+      }
+      setContext('platform', 'mac')
+      renderShortcuts(props)
+
+      const mod = /mac/i.test(navigator.platform)
+        ? { metaKey: true }
+        : { ctrlKey: true }
+
+      const backEv = new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', ...mod, cancelable: true })
+      window.dispatchEvent(backEv)
+      expect(backEv.defaultPrevented).toBe(true)
+      expect(goBack).toHaveBeenCalledExactlyOnceWith('keyboard', backEv)
+
+      const forwardEv = new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', ...mod, cancelable: true })
+      window.dispatchEvent(forwardEv)
+      expect(forwardEv.defaultPrevented).toBe(true)
+      expect(goForward).toHaveBeenCalledExactlyOnceWith('keyboard', forwardEv)
+
+      // Outside macOS, $mod+BracketLeft/Right are not bound to navigation history.
+      setContext('platform', 'linux')
+      const linuxBackEv = new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', ...mod, cancelable: true })
+      window.dispatchEvent(linuxBackEv)
+      expect(linuxBackEv.defaultPrevented).toBe(false)
+      expect(goBack).toHaveBeenCalledTimes(1)
+    })
+
+    it('routes menu-triggered app.goBack and app.goForward through the host guard and passes palette invocations directly', async () => {
+      const goBack = vi.fn(() => true)
+      const goForward = vi.fn(() => true)
+      const props: UseShortcutsProps = {
+        ...makeProps(),
+        navigationHistory: {
+          goBack,
+          goForward,
+          requestOpenHistoryPopover: vi.fn(),
+          withCause: <T,>(_c: unknown, fn: () => T): T => fn(),
+        },
+      }
+
+      const history = createMemoryHistory()
+      render(() => (
+        <MemoryRouter history={history}>
+          <Route path="/" component={PreferencesAddress} />
+        </MemoryRouter>
+      ))
+      renderShortcuts(props)
+
+      // 1. With no dialog open -> calls goBack('menu') and goForward('menu').
+      executeCommand('app.goBack', { source: 'menu' })
+      expect(goBack).toHaveBeenCalledExactlyOnceWith('menu')
+      executeCommand('app.goForward', { source: 'menu' })
+      expect(goForward).toHaveBeenCalledExactlyOnceWith('menu')
+
+      // Mount Preferences as topmost open dialog.
+      openPreferences('appearance')
+      await waitFor(() => expect(showPreferencesDialog()).toBe('appearance'))
+      const prefsDialog = document.createElement('dialog')
+      prefsDialog.setAttribute('open', '')
+      prefsDialog.setAttribute('data-testid', 'preferences-dialog')
+      document.body.appendChild(prefsDialog)
+
+      // 3. Open menu popover over topmost Preferences -> app.goBack neither closes Preferences nor navigates.
+      const menu = document.createElement('menu')
+      menu.setAttribute('popover', 'auto')
+      document.body.appendChild(menu)
+      menu.showPopover()
+
+      executeCommand('app.goBack', { source: 'menu' })
+      executeCommand('app.goForward', { source: 'menu' })
+      await flush()
+      expect(showPreferencesDialog()).toBe('appearance')
+      expect(goBack).toHaveBeenCalledTimes(1)
+      expect(goForward).toHaveBeenCalledTimes(1)
+      menu.remove()
+
+      // 2. Topmost Preferences without popover -> app.goForward does not navigate, app.goBack closes Preferences without calling goBack.
+      executeCommand('app.goForward', { source: 'menu' })
+      await flush()
+      expect(showPreferencesDialog()).toBe('appearance')
+      expect(goForward).toHaveBeenCalledTimes(1)
+
+      executeCommand('app.goBack', { source: 'menu' })
+      await waitFor(() => expect(showPreferencesDialog()).toBeNull())
+      expect(goBack).toHaveBeenCalledTimes(1)
+      prefsDialog.remove()
+
+      // 4. Another open modal dialog -> neither app.goBack nor app.goForward navigates.
+      const otherDialog = document.createElement('dialog')
+      otherDialog.setAttribute('open', '')
+      document.body.appendChild(otherDialog)
+
+      executeCommand('app.goBack', { source: 'menu' })
+      executeCommand('app.goForward', { source: 'menu' })
+      expect(goBack).toHaveBeenCalledTimes(1)
+      expect(goForward).toHaveBeenCalledTimes(1)
+      otherDialog.remove()
+
+      // 5. Palette invocation -> calls goBack('palette') and goForward('palette').
+      executeCommand('app.goBack', { source: 'palette' })
+      executeCommand('app.goForward', { source: 'palette' })
+      expect(goBack).toHaveBeenNthCalledWith(2, 'palette')
+      expect(goForward).toHaveBeenNthCalledWith(2, 'palette')
+    })
+
+    it('disables menu, palette availability, and keyboard chords when OverviewOverlay blocks navigation while keeping preventDefault active', () => {
+      let blocked = true
+      const goBack = vi.fn(() => !blocked)
+      const goForward = vi.fn(() => !blocked)
+      renderShortcuts({
+        ...makeProps(),
+        navigationHistory: {
+          goBack,
+          goForward,
+          requestOpenHistoryPopover: vi.fn(),
+          withCause: (_cause, fn) => fn(),
+          isNavigationBlocked: () => blocked,
+        },
+      })
+
+      // Palette availability is false while Overview blocks navigation.
+      expect(isCommandAvailable('app.goBack')).toBe(false)
+      expect(isCommandAvailable('app.goForward')).toBe(false)
+      expect(isCommandAvailable('app.showNavigationHistory')).toBe(false)
+
+      // Menu invocation is blocked by dispatchHostHistoryStep without calling goBack.
+      executeCommand('app.goBack', { source: 'menu' })
+      executeCommand('app.goForward', { source: 'menu' })
+      expect(goBack).not.toHaveBeenCalled()
+      expect(goForward).not.toHaveBeenCalled()
+
+      // Keyboard chord still prevents default (preventing browser escape from '/').
+      const ev = new KeyboardEvent('keydown', {
+        key: isMac() ? '[' : 'ArrowLeft',
+        code: isMac() ? 'BracketLeft' : 'ArrowLeft',
+        metaKey: isMac(),
+        altKey: !isMac(),
+        bubbles: true,
+        cancelable: true,
+      })
+      window.dispatchEvent(ev)
+      expect(ev.defaultPrevented).toBe(true)
+
+      // Unblocking restores palette availability and menu dispatch.
+      blocked = false
+      expect(isCommandAvailable('app.goBack')).toBe(true)
+      executeCommand('app.goBack', { source: 'menu' })
+      expect(goBack).toHaveBeenCalledWith('menu')
     })
   })
 })

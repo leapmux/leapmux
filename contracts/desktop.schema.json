@@ -10,6 +10,7 @@
     "envVars",
     "devFrontendUrl",
     "tauriEvents",
+    "menuIds",
     "ipcHeaders",
     "windowBehavior",
     "launchVisibility",
@@ -40,7 +41,7 @@
     "tauriEvents": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["sidecarLog", "browserAuthResult", "menuShowAbout", "menuShowPreferences", "menuShowDeveloperTools", "menuShowTroubleshooting", "tunnelsChanged", "localWorkerStatusChanged", "appConfirmQuit", "sshAuthPrompt", "sshAuthPromptClosed", "sshAuthStateChanged"],
+      "required": ["sidecarLog", "browserAuthResult", "menuShowAbout", "menuShowPreferences", "menuShowDeveloperTools", "menuShowTroubleshooting", "menuGoBack", "menuGoForward", "tunnelsChanged", "localWorkerStatusChanged", "appConfirmQuit", "sshAuthPrompt", "sshAuthPromptClosed", "sshAuthStateChanged"],
       "properties": {
         "sidecarLog": { "$ref": "#/$defs/tauriEvent" },
         "browserAuthResult": { "$ref": "#/$defs/tauriEvent" },
@@ -48,12 +49,28 @@
         "menuShowPreferences": { "$ref": "#/$defs/tauriEvent" },
         "menuShowDeveloperTools": { "$ref": "#/$defs/tauriEvent" },
         "menuShowTroubleshooting": { "$ref": "#/$defs/tauriEvent" },
+        "menuGoBack": { "$ref": "#/$defs/tauriEvent" },
+        "menuGoForward": { "$ref": "#/$defs/tauriEvent" },
         "tunnelsChanged": { "$ref": "#/$defs/tauriEvent" },
         "localWorkerStatusChanged": { "$ref": "#/$defs/tauriEvent" },
         "appConfirmQuit": { "$ref": "#/$defs/tauriEvent" },
         "sshAuthPrompt": { "$ref": "#/$defs/tauriEvent" },
         "sshAuthPromptClosed": { "$ref": "#/$defs/tauriEvent" },
         "sshAuthStateChanged": { "$ref": "#/$defs/tauriEvent" }
+      }
+    },
+    "menuIds": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "macOS native menu item IDs shared between the Rust shell and the webview's menu-item enable/accelerator commands.",
+      "required": ["showAbout", "showPreferences", "showDeveloperTools", "showTroubleshooting", "goBack", "goForward"],
+      "properties": {
+        "showAbout": { "$ref": "#/$defs/menuId" },
+        "showPreferences": { "$ref": "#/$defs/menuId" },
+        "showDeveloperTools": { "$ref": "#/$defs/menuId" },
+        "showTroubleshooting": { "$ref": "#/$defs/menuId" },
+        "goBack": { "$ref": "#/$defs/menuId" },
+        "goForward": { "$ref": "#/$defs/menuId" }
       }
     },
     "ipcHeaders": {
@@ -219,6 +236,7 @@
   },
   "$defs": {
     "ipcHeader": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "menuId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "tauriEvent": { "type": "string", "pattern": "^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$" },
     "settingToken": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "maxLength": 32 },
     "sshAuthToken": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$", "maxLength": 32 }

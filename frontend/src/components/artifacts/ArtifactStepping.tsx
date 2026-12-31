@@ -45,8 +45,12 @@ export function createArtifactStepping(
   })
 }
 
-export function handleArtifactStepKey(event: KeyboardEvent, stepping: ArtifactStepping | undefined) {
-  const by = viewerStep(event, true)
+export function handleArtifactStepKey(
+  event: KeyboardEvent,
+  stepping: ArtifactStepping | undefined,
+  allowAltArrows = false,
+) {
+  const by = viewerStep(event, allowAltArrows)
   if (!stepping || !by)
     return
   // Also at the end of the list, because Alt with an arrow key leaves the page in a browser.

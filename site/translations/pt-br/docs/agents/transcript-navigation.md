@@ -3,7 +3,7 @@ title: "Encontrar um ponto em um chat longo"
 description: "Encontre os seus prompts, os erros e a primeira mensagem nova em um chat longo com o cabeçalho, a estrutura de tópicos, o trilho de rolagem e os atalhos."
 type: docs
 weight: 6
-source_blob: 100adcc0e3ec3b833a4cd99cec89b9c3ec05291d
+source_blob: 67830f5eed1132d9766cb66a1cff778487a7629e
 ---
 
 Esta página mostra como encontrar um ponto em um chat longo: um dos seus prompts, um erro ou a primeira mensagem que é nova para você. Tudo isso funciona no chat inteiro, inclusive nas mensagens antigas que o navegador ainda não carregou.
@@ -17,7 +17,7 @@ O LeapMux marca os pontos importantes de um chat. Cada um deles é um *ponto de 
 O cabeçalho acima do chat mostra o prompt ao qual pertencem as mensagens na tela. Quando vários turnos ocorreram após um mesmo prompt, ele também mostra o turno, como `turn 2 of 3`. Há três botões na extremidade direita dele:
 
 - **Previous Prompt** (seta para cima) e **Next Prompt** (seta para baixo) vão de um prompt a outro, um por vez. As teclas são `⌥⌘↑` / `Ctrl+Alt+↑` e `⌥⌘↓` / `Ctrl+Alt+↓`. Depois do último prompt, a seta para baixo leva ao fim do chat.
-- **Go Back in Chat** (seta curva, `⌥⌘B` / `Ctrl+Alt+B`) volta ao ponto em que você estava antes do último salto. O botão fica verde-azulado quando há um ponto ao qual voltar.
+- **Go Back in Chat** (seta curva, `⌥⌘B` / `Ctrl+Alt+B`) volta ao ponto em que você estava antes de começar a saltar pelo chat, enquanto o comando global **Go Back** (`⌘[` / `Alt+←`) volta um salto por vez. **Go Back in Chat** fica verde-azulado quando há um ponto ao qual voltar.
 
 Com `⌥⌘E` / `Ctrl+Alt+E`, você vai para o próximo erro. A página [Atalhos de teclado](/docs/preferences/keyboard-shortcuts/) lista todas as teclas de um chat e explica como mudá-las.
 

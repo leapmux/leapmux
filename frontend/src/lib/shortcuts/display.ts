@@ -54,6 +54,8 @@ const KEY_DISPLAY_NAMES: Record<string, string> = {
   'NumpadMultiply': 'Num*',
   'NumpadDivide': 'Num/',
   'NumpadDecimal': 'Num.',
+  'BrowserBack': 'Browser Back',
+  'BrowserForward': 'Browser Forward',
 }
 
 /** The `event.code` names that hold one letter or one digit. */

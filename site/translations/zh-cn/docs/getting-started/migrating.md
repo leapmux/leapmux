@@ -3,7 +3,7 @@ title: "从 tmux 或其他工具迁移"
 description: "分六步将智能体、shell 和脚本从 tmux 迁移到 LeapMux，查询日常 tmux 任务的对应操作，并继续使用 Orca、Herdr 或 Paseo 的 worktree。"
 type: docs
 weight: 6
-source_blob: e90725e157139f08c690d32c8be3e75a77738696
+source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
 ---
 
 本页介绍如何将您在 `tmux` 中的工作迁移到 LeapMux，每次迁移一个会话。迁移期间，您可以让 `tmux` 保持打开。如果您使用 Orca、Herdr、cmux、T3 Code 或 Paseo，请前往[从其他工具迁移](#move-from-another-tool)。
@@ -79,7 +79,7 @@ tmux kill-session -t <session>
 | 离开并让其继续运行 | `prefix d` | 先了解[哪些内容会继续运行](/docs/machines/keep-agents-running/)，再关闭窗口 | `Ctrl+]` 可以退出 `leapmux terminal attach` |
 | 返回 | `tmux attach -t api` | 打开 LeapMux，然后点击工作空间 | `leapmux terminal attach <terminal>` |
 | 打开一个带有 shell 的窗口 | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
-| 转到下一个窗口 | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
+| 转到下一个窗口 | `prefix n` | `⇧⌘]` / `Ctrl+Shift+]` | `leapmux tab reveal <tab>` |
 | 左右拆分 | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
 | 上下拆分 | `prefix "` | `⌘\` / `Ctrl+\` | `leapmux tile split <tile> --direction horizontal` |
 | 重命名窗口 | `prefix ,` | 双击标签页 | `leapmux tab rename <tab> <title>` |
@@ -90,7 +90,7 @@ tmux kill-session -t <session>
 
 网页浏览器会将其中一些快捷键留作自用，例如打开新标签页的快捷键。[键盘快捷键](/docs/preferences/keyboard-shortcuts/)列出了所有快捷键，并介绍了如何更改快捷键。
 
-在 Windows 和 Linux 上的终端标签页中，`Ctrl+]` 会转到下一个标签页，因此不会退出 `leapmux terminal attach`。如果在终端标签页中运行该命令，请添加 `--detach ctrl-b`。这样就可以按 `Ctrl+B` 退出。
+在 Windows 和 Linux 上的终端标签页中，`Ctrl+[` 和 `Ctrl+]` 会直接传递给终端，因此 `Ctrl+]` 会退出 `leapmux terminal attach`，而不会切换标签页。
 
 `tmux` 的以下功能在 LeapMux 中没有对应功能：
 

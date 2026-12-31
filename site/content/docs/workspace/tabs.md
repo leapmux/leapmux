@@ -25,7 +25,8 @@ Tabs sit in tiles. A tile is a rectangular area of the window with its own tab b
 
 ## Switch between tabs
 
-- **In the same tile:** Click the tab. The keys `⌘[` and `⌘]` / `Ctrl+[` and `Ctrl+]` go to the previous and the next tab.
+- **In the same tile:** Click the tab. The keys `⇧⌘[` and `⇧⌘]` / `Ctrl+Shift+[` and `Ctrl+Shift+]` go to the previous and the next tab. In LeapMux Desktop, `Ctrl+Shift+Tab` and `Ctrl+Tab` do the same.
+- **Back and forward through history:** Press `⌘[` and `⌘]` on macOS, or `Alt+←` and `Alt+→` on Windows and Linux, or use **Go Back** and **Go Forward** in the title bar. See [Navigate back and forward](#navigate-back-and-forward).
 - **In another tile or workspace:** Click the tab in the left sidebar.
 - **On a phone:** Tap the name of the current tab at the top to see the tabs of this tile. For a tab of another tile, open the left sidebar.
 
@@ -42,6 +43,37 @@ Hover over a tab title or status badge to see the full title, status, and progre
 For an agent, hover over its icon, title, or status badge in the tab bar, the tab list, or the sidebar. **Agent Info** shows the session details and any status badge without switching tabs. Move the pointer into the card. Click the copy button next to the value you want.
 
 When a [child tab](/docs/workspace/open-a-tab/#open-a-child-tab) uses a different checkout or folder than its parent, the sidebar shows a branch or folder icon before the child tab’s title. Hover over the icon to see the location. In a workspace that is not archived, click the icon to open the menu for that location.
+
+## Navigate back and forward
+
+LeapMux keeps a back-and-forward trail of the places you visit across workspaces, tabs, and views inside tabs.
+
+### Step back and forward
+
+- **Keyboard:** Press `⌘[` and `⌘]` on macOS, or `Alt+←` and `Alt+→` on Windows and Linux. On macOS, `⌘←` and `⌘→` also step back and forward outside text fields, editors, and terminals, and `⌃-` and `⌃⇧-` work everywhere. Hardware `BrowserBack` and `BrowserForward` keys work everywhere except when running LeapMux in Firefox.
+- **Mouse:** Click the Back and Forward side buttons on your mouse.
+- **Title bar and menu:** Click **Go Back** and **Go Forward** in the title bar. In LeapMux Desktop on macOS, the **Go** menu in the menu bar holds the same commands.
+- **On a phone:** Open the top-left menu for **Go Back**, **Go Forward**, and **Navigation History…**, or use the **Go Back** and **Go Forward** arrows at the top of the tab list.
+
+### Jump to an earlier place
+
+Right-click or press and hold **Go Back** or **Go Forward** in the title bar to open **Navigation History**, then click any visit to jump directly to it. Forward visits appear above the divider, the current visit has a checkmark, and older visits appear below. When the list holds more than 8 visits, a filter field appears at the top.
+
+{{< screenshot src="navigation-history-popover" alt="The title bar with Go Back and Go Forward arrows beside the open Navigation History list showing Test shell above the divider, backoff.go with lines L12-L16 checked as current, and Check retries and Telemetry below." caption="Right-click or press and hold Go Back or Go Forward in the title bar to jump to any recent visit." >}}
+
+You can also open the [command palette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P` or `Shift` twice) and pick an entry under **Navigation History**, which sits directly below items that need attention. To open the **Navigation History** list from the keyboard, give **Show Navigation History…** a key in **Preferences → Keyboard Shortcuts**.
+
+{{< screenshot src="command-palette-navigation-history" alt="The Command Palette showing the Navigation History section at the top with backoff.go at Payments #L12-L16 highlighted, followed by Check retries and Telemetry, above Workspaces and tabs and Commands." caption="Recent visits appear at the top of the command palette with their workspace and in-tab location." >}}
+
+### What history restores
+
+- **Workspaces, tabs, and drafts:** Stepping back or forward switches workspaces, opens drafts, and focuses the tab you visited. When the target tab is already visible in another split tile, LeapMux focuses that tile and shows a brief highlight ring around it.
+- **Locations inside tabs:** History restores your place inside a tab, including chat scroll positions and jumps, file locations (paths, selected lines, diffs, and scroll positions), artifact group files, and usage views. To return only to where you started jumping inside the current chat, use **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
+- **Browser tabs:** While a [browser tab](/docs/workspace/browser/) has focus, stepping back or forward moves through that web page’s own history first. Once the page reaches the start or end of its history, the next step continues through your LeapMux history.
+
+### Local to each window
+
+Navigation history stays local to each window and web browser profile and does not sync across devices. LeapMux keeps up to 100 visits in memory and saves the last 50 visits across page reloads of that window.
 
 ## Tab notifications
 

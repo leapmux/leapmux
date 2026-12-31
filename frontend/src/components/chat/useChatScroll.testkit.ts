@@ -134,7 +134,10 @@ export function makeScrollContext(overrides: Partial<ScrollContext> = {}): Scrol
   // The pending history jump, as the hook keeps it: one controller that the next jump and
   // each abandon abort.
   let historyJump: AbortController | null = null
+  let detachExternalAbort: (() => void) | undefined
   const abortHistoryJump = () => {
+    detachExternalAbort?.()
+    detachExternalAbort = undefined
     historyJump?.abort()
     historyJump = null
   }
@@ -169,16 +172,33 @@ export function makeScrollContext(overrides: Partial<ScrollContext> = {}): Scrol
         el.scrollTop = top
     },
     recordPosition: () => {},
-    beginHistoryJump: vi.fn(() => {
+    beginHistoryJump: vi.fn((externalSignal?: AbortSignal) => {
       abortHistoryJump()
-      historyJump = new AbortController()
-      return historyJump.signal
+      const controller = new AbortController()
+      historyJump = controller
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          controller.abort()
+        }
+        else {
+          const onAbort = () => {
+            if (historyJump === controller && !controller.signal.aborted)
+              ctx.abandonHistoryJump()
+          }
+          externalSignal.addEventListener('abort', onAbort, { once: true })
+          detachExternalAbort = () => externalSignal.removeEventListener('abort', onAbort)
+        }
+      }
+      return controller.signal
     }),
     settleHistoryJump: vi.fn((signal: AbortSignal) => {
       if (signal.aborted)
         return false
-      if (historyJump?.signal === signal)
+      if (historyJump?.signal === signal) {
+        detachExternalAbort?.()
+        detachExternalAbort = undefined
         historyJump = null
+      }
       return true
     }),
     abandonHistoryJump: vi.fn(abortHistoryJump),

@@ -1,5 +1,6 @@
 import type { Component, JSX } from 'solid-js'
 import type { MobileOverlay } from './MobileLayout'
+import type { NavigationControlsProps } from './NavigationControls'
 import type { TileActions } from './TileActionsMenu'
 import type { Launcher } from './useLauncher'
 import type { TabPopAction } from '~/components/common/TabContextMenu'
@@ -18,7 +19,7 @@ import PanelRight from 'lucide-solid/icons/panel-right'
 import Plus from 'lucide-solid/icons/plus'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import { createContextMenuAnchor, DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { TabRefIcons } from '~/components/common/EntityRef'
 import { Icon } from '~/components/common/Icon'
@@ -47,6 +48,7 @@ import { canCloseTab, canRenameTab, isTabWorking, tabDetails, tabDisplayLabel, t
 import { menuSectionHeader } from '~/styles/shared.css'
 import { useAgentTabHover } from './agentTabHover'
 import { LAUNCH_MODE_ICONS } from './launcherHelpers'
+import { NavigationHistoryPopover } from './NavigationHistoryPopover'
 import { PendingLaunches } from './PendingLaunches'
 import { PanelLeftFilled, PanelRightFilled } from './SidebarIcons'
 import * as styles from './TabBar.css'
@@ -154,6 +156,8 @@ interface TabBarProps {
    */
   tabPop?: (tab: Tab) => TabPopAction | undefined
   tabItemOps?: TabItemOps | undefined
+  /** Mobile global navigation history controls (app menu items, popover host, and TabSheet arrows). */
+  navigation?: NavigationControlsProps | undefined
 }
 
 export const TabBar: Component<TabBarProps> = (props) => {
@@ -946,6 +950,13 @@ export const TabBar: Component<TabBarProps> = (props) => {
           const isSheetOpen = () => mobile().overlay() === 'sheet'
           const isLeftOpen = () => mobile().overlay() === 'left'
           const isRightOpen = () => mobile().overlay() === 'right'
+          const [historyPopoverOpen, setHistoryPopoverOpen] = createSignal(false)
+          const [appMenuTriggerEl, setAppMenuTriggerEl] = createSignal<HTMLElement>()
+          createEffect(on(() => props.navigation?.popoverOpenRequest?.(), (count) => {
+            if (!count)
+              return
+            setHistoryPopoverOpen(true)
+          }, { defer: true }))
           // Closing the last tab from inside the sheet removes the chip —
           // the sheet's only toggle — so the sheet closes with it instead
           // of staying open over the empty tile state with no bar control
@@ -969,12 +980,79 @@ export const TabBar: Component<TabBarProps> = (props) => {
                     aria-label="Menu"
                     data-testid="app-menu-trigger"
                     {...triggerProps}
+                    ref={(el) => {
+                      setAppMenuTriggerEl(el)
+                      triggerProps.ref(el)
+                    }}
                   />
                 )}
                 data-testid="app-menu"
               >
+                <Show when={props.navigation}>
+                  {(nav) => {
+                    const hasAnyHistory = () => nav().canGoBack() || nav().canGoForward()
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="mobile-nav-back"
+                          disabled={!nav().canGoBack()}
+                          onClick={() => {
+                            if (nav().canGoBack())
+                              nav().onBack()
+                          }}
+                        >
+                          <DropdownMenuItemContent
+                            label="Go Back"
+                            {...optionalProp('detail', nav().canGoBack() ? nav().backLabel?.() : undefined)}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="mobile-nav-forward"
+                          disabled={!nav().canGoForward()}
+                          onClick={() => {
+                            if (nav().canGoForward())
+                              nav().onForward()
+                          }}
+                        >
+                          <DropdownMenuItemContent
+                            label="Go Forward"
+                            {...optionalProp('detail', nav().canGoForward() ? nav().forwardLabel?.() : undefined)}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="mobile-nav-history"
+                          disabled={!hasAnyHistory()}
+                          onClick={() => {
+                            if (hasAnyHistory())
+                              setHistoryPopoverOpen(true)
+                          }}
+                        >
+                          <DropdownMenuItemContent label="Navigation History…" />
+                        </button>
+                        <hr />
+                      </>
+                    )
+                  }}
+                </Show>
                 <UserMenuItems />
               </DropdownMenu>
+              <Show when={props.navigation}>
+                {nav => (
+                  <NavigationHistoryPopover
+                    open={historyPopoverOpen()}
+                    onOpenChange={setHistoryPopoverOpen}
+                    anchor={appMenuTriggerEl()}
+                    entries={nav().entries}
+                    onJumpToVisit={nav().onJumpToVisit}
+                  />
+                )}
+              </Show>
 
               <IconButton
                 icon={isLeftOpen()
@@ -1104,6 +1182,14 @@ export const TabBar: Component<TabBarProps> = (props) => {
               : undefined}
             tabCount={() => items().length}
             scrollerRef={setSheetScroller}
+            navigation={props.navigation
+              ? {
+                  canGoBack: props.navigation.canGoBack,
+                  canGoForward: props.navigation.canGoForward,
+                  onBack: props.navigation.onBack,
+                  onForward: props.navigation.onForward,
+                }
+              : undefined}
             recovery={props.launcher && <PendingLaunches launcher={props.launcher} />}
           >
             <Show

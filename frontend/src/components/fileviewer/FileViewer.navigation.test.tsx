@@ -981,4 +981,274 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
     })
     view.unmount()
   })
+
+  it('captures and restores local history sub-locations with origin history without mutating tab displayMode or PREFIX_FILE_SCROLL', async () => {
+    const md = '# Intro\n\nBody text\n\n## Details\n\nMore text\n'
+    readFileImpl.mockResolvedValueOnce(textResp(md))
+    const onDisplayModeChange = vi.fn()
+    const [visible, setVisible] = createSignal(true)
+    let handle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/doc.md"
+        displayMode="render"
+        onDisplayModeChange={onDisplayModeChange}
+        visible={visible()}
+        onRegisterHistoryHandle={(h) => { handle = h }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    expect(handle).toBeDefined()
+    expect(handle?.capture()).toMatchObject({ kind: 'file', filePath: '/repo/doc.md' })
+
+    // Restoring an unrendered Markdown line (blank line 2) in render mode must suppress onRequestDisplayMode
+    // via origin === 'history' so Hub presentation is never mutated.
+    handle?.restore({ kind: 'file', filePath: '/repo/doc.md', lineRange: { startLine: 2, endLine: 2 } })
+    await settleWorkerReplies()
+    expect(onDisplayModeChange).not.toHaveBeenCalled()
+
+    // Restoring a fragment highlights the anchor locally.
+    handle?.restore({ kind: 'file', filePath: '/repo/doc.md', fragment: 'details' })
+    await waitFor(() => {
+      expect(view.container.querySelector(`h2[data-md-anchor="details"][${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).not.toBeNull()
+    })
+    expect(onDisplayModeChange).not.toHaveBeenCalled()
+
+    // While hidden, capture() returns undefined so hidden tabs never overwrite anchors with zeroed DOM metrics.
+    setVisible(false)
+    expect(handle?.capture()).toBeUndefined()
+    view.unmount()
+
+    // Restoring a lineRange on an SVG file in render mode also suppresses onRequestDisplayMode.
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg">\n  <rect width="10" height="10" />\n  <circle r="4" />\n</svg>\n'
+    readFileImpl.mockResolvedValueOnce(textResp(svg))
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:svg-history-test')
+    const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const svgDisplayModeChange = vi.fn()
+    let svgHandle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    try {
+      const svgView = render(() => (
+        <FileViewer
+          workerId="w1"
+          filePath="/repo/icon.svg"
+          displayMode="render"
+          onDisplayModeChange={svgDisplayModeChange}
+          visible={true}
+          onRegisterHistoryHandle={(h) => { svgHandle = h }}
+        />
+      ))
+      await settleWorkerReplies()
+      expect(svgHandle).toBeDefined()
+      svgHandle?.restore({ kind: 'file', filePath: '/repo/icon.svg', lineRange: { startLine: 2, endLine: 2 } })
+      await settleWorkerReplies()
+      expect(svgDisplayModeChange).not.toHaveBeenCalled()
+      svgView.unmount()
+    }
+    finally {
+      createObjectUrlSpy.mockRestore()
+      revokeObjectUrlSpy.mockRestore()
+    }
+
+    // Calling restore({ viewerPosition }) while readFileImpl is still pending applies after content resolves
+    // and never mutates the persisted PREFIX_FILE_SCROLL entry.
+    const deferredKey = `${PREFIX_FILE_SCROLL}["w1","/repo/deferred.ts","working","","text"]`
+    sessionStorageSet(deferredKey, { outer: { top: 999, left: 0 } })
+    const pendingRead = deferred<ReturnType<typeof textResp>>()
+    readFileImpl.mockImplementationOnce(() => pendingRead.promise)
+    let deferredHandle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    const deferredView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/deferred.ts"
+        visible={true}
+        onRegisterHistoryHandle={(h) => { deferredHandle = h }}
+      />
+    ))
+    expect(deferredHandle).toBeDefined()
+    deferredHandle?.restore({
+      kind: 'file',
+      filePath: '/repo/deferred.ts',
+      viewerPosition: { outer: { top: 240, left: 0 } },
+    })
+
+    const deferredLines = Array.from({ length: 40 }, (_, i) => `const line_${i + 1} = ${i + 1}`).join('\n')
+    pendingRead.resolve(textResp(deferredLines))
+    await settleWorkerReplies()
+    const deferredContentEl = deferredView.container.querySelector<HTMLDivElement>('[data-testid="file-viewer-content"]')!
+    await waitFor(() => {
+      expect(deferredContentEl.scrollTop).toBe(240)
+    })
+    expect(sessionStorageGet(deferredKey)).toEqual({ outer: { top: 999, left: 0 } })
+    deferredView.unmount()
+
+    // Restoring viewerPosition in diff mode updates the diff scroll container without mutating PREFIX_FILE_SCROLL.
+    const diffKey = `${PREFIX_FILE_SCROLL}["w1","/repo/diff.ts","unified-diff","head-vs-working","diff"]`
+    const oldText = Array.from({ length: 30 }, (_, i) => `const item_${i + 1} = ${i + 1}`).join('\n')
+    const newText = Array.from({ length: 30 }, (_, i) => i === 2 ? 'const item_3 = 300' : `const item_${i + 1} = ${i + 1}`).join('\n')
+    readFileImpl.mockImplementation(async (_, request) => {
+      const full = textResp(newText)
+      return request.limit === 1n
+        ? { ...full, content: full.content.slice(0, 1) }
+        : full
+    })
+    readGitFileImpl.mockResolvedValue({
+      exists: true,
+      content: new TextEncoder().encode(oldText),
+      totalSize: BigInt(oldText.length),
+      blobOid: 'diff-oid',
+    })
+    let diffHandle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    const diffView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/diff.ts"
+        fileViewMode="unified-diff"
+        gitFileStatus={{
+          path: '/repo/diff.ts',
+          stagedStatus: GitFileStatusCode.UNSPECIFIED,
+          unstagedStatus: GitFileStatusCode.MODIFIED,
+        } as never}
+        visible={true}
+        onRegisterHistoryHandle={(h) => { diffHandle = h }}
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(diffHandle?.capture()).toMatchObject({ kind: 'file', filePath: '/repo/diff.ts' })
+    })
+    sessionStorageSet(diffKey, { outer: { top: 888, left: 0 } })
+    diffHandle?.restore({
+      kind: 'file',
+      filePath: '/repo/diff.ts',
+      viewerPosition: { outer: { top: 180, left: 0 } },
+    })
+    const diffContentEl = diffView.container.querySelector<HTMLDivElement>('[data-testid="file-viewer-content"]')!
+    await waitFor(() => {
+      expect(diffContentEl.scrollTop).toBe(180)
+    })
+    expect(sessionStorageGet(diffKey)).toEqual({ outer: { top: 888, left: 0 } })
+    diffView.unmount()
+  })
+
+  it('preserves a queued history lineRange restore when filePath hydrates from empty string after reload', async () => {
+    const sampleText = Array.from({ length: 40 }, (_, i) => `export const value_${i + 1} = ${i + 1}`).join('\n')
+    readFileImpl.mockResolvedValue(textResp(sampleText))
+    const [filePath, setFilePath] = createSignal('')
+    let handle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath={filePath()}
+        visible={true}
+        onRegisterHistoryHandle={(h) => { handle = h }}
+      />
+    ))
+
+    expect(handle).toBeDefined()
+    handle?.restore({
+      kind: 'file',
+      filePath: '/repo/sample.ts',
+      lineRange: { startLine: 32, endLine: 35 },
+    })
+
+    // Simulate Worker payload hydration resolving the tab's encrypted file path after restore ran.
+    setFilePath('/repo/sample.ts')
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      const selected = queryAllComposed(view.container, '[data-line][data-selected-line]')
+      expect(selected.map(el => el.getAttribute('data-line-num'))).toEqual(['32', '33', '34', '35'])
+    })
+
+    // Switching from one hydrated path to another still clears any pending history target.
+    const otherRead = deferred<ReturnType<typeof textResp>>()
+    readFileImpl.mockImplementationOnce(() => otherRead.promise)
+    handle?.restore({
+      kind: 'file',
+      filePath: '/repo/sample.ts',
+      lineRange: { startLine: 10, endLine: 12 },
+    })
+    setFilePath('/repo/other.ts')
+    otherRead.resolve(textResp(sampleText))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryAllComposed(view.container, '[data-line][data-selected-line]')).toHaveLength(0)
+    })
+
+    view.unmount()
+  })
+
+  it('returns undefined from capture() while FileViewer is unmeasured under a pending navigationTarget', () => {
+    const pendingRead = deferred<ReturnType<typeof textResp>>()
+    readFileImpl.mockImplementationOnce(() => pendingRead.promise)
+    let handle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/unmeasured.ts"
+        visible={true}
+        navigationTarget={{ lineRange: { startLine: 10, endLine: 12 }, nonce: 1 }}
+        onRegisterHistoryHandle={(h) => { handle = h }}
+      />
+    ))
+
+    expect(handle).toBeDefined()
+    expect(handle?.capture()).toBeUndefined()
+    view.unmount()
+  })
+
+  it('suppresses warning toasts on stale history restores while still warning on user navigation targets', async () => {
+    const text = 'line 1\nline 2\nline 3\n'
+    readFileImpl.mockResolvedValueOnce(textResp(text))
+    let textHandle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    const [navTarget, setNavTarget] = createSignal<import('~/lib/linkFragments').FileNavigationTarget | undefined>(undefined)
+    const onConsumed = vi.fn()
+    const textView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/short.ts"
+        visible={true}
+        navigationTarget={navTarget()}
+        onNavigationConsumed={onConsumed}
+        onRegisterHistoryHandle={(h) => { textHandle = h }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    // Stale history line past EOF consumes silently with no warning toast.
+    textHandle?.restore({ kind: 'file', filePath: '/repo/short.ts', lineRange: { startLine: 99, endLine: 99 } })
+    await settleWorkerReplies()
+    expect(showWarnToastMock).not.toHaveBeenCalled()
+    expect(onConsumed).not.toHaveBeenCalled()
+
+    // Explicit user navigation target past EOF still warns and reports the external nonce.
+    setNavTarget({ lineRange: { startLine: 99, endLine: 99 }, nonce: 7 })
+    await waitFor(() => {
+      expect(showWarnToastMock).toHaveBeenCalledWith('Line 99 is out of range (file has 3 lines)')
+    })
+    expect(onConsumed).toHaveBeenCalledExactlyOnceWith(7)
+    textView.unmount()
+
+    // Stale Markdown fragment history restore also consumes silently.
+    showWarnToastMock.mockClear()
+    readFileImpl.mockResolvedValueOnce(textResp('# Heading\n\nBody\n'))
+    let mdHandle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    const mdView = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/readme.md"
+        displayMode="render"
+        visible={true}
+        onRegisterHistoryHandle={(h) => { mdHandle = h }}
+      />
+    ))
+    await settleWorkerReplies()
+    mdHandle?.restore({ kind: 'file', filePath: '/repo/readme.md', fragment: 'removed-heading' })
+    await settleWorkerReplies()
+    expect(showWarnToastMock).not.toHaveBeenCalled()
+    mdView.unmount()
+  })
 })

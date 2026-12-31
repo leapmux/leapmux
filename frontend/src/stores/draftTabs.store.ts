@@ -492,7 +492,10 @@ export function newDraft(seed: DraftSeed, generation: number): DraftTab {
   }
 }
 
-export function createDraftTabStore(opts?: { placement?: TilePlacement }) {
+export function createDraftTabStore(opts?: {
+  placement?: TilePlacement
+  onBeforeSelectDraft?: () => void
+}) {
   const [state, set] = createStore({
     generation: 0,
     items: [] as DraftTab[],
@@ -569,6 +572,7 @@ export function createDraftTabStore(opts?: { placement?: TilePlacement }) {
     const d = get(id)
     if (!d)
       return
+    opts?.onBeforeSelectDraft?.()
     batch(() => {
       setTileSelectionVersion(d.tileId, ++selectionVersion)
       setStripReveals(effectiveTileId(d), undefined)

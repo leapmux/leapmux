@@ -228,7 +228,8 @@ export function TextFileView(props: {
 
     const range = resolveNavigationLineRange(target)
     if (range === null) {
-      showWarnToast(formatAnchorNotFoundMessage(target.fragment))
+      if (target.origin !== 'history')
+        showWarnToast(formatAnchorNotFoundMessage(target.fragment))
       props.onNavigationConsumed?.(target.nonce)
       return
     }
@@ -243,7 +244,8 @@ export function TextFileView(props: {
       props.isTruncated === true,
     )
     if (resolved.errorMessage !== undefined) {
-      showWarnToast(resolved.errorMessage)
+      if (target.origin !== 'history')
+        showWarnToast(resolved.errorMessage)
       props.onNavigationConsumed?.(target.nonce)
       return
     }

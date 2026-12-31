@@ -21,6 +21,11 @@ export function placeToasts(): void {
   }
 }
 
+/** Return the most recently opened modal dialog tracked in the toast layer, if any. */
+export function topmostModalDialog(): HTMLDialogElement | undefined {
+  return dialogs.at(-1)
+}
+
 /** Let the messages stand in a modal dialog that just opened. Call the result before the dialog leaves the document. */
 export function hostToasts(dialog: HTMLDialogElement): () => void {
   dialogs.push(dialog)

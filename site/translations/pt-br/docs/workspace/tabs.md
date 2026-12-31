@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
+source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -26,7 +26,8 @@ As abas ficam em tiles. Um tile é uma área retangular da janela com a própria
 
 ## Alternar entre abas {#switch-between-tabs}
 
-- **No mesmo tile:** Clique na aba. As teclas `⌘[` e `⌘]` / `Ctrl+[` e `Ctrl+]` levam à aba anterior e à próxima.
+- **No mesmo tile:** Clique na aba. As teclas `⇧⌘[` e `⇧⌘]` / `Ctrl+Shift+[` e `Ctrl+Shift+]` levam à aba anterior e à próxima. No LeapMux Desktop, `Ctrl+Shift+Tab` e `Ctrl+Tab` fazem o mesmo.
+- **Voltar e avançar no histórico:** Pressione `⌘[` e `⌘]` no macOS, ou `Alt+←` e `Alt+→` no Windows e no Linux, ou use **Go Back** e **Go Forward** na barra de título. Consulte [Voltar e avançar](#navigate-back-and-forward).
 - **Em outro tile ou workspace:** Clique na aba na barra lateral esquerda.
 - **No celular:** Toque no nome da aba atual, na parte superior, para ver as abas deste tile. Para uma aba de outro tile, abra a barra lateral esquerda.
 
@@ -43,6 +44,37 @@ Passe o ponteiro sobre o título de uma aba ou sobre o selo de status para ver o
 Em uma aba de agente, passe o ponteiro sobre o ícone, o título ou o selo de status na barra de abas, na lista de abas ou na barra lateral. **Agent Info** mostra os detalhes da sessão e o selo de status, se houver, sem trocar de aba. Para copiar um valor, mova o ponteiro para o cartão e clique no botão de cópia ao lado do valor.
 
 Quando uma [aba filha](/docs/workspace/open-a-tab/#open-a-child-tab) usa um checkout ou uma pasta diferente do que a aba pai usa, a barra lateral mostra um ícone de branch ou de pasta antes do título da aba filha. Passe o ponteiro sobre o ícone para ver o local. Se o workspace não estiver arquivado, clique no ícone para abrir o menu desse local.
+
+## Voltar e avançar {#navigate-back-and-forward}
+
+O LeapMux mantém um histórico para voltar e avançar pelos locais que você visita em workspaces, abas e visualizações dentro das abas.
+
+### Voltar e avançar um passo por vez {#step-back-and-forward}
+
+- **Teclado:** Pressione `⌘[` e `⌘]` no macOS, ou `Alt+←` e `Alt+→` no Windows e no Linux. No macOS, `⌘←` e `⌘→` também voltam e avançam fora de campos de texto, editores e terminais, e `⌃-` e `⌃⇧-` funcionam em qualquer lugar. As teclas físicas `BrowserBack` e `BrowserForward` funcionam em qualquer lugar, exceto quando o LeapMux roda no Firefox.
+- **Mouse:** Clique nos botões laterais de voltar e avançar do mouse.
+- **Barra de título e menu:** Clique em **Go Back** e **Go Forward** na barra de título. No LeapMux Desktop no macOS, o menu **Go** na barra de menus contém os mesmos comandos.
+- **No celular:** Abra o menu superior esquerdo para acessar **Go Back**, **Go Forward** e **Navigation History…**, ou use as setas **Go Back** e **Go Forward** na parte superior da lista de abas.
+
+### Ir para um local anterior {#jump-to-an-earlier-place}
+
+Clique com o botão direito em **Go Back** ou **Go Forward** na barra de título, ou mantenha um desses botões pressionado, para abrir **Navigation History**; em seguida, clique em qualquer visita para ir diretamente até ela. As visitas seguintes aparecem acima do divisor, a visita atual tem uma marca de seleção e as visitas mais antigas aparecem abaixo. Quando a lista tem mais de 8 visitas, um campo de filtro aparece na parte superior.
+
+{{< screenshot src="navigation-history-popover" alt="Barra de título com as setas Go Back e Go Forward ao lado da lista aberta Navigation History, mostrando Test shell acima do divisor, backoff.go com as linhas L12-L16 marcado como atual, e Check retries e Telemetry abaixo." caption="Clique com o botão direito em Go Back ou Go Forward na barra de título, ou mantenha um desses botões pressionado, para ir a qualquer visita recente." >}}
+
+Você também pode abrir a [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P` ou `Shift` duas vezes) e escolher uma entrada em **Navigation History**, logo abaixo dos itens que precisam da sua atenção. Para abrir a lista **Navigation History** pelo teclado, atribua uma tecla a **Show Navigation History…** em **Preferences → Keyboard Shortcuts**.
+
+{{< screenshot src="command-palette-navigation-history" alt="Paleta de comandos exibindo a seção Navigation History na parte superior, com backoff.go em Payments #L12-L16 destacado, seguido por Check retries e Telemetry, acima de Workspaces and tabs e Commands." caption="As visitas recentes aparecem na parte superior da paleta de comandos com o respectivo workspace e o local dentro da aba." >}}
+
+### O que o histórico restaura {#what-history-restores}
+
+- **Workspaces, abas e rascunhos:** Voltar ou avançar alterna entre workspaces, abre rascunhos e coloca em foco a aba que você visitou. Quando a aba de destino já está visível em outro tile dividido, o LeapMux coloca esse tile em foco e mostra um breve contorno de destaque ao redor dele.
+- **Locais dentro das abas:** O histórico restaura o ponto em que você estava dentro de uma aba, incluindo posições de rolagem e saltos em chats, locais em arquivos (caminhos, linhas selecionadas, diffs e posições de rolagem), arquivos de grupos de artefatos e visualizações de uso. Para voltar apenas ao ponto em que você começou a saltar no chat atual, use **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
+- **Abas de navegador:** Enquanto uma [aba de navegador](/docs/workspace/browser/) está em foco, voltar ou avançar percorre primeiro o histórico da própria página da web. Quando a página chega ao início ou ao fim desse histórico, o próximo passo continua pelo seu histórico do LeapMux.
+
+### Local em cada janela {#local-to-each-window}
+
+O histórico de navegação permanece local em cada janela e em cada perfil de navegador web e não é sincronizado entre dispositivos. O LeapMux mantém até 100 visitas em memória e salva as últimas 50 visitas entre recarregamentos da página dessa janela.
 
 ## Notificações de abas {#tab-notifications}
 
