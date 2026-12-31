@@ -28,6 +28,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	desktopv1 "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/util/oskeyring"
 )
@@ -1116,6 +1117,38 @@ func TestAskpassServerSilentOnlyRejectsInteractivePrompt(t *testing.T) {
 	assert.False(t, resp.OK)
 	assert.Empty(t, resp.Secret)
 	assert.True(t, dialerChecked)
+}
+
+// The cut of OpenSSH can fall directly before or after a separator. The rest is
+// then the path of a directory, which exists but is not the key.
+func TestClassifyPromptResolvesKeyPathCutAtADirectory(t *testing.T) {
+	t.Parallel()
+	for name, dirLen := range map[string]int{
+		"before the separator": openSSHPassphrasePromptPathLimit,
+		"after the separator":  openSSHPassphrasePromptPathLimit - 1,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// The path of t.TempDir holds the name of the test, so it can exceed the limit.
+			base := testutil.ShortTempDir(t, "k")
+			require.Less(t, len(base)+1, dirLen, "the temporary directory leaves no room for the test")
+			dir := filepath.Join(base, strings.Repeat("d", dirLen-len(base)-1))
+			require.NoError(t, os.Mkdir(dir, 0o700))
+			_, priv, err := ed25519.GenerateKey(rand.Reader)
+			require.NoError(t, err)
+			block, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("pass"))
+			require.NoError(t, err)
+			keyPath := filepath.Join(dir, "id_ed25519")
+			require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(block), 0o600))
+
+			ctx := baseClassifyCtx()
+			ctx.CandidateKeyPaths = []string{keyPath}
+			cls := ClassifyPrompt("Enter passphrase for key '"+keyPath[:openSSHPassphrasePromptPathLimit]+"': ", "", ctx)
+			assert.Equal(t, keyPath, cls.KeyPath)
+			assert.NotEmpty(t, cls.KeyFingerprint)
+			assert.True(t, cls.VerifyLocally)
+		})
+	}
 }
 
 func TestClassifyPromptResolvesOpenSSH100CharTruncatedKeyPath(t *testing.T) {
