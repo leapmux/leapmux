@@ -105,7 +105,7 @@ function createHarness(options: HarnessOptions = {}) {
   const bringToFront = vi.fn()
   const setLocationStatus = vi.fn()
   const syncMenuItemEnabled = vi.fn(async () => {})
-  const loadWorkspaceOfTab = vi.fn(async () => {})
+  const loadWorkspaceOfTab = vi.fn(async (_tabId: string): Promise<string | undefined> => undefined)
   const loadWorkspace = vi.fn(async () => {})
   const seekChatFromHistory = vi.fn(async () => 'moved' as const)
   const captureSurfaceSubLocation = vi.fn(() => undefined)
@@ -577,6 +577,7 @@ describe('useNavigationHistory', () => {
     h.loadWorkspaceOfTab.mockImplementationOnce(async () => {
       h.addTab(archivedTab)
       h.setArchivedLayouts(new Map([['ws-arch', { loaded: true }]]))
+      return 'ws-arch'
     })
     expect(h.controller.goBack('titlebar')).toBe(true)
     await Promise.resolve()
@@ -632,7 +633,7 @@ describe('useNavigationHistory', () => {
   })
 
   it('aborts in-flight archive load, chat seek, and surface restore when a non-traversal navigation arrives', async () => {
-    let resolveArchive!: () => void
+    let resolveArchive!: (workspaceId: string | undefined) => void
     let resolveChat!: () => void
     let resolveSurface!: () => void
     const chatSignals: AbortSignal[] = []
@@ -665,7 +666,7 @@ describe('useNavigationHistory', () => {
     // 1. Back begins loading an unloaded archived tab; user clicks live tab C while load is pending.
     h.removeTab(archivedTab)
     h.setArchivedIds(new Set(['ws-arch']))
-    h.loadWorkspaceOfTab.mockImplementationOnce(() => new Promise<void>(r => (resolveArchive = r)))
+    h.loadWorkspaceOfTab.mockImplementationOnce(() => new Promise<string | undefined>(r => (resolveArchive = r)))
     h.revealTab.mockClear()
     h.setLocationStatus.mockClear()
 
@@ -678,7 +679,7 @@ describe('useNavigationHistory', () => {
     // Archive load now completes and populates the archived tab.
     h.addTab(archivedTab)
     h.setArchivedLayouts(new Map([['ws-arch', { loaded: true }]]))
-    resolveArchive()
+    resolveArchive('ws-arch')
     await Promise.resolve()
     await Promise.resolve()
 
