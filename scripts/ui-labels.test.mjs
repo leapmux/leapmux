@@ -40,6 +40,8 @@ const TWO_SPELLINGS = new Set([
   'deleted role',
   // The menu item opens the list, and the stat label in Overview is in sentence case.
   'automation runs',
+  // The field of the failover dialog, and the menu that chooses the recipient of review drafts.
+  'target agent',
 ])
 
 /** The texts that a button or a title shows and that are not the name of an action. */

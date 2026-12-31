@@ -1,6 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AgentChoices } from '~/components/shell/agentChoices'
-import type { FailoverAgentRequestSchema, FailoverAgentResponse, RoleAgent } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { FailoverAgentRequestSchema, FailoverAgentResponse, QueuedAgentInput, RoleAgent } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AgentTab } from '~/stores/tab.types'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -13,12 +13,21 @@ import { choicesOf, extraOptionGroups, permissionsOf, replacementChoices } from 
 import { AgentStartupOptions } from '~/components/shell/AgentStartupOptions'
 import { LaunchOptionsPanel, LaunchOptionsToggle } from '~/components/shell/LaunchOptionsDisclosure'
 import { OptionalAgentChoices } from '~/components/shell/OptionalAgentChoices'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputKind, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import * as css from './FailoverAgentDialog.css'
 import { pluginFor } from './providers/registry'
 import { resolveStartupOptionValues } from './providers/startupOptions'
 import { OPTION_ID_EFFORT, OPTION_ID_MODEL, OPTION_ID_PERMISSION_MODE } from './settingsGroups'
+
+export function countFailoverPendingInputs(items: readonly Pick<QueuedAgentInput, 'kind'>[] | undefined): number {
+  if (!items?.length)
+    return 0
+  return items.filter(
+    item => item.kind !== AgentInputKind.AUTO_RETRY_USAGE_LIMIT
+      && item.kind !== AgentInputKind.AUTO_RETRY_SERVER_ERROR,
+  ).length
+}
 
 export interface FailoverAgentDialogProps {
   tab: AgentTab

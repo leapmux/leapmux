@@ -848,6 +848,11 @@ func TestAgentSendWaitOverIPC_FollowsEachExplicitReplacement(t *testing.T) {
 	run := runControlLive(t, "agent", "send", initial, "Run the tests", "--wait", "--timeout", "3s", "--request-id", "migrated", "--json")
 	input := receive(t, ctx, w.enqueued)
 	receive(t, ctx, w.watched)
+	// Wait for the initial attempt's first evaluation to read the queued item
+	// before retiring it so evaluate enters the live event select instead of
+	// observing a retired empty queue ahead of the in-flight replacement event.
+	for receive(t, ctx, w.queueRead) != initial {
+	}
 	level := activityAgentStateEvent(initial, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 0)
 	level.GetStateUpdate().GetAgentState().ReplacedByAgentId = second
 	removed := activityAgentRemovedEvent(second)

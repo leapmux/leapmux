@@ -661,3 +661,59 @@ func TestFailoverConcurrentRequestsShareOneCommittedReceipt(t *testing.T) {
 	assert.Equal(t, newID, receipt.GetReplacedByAgentId())
 	assert.Zero(t, receipt.GetAcceptedSeq())
 }
+
+func TestFailoverCancelsScheduledAutoRetries(t *testing.T) {
+	t.Parallel()
+
+	ctx := creationOutcomeContext(t)
+	hub := newRecoveryPublicationHub(t)
+	directory := t.TempDir()
+	database := openRecoveryDatabase(t, filepath.Join(directory, "worker.db"))
+	cfg := useFailoverHub(hub.config(database, directory), hub)
+	svc, dispatcher := newRecoveryService(t, cfg)
+	seedFailoverSource(t, hub, svc, directory, nil)
+	svc.Agents.PutAgentForTest(failoverFixtureSource, agenttest.NewRunningAgent("source-session"))
+	svc.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		svc.Agents.PutAgentForTest(opts.AgentID, agenttest.NewRunningAgent("replacement-session"))
+		return nil, nil
+	}
+
+	_, err := svc.InputQueue.SetPaused(ctx, failoverFixtureSource, true)
+	require.NoError(t, err)
+	sourceStore := inputqueue.NewStore(database, svc.Clock)
+	_, err = sourceStore.Enqueue(ctx, inputqueue.NewItem{
+		ID: "queued-user", AgentID: failoverFixtureSource, Kind: v1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "Carry this message.",
+	})
+	require.NoError(t, err)
+	require.NoError(t, svc.InputQueue.ScheduleAutoRetry(ctx, failoverFixtureSource, agent.AutoRetrySchedule{
+		Kind: v1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, ResetAt: svc.Clock.Now().Add(time.Hour),
+	}))
+	require.NoError(t, svc.InputQueue.ScheduleAutoRetry(ctx, failoverFixtureSource, agent.AutoRetrySchedule{
+		Kind: v1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR,
+	}))
+
+	writer := newTestWriter()
+	dispatchRecoveryRequest(ctx, svc, dispatcher, rpc.WorkerAgentServiceFailoverAgentProcedure, &v1.FailoverAgentRequest{
+		AgentId: failoverFixtureSource, TargetProvider: v1.AgentProvider_AGENT_PROVIDER_CODEX,
+		RequestId: "failover-cancel-retries", HandoffNote: "Continue after failover.",
+	}, writer)
+	require.Empty(t, writer.rejections())
+	resp := &v1.FailoverAgentResponse{}
+	require.NoError(t, proto.Unmarshal(lastResponsePayload(t, writer), resp))
+	assert.EqualValues(t, 1, resp.GetMigratedQueueItems())
+	assert.EqualValues(t, 0, resp.GetUndeliveredQueueItems())
+
+	newID := resp.GetAgent().GetId()
+	successorQueue, err := svc.InputQueue.Snapshot(ctx, newID)
+	require.NoError(t, err)
+	require.Len(t, successorQueue.Items, 2)
+	assert.Equal(t, []string{"Continue after failover.", "Carry this message."},
+		[]string{successorQueue.Items[0].TextPreview, successorQueue.Items[1].TextPreview})
+	for _, item := range successorQueue.Items {
+		assert.False(t, inputqueue.IsAutoRetryKind(item.Kind), "successor must not receive auto-retry %v", item.Kind)
+	}
+
+	sourceQueue, err := svc.InputQueue.Snapshot(ctx, failoverFixtureSource)
+	require.NoError(t, err)
+	assert.Empty(t, sourceQueue.Items)
+}

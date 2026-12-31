@@ -1,9 +1,9 @@
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { expect, it, vi } from 'vitest'
-import { AgentProvider, AvailableAgentProviderSchema, FailoverAgentResponseSchema, RoleAgentSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputKind, AgentProvider, AvailableAgentProviderSchema, FailoverAgentResponseSchema, QueuedAgentInputSchema, RoleAgentSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { FailoverAgentDialog } from './FailoverAgentDialog'
+import { countFailoverPendingInputs, FailoverAgentDialog } from './FailoverAgentDialog'
 
 vi.mock('~/hooks/useAvailableProviders', () => ({
   useAvailableProviders: () => ({
@@ -66,4 +66,29 @@ it('preselects and submits a saved extra option from the replacement role', asyn
   await waitFor(() => expect(failover).toHaveBeenCalledWith(expect.objectContaining({
     options: { permission_profile: ':workspace' },
   }), expect.any(AbortSignal)))
+})
+
+it('excludes queued auto-retry items from pendingInputCount', () => {
+  const items = [
+    create(QueuedAgentInputSchema, { id: 'user-1', kind: AgentInputKind.USER_MESSAGE }),
+    create(QueuedAgentInputSchema, { id: 'retry-usage', kind: AgentInputKind.AUTO_RETRY_USAGE_LIMIT }),
+    create(QueuedAgentInputSchema, { id: 'retry-server', kind: AgentInputKind.AUTO_RETRY_SERVER_ERROR }),
+    create(QueuedAgentInputSchema, { id: 'agent-1', kind: AgentInputKind.AGENT_MESSAGE }),
+  ]
+  expect(countFailoverPendingInputs(undefined)).toBe(0)
+  expect(countFailoverPendingInputs([])).toBe(0)
+  expect(countFailoverPendingInputs(items)).toBe(2)
+
+  render(() => (
+    <FailoverAgentDialog
+      tab={{ type: TabType.AGENT, id: 'source', workspaceId: 'workspace', tileId: 'tile', workerId: 'worker', agentProvider: AgentProvider.CLAUDE_CODE }}
+      childCount={0}
+      pendingInputCount={countFailoverPendingInputs(items)}
+      onClose={() => {}}
+      onFailover={vi.fn()}
+      onReplaced={() => {}}
+    />
+  ))
+  const details = within(screen.getByRole('dialog'))
+  expect(details.getByText('Pending on this attempt').nextElementSibling).toHaveTextContent('2 messages')
 })

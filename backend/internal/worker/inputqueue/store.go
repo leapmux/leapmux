@@ -4316,8 +4316,10 @@ type FailoverQueueTransfer struct {
 }
 
 // MigrateQueueForFailover transfers portable input in the caller's attempt
-// transaction. Attachments keep their input ID. Native replies, approvals,
-// and accepted transcript rows keep their original agent ID.
+// transaction. Queued provider auto-retries are cancelled on the source before
+// migration so they neither move to the successor nor count as undelivered.
+// Attachments keep their input ID. Native replies, approvals, and accepted
+// transcript rows keep their original agent ID.
 func (s *Store) MigrateQueueForFailover(ctx context.Context, tx *sql.Tx, sourceID, successorID string) (FailoverQueueTransfer, error) {
 	if !validateIdentity(sourceID) || !validateIdentity(successorID) || sourceID == successorID {
 		return FailoverQueueTransfer{}, ErrInvalidInput
@@ -4328,17 +4330,42 @@ func (s *Store) MigrateQueueForFailover(ctx context.Context, tx *sql.Tx, sourceI
 	if err := ensureState(ctx, tx, successorID); err != nil {
 		return FailoverQueueTransfer{}, err
 	}
+	const (
+		queued           = leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED
+		feedback         = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK
+		answer           = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER
+		usageLimitRetry  = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT
+		serverErrorRetry = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR
+	)
+	now := s.now()
+	// Cancel queued auto-retries on the source before migrating or counting
+	// undelivered inputs, matching cancelAutoRetries semantics (no removal
+	// tombstones, server-error backoff reset, compacted source order).
+	cancelled, err := tx.ExecContext(ctx, `
+		DELETE FROM agent_input_queue_items
+		WHERE agent_id = ? AND state = ? AND kind IN (?, ?)
+	`, sourceID, queued, usageLimitRetry, serverErrorRetry)
+	if err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	cancelledRows, err := cancelled.RowsAffected()
+	if err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	if _, err := resetServerErrorDelay(ctx, tx, sourceID, now); err != nil {
+		return FailoverQueueTransfer{}, err
+	}
+	if cancelledRows > 0 {
+		if err := compactOrder(ctx, tx, sourceID); err != nil {
+			return FailoverQueueTransfer{}, err
+		}
+	}
 	var successorTail int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(order_index), 0) FROM agent_input_queue_items WHERE agent_id = ?
 	`, successorID).Scan(&successorTail); err != nil {
 		return FailoverQueueTransfer{}, err
 	}
-	const (
-		queued   = leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED
-		feedback = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK
-		answer   = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER
-	)
 	result, err := tx.ExecContext(ctx, `
 		UPDATE agent_input_queue_items AS item
 		SET agent_id = ?1,
@@ -4381,7 +4408,6 @@ func (s *Store) MigrateQueueForFailover(ctx context.Context, tx *sql.Tx, sourceI
 	`, successorID, sourceID, pauseOwnerManual); err != nil {
 		return FailoverQueueTransfer{}, err
 	}
-	now := s.now()
 	if err := bumpRevision(ctx, tx, sourceID, now); err != nil {
 		return FailoverQueueTransfer{}, err
 	}

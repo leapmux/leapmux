@@ -58,7 +58,7 @@ import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { permissionDecision } from '~/components/chat/controls/controlDecision'
 import { controlAcceptsComposerText, savedControlCurrentPage } from '~/components/chat/controls/controlResponseState'
-import { FailoverAgentDialog } from '~/components/chat/FailoverAgentDialog'
+import { countFailoverPendingInputs, FailoverAgentDialog } from '~/components/chat/FailoverAgentDialog'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { permissionPresetController } from '~/components/chat/providerSettings'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
@@ -4756,7 +4756,7 @@ export const AppShell: Component = () => {
                       roleName={roleDisplayName(memoryStore.roles(), tab.roleId ?? '')}
                       roleChoices={memoryStore.roles().find(role => role.roleId === tab.roleId)?.role?.agents}
                       childCount={tabView.forWorkspace(tab.workspaceId).filter(child => child.parentTabId === tab.id).length}
-                      pendingInputCount={agentInputQueueStore.get(tab.id)?.items.length ?? 0}
+                      pendingInputCount={countFailoverPendingInputs(agentInputQueueStore.get(tab.id)?.items)}
                       onClose={() => setFailoverTarget(undefined)}
                       onFailover={(request, signal) => agentOps.failoverAgent(tab.workerId!, request, { signal })}
                       onReplaced={(response) => {

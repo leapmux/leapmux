@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/db/dbtest"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -364,4 +365,67 @@ func TestFailoverLineageIdempotentRetryAndUnscopedDispatchGate(t *testing.T) {
 		ID: "queued-1", AgentID: "unrelated", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "hold during failover",
 	}, nil)
 	require.ErrorIs(t, err, ErrConflict)
+}
+
+func TestMigrateQueueForFailover_CancelsAutoRetriesWithoutMigratingOrCountingUndelivered(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	database := newQueueDatabase(t)
+	clock := quartz.NewMock(t).WithLogger(quartz.NoOpLogger)
+	clock.Set(priorityBaseTime())
+	store := NewStore(database, clock)
+	require.NoError(t, db.New(database).CreateAgent(ctx, db.CreateAgentParams{
+		ID: "successor", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+
+	// Queue an ordinary user message, an approval-bound plan execution, a usage-limit
+	// auto-retry with a future reset time, and a server-error auto-retry with elevated backoff.
+	_, err := store.Enqueue(ctx, NewItem{
+		ID: "user-msg", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "Continue with the patch.",
+	})
+	require.NoError(t, err)
+	_, err = store.Enqueue(ctx, NewItem{
+		ID: "approval", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,
+		Text: "Execute the approved plan.", PrepareContext: true,
+	})
+	require.NoError(t, err)
+	resetAt := clock.Now().Add(2 * time.Hour)
+	_, err = store.scheduleAutoRetry(ctx, "agent-1", agent.AutoRetrySchedule{
+		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, ResetAt: resetAt,
+	})
+	require.NoError(t, err)
+	// Escalate server-error backoff before scheduling so we verify migration resets it too.
+	_, err = store.scheduleAutoRetry(ctx, "agent-1", agent.AutoRetrySchedule{
+		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR,
+	})
+	require.NoError(t, err)
+	require.NoError(t, writeServerErrorDelay(ctx, database, "agent-1", 4*autoRetryInitialDelay, clock.Now()))
+
+	tx, err := database.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	transfer, err := store.MigrateQueueForFailover(ctx, tx, "agent-1", "successor")
+	require.NoError(t, err)
+	require.Equal(t, FailoverQueueTransfer{Migrated: 1, Undelivered: 1}, transfer,
+		"auto-retries must neither migrate nor count as undelivered")
+	require.NoError(t, tx.Commit())
+
+	successor, err := store.Snapshot(ctx, "successor")
+	require.NoError(t, err)
+	require.Len(t, successor.Items, 1)
+	assert.Equal(t, "user-msg", successor.Items[0].ID)
+
+	source, err := store.Snapshot(ctx, "agent-1")
+	require.NoError(t, err)
+	require.Len(t, source.Items, 1, "cancelled auto-retries must not remain queued on the source")
+	assert.Equal(t, "approval", source.Items[0].ID)
+
+	delay, err := readServerErrorDelay(ctx, database, "agent-1")
+	require.NoError(t, err)
+	assert.Equal(t, autoRetryInitialDelay, delay, "cancelling server-error auto-retry resets source backoff")
+
+	var removedCount int
+	require.NoError(t, database.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_input_queue_removed`).Scan(&removedCount))
+	assert.Zero(t, removedCount, "cancelling auto-retries during failover leaves no removal tombstones")
 }
