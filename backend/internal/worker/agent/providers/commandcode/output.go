@@ -144,6 +144,9 @@ func (a *Agent) handleEvent(raw []byte) {
 		}
 		a.generation.Append(scope, kind, event.Delta, providerkit.JoinVerbatim)
 		a.sink.ReportProgress(agent.ModelTextProgress(scope, event.Delta))
+		if event.Type == eventTextDelta && a.sideQuestionText != nil {
+			a.sideQuestionText(event.Delta)
+		}
 	case contracts.CommandCodeEventThinkingEnd:
 		if event.Text != "" {
 			a.persist(raw, agent.SpanInfo{})
@@ -389,7 +392,7 @@ func (a *Agent) completeTurnWithTeardown(raw []byte, turnID, stopReason string, 
 	}
 	a.Mu.Unlock()
 	a.PublishTurnActive()
-	if !teardown {
+	if !teardown && !a.sideQuestion {
 		a.readSessionCostLater()
 	}
 }

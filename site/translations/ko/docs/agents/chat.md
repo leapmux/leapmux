@@ -3,7 +3,7 @@ title: "에이전트와 채팅하기"
 description: "코딩 에이전트에 메시지와 파일을 보내고, 턴을 중단하고, 도구 호출과 diff를 읽고, 목표와 하위 에이전트를 확인하고, 모델이나 추론 강도를 바꾸는 방법을 설명합니다."
 type: docs
 weight: 2
-source_blob: 07d55df83f2c16612aaea433d80d4d6831226e17
+source_blob: aa46b3370789f25e6ecf7c1436cdf7640c56d102
 ---
 
 이 페이지에서는 에이전트에 메시지와 파일을 보내는 방법, 에이전트를 중단하는 방법, 작업 내용을 읽는 방법, 설정을 바꾸는 방법을 설명합니다.
@@ -24,7 +24,7 @@ source_blob: 07d55df83f2c16612aaea433d80d4d6831226e17
 
 컴포저에 `/btw <question>`을 입력해 보내거나 컴포저 아래의 **/btw**를 클릭하세요. 에이전트가 턴을 계속 진행하는 동안 답변은 컴포저 위의 패널에 실시간으로 표시됩니다. 답변을 복사하려면 **Copy**, 현재 초안에 추가하려면 **Insert into Draft**, 패널을 닫으려면 **Dismiss**를 클릭하세요.
 
-Worker는 별도의 읽기 전용 세션을 시작합니다. Worker는 질문과 답변을 대화 기록이나 입력 대기열에 남기지 않습니다. Claude Code 2.1.358에서 이 기능을 사용하려면 Worker 환경에 `ANTHROPIC_API_KEY` 또는 `ANTHROPIC_AUTH_TOKEN`이 설정되어 있어야 하며, Claude Code가 읽기 전용 설정을 확인해야 합니다.
+Worker는 별도의 읽기 전용 보조 세션을 시작합니다. Worker는 질문과 답변을 대화 기록이나 입력 대기열에 남기지 않습니다. 지원하는 각 에이전트는 사용 가능한 가장 엄격한 읽기 전용, Plan, Ask 또는 비영구 설정으로 실행되며, Worker는 보조 세션에서 발생한 승인 요청을 모두 거부합니다. 채팅과 별도로 질문하기는 OAuth 또는 API 키를 사용하는 Claude Code를 포함해 지원하는 모든 에이전트에서 동작하지만 Hermes는 제외됩니다. Hermes는 격리된 보조 세션이 아니라 공유 데몬 게이트웨이에 연결되기 때문입니다.
 
 {{< screenshot src="side-question" alt="컴포저 위의 질문 패널. 실시간 답변과 Copy, Insert into Draft, Dismiss 버튼이 표시됩니다." >}}
 

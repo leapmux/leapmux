@@ -67,10 +67,12 @@ type Agent struct {
 	// selection was "": the configured level, or the level that Codex clamped it to
 	// for the model. It is observed, never the selection. A model change, a new
 	// thread or a selection change resets it. Guarded by Mu.
-	echoedEffort   string
-	workingDir     string
-	additionalDirs []string
-	sink           agent.ProviderServices
+	echoedEffort     string
+	workingDir       string
+	additionalDirs   []string
+	sink             agent.ProviderServices
+	sideQuestion     bool
+	sideQuestionText func(string)
 	// resumingThread is true only while a thread/resume handshake is in flight.
 	//
 	// It is what tells a goal RESTATEMENT from a goal EVENT. Codex marks the
@@ -431,7 +433,7 @@ func (a *Agent) startThread(threadParams map[string]any, timeout time.Duration) 
 	if params == nil {
 		params = make(map[string]any)
 	}
-	params["historyMode"], params["ephemeral"], params["experimentalRawEvents"] = "paginated", false, true
+	params["historyMode"], params["ephemeral"], params["experimentalRawEvents"] = "paginated", a.sideQuestion, true
 	return a.sendThreadRequest("thread/start", params, timeout)
 }
 

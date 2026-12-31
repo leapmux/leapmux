@@ -116,5 +116,18 @@ func Registration() agent.Registration {
 		FixedPermissionModes: true,
 		EnvModelKey:          "LEAPMUX_OHMYPI_DEFAULT_MODEL",
 		EnvEffortKey:         "LEAPMUX_OHMYPI_DEFAULT_EFFORT",
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(
+				base,
+				map[string]string{
+					agent.OptionIDPermissionMode: contracts.OhMyPiApprovalModeAlwaysAsk,
+					contracts.OhMyPiOptionMode:   contracts.OhMyPiModeDefault,
+				},
+				agent.OptionIDModel,
+				agent.OptionIDEffort,
+				OptionOutputStyle,
+				OptionFastMode,
+			)
+		},
 	}
 }

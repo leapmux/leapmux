@@ -85,3 +85,21 @@ func TestManagerOffersSideQuestionIsNonBlockingCachesAndCancelsOnStopAll(t *test
 		t.Fatal("StopAll did not cancel the in-flight side-question probe")
 	}
 }
+
+func TestManagerOffersSideQuestionStaticallyWhenReadyHookIsNil(t *testing.T) {
+	t.Parallel()
+	reg := &Registry{
+		byProvider: map[leapmuxv1.AgentProvider]Registration{
+			leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX: {
+				Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+				SideQuestionOptions: func(base map[string]string) map[string]string {
+					return CopySideQuestionOptions(base, nil, OptionIDModel)
+				},
+			},
+		},
+	}
+	mgr := NewManager(reg, nil)
+	t.Cleanup(func() { mgr.StopAll(time.Second) })
+	assert.True(t, mgr.OffersSideQuestion(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX))
+	assert.False(t, mgr.OffersSideQuestion(leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES))
+}

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -16,14 +17,32 @@ type sideQuestionProbeState struct {
 	cancel    context.CancelFunc
 }
 
+// CopySideQuestionOptions returns a new options map carrying only the allowed
+// non-permission keys from base, with any overrides applied on top.
+func CopySideQuestionOptions(base map[string]string, overrides map[string]string, allowedKeys ...string) map[string]string {
+	out := make(map[string]string, len(allowedKeys)+len(overrides))
+	for _, key := range allowedKeys {
+		if value, present := base[key]; present {
+			out[key] = value
+		}
+	}
+	maps.Copy(out, overrides)
+	return out
+}
+
 // OffersSideQuestion returns the manager's cached side-question readiness for
-// provider without blocking on subprocess discovery. When no fresh result is
-// cached and the manager is open, it starts an asynchronous probe in the
-// background so later snapshots reflect the probed installation state.
+// provider without blocking on subprocess discovery. Providers with
+// SideQuestionOptions and no SideQuestionReady hook are statically ready.
+// Otherwise, when no fresh result is cached and the manager is open, it starts
+// an asynchronous probe in the background so later snapshots reflect the
+// probed installation state.
 func (m *Manager) OffersSideQuestion(provider leapmuxv1.AgentProvider) bool {
 	reg := m.registry.byProvider[provider]
-	if reg.SideQuestionOptions == nil || reg.SideQuestionReady == nil {
+	if reg.SideQuestionOptions == nil {
 		return false
+	}
+	if reg.SideQuestionReady == nil {
+		return true
 	}
 
 	m.mu.Lock()

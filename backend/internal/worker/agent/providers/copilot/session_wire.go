@@ -124,6 +124,15 @@ func newCopilotSessionConfig(opts agent.Options, sessionID string, resume bool) 
 		// new, resumed or replaced, asks for the flag that the runtime requires for it.
 		Experiments: copilotExperimentOptions{Flags: map[string]bool{copilotFeatureAutoApproval: true}},
 	}
+	if opts.SideQuestion {
+		config.EnableConfigDiscovery = false
+		config.Skills = copilotSkillOptions{Enabled: false}
+		config.State = copilotStateOptions{EnableCrossSessionStore: false, Memory: &copilotMemoryOptions{Enabled: false}}
+		config.Extensions = copilotExtensionOptions{Enabled: false}
+		config.Interaction = copilotInteractionOptions{}
+		config.Events = copilotEventOptions{Streaming: true, IncludeSubAgentStreamingEvents: false}
+		config.Experiments = copilotExperimentOptions{}
+	}
 	if opts.SharedMemory {
 		config.State.Memory = &copilotMemoryOptions{Enabled: false}
 	}

@@ -108,6 +108,11 @@ func openMuseCatalog(ctx context.Context, opts agent.Options, sink agent.Provide
 
 // Start returns only after the native host acknowledges the selected session.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	if opts.SideQuestion {
+		if opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) > 0 || opts.LoginShell {
+			return nil, errors.New("Muse Code side questions require an isolated launch without resume, fork, additional directories, or a login shell") //nolint:staticcheck // The name of a product.
+		}
+	}
 	a, closeConn, err := openMuseCatalog(ctx, opts, sink)
 	if err != nil {
 		return nil, err
@@ -122,6 +127,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.sink.UpdateSessionID(a.sessionID)
 	a.sink.BroadcastStatusActive(a.sessionID)
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
-	a.reportMCPStartupNotices(a.sessionID)
+	if !opts.SideQuestion {
+		a.reportMCPStartupNotices(a.sessionID)
+	}
 	return a, nil
 }

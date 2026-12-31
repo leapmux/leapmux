@@ -91,6 +91,11 @@ func resolveLocalOnly(home string, getenv func(string) string) bool {
 
 // Start launches the native RPC host and confirms its session before input can arrive.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	if opts.SideQuestion {
+		if opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) > 0 || opts.LoginShell {
+			return nil, errors.New("Command Code side questions require an isolated launch without resume, fork, additional directories, or a login shell") //nolint:staticcheck // The name of a product.
+		}
+	}
 	registration := Registration()
 	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
@@ -135,6 +140,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		Process:      providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "Command Code", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		directory:    private, bridgeSecret: secret, outputDone: make(chan struct{}),
 		workingDir: opts.WorkingDir, homeDir: opts.HomeDir, clock: quartz.NewReal(),
+		sideQuestion: opts.SideQuestion, sideQuestionText: opts.SideQuestionText,
 		permissionMode: opts.PermissionMode(), effortChosen: launchEffort(opts) != "", children: make(map[string]*childState),
 		replyProcessID: id.Generate(),
 	}
@@ -201,6 +207,9 @@ func (a *Agent) readOutputLoop(stdout io.Reader) {
 
 func launchArgs(opts agent.Options, directory string) ([]string, error) {
 	args := []string{"--experimental", "--rpc", "--no-auto-update", "--skip-onboarding", "--mod", filepath.Join(directory, "bridge.mjs")}
+	if opts.SideQuestion {
+		args = append(args, "--no-session")
+	}
 	for _, dir := range opts.AdditionalDirs {
 		args = append(args, "--add-dir", dir)
 	}

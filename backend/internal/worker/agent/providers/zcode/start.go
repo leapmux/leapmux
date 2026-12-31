@@ -147,6 +147,8 @@ func prepareZCodeAgent(ctx context.Context, opts agent.Options, sink agent.Provi
 		Process:                   providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "zcode", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		sink:                      sink,
 		workingDir:                opts.WorkingDir,
+		sideQuestion:              opts.SideQuestion,
+		sideQuestionText:          opts.SideQuestionText,
 		runTrust:                  opts.RunTrust,
 		workspace:                 zcodeWorkspaceFor(opts.WorkingDir),
 		additionalDirs:            opts.AdditionalDirs,
@@ -248,6 +250,11 @@ func connectZCodeSession(ctx context.Context, a *Agent, stdout, stderrPipe io.Re
 
 // Start starts a ZCode app-server and performs the startup handshake.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	if opts.SideQuestion {
+		if opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) > 0 || opts.LoginShell {
+			return nil, errors.New("ZCode side questions require an isolated launch without resume, fork, additional directories, or a login shell")
+		}
+	}
 	p, err := prepareZCodeAgent(ctx, opts, sink)
 	if err != nil {
 		return nil, err
@@ -284,13 +291,15 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		a.applyStartupSettings(p.launchRequest, timeout)
 	}
 
-	// Seed the model_usage watermark before subscribe() can deliver live events
-	// so resumed or forked sessions never replay historical rows as LEAPMUX_LIVE.
-	a.Mu.Lock()
-	openedSessionID := a.sessionID
-	a.Mu.Unlock()
-	a.seedZCodeUsageWatermark(ctx, openedSessionID)
-	a.reportZCodeUsageAccount(ctx)
+	if !opts.SideQuestion {
+		// Seed the model_usage watermark before subscribe() can deliver live events
+		// so resumed or forked sessions never replay historical rows as LEAPMUX_LIVE.
+		a.Mu.Lock()
+		openedSessionID := a.sessionID
+		a.Mu.Unlock()
+		a.seedZCodeUsageWatermark(ctx, openedSessionID)
+		a.reportZCodeUsageAccount(ctx)
+	}
 
 	if err := a.subscribe(timeout); err != nil {
 		cleanup()

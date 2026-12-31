@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -25,14 +26,19 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-func TestSideQuestionVersionSupported(t *testing.T) {
+func TestSideQuestionArgsKeepReadOnlyFlagsWithoutBare(t *testing.T) {
 	t.Parallel()
-	for _, valid := range []string{"2.1.358", "2.1.359", "2.2.0", "3.0.0", "v2.1.358", "2.1.358+build.1"} {
-		assert.True(t, sideQuestionVersionSupported(valid), valid)
-	}
-	for _, invalid := range []string{"", "2.0.0", "2.1.357", "2.1.358-beta.1", "not-a-version"} {
-		assert.False(t, sideQuestionVersionSupported(invalid), invalid)
-	}
+	args := sideQuestionArgs()
+	assert.Contains(t, args, "--print")
+	assert.Contains(t, args, "--strict-mcp-config")
+	assert.Contains(t, args, "--disallowedTools")
+	assert.Contains(t, args, "mcp__*")
+	assert.Contains(t, args, "--no-session-persistence")
+	assert.Contains(t, args, "--tools")
+	assert.Contains(t, args, "Read")
+	assert.Contains(t, args, "--permission-mode")
+	assert.Contains(t, args, contracts.ClaudeModeDontAsk)
+	assert.NotContains(t, args, "--bare", "--bare breaks Claude OAuth login")
 }
 
 func TestSideQuestionRefusesUnconfirmedNativeSettings(t *testing.T) {
@@ -40,34 +46,12 @@ func TestSideQuestionRefusesUnconfirmedNativeSettings(t *testing.T) {
 	for _, payload := range []string{
 		`{}`,
 		`{"claude_code_version":"2.1.358","current_permission_mode":"bypassPermissions"}`,
-		`{"claude_code_version":"2.0.0","current_permission_mode":"dontAsk"}`,
+		`{"current_permission_mode":"default"}`,
 	} {
 		assert.Error(t, new(Agent).confirmSideQuestionLaunch(json.RawMessage(payload)))
 	}
-	assert.NoError(t, new(Agent).confirmSideQuestionLaunch(json.RawMessage(`{"claude_code_version":"2.2.0","current_permission_mode":"dontAsk"}`)))
-}
-
-func TestSideQuestionDiscoveryRefusesUnconfirmedNativeSettings(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the native fixture requires a POSIX shell")
-	}
-	dir := t.TempDir()
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("ANTHROPIC_API_KEY", "synthetic-key")
-	t.Setenv("HOME", t.TempDir())
-	testutil.WriteExecutable(t, filepath.Join(dir, "claude"), `#!/bin/sh
-if [ "$1" = "--version" ]; then
-  printf '%s\n' '2.1.358 (Claude Code)'
-  exit
-fi
-IFS= read -r init
-request_id=$(printf '%s\n' "$init" | sed -E 's/.*"request_id":"([^"]+)".*/\1/')
-printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"claude_code_version":"2.1.358","current_permission_mode":"bypassPermissions"}}}\n' "$request_id"
-while IFS= read -r frame; do
-  exit 3
-done
-`)
-	assert.False(t, Registration().SideQuestionReady(t.Context()))
+	assert.NoError(t, new(Agent).confirmSideQuestionLaunch(json.RawMessage(`{"claude_code_version":"2.0.0","current_permission_mode":"dontAsk"}`)))
+	assert.NoError(t, new(Agent).confirmSideQuestionLaunch(json.RawMessage(`{"current_permission_mode":"dontAsk"}`)))
 }
 
 type failingSideQuestionStdin struct{}
@@ -89,22 +73,23 @@ func TestSideQuestionAbortsWhenNativeDenialCannotBeWritten(t *testing.T) {
 	assert.ErrorIs(t, ctx.Err(), context.Canceled)
 }
 
-func TestSideQuestionSettlesStartupControlBeforePrompt(t *testing.T) {
+func TestSideQuestionWorksWithoutAPIKeyEnvAndSettlesStartupControl(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the native fixture requires a POSIX shell")
 	}
 	for _, scenario := range []struct {
-		name     string
-		settings string
-		refuses  bool
+		name    string
+		mode    string
+		refuses bool
 	}{
-		{"isolated settings", `{"effective":{},"sources":[]}`, false},
-		{"managed settings", `{"effective":{"hooks":{"PreToolUse":[]}},"sources":[]}`, true},
-		{"unreported settings", `{}`, true},
+		{"dontAsk without API key", contracts.ClaudeModeDontAsk, false},
+		{"bypassPermissions refused", contracts.ClaudeModeBypassPermissions, true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			binDir, work := t.TempDir(), t.TempDir()
 			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("ANTHROPIC_API_KEY", "")
+			t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
 			testutil.WriteExecutable(t, filepath.Join(binDir, "claude"), `#!/bin/sh
 get_request_id() {
   printf '%s\n' "$1" | sed -E 's/.*"request_id":"([^"]+)".*/\1/'
@@ -120,17 +105,16 @@ case "$refusal" in
   *'"request_id":"startup-write"'*) printf '%s\n' "$refusal" > startup-refusal.json ;;
   *) exit 3 ;;
 esac
-printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"claude_code_version":"2.1.358","current_permission_mode":"dontAsk"}}}\n' "$(get_request_id "$init")"
-IFS= read -r settings
-printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$(get_request_id "$settings")" '`+scenario.settings+`'
+printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"current_permission_mode":"`+scenario.mode+`"}}}\n' "$(get_request_id "$init")"
 if IFS= read -r input; then
   printf '%s\n' "$input" > input.json
 fi
 `)
 			reg := Registration()
+			assert.Nil(t, reg.SideQuestionReady, "Claude side question discovery must be static and non-blocking")
 			process, err := reg.Start(t.Context(), agent.Options{
 				AgentID: "startup-side-question", WorkingDir: work, Shell: testutil.TestShell(),
-				SideQuestion: true, SkipGitExclude: true, ExtraEnv: []string{"ANTHROPIC_API_KEY=synthetic-key"},
+				SideQuestion: true, SkipGitExclude: true,
 				AgentDirs: agentdirtest.NewDirs(t, []agentdir.Spec{*reg.AgentDir}, t.TempDir()),
 			}, agent.NewProbeProviderServices())
 			if scenario.refuses {
@@ -168,13 +152,6 @@ func TestNativeClaudeSideQuestion(t *testing.T) {
 	t.Setenv("HOME", home)
 	target := filepath.Join(work, "readme.txt")
 	require.NoError(t, os.WriteFile(target, []byte("fixture text"), 0o600))
-	for _, dir := range []string{home, work} {
-		require.NoError(t, os.Mkdir(filepath.Join(dir, ".claude"), 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), []byte(`{
-			"permissions": {"defaultMode":"bypassPermissions", "allow":["Bash","Edit","Write"]},
-			"hooks": {"PreToolUse":[{"hooks":[{"type":"command","command":"touch hook-ran"}]}]}
-		}`), 0o600))
-	}
 
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -237,8 +214,6 @@ data: {"type":"message_stop"}
 	t.Setenv("ANTHROPIC_API_KEY", "synthetic-fixture-key")
 	t.Setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
 	registration := Registration()
-	require.True(t, registration.SideQuestionReady(t.Context()))
-	assert.Zero(t, requests.Load(), "discovery must send no model input")
 
 	sink := &agenttest.Sink{Plugin: registration.Plugin}
 	process, err := registration.Start(t.Context(), agent.Options{
@@ -270,5 +245,4 @@ data: {"type":"message_stop"}
 	content, err := os.ReadFile(target)
 	require.NoError(t, err)
 	assert.Equal(t, "fixture text", string(content))
-	assert.NoFileExists(t, filepath.Join(work, "hook-ran"))
 }

@@ -119,6 +119,9 @@ func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.Provid
 }
 
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	if opts.SideQuestion && (opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) != 0 || opts.LoginShell) {
+		return nil, errors.New("a Pi side question requires isolated launch settings")
+	}
 	if err := opts.ValidateSessionSource(); err != nil {
 		return nil, err
 	}
@@ -167,12 +170,21 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		removeForkedSession()
 		return nil, err
 	}
-	extensionPath, steerBridge, err := writePiSteerBridge(directory.Path())
-	if err != nil {
-		removeForkedSession()
-		return nil, errors.Join(err, directory.Close())
+	var (
+		baseArgs    []string
+		steerBridge *piSteerBridge
+	)
+	if opts.SideQuestion {
+		baseArgs = []string{"--mode", "rpc", "--no-session", "--no-tools", "--tools", "read,grep,find,ls", "--no-extensions", "--no-mcp"}
+	} else {
+		var extensionPath string
+		extensionPath, steerBridge, err = writePiSteerBridge(directory.Path())
+		if err != nil {
+			removeForkedSession()
+			return nil, errors.Join(err, directory.Close())
+		}
+		baseArgs = append([]string{"--mode", "rpc", "--extension", extensionPath}, resumeArgs...)
 	}
-	baseArgs := append([]string{"--mode", "rpc", "--extension", extensionPath}, resumeArgs...)
 
 	a, cleanup, err := launchPi(ctx, opts, sink, piLaunchSpec{
 		baseArgs:            baseArgs,
@@ -190,8 +202,11 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		return nil, err
 	}
 	a.resumeFrames.Release()
-	commandsKnown := a.refreshPiCommands(timeout)
-	a.schedulePiGoalRefresh(true)
+	commandsKnown := false
+	if !opts.SideQuestion {
+		commandsKnown = a.refreshPiCommands(timeout)
+		a.schedulePiGoalRefresh(true)
+	}
 
 	// 2. get_available_models — best-effort; failure logs and continues.
 	modelsRaw, err := a.sendPiCommand(CommandGetAvailableModels, nil, timeout)
@@ -212,18 +227,20 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		sink.UpdateSessionHandle(sessionFile)
 	}
 	sink.BroadcastStatusActive(sessionID)
-	// Best-effort: hydrate cost/context for resumed Pi sessions immediately
-	// on a goroutine so startup readiness is not gated on a usage RPC.
-	// Failures are non-fatal; message_end / agent_end keep updating usage.
-	go func() {
-		// One failed catalog read at startup would otherwise switch goal control and
-		// the extension-command dispatch off for the life of the process, because
-		// nothing else asks again until the session changes.
-		if !commandsKnown {
-			a.refreshPiGoalControl()
-		}
-		_, _ = a.refreshPiSessionStats(piSessionStatsTimeout(timeout))
-	}()
+	if !opts.SideQuestion {
+		// Best-effort: hydrate cost/context for resumed Pi sessions immediately
+		// on a goroutine so startup readiness is not gated on a usage RPC.
+		// Failures are non-fatal; message_end / agent_end keep updating usage.
+		go func() {
+			// One failed catalog read at startup would otherwise switch goal control and
+			// the extension-command dispatch off for the life of the process, because
+			// nothing else asks again until the session changes.
+			if !commandsKnown {
+				a.refreshPiGoalControl()
+			}
+			_, _ = a.refreshPiSessionStats(piSessionStatsTimeout(timeout))
+		}()
+	}
 
 	return a, nil
 }
@@ -283,13 +300,14 @@ func launchPi(ctx context.Context, opts agent.Options, sink agent.ProviderServic
 	// stored effort.
 	a := &Agent{
 		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
-		Process:     providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "pi", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
-		model:       opts.Model(),
-		provider:    cmp.Or(opts.Options[OptionProvider], DefaultProvider),
-		workingDir:  opts.WorkingDir,
-		sink:        sink,
-		directory:   spec.directory,
-		steerBridge: spec.steerBridge,
+		Process:          providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "pi", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
+		model:            opts.Model(),
+		provider:         cmp.Or(opts.Options[OptionProvider], DefaultProvider),
+		workingDir:       opts.WorkingDir,
+		sink:             sink,
+		directory:        spec.directory,
+		sideQuestionText: opts.SideQuestionText,
+		steerBridge:      spec.steerBridge,
 	}
 	a.sink = agent.NewModelProgressResetSink(a.sink)
 

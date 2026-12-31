@@ -109,5 +109,17 @@ func Registration() agent.Registration {
 		FixedPermissionModes: true,
 		EnvModelKey:          "LEAPMUX_COPILOT_DEFAULT_MODEL",
 		EnvEffortKey:         "LEAPMUX_COPILOT_DEFAULT_EFFORT",
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(
+				base,
+				map[string]string{
+					agent.OptionIDPermissionMode: contracts.CopilotPermissionModeManual,
+					copilotOptionSessionMode:     contracts.CopilotModeInteractive,
+					copilotOptionFleet:           "false",
+				},
+				agent.OptionIDModel,
+				agent.OptionIDEffort,
+			)
+		},
 	}
 }

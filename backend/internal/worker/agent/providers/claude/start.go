@@ -285,8 +285,10 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 		modelEffortGate = claudeModelEffortGate(modelEffortArgs)
 	}
 	pinnedEnv := claudePinnedEnv(opts)
-	if opts.SideQuestion {
-		pinnedEnv = append(pinnedEnv, "CLAUDE_CONFIG_DIR="+directory.Path())
+	// Preserve the user's CLAUDE_CONFIG_DIR on side questions so Claude OAuth
+	// credentials remain usable; --no-session-persistence keeps the turn off disk.
+	if opts.SideQuestion && directory != nil {
+		pinnedEnv = append(pinnedEnv, "TMPDIR="+directory.Path())
 	}
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:        opts.Shell,
@@ -419,9 +421,6 @@ func (a *Agent) initializeControl(ctx context.Context, opts agent.Options) error
 	}
 	if opts.SideQuestion {
 		if err := a.confirmSideQuestionLaunch(initResp.RawResponse); err != nil {
-			return err
-		}
-		if err := a.confirmSideQuestionSettings(ctx, timeout); err != nil {
 			return err
 		}
 	}

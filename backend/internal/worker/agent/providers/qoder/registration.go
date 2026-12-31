@@ -164,5 +164,17 @@ func Registration() agent.Registration {
 		FixedPermissionModes: true,
 		EnvModelKey:          "LEAPMUX_QODER_DEFAULT_MODEL",
 		EnvEffortKey:         "LEAPMUX_QODER_DEFAULT_EFFORT",
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(
+				base,
+				map[string]string{
+					agent.OptionIDPermissionMode: contracts.QoderModeDontAsk,
+				},
+				agent.OptionIDModel,
+				agent.OptionIDEffort,
+				OptionThinking,
+				OptionOutputStyle,
+			)
+		},
 	}
 }

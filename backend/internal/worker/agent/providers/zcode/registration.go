@@ -53,6 +53,16 @@ func Registration() agent.Registration {
 		},
 		EnvModelKey:  "LEAPMUX_ZCODE_DEFAULT_MODEL",
 		EnvEffortKey: "LEAPMUX_ZCODE_DEFAULT_EFFORT",
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(
+				base,
+				map[string]string{
+					agent.OptionIDPermissionMode: contracts.ZCodeModePlan,
+				},
+				agent.OptionIDModel,
+				agent.OptionIDEffort,
+			)
+		},
 	}
 }
 

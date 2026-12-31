@@ -43,6 +43,11 @@ func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.Provid
 
 // Start chooses the full native Web profile and opens its Remote stream before input.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	if opts.SideQuestion {
+		if opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) > 0 || opts.LoginShell {
+			return nil, errors.New("DeepSeek Harness side questions require an isolated launch without resume, fork, additional directories, or a login shell")
+		}
+	}
 	a, startup, startupCancel, fail, err := connectDeepSeekHarness(ctx, opts, sink)
 	if err != nil {
 		return nil, err
@@ -158,6 +163,8 @@ func connectDeepSeekHarness(ctx context.Context, opts agent.Options, sink agent.
 	}
 	stdout, stderr := pipes.Stdout(), pipes.Stderr()
 	a := newAgent(agent.NewModelProgressResetSink(sink), opts.WorkingDir)
+	a.sideQuestion = opts.SideQuestion
+	a.sideQuestionText = opts.SideQuestionText
 	a.resumeOutput = opts.ResumeOutput
 	a.Process = providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "dsh", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)
 	a.directory = directory

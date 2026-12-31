@@ -30,9 +30,10 @@ type openCodeTextSegment struct {
 // openCodeTextStreams belongs to one session and runs on its ordered event dispatcher.
 // A replacement connection reconciles projected text before accepting buffered live events.
 type openCodeTextStreams struct {
-	sessionID string
-	sink      providerkit.GenerationServices
-	segments  map[openCodeTextIdentity]*openCodeTextSegment
+	sessionID   string
+	sink        providerkit.GenerationServices
+	segments    map[openCodeTextIdentity]*openCodeTextSegment
+	onTextDelta func(string)
 }
 
 func newOpenCodeTextStreams(sessionID string, sink providerkit.GenerationServices) *openCodeTextStreams {
@@ -58,16 +59,23 @@ func openCodeTextScopeID(messageID string, kind agent.AssembledMessageKind, ordi
 }
 
 func (s *openCodeTextStreams) append(segment *openCodeTextSegment, text string) {
+	s.appendText(segment, text, true)
+}
+
+func (s *openCodeTextStreams) appendText(segment *openCodeTextSegment, text string, emitSideQuestion bool) {
 	segment.buffer.Append(segment.scopeID, segment.kind, text, providerkit.JoinVerbatim)
 	if text != "" {
 		s.sink.ReportProgress(agent.ModelTextProgress(segment.scopeID, text))
+		if emitSideQuestion && segment.kind == agent.AssembledMessageKindText && s.onTextDelta != nil {
+			s.onTextDelta(text)
+		}
 	}
 }
 
 func (s *openCodeTextStreams) replace(segment *openCodeTextSegment, text string) {
 	segment.buffer.Discard(segment.scopeID)
 	s.sink.ReportProgress(agent.ResetModelScopeProgress(segment.scopeID))
-	s.append(segment, text)
+	s.appendText(segment, text, false)
 }
 
 func (s *openCodeTextStreams) persist(segment *openCodeTextSegment, completion agent.MessageCompletion) error {

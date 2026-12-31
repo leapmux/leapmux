@@ -929,6 +929,9 @@ func (a *Agent) reportNativeTextProgress(sink agent.ProviderServices, event copi
 		return
 	}
 	a.appendStreamedNativeText(sink, event.AgentID, scope, kind, body)
+	if kind == agent.AssembledMessageKindText && event.AgentID == "" && body != "" && a.opts.SideQuestionText != nil {
+		a.opts.SideQuestionText(body)
+	}
 }
 
 // appendStreamedNativeText accumulates one delta under its message identity.

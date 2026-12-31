@@ -57,6 +57,11 @@ func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.Provid
 
 // Start opens the native stream before creating or restoring its root session.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (_ agent.Agent, retErr error) {
+	if opts.SideQuestion {
+		if opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) > 0 || opts.LoginShell {
+			return nil, errors.New("OpenCode side questions require an isolated launch without resume, fork, additional directories, or a login shell")
+		}
+	}
 	permissionMode, err := permissionModeFromOptions(opts.Options)
 	if err != nil {
 		return nil, err
@@ -138,7 +143,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 				err = a.restoreRunLocked(ctx, run)
 			}
 		}
-		if err == nil {
+		if err == nil && !opts.SideQuestion {
 			// The read runs under the dispatch lock, so no changed event of the
 			// goal plugin can land between the read and its publication.
 			a.restoreGoalOrLog(ctx)
@@ -148,8 +153,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil {
 		return nil, a.FormatStartupError("session restore", err)
 	}
-	a.startUsageRefresh()
-	a.requestUsageRefresh()
+	if !opts.SideQuestion {
+		a.startUsageRefresh()
+		a.requestUsageRefresh()
+	}
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
 	a.sink.BroadcastStatusActive(info.ID)
 	return a, nil
@@ -190,6 +197,7 @@ func launchOpenCodeServer(ctx context.Context, opts agent.Options, sink agent.Pr
 	a := &Agent{
 		sink: agent.NewModelProgressResetSink(sink), rpc: openCodeRPC{timeout: opts.EffectiveAPITimeout()},
 		runs: make(map[string]*openCodeRun), nativeCancel: cancel, usageRefresh: make(chan struct{}, 1),
+		sideQuestion: opts.SideQuestion, sideQuestionText: opts.SideQuestionText,
 	}
 	a.Process = providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "opencode", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)
 	if err := a.StartCmd(); err != nil {

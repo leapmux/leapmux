@@ -311,7 +311,7 @@ func (a *Agent) handleAgentStart() {
 	// A fresh run begins with empty model counters. A retry continues the same
 	// turn, and its output starts over too.
 	a.sink.ReportProgress(agent.ResetModelProgress())
-	if firstRun {
+	if firstRun && !a.sideQuestion {
 		a.refreshSessionStatsAsync()
 	}
 }
@@ -448,7 +448,9 @@ func (a *Agent) handleAgentEnd(raw []byte) {
 	if a.takePlanApprovalPendingRefresh() {
 		a.stateRefresh.schedule(a)
 	}
-	a.refreshSessionStatsAsync()
+	if !a.sideQuestion {
+		a.refreshSessionStatsAsync()
+	}
 }
 
 // handleMessageUpdate adds one streamed delta of the session's assistant message
@@ -460,6 +462,9 @@ func (a *Agent) handleMessageUpdate(c *conversation, raw []byte) {
 		return
 	}
 	c.appendMessageDelta(env)
+	if c.isRoot() && a.sideQuestionText != nil && env.AssistantMessageEvent.Type == contracts.OhMyPiAssistantEventTextDelta && env.AssistantMessageEvent.Delta != "" {
+		a.sideQuestionText(env.AssistantMessageEvent.Delta)
+	}
 }
 func (c *conversation) appendMessageDelta(env messageUpdateEnvelope) {
 	event := env.AssistantMessageEvent

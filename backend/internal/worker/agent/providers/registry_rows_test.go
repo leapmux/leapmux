@@ -228,29 +228,122 @@ func TestRegisteredSideQuestionOptions(t *testing.T) {
 
 	registry := Registry()
 	source := map[string]string{
-		agent.OptionIDModel:          "model-id",
-		agent.OptionIDEffort:         "high",
-		agent.OptionIDPermissionMode: "bypass",
-		agent.OptionIDPrimaryAgent:   "custom",
+		agent.OptionIDModel:                       "model-id",
+		agent.OptionIDEffort:                      "high",
+		agent.OptionIDPermissionMode:              "bypass",
+		agent.OptionIDPrimaryAgent:                "custom",
+		contracts.CodexOptionPermissionProfile:    "danger-full-access",
+		contracts.CodexOptionCollaborationMode:    "plan",
+		contracts.CodexOptionServiceTier:          "fast",
+		contracts.DevinConfigThoughtLevel:         "max",
+		contracts.GrokOptionApprovalMode:          contracts.GrokApprovalModeAlwaysApprove,
+		contracts.GrokConfigReasoningEffort:       "high",
+		contracts.OhMyPiOptionMode:                contracts.OhMyPiModePlan,
+		contracts.OpenCodeNativeOptionPermissions: contracts.OpenCodeNativePermissionModeAutoApprove,
+		contracts.CopilotOptionSessionMode:        contracts.CopilotModeAutopilot,
+		contracts.CopilotOptionFleet:              "true",
+		contracts.MuseOptionIDWorkspaceTrust:      contracts.MuseWorkspaceTrustAgent,
+		contracts.AntigravityOptionSwarmMode:      "true",
 	}
+	wantByProvider := map[leapmuxv1.AgentProvider]map[string]string{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE: {
+			agent.OptionIDModel:  "model-id",
+			agent.OptionIDEffort: "high",
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX: {
+			agent.OptionIDModel:                    "model-id",
+			agent.OptionIDEffort:                   "high",
+			contracts.CodexOptionServiceTier:       "fast",
+			agent.OptionIDPermissionMode:           "never",
+			contracts.CodexOptionPermissionProfile: ":read-only",
+			contracts.CodexOptionCollaborationMode: "default",
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI: {
+			agent.OptionIDModel:          "model-id",
+			agent.OptionIDEffort:         "high",
+			agent.OptionIDPermissionMode: contracts.OhMyPiApprovalModeAlwaysAsk,
+			contracts.OhMyPiOptionMode:   contracts.OhMyPiModeDefault,
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE: {
+			agent.OptionIDModel:                       "model-id",
+			agent.OptionIDEffort:                      "high",
+			contracts.OpenCodeNativeOptionPermissions: contracts.OpenCodeNativePermissionModeAskBeforeChanges,
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_PI: {
+			agent.OptionIDModel:  "model-id",
+			agent.OptionIDEffort: "high",
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT: {
+			agent.OptionIDModel:                "model-id",
+			agent.OptionIDEffort:               "high",
+			agent.OptionIDPermissionMode:       contracts.CopilotPermissionModeManual,
+			contracts.CopilotOptionSessionMode: contracts.CopilotModeInteractive,
+			contracts.CopilotOptionFleet:       "false",
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN: {
+			agent.OptionIDModel:               "model-id",
+			contracts.DevinConfigThoughtLevel: "max",
+			agent.OptionIDPermissionMode:      "ask",
+			"scriptedTools":                   "false",
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD: {
+			agent.OptionIDModel:                 "model-id",
+			contracts.GrokConfigReasoningEffort: "high",
+			agent.OptionIDPermissionMode:        contracts.GrokModeAsk,
+			contracts.GrokOptionApprovalMode:    contracts.GrokApprovalModeAsk,
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE: {
+			agent.OptionIDModel:          "model-id",
+			agent.OptionIDEffort:         "high",
+			agent.OptionIDPermissionMode: contracts.CommandCodePermissionModePlan,
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS: {
+			agent.OptionIDModel:                        "model-id",
+			agent.OptionIDEffort:                       "high",
+			agent.OptionIDPermissionMode:               contracts.DeepseekHarnessModeAct,
+			contracts.DeepseekHarnessOptionPermissions: contracts.DeepseekHarnessPermissionPresetReadOnly,
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER: {
+			agent.OptionIDModel:          "model-id",
+			agent.OptionIDEffort:         "high",
+			agent.OptionIDPermissionMode: contracts.QoderModeDontAsk,
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE: {
+			agent.OptionIDModel:          "model-id",
+			agent.OptionIDEffort:         "high",
+			agent.OptionIDPermissionMode: contracts.ZCodeModePlan,
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE: {
+			agent.OptionIDModel:                  "model-id",
+			agent.OptionIDEffort:                 "high",
+			agent.OptionIDPermissionMode:         contracts.MuseApprovalModeDenyUnmatched,
+			contracts.MuseOptionIDWorkspaceTrust: contracts.MuseWorkspaceTrustNative,
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI: {
+			agent.OptionIDModel:                  "model-id",
+			agent.OptionIDEffort:                 "high",
+			agent.OptionIDPermissionMode:         contracts.AntigravityModePlan,
+			contracts.AntigravityOptionSwarmMode: "false",
+		},
+	}
+
 	providers := registry.Providers()
 	assert.Len(t, providers, 15)
 	for _, provider := range providers {
 		t.Run(provider.String(), func(t *testing.T) {
 			options := registry.SideQuestionOptions(provider, source)
-			if provider != leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE {
+			want, supported := wantByProvider[provider]
+			if !supported {
+				assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES, provider)
 				assert.False(t, registry.SupportsSideQuestion(provider))
 				assert.Nil(t, options)
 				return
 			}
 			assert.True(t, registry.SupportsSideQuestion(provider))
-			assert.Equal(t, map[string]string{
-				agent.OptionIDModel:  "model-id",
-				agent.OptionIDEffort: "high",
-			}, options)
+			assert.Equal(t, want, options)
 			options[agent.OptionIDModel] = "different-model"
 			assert.Equal(t, "model-id", source[agent.OptionIDModel])
-			assert.Empty(t, registry.SideQuestionOptions(provider, nil))
+			assert.NotContains(t, registry.SideQuestionOptions(provider, nil), agent.OptionIDModel)
 		})
 	}
 	assert.False(t, registry.SupportsSideQuestion(leapmuxv1.AgentProvider(99)))

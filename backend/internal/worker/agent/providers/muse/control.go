@@ -327,6 +327,11 @@ func (a *Agent) applyControlRecord(record *controlRecord) bool {
 		}
 		request := agent.ControlRequest{AgentSessionID: record.sessionID, NativeTurnID: record.turnID, RequestID: record.key, SpanID: record.spanID, Payload: slices.Clone(record.raw), AutomaticAnswerFailed: record.automaticFailed}
 		if err := record.state.sink.PublishControlRequest(request); err != nil {
+			if a.opts.SideQuestion && errors.Is(err, agent.ErrCatalogProbeControlRefused) {
+				record.completePublication()
+				go a.denySideQuestionControl(record)
+				return true
+			}
 			if a.installControlPublication(record, false) {
 				return true
 			}
@@ -337,6 +342,28 @@ func (a *Agent) applyControlRecord(record *controlRecord) bool {
 		return true
 	default:
 		return true
+	}
+}
+
+func (a *Agent) denySideQuestionControl(record *controlRecord) {
+	var request struct {
+		Method string        `json:"method"`
+		Params controlParams `json:"params"`
+	}
+	if json.Unmarshal(record.raw, &request) != nil || !validControlRequestMethod(request.Method, request.Params) {
+		return
+	}
+	rawReply := []byte(`{"result":{"cancelled":true,"reason":"side questions are read-only"}}`)
+	if request.Params.ApprovalID != "" {
+		rawReply = []byte(`{"response":{"response":{"behavior":"deny"}}}`)
+	}
+	method, params, err := nativeControlReply(request.Params, rawReply)
+	if err != nil {
+		slog.Warn("Muse side question could not build control denial", "request_id", record.key, "error", err)
+		return
+	}
+	if _, err := a.request(method, params, a.APITimeout(), nil); err != nil {
+		slog.Warn("Muse side question could not deny control request", "request_id", record.key, "error", err)
 	}
 }
 

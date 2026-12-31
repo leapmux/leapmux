@@ -44,5 +44,16 @@ func Registration() agent.Registration {
 		IsPermissionMode: validAntigravityMode,
 		AgentDir:         new(agentdir.Spec{Prefix: "antigravity"}),
 		EnvModelKey:      "LEAPMUX_ANTIGRAVITY_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_ANTIGRAVITY_DEFAULT_EFFORT",
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(
+				base,
+				map[string]string{
+					agent.OptionIDPermissionMode:         contracts.AntigravityModePlan,
+					contracts.AntigravityOptionSwarmMode: "false",
+				},
+				agent.OptionIDModel,
+				agent.OptionIDEffort,
+			)
+		},
 	}
 }

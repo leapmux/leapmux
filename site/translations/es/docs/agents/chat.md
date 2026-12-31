@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: 07d55df83f2c16612aaea433d80d4d6831226e17
+source_blob: aa46b3370789f25e6ecf7c1436cdf7640c56d102
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -24,7 +24,7 @@ También puede enviar un mensaje mientras el agente trabaja. La página [Poner e
 
 Escriba `/btw <question>` en el composer y envíe la pregunta, o haga clic en **/btw** debajo del composer. La respuesta aparece a medida que llega en un panel encima del composer, mientras el agente continúa el turno. Haga clic en **Copy** para copiar la respuesta, en **Insert into Draft** para añadirla al borrador actual o en **Dismiss** para cerrar el panel.
 
-El Worker inicia una sesión aparte de solo lectura. La pregunta y la respuesta quedan fuera del historial del agente y de la cola de entrada. El Worker admite preguntas en paralelo con Claude Code 2.1.358 si el entorno del Worker proporciona `ANTHROPIC_API_KEY` o `ANTHROPIC_AUTH_TOKEN` y Claude Code confirma los ajustes de solo lectura.
+El Worker inicia una sesión auxiliar aparte de solo lectura. La pregunta y la respuesta quedan fuera del historial del agente y de la cola de entrada. Cada agente compatible se ejecuta con sus ajustes más estrictos disponibles de solo lectura, modo Plan, modo Ask o sesión no persistente, y el Worker rechaza cualquier solicitud de aprobación procedente de la sesión auxiliar. Las preguntas en paralelo funcionan con todos los agentes compatibles —incluido Claude Code con OAuth o claves de API— excepto Hermes. Hermes queda excluido porque se conecta a un gateway de daemon compartido en lugar de a una sesión auxiliar aislada.
 
 {{< screenshot src="side-question" alt="El panel de preguntas en paralelo encima del composer, con una respuesta transmitida en tiempo real y los botones Copy, Insert into Draft y Dismiss." >}}
 

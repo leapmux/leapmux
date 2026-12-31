@@ -284,6 +284,17 @@ func (a *Agent) handleNativeControlEvent(raw []byte, event copilotEvent) (bool, 
 		close(pending.ready)
 	}
 	if err != nil {
+		if a.opts.SideQuestion && errors.Is(err, agent.ErrCatalogProbeControlRefused) {
+			if fresh {
+				a.controlMu.Lock()
+				if a.controls[identifier] == pending {
+					delete(a.controls, identifier)
+				}
+				a.controlMu.Unlock()
+				go a.denySideQuestionControl(sessionID, pending, event.Type, event.Data)
+			}
+			return true, identifier
+		}
 		slog.Error("Publish Copilot control request", "request_id", identifier, "error", err)
 		if fresh {
 			a.controlMu.Lock()
@@ -298,6 +309,21 @@ func (a *Agent) handleNativeControlEvent(raw []byte, event copilotEvent) (bool, 
 		a.offReader(copilotApprovePermissions, a.approvePendingPermissions)
 	}
 	return true, identifier
+}
+
+func (a *Agent) denySideQuestionControl(sessionID string, pending *copilotPendingControl, eventType string, data json.RawMessage) {
+	answer, refusal := copilotNativeAnswer(eventType, data, copilotControlDecision{allow: false})
+	if refusal != "" {
+		a.abortNativeControlSession(sessionID)
+		return
+	}
+	values := map[string]any{"requestId": pending.nativeRequestID}
+	if pending.spec.kind != "sampling" {
+		values[pending.spec.responseField] = answer
+	}
+	if _, err := a.requestSession(sessionID, pending.spec.method, values, a.APITimeout()); err != nil {
+		slog.Warn("Copilot side question could not deny control request", "request_id", pending.nativeRequestID, "error", err)
+	}
 }
 
 func (a *Agent) controlSink(pending *copilotPendingControl) agent.ProviderServices {

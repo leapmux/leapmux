@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: 07d55df83f2c16612aaea433d80d4d6831226e17
+source_blob: aa46b3370789f25e6ecf7c1436cdf7640c56d102
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -24,7 +24,7 @@ composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter`
 
 在 composer 中输入 `/btw <question>` 并发送，也可以点击 composer 下方的 **/btw**。如果智能体正在工作，当前轮次会继续。回答会在 composer 上方的面板中逐步显示。点击 **Copy** 可以复制回答，点击 **Insert into Draft** 可以将回答添加到当前草稿，点击 **Dismiss** 可以关闭面板。
 
-Worker 会启动一个单独的只读会话。问题和回答都不会进入对话记录或输入队列。只有当 Worker 的环境提供 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN`，且 Claude Code 确认只读设置时，Worker 才会为 Claude Code 2.1.358 启用此功能。
+Worker 会启动一个单独的只读辅助会话，问题和回答都不会进入对话记录或输入队列。每个受支持的智能体都会以可用的最严格只读、Plan、Ask 或非持久化设置运行，Worker 会拒绝辅助会话发出的所有审批请求。除 Hermes 外，所有受支持的智能体（包括使用 OAuth 或 API 密钥的 Claude Code）都支持此功能。Hermes 不支持此功能，因为 Hermes 连接到共享的守护进程网关，而不是隔离的辅助会话。
 
 {{< screenshot src="side-question" alt="composer 上方的提问面板，显示逐步传回的回答，以及 Copy、Insert into Draft 和 Dismiss 按钮。" >}}
 

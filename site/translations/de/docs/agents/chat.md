@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: 07d55df83f2c16612aaea433d80d4d6831226e17
+source_blob: aa46b3370789f25e6ecf7c1436cdf7640c56d102
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -24,7 +24,7 @@ Sie können auch eine Nachricht senden, während der Agent arbeitet. Die Seite [
 
 Geben Sie `/btw <question>` in den Composer ein und senden Sie die Frage, oder klicken Sie unter dem Composer auf **/btw**. Die Antwort erscheint Stück für Stück in einem Bereich über dem Composer, während der Agent seinen Durchgang fortsetzt. Klicken Sie auf **Copy**, um die Antwort zu kopieren, auf **Insert into Draft**, um sie in den aktuellen Entwurf einzufügen, oder auf **Dismiss**, um den Bereich zu schließen.
 
-Der Worker startet eine separate Sitzung mit reinem Lesezugriff. Frage und Antwort gelangen weder in den Chatverlauf noch in die Eingabewarteschlange. Der Worker ermöglicht Nebenfragen für Claude Code 2.1.358, wenn die Worker-Umgebung `ANTHROPIC_API_KEY` oder `ANTHROPIC_AUTH_TOKEN` bereitstellt und Claude Code die Einstellungen für den reinen Lesezugriff bestätigt.
+Der Worker startet eine separate Hilfssitzung mit reinem Lesezugriff. Frage und Antwort gelangen weder in den Chatverlauf noch in die Eingabewarteschlange. Jeder unterstützte Agent läuft mit den strengsten verfügbaren Einstellungen für reinen Lesezugriff, Plan-Modus, Ask-Modus oder nicht dauerhafte Sitzungen, und der Worker lehnt jede Genehmigungsanfrage aus der Hilfssitzung ab. Nebenfragen funktionieren mit allen unterstützten Agents – einschließlich Claude Code mit OAuth oder API-Schlüsseln – außer Hermes. Hermes ist ausgeschlossen, da er sich mit einem gemeinsamen Daemon-Gateway statt mit einer isolierten Hilfssitzung verbindet.
 
 {{< screenshot src="side-question" alt="Der Bereich für die Nebenfrage über dem Composer mit der gestreamten Antwort und den Schaltflächen Copy, Insert into Draft und Dismiss." >}}
 

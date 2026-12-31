@@ -122,8 +122,10 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 		}
 	}
 	hooks.PermissionAllowsBypass = func(*providerkit.ParsedLine) bool { return true }
-	hooks.ClientCapabilityMeta = map[string]any{
-		grokFolderTrustCapability: map[string]any{"interactive": true},
+	if !opts.SideQuestion {
+		hooks.ClientCapabilityMeta = map[string]any{
+			grokFolderTrustCapability: map[string]any{"interactive": true},
+		}
 	}
 	hooks.InitializeResponse = a.seedAvailableCommands
 	hooks.ForkSession = a.forkSession

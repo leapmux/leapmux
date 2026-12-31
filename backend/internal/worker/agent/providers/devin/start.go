@@ -140,6 +140,8 @@ func (a *Agent) finishStartup(handshake *acp.SessionResult, opts agent.Options) 
 		a.restoreGoal()
 		a.seedUsageWatermark(a.CurrentSessionID())
 	}
-	a.reportQuota()
+	if !opts.SideQuestion {
+		a.reportQuota()
+	}
 	return nil
 }

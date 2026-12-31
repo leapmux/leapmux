@@ -61,5 +61,17 @@ func Registration() agent.Registration {
 			// The native allowAll mode runs tools without approval prompts.
 			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.MuseApprovalModeAllowAll},
 		},
-		PermissionDefaults: agent.PermissionDefaults{NewSession: defaults, Fallback: contracts.MuseApprovalModeOnRequest}, EnvModelKey: "LEAPMUX_MUSE_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_MUSE_DEFAULT_EFFORT"}
+		PermissionDefaults: agent.PermissionDefaults{NewSession: defaults, Fallback: contracts.MuseApprovalModeOnRequest}, EnvModelKey: "LEAPMUX_MUSE_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_MUSE_DEFAULT_EFFORT",
+		SideQuestionOptions: func(base map[string]string) map[string]string {
+			return agent.CopySideQuestionOptions(
+				base,
+				map[string]string{
+					agent.OptionIDPermissionMode:         contracts.MuseApprovalModeDenyUnmatched,
+					contracts.MuseOptionIDWorkspaceTrust: contracts.MuseWorkspaceTrustNative,
+				},
+				agent.OptionIDModel,
+				agent.OptionIDEffort,
+			)
+		},
+	}
 }

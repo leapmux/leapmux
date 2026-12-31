@@ -247,14 +247,12 @@ func TestAskSideQuestionRefusesBeforeLaunch(t *testing.T) {
 	t.Parallel()
 	var starts atomic.Int32
 	providers := map[string]v1.AgentProvider{
-		"pi":     v1.AgentProvider_AGENT_PROVIDER_PI,
 		"hermes": v1.AgentProvider_AGENT_PROVIDER_HERMES,
-		"muse":   v1.AgentProvider_AGENT_PROVIDER_MUSE_CODE,
 	}
 	var registrations []agent.Registration
 	for _, provider := range []v1.AgentProvider{
 		v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		providers["pi"], providers["hermes"], providers["muse"],
+		providers["hermes"],
 	} {
 		reg, ok := testRegistry.Registration(provider)
 		require.True(t, ok)
@@ -290,9 +288,7 @@ func TestAskSideQuestionRefusesBeforeLaunch(t *testing.T) {
 		{"oversize question", "source", strings.Repeat("x", maxSideQuestionBytes+1), owner, codes.InvalidArgument},
 		{"unknown agent", "missing", "question", owner, codes.NotFound},
 		{"unregistered provider", "unregistered", "question", owner, codes.FailedPrecondition},
-		{"unsupported Pi", "pi", "question", owner, codes.FailedPrecondition},
 		{"unsupported Hermes", "hermes", "question", owner, codes.FailedPrecondition},
-		{"unsupported Muse Code", "muse", "question", owner, codes.FailedPrecondition},
 		{"missing launch grant", "source", "question", directOwnerCaller(t, "file:read"), codes.PermissionDenied},
 		{"missing file grant", "source", "question", directOwnerCaller(t, "agent:write"), codes.PermissionDenied},
 		{"local agent caller", "source", "question", local, codes.PermissionDenied},
@@ -308,6 +304,51 @@ func TestAskSideQuestionRefusesBeforeLaunch(t *testing.T) {
 		})
 	}
 	assert.Zero(t, starts.Load())
+}
+
+func TestAskSideQuestionSupportsExpandedProviders(t *testing.T) {
+	t.Parallel()
+	for _, provider := range []v1.AgentProvider{
+		v1.AgentProvider_AGENT_PROVIDER_CODEX,
+		v1.AgentProvider_AGENT_PROVIDER_PI,
+		v1.AgentProvider_AGENT_PROVIDER_MUSE_CODE,
+	} {
+		t.Run(provider.String(), func(t *testing.T) {
+			t.Parallel()
+			reg, ok := testRegistry.Registration(provider)
+			require.True(t, ok)
+			process := &sideQuestionTestAgent{RunningAgent: agenttest.NewRunningAgent("isolated")}
+			var seenOpts agent.Options
+			reg.Start = func(_ context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+				seenOpts = opts
+				process.send = func(agent.Input) error {
+					opts.SideQuestionText("provider answer")
+					return sink.PersistTurnEnd(agent.MessageContent{Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
+				}
+				return process, nil
+			}
+			registry, err := agent.NewRegistry(reg)
+			require.NoError(t, err)
+			svc, dispatcher, writer := setupTestService(t, withRegistry(registry))
+			_, err = svc.DB.ExecContext(t.Context(), `INSERT INTO agents(id, working_dir, agent_provider, options) VALUES ('agent-1', '/workspace', ?, '{"model":"m1","permissionMode":"bypass"}')`, provider)
+			require.NoError(t, err)
+			seedSideQuestionCreation(t, svc, "agent-1", svc.RegisteredBy().String(), svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
+
+			dispatchWithCaller(dispatcher, directOwnerCaller(t, "agent:write file:read"), rpc.WorkerAgentServiceAskSideQuestionProcedure,
+				&v1.AskSideQuestionRequest{AgentId: "agent-1", Question: "Status?"}, writer)
+
+			assert.True(t, seenOpts.SideQuestion)
+			assert.Equal(t, "m1", seenOpts.Model())
+			assert.NotEqual(t, "bypass", seenOpts.PermissionMode())
+			frames := writer.streamsSnapshot()
+			require.Len(t, frames, 2)
+			end := &v1.AskSideQuestionChunk{}
+			require.NoError(t, proto.Unmarshal(frames[1].GetPayload(), end))
+			assert.Equal(t, "provider answer", end.GetDone().GetFullText())
+			assert.Equal(t, provider, end.GetDone().GetProvider())
+			assert.True(t, process.IsStopped())
+		})
+	}
 }
 
 func TestAskSideQuestionStopsAndJoinsOnStreamCancel(t *testing.T) {

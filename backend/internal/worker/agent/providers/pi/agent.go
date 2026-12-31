@@ -36,11 +36,12 @@ type Agent struct {
 	// options[OptionProvider] saves it so model-switch RPCs retain the correct provider across restarts.
 	provider string
 
-	model         string
-	thinkingLevel string // the selected level, stored as the agent's "effort", or ""; see effectiveThinkingLevel
-	workingDir    string
-	sink          agent.ProviderServices
-	directory     *agentdir.Dir
+	model            string
+	thinkingLevel    string // the selected level, stored as the agent's "effort", or ""; see effectiveThinkingLevel
+	workingDir       string
+	sink             agent.ProviderServices
+	directory        *agentdir.Dir
+	sideQuestionText func(string)
 
 	// effectiveThinkingLevel is the level that Pi runs, as get_state and the
 	// thinking_level_changed event report it. thinkingLevel is the selection:

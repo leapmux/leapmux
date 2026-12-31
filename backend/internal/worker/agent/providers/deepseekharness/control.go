@@ -3,6 +3,7 @@ package deepseekharness
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -387,6 +388,10 @@ func (a *Agent) publishRegisteredControl(id string, control *nativeControl) erro
 	}
 	if automatic {
 		a.queuePermissionApprovals()
+	}
+	if a.sideQuestion && errors.Is(err, agent.ErrCatalogProbeControlRefused) {
+		go a.denySideQuestionControl(id, control)
+		return nil
 	}
 	return err
 }

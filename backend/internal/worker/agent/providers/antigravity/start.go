@@ -53,6 +53,11 @@ func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.Provid
 }
 
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	if opts.SideQuestion {
+		if opts.Session.IsFork() || opts.Session.IsResume() || opts.ResumeOutput != nil || len(opts.AdditionalDirs) > 0 || opts.LoginShell {
+			return nil, errors.New("Antigravity CLI side questions require an isolated launch without resume, fork, additional directories, or a login shell") //nolint:staticcheck // The name of a product.
+		}
+	}
 	swarm := opts.Get(contracts.AntigravityOptionSwarmMode)
 	if swarm != "" && swarm != "false" && swarm != "true" {
 		return nil, errors.New("invalid Antigravity Swarm setting")
@@ -110,7 +115,9 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 			return nil, fail("resume step count", providerkit.ResumeFailedError(resumeID, err))
 		}
 	}
-	a.loadSlashCommands(ctx)
+	if !opts.SideQuestion {
+		a.loadSlashCommands(ctx)
+	}
 	a.startCascadeStream(root)
 	if err := a.waitForRoot(ctx, root, opts.EffectiveStartupTimeout()); err != nil {
 		return nil, fail("event stream", err)
@@ -174,6 +181,8 @@ func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.Prov
 		return nil, autoCapability{}, nil, err
 	}
 	a := newAgentState(sink, antigravityRPC{timeout: opts.EffectiveAPITimeout()}, opts.WorkingDir, quartz.NewReal())
+	a.sideQuestion = opts.SideQuestion
+	a.sideQuestionText = opts.SideQuestionText
 	a.resumeOutput = opts.ResumeOutput
 	a.JSONRPCProcess = providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{
 		ProviderName: "agy", ShutdownGrace: registration.ShutdownGrace,
