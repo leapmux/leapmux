@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
+source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -26,7 +26,8 @@ Las pestañas están en tiles. Un tile es un área rectangular de la ventana con
 
 ## Cambiar de una pestaña a otra {#switch-between-tabs}
 
-- **En el mismo tile:** Haga clic en la pestaña. Las teclas `⌘[` y `⌘]` / `Ctrl+[` y `Ctrl+]` llevan a la pestaña anterior y a la siguiente.
+- **En el mismo tile:** Haga clic en la pestaña. Las teclas `⇧⌘[` y `⇧⌘]` / `Ctrl+Shift+[` y `Ctrl+Shift+]` llevan a la pestaña anterior y a la siguiente. En LeapMux Desktop, `Ctrl+Shift+Tab` y `Ctrl+Tab` hacen lo mismo.
+- **Retroceder y avanzar en el historial:** Presione `⌘[` y `⌘]` en macOS, o `Alt+←` y `Alt+→` en Windows y Linux, o use **Go Back** y **Go Forward** en la barra de título. Consulte [Navegar hacia atrás y hacia adelante](#navigate-back-and-forward).
 - **En otro tile o en otro espacio de trabajo:** Haga clic en la pestaña en la barra lateral izquierda.
 - **En un teléfono:** Toque el nombre de la pestaña actual, en la parte superior, para ver las pestañas de este tile. Para una pestaña de otro tile, abra la barra lateral izquierda.
 
@@ -43,6 +44,37 @@ Sitúe el puntero sobre el título de una pestaña o sobre el distintivo de esta
 En una pestaña de agente, sitúe el puntero sobre el icono, el título o el distintivo de estado en la barra de pestañas, la lista de pestañas o la barra lateral. **Agent Info** muestra los detalles de la sesión y el distintivo de estado, si lo hay, sin cambiar de pestaña. Mueva el puntero a la tarjeta y haga clic en el botón de copia situado junto al valor que desea copiar.
 
 Cuando una [pestaña hija](/docs/workspace/open-a-tab/#open-a-child-tab) usa un checkout o una carpeta distintos de los de la pestaña padre, la barra lateral muestra un icono de rama o de carpeta antes del título de la pestaña hija. Sitúe el puntero sobre el icono para ver la ubicación. Si el espacio de trabajo no está archivado, haga clic en el icono para abrir el menú de esa ubicación.
+
+## Navegar hacia atrás y hacia adelante {#navigate-back-and-forward}
+
+LeapMux guarda un recorrido hacia atrás y hacia adelante de los lugares que visita entre espacios de trabajo, pestañas y vistas dentro de las pestañas.
+
+### Retroceder y avanzar {#step-back-and-forward}
+
+- **Teclado:** Presione `⌘[` y `⌘]` en macOS, o `Alt+←` y `Alt+→` en Windows y Linux. En macOS, `⌘←` y `⌘→` también retroceden y avanzan fuera de campos de texto, editores y terminales, y `⌃-` y `⌃⇧-` funcionan en cualquier lugar. Las teclas físicas `BrowserBack` y `BrowserForward` funcionan en todas partes, excepto al ejecutar LeapMux en Firefox.
+- **Ratón:** Haga clic en los botones laterales de retroceso y avance de su ratón.
+- **Barra de título y menú:** Haga clic en **Go Back** y **Go Forward** en la barra de título. En LeapMux Desktop en macOS, el menú **Go** de la barra de menús contiene los mismos comandos.
+- **En un teléfono:** Abra el menú superior izquierdo para acceder a **Go Back**, **Go Forward** y **Navigation History…**, o use las flechas **Go Back** y **Go Forward** en la parte superior de la lista de pestañas.
+
+### Saltar a un lugar anterior {#jump-to-an-earlier-place}
+
+Haga clic con el botón derecho o mantenga presionado **Go Back** o **Go Forward** en la barra de título para abrir **Navigation History**, y haga clic en cualquier visita para saltar directamente a ella. Las visitas posteriores aparecen encima del separador, la visita actual tiene una marca de verificación y las visitas anteriores aparecen debajo. Cuando la lista contiene más de 8 visitas, aparece un campo de filtro en la parte superior.
+
+{{< screenshot src="navigation-history-popover" alt="La barra de título con las flechas Go Back y Go Forward junto a la lista abierta Navigation History, que muestra Test shell encima del separador, backoff.go con las líneas L12-L16 marcado como visita actual, y Check retries y Telemetry debajo." caption="Haga clic con el botón derecho o mantenga presionado Go Back o Go Forward en la barra de título para saltar a cualquier visita reciente." >}}
+
+También puede abrir la [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P`, o presionar `Shift` dos veces) y seleccionar una entrada en **Navigation History**, que aparece justo debajo de los elementos que requieren su atención. Para abrir la lista **Navigation History** desde el teclado, asigne una tecla a **Show Navigation History…** en **Preferences → Keyboard Shortcuts**.
+
+{{< screenshot src="command-palette-navigation-history" alt="La paleta de comandos con la sección Navigation History en la parte superior, donde backoff.go en Payments #L12-L16 aparece resaltado, seguido de Check retries y Telemetry, encima de Workspaces and tabs y Commands." caption="Las visitas recientes aparecen en la parte superior de la paleta de comandos con su espacio de trabajo y su ubicación dentro de la pestaña." >}}
+
+### Qué restaura el historial {#what-history-restores}
+
+- **Espacios de trabajo, pestañas y borradores:** Retroceder o avanzar cambia de espacio de trabajo, abre borradores y lleva el foco a la pestaña que visitó. Cuando la pestaña de destino ya está visible en otro tile dividido, LeapMux lleva el foco a ese tile y muestra brevemente un contorno resaltado alrededor.
+- **Ubicaciones dentro de las pestañas:** El historial restaura su posición dentro de una pestaña, incluidas la posición de desplazamiento y los saltos en un chat, las ubicaciones en archivos (rutas, líneas seleccionadas, diffs y posiciones de desplazamiento), los archivos de un grupo de artefactos y las vistas de uso. Para volver solo al lugar donde empezó a saltar dentro del chat actual, use **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
+- **Pestañas de navegador:** Mientras una [pestaña de navegador](/docs/workspace/browser/) tiene el foco, retroceder o avanzar recorre primero el historial propio de esa página web. Cuando la página llega al principio o al final de su historial, el paso siguiente continúa por su historial de LeapMux.
+
+### Local en cada ventana {#local-to-each-window}
+
+El historial de navegación permanece local en cada ventana y en cada perfil de navegador web, y no se sincroniza entre dispositivos. LeapMux conserva hasta 100 visitas en memoria y guarda las últimas 50 visitas entre recargas de página de esa ventana.
 
 ## Notificaciones de pestañas {#tab-notifications}
 

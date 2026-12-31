@@ -3,7 +3,7 @@ title: "Migrar do tmux ou de outra ferramenta"
 description: "Leve agentes, shells e scripts do tmux para o LeapMux em seis etapas, consulte suas tarefas diárias do tmux e traga worktrees do Orca, do Herdr ou do Paseo."
 type: docs
 weight: 6
-source_blob: e90725e157139f08c690d32c8be3e75a77738696
+source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
 ---
 
 Esta página mostra como levar para o LeapMux o trabalho que você faz no `tmux`, uma sessão por vez. Você pode manter o `tmux` aberto durante esse processo. Se você usa o Orca, o Herdr, o cmux, o T3 Code ou o Paseo, vá para [Migrar de outra ferramenta](#move-from-another-tool).
@@ -79,7 +79,7 @@ Um servidor do `tmux` mantém seus programas em execução depois que você se d
 | Sair e deixar tudo em execução | `prefix d` | Feche a janela, depois de ler [o que continua em execução](/docs/machines/keep-agents-running/) | `Ctrl+]` sai de `leapmux terminal attach` |
 | Voltar | `tmux attach -t api` | Abra o LeapMux e clique no workspace | `leapmux terminal attach <terminal>` |
 | Abrir uma janela com um shell | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
-| Ir para a próxima janela | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
+| Ir para a próxima janela | `prefix n` | `⇧⌘]` / `Ctrl+Shift+]` | `leapmux tab reveal <tab>` |
 | Dividir lado a lado | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
 | Dividir um acima do outro | `prefix "` | `⌘\` / `Ctrl+\` | `leapmux tile split <tile> --direction horizontal` |
 | Renomear uma janela | `prefix ,` | Clique duas vezes na aba | `leapmux tab rename <tab> <title>` |
@@ -90,7 +90,7 @@ Um servidor do `tmux` mantém seus programas em execução depois que você se d
 
 Um navegador web reserva alguns desses atalhos para si, como o de abrir uma nova aba. A página [Atalhos de teclado](/docs/preferences/keyboard-shortcuts/) lista todos eles e mostra como alterar um atalho.
 
-Em uma aba de terminal no Windows e no Linux, `Ctrl+]` vai para a próxima aba e, por isso, não sai de `leapmux terminal attach`. Se você rodar esse comando em uma aba de terminal, adicione `--detach ctrl-b`. Assim, `Ctrl+B` sai dele.
+Em uma aba de terminal no Windows e no Linux, `Ctrl+[` e `Ctrl+]` são repassados ao terminal, portanto `Ctrl+]` sai de `leapmux terminal attach` sem trocar de aba.
 
 Algumas partes do `tmux` não têm equivalente no LeapMux:
 

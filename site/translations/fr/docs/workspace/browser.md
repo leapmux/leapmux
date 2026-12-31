@@ -3,7 +3,7 @@ title: "Onglets de navigateur"
 description: "Ouvrez une page web à côté de vos agents, utilisez-la ou regardez un agent le faire, posez une question sur un élément et authentifiez-vous pour un agent."
 type: docs
 weight: 10
-source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
+source_blob: 4d8bc028c09072327184ded419204e63af3933bc
 ---
 
 Un **onglet de navigateur** affiche une page web en direct à côté de vos agents. Vous et vos agents partagez la page : l’un la contrôle, l’autre observe. Le navigateur s’exécute sur la machine de votre agent : `localhost` désigne donc cette machine. Le serveur de développement d’un agent s’ouvre sans tunnel, même sur une machine distante.
@@ -30,6 +30,7 @@ L’adresse peut être un port, un hôte ou une URL complète. Sans `http://` ni
 Lorsque vous contrôlez l’onglet, la page reçoit vos clics et vos frappes, et le copier-coller utilise votre propre presse-papiers.
 
 - **Plusieurs pages :** un onglet de navigateur contient jusqu’à 16 pages. Un lien qui ouvre une nouvelle fenêtre ajoute une page. Passez d’une page à l’autre dans le menu **Pages**, qui affiche la page actuelle, par exemple `p1`.
+- **Revenir en arrière et avancer :** lorsqu’un onglet de navigateur a le focus, **Go Back** et **Go Forward** parcourent d’abord l’historique propre à la page, puis poursuivent dans votre [historique de navigation LeapMux](/docs/workspace/tabs/#navigate-back-and-forward).
 - **Tester une mise en page pour téléphone :** ouvrez **Viewport Size** et choisissez **390 × 844**. **Fit to Pane** adapte de nouveau la page à la taille de la tuile.
 - **Deux comptes à la fois :** chaque onglet de navigateur éphémère a ses propres cookies. Connectez-vous à un compte différent dans chaque onglet, ou utilisez un profil persistant comme indiqué ci-dessous.
 - **Fichiers :** lorsque la page demande un fichier, choisissez-en un avec **From this device** ou **From Artifacts**. Vous pouvez fournir au maximum 8 fichiers à la fois et 15 Mio au total.

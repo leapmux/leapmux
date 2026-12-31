@@ -3,7 +3,7 @@ title: "Browser-Tabs"
 description: "Echte Webseiten neben Ihren Agents: Bedienen Sie sie selbst oder sehen Sie einem Agent zu, fragen Sie etwas zu einem Element und melden Sie sich bei Bedarf an."
 type: docs
 weight: 10
-source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
+source_blob: 4d8bc028c09072327184ded419204e63af3933bc
 ---
 
 Ein **Browser-Tab** zeigt eine echte Webseite neben Ihren Agents. Sie und Ihre Agents verwenden die Seite gemeinsam: Entweder steuern Sie die Seite, und die Agents sehen zu, oder umgekehrt. Der Browser läuft auf dem Rechner Ihres Agents. `localhost` ist daher dieser Rechner. Den Entwicklungsserver eines Agents können Sie ohne Tunnel öffnen, auch auf einem Remote-Rechner.
@@ -30,6 +30,7 @@ Die Adresse kann ein Port, ein Host oder eine vollständige URL sein. Ohne `http
 Während Sie den Tab steuern, nimmt die Seite Ihre Klicks und Tastatureingaben entgegen, und Kopieren und Einfügen verwenden Ihre eigene Zwischenablage.
 
 - **Mehrere Seiten:** Ein Browser-Tab enthält bis zu 16 Seiten. Ein Link, der ein neues Fenster öffnet, fügt eine Seite hinzu. Wechseln Sie zwischen den Seiten im Menü **Pages**, das die aktuelle Seite zeigt, zum Beispiel `p1`.
+- **Vor und zurück:** Solange ein Browser-Tab den Fokus hat, durchlaufen **Go Back** und **Go Forward** zuerst den eigenen Verlauf der Seite und gehen danach in Ihrem [LeapMux-Navigationsverlauf](/docs/workspace/tabs/#navigate-back-and-forward) weiter.
 - **Ein Smartphone-Layout testen:** Öffnen Sie **Viewport Size** und wählen Sie **390 × 844**. Mit **Fit to Pane** folgt die Seite wieder der Größe der Kachel.
 - **Zwei Konten gleichzeitig:** Jeder temporäre Browser-Tab hat eigene Cookies. Melden Sie sich in jedem Tab mit einem anderen Konto an oder verwenden Sie ein persistentes Profil (siehe unten).
 - **Dateien:** Wenn die Seite eine Datei anfordert, wählen Sie eine mit **From this device** oder **From Artifacts** aus. Sie können höchstens 8 Dateien auf einmal übergeben, mit insgesamt höchstens 15 MiB.

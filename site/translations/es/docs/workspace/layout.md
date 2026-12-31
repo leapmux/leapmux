@@ -3,7 +3,7 @@ title: "Tiles y ventanas flotantes"
 description: "Coloque un agente, su diff y una terminal uno junto a otro: divida un tile, cree una cuadrícula, use ventanas flotantes y oculte las barras laterales."
 type: docs
 weight: 5
-source_blob: b3ec1d1c847e1f8af8ef275596b2049a1ac17476
+source_blob: 69b0d579051f0a6982d3a45e3d7ba3a16481f2b4
 ---
 
 Un tile es un área de la ventana con su propia barra de pestañas, y muestra una pestaña a la vez. Esta página muestra cómo dividir la ventana en varios tiles y cómo mostrar una pestaña en una ventana flotante sobre ellos, para ver varias pestañas a la vez.
@@ -85,7 +85,7 @@ Para usar el formulario grande en cualquier tile, presione `⇧⌘F` / `Ctrl+Shi
 
 La barra lateral izquierda contiene sus espacios de trabajo y sus Workers. La barra lateral derecha contiene los archivos, los artefactos y las tareas en segundo plano de la pestaña actual.
 
-- **Ocultar o mostrar:** Presione `⇧⌘[` / `Ctrl+Shift+[` para la barra lateral izquierda y `⇧⌘]` / `Ctrl+Shift+]` para la derecha. Los dos botones de barra lateral de la barra de título hacen lo mismo.
+- **Ocultar o mostrar:** Presione `⌥⌘[` / `Ctrl+Alt+[` para la barra lateral izquierda y `⌥⌘]` / `Ctrl+Alt+]` para la derecha. Los dos botones de barra lateral de la barra de título hacen lo mismo.
 - **Cambiar el ancho:** Arrastre el borde de la barra lateral.
 
 LeapMux también oculta las barras laterales cuando necesitan más de la mitad de la ventana. Vuelven a aparecer cuando la ventana es lo bastante ancha.

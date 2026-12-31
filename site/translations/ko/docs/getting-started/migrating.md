@@ -3,7 +3,7 @@ title: "tmux나 다른 도구에서 옮겨 오기"
 description: "에이전트, 셸, 스크립트를 여섯 단계로 tmux에서 LeapMux로 옮기고, 매일 하는 tmux 작업에 해당하는 방법을 찾고, Orca, Herdr, Paseo의 워크트리를 가져옵니다."
 type: docs
 weight: 6
-source_blob: e90725e157139f08c690d32c8be3e75a77738696
+source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
 ---
 
 이 페이지에서는 `tmux`에서 하던 작업을 세션 하나씩 LeapMux로 옮깁니다. 옮기는 동안 `tmux`를 열어 두어도 됩니다. Orca, Herdr, cmux, T3 Code, Paseo를 사용한다면 [다른 도구에서 옮겨 오기](#move-from-another-tool)로 이동하세요.
@@ -79,7 +79,7 @@ tmux kill-session -t <session>
 | 실행해 둔 채로 나가기 | `prefix d` | [계속 실행되는 것](/docs/machines/keep-agents-running/)을 읽은 다음 창 닫기 | `Ctrl+]`로 `leapmux terminal attach`에서 나가기 |
 | 돌아오기 | `tmux attach -t api` | LeapMux를 열고 워크스페이스 클릭 | `leapmux terminal attach <terminal>` |
 | 셸이 있는 윈도우 열기 | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
-| 다음 윈도우로 이동하기 | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
+| 다음 윈도우로 이동하기 | `prefix n` | `⇧⌘]` / `Ctrl+Shift+]` | `leapmux tab reveal <tab>` |
 | 좌우로 나누기 | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
 | 위아래로 나누기 | `prefix "` | `⌘\` / `Ctrl+\` | `leapmux tile split <tile> --direction horizontal` |
 | 윈도우 이름 바꾸기 | `prefix ,` | 탭 더블 클릭 | `leapmux tab rename <tab> <title>` |
@@ -90,7 +90,7 @@ tmux kill-session -t <session>
 
 웹 브라우저는 새 탭을 여는 단축키 등 일부 단축키를 자체 기능에 사용합니다. [키보드 단축키](/docs/preferences/keyboard-shortcuts/)에서 전체 목록과 단축키를 바꾸는 방법을 확인할 수 있습니다.
 
-Windows와 Linux의 터미널 탭에서는 `Ctrl+]`가 다음 탭으로 이동하는 단축키이므로, 이 키로 `leapmux terminal attach`에서 나갈 수 없습니다. 터미널 탭에서 이 명령을 실행한다면 `--detach ctrl-b`를 추가하세요. 그러면 `Ctrl+B`로 나갈 수 있습니다.
+Windows와 Linux의 터미널 탭에서는 `Ctrl+[`와 `Ctrl+]`가 터미널로 그대로 전달되므로, `Ctrl+]`를 누르면 탭이 바뀌지 않고 `leapmux terminal attach`에서 나갈 수 있습니다.
 
 `tmux`의 기능 중 일부는 LeapMux에 없습니다.
 

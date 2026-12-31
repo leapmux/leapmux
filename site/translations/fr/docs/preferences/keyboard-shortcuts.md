@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
+source_blob: e56fd201f749ec4e2dd39c76931eb9522eb11a0d
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -34,7 +34,7 @@ Lorsque vous utilisez LeapMux dans un navigateur web, celui-ci traite lui-même 
 | `⌘W` / `Ctrl+W` | Ferme l’onglet du navigateur qui affiche LeapMux | Le **×** de l’onglet LeapMux |
 | `⇧⌘T` / `Ctrl+Shift+T` | Rouvre un onglet du navigateur | **Reopen Closed Tab** dans le menu contextuel d’un onglet |
 | `⇧⌘N` / `Ctrl+Shift+N` | Ouvre une fenêtre privée | **Reopen Closed Tab** dans le menu contextuel d’un onglet |
-| `Ctrl+PageUp`, `Ctrl+PageDown` (Windows et Linux) | Change d’onglet dans le navigateur | `Ctrl+[`, `Ctrl+]` |
+| `Ctrl+PageUp`, `Ctrl+PageDown` (Windows et Linux) | Change d’onglet dans le navigateur | `Ctrl+Shift+[`, `Ctrl+Shift+]` |
 
 Firefox se réserve aussi `⇧⌘P` / `Ctrl+Shift+P`, qui ouvre une fenêtre privée. Dans Firefox, appuyez deux fois sur `Shift` pour ouvrir la [palette de commandes](#find-anything-with-the-command-palette).
 
@@ -51,6 +51,7 @@ La palette de commandes est un champ de recherche unique pour tout ce que vous p
 Saisissez quelques lettres, sélectionnez un résultat avec `↑` et `↓`, puis appuyez sur `Enter`. La palette recherche parmi les éléments suivants :
 
 - Les demandes d’approbation et les questions qui attendent votre réponse, dans tous les espaces de travail. Un tel résultat ouvre l’onglet et affiche la demande, sans jamais y répondre.
+- Votre historique de navigation récent, juste sous les demandes qui attendent votre réponse.
 - Vos espaces de travail et vos onglets ouverts, y compris les onglets au-delà du neuvième.
 - Les fichiers que la branche active modifie.
 - Les entrées de la [mémoire partagée](/docs/workspace/shared-memory/), dès que vous avez saisi au moins un mot.
@@ -117,12 +118,22 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` ou `⇧⌘N` | `Ctrl+Shift+T` ou `Ctrl+Shift+N` | |
 | Switch to Tab 1 à 9 | `⌘1` à `⌘9` | `Ctrl+1` à `Ctrl+9`, ou `Alt+1` à `Alt+9` | Compte les onglets dans l’ordre affiché dans la tuile qui a le focus, brouillons compris. Les chiffres du pavé numérique ne fonctionnent pas ici. |
-| Previous Tab | `⌘[` ou `⌘PageUp` | `Ctrl+[` ou `Ctrl+PageUp` | |
-| Next Tab | `⌘]` ou `⌘PageDown` | `Ctrl+]` ou `Ctrl+PageDown` | |
+| Previous Tab | `⇧⌘[` ou `⌘PageUp` | `Ctrl+Shift+[` ou `Ctrl+PageUp` | Dans LeapMux Desktop, `Ctrl+Shift+Tab` passe aussi à l’onglet précédent. |
+| Next Tab | `⇧⌘]` ou `⌘PageDown` | `Ctrl+Shift+]` ou `Ctrl+PageDown` | Dans LeapMux Desktop, `Ctrl+Tab` passe aussi à l’onglet suivant. |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Recherche dans tous les espaces de travail. Les questions et les demandes d’approbation passent en premier. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Déplace l’onglet dans une fenêtre flottante, ou le ramène dans la fenêtre principale. |
 | Locate Active Tab | Unbound | Unbound | Affiche l’onglet actuel dans la barre latérale. |
 | Toggle Pin Tab | Unbound | Unbound | Épingle ou désépingle l’onglet actif. |
+
+### Navigation {#navigation}
+
+| Action | macOS | Windows / Linux | Remarques |
+| --- | --- | --- | --- |
+| Go Back | `⌘[`, `⌘←`, `⌃-` ou `BrowserBack` | `Alt+←` ou `BrowserBack` | Recule dans les onglets, les espaces de travail et les endroits consultés à l’intérieur des onglets. Sous macOS, `⌘←` fonctionne en dehors des champs de texte, des éditeurs et des terminaux. |
+| Go Forward | `⌘]`, `⌘→`, `⌃⇧-` ou `BrowserForward` | `Alt+→` ou `BrowserForward` | Avance dans l’historique de navigation. Sous macOS, `⌘→` fonctionne en dehors des champs de texte, des éditeurs et des terminaux. |
+| Show Navigation History… | Unbound | Unbound | Ouvre la liste de l’historique de navigation. Faites un clic droit ou maintenez le clic sur **Go Back** ou **Go Forward** dans la barre de titre pour l’ouvrir à la souris. |
+
+`BrowserBack` et `BrowserForward` fonctionnent partout, sauf lorsque vous utilisez LeapMux dans Firefox. Les boutons Précédent et Suivant de la souris fonctionnent sur toutes les plateformes. Sous Windows et Linux, `Ctrl+[` et `Ctrl+]` sont transmis au terminal qui a le focus. Consultez la section [Revenir en arrière et avancer](/docs/workspace/tabs/#navigate-back-and-forward) pour savoir ce que l’historique de navigation restaure.
 
 ### Lanceur {#launcher}
 
@@ -143,8 +154,8 @@ Ces raccourcis fonctionnent dans le lanceur, le formulaire qui ouvre un agent, u
 | --- | --- | --- | --- |
 | Split Tile Horizontally | `⌘\` | `Ctrl+\` | Crée deux lignes. |
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Crée deux colonnes. |
-| Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
-| Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
+| Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
 | Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Affiche les agents au travail, les éléments qui requièrent votre attention et le résumé. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Pour les onglets d’agent et de terminal. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Pour les onglets d’agent et de terminal. |
@@ -180,7 +191,7 @@ Ces touches fonctionnent lorsque la barre d’onglets ou une ligne de la barre l
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
-| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Revient à l’endroit où vous étiez avant le dernier déplacement. |
+| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Revient à l’endroit où vous étiez avant de commencer à vous déplacer dans la discussion. |
 | Send Message | Unbound | Unbound | Ajoute un raccourci supplémentaire qui envoie un message. |
 
 ### Terminal {#terminal}
@@ -275,7 +286,7 @@ leapmux settings set keybindings '[
 
 ### Limiter un raccourci à une seule situation {#limit-a-shortcut-to-one-situation}
 
-Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Sans `when`, l’entrée utilise la condition du premier raccourci par défaut de sa commande. Vous pouvez utiliser `&&`, `||`, `!`, `==`, `!=` et des parenthèses.
+Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Sans `when`, l’entrée utilise la condition par défaut de sa commande. Vous pouvez utiliser `&&`, `||`, `!`, `==`, `!=` et des parenthèses.
 
 | Nom | Valeur |
 | --- | --- |
@@ -300,6 +311,7 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 | --- | --- |
 | Application et espaces de travail | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
 | Onglets | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` à `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
+| Navigation | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | Lanceur | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposition et affichage | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Fichiers | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |

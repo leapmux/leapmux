@@ -66,6 +66,7 @@ import { captureBranchReview } from './site-media/branchReview'
 import { captureInteractiveArtifacts, interactiveArtifactsRule } from './site-media/interactive-artifacts'
 import { captureMemory, memoryRules } from './site-media/memory'
 import { captureMemoryProposals, memoryProposalsRules } from './site-media/memoryProposals'
+import { captureNavigationHistory, navigationHistoryRules } from './site-media/navigationHistory'
 import { captureQuickStart } from './site-media/quick-start'
 import { seedSiteMediaUsageData } from './site-media/seedUsage'
 import { captureUsageViews } from './site-media/usage'
@@ -1792,6 +1793,10 @@ async function runStandaloneCaptures(
   }
   if (plan.groups.has('attention') && browser)
     await captureAttention(browser, server, repos, recordedClips)
+  if (plan.groups.has('navigation-history') && browser) {
+    console.log('Capturing navigation history screenshots (light & dark) ...')
+    await captureNavigationHistory(browser, server, repos, recordedClips)
+  }
   if (plan.groups.has('memory') && browser) {
     console.log('Capturing the shared memory, and the workspaces by repository (light & dark) ...')
     await captureMemory(browser, server, repos, recordedClips)
@@ -2048,6 +2053,7 @@ async function main(runDir: string): Promise<void> {
         ...transcriptNavRules(),
         interactiveArtifactsRule,
         ...attentionRules,
+        ...navigationHistoryRules,
         ...memoryRules,
         ...memoryProposalsRules,
         ...automationsRules,

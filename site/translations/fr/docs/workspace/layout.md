@@ -3,7 +3,7 @@ title: "Tuiles et fenêtres flottantes"
 description: "Placez un agent, son diff et un terminal côte à côte : divisez une tuile, créez une grille, faites flotter un onglet et masquez les barres latérales."
 type: docs
 weight: 5
-source_blob: b3ec1d1c847e1f8af8ef275596b2049a1ac17476
+source_blob: 69b0d579051f0a6982d3a45e3d7ba3a16481f2b4
 ---
 
 Une tuile est une zone de la fenêtre dotée de sa propre barre d’onglets, et elle affiche un seul onglet à la fois. Cette page explique comment diviser la fenêtre en plusieurs tuiles et comment faire flotter un onglet au-dessus d’elles, afin de voir plusieurs onglets en même temps.
@@ -85,7 +85,7 @@ Pour utiliser le grand formulaire dans n’importe quelle tuile, appuyez sur `�
 
 La barre latérale gauche contient vos espaces de travail et vos Workers. La barre latérale droite contient les fichiers, les artefacts et les tâches en arrière-plan de l’onglet actuel.
 
-- **Masquer ou afficher :** appuyez sur `⇧⌘[` / `Ctrl+Shift+[` pour la barre latérale gauche, et sur `⇧⌘]` / `Ctrl+Shift+]` pour celle de droite. Les deux boutons de barre latérale dans la barre de titre ont le même effet.
+- **Masquer ou afficher :** appuyez sur `⌥⌘[` / `Ctrl+Alt+[` pour la barre latérale gauche, et sur `⌥⌘]` / `Ctrl+Alt+]` pour celle de droite. Les deux boutons de barre latérale dans la barre de titre ont le même effet.
 - **Changer la largeur :** faites glisser la bordure de la barre latérale.
 
 LeapMux masque aussi les barres latérales lorsqu’elles occupent plus de la moitié de la fenêtre. Elles réapparaissent lorsque la fenêtre est assez large.

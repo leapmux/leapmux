@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
+source_blob: e56fd201f749ec4e2dd39c76931eb9522eb11a0d
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -34,7 +34,7 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | `⌘W` / `Ctrl+W` | LeapMux가 열린 브라우저 탭을 닫습니다. | LeapMux 탭의 **×** |
 | `⇧⌘T` / `Ctrl+Shift+T` | 닫은 브라우저 탭을 다시 엽니다. | 탭을 마우스 오른쪽 버튼으로 클릭하면 나오는 메뉴의 **Reopen Closed Tab** |
 | `⇧⌘N` / `Ctrl+Shift+N` | 시크릿 창을 엽니다. | 탭을 마우스 오른쪽 버튼으로 클릭하면 나오는 메뉴의 **Reopen Closed Tab** |
-| `Ctrl+PageUp`, `Ctrl+PageDown`(Windows와 Linux) | 브라우저 탭을 전환합니다. | `Ctrl+[`, `Ctrl+]` |
+| `Ctrl+PageUp`, `Ctrl+PageDown`(Windows와 Linux) | 브라우저 탭을 전환합니다. | `Ctrl+Shift+[`, `Ctrl+Shift+]` |
 
 Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽니다. Firefox에서는 `Shift`를 두 번 눌러 [명령 팔레트](#find-anything-with-the-command-palette)를 여세요.
 
@@ -51,6 +51,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 몇 글자를 입력하고, `↑`와 `↓`로 항목을 선택한 다음, `Enter`를 누르세요. 명령 팔레트는 다음 항목을 검색합니다.
 
 - 모든 워크스페이스에서 응답을 기다리는 승인 요청과 질문. 항목을 선택하면 탭이 열리고 요청이 표시됩니다. 항목을 선택하는 것만으로 응답이 전송되는 경우는 없습니다.
+- 최근 탐색 기록. 응답을 기다리는 요청 바로 아래에 표시됩니다.
 - 워크스페이스와 열려 있는 탭. 열 번째 이후의 탭도 찾을 수 있습니다.
 - 활성 브랜치에서 변경된 파일
 - [공유 메모리](/docs/workspace/shared-memory/)의 항목. 단어를 하나 이상 입력해야 검색됩니다.
@@ -117,12 +118,22 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` 또는 `⇧⌘N` | `Ctrl+Shift+T` 또는 `Ctrl+Shift+N` | |
 | Switch to Tab 1 to 9 | `⌘1`부터 `⌘9`까지 | `Ctrl+1`부터 `Ctrl+9`까지 또는 `Alt+1`부터 `Alt+9`까지 | 포커스가 있는 타일에 표시된 순서대로 탭을 세며, 초안도 포함됩니다. 숫자 키패드의 숫자는 작동하지 않습니다. |
-| Previous Tab | `⌘[` 또는 `⌘PageUp` | `Ctrl+[` 또는 `Ctrl+PageUp` | |
-| Next Tab | `⌘]` 또는 `⌘PageDown` | `Ctrl+]` 또는 `Ctrl+PageDown` | |
+| Previous Tab | `⇧⌘[` 또는 `⌘PageUp` | `Ctrl+Shift+[` 또는 `Ctrl+PageUp` | LeapMux Desktop에서는 `Ctrl+Shift+Tab`으로도 이전 탭으로 이동할 수 있습니다. |
+| Next Tab | `⇧⌘]` 또는 `⌘PageDown` | `Ctrl+Shift+]` 또는 `Ctrl+PageDown` | LeapMux Desktop에서는 `Ctrl+Tab`으로도 다음 탭으로 이동할 수 있습니다. |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 모든 워크스페이스를 검색합니다. 질문과 승인 요청이 먼저 나옵니다. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | 탭을 플로팅 창으로 옮기거나 메인 창으로 되돌립니다. |
 | Locate Active Tab | Unbound | Unbound | 현재 탭을 사이드바에서 보여 줍니다. |
 | Toggle Pin Tab | Unbound | Unbound | 현재 탭을 고정하거나 고정을 해제합니다. |
+
+### 탐색 {#navigation}
+
+| 동작 | macOS | Windows / Linux | 참고 |
+| --- | --- | --- | --- |
+| Go Back | `⌘[`, `⌘←`, `⌃-` 또는 `BrowserBack` | `Alt+←` 또는 `BrowserBack` | 방문했던 탭, 워크스페이스, 탭 안의 위치로 한 단계씩 뒤로 이동합니다. macOS에서 `⌘←`는 텍스트 필드, 편집기, 터미널 바깥에서 작동합니다. |
+| Go Forward | `⌘]`, `⌘→`, `⌃⇧-` 또는 `BrowserForward` | `Alt+→` 또는 `BrowserForward` | 탐색 기록을 따라 한 단계씩 앞으로 이동합니다. macOS에서 `⌘→`는 텍스트 필드, 편집기, 터미널 바깥에서 작동합니다. |
+| Show Navigation History… | Unbound | Unbound | 탐색 기록 목록을 엽니다. 마우스로 열려면 제목 표시줄의 **Go Back**이나 **Go Forward**를 오른쪽 버튼으로 클릭하거나 길게 누르세요. |
+
+`BrowserBack`과 `BrowserForward`는 Firefox에서 LeapMux를 실행할 때를 제외한 모든 환경에서 작동합니다. 마우스의 뒤로 가기와 앞으로 가기 버튼은 모든 플랫폼에서 작동합니다. Windows와 Linux에서는 터미널에 포커스가 있을 때 `Ctrl+[`와 `Ctrl+]`가 터미널로 그대로 전달됩니다. 탐색 기록이 복원하는 내용은 [뒤로 가기와 앞으로 가기](/docs/workspace/tabs/#navigate-back-and-forward)를 참고하세요.
 
 ### 런처 {#launcher}
 
@@ -143,8 +154,8 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | --- | --- | --- | --- |
 | Split Tile Horizontally | `⌘\` | `Ctrl+\` | 두 행으로 나눕니다. |
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | 두 열로 나눕니다. |
-| Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
-| Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
+| Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
 | Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | 작업 중인 에이전트, 확인이 필요한 항목, 최근 작업 요약을 표시합니다. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | 에이전트 탭과 터미널 탭에서 사용할 수 있습니다. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | 에이전트 탭과 터미널 탭에서 사용할 수 있습니다. |
@@ -180,7 +191,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
-| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | 마지막으로 이동하기 전의 위치로 돌아갑니다. |
+| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | 채팅 안에서 이동을 시작하기 전의 위치로 돌아갑니다. |
 | Send Message | Unbound | Unbound | 메시지를 보내는 키를 하나 더 추가합니다. |
 
 ### 터미널 {#terminal}
@@ -275,7 +286,7 @@ leapmux settings set keybindings '[
 
 ### 단축키를 한 가지 상황으로 제한하기 {#limit-a-shortcut-to-one-situation}
 
-항목의 `when`에는 `"when": "activeTabType == \"terminal\" && !dialogOpen"` 같은 조건을 쓸 수 있습니다. `when`이 없는 항목은 명령의 첫 번째 기본 키에 있는 조건을 사용합니다. `&&`, `||`, `!`, `==`, `!=`와 괄호를 사용할 수 있습니다.
+항목의 `when`에는 `"when": "activeTabType == \"terminal\" && !dialogOpen"` 같은 조건을 쓸 수 있습니다. `when`이 없는 항목은 명령의 기본 조건을 사용합니다. `&&`, `||`, `!`, `==`, `!=`와 괄호를 사용할 수 있습니다.
 
 | 이름 | 값 |
 | --- | --- |
@@ -300,6 +311,7 @@ leapmux settings set keybindings '[
 | --- | --- |
 | 앱과 워크스페이스 | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
 | 탭 | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1`부터 `app.switchToTab9`까지, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
+| 탐색 | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | 런처 | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | 레이아웃과 보기 | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | 파일 | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |

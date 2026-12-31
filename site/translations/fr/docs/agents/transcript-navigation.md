@@ -3,7 +3,7 @@ title: "Se repérer dans une longue discussion"
 description: "Retrouvez vos prompts, les erreurs et le premier nouveau message d’une longue discussion : en-tête, plan, rail de défilement et raccourcis clavier."
 type: docs
 weight: 6
-source_blob: 100adcc0e3ec3b833a4cd99cec89b9c3ec05291d
+source_blob: 67830f5eed1132d9766cb66a1cff778487a7629e
 ---
 
 Cette page explique comment trouver un endroit précis dans une longue discussion : l’un de vos prompts, une erreur ou le premier message que vous n’avez pas encore lu. Toutes ces méthodes fonctionnent pour l’ensemble de la discussion, y compris pour les anciens messages que le navigateur n’a pas encore chargés.
@@ -17,7 +17,7 @@ LeapMux marque les endroits importants d’une discussion. Un endroit marqué es
 L’en-tête au-dessus de la discussion affiche le prompt auquel correspondent les messages à l’écran. Lorsque plusieurs tours ont suivi un même prompt, il affiche aussi le tour, comme `turn 2 of 3`. Trois boutons se trouvent à son extrémité droite :
 
 - **Previous Prompt** (flèche vers le haut) et **Next Prompt** (flèche vers le bas) mènent au prompt précédent ou au prompt suivant. Les raccourcis sont `⌥⌘↑` / `Ctrl+Alt+↑` et `⌥⌘↓` / `Ctrl+Alt+↓`. Après le dernier prompt, la flèche vers le bas mène à la fin de la discussion.
-- **Go Back in Chat** (flèche courbe, `⌥⌘B` / `Ctrl+Alt+B`) revient à l’endroit où vous étiez avant votre dernier déplacement. Ce bouton est bleu-vert lorsqu’il existe un endroit auquel revenir.
+- **Go Back in Chat** (flèche courbe, `⌥⌘B` / `Ctrl+Alt+B`) revient à l’endroit où vous étiez avant de commencer à vous déplacer dans la discussion, tandis que la commande globale **Go Back** (`⌘[` / `Alt+←`) recule d’un déplacement à la fois. Le bouton **Go Back in Chat** est bleu-vert lorsqu’il existe un endroit auquel revenir.
 
 Avec `⌥⌘E` / `Ctrl+Alt+E`, vous passez à l’erreur suivante. La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) répertorie tous les raccourcis utilisables dans une discussion et explique comment les modifier.
 

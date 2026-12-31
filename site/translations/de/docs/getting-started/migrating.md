@@ -3,7 +3,7 @@ title: "Von tmux oder einem anderen Tool umsteigen"
 description: "Von tmux zu LeapMux in sechs Schritten: Agents, Shells und Skripte übertragen, tmux-Aufgaben nachschlagen und Worktrees aus Orca, Herdr oder Paseo mitnehmen."
 type: docs
 weight: 6
-source_blob: e90725e157139f08c690d32c8be3e75a77738696
+source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
 ---
 
 Diese Seite zeigt, wie Sie Ihre Arbeit aus `tmux` in LeapMux übertragen, eine Sitzung nach der anderen. Sie können `tmux` dabei geöffnet lassen. Wenn Sie Orca, Herdr, cmux, T3 Code oder Paseo verwenden, gehen Sie zu [Von einem anderen Tool umsteigen](#move-from-another-tool).
@@ -79,7 +79,7 @@ Ein `tmux`-Server lässt Ihre Programme weiterlaufen, auch wenn Sie die Sitzung 
 | Verlassen und weiterlaufen lassen | `prefix d` | Schließen Sie das Fenster, nachdem Sie gelesen haben, [was weiterläuft](/docs/machines/keep-agents-running/) | `Ctrl+]` verlässt `leapmux terminal attach` |
 | Zurückkehren | `tmux attach -t api` | Öffnen Sie LeapMux und klicken Sie auf den Workspace | `leapmux terminal attach <terminal>` |
 | Ein Fenster mit einer Shell öffnen | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
-| Zum nächsten Fenster wechseln | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
+| Zum nächsten Fenster wechseln | `prefix n` | `⇧⌘]` / `Ctrl+Shift+]` | `leapmux tab reveal <tab>` |
 | Nebeneinander teilen | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
 | Übereinander teilen | `prefix "` | `⌘\` / `Ctrl+\` | `leapmux tile split <tile> --direction horizontal` |
 | Ein Fenster umbenennen | `prefix ,` | Doppelklicken Sie auf den Tab | `leapmux tab rename <tab> <title>` |
@@ -90,7 +90,7 @@ Ein `tmux`-Server lässt Ihre Programme weiterlaufen, auch wenn Sie die Sitzung 
 
 Ein Webbrowser behält einige dieser Tastenkürzel für sich, zum Beispiel das für einen neuen Tab. Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle auf und zeigt, wie Sie eines ändern.
 
-In einem Terminal-Tab unter Windows und Linux wechselt `Ctrl+]` zum nächsten Tab und verlässt deshalb `leapmux terminal attach` nicht. Wenn Sie diesen Befehl in einem Terminal-Tab ausführen, fügen Sie `--detach ctrl-b` hinzu. Dann trennen Sie die Verbindung mit `Ctrl+B`.
+In einem Terminal-Tab unter Windows und Linux werden `Ctrl+[` und `Ctrl+]` an das Terminal weitergeleitet, sodass Sie `leapmux terminal attach` mit `Ctrl+]` verlassen, ohne den Tab zu wechseln.
 
 Einige Teile von `tmux` haben in LeapMux keine Entsprechung:
 

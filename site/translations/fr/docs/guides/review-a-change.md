@@ -3,7 +3,7 @@ title: "Relire une modification et envoyer des commentaires"
 description: "Lisez ce qu’un agent a modifié sur une branche, commentez des lignes, envoyez le tout en un message, puis créez un commit, poussez et ouvrez une pull request."
 type: docs
 weight: 2
-source_blob: 59cbc6f223d8c43c1861817ca817b2e9caadfc65
+source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
 ---
 
 Ce guide montre comment relire le travail d’un agent comme celui d’un collègue : lire le diff, commenter des lignes, vérifier la correction et pousser le résultat.
@@ -16,7 +16,7 @@ Ce guide montre comment relire le travail d’un agent comme celui d’un collè
 
 ## Relire la modification dans l’application {#review-the-change-in-the-app}
 
-1. Sélectionnez l’onglet de l’agent. À droite, la section **Files** affiche le dossier de cet agent. Si la barre latérale droite est masquée, appuyez sur `⇧⌘]` / `Ctrl+Shift+]`.
+1. Sélectionnez l’onglet de l’agent. À droite, la section **Files** affiche le dossier de cet agent. Si la barre latérale droite est masquée, appuyez sur `⌥⌘]` / `Ctrl+Alt+]`.
 2. Choisissez **Branch**. La liste affiche chaque fichier qui diffère de la branche de base, comme `main`. Elle tient compte des commits de la branche, des modifications non validées et des nouveaux fichiers.
 3. Cliquez sur un fichier. Son diff s’ouvre dans un onglet. Pour voir la discussion en même temps, cliquez sur **Split Vertically** dans la barre d’onglets. Faites un clic droit sur l’onglet du fichier, choisissez **Move to Tile**, puis sélectionnez la tuile vide.
 4. Faites glisser le pointeur vers le bas sur les numéros des lignes à commenter — y compris sur des lignes supprimées et ajoutées ensemble —, puis cliquez sur **Comment** dans la petite barre d’outils. Écrivez votre commentaire en Markdown dans la carte intégrée, cliquez éventuellement sur **Attach File**, puis cliquez sur **Add Comment**. Par exemple :

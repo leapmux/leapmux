@@ -3,7 +3,7 @@ title: "tmuxなどのツールから移行する"
 description: "エージェント、シェル、スクリプトを、6つの手順でtmuxからLeapMuxに移行します。日常のtmux操作の対応表と、Orca、Herdr、Paseoのworktreeを引き継ぐ方法も掲載しています。"
 type: docs
 weight: 6
-source_blob: e90725e157139f08c690d32c8be3e75a77738696
+source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
 ---
 
 このページでは、`tmux`で行っている作業を、1セッションずつLeapMuxに移行します。移行の間、`tmux`は開いたままでかまいません。Orca、Herdr、cmux、T3 Code、Paseoを使っている場合は、「[別のツールから移行する](#move-from-another-tool)」に進んでください。
@@ -79,7 +79,7 @@ tmux kill-session -t <session>
 | 動かしたまま離れる | `prefix d` | [動き続けるもの](/docs/machines/keep-agents-running/)を確認してから、ウィンドウを閉じます。 | `Ctrl+]`で`leapmux terminal attach`から抜けます。 |
 | 戻る | `tmux attach -t api` | LeapMuxを開き、ワークスペースをクリックします。 | `leapmux terminal attach <terminal>` |
 | シェルのウィンドウを開く | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
-| 次のウィンドウに移動する | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
+| 次のウィンドウに移動する | `prefix n` | `⇧⌘]` / `Ctrl+Shift+]` | `leapmux tab reveal <tab>` |
 | 左右に分割する | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
 | 上下に分割する | `prefix "` | `⌘\` / `Ctrl+\` | `leapmux tile split <tile> --direction horizontal` |
 | ウィンドウの名前を変更する | `prefix ,` | タブをダブルクリックします。 | `leapmux tab rename <tab> <title>` |
@@ -90,7 +90,7 @@ tmux kill-session -t <session>
 
 新しいタブを開くショートカットなど、一部のショートカットはWebブラウザー自体が使用します。すべてのショートカットと変更方法については、「[キーボードショートカット](/docs/preferences/keyboard-shortcuts/)」を参照してください。
 
-WindowsとLinuxのターミナルタブでは、`Ctrl+]`を押すと次のタブに移動するため、`leapmux terminal attach`から抜けることはできません。このコマンドをターミナルタブで実行する場合は、`--detach ctrl-b`を追加してください。`Ctrl+B`で抜けられるようになります。
+WindowsとLinuxのターミナルタブでは、`Ctrl+[`と`Ctrl+]`がターミナルにそのまま渡されるため、タブを切り替えることなく`Ctrl+]`で`leapmux terminal attach`から抜けられます。
 
 `tmux`の機能の一部は、LeapMuxにはありません。
 

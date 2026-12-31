@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
+source_blob: e56fd201f749ec4e2dd39c76931eb9522eb11a0d
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -34,7 +34,7 @@ Wenn Sie LeapMux in einem Webbrowser verwenden, reagiert der Browser selbst auf 
 | `⌘W` / `Ctrl+W` | Schließt den Browser-Tab, der LeapMux zeigt | Das **×** auf dem LeapMux-Tab |
 | `⇧⌘T` / `Ctrl+Shift+T` | Öffnet einen geschlossenen Browser-Tab wieder | **Reopen Closed Tab** im Kontextmenü eines Tabs |
 | `⇧⌘N` / `Ctrl+Shift+N` | Öffnet ein privates Fenster | **Reopen Closed Tab** im Kontextmenü eines Tabs |
-| `Ctrl+PageUp`, `Ctrl+PageDown` (Windows und Linux) | Wechselt den Browser-Tab | `Ctrl+[`, `Ctrl+]` |
+| `Ctrl+PageUp`, `Ctrl+PageDown` (Windows und Linux) | Wechselt den Browser-Tab | `Ctrl+Shift+[`, `Ctrl+Shift+]` |
 
 Firefox verwendet außerdem `⇧⌘P` / `Ctrl+Shift+P` selbst und öffnet damit ein privates Fenster. Drücken Sie dort zweimal `Shift`, um die [Befehlspalette](#find-anything-with-the-command-palette) zu öffnen.
 
@@ -51,6 +51,7 @@ Die Befehlspalette ist ein einziges Suchfeld für alles, was Sie öffnen können
 Geben Sie einige Buchstaben ein, wählen Sie einen Eintrag mit `↑` und `↓` aus und drücken Sie `Enter`. Die Palette durchsucht Folgendes:
 
 - Die Genehmigungsanfragen und Fragen, die auf Sie warten, aus allen Workspaces. Ein Eintrag öffnet den Tab und zeigt die Anfrage. Er beantwortet die Anfrage nie.
+- Die letzten Einträge Ihres Navigationsverlaufs, direkt unter den Anfragen, die auf Sie warten.
 - Ihre Workspaces und geöffneten Tabs, auch die Tabs nach dem neunten.
 - Die Dateien, die der aktive Branch ändert.
 - Die Einträge des [gemeinsamen Gedächtnisses](/docs/workspace/shared-memory/), sobald Sie mindestens ein Wort eingegeben haben.
@@ -117,12 +118,22 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` oder `⇧⌘N` | `Ctrl+Shift+T` oder `Ctrl+Shift+N` | |
 | Switch to Tab 1 bis 9 | `⌘1` bis `⌘9` | `Ctrl+1` bis `Ctrl+9` oder `Alt+1` bis `Alt+9` | Zählt die Tabs der fokussierten Kachel in der angezeigten Reihenfolge, einschließlich Entwürfen. Die Ziffern des Ziffernblocks funktionieren hier nicht. |
-| Previous Tab | `⌘[` oder `⌘PageUp` | `Ctrl+[` oder `Ctrl+PageUp` | |
-| Next Tab | `⌘]` oder `⌘PageDown` | `Ctrl+]` oder `Ctrl+PageDown` | |
+| Previous Tab | `⇧⌘[` oder `⌘PageUp` | `Ctrl+Shift+[` oder `Ctrl+PageUp` | In LeapMux Desktop wechselt auch `Ctrl+Shift+Tab` zum vorherigen Tab. |
+| Next Tab | `⇧⌘]` oder `⌘PageDown` | `Ctrl+Shift+]` oder `Ctrl+PageDown` | In LeapMux Desktop wechselt auch `Ctrl+Tab` zum nächsten Tab. |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Durchsucht alle Workspaces. Fragen und Genehmigungsanfragen kommen zuerst. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Verschiebt den Tab in ein schwebendes Fenster oder zurück in das Hauptfenster. |
 | Locate Active Tab | Unbound | Unbound | Zeigt den aktuellen Tab in der Seitenleiste. |
 | Toggle Pin Tab | Unbound | Unbound | Heftet den aktiven Tab an oder hebt das Anheften auf. |
+
+### Navigation {#navigation}
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| Go Back | `⌘[`, `⌘←`, `⌃-` oder `BrowserBack` | `Alt+←` oder `BrowserBack` | Geht schrittweise durch besuchte Tabs, Workspaces und Stellen innerhalb von Tabs zurück. Unter macOS funktioniert `⌘←` außerhalb von Textfeldern, Editoren und Terminals. |
+| Go Forward | `⌘]`, `⌘→`, `⌃⇧-` oder `BrowserForward` | `Alt+→` oder `BrowserForward` | Geht schrittweise im Navigationsverlauf vorwärts. Unter macOS funktioniert `⌘→` außerhalb von Textfeldern, Editoren und Terminals. |
+| Show Navigation History… | Unbound | Unbound | Öffnet die Liste des Navigationsverlaufs. Klicken Sie in der Titelleiste mit der rechten Maustaste auf **Go Back** oder **Go Forward** oder halten Sie die Schaltfläche gedrückt, um die Liste mit der Maus zu öffnen. |
+
+`BrowserBack` und `BrowserForward` funktionieren überall, außer wenn LeapMux in Firefox läuft. Die Zurück- und Vorwärts-Tasten einer Maus funktionieren auf jeder Plattform. Unter Windows und Linux werden `Ctrl+[` und `Ctrl+]` an ein fokussiertes Terminal weitergeleitet. Was der Navigationsverlauf wiederherstellt, beschreibt der Abschnitt [Vor- und zurücknavigieren](/docs/workspace/tabs/#navigate-back-and-forward).
 
 ### Launcher {#launcher}
 
@@ -143,8 +154,8 @@ Diese Tastenkürzel funktionieren im Launcher, dem Formular, mit dem Sie einen A
 | --- | --- | --- | --- |
 | Split Tile Horizontally | `⌘\` | `Ctrl+\` | Erzeugt zwei Zeilen. |
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Erzeugt zwei Spalten. |
-| Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
-| Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
+| Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
 | Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Zeigt arbeitende Agents, Einträge, die Ihre Aufmerksamkeit brauchen, und die Zusammenfassung. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Für Agent-Tabs und Terminal-Tabs. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Für Agent-Tabs und Terminal-Tabs. |
@@ -180,7 +191,7 @@ Diese Tasten funktionieren, solange die Tab-Leiste oder eine Zeile in der linken
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
-| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Kehrt zu der Stelle vor dem letzten Sprung zurück. |
+| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Kehrt zu der Stelle zurück, an der Sie waren, bevor Sie begonnen haben, durch den Chat zu springen. |
 | Send Message | Unbound | Unbound | Fügt ein weiteres Tastenkürzel hinzu, das eine Nachricht sendet. |
 
 ### Terminal {#terminal}
@@ -275,7 +286,7 @@ Schreiben Sie Buchstaben klein und diese Tasten mit ihrem Namen: `Comma`, `Backs
 
 ### Ein Tastenkürzel auf eine Situation beschränken {#limit-a-shortcut-to-one-situation}
 
-Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Ohne `when` verwendet der Eintrag die Bedingung des ersten Standard-Tastenkürzels seines Befehls. Sie können `&&`, `||`, `!`, `==`, `!=` und Klammern verwenden.
+Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Ohne `when` verwendet der Eintrag die Standardbedingung seines Befehls. Sie können `&&`, `||`, `!`, `==`, `!=` und Klammern verwenden.
 
 | Name | Wert |
 | --- | --- |
@@ -300,6 +311,7 @@ Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTa
 | --- | --- |
 | App und Workspaces | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
 | Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` bis `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
+| Navigation | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout und Ansicht | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Dateien | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |

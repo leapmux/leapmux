@@ -3,7 +3,7 @@ title: "分頁"
 description: "切換、重新命名、關閉、重新開啟與移動工作空間的分頁，以及找回消失的分頁。"
 type: docs
 weight: 3
-source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
+source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
 ---
 
 一個分頁包含一個代理程式、一個終端機、一個網頁或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
@@ -26,7 +26,8 @@ source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 
 ## 在分頁之間切換 {#switch-between-tabs}
 
-- **在同一個 tile 中：**\ 按一下分頁。使用 `⌘[` 與 `⌘]` / `Ctrl+[` 與 `Ctrl+]`，可前往上一個與下一個分頁。
+- **在同一個 tile 中：**\ 按一下分頁。使用 `⇧⌘[` 與 `⇧⌘]` / `Ctrl+Shift+[` 與 `Ctrl+Shift+]`，可前往上一個與下一個分頁。在 LeapMux Desktop 中，`Ctrl+Shift+Tab` 與 `Ctrl+Tab` 也有相同的作用。
+- **在歷程記錄中返回與前進：**\ 在 macOS 上按 `⌘[` 與 `⌘]`，在 Windows 與 Linux 上按 `Alt+←` 與 `Alt+→`，或使用標題列中的 **Go Back** 與 **Go Forward**。請參閱[返回與前進](#navigate-back-and-forward)。
 - **在其他 tile 或工作空間中：**\ 按一下左側邊欄中的分頁。
 - **在手機上：**\ 點按頂端目前分頁的名稱，即可查看此 tile 的分頁。若為其他 tile 的分頁，請開啟左側邊欄。
 
@@ -43,6 +44,37 @@ source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 在分頁列、分頁清單或側邊欄中，將滑鼠指標移至代理程式分頁的圖示、標題或狀態徽章上。您可以在 **Agent Info** 中查看工作階段的詳細資料，無須切換分頁。若有狀態徽章，卡片也會一併顯示。若要複製某個值，請將滑鼠指標移入卡片，再按一下該值旁的複製按鈕。
 
 如果[子分頁](/docs/workspace/open-a-tab/#open-a-child-tab)與父分頁使用不同的 checkout 或資料夾，側邊欄會在子分頁標題前顯示分支或資料夾圖示。將滑鼠指標移至圖示上，即可查看位置。在未封存的工作空間中，按一下圖示即可開啟該位置的選單。
+
+## 返回與前進 {#navigate-back-and-forward}
+
+LeapMux 會記錄您在各工作空間、分頁與分頁內檢視中造訪過的位置，讓您能依序返回與前進。
+
+### 逐步返回與前進 {#step-back-and-forward}
+
+- **鍵盤：**\ 在 macOS 上按 `⌘[` 與 `⌘]`，或在 Windows 與 Linux 上按 `Alt+←` 與 `Alt+→`。在 macOS 上，位於文字欄位、編輯器與終端機以外的區域時，`⌘←` 與 `⌘→` 也可以返回與前進；`⌃-` 與 `⌃⇧-` 則在任何位置皆可使用。硬體的 `BrowserBack` 與 `BrowserForward` 鍵適用於所有環境，但在 Firefox 中執行 LeapMux 時除外。
+- **滑鼠：**\ 按一下滑鼠側邊的返回與前進按鍵。
+- **標題列與選單：**\ 按一下標題列中的 **Go Back** 與 **Go Forward**。在 macOS 的 LeapMux Desktop 中，選單列的 **Go** 選單也提供相同的命令。
+- **在手機上：**\ 開啟左上角選單以使用 **Go Back**、**Go Forward** 與 **Navigation History…**，或使用分頁清單頂端的 **Go Back** 與 **Go Forward** 箭頭。
+
+### 跳至先前的位置 {#jump-to-an-earlier-place}
+
+在標題列中的 **Go Back** 或 **Go Forward** 上按一下滑鼠右鍵，或按住不放，即可開啟 **Navigation History**，接著按一下任一造訪記錄即可直接跳至該位置。可前進的記錄會顯示在分隔線上方，目前位置旁有勾號，較早的記錄則顯示在下方。當清單超過 8 筆記錄時，頂端會出現篩選欄位。
+
+{{< screenshot src="navigation-history-popover" alt="標題列上的 Go Back 與 Go Forward 箭頭旁開啟了 Navigation History 清單：分隔線上方顯示 Test shell，目前位置勾選了 backoff.go 的 L12-L16 行，下方則顯示 Check retries 與 Telemetry。" caption="在標題列中的 Go Back 或 Go Forward 上按一下滑鼠右鍵，或按住不放，即可跳至最近造訪過的任一位置。" >}}
+
+您也可以開啟[命令選擇區](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（`⇧⌘P` / `Ctrl+Shift+P` 或連按兩次 `Shift`），並從 **Navigation History** 下方選取項目；該區段緊接在需要您處理的項目下方。若要使用鍵盤開啟 **Navigation History** 清單，請在 **Preferences → Keyboard Shortcuts** 中為 **Show Navigation History…**\ 指定按鍵。
+
+{{< screenshot src="command-palette-navigation-history" alt="Command Palette 頂端顯示 Navigation History 區段，其中反白選取了位於 Payments #L12-L16 的 backoff.go，後面接著 Check retries 與 Telemetry，下方則是 Workspaces and tabs 與 Commands。" caption="最近造訪過的位置會顯示在命令選擇區頂端，並附上所屬的工作空間與分頁內位置。" >}}
+
+### 歷程記錄會還原的內容 {#what-history-restores}
+
+- **工作空間、分頁與草稿：**\ 返回或前進時，LeapMux 會切換工作空間、開啟草稿，並將焦點移至您曾造訪的分頁。如果目標分頁已經顯示在另一個分割的 tile 中，LeapMux 會將焦點移至該 tile，並在其周圍短暫顯示醒目外框。
+- **分頁內的位置：**\ 歷程記錄會還原您在分頁內的位置，包括聊天的捲動位置與跳移位置、檔案位置（路徑、選取的行、差異與捲動位置）、artifact 群組中的檔案，以及用量檢視。若只想回到目前聊天中開始跳移之前的位置，請使用 **Go Back in Chat**（`⌥⌘B` / `Ctrl+Alt+B`）。
+- **瀏覽器分頁：**\ 當[瀏覽器分頁](/docs/workspace/browser/)取得焦點時，返回或前進會先在該網頁自身的歷程記錄中移動。當網頁到達歷程記錄的起點或終點時，下一步就會繼續沿著 LeapMux 的歷程記錄移動。
+
+### 僅保留於各視窗本機 {#local-to-each-window}
+
+導覽歷程記錄僅保留在各個視窗與網頁瀏覽器 profile 的本機中，不會跨裝置同步。LeapMux 最多會在記憶體中保留 100 筆造訪記錄，並在該視窗重新載入頁面時保留最近 50 筆記錄。
 
 ## 分頁通知 {#tab-notifications}
 

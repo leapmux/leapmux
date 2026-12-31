@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
+source_blob: e56fd201f749ec4e2dd39c76931eb9522eb11a0d
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -34,7 +34,7 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 | `⌘W` / `Ctrl+W` | LeapMuxを表示しているブラウザーのタブを閉じる | LeapMuxのタブの\ **×** |
 | `⇧⌘T` / `Ctrl+Shift+T` | ブラウザーのタブをもう一度開く | タブの右クリックメニューの**Reopen Closed Tab** |
 | `⇧⌘N` / `Ctrl+Shift+N` | プライベートウィンドウを開く | タブの右クリックメニューの**Reopen Closed Tab** |
-| `Ctrl+PageUp`、`Ctrl+PageDown`（WindowsとLinux） | ブラウザーのタブを切り替える | `Ctrl+[`、`Ctrl+]` |
+| `Ctrl+PageUp`、`Ctrl+PageDown`（WindowsとLinux） | ブラウザーのタブを切り替える | `Ctrl+Shift+[`、`Ctrl+Shift+]` |
 
 Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィンドウを開きます。Firefoxで[コマンドパレット](#find-anything-with-the-command-palette)を開くには、`Shift`を2回押してください。
 
@@ -51,6 +51,7 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 文字をいくつか入力し、`↑`と`↓`で項目を選択して、`Enter`を押してください。コマンドパレットは、次のものを検索します。
 
 - 応答を待っている、すべてのワークスペースの承認リクエストと質問。項目を選択すると、タブが開いてリクエストが表示されます。コマンドパレットがリクエストに応答することはありません。
+- 最近のナビゲーション履歴。応答を待っているリクエストと質問のすぐ下に表示されます。
 - ワークスペースと、開いているタブ。10番目以降のタブも含みます。
 - アクティブなブランチで変更されたファイル
 - [共有メモリ](/docs/workspace/shared-memory/)のエントリー。1語以上入力すると、検索の対象になります。
@@ -117,12 +118,22 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T`または`⇧⌘N` | `Ctrl+Shift+T`または`Ctrl+Shift+N` | |
 | Switch to Tab 1～9 | `⌘1`～`⌘9` | `Ctrl+1`～`Ctrl+9`、または`Alt+1`～`Alt+9` | フォーカスのあるタイルに表示されている順に、下書きも含めてタブを数えます。テンキーの数字は、ここでは機能しません。 |
-| Previous Tab | `⌘[`または`⌘PageUp` | `Ctrl+[`または`Ctrl+PageUp` | |
-| Next Tab | `⌘]`または`⌘PageDown` | `Ctrl+]`または`Ctrl+PageDown` | |
+| Previous Tab | `⇧⌘[`または`⌘PageUp` | `Ctrl+Shift+[`または`Ctrl+PageUp` | LeapMux Desktopでは、`Ctrl+Shift+Tab`でも前のタブに移動できます。 |
+| Next Tab | `⇧⌘]`または`⌘PageDown` | `Ctrl+Shift+]`または`Ctrl+PageDown` | LeapMux Desktopでは、`Ctrl+Tab`でも次のタブに移動できます。 |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 対応が必要な次のタブを、すべてのワークスペースから探します。質問と承認リクエストが優先されます。 |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | タブをフローティングウィンドウに移動するか、メインウィンドウに戻します。 |
 | Locate Active Tab | Unbound | Unbound | 現在のタブをサイドバーに表示します。 |
 | Toggle Pin Tab | Unbound | Unbound | アクティブなタブのピン留めを切り替えます。 |
+
+### ナビゲーション {#navigation}
+
+| 操作 | macOS | Windows / Linux | 備考 |
+| --- | --- | --- | --- |
+| Go Back | `⌘[`、`⌘←`、`⌃-`、または`BrowserBack` | `Alt+←`または`BrowserBack` | 移動したタブ、ワークスペース、タブ内の場所の履歴を1つ前に戻ります。macOSでは、`⌘←`はテキスト入力欄、エディター、ターミナル以外の場所で機能します。 |
+| Go Forward | `⌘]`、`⌘→`、`⌃⇧-`、または`BrowserForward` | `Alt+→`または`BrowserForward` | ナビゲーション履歴を1つ先に進みます。macOSでは、`⌘→`はテキスト入力欄、エディター、ターミナル以外の場所で機能します。 |
+| Show Navigation History… | Unbound | Unbound | ナビゲーション履歴の一覧を開きます。マウスで開く場合は、タイトルバーの**Go Back**または**Go Forward**を右クリックまたは長押しします。 |
+
+`BrowserBack`と`BrowserForward`は、FirefoxでLeapMuxを使用している場合を除き、すべての環境で機能します。マウスの戻るボタンと進むボタンは、すべてのプラットフォームで機能します。WindowsとLinuxでは、ターミナルにフォーカスがあると、`Ctrl+[`と`Ctrl+]`がターミナルに渡されます。ナビゲーション履歴で復元される内容については、「[履歴を戻る・進む](/docs/workspace/tabs/#navigate-back-and-forward)」を参照してください。
 
 ### ランチャー {#launcher}
 
@@ -143,8 +154,8 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | --- | --- | --- | --- |
 | Split Tile Horizontally | `⌘\` | `Ctrl+\` | 上下の2行に分割します。 |
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | 左右の2列に分割します。 |
-| Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
-| Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
+| Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
 | Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | 作業中のエージェント、対応が必要な項目、アクティビティの集計を表示します。 |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | エージェントとターミナルのタブで使用できます。 |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | エージェントとターミナルのタブで使用できます。 |
@@ -180,7 +191,7 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
-| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | 直前の移動元の場所に戻ります。 |
+| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | チャット内で移動を始める前にいた場所に戻ります。 |
 | Send Message | Unbound | Unbound | メッセージを送信するキーを、もう1つ追加します。 |
 
 ### ターミナル {#terminal}
@@ -275,7 +286,7 @@ leapmux settings set keybindings '[
 
 ### ショートカットを1つの状況に限定する {#limit-a-shortcut-to-one-situation}
 
-エントリの`when`には、`"when": "activeTabType == \"terminal\" && !dialogOpen"`のような条件を指定できます。`when`がない場合、エントリは、そのコマンドの最初のデフォルトのキーの条件を使用します。`&&`、`||`、`!`、`==`、`!=`と、括弧を使用できます。
+エントリの`when`には、`"when": "activeTabType == \"terminal\" && !dialogOpen"`のような条件を指定できます。`when`がない場合、エントリは、そのコマンドのデフォルトの条件を使用します。`&&`、`||`、`!`、`==`、`!=`と、括弧を使用できます。
 
 | 名前 | 値 |
 | --- | --- |
@@ -300,6 +311,7 @@ leapmux settings set keybindings '[
 | --- | --- |
 | アプリとワークスペース | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal`、`app.newAutomation` |
 | タブ | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1`～`app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
+| ナビゲーション | `app.goBack`、`app.goForward`、`app.showNavigationHistory` |
 | ランチャー | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | レイアウトと表示 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | ファイル | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |

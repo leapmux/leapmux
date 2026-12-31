@@ -3,7 +3,7 @@ title: "Abas de navegador"
 description: "Abra uma página da web interativa ao lado dos seus agentes, use-a ou veja um agente usá-la, pergunte sobre um elemento e faça login quando um agente precisar."
 type: docs
 weight: 10
-source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
+source_blob: 4d8bc028c09072327184ded419204e63af3933bc
 ---
 
 Uma **aba de navegador** mostra uma página da web interativa ao lado dos seus agentes. Você e seus agentes compartilham a página: um lado a controla, e o outro acompanha. O navegador roda na máquina do seu agente, portanto `localhost` é essa máquina. O servidor de desenvolvimento de um agente abre sem um túnel, mesmo em uma máquina remota.
@@ -30,6 +30,7 @@ O endereço pode ser uma porta, um host ou uma URL completa. Sem `http://` ou `h
 Enquanto você controla a aba, a página recebe seus cliques e teclas, e as ações de copiar e colar usam a sua própria área de transferência.
 
 - **Várias páginas:** Uma aba de navegador pode ter até 16 páginas. Um link que abre uma nova janela adiciona uma página. Alterne entre as páginas no menu **Pages**, que mostra a página atual, como `p1`.
+- **Voltar e avançar:** Enquanto uma aba de navegador está em foco, **Go Back** e **Go Forward** percorrem primeiro o histórico da própria página e, em seguida, continuam no seu [histórico de navegação do LeapMux](/docs/workspace/tabs/#navigate-back-and-forward).
 - **Testar um layout para celular:** Abra **Viewport Size** e escolha **390 × 844**. Com **Fit to Pane**, a página volta a acompanhar o tamanho do tile.
 - **Duas contas ao mesmo tempo:** Cada aba de navegador efêmera tem os próprios cookies. Faça login com uma conta diferente em cada aba ou use um perfil persistente, conforme descrito abaixo.
 - **Arquivos:** Quando a página pedir um arquivo, escolha um em **From this device** ou **From Artifacts**. Você pode fornecer no máximo 8 arquivos por vez e 15 MiB no total.

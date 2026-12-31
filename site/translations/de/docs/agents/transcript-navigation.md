@@ -3,7 +3,7 @@ title: "Eine Stelle in einem langen Chat finden"
 description: "Ihre Prompts, die Fehler und die erste neue Nachricht in einem langen Chat finden: mit der Kopfzeile, der Gliederung, der Scroll-Leiste und Tastenkürzeln."
 type: docs
 weight: 6
-source_blob: 100adcc0e3ec3b833a4cd99cec89b9c3ec05291d
+source_blob: 67830f5eed1132d9766cb66a1cff778487a7629e
 ---
 
 Diese Seite zeigt, wie Sie in einem langen Chat eine Stelle finden: einen Ihrer Prompts, einen Fehler oder die erste Nachricht, die für Sie neu ist. Das alles funktioniert für den ganzen Chat, auch für alte Nachrichten, die der Browser noch nicht geladen hat.
@@ -17,7 +17,7 @@ LeapMux markiert die wichtigen Stellen eines Chats. Eine markierte Stelle ist ei
 Die Kopfzeile über dem Chat zeigt den Prompt, zu dem die Nachrichten auf dem Bildschirm gehören. Wenn auf einen Prompt mehrere Durchgänge folgten, zeigt sie auch den Durchgang, zum Beispiel `turn 2 of 3`. An ihrem rechten Ende befinden sich drei Schaltflächen:
 
 - **Previous Prompt** (Pfeil nach oben) und **Next Prompt** (Pfeil nach unten) gehen jeweils einen Prompt zurück oder weiter. Die Tastenkürzel sind `⌥⌘↑` / `Ctrl+Alt+↑` und `⌥⌘↓` / `Ctrl+Alt+↓`. Nach dem letzten Prompt führt der Pfeil nach unten zum Ende des Chats.
-- **Go Back in Chat** (gebogener Pfeil, `⌥⌘B` / `Ctrl+Alt+B`) kehrt zu der Stelle vor Ihrem letzten Sprung zurück. Der Pfeil ist blaugrün, wenn es eine Stelle gibt, zu der Sie zurückkehren können.
+- **Go Back in Chat** (gebogener Pfeil, `⌥⌘B` / `Ctrl+Alt+B`) kehrt zu der Stelle zurück, an der Sie waren, bevor Sie begonnen haben, durch den Chat zu springen, während das globale **Go Back** (`⌘[` / `Alt+←`) jeweils einen Sprung zurückgeht. **Go Back in Chat** ist blaugrün, wenn es eine Stelle gibt, zu der Sie zurückkehren können.
 
 Mit `⌥⌘E` / `Ctrl+Alt+E` springen Sie zum nächsten Fehler. Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle Tastenkürzel für einen Chat auf und erklärt, wie Sie sie ändern.
 

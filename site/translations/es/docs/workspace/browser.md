@@ -3,7 +3,7 @@ title: "Pestañas de navegador"
 description: "Abra una página web en vivo junto a sus agentes, úsela o vea cómo la usa un agente, pregunte sobre un elemento e inicie sesión cuando un agente lo necesite."
 type: docs
 weight: 10
-source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
+source_blob: 4d8bc028c09072327184ded419204e63af3933bc
 ---
 
 Una **pestaña de navegador** muestra una página web en vivo junto a sus agentes. Usted y sus agentes comparten la página: una parte la controla y la otra observa. El navegador se ejecuta en la máquina de su agente, por lo que `localhost` es esa máquina. El servidor de desarrollo de un agente se abre sin un túnel, también en una máquina remota.
@@ -30,6 +30,7 @@ La dirección puede ser un puerto, un host o una URL completa. Sin `http://` ni 
 Mientras usted controla la pestaña, la página recibe sus clics y sus teclas, y las acciones de copiar y pegar usan el portapapeles de su dispositivo.
 
 - **Varias páginas:** Una pestaña de navegador contiene hasta 16 páginas. Un enlace que abre una ventana nueva añade una página. Cambie de página en el menú **Pages**, que muestra la página actual, como `p1`.
+- **Retroceder y avanzar:** Mientras una pestaña de navegador tiene el foco, **Go Back** y **Go Forward** recorren primero el historial propio de la página y después continúan por su [historial de navegación de LeapMux](/docs/workspace/tabs/#navigate-back-and-forward).
 - **Probar un diseño para teléfonos:** Abra **Viewport Size** y seleccione **390 × 844**. Con **Fit to Pane**, la página vuelve a adaptarse al tamaño del tile.
 - **Dos cuentas a la vez:** Cada pestaña de navegador efímera tiene sus propias cookies. Inicie sesión con una cuenta distinta en cada pestaña, o use un perfil persistente como se explica más abajo.
 - **Archivos:** Cuando la página solicite un archivo, elija uno con **From this device** o con **From Artifacts**. Puede adjuntar como máximo 8 archivos a la vez, con 15 MiB en total.

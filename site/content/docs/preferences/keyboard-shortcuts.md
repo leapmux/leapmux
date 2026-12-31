@@ -148,7 +148,7 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | Go Forward | `⌘]`, `⌘→`, `⌃⇧-`, or `BrowserForward` | `Alt+→` or `BrowserForward` | Steps forward through navigation history. On macOS, `⌘→` works outside text fields, editors, and terminals. |
 | Show Navigation History… | Unbound | Unbound | Opens the navigation history list. Right-click or press and hold **Go Back** or **Go Forward** in the title bar to open it with the mouse. |
 
-`BrowserBack` and `BrowserForward` work on every platform except Firefox in a web browser. Mouse Back and Forward buttons work on every platform. On Windows and Linux, `Ctrl+[` and `Ctrl+]` pass through to a focused terminal.
+`BrowserBack` and `BrowserForward` work everywhere except when running LeapMux in Firefox. Mouse Back and Forward buttons work on every platform. On Windows and Linux, `Ctrl+[` and `Ctrl+]` pass through to a focused terminal. See [Navigate back and forward](/docs/workspace/tabs/#navigate-back-and-forward) for what navigation history restores.
 
 ### Launcher
 
