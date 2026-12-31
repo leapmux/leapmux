@@ -73,7 +73,7 @@ func sendSearchContextError(parentCtx, searchCtx context.Context, sender channel
 	return true
 }
 
-func walkSearchDir(ctx context.Context, rootPath string, skipSymlinks bool, truncated *bool, visit func(p, slashRel string, d fs.DirEntry) error) error {
+func walkSearchDir(ctx context.Context, rootPath string, skipSymlinks, excludeHidden bool, truncated *bool, visit func(p, slashRel string, d fs.DirEntry) error) error {
 	walked := 0
 	return filepath.WalkDir(rootPath, func(p string, d fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
@@ -88,9 +88,12 @@ func walkSearchDir(ctx context.Context, rootPath string, skipSymlinks bool, trun
 			return nil
 		}
 		if d.IsDir() {
-			if p != rootPath && shouldSkipSearchDir(d.Name()) {
+			if p != rootPath && (shouldSkipSearchDir(d.Name()) || (excludeHidden && strings.HasPrefix(d.Name(), "."))) {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if excludeHidden && strings.HasPrefix(d.Name(), ".") {
 			return nil
 		}
 		if skipSymlinks && d.Type()&os.ModeSymlink != 0 {
@@ -243,7 +246,7 @@ func (svc *Service) handleSearchFiles(parentCtx context.Context, _ channel.Calle
 			return
 		}
 	} else {
-		walkErr := walkSearchDir(ctx, rootPath, true, &truncated, func(p, slashRel string, d fs.DirEntry) error {
+		walkErr := walkSearchDir(ctx, rootPath, true, false, &truncated, func(p, slashRel string, d fs.DirEntry) error {
 			return scanFile(p, slashRel, d.Name())
 		})
 		if walkErr != nil && !errors.Is(walkErr, errSearchLimitReached) {
@@ -282,10 +285,37 @@ func (svc *Service) handleGlobFiles(parentCtx context.Context, _ channel.Caller,
 		return
 	}
 
-	matchFn, err := compileGlobPattern(pattern)
-	if err != nil {
-		sendInvalidArgument(sender, fmt.Sprintf("invalid glob pattern: %v", err))
-		return
+	ignoreCase := r.GetIgnoreCase()
+	excludeHidden := r.GetExcludeHidden()
+	var matchFn func(string) bool
+	if r.GetLiteral() {
+		needle := pattern
+		if ignoreCase {
+			needle = strings.ToLower(needle)
+		}
+		matchFn = func(candidate string) bool {
+			if ignoreCase {
+				candidate = strings.ToLower(candidate)
+			}
+			return strings.Contains(candidate, needle)
+		}
+	} else {
+		globPattern := pattern
+		if ignoreCase {
+			globPattern = strings.ToLower(globPattern)
+		}
+		compiled, err := compileGlobPattern(globPattern)
+		if err != nil {
+			sendInvalidArgument(sender, fmt.Sprintf("invalid glob pattern: %v", err))
+			return
+		}
+		if ignoreCase {
+			matchFn = func(candidate string) bool {
+				return compiled(strings.ToLower(candidate))
+			}
+		} else {
+			matchFn = compiled
+		}
 	}
 	hasSlash := strings.Contains(pattern, "/")
 
@@ -301,9 +331,9 @@ func (svc *Service) handleGlobFiles(parentCtx context.Context, _ channel.Caller,
 
 	var paths []string
 	truncated := false
-	walkErr := walkSearchDir(ctx, rootPath, false, &truncated, func(_ string, slashRel string, d fs.DirEntry) error {
+	walkErr := walkSearchDir(ctx, rootPath, false, excludeHidden, &truncated, func(_ string, slashRel string, d fs.DirEntry) error {
 		matched := matchFn(slashRel)
-		if !matched && !hasSlash {
+		if !matched && !hasSlash && !r.GetLiteral() {
 			matched = matchFn(d.Name())
 		}
 		if !matched {

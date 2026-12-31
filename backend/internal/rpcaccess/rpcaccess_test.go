@@ -143,7 +143,11 @@ func TestLookupKeepsAnAbsentAccessOptionAbsent(t *testing.T) {
 // Automation. The calls of the memory and of the Automations come from the descriptor, so the test also covers a
 // new one.
 func TestMetadataOnlyLogging_TheMemoryTheTitlesAndTheAutomations(t *testing.T) {
-	private := []string{leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure, leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure}
+	private := []string{
+		leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure,
+		leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure,
+		leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure,
+	}
 	for _, procedure := range private {
 		_, ok := Lookup(procedure)
 		require.True(t, ok, procedure)

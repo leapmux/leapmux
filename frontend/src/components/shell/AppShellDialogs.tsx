@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
+import type { ArchivedPreviewDialogProps, ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { BusyTabConfirmState } from './BusyTabCloseDialog'
 import type { PaletteContent } from './commandPalette'
 import type { LastTabConfirmState } from './LastTabCloseDialog'
@@ -270,6 +270,8 @@ interface AppShellDialogsProps {
   messageContext?: ((workerId: string, agentId: string) => MessageContextResolver | undefined) | undefined
   onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => boolean | Promise<boolean>) | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
+  draftCommentJump?: ArchivedPreviewDialogProps['draftCommentJump']
+  onDraftCommentJumpConsumed?: ((nonce: number) => void) | undefined
 }
 
 /** Identifies one mounted dialog even when a caller reuses its payload. */
@@ -683,6 +685,8 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               messageContext={props.messageContext}
               onRevealOrigin={props.onRevealArtifactOrigin}
               onActivateLocalLink={props.onActivateLocalLink}
+              draftCommentJump={props.draftCommentJump}
+              onDraftCommentJumpConsumed={props.onDraftCommentJumpConsumed}
             />
           )
         }}

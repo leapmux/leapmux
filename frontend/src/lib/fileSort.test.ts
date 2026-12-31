@@ -129,6 +129,7 @@ describe('compareNames locale independence', () => {
 describe('parseFileSortOrder', () => {
   it('accepts a well-formed value', () => {
     expect(parseFileSortOrder({ key: 'size', direction: 'desc' })).toEqual({ key: 'size', direction: 'desc' })
+    expect(parseFileSortOrder({ key: 'review-risk', direction: 'desc' })).toEqual({ key: 'review-risk', direction: 'desc' })
   })
 
   it.each([
@@ -154,12 +155,15 @@ describe('parseFileSortOrder', () => {
 describe('sort labels', () => {
   it('names each criterion', () => {
     expect(sortKeyLabel('modified')).toBe('Last modified')
+    expect(sortKeyLabel('review-risk')).toBe('Review Risk')
   })
 
   it('adapts the direction label to the criterion', () => {
     expect(sortDirectionLabel('name', 'asc')).toBe('A → Z')
     expect(sortDirectionLabel('modified', 'desc')).toBe('Newest first')
     expect(sortDirectionLabel('size', 'asc')).toBe('Smallest first')
+    expect(sortDirectionLabel('review-risk', 'desc')).toBe('Highest risk first')
+    expect(sortDirectionLabel('review-risk', 'asc')).toBe('Lowest risk first')
   })
 })
 
@@ -171,7 +175,7 @@ describe('makeFileComparator', () => {
       { name: 'yak.txt', size: 5, modTime: '2026-02-01T00:00:00Z' },
       { name: 'zulu', isDir: true },
     ]
-    for (const key of ['name', 'modified', 'size', 'type'] as const) {
+    for (const key of ['name', 'modified', 'size', 'type', 'review-risk'] as const) {
       for (const direction of ['asc', 'desc'] as const) {
         const names = sorted(entries, order(key, direction))
         expect(names.slice(0, 2).toSorted(), `${key}/${direction}`).toEqual(['alpha', 'zulu'])
@@ -326,6 +330,36 @@ describe('makeFileComparator', () => {
       { name: 'b.txt' },
       { name: 'a.txt' },
     ], order('name'))).toEqual(['a.txt', 'b.txt'])
+  })
+
+  it('sorts by review risk when provided and falls back to name when absent', () => {
+    const entries: (Entry & { risk: number })[] = [
+      { name: 'docs/readme.md', risk: 1 },
+      { name: 'schema.sql', risk: 10 },
+      { name: 'a.ts', risk: 5 },
+      { name: 'b.ts', risk: 5 },
+    ]
+    const riskFields: FileSortFields<Entry & { risk: number }> = {
+      ...FIELDS,
+      compareReviewRisk: (a, b) => a.risk - b.risk,
+    }
+    expect(entries.toSorted(makeFileComparator(order('review-risk', 'desc'), riskFields)).map(e => e.name)).toEqual([
+      'schema.sql',
+      'a.ts',
+      'b.ts',
+      'docs/readme.md',
+    ])
+    expect(entries.toSorted(makeFileComparator(order('review-risk', 'asc'), riskFields)).map(e => e.name)).toEqual([
+      'docs/readme.md',
+      'a.ts',
+      'b.ts',
+      'schema.sql',
+    ])
+    // Without compareReviewRisk, falls back to name ascending.
+    expect(sorted([
+      { name: 'z.ts' },
+      { name: 'a.ts' },
+    ], order('review-risk', 'desc'))).toEqual(['a.ts', 'z.ts'])
   })
 
   it('is antisymmetric, so the order does not depend on the input order', () => {

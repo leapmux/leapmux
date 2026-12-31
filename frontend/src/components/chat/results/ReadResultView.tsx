@@ -1,4 +1,4 @@
-import type { SelectedLineRange, SupportedLanguages } from '@pierre/diffs'
+import type { LineAnnotation, SelectedLineRange, SupportedLanguages } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../model/readFileResult'
 import type { MarkdownRenderContext } from '../renderContext'
@@ -6,7 +6,14 @@ import type { RenderReadiness } from '../renderReadiness'
 import type { TextDisplayLimits } from '../safeTextDisplay'
 import type { LineRange } from '~/lib/linkFragments'
 import type { PierreFileContents } from '~/lib/pierreSurface'
+import { getLineAnnotationName } from '@pierre/diffs'
 import { createEffect, createMemo, For, onCleanup, Show, untrack } from 'solid-js'
+import {
+  PlainCodeAnnotationSlot,
+  sameSlotNames,
+  uniqueAnnotationSlotNames,
+  usePierreAnnotationSlots,
+} from '~/components/chat/pierreAnnotationSlots'
 import { stripAnsiPrefix } from '~/lib/ansiControls'
 import { joinClassNames } from '~/lib/classNames'
 import { guessLanguage } from '~/lib/languageMap'
@@ -174,6 +181,29 @@ export function mapLineRangeToPierreRows(
   return { start: startRow, end: endRow }
 }
 
+function applyFileCommentedGutter(
+  fileContainer: HTMLElement,
+  shownLines: readonly NumberedFileLine[],
+  commentedLines: ReadonlySet<number> | undefined,
+  hadCommented: boolean,
+): boolean {
+  const hasCommented = Boolean(commentedLines && commentedLines.size > 0)
+  if (!hasCommented && !hadCommented)
+    return false
+  const shadow = fileContainer.shadowRoot
+  if (!shadow)
+    return hadCommented
+  if (!hasCommented && shadow.querySelector('[data-commented-line]') === null)
+    return false
+  const numCols = shadow.querySelectorAll<HTMLElement>('[data-column-number]')
+  for (let i = 0; i < numCols.length; i++) {
+    const col = numCols[i]!
+    const lineNum = shownLines[i]?.num ?? null
+    setBooleanAttribute(col, 'data-commented-line', lineNum !== null && commentedLines?.has(lineNum) === true)
+  }
+  return hasCommented
+}
+
 function PierreReadBody(props: {
   file: PierreFileContents
   lines: readonly NumberedFileLine[]
@@ -184,6 +214,9 @@ function PierreReadBody(props: {
   prePaint: boolean
   selectedLines: () => LineRange | null | undefined
   selectableLines: () => boolean
+  lineAnnotations: readonly LineAnnotation[] | undefined
+  renderAnnotationSlot: ((slotName: string) => JSX.Element) | undefined
+  commentedLines: ReadonlySet<number> | undefined
   /** `endLine` is the line where the drag ended, which the selection toolbar shows at. */
   onUserSelectLines: (range: LineRange | null, endLine: number | undefined) => void
   onHostRef: (el: HTMLElement | undefined) => void
@@ -194,6 +227,10 @@ function PierreReadBody(props: {
   const host = createPierrePrePaintHost(() => props.prePaint)
   untrack(() => props.onHostRef(host))
   onCleanup(() => props.onHostRef(undefined))
+
+  const slotNames = createMemo(() => uniqueAnnotationSlotNames(props.lineAnnotations), [], { equals: sameSlotNames })
+  let hadCommentedGutter = false
+  usePierreAnnotationSlots(host, 'pierre-file-annotations', slotNames, () => props.renderAnnotationSlot)
 
   const metadataByCacheKey = new Map<string, ReadDomMetadata>()
   let lastReconciled: ({ key: string } & ReadDomMetadata) | null = null
@@ -237,6 +274,7 @@ function PierreReadBody(props: {
   const surface = createPierreFileSurface({
     container: () => host,
     file: () => props.file,
+    lineAnnotations: () => props.lineAnnotations,
     options: () => ({
       overflow: 'wrap',
       disableLineNumbers: false,
@@ -261,6 +299,7 @@ function PierreReadBody(props: {
         : metadataByCacheKey.get(renderedKey)
       if (meta !== undefined) {
         reconcilePierreFileDom(fileContainer, meta.lines, meta.lineNumWidth, meta.outputPreview)
+        hadCommentedGutter = applyFileCommentedGutter(fileContainer, meta.lines, untrack(() => props.commentedLines), hadCommentedGutter)
         lastReconciled = { key: renderedKey, ...meta }
         rememberMetadata(renderedKey, meta)
       }
@@ -272,6 +311,10 @@ function PierreReadBody(props: {
         fileContainer.getAttribute('data-pierre-highlighted') === 'true',
       )
     },
+  })
+
+  createEffect(() => {
+    hadCommentedGutter = applyFileCommentedGutter(host, props.lines, props.commentedLines, hadCommentedGutter)
   })
 
   // Keep programmatic line selection synchronized with Pierre's Shadow DOM.
@@ -330,8 +373,12 @@ function PlainReadBody(props: {
   cutLongLines: boolean
   selectedLines?: LineRange | null | undefined
   selectableLines?: boolean | undefined
+  lineAnnotations?: readonly LineAnnotation[] | undefined
+  renderAnnotationSlot?: ((slotName: string) => JSX.Element) | undefined
+  commentedLines?: ReadonlySet<number> | undefined
   onGutterClick?: ((lineNum: number, shiftKey: boolean) => void) | undefined
 }): JSX.Element {
+  const slotNameSet = createMemo(() => new Set(uniqueAnnotationSlotNames(props.lineAnnotations)))
   const rowCellsByLineNum = new Map<number, { gutter?: HTMLElement, content?: HTMLElement }>()
   let markedNodes: HTMLElement[] = []
 
@@ -430,41 +477,52 @@ function PlainReadBody(props: {
               }
             })
           }
+          const slotName = line.num !== null
+            ? getLineAnnotationName({ lineNumber: line.num })
+            : undefined
           return (
-            <div class={plainCodeRow} data-plain-row="">
-              <div
-                ref={el => registerCell('gutter', el)}
-                class={joinClassNames(codeViewLineNumber, isElision ? codeViewElision : undefined)}
-                data-gutter=""
-                data-gutter-line-num={line.num ?? undefined}
-                data-elision-row={isElision
-                  ? ''
-                  : undefined}
-              >
-                <span class={plainCodeGutterNumber}>
-                  {isElision
+            <>
+              <div class={plainCodeRow} data-plain-row="">
+                <div
+                  ref={el => registerCell('gutter', el)}
+                  class={joinClassNames(codeViewLineNumber, isElision ? codeViewElision : undefined)}
+                  data-gutter=""
+                  data-gutter-line-num={line.num ?? undefined}
+                  data-commented-line={line.num !== null && props.commentedLines?.has(line.num) ? '' : undefined}
+                  data-elision-row={isElision
                     ? ''
-                    : String(line.num)}
-                </span>
+                    : undefined}
+                >
+                  <span class={plainCodeGutterNumber}>
+                    {isElision
+                      ? ''
+                      : String(line.num)}
+                  </span>
+                </div>
+                <div
+                  ref={el => registerCell('content', el)}
+                  class={joinClassNames(codeViewContent, isElision ? codeViewElision : undefined)}
+                  data-plain-line=""
+                  data-line-num={line.num ?? undefined}
+                  data-elision-row={isElision
+                    ? ''
+                    : undefined}
+                  data-tool-output-preview={props.outputPreview ? '' : undefined}
+                >
+                  {formatted().text === '' && !formatted().cut
+                    ? '\n'
+                    : formatted().text}
+                  {formatted().cut
+                    ? <span class={plainCodeExpandLine} aria-hidden="true" />
+                    : null}
+                </div>
               </div>
-              <div
-                ref={el => registerCell('content', el)}
-                class={joinClassNames(codeViewContent, isElision ? codeViewElision : undefined)}
-                data-plain-line=""
-                data-line-num={line.num ?? undefined}
-                data-elision-row={isElision
-                  ? ''
-                  : undefined}
-                data-tool-output-preview={props.outputPreview ? '' : undefined}
-              >
-                {formatted().text === '' && !formatted().cut
-                  ? '\n'
-                  : formatted().text}
-                {formatted().cut
-                  ? <span class={plainCodeExpandLine} aria-hidden="true" />
-                  : null}
-              </div>
-            </div>
+              <PlainCodeAnnotationSlot
+                slotName={slotName}
+                slotNames={slotNameSet()}
+                renderAnnotationSlot={props.renderAnnotationSlot}
+              />
+            </>
           )
         }}
       </For>
@@ -489,6 +547,9 @@ export function ReadResultView(props: {
   selectedLines?: LineRange | null | undefined
   selectableLines?: boolean | undefined
   onUserSelectLines?: ((range: LineRange | null, anchorRect: () => DOMRect | null) => void) | undefined
+  lineAnnotations?: readonly LineAnnotation[] | undefined
+  renderAnnotationSlot?: ((slotName: string) => JSX.Element) | undefined
+  commentedLines?: ReadonlySet<number> | undefined
   scrollToLine?: { line: number, nonce: number } | undefined
   scrollClearancePx?: number | undefined
   onProgrammaticScroll?: (() => void) | undefined
@@ -660,6 +721,9 @@ export function ReadResultView(props: {
             cutLongLines={!pierre.unavailable()}
             selectedLines={props.selectedLines}
             selectableLines={props.selectableLines}
+            lineAnnotations={props.lineAnnotations}
+            renderAnnotationSlot={props.renderAnnotationSlot}
+            commentedLines={props.commentedLines}
             onGutterClick={handlePlainGutterClick}
           />
         </Show>
@@ -675,6 +739,9 @@ export function ReadResultView(props: {
               prePaint={!pierre.revealed()}
               selectedLines={() => props.selectedLines}
               selectableLines={() => props.selectableLines === true}
+              lineAnnotations={props.lineAnnotations}
+              renderAnnotationSlot={props.renderAnnotationSlot}
+              commentedLines={props.commentedLines}
               onUserSelectLines={handlePierreUserSelect}
               onHostRef={(el) => {
                 pierreHostEl = el

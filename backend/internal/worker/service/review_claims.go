@@ -3,21 +3,15 @@ package service
 import (
 	"errors"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/id"
-	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
 // reviewClaimDuration is longer than a send takes. When a client disappears during one, nobody
 // can send or change its comments for this time.
 const reviewClaimDuration = time.Minute
-
-// reviewInputIDs is how many input IDs a claim offers. The second one serves a message that
-// somebody removed from the queue of the agent, and each further one a repetition of that.
-const reviewInputIDs = 3
 
 var (
 	errReviewClaimed       = errors.New("another client sends these comments")
@@ -97,21 +91,4 @@ func (c *reviewClaims) release(claimID string) {
 			delete(c.held, comment)
 		}
 	}
-}
-
-// reviewMessageInputIDs derives the input IDs for the message that holds the comments. The same
-// comments with the same text, for the same agent, always give the same IDs. So the queue of the
-// agent recognizes a message that another device or an earlier attempt already sent.
-func reviewMessageInputIDs(agentID, branch string, comments []db.ReviewDraftComment) []string {
-	parts := []string{agentID, branch}
-	for _, comment := range comments {
-		parts = append(parts, comment.ID, comment.FilePath,
-			strconv.FormatInt(comment.StartLine, 10), strconv.FormatInt(comment.EndLine, 10), comment.Side.String(),
-			comment.QuotedHunk, comment.Body)
-	}
-	inputIDs := make([]string, reviewInputIDs)
-	for i := range inputIDs {
-		inputIDs[i] = id.Derive("leapmux review message", append(slices.Clone(parts), strconv.Itoa(i+1))...)
-	}
-	return inputIDs
 }

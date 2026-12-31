@@ -3,7 +3,7 @@ title: "Dateien und Diffs"
 description: "Sehen Sie Änderungen eines Agents, vergleichen Sie Dateiversionen, senden Sie ihm Zeilen mit Kommentar und öffnen Sie Markdown, Bilder und HTML als Vorschau."
 type: docs
 weight: 8
-source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 Der Abschnitt **Files** der rechten Seitenleiste zeigt den Ordner des aktiven Tabs auf dem Rechner, auf dem dieser Tab läuft. Verwenden Sie ihn, um zu sehen, was ein Agent geändert hat, um eine Datei zu lesen und um dem Agent Zeilen mit einem Kommentar zurückzusenden.
@@ -13,11 +13,11 @@ Sie können hier keine Datei bearbeiten. Bitten Sie einen Agent darum oder verwe
 ## Sehen, was ein Agent geändert hat {#see-what-an-agent-changed}
 
 1. Wählen Sie den Tab des Agents aus. **Files** zeigt dann den Ordner dieses Agents.
-2. Wählen Sie oben im Abschnitt **Changed**. Die Liste zeigt jede Datei, die vom letzten Commit abweicht, und jede neue Datei.
+2. Wählen Sie oben im Abschnitt **Changes**. Die Liste zeigt jede Datei, die vom letzten Commit abweicht, und jede neue Datei.
 3. Klicken Sie auf eine Datei. Sie öffnet sich in einem Tab als Diff zwischen dem letzten Commit (`HEAD`) und der Datei auf dem Datenträger.
 4. Klicken Sie auf **Split**, um die beiden Versionen nebeneinander zu sehen, oder auf **Unified**, um sie in einer Spalte zu sehen. **Preferences → Appearance → Diff view** legt das Layout der nächsten Diffs fest, die Sie öffnen.
 
-{{< screenshot src="file-browser-diff" alt="Der Abschnitt Files mit dem Filter Changed, der drei geänderte Dateien mit der Anzahl der hinzugefügten und gelöschten Zeilen auflistet. Daneben ist ein Diff von backoff.go geöffnet." caption="Der Filter Changed listet die Dateien auf, die vom letzten Commit abweichen. Ein Klick öffnet den Diff." >}}
+{{< screenshot src="file-browser-diff" alt="Der Abschnitt Files mit dem Filter Changes, der drei geänderte Dateien mit der Anzahl der hinzugefügten und gelöschten Zeilen auflistet. Daneben ist ein Diff von backoff.go geöffnet." caption="Der Filter Changes listet die Dateien auf, die vom letzten Commit abweichen. Ein Klick öffnet den Diff." >}}
 
 Der Diff folgt der Datei: Wenn der Agent die Datei noch einmal ändert, zeigt der geöffnete Tab die neue Version.
 
@@ -25,15 +25,15 @@ Wie Sie eine Änderung von Anfang bis Ende prüfen, einschließlich des Commits,
 
 ### Gestagte und nicht gestagte Änderungen {#staged-and-unstaged-changes}
 
-Der Filter, den Sie oben im Abschnitt auswählen, legt fest, was ein Klick öffnet:
+Der Filter, den Sie oben im Abschnitt auswählen, legt fest, was ein Klick öffnet. **Branch** und **Changes** zeigen die aktuelle Anzahl der Dateien:
 
 | Filter | Dateien in der Liste | Ein Klick öffnet |
 | --- | --- | --- |
 | **All** | Jede Datei | Die Datei, wie sie auf dem Datenträger vorliegt |
 | **Branch** | Dateien, die vom Basis-Branch abweichen: Commits, nicht committete Änderungen und neue Dateien | Die Ausgangsversion des Branches im Vergleich mit der Datei auf dem Datenträger |
-| **Changed** | Dateien mit beliebigen Änderungen und neue Dateien | `HEAD` im Vergleich mit der Datei auf dem Datenträger |
-| **Staged** | Dateien mit gestagten Änderungen | `HEAD` im Vergleich mit der gestagten Kopie |
-| **Unstaged** | Dateien mit Änderungen, die nicht gestaged sind | `HEAD` im Vergleich mit der Datei auf dem Datenträger |
+| **Changes** | Dateien mit nicht committeten Änderungen und neue Dateien | `HEAD` im Vergleich mit der Datei auf dem Datenträger |
+
+Wenn das Repository gestagte Änderungen enthält, zeigt **Changes** unter der Filterleiste die Schaltflächen **All**, **Staged** und **Unstaged**. **Staged** zeigt nur gestagte Dateien und öffnet `HEAD` im Vergleich mit der gestagten Kopie; **Unstaged** zeigt nur nicht gestagte Dateien und öffnet `HEAD` im Vergleich mit der Datei auf dem Datenträger.
 
 Im Tab zeigt **Base** die Ausgangsversion des Branches, **HEAD** die zuletzt committete Version und **Working** die Datei auf dem Datenträger.
 
@@ -46,12 +46,12 @@ Wenn eine Datei sowohl gestagte als auch nicht gestagte Änderungen enthält, er
 Wählen Sie **Branch**, wenn ein Agent seine Arbeit committet. Der Text über der Liste zeigt die Anzahl der Dateien und den Basis-Branch, zum Beispiel **4 changed since main**. Klicken Sie darauf, um [einen anderen Basis-Branch zu wählen](/docs/guides/review-a-change/#choose-the-base-branch).
 
 - **Mark Viewed** (als angesehen markieren) über einem Diff markiert eine Datei, die Sie gelesen haben. Die Markierung gilt für den Inhalt, den die Datei jetzt hat. Nach der nächsten Änderung zeigt der Tab der Datei **Changed since last review**, und **Since Last Review** zeigt nur diese Änderung.
-- Die Liste zeigt zu jeder Datei den Pfad innerhalb des Repositorys, ohne Ordnerbaum. Die Reihenfolge ist auf eine Prüfung abgestimmt: zuerst Datenbankschemas und API-Definitionen, dann Build- und Lock-Dateien, danach Quellcode, Tests und Dokumente. **Tree View** zeigt die Ordner.
-- Mit **Comment** in der Symbolleiste einer Auswahl schreiben Sie einen Kommentarentwurf zu den Zeilen. Die Schaltfläche unter der Datei sendet die Entwürfe aller Dateien in einer einzigen Nachricht.
+- Sowohl **Branch** als auch **Changes** starten in **Tree View** und teilen sich den Umschalter zwischen **Tree View** und **Flat List**. In **Branch** sortiert **Sort By → Review Risk** Dateien für eine Prüfung: zuerst Datenbankschemas und API-Definitionen, dann Build- und Lock-Dateien, danach Quellcode, Tests und Dokumente.
+- Mit **Comment** in der Symbolleiste einer Auswahl schreiben Sie einen Kommentarentwurf in Markdown mit optionalen Dateianhängen für Diffs (auch über gelöschte und hinzugefügte Zeilen zusammen), Quelldateien, gerendertes Markdown, HTML-Vorschauen, Artefakte oder Chat-Nachrichten. Kommentare in Code und Diffs erscheinen inline unter den kommentierten Zeilen; Kommentare in gerendertem Text, Artefakten und Chat-Nachrichten erscheinen als Hervorhebung mit einer Markierung. Öffnen Sie **Drafts** in der Titelleiste oder unter einer Datei, um Ihre Entwürfe zu filtern, anzuspringen, zu bearbeiten oder an einen ausgewählten Agent zu senden.
 
-Ihre Markierungen und Entwürfe gehören zum Branch. Sie sehen beides auf jedem Gerät, und `leapmux git review` verwendet dieselben Markierungen und Entwürfe. Eine Änderung auf einem anderen Gerät oder auf der Befehlszeile erscheint sofort. Eine Prüfung setzt einen Branch voraus. Solange der Checkout keinen Branch hat (detached HEAD), können Sie daher keine Datei markieren und keinen Kommentar schreiben.
+Ihre Markierungen als angesehen gehören zum Branch, während Ihre Kommentarentwürfe im gesamten Workspace tabübergreifend erhalten bleiben – auch für Ordner außerhalb von Git und Checkouts ohne Branch (detached HEAD). Sie sehen beides auf jedem Gerät, und `leapmux git review` verwendet dieselben Branch-Kommentare und Markierungen. Eine Änderung auf einem anderen Gerät oder auf der Befehlszeile erscheint sofort. Das Markieren einer Datei als angesehen setzt weiterhin einen ausgecheckten Branch voraus, sodass **Mark Viewed** bei einem detached HEAD deaktiviert ist.
 
-{{< screenshot src="branch-review-comments" alt="Der Abschnitt Files mit dem Filter Branch, der 3 changed since main und 1 of 3 viewed anzeigt, neben einem Diff von backoff.go mit Mark Viewed, einem Kommentarentwurf zu den Zeilen 18–19 und der Schaltfläche Send 2 Review Comments." caption="Der Filter Branch listet jede auf dem Branch geänderte Datei auf, verfolgt Viewed-Markierungen und sammelt Kommentarentwürfe zum gemeinsamen Senden." >}}
+{{< screenshot src="branch-review-comments" alt="Der Abschnitt Files mit dem Filter Branch, der 3 changed since main und 1 of 3 viewed anzeigt, neben einem Diff von backoff.go mit Mark Viewed, einem Kommentarentwurf zu den Zeilen 18–19 und der Schaltfläche Send 2 Comments." caption="Der Filter Branch listet jede auf dem Branch geänderte Datei auf, verfolgt Viewed-Markierungen und sammelt Kommentarentwürfe zum gemeinsamen Senden." >}}
 
 ## Zeilen an einen Agent senden {#send-lines-to-an-agent}
 
@@ -67,6 +67,8 @@ Um auf eine ganze Datei zu verweisen, öffnen Sie ihr Menü **`⋯`** und wähle
 
 ## Eine Datei finden {#find-a-file}
 
+Tippen Sie in das Suchfeld über der Dateiliste, um in **All**, **Branch** oder **Changes** nach Dateiname oder Pfad zu filtern. In **All** findet die Suche auch passende Dateien in nicht geöffneten Ordnern; mit `Escape` leeren Sie den Filter.
+
 LeapMux liest den Ordner jedes Mal neu ein, wenn ein Agent einen Durchgang beendet. Um ihn zu einem anderen Zeitpunkt neu einzulesen, klicken Sie auf **Refresh** (`⌘R` / `Ctrl+R`).
 
 Alles Weitere erledigen die Symbole in der Kopfzeile des Abschnitts:
@@ -74,8 +76,8 @@ Alles Weitere erledigen die Symbole in der Kopfzeile des Abschnitts:
 - **Locate Active File** zeigt die Datei des aktiven Tabs im Baum.
 - **Collapse All** schließt alle Ordner.
 - **Hide Hidden Files** und **Show Hidden Files** (`⇧⌘H` / `Ctrl+Shift+H`) blenden Dateien wie `.env` aus und ein. Standardmäßig zeigt LeapMux sie an.
-- **Sort By** sortiert die Dateien nach Name, Änderungsdatum, Größe oder Typ.
-- **Flat List** und **Tree View** erscheinen, solange ein Filter aktiv ist.
+- **Sort By** sortiert die Dateien nach Name, Änderungsdatum, Größe, Typ oder (in **Branch**) **Review Risk**.
+- **Tree View** und **Flat List** wechseln die Ansicht von **Branch** und **Changes** und merken sich Ihre Auswahl für beide Tabs.
 
 Ein Agent kann [mehr als einen Ordner](/docs/agents/start-an-agent/) haben. In diesem Fall wählen Sie in einem Menü über dem Baum den Ordner aus, den **Files** zeigt.
 

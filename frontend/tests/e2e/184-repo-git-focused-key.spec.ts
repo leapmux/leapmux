@@ -72,7 +72,7 @@ test.describe('Repo git focused key alignment', () => {
     await expect(page.locator('[data-testid="files-filter-tab-bar"]')).toBeVisible()
     await expect(branchGroupRow(page)).toContainText('main')
 
-    await page.locator('[data-testid="files-filter-changed"]').click()
+    await page.locator('[data-testid="files-filter-changes"]').click()
     await expect(page.locator('[data-testid="git-diff-stats"]').first()).toBeVisible()
 
     await clickBranchMenuItem(branchGroupRow(page), 'Switch to Branch…')

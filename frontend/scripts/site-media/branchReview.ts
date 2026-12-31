@@ -61,10 +61,14 @@ async function addLineComment(page: Page, fromLine: number, toLine: number, text
   await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 10 })
   await page.mouse.up()
   await page.getByTestId('comment-selection-button').click()
-  await page.getByTestId('review-comment-input').fill(text)
-  await page.getByTestId('review-comment-save').click()
-  await waitFor('review comment form closed', async () => {
-    return (await page.getByTestId('review-comment-form').count()) === 0
+  const form = page.locator('[data-testid="inline-comment-composer"]:visible [data-testid="draft-comment-editor-form"]').first()
+  await form.waitFor({ state: 'visible', timeout: 10_000 })
+  const editor = form.locator('[contenteditable="true"]')
+  await editor.locator(':scope > :first-child').click()
+  await editor.fill(text)
+  await form.getByTestId('draft-comment-submit').click()
+  await waitFor('inline comment composer closed', async () => {
+    return (await page.locator('[data-testid="inline-comment-composer"]:visible').count()) === 0
   }, 10_000)
 }
 
@@ -118,6 +122,7 @@ export async function captureBranchReview(
       return Boolean(text && text.includes('3 changed since main'))
     }, 15_000)
 
+    await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
     const flatList = page.getByTestId('files-flat-list')
     await flatList.getByText('internal/handler/webhook.go').click()
     const markViewed = page.locator('[data-testid="review-mark-viewed"]:visible').first()
@@ -136,8 +141,8 @@ export async function captureBranchReview(
     await page.locator('[data-testid="diff-mode-toolbar"]:visible').first().waitFor({ state: 'visible', timeout: 15_000 })
     await addLineComment(page, 18, 19, 'Accept a random source or helper so unit tests can assert deterministic jitter bounds.', 'last')
 
-    await waitFor('Send 2 Review Comments button visible', async () => {
-      return page.getByRole('button', { name: 'Send 2 Review Comments' }).isVisible().catch(() => false)
+    await waitFor('Send 2 Comments button visible', async () => {
+      return page.getByRole('button', { name: 'Send 2 Comments' }).isVisible().catch(() => false)
     }, 10_000)
 
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())

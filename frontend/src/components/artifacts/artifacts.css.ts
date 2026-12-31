@@ -6,6 +6,7 @@ const ARTIFACT_CARD_BORDER_PX = 1
 const ARTIFACT_CARD_BODY_PAD = 'var(--space-3)'
 
 export const artifactCard = style({
+  position: 'relative',
   minWidth: 0,
   minHeight: 0,
   border: `${ARTIFACT_CARD_BORDER_PX}px solid var(--border)`,
@@ -422,6 +423,7 @@ export const artifactActionGhost = style([
 ])
 
 export const artifactOccurrenceFrame = style({
+  position: 'relative',
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-medium)',
   backgroundColor: 'var(--card)',
@@ -707,6 +709,7 @@ export const artifactDocumentContent = style({
 })
 
 export const artifactReaderBody = style({
+  position: 'relative',
   flex: 1,
   minWidth: 0,
   minHeight: 0,

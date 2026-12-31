@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { toFileOpenSource } from './repoGit'
 import { decodeDisplayMode, decodeFileDiffBase, decodeFileViewMode, encodeDisplayMode, encodeFileDiffBase, encodeFileViewMode, initialFileModes, showsSameFileContent } from './tabPresentation'
 
 describe('tab presentation', () => {
@@ -144,6 +145,26 @@ describe('initialFileModes', () => {
   it.each([undefined, 'all'] as const)('opens a file from the source %s without a diff in each layout', (openSource) => {
     expect(initialFileModes(openSource, 'unified')).toEqual({ fileViewMode: 'working' })
     expect(initialFileModes(openSource, 'split')).toEqual({ fileViewMode: 'working' })
+  })
+
+  it('maps PrimaryFilesTab and UncommittedSubFilter consistently with initialFileModes', () => {
+    expect(initialFileModes(toFileOpenSource('all'), 'unified')).toEqual({ fileViewMode: 'working' })
+    expect(initialFileModes(toFileOpenSource('branch'), 'unified')).toEqual({
+      fileViewMode: 'unified-diff',
+      fileDiffBase: 'merge-base-vs-working',
+    })
+    expect(initialFileModes(toFileOpenSource('changes', 'staged'), 'unified')).toEqual({
+      fileViewMode: 'unified-diff',
+      fileDiffBase: 'head-vs-staged',
+    })
+    expect(initialFileModes(toFileOpenSource('changes', 'all'), 'unified')).toEqual({
+      fileViewMode: 'unified-diff',
+      fileDiffBase: 'head-vs-working',
+    })
+    expect(initialFileModes(toFileOpenSource('changes', 'unstaged'), 'split')).toEqual({
+      fileViewMode: 'split-diff',
+      fileDiffBase: 'head-vs-working',
+    })
   })
 })
 

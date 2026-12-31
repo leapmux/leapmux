@@ -1,9 +1,13 @@
 import type { JSX } from 'solid-js'
 import type { SelectionAction } from './SelectionActions'
+import type {
+  ResolvedArtifactQuoteContext,
+  SelectionCommentInput,
+  SelectionCommentTarget,
+} from './selectionComment'
 import type { SelectionDestination } from './selectionDestination'
 import type { ToolbarAnchor, ToolbarBox } from './selectionToolbarPlacement'
 import type { LineRange } from '~/lib/linkFragments'
-import type { ArtifactQuoteContext } from '~/lib/quoteUtils'
 import { createEffect, createSignal, onCleanup, onMount, Show, untrack, useContext } from 'solid-js'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import {
@@ -28,7 +32,7 @@ import { onElementSelection } from './selectionIntent'
 import * as styles from './SelectionQuotePopover.css'
 import { boxesIntersect, placeSelectionToolbar, visibleBand } from './selectionToolbarPlacement'
 
-type QuoteContext = ArtifactQuoteContext & { isCurrent: () => boolean }
+type QuoteContext = ResolvedArtifactQuoteContext
 
 function textSelectionIdentity(selection: Selection, ranges: readonly Range[]) {
   // Selection and Range are live objects. Store their endpoints by value.
@@ -51,6 +55,12 @@ function sameTextSelection(a: ReturnType<typeof textSelectionIdentity> | undefin
   return a === b || (a !== undefined && b !== undefined && a.length === b.length && a.every((value, index) => value === b[index]))
 }
 
+function elementOf(node: Node | null): Element | null {
+  return node instanceof Element
+    ? node
+    : node?.parentElement ?? null
+}
+
 export interface SelectedLineExcerpt {
   /**
    * The lines that the quote names, or undefined when it names none, as for a diff block that spans
@@ -59,7 +69,13 @@ export interface SelectedLineExcerpt {
   lines: LineRange | undefined
   /** Whether `lines` count the lines of the old version of a diff. */
   beforeChange?: boolean | undefined
-  /** Lazily produces the selected line text when Copy/Quote is invoked. */
+  /** True when originating from a diff view (including mixed OLD+NEW hunks). */
+  isDiff?: boolean | undefined
+  /** True when a diff selection spans both deletions and additions. */
+  patch?: boolean | undefined
+  oldLines?: LineRange | undefined
+  newLines?: LineRange | undefined
+  /** Lazily produces the selected line text when Copy/Quote/Comment is invoked. */
   getText: () => string
   language: string
   anchorRect: () => DOMRect | null
@@ -74,6 +90,8 @@ interface SelectionQuotePopoverProps {
   destination?: SelectionDestination | undefined
   sourceFilePath?: string | undefined
   resolveQuoteContext?: (ranges: readonly Range[]) => QuoteContext | undefined
+  /** Surface-owned resolver converting a line, element, or text selection into a complete draft comment target. */
+  resolveCommentTarget?: ((input: SelectionCommentInput) => SelectionCommentTarget | undefined) | undefined
   /** Manual gutter line-range excerpt; keeps `textSelectionActive` false so Pierre never freezes. */
   selectedLineExcerpt?: SelectedLineExcerpt | undefined
   /**
@@ -105,11 +123,35 @@ interface ToolbarTarget {
 /** What a placement of the toolbar reads from its target. */
 type ToolbarPlacementTarget = Pick<ToolbarTarget, 'anchor' | 'rects' | 'nativeSelection'>
 
-/** The element that holds `node`, or `node` itself when it is an element. */
-function elementOf(node: Node): Element | null {
-  return node instanceof Element
-    ? node
-    : node.parentElement
+const INLINE_COMMENT_OVERLAY_ATTR = 'data-inline-comment-overlay'
+
+function nodeInInlineOverlay(node: Node | null | undefined): boolean {
+  for (let current: Node | null | undefined = node; current;) {
+    if (current instanceof Element && current.hasAttribute(INLINE_COMMENT_OVERLAY_ATTR))
+      return true
+    const parent: Node | null = current.parentNode
+    if (parent) {
+      current = parent
+    }
+    else if (current instanceof ShadowRoot) {
+      current = current.host
+    }
+    else {
+      break
+    }
+  }
+  return false
+}
+
+function eventInInlineOverlay(event: Event): boolean {
+  if (typeof event.composedPath === 'function') {
+    for (const item of event.composedPath()) {
+      if (item instanceof Element && item.hasAttribute(INLINE_COMMENT_OVERLAY_ATTR))
+        return true
+    }
+    return false
+  }
+  return event.target instanceof Node && nodeInInlineOverlay(event.target)
 }
 
 /** Half the height of the band around the pointer that anchors the toolbar after a mouse drag. */
@@ -222,8 +264,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       setSelectionActive(false)
       return null
     }
+    if (nodeInInlineOverlay(selection.anchorNode) || nodeInInlineOverlay(selection.focusNode)) {
+      setSelectionActive(false)
+      return null
+    }
     const resolved = resolveSelectionInContainer(selection, wrapperRef)
-    if (!resolvedSelectionHasText(selection, resolved)) {
+    if (!resolvedSelectionHasText(selection, resolved) || resolved.ranges.some(r => nodeInInlineOverlay(r.startContainer) || nodeInInlineOverlay(r.endContainer))) {
       setSelectionActive(false)
       return null
     }
@@ -241,6 +287,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       return null
     return {
       selection,
+      ranges: resolved.ranges,
       identity: textSelectionIdentity(selection, resolved.ranges),
       excerpt,
       quoteContext: props.resolveQuoteContext?.(resolved.ranges),
@@ -261,6 +308,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   }
 
   const handleMouseDown = (e: MouseEvent) => {
+    if (eventInInlineOverlay(e)) {
+      mouseDownPoint = undefined
+      if (untrack(activeSource) !== 'lines')
+        hidePopover()
+      return
+    }
     mouseDownPoint = { x: e.clientX, y: e.clientY }
     // Capture-phase document listener owns dismissal in `'lines'` mode so
     // Shadow DOM gutter Shift+clicks survive between pointerdown and pointerup.
@@ -508,7 +561,8 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         return
       }
       if (action === 'comment') {
-        if (commentContext?.()?.start(lineExcerpt.lines, lineExcerpt.beforeChange === true))
+        const commentTarget = props.resolveCommentTarget?.({ kind: 'lines', lineExcerpt })
+        if (commentTarget && commentContext?.()?.start(commentTarget))
           dismissLineSelection()
         return
       }
@@ -578,11 +632,25 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         hidePopover()
     }
     if (action === 'comment') {
-      // A selection over prose, or over both versions of a diff, has no lines of one version.
-      const source = text?.excerpt.length === 1
-        ? text.excerpt[0]?.source
-        : undefined
-      if (commentContext?.()?.start(source?.lines, source?.beforeChange === true))
+      const commentHandler = commentContext?.()
+      if (!commentHandler || !props.resolveCommentTarget)
+        return
+      const commentTarget = element
+        ? props.resolveCommentTarget({
+            kind: 'element',
+            excerpt: element.excerpt,
+            quoteContext,
+          })
+        : text !== null
+          ? props.resolveCommentTarget({
+              kind: 'text',
+              ranges: text.ranges,
+              excerpt: text.excerpt,
+              quoteContext,
+              container: wrapperRef,
+            })
+          : undefined
+      if (commentTarget && commentHandler.start(commentTarget))
         finishAction()
       return
     }
@@ -641,7 +709,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented)
+    if (event.defaultPrevented || eventInInlineOverlay(event))
       return
     const target = event.target
     if (event.shiftKey && (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End')) {
@@ -702,7 +770,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     const handleMouseUp = (event: MouseEvent) => {
       const down = mouseDownPoint
       mouseDownPoint = undefined
-      if (!(event.target instanceof Node) || popoverRef?.contains(event.target))
+      if (!(event.target instanceof Node) || popoverRef?.contains(event.target) || eventInInlineOverlay(event))
         return
       const dragged = down !== undefined && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_DISTANCE_PX
       scheduleShowForSelection(dragged

@@ -8,6 +8,8 @@ export interface DiffSelectionRun {
   beforeChange?: boolean
   patch?: boolean
   lines?: { startLine: number, endLine: number }
+  oldLines?: { startLine: number, endLine: number }
+  newLines?: { startLine: number, endLine: number }
 }
 
 interface SelectedDiffRow {
@@ -186,11 +188,24 @@ export function diffSelectionRuns(container: Element, ranges: readonly Range[], 
   const result: DiffSelectionRun[] = []
   let text: string[] = []
   let start: number | undefined
+  let firstOld: number | undefined
+  let lastOld: number | undefined
+  let firstNew: number | undefined
+  let lastNew: number | undefined
   let previous: SelectedDiffRow | undefined
   const flush = () => {
     if (text.length === 0)
       return
     const end = previous && numberOf(previous)
+    const singleLines = hasFileCoordinates && !patch && start !== undefined && end !== undefined
+      ? { startLine: start, endLine: end }
+      : undefined
+    const oldLines = hasFileCoordinates && (patch || beforeChange) && firstOld !== undefined && lastOld !== undefined
+      ? { startLine: firstOld, endLine: lastOld }
+      : undefined
+    const newLines = hasFileCoordinates && (patch || !beforeChange) && firstNew !== undefined && lastNew !== undefined
+      ? { startLine: firstNew, endLine: lastNew }
+      : undefined
     result.push({
       text: text.join('\n'),
       ...(beforeChange
@@ -199,13 +214,22 @@ export function diffSelectionRuns(container: Element, ranges: readonly Range[], 
       ...(patch
         ? { patch }
         : {}),
-      ...(hasFileCoordinates && !patch && start !== undefined && end !== undefined
-        ? {
-            lines: { startLine: start, endLine: end },
-          }
+      ...(singleLines
+        ? { lines: singleLines }
+        : {}),
+      ...(oldLines
+        ? { oldLines }
+        : {}),
+      ...(newLines
+        ? { newLines }
         : {}),
     })
     text = []
+    start = undefined
+    firstOld = undefined
+    lastOld = undefined
+    firstNew = undefined
+    lastNew = undefined
   }
 
   for (const row of rows) {
@@ -218,6 +242,16 @@ export function diffSelectionRuns(container: Element, ranges: readonly Range[], 
       flush()
     if (text.length === 0)
       start = number
+    if (row.beforeLine !== undefined) {
+      if (firstOld === undefined)
+        firstOld = row.beforeLine
+      lastOld = row.beforeLine
+    }
+    if (row.afterLine !== undefined) {
+      if (firstNew === undefined)
+        firstNew = row.afterLine
+      lastNew = row.afterLine
+    }
     text.push((patch ? row.marker : '') + rowText(row))
     previous = row
   }

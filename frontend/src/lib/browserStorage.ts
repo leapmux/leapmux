@@ -203,6 +203,7 @@ export const PREFIX_CONTROL_STATE = 'control-state:'
 export const PREFIX_WORKER_INFO = 'worker-info:'
 export const PREFIX_FILES_SHOW_HIDDEN = 'files-show-hidden:'
 export const PREFIX_FILES_SORT_ORDER = 'files-sort-order:'
+export const PREFIX_FILES_VIEW_MODE = 'files-view-mode:'
 export const PREFIX_WORKSPACE_GIT_MODE = 'workspace-git-mode:'
 export const PREFIX_CHAT_ROW_HEIGHTS = 'chat-row-heights:'
 export const PREFIX_ACTIVE_TAB = 'activeTab:'
@@ -652,9 +653,9 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: 7 * DAY_MS,
     access: 'async',
   },
-  // `sync`: both are read inside a `createSignal` initializer (see
+  // `sync`: all three are read inside a `createSignal` initializer (see
   // `createPersistedSignal`), so the file list would paint with the wrong
-  // hidden-file state and then flip.
+  // hidden-file, sort, or view-mode state and then flip.
   [PREFIX_FILES_SHOW_HIDDEN]: {
     match: 'prefix',
     scope: 'account',
@@ -662,6 +663,12 @@ export const LOCAL_KEY_SPECS = {
     access: 'sync',
   },
   [PREFIX_FILES_SORT_ORDER]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 7 * DAY_MS,
+    access: 'sync',
+  },
+  [PREFIX_FILES_VIEW_MODE]: {
     match: 'prefix',
     scope: 'account',
     ttlMs: 7 * DAY_MS,

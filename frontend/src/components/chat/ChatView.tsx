@@ -12,6 +12,8 @@ import type { ReadPositionDeps, StoredReadPosition } from './timeline/readPositi
 import type { ChatLoadedRows, ChatScrollState, PaginationCallbacks, UseChatScrollResult } from './useChatScroll'
 import type { ChatVirtualizerRange } from './useChatVirtualizer'
 import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
+import type { FileAttachment } from '~/components/chat/attachments'
+import type { SelectionComment, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -20,24 +22,29 @@ import type { LiveGenerationProgress, LiveModelAPIRetry } from '~/stores/agentSe
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { LiveCompaction } from '~/stores/chatCompaction'
 import type { GoalSurface } from '~/stores/chatGoal'
+
 import type { LandingRefillPages, ViewportHistoryIntent } from '~/stores/chatTypes'
 import type { AgentRestartAction, ArtifactViewMode } from '~/stores/tab.types'
-
 import ArrowDown from 'lucide-solid/icons/arrow-down'
-import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
 import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
 import { resolveArtifactQuoteContext } from '~/components/artifacts/artifactQuoteContext'
+import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { Icon } from '~/components/common/Icon'
+import { SelectionCommentContext } from '~/components/common/selectionComment'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { Spinner } from '~/components/common/Spinner'
 import { StableFor } from '~/components/common/StableFor'
 import { Tooltip } from '~/components/common/Tooltip'
+import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { messageSpanIdentity } from '~/lib/messageSpan'
 import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { motion } from '~/styles/tokens'
 import { AgentStartupBanner } from './AgentStartupBanner'
+import { createChatCommentTargetResolver } from './chatCommentTarget'
 import { createClassifiedEntryCache, createRequestRowPresence, heightKeyForEntry, renderKeyForEntry } from './chatEntryCache'
 import { ChatExpansion } from './ChatExpansion'
 import { createChatFonts } from './chatFonts'
@@ -315,6 +322,9 @@ interface ChatViewProps {
   onFocusBrowserTab?: (tabId: string) => void
   /** Promote a picked element's crop image from its owning Browser tab into Artifacts. */
   onSavePickCrop?: ((tabId: string, pickId: string) => Promise<void>) | undefined
+  /** Draft comment ID to highlight/open after jumping from the Review Drawer. */
+  focusedDraftCommentId?: string | undefined
+  onFocusedDraftCommentHandled?: (() => void) | undefined
 }
 
 /**
@@ -338,6 +348,80 @@ function ChatListLoadingIndicator(props: { when: boolean, class: string, label: 
 export const ChatView: Component<ChatViewProps> = (props) => {
   const prefs = usePreferences()
   const chatInstanceID = createUniqueId()
+  const draftComments = useContext(DraftCommentsContext)
+  const [pendingChatComment, setPendingChatComment] = createSignal<
+    SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'> | undefined
+  >(undefined)
+  let messageListContentEl: HTMLDivElement | undefined
+  const resolveChatCommentTarget = createChatCommentTargetResolver({
+    agentId: () => props.agentId ?? '',
+    agentTitle: () => (props.agentId ? props.tabTitle?.(props.agentId) : undefined) || props.agentLifecycle?.providerLabel || 'Agent',
+  })
+  const chatSelectionComment = createMemo((): SelectionComment | undefined => {
+    if (!draftComments || !props.agentId)
+      return undefined
+    return {
+      disabledReason: () => props.artifactWorkspaceArchived ? 'Unarchive this workspace to add comments.' : undefined,
+      start: (target) => {
+        const anchorCase = target.anchor.target.case
+        if (anchorCase !== 'chatMessage' && anchorCase !== 'artifact')
+          return false
+        setPendingChatComment(target as SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>)
+        return true
+      },
+    }
+  })
+
+  const chatDraftsBySeq = createMemo(() => {
+    const bySeq = new Map<string, ReturnType<NonNullable<typeof draftComments>['draftsForChat']>[number]['comment'][]>()
+    if (!draftComments || !props.artifactWorkerId || !props.agentId)
+      return bySeq
+    for (const entry of draftComments.draftsForChat(props.artifactWorkerId, props.agentId)) {
+      const target = entry.comment.anchor?.target
+      if (target?.case !== 'chatMessage')
+        continue
+      const key = target.value.messageSeq.toString()
+      const list = bySeq.get(key) ?? []
+      list.push(entry.comment)
+      bySeq.set(key, list)
+    }
+    return bySeq
+  })
+
+  const savePendingChatOrArtifactComment = async (
+    target: SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>,
+    body: string,
+    attachments: readonly FileAttachment[],
+  ): Promise<boolean> => {
+    if (!draftComments || !props.artifactWorkerId || !props.agentId)
+      return false
+    await draftComments.addComment(props.artifactWorkerId, {
+      comment: {
+        anchor: target.anchor,
+        quotedHunk: target.quotedHunk,
+        body,
+        attachments: toReviewDraftAttachments(attachments),
+      },
+    })
+    return true
+  }
+
+  const pendingInlineArtifactTarget = createMemo((): SelectionCommentTargetOf<'artifact'> | undefined => {
+    const target = pendingChatComment()
+    return target?.anchor.target.case === 'artifact'
+      ? target as SelectionCommentTargetOf<'artifact'>
+      : undefined
+  })
+
+  const pendingInlineArtifactContainer = createMemo((): HTMLElement | undefined => {
+    const target = pendingInlineArtifactTarget()
+    if (!target || !messageListContentEl)
+      return undefined
+    const a = target.anchor.target.value
+    return messageListContentEl.querySelector<HTMLElement>(
+      `[data-artifact-id="${CSS.escape(a.artifactId)}"][data-artifact-revision="${CSS.escape(a.artifactRevisionId)}"]`,
+    ) ?? messageListContentEl
+  })
 
   // Prepare + cache the window's messages by id so <For> receives stable object
   // references for unchanged rows. createClassifiedEntryCache owns the cache, the
@@ -1727,15 +1811,17 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               )}
             >
               <div class={styles.messageListSpacer} />
-              <SelectionQuotePopover
-                class={styles.messageListSelectionRoot}
-                destination={props.selectionDestination}
-                active={props.tabActive}
-                resolveQuoteContext={resolveArtifactQuoteContext}
-                onSelectionActiveChange={setTextSelectionActive}
-              >
-                <div class={styles.messageListContent}>
-                  {/*
+              <SelectionCommentContext.Provider value={chatSelectionComment}>
+                <SelectionQuotePopover
+                  class={styles.messageListSelectionRoot}
+                  destination={props.selectionDestination}
+                  active={props.tabActive}
+                  resolveQuoteContext={resolveArtifactQuoteContext}
+                  resolveCommentTarget={resolveChatCommentTarget}
+                  onSelectionActiveChange={setTextSelectionActive}
+                >
+                  <div ref={messageListContentEl} class={styles.messageListContent}>
+                    {/*
                   Virtualized list: only rows in/near the viewport are mounted,
                   absolutely positioned by translateY inside a spacer sized to
                   the height of the rows of the list: the admitted rows (see
@@ -1756,47 +1842,47 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                   no scrollTop write. The virtualizer writes both elements itself
                   when it removes the shift (virt.rebase), so it holds them.
                 */}
-                  <div
-                    class={styles.virtualSpacer}
-                    style={{ height: `${virt.spacerHeight()}px` }}
-                    ref={(el) => {
-                      virt.attachSpacer(el)
-                      onCleanup(() => virt.attachSpacer(undefined))
-                    }}
-                  >
                     <div
-                      class={styles.virtualLayer}
-                      style={{ transform: `translateY(${virt.layoutShift()}px)` }}
+                      class={styles.virtualSpacer}
+                      style={{ height: `${virt.spacerHeight()}px` }}
                       ref={(el) => {
-                        virt.attachLayer(el)
-                        onCleanup(() => virt.attachLayer(undefined))
+                        virt.attachSpacer(el)
+                        onCleanup(() => virt.attachSpacer(undefined))
                       }}
                     >
-                      {/* Inter-row rail segments, outside the paint-contained rows
+                      <div
+                        class={styles.virtualLayer}
+                        style={{ transform: `translateY(${virt.layoutShift()}px)` }}
+                        ref={(el) => {
+                          virt.attachLayer(el)
+                          onCleanup(() => virt.attachLayer(undefined))
+                        }}
+                      >
+                        {/* Inter-row rail segments, outside the paint-contained rows
                       (before the row list, so rows paint over any overlap). Keyed
                       on the same stable entry references as the row list, so
                       geometry changes move anchors in place instead of
                       recreating the overlay DOM. */}
-                      <SpanLineGapBridges
-                        entries={windowSlice()}
-                        precedingEntry={admittedEntries()[virt.range().start - 1]}
-                        topOf={id => virt.offsetOfId(id) ?? 0}
-                        hiddenOf={rowSpanColumnHidden}
-                        gapAboveOf={id => (timeline.readDividerPlacement()?.rowId === id
-                          ? 0
-                          : virt.gapAboveOf(id))}
-                      />
-                      <Show when={timeline.readDividerPlacement()}>
-                        {div => (
-                          <ReadDivider
-                            topPx={div().topPx}
-                            heightPx={div().heightPx}
-                            atMs={div().atMs}
-                            nowMs={timeline.nowMs()}
-                          />
-                        )}
-                      </Show>
-                      {/*
+                        <SpanLineGapBridges
+                          entries={windowSlice()}
+                          precedingEntry={admittedEntries()[virt.range().start - 1]}
+                          topOf={id => virt.offsetOfId(id) ?? 0}
+                          hiddenOf={rowSpanColumnHidden}
+                          gapAboveOf={id => (timeline.readDividerPlacement()?.rowId === id
+                            ? 0
+                            : virt.gapAboveOf(id))}
+                        />
+                        <Show when={timeline.readDividerPlacement()}>
+                          {div => (
+                            <ReadDivider
+                              topPx={div().topPx}
+                              heightPx={div().heightPx}
+                              atMs={div().atMs}
+                              nowMs={timeline.nowMs()}
+                            />
+                          )}
+                        </Show>
+                        {/*
                     Loading skeletons: a row hidden for its pending content whose
                     wait has exceeded SKELETON_SHOW_DELAY_MS paints its slot as
                     shimmer lines instead of blank space (a fast load never
@@ -1805,117 +1891,136 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                     by the same offsets, so they vanish seamlessly the moment the
                     content of the real row arrives and it fades in.
                   */}
-                      <For each={skeletonSlice()}>
-                        {entry => positionedRowSkeleton(entry)}
-                      </For>
-                      {/*
+                        <For each={skeletonSlice()}>
+                          {entry => positionedRowSkeleton(entry)}
+                        </For>
+                        {/*
                     Crossfade tail: skeletons whose row just became ready fade OUT
                     here while the real row's opacity fades in — the two
                     overlap for one beat, so the swap never pops.
                   */}
-                      <For each={lingeringSkeletonSlice()}>
-                        {entry => positionedRowSkeleton(entry, true)}
-                      </For>
-                      {/*
+                        <For each={lingeringSkeletonSlice()}>
+                          {entry => positionedRowSkeleton(entry, true)}
+                        </For>
+                        {/*
                     StableFor, not For: a row that stays must never move in the DOM.
                     A move collapses a selection inside the row, and the selected
                     rows stay mounted while the reader scrolls far from them (see
                     visibleSlice), which puts new rows in front of them.
                   */}
-                      <TocLayoutShiftProvider version={tocLayoutShiftVersion}>
-                        <StableFor each={visibleSlice()}>
-                          {(entry) => {
-                            const { message, parsedSpanLines, rowId } = entry
-                            // Offset is resolved by the row's own id, not by
-                            // range().start + localIndex(): the id is the stable,
-                            // unique key into the offset map, so it cannot disagree with
-                            // the slice bounds during a scroll/measure flush.
-                            const top = () => virt.offsetOfId(rowId) ?? 0
-                            // Fling skeleton: a MEASURED row entering the window
-                            // during a FAST user scroll mounts as line placeholders at
-                            // its known height instead of paying full bubble
-                            // construction on the scroll-critical path, then upgrades
-                            // in place (skeleton -> crossfade -> real) once the scroll
-                            // settles. While the skeleton shows, the row carries that
-                            // height itself, and the skeleton fills it, so the border of
-                            // a band row lies inside the height (see ChatRowSkeleton).
-                            // The row sizes to its content again when it upgrades.
-                            // The per-row phase machine lives in
-                            // createRowUpgradePhase (see rowSkeletonUpgradeOverlay for
-                            // the crossfade copy). trackRow also registers this row's phase
-                            // in flingSkeletons.skeletonIds so the gap-bridge overlay hides
-                            // this row's bridge while the skeleton shows.
-                            const upgradePhase = flingSkeletons.trackRow(rowId)
-                            // This copy's asynchronous bodies (Markdown, an edit diff)
-                            // report here while their worker result is pending. The row
-                            // stays hidden meanwhile (see rowLoading). A fling skeleton
-                            // reports here too, as replacing its content, which keeps the
-                            // row visible until the bubble upgrades. attachRow takes the
-                            // same scope: the measurer reads nothing from the copy while
-                            // it is pending or replacing, and measures it again once it
-                            // is measurable.
-                            const readiness = rowReadiness.trackRow(rowId)
-                            // A fling skeleton stands in for the bubble until the row
-                            // upgrades, and draws the height that the virtualizer holds
-                            // for the row. A read of it would confirm that height under a
-                            // key that the bubble may not fit (the key can change
-                            // mid-fling), so the skeleton counts as content that the
-                            // bubble replaces.
-                            useReplacingReadiness(() => ({ readiness }), () => upgradePhase() === 'skeleton')
+                        <TocLayoutShiftProvider version={tocLayoutShiftVersion}>
+                          <StableFor each={visibleSlice()}>
+                            {(entry) => {
+                              const { message, parsedSpanLines, rowId } = entry
+                              // Offset is resolved by the row's own id, not by
+                              // range().start + localIndex(): the id is the stable,
+                              // unique key into the offset map, so it cannot disagree with
+                              // the slice bounds during a scroll/measure flush.
+                              const top = () => virt.offsetOfId(rowId) ?? 0
+                              // Fling skeleton: a MEASURED row entering the window
+                              // during a FAST user scroll mounts as line placeholders at
+                              // its known height instead of paying full bubble
+                              // construction on the scroll-critical path, then upgrades
+                              // in place (skeleton -> crossfade -> real) once the scroll
+                              // settles. While the skeleton shows, the row carries that
+                              // height itself, and the skeleton fills it, so the border of
+                              // a band row lies inside the height (see ChatRowSkeleton).
+                              // The row sizes to its content again when it upgrades.
+                              // The per-row phase machine lives in
+                              // createRowUpgradePhase (see rowSkeletonUpgradeOverlay for
+                              // the crossfade copy). trackRow also registers this row's phase
+                              // in flingSkeletons.skeletonIds so the gap-bridge overlay hides
+                              // this row's bridge while the skeleton shows.
+                              const upgradePhase = flingSkeletons.trackRow(rowId)
+                              // This copy's asynchronous bodies (Markdown, an edit diff)
+                              // report here while their worker result is pending. The row
+                              // stays hidden meanwhile (see rowLoading). A fling skeleton
+                              // reports here too, as replacing its content, which keeps the
+                              // row visible until the bubble upgrades. attachRow takes the
+                              // same scope: the measurer reads nothing from the copy while
+                              // it is pending or replacing, and measures it again once it
+                              // is measurable.
+                              const readiness = rowReadiness.trackRow(rowId)
+                              // A fling skeleton stands in for the bubble until the row
+                              // upgrades, and draws the height that the virtualizer holds
+                              // for the row. A read of it would confirm that height under a
+                              // key that the bubble may not fit (the key can change
+                              // mid-fling), so the skeleton counts as content that the
+                              // bubble replaces.
+                              useReplacingReadiness(() => ({ readiness }), () => upgradePhase() === 'skeleton')
 
-                            // An assistant message / thought paints a full-bleed band
-                            // BEHIND the row: the band is the row's own background and
-                            // border, so paint containment can't clip it and the span
-                            // rails and toolbar sit on top of the gray. Read once --
-                            // reclassifying a row replaces its entry, which remounts
-                            // this row. data-band is the e2e hook, because every style
-                            // class is a hashed name.
-                            const chrome = messageRowChrome(styles.virtualRow, entry.category.kind, message.source)
+                              // An assistant message / thought paints a full-bleed band
+                              // BEHIND the row: the band is the row's own background and
+                              // border, so paint containment can't clip it and the span
+                              // rails and toolbar sit on top of the gray. Read once --
+                              // reclassifying a row replaces its entry, which remounts
+                              // this row. data-band is the e2e hook, because every style
+                              // class is a hashed name.
+                              const chrome = messageRowChrome(styles.virtualRow, entry.category.kind, message.source)
+                              const [rowEl, setRowEl] = createSignal<HTMLDivElement | undefined>(undefined)
+                              const rowDrafts = createMemo(() => (entry.pending
+                                ? []
+                                : chatDraftsBySeq().get(message.seq.toString()) ?? []))
+                              const rowPendingTarget = createMemo(() => {
+                                if (entry.pending)
+                                  return undefined
+                                const pending = pendingChatComment()
+                                if (pending?.anchor.target.case !== 'chatMessage')
+                                  return undefined
+                                return pending.anchor.target.value.messageSeq === message.seq ? pending : undefined
+                              })
 
-                            return (
-                              <div
-                                class={chrome.class}
-                                data-band={chrome.band}
-                                data-chat-row-id={rowId}
-                                style={{
-                                  transform: `translateY(${top()}px)`,
-                                  // Absolute rows do not reserve flow height for
-                                  // siblings — see rowHiddenPendingReveal for why a
-                                  // row whose content is pending stays invisible.
-                                  visibility: rowHiddenPendingReveal(rowId)
-                                    ? 'hidden'
-                                    : undefined,
-                                  opacity: rowHiddenPendingReveal(rowId)
-                                    ? '0'
-                                    : '1',
-                                  height: upgradePhase() === 'skeleton'
-                                    ? `${virt.heightOfId(rowId)}px`
-                                    : undefined,
-                                }}
-                                // A pending row draws no message of its own, so its element
-                                // carries no sequence: a reader that finds a row element by
-                                // its sequence finds the request row. Its list item shares
-                                // the request's sequence (see chatPendingRows).
-                                data-seq={entry.pending
-                                  ? undefined
-                                  : message.seq.toString()}
-                                ref={(el) => {
-                                  virt.attachRow(rowId, el, readiness)
-                                  onCleanup(() => virt.detachRow(el))
-                                }}
-                              >
-                                <Show
-                                  when={upgradePhase() !== 'skeleton'}
-                                  fallback={<ChatRowSkeleton seed={rowId} />}
+                              return (
+                                <div
+                                  class={chrome.class}
+                                  data-band={chrome.band}
+                                  data-chat-row-id={rowId}
+                                  style={{
+                                    transform: `translateY(${top()}px)`,
+                                    // Absolute rows do not reserve flow height for
+                                    // siblings — see rowHiddenPendingReveal for why a
+                                    // row whose content is pending stays invisible.
+                                    visibility: rowHiddenPendingReveal(rowId)
+                                      ? 'hidden'
+                                      : undefined,
+                                    opacity: rowHiddenPendingReveal(rowId)
+                                      ? '0'
+                                      : '1',
+                                    height: upgradePhase() === 'skeleton'
+                                      ? `${virt.heightOfId(rowId)}px`
+                                      : undefined,
+                                  }}
+                                  // A pending row draws no message of its own, so its element
+                                  // carries no sequence: a reader that finds a row element by
+                                  // its sequence finds the request row. Its list item shares
+                                  // the request's sequence (see chatPendingRows).
+                                  data-seq={entry.pending
+                                    ? undefined
+                                    : message.seq.toString()}
+                                  data-message-id={entry.pending
+                                    ? undefined
+                                    : message.id}
+                                  ref={(el) => {
+                                    setRowEl(el)
+                                    virt.attachRow(rowId, el, readiness)
+                                    onCleanup(() => {
+                                      setRowEl(undefined)
+                                      virt.detachRow(el)
+                                    })
+                                  }}
                                 >
-                                  {(() => {
-                                  // Constructed lazily: while the skeleton shows,
-                                  // the bubble (markdown, tokens, toolbars) is
-                                  // never built for this row.
-                                    const bubble = renderMessageBubble(entry, readiness)
-                                    return (
-                                      <>
-                                        {/*
+                                  <Show
+                                    when={upgradePhase() !== 'skeleton'}
+                                    fallback={<ChatRowSkeleton seed={rowId} />}
+                                  >
+                                    {(() => {
+                                      // Constructed lazily: while the skeleton shows,
+                                      // the bubble (markdown, tokens, toolbars) is
+                                      // never built for this row.
+                                      const bubble = renderMessageBubble(entry, readiness)
+                                      return (
+                                        <>
+                                          {/*
                                     data-span-columns carries how many rails
                                     this row draws (0 when it draws none, e.g. a
                                     subagent spawn with nothing else open). Every
@@ -1923,7 +2028,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                                     name, so an e2e spec has no other stable way
                                     to read the rail count of one row.
                                   */}
-                                        {/*
+                                          {/*
                                     Both arms publish ROW_BLEED_LEFT_VAR: how far
                                     the panel's left edge is from where this row's
                                     content starts. The rails push that start
@@ -1931,102 +2036,139 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                                     bleeding child reads it instead of assuming
                                     the bare gutter.
                                   */}
-                                        <Show
-                                          when={parsedSpanLines.length > 0}
-                                          fallback={(
-                                            <div
-                                              data-span-columns={parsedSpanLines.length}
-                                              style={reservedRowContentColumnStyle(0)}
-                                            >
-                                              {bubble}
+                                          <Show
+                                            when={parsedSpanLines.length > 0}
+                                            fallback={(
+                                              <div
+                                                data-span-columns={parsedSpanLines.length}
+                                                style={reservedRowContentColumnStyle(0)}
+                                              >
+                                                {bubble}
+                                              </div>
+                                            )}
+                                          >
+                                            <div class={styles.railedRow} data-span-columns={parsedSpanLines.length}>
+                                              <SpanLines lines={parsedSpanLines} />
+                                              <div class={styles.railedRowContent} style={rowBleedLeftStyle(parsedSpanLines.length)}>
+                                                {bubble}
+                                              </div>
                                             </div>
-                                          )}
-                                        >
-                                          <div class={styles.railedRow} data-span-columns={parsedSpanLines.length}>
-                                            <SpanLines lines={parsedSpanLines} />
-                                            <div class={styles.railedRowContent} style={rowBleedLeftStyle(parsedSpanLines.length)}>
-                                              {bubble}
+                                          </Show>
+                                          <Show when={upgradePhase() === 'crossfade'}>
+                                            <div class={`${styles.rowSkeletonUpgradeOverlay} ${styles.rowSkeletonClosing}`}>
+                                              <ChatRowSkeleton seed={rowId} />
                                             </div>
-                                          </div>
-                                        </Show>
-                                        <Show when={upgradePhase() === 'crossfade'}>
-                                          <div class={`${styles.rowSkeletonUpgradeOverlay} ${styles.rowSkeletonClosing}`}>
-                                            <ChatRowSkeleton seed={rowId} />
-                                          </div>
-                                        </Show>
-                                      </>
-                                    )
-                                  })()}
-                                </Show>
-                              </div>
-                            )
-                          }}
-                        </StableFor>
-                      </TocLayoutShiftProvider>
+                                          </Show>
+                                          <Show when={!entry.pending && (rowDrafts().length > 0 || rowPendingTarget() !== undefined)}>
+                                            <FloatingCommentOverlay
+                                              container={rowEl}
+                                              workerId={() => props.artifactWorkerId ?? ''}
+                                              comments={rowDrafts}
+                                              contentVersion={() => props.messageContext?.contentVersion(rowId) ?? 0}
+                                              contentReady={() => readiness.measurable()}
+                                              pendingTarget={rowPendingTarget}
+                                              onSavePending={(body, attachments) => {
+                                                const target = rowPendingTarget()
+                                                return target
+                                                  ? savePendingChatOrArtifactComment(target, body, attachments)
+                                                  : Promise.resolve(false)
+                                              }}
+                                              onCancelPending={() => setPendingChatComment(undefined)}
+                                              focusedCommentId={() => props.focusedDraftCommentId}
+                                              onFocusedCommentHandled={props.onFocusedDraftCommentHandled}
+                                              disabled={props.artifactWorkspaceArchived}
+                                            />
+                                          </Show>
+                                        </>
+                                      )
+                                    })()}
+                                  </Show>
+                                </div>
+                              )
+                            }}
+                          </StableFor>
+                        </TocLayoutShiftProvider>
+                      </div>
                     </div>
-                  </div>
-                  {/*
+                    <Show when={pendingInlineArtifactTarget() !== undefined}>
+                      <FloatingCommentOverlay
+                        container={pendingInlineArtifactContainer}
+                        workerId={() => props.artifactWorkerId ?? ''}
+                        comments={() => []}
+                        pendingTarget={pendingInlineArtifactTarget}
+                        onSavePending={(body, attachments) => {
+                          const target = pendingInlineArtifactTarget()
+                          return target
+                            ? savePendingChatOrArtifactComment(target, body, attachments)
+                            : Promise.resolve(false)
+                        }}
+                        onCancelPending={() => setPendingChatComment(undefined)}
+                        disabled={props.artifactWorkspaceArchived}
+                      />
+                    </Show>
+                    {/*
                   The thinking indicator belongs at the live tail. While
                   windowed away from the tail (hasNewerMessages), the
                   bottom of the in-memory list isn't the real bottom, so hide
                   them — the scroll-to-bottom button jumps back to the tail.
                 */}
-                  <div
-                    ref={attachTailSiblingsRef}
-                    class={styles.tailSiblings}
-                  >
-                    <Show when={!props.pagination?.hasNewerMessages}>
-                      <CompactionIndicator compaction={props.agentLifecycle?.liveCompaction} />
-                      {/* Each optional indicator prop is omitted (not undefined) while the lifecycle scope holds none. */}
-                      <ThinkingIndicator
-                        {...(props.agentId !== undefined
-                          ? { id: props.agentId }
-                          : {})}
-                        visible={props.agentLifecycle?.agentWorking ?? false}
-                        {...(props.agentLifecycle?.progress?.thinkingTokens !== undefined
-                          ? { thinkingTokens: props.agentLifecycle.progress.thinkingTokens }
-                          : {})}
-                        {...(props.agentLifecycle?.progress?.output?.bytes !== undefined
-                          ? { outputBytes: props.agentLifecycle.progress.output.bytes }
-                          : {})}
-                        {...(props.agentLifecycle?.progress?.output?.minimum !== undefined
-                          ? { outputBytesMinimum: props.agentLifecycle.progress.output.minimum }
-                          : {})}
-                        paused={props.tabActive === false}
-                        {...(props.agentLifecycle?.backgroundTasks !== undefined
-                          ? { backgroundTasks: props.agentLifecycle.backgroundTasks }
-                          : {})}
-                        {...(props.agentLifecycle?.onOpenSubagent !== undefined
-                          ? { onOpenSubagent: props.agentLifecycle.onOpenSubagent }
-                          : {})}
-                        {...(props.agentLifecycle?.todos !== undefined
-                          ? { todos: props.agentLifecycle.todos }
-                          : {})}
-                        {...(props.agentLifecycle?.goal !== undefined
-                          ? { goal: props.agentLifecycle.goal }
-                          : {})}
-                        onExpandTick={() => scroll.restickIfAtBottom()}
-                      />
-                      <ModelAPIRetryIndicator retry={props.agentLifecycle?.liveModelAPIRetry} />
-                      {/*
+                    <div
+                      ref={attachTailSiblingsRef}
+                      class={styles.tailSiblings}
+                    >
+                      <Show when={!props.pagination?.hasNewerMessages}>
+                        <CompactionIndicator compaction={props.agentLifecycle?.liveCompaction} />
+                        {/* Each optional indicator prop is omitted (not undefined) while the lifecycle scope holds none. */}
+                        <ThinkingIndicator
+                          {...(props.agentId !== undefined
+                            ? { id: props.agentId }
+                            : {})}
+                          visible={props.agentLifecycle?.agentWorking ?? false}
+                          {...(props.agentLifecycle?.progress?.thinkingTokens !== undefined
+                            ? { thinkingTokens: props.agentLifecycle.progress.thinkingTokens }
+                            : {})}
+                          {...(props.agentLifecycle?.progress?.output?.bytes !== undefined
+                            ? { outputBytes: props.agentLifecycle.progress.output.bytes }
+                            : {})}
+                          {...(props.agentLifecycle?.progress?.output?.minimum !== undefined
+                            ? { outputBytesMinimum: props.agentLifecycle.progress.output.minimum }
+                            : {})}
+                          paused={props.tabActive === false}
+                          {...(props.agentLifecycle?.backgroundTasks !== undefined
+                            ? { backgroundTasks: props.agentLifecycle.backgroundTasks }
+                            : {})}
+                          {...(props.agentLifecycle?.onOpenSubagent !== undefined
+                            ? { onOpenSubagent: props.agentLifecycle.onOpenSubagent }
+                            : {})}
+                          {...(props.agentLifecycle?.todos !== undefined
+                            ? { todos: props.agentLifecycle.todos }
+                            : {})}
+                          {...(props.agentLifecycle?.goal !== undefined
+                            ? { goal: props.agentLifecycle.goal }
+                            : {})}
+                          onExpandTick={() => scroll.restickIfAtBottom()}
+                        />
+                        <ModelAPIRetryIndicator retry={props.agentLifecycle?.liveModelAPIRetry} />
+                        {/*
                       The startup banner is tail-anchored like the progress
                       UI above: while windowed away from the live tail (hasNewerMessages)
                       the in-memory bottom isn't the real bottom, so it stays gated --
                       otherwise a STARTING restart would paint the banner mid-history.
                     */}
-                      <AgentStartupBanner
-                        restartAction={props.agentLifecycle?.restartAction}
-                        status={props.agentLifecycle?.agentStatus}
-                        providerLabel={props.agentLifecycle?.providerLabel}
-                        startupError={props.agentLifecycle?.startupError}
-                        startupMessage={props.agentLifecycle?.startupMessage}
-                        onOpenStartupPrompt={props.agentLifecycle?.onOpenStartupPrompt}
-                        containerClass={styles.startupPanelInline}
-                      />
-                    </Show>
+                        <AgentStartupBanner
+                          restartAction={props.agentLifecycle?.restartAction}
+                          status={props.agentLifecycle?.agentStatus}
+                          providerLabel={props.agentLifecycle?.providerLabel}
+                          startupError={props.agentLifecycle?.startupError}
+                          startupMessage={props.agentLifecycle?.startupMessage}
+                          onOpenStartupPrompt={props.agentLifecycle?.onOpenStartupPrompt}
+                          containerClass={styles.startupPanelInline}
+                        />
+                      </Show>
+                    </div>
                   </div>
-                </div>
-              </SelectionQuotePopover>
+                </SelectionQuotePopover>
+              </SelectionCommentContext.Provider>
             </Show>
           </div>
           {/*

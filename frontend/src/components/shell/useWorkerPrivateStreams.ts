@@ -14,6 +14,7 @@ import type { AutomationsStore } from '~/stores/automations.store'
 import type { createChatStore } from '~/stores/chat.store'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { createControlStore } from '~/stores/control.store'
+import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { ReviewMarksStore } from '~/stores/reviewMarks.store'
@@ -122,6 +123,8 @@ export interface UseWorkerPrivateStreamsOpts {
   repoGit?: Pick<RepoGitStore, 'applyWorkerGitRepo' | 'releaseBranchPinsForWorker'>
   /** The reviews of the followed checkouts. A bootstrap reads them again, because it replays no signal. */
   reviewMarks?: Pick<ReviewMarksStore, 'refresh'>
+  /** Unified workspace draft comments store refreshed on bootstrap and ReviewChanged events. */
+  draftComments?: Pick<DraftCommentsStore, 'refresh'>
   /** Published agent activity store updated from `AgentStateLevel.publishedActivityState`. */
   agentActivityStore?: AgentActivityStore
   /** Control request store reconciled from `AgentControlsState`. */
@@ -808,6 +811,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           for (const terminalId of streamEntry.seenTerminalIds)
             openTabKeys.add(attentionStorageTabKey('terminal', terminalId))
           opts.reviewMarks?.refresh(workerId)
+          opts.draftComments?.refresh(workerId)
           opts.onWorkerBootstrapComplete?.(workerId, evt.workerBootId, {
             openTabKeys,
             confirmedAttention: new Map(streamEntry.seenAttentionByStorageKey),
@@ -1029,8 +1033,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           opts.repoGit?.applyWorkerGitRepo(workerId, evt.toplevel, evt.status)
         },
         onReviewChanged: (evt) => {
-          if (isCurrent())
+          if (isCurrent()) {
             opts.reviewMarks?.refresh(workerId, evt)
+            opts.draftComments?.refresh(workerId, evt)
+          }
         },
         onAgentInputQueueRevision: (evt) => {
           if (!acceptsWorkerTabState(evt.agentId, TabTypeEnum.AGENT))

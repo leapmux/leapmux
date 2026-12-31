@@ -1,7 +1,7 @@
 import { extname, lastSepIndex } from '~/lib/paths'
 
 /** The value the file listing is ordered by. */
-export type FileSortKey = 'name' | 'modified' | 'size' | 'type'
+export type FileSortKey = 'name' | 'modified' | 'size' | 'type' | 'review-risk'
 
 export type FileSortDirection = 'asc' | 'desc'
 
@@ -12,14 +12,15 @@ export interface FileSortOrder {
 
 export const DEFAULT_FILE_SORT_ORDER: FileSortOrder = { key: 'name', direction: 'asc' }
 
-export const FILE_SORT_KEYS: readonly FileSortKey[] = ['name', 'modified', 'size', 'type']
+export const FILE_SORT_KEYS: readonly FileSortKey[] = ['name', 'modified', 'size', 'type', 'review-risk']
 export const FILE_SORT_DIRECTIONS: readonly FileSortDirection[] = ['asc', 'desc']
 
 const SORT_KEY_LABELS: Record<FileSortKey, string> = {
-  name: 'Name',
-  modified: 'Last modified',
-  size: 'Size',
-  type: 'Type',
+  'name': 'Name',
+  'modified': 'Last modified',
+  'size': 'Size',
+  'type': 'Type',
+  'review-risk': 'Review Risk',
 }
 
 /**
@@ -27,10 +28,11 @@ const SORT_KEY_LABELS: Record<FileSortKey, string> = {
  * useful about a timestamp or a byte count.
  */
 const DIRECTION_LABELS: Record<FileSortKey, Record<FileSortDirection, string>> = {
-  name: { asc: 'A → Z', desc: 'Z → A' },
-  type: { asc: 'A → Z', desc: 'Z → A' },
-  modified: { asc: 'Oldest first', desc: 'Newest first' },
-  size: { asc: 'Smallest first', desc: 'Largest first' },
+  'name': { asc: 'A → Z', desc: 'Z → A' },
+  'type': { asc: 'A → Z', desc: 'Z → A' },
+  'modified': { asc: 'Oldest first', desc: 'Newest first' },
+  'size': { asc: 'Smallest first', desc: 'Largest first' },
+  'review-risk': { asc: 'Lowest risk first', desc: 'Highest risk first' },
 }
 
 export function sortKeyLabel(key: FileSortKey): string {
@@ -130,6 +132,12 @@ export interface FileSortFields<T> {
   size: (entry: T) => number | undefined
   /** RFC3339, or undefined when the entry could not be stat-ed. */
   modTime: (entry: T) => string | undefined
+  /**
+   * Optional review-risk comparator returning positive when `a` has higher risk
+   * than `b`, negative when lower, and `0` on equal risk. Absent outside branch
+   * listings, where `'review-risk'` falls back to name order.
+   */
+  compareReviewRisk?: ((a: T, b: T) => number) | undefined
 }
 
 /**
@@ -230,6 +238,14 @@ export function makeFileComparator<T>(order: FileSortOrder, fields: FileSortFiel
         return aExt === bExt
           ? byName(a, b)
           : compareNames(aExt, bExt) * flip
+      }
+      case 'review-risk': {
+        if (!fields.compareReviewRisk)
+          return byName(a, b)
+        const diff = fields.compareReviewRisk(a, b)
+        return diff !== 0
+          ? diff * flip
+          : byName(a, b)
       }
     }
   }

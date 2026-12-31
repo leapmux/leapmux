@@ -1,19 +1,22 @@
 import type { Component, JSX } from 'solid-js'
-import type { FileReview, NewFileComment } from './fileReview'
+import type { FileReview } from './fileReview'
+import type { FileViewerComments, InlineComposerState } from './fileViewerComments'
 import type { DiffSourceMode, GitVersionRead, ViewerSource } from './fileViewerSource'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff } from './versionDiff'
+import type { FileAttachment } from '~/components/chat/attachments'
 import type { ComputedDiff } from '~/components/chat/diff/diffCompute'
-import type { SelectionComment } from '~/components/common/selectionComment'
+import type { SelectionComment, SelectionCommentTarget, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import type { AgentSelectionDestination } from '~/components/common/selectionDestination'
 import type { ScrollOffset, ViewerPosition } from '~/components/common/viewerPosition'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
-import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
-import { createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, useContext } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { workerArtifact } from '~/api/workerRpc'
 import { libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
@@ -21,6 +24,7 @@ import { artifactViewAddress } from '~/components/artifacts/artifactData'
 import { invalidateArtifactHistory, onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { previewRegion } from '~/components/artifacts/artifactHtmlPreview.css'
 import { ArtifactRevisionPicker } from '~/components/artifacts/ArtifactRevisionPicker'
+import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { queryDiffChangeElements } from '~/components/chat/diff'
 import { requestComputedDiff } from '~/components/chat/diff/diffWorkerClient'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -29,7 +33,7 @@ import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { createFileSaveActions } from '~/components/common/fileSaveActions'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { SelectionCommentContext } from '~/components/common/selectionComment'
-import { showWarnToast } from '~/components/common/Toast'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
@@ -47,11 +51,12 @@ import { formatBytes } from '~/lib/formatBytes'
 import { randomUUID } from '~/lib/idGenerator'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { resolveNavigationLineRange } from '~/lib/linkFragments'
-import { basename, detectFlavor, extname } from '~/lib/paths'
+import { basename, detectFlavor, extname, parentDirectory, relativeUnder, toPosixSeparators } from '~/lib/paths'
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
-import { quotedLines } from '~/lib/reviewMessage'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { DiffModeToolbar } from './DiffModeToolbar'
 import * as styles from './FileViewer.css'
+import { FileViewerCommentsContext } from './fileViewerComments'
 import { isDiffSourceMode, isRefMode, leftRefOf, showsWorkingFile, statWorkingFile } from './fileViewerSource'
 import { HexView } from './HexView'
 import { effectiveHtmlMode, HtmlFileView } from './HtmlFileView'
@@ -205,6 +210,11 @@ interface FileViewerProps {
   workspaceArchived?: boolean | undefined
   onOpenArtifact?: ((address: ArtifactAddress) => void) | undefined
   onOpenInOfflineBrowserTab?: ((bytes: Uint8Array) => void) | undefined
+  /** Imperative jump to a specific draft comment in this file (from the Review Drawer). */
+  draftCommentJump?: { comment: ReviewDraftComment, nonce: number } | undefined
+  onDraftCommentJumpConsumed?: ((nonce: number) => void) | undefined
+  onOpenDraftsDrawer?: (() => void) | undefined
+  draftsDrawerOpen?: boolean | undefined
 }
 
 export const FileViewer: Component<FileViewerProps> = (props) => {
@@ -282,7 +292,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       filePathValue(),
       changedSinceReview(),
     ] as const,
-    () => setSinceReviewChosen(false),
+    ([wId, path, changed], prev) => {
+      if (!prev || prev[0] !== wId || prev[1] !== path || (prev[2] && !changed))
+        setSinceReviewChosen(false)
+    },
     { defer: true },
   ))
   const sinceReview = createMemo(() => sinceReviewChosen() && changedSinceReview())
@@ -333,7 +346,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const {
     working,
     comparedWorking,
-    comparedLeft,
     content,
     totalSize,
     viewMode,
@@ -813,59 +825,326 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       ? Number(ref.selection.totalSize)
       : totalSize())
   })
-  const [newComment, setNewComment] = createSignal<Omit<NewFileComment, 'body'>>()
-  createComputed(on([workerIdValue, filePathValue], () => setNewComment(undefined), { defer: true }))
+  const draftComments = useContext(DraftCommentsContext)
+  const [activeCommentTarget, setActiveCommentTarget] = createSignal<SelectionCommentTarget | undefined>(undefined)
+  const [composerBody, setComposerBody] = createSignal('')
+  const [composerAttachments, setComposerAttachments] = createSignal<FileAttachment[]>([])
+  const [composerSubmitting, setComposerSubmitting] = createSignal(false)
+  const [composerError, setComposerError] = createSignal<string | undefined>(undefined)
+  const [highlightedCommentId, setHighlightedCommentId] = createSignal<string | undefined>(undefined)
 
-  /** The version that a comment can point at, among those that the current mode shows. */
-  function commentedVersion(beforeChange: boolean): { side: ReviewCommentSide, bytes: Uint8Array | null | undefined } | undefined {
-    const mode = diffSourceMode()
-    if (beforeChange || isRefMode(mode)) {
-      return leftRefOf(mode) === GitFileRef.MERGE_BASE
-        ? { side: ReviewCommentSide.OLD, bytes: isRefMode(mode)
-            ? refVersion()?.version?.bytes
-            : comparedLeft()?.bytes }
-        : undefined
-    }
-    return showsWorkingFile(mode)
-      ? { side: ReviewCommentSide.NEW, bytes: isWorkingMode()
-          ? content()
-          : comparedWorking()?.bytes }
-      : undefined
+  function closeInlineComposer() {
+    setActiveCommentTarget(undefined)
+    setComposerBody('')
+    setComposerAttachments([])
+    setComposerError(undefined)
   }
 
-  function startComment(lines: LineRange | undefined, beforeChange: boolean): boolean {
-    if (!lines) {
-      showWarnToast('Select lines of one version of the file to comment on them.')
+  createComputed(on([workerIdValue, filePathValue], () => {
+    closeInlineComposer()
+    setHighlightedCommentId(undefined)
+  }, { defer: true }))
+
+  const supportsQuoteOverlay = createMemo(() => {
+    const role = presentation()
+    return role === 'render' || role === 'preview' || (role === 'split' && viewMode() === 'markdown')
+  })
+
+  function startComment(target: SelectionCommentTarget): boolean {
+    if (props.workspaceArchived) {
+      showWarnToast('Unarchive this workspace to add comments.')
       return false
     }
-    const version = commentedVersion(beforeChange)
-    if (!version) {
-      showWarnToast('A comment points at the working file or at the base. Select lines there.')
-      return false
+    const anchorTarget = target.anchor.target
+    if (anchorTarget.case === 'fileDiff') {
+      const a = anchorTarget.value
+      if (a.side === ReviewCommentSide.OLD && a.oldStartLine < 1) {
+        showWarnToast('Select lines to comment on them.')
+        return false
+      }
+      if (a.side === ReviewCommentSide.NEW && a.newStartLine < 1) {
+        showWarnToast('Select lines to comment on them.')
+        return false
+      }
+      if (a.side === ReviewCommentSide.BOTH && (a.oldStartLine < 1 || a.newStartLine < 1)) {
+        showWarnToast('Select lines to comment on them.')
+        return false
+      }
+      setComposerError(undefined)
+      setActiveCommentTarget(target)
+      return true
     }
-    const { startLine, endLine } = lines
-    const quotedHunk = version.bytes && quotedLines(version.bytes, startLine, endLine)
-    if (quotedHunk === undefined || quotedHunk === null) {
-      showWarnToast('The file no longer has these lines. Select them again.')
-      return false
+    if (anchorTarget.case === 'fileLines') {
+      if (anchorTarget.value.startLine < 1) {
+        showWarnToast('Select lines to comment on them.')
+        return false
+      }
+      setComposerError(undefined)
+      setActiveCommentTarget(target)
+      return true
     }
-    setNewComment({ startLine, endLine, side: version.side, quotedHunk })
-    return true
+    if (anchorTarget.case === 'fileQuote') {
+      if (!supportsQuoteOverlay()) {
+        showWarnToast('Select lines to comment on this view.')
+        return false
+      }
+      setComposerError(undefined)
+      setActiveCommentTarget(target)
+      return true
+    }
+    return false
   }
 
-  // Only a presentation of the source text has line numbers.
+  const currentFileAnchorPaths = () => {
+    const absPath = filePathValue()
+    const checkout = props.selectionCheckout ?? props.rootPath ?? ''
+    if (props.review && checkout) {
+      const rel = relativeUnder(absPath, checkout, flavor())
+      if (rel !== null) {
+        return {
+          repoPath: checkout,
+          filePath: toPosixSeparators(rel),
+          workingDir: checkout,
+        }
+      }
+    }
+    return {
+      repoPath: '',
+      filePath: absPath,
+      workingDir: checkout || parentDirectory(absPath, flavor()) || absPath,
+    }
+  }
+
+  const currentDiffBaseString = () => {
+    if (sinceReview())
+      return 'reviewed-vs-working'
+    if (isDiffMode())
+      return diffBase()
+    if (isWorkingMode())
+      return 'working'
+    return fileViewModeValue() ?? 'working'
+  }
+
+  async function saveActiveComment(
+    target: SelectionCommentTarget,
+    body: string,
+    attachments: readonly FileAttachment[],
+  ): Promise<boolean> {
+    if (!draftComments || composerSubmitting())
+      return false
+    const anchorCase = target.anchor.target.case
+    if (anchorCase !== 'fileDiff' && anchorCase !== 'fileLines' && anchorCase !== 'fileQuote')
+      return false
+    const { repoPath } = currentFileAnchorPaths()
+    const protoAttachments = toReviewDraftAttachments(attachments)
+    setComposerSubmitting(true)
+    setComposerError(undefined)
+    try {
+      await draftComments.addComment(workerIdValue(), {
+        path: repoPath,
+        comment: {
+          anchor: target.anchor,
+          quotedHunk: target.quotedHunk,
+          body,
+          attachments: protoAttachments,
+        },
+      })
+      closeInlineComposer()
+      return true
+    }
+    catch (err) {
+      setComposerError(err instanceof Error ? err.message : 'Failed to save comment.')
+      return false
+    }
+    finally {
+      setComposerSubmitting(false)
+    }
+  }
+
   const selectionComment = createMemo((): SelectionComment | undefined => {
     const role = presentation()
-    const { review } = props
-    return review && role && ['text', 'source', 'split', 'diff'].includes(role)
-      ? { disabledReason: review.disabledReason, start: startComment }
+    const allowed = role && ['text', 'source', 'split', 'diff', 'render', 'preview'].includes(role)
+    if (!allowed || (!draftComments && !props.review))
+      return undefined
+    return {
+      disabledReason: () => props.workspaceArchived ? 'Unarchive this workspace to add comments.' : undefined,
+      start: startComment,
+    }
+  })
+
+  const fileDrafts = createMemo(() =>
+    (draftComments?.draftsForFile(workerIdValue(), filePathValue(), props.selectionCheckout ?? props.rootPath) ?? [])
+      .map(entry => entry.comment),
+  )
+
+  function createInlineComposer<K extends 'fileDiff' | 'fileLines'>(kind: K) {
+    return createMemo((): InlineComposerState<SelectionCommentTargetOf<K>> | undefined => {
+      const initialTarget = activeCommentTarget()
+      if (!initialTarget || initialTarget.anchor.target.case !== kind)
+        return undefined
+      return {
+        target: initialTarget as SelectionCommentTargetOf<K>,
+        value: composerBody,
+        onChange: setComposerBody,
+        attachments: composerAttachments,
+        onAttachmentsChange: setComposerAttachments,
+        submitting: composerSubmitting,
+        error: composerError,
+        onSubmit: (body: string, attachments: readonly FileAttachment[]) =>
+          saveActiveComment(initialTarget, body, attachments),
+        onCancel: closeInlineComposer,
+      }
+    })
+  }
+
+  const activeDiffComposer = createInlineComposer('fileDiff')
+  const activeLinesComposer = createInlineComposer('fileLines')
+
+  const pendingQuoteTarget = createMemo((): SelectionCommentTargetOf<'fileQuote'> | undefined => {
+    const target = activeCommentTarget()
+    return target?.anchor.target.case === 'fileQuote'
+      ? target as SelectionCommentTargetOf<'fileQuote'>
       : undefined
   })
 
-  /** The review of the branch, while it has something to say about this file. */
-  const shownReview = createMemo(() => props.review && (props.review.change() || props.review.drafts().length > 0 || newComment())
-    ? props.review
-    : undefined)
+  const handleSaveQuoteComment = (body: string, attachments: readonly FileAttachment[]): Promise<boolean> => {
+    const target = pendingQuoteTarget()
+    return target ? saveActiveComment(target, body, attachments) : Promise.resolve(false)
+  }
+
+  const fileAnchorMeta = createMemo(() => {
+    const { filePath: anchorFilePath, workingDir } = currentFileAnchorPaths()
+    return {
+      filePath: anchorFilePath,
+      workingDir,
+      diffBase: currentDiffBaseString(),
+    }
+  })
+
+  const viewerComments: FileViewerComments = {
+    workerId: workerIdValue,
+    draftComments: fileDrafts,
+    activeDiffBase: currentDiffBaseString,
+    fileAnchorMeta,
+    activeLinesComposer,
+    activeDiffComposer,
+    pendingQuoteTarget,
+    onSaveQuoteComment: handleSaveQuoteComment,
+    onCancelQuoteComment: closeInlineComposer,
+    highlightedCommentId,
+    onHighlightedCommentHandled: () => setHighlightedCommentId(undefined),
+    disabled: () => props.workspaceArchived,
+  }
+
+  const [lastConsumedJumpNonce, setLastConsumedJumpNonce] = createSignal(0)
+  let lastFallbackToastNonce: number | undefined
+  const pendingDraftCommentJump = createMemo(() => {
+    const jump = props.draftCommentJump
+    return jump && jump.nonce > lastConsumedJumpNonce()
+      ? jump
+      : undefined
+  })
+
+  const completeCommentJump = (
+    jump: NonNullable<FileViewerProps['draftCommentJump']>,
+    scrollCard: boolean,
+  ) => {
+    setHighlightedCommentId(jump.comment.id)
+    if (scrollCard) {
+      const card = contentRef?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(jump.comment.id)}"]`)
+      card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    }
+    setLastConsumedJumpNonce(jump.nonce)
+    props.onDraftCommentJumpConsumed?.(jump.nonce)
+  }
+
+  // Handle imperative jump-to-comment intents from the Review Drawer, restoring
+  // the matching sub-view/ref mode and waiting for readiness before scrolling.
+  createEffect(() => {
+    const jump = pendingDraftCommentJump()
+    if (!jump)
+      return
+    const target = jump.comment.anchor?.target
+    if (!target) {
+      setLastConsumedJumpNonce(jump.nonce)
+      props.onDraftCommentJumpConsumed?.(jump.nonce)
+      return
+    }
+    if (target.case === 'fileDiff') {
+      if (target.value.diffBase === 'reviewed-vs-working') {
+        const rev = props.review
+        if (rev && !rev.marksSettled())
+          return
+        if (rev?.state() === 'changed') {
+          if (!sinceReviewChosen()) {
+            setSinceReviewChosen(true)
+            return
+          }
+        }
+        else {
+          if (lastFallbackToastNonce !== jump.nonce) {
+            lastFallbackToastNonce = jump.nonce
+            showInfoToast('This file has not changed since you last marked it viewed; showing branch diff instead.')
+          }
+          if (diffBase() !== 'merge-base-vs-working' && props.onFileDiffBaseChange) {
+            props.onFileDiffBaseChange('merge-base-vs-working')
+            return
+          }
+        }
+      }
+      else if (sinceReviewChosen()) {
+        setSinceReviewChosen(false)
+        return
+      }
+      if (!shownDiff() || gitModePending() || !diffReadiness.measurable())
+        return
+      completeCommentJump(jump, true)
+      return
+    }
+    if (target.case === 'fileLines' || target.case === 'fileQuote') {
+      if (sinceReviewChosen()) {
+        setSinceReviewChosen(false)
+        return
+      }
+      const isRefReady = refVersion()?.version !== undefined && !gitModePending()
+      const isWorkingReady = isWorkingMode() && !loading() && content() !== null
+      if (!isWorkingReady && !isRefReady)
+        return
+
+      if (target.case === 'fileLines') {
+        if (isHtmlExt(ext()) && presentation() === 'preview') {
+          setHtmlMode('source')
+          return
+        }
+        if ((viewMode() === 'markdown' || (viewMode() === 'image' && isSvgExt(ext()))) && displayMode() === 'render' && props.onDisplayModeChange) {
+          props.onDisplayModeChange('source')
+          return
+        }
+        if (!viewerReadiness.measurable())
+          return
+        completeCommentJump(jump, true)
+        return
+      }
+
+      // fileQuote: ensure rendered/preview sub-view is active so FloatingCommentOverlay mounts.
+      if (isHtmlExt(ext()) && htmlMode() === 'source') {
+        setHtmlMode('preview')
+        return
+      }
+      if (viewMode() === 'markdown' && displayMode() === 'source' && props.onDisplayModeChange) {
+        props.onDisplayModeChange('render')
+        return
+      }
+      completeCommentJump(jump, false)
+    }
+  })
+
+  /** The slim review footer shows when Git branch review exists, file drafts exist, or workspace drafts exist. */
+  const showReviewFooter = createMemo(() =>
+    Boolean(props.review?.change())
+    || fileDrafts().length > 0
+    || (draftComments?.draftCount() ?? 0) > 0,
+  )
 
   /** The working file as the view shows it, on its own or beside a git version. */
   const shownWorking = () => isWorkingMode()
@@ -939,7 +1218,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     visible: contentVisible,
     measurable: () => diffReadiness.measurable() && viewerReadiness.measurable()
       && (presentation() !== 'preview' || !!staticRegion()),
-    navigating: () => isWorkingMode() && !!pendingNavigationTarget(),
+    navigating: () => (isWorkingMode() && !!pendingNavigationTarget()) || !!pendingDraftCommentJump(),
     resolvePanes: root => ({
       preview: root.querySelector<HTMLElement>(`.${previewRegion}`),
     }),
@@ -1129,253 +1408,255 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         </Show>
       </ViewerHeader>
       <SelectionCommentContext.Provider value={selectionComment}>
-        <div class={styles.body}>
-          <div
-            class={styles.content}
-            data-testid="file-viewer-content"
-            ref={contentRef}
-          >
-            <Show when={isWorkingMode()
-              ? loading()
-              : gitModePending()}
+        <FileViewerCommentsContext.Provider value={viewerComments}>
+          <div class={styles.body}>
+            <div
+              class={styles.content}
+              data-testid="file-viewer-content"
+              ref={contentRef}
             >
-              <div class={styles.loadingState} data-testid="file-viewer-loading" role="status">
-                {props.workerOnline === false
-                  ? 'The Worker is offline.'
-                  : 'Loading…'}
-              </div>
-            </Show>
-            <Show when={isWorkingMode() && error()}>
-              <div class={styles.errorState}>{error()}</div>
-            </Show>
-            <Show when={!isWorkingMode() || (!loading() && !error())}>
-              {/* Ref mode shows the selected Git content. */}
-              <Show when={refVersion()}>
-                {ref => (
+              <Show when={isWorkingMode()
+                ? loading()
+                : gitModePending()}
+              >
+                <div class={styles.loadingState} data-testid="file-viewer-loading" role="status">
+                  {props.workerOnline === false
+                    ? 'The Worker is offline.'
+                    : 'Loading…'}
+                </div>
+              </Show>
+              <Show when={isWorkingMode() && error()}>
+                <div class={styles.errorState}>{error()}</div>
+              </Show>
+              <Show when={!isWorkingMode() || (!loading() && !error())}>
+                {/* Ref mode shows the selected Git content. */}
+                <Show when={refVersion()}>
+                  {ref => (
+                    <Show
+                      when={ref().version}
+                      fallback={<div class={styles.errorState}>File does not exist at this ref</div>}
+                    >
+                      {version => (
+                        <Show
+                          when={isHtmlExt(ext())}
+                          fallback={(
+                            <TextFileView
+                              position={position}
+                              viewerReadiness={viewerReadiness}
+                              content={version().bytes}
+                              filePath={filePathValue()}
+                              totalSize={version().bytes.length}
+                              visible={props.visible !== false}
+                              selectionDestination={props.selectionDestination}
+                            />
+                          )}
+                        >
+                          <Show when={version()} keyed>
+                            {selected => (
+                              <HtmlFileView
+                                position={position}
+                                onStaticMount={setStaticRegion}
+                                filePreview={selected.filePreview}
+                                bytes={selected.bytes}
+                                totalSize={Number(selected.selection.totalSize)}
+                                filePath={filePathValue()}
+                                visible={props.visible !== false}
+                                mode={htmlMode()}
+                                onModeChange={setHtmlMode}
+                                onOpenInOfflineBrowserTab={openHtmlOffline()}
+                                readiness={viewerReadiness}
+                                selectionDestination={props.selectionDestination}
+                              />
+                            )}
+                          </Show>
+                        </Show>
+                      )}
+                    </Show>
+                  )}
+                </Show>
+
+                {/* Diff mode: binary indicator OR unified/split text diff. */}
+                <Show when={isDiffMode() && !diffLoading() && binaryDiffMessage() !== null}>
+                  <div class={styles.errorState} data-testid="binary-diff-indicator">
+                    {binaryDiffMessage()}
+                  </div>
+                </Show>
+                <Show when={gitReadFailure()}>
+                  {message => <div class={styles.errorState}>{message()}</div>}
+                </Show>
+                <Show when={shownDiff()}>
+                  {shown => (
+                    <VersionDiffView
+                      shown={shown()}
+                      view={diffViewPref()}
+                      filePath={filePathValue()}
+                      readLimit={FILE_READ_LIMIT_BYTES}
+                      readiness={diffReadiness}
+                      selectionDestination={props.selectionDestination}
+                    />
+                  )}
+                </Show>
+
+                {/* Working mode or no mode: show normal file content. */}
+                <Show when={isWorkingMode()}>
                   <Show
-                    when={ref().version}
-                    fallback={<div class={styles.errorState}>File does not exist at this ref</div>}
-                  >
-                    {version => (
-                      <Show
-                        when={isHtmlExt(ext())}
-                        fallback={(
+                    when={showAnyway()}
+                    fallback={(
+                      <Switch>
+                        <Match when={shouldShowUnsupported()}>
+                          <UnsupportedFileView
+                            filePath={filePathValue()}
+                            flavor={flavor()}
+                            totalSize={totalSize()}
+                            reason={cardReason()!}
+                            op={saveActions.op()}
+                            loadingAnyway={loadingAnyway()}
+                            canShowAnyway={totalSize() > 0}
+                            onDownload={saveActions.handleDownload}
+                            onShowAnyway={handleShowAnyway}
+                            {...(isDesktop
+                              ? {
+                                  desktop: {
+                                    onSaveAs: saveActions.handleSaveAs,
+                                    onSaveToDownloads: saveActions.handleSaveToDownloads,
+                                    revealAfterDownload: prefs.revealAfterDownload(),
+                                    onRevealAfterDownloadChange: prefs.setRevealAfterDownload,
+                                  },
+                                }
+                              : {})}
+                          />
+                        </Match>
+                        <Match when={viewMode() === 'text' && content()}>
                           <TextFileView
                             position={position}
                             viewerReadiness={viewerReadiness}
-                            content={version().bytes}
+                            content={content()!}
                             filePath={filePathValue()}
-                            totalSize={version().bytes.length}
+                            totalSize={totalSize()}
                             visible={props.visible !== false}
+                            isTruncated={isTruncated()}
+                            navigationTarget={pendingNavigationTarget()}
+                            onNavigationConsumed={handleNavigationConsumed}
                             selectionDestination={props.selectionDestination}
                           />
-                        )}
-                      >
-                        <Show when={version()} keyed>
-                          {selected => (
+                        </Match>
+                        <Match when={viewMode() === 'html' && content()} keyed>
+                          {bytes => (
                             <HtmlFileView
                               position={position}
                               onStaticMount={setStaticRegion}
-                              filePreview={selected.filePreview}
-                              bytes={selected.bytes}
-                              totalSize={Number(selected.selection.totalSize)}
+                              filePreview={working()?.filePreview}
+                              bytes={bytes}
+                              totalSize={totalSize()}
                               filePath={filePathValue()}
                               visible={props.visible !== false}
                               mode={htmlMode()}
                               onModeChange={setHtmlMode}
                               onOpenInOfflineBrowserTab={openHtmlOffline()}
                               readiness={viewerReadiness}
+                              isTruncated={isTruncated()}
+                              navigationTarget={pendingNavigationTarget()}
+                              onNavigationConsumed={handleNavigationConsumed}
                               selectionDestination={props.selectionDestination}
                             />
                           )}
-                        </Show>
-                      </Show>
-                    )}
-                  </Show>
-                )}
-              </Show>
-
-              {/* Diff mode: binary indicator OR unified/split text diff. */}
-              <Show when={isDiffMode() && !diffLoading() && binaryDiffMessage() !== null}>
-                <div class={styles.errorState} data-testid="binary-diff-indicator">
-                  {binaryDiffMessage()}
-                </div>
-              </Show>
-              <Show when={gitReadFailure()}>
-                {message => <div class={styles.errorState}>{message()}</div>}
-              </Show>
-              <Show when={shownDiff()}>
-                {shown => (
-                  <VersionDiffView
-                    shown={shown()}
-                    view={diffViewPref()}
-                    filePath={filePathValue()}
-                    readLimit={FILE_READ_LIMIT_BYTES}
-                    readiness={diffReadiness}
-                    selectionDestination={props.selectionDestination}
-                  />
-                )}
-              </Show>
-
-              {/* Working mode or no mode: show normal file content. */}
-              <Show when={isWorkingMode()}>
-                <Show
-                  when={showAnyway()}
-                  fallback={(
-                    <Switch>
-                      <Match when={shouldShowUnsupported()}>
-                        <UnsupportedFileView
-                          filePath={filePathValue()}
-                          flavor={flavor()}
-                          totalSize={totalSize()}
-                          reason={cardReason()!}
-                          op={saveActions.op()}
-                          loadingAnyway={loadingAnyway()}
-                          canShowAnyway={totalSize() > 0}
-                          onDownload={saveActions.handleDownload}
-                          onShowAnyway={handleShowAnyway}
-                          {...(isDesktop
-                            ? {
-                                desktop: {
-                                  onSaveAs: saveActions.handleSaveAs,
-                                  onSaveToDownloads: saveActions.handleSaveToDownloads,
-                                  revealAfterDownload: prefs.revealAfterDownload(),
-                                  onRevealAfterDownloadChange: prefs.setRevealAfterDownload,
-                                },
-                              }
-                            : {})}
-                        />
-                      </Match>
-                      <Match when={viewMode() === 'text' && content()}>
-                        <TextFileView
-                          position={position}
-                          viewerReadiness={viewerReadiness}
-                          content={content()!}
-                          filePath={filePathValue()}
-                          totalSize={totalSize()}
-                          visible={props.visible !== false}
-                          isTruncated={isTruncated()}
-                          navigationTarget={pendingNavigationTarget()}
-                          onNavigationConsumed={handleNavigationConsumed}
-                          selectionDestination={props.selectionDestination}
-                        />
-                      </Match>
-                      <Match when={viewMode() === 'html' && content()} keyed>
-                        {bytes => (
-                          <HtmlFileView
+                        </Match>
+                        <Match when={viewMode() === 'markdown' && content()}>
+                          <MarkdownFileView
                             position={position}
-                            onStaticMount={setStaticRegion}
-                            filePreview={working()?.filePreview}
-                            bytes={bytes}
-                            totalSize={totalSize()}
+                            viewerReadiness={viewerReadiness}
+                            content={content()!}
                             filePath={filePathValue()}
+                            totalSize={totalSize()}
+                            mode={displayMode()}
                             visible={props.visible !== false}
-                            mode={htmlMode()}
-                            onModeChange={setHtmlMode}
-                            onOpenInOfflineBrowserTab={openHtmlOffline()}
-                            readiness={viewerReadiness}
                             isTruncated={isTruncated()}
                             navigationTarget={pendingNavigationTarget()}
+                            onRequestDisplayMode={props.onDisplayModeChange}
                             onNavigationConsumed={handleNavigationConsumed}
                             selectionDestination={props.selectionDestination}
                           />
-                        )}
-                      </Match>
-                      <Match when={viewMode() === 'markdown' && content()}>
-                        <MarkdownFileView
-                          position={position}
-                          viewerReadiness={viewerReadiness}
-                          content={content()!}
-                          filePath={filePathValue()}
-                          totalSize={totalSize()}
-                          mode={displayMode()}
-                          visible={props.visible !== false}
-                          isTruncated={isTruncated()}
-                          navigationTarget={pendingNavigationTarget()}
-                          onRequestDisplayMode={props.onDisplayModeChange}
-                          onNavigationConsumed={handleNavigationConsumed}
-                          selectionDestination={props.selectionDestination}
-                        />
-                      </Match>
-                      <Match when={viewMode() === 'image' && content()}>
-                        <Show when={imageViewport()} keyed>
-                          {viewport => (
-                            <imageActions.Provider>
-                              <ImageFileView
-                                imageViewport={viewport}
-                                position={position}
-                                viewerReadiness={viewerReadiness}
-                                content={content()!}
-                                filePath={filePathValue()}
-                                totalSize={totalSize()}
-                                mode={displayMode()}
-                                visible={props.visible !== false}
-                                isTruncated={isTruncated()}
-                                navigationTarget={pendingNavigationTarget()}
-                                onRequestDisplayMode={props.onDisplayModeChange}
-                                onNavigationConsumed={handleNavigationConsumed}
-                                selectionDestination={props.selectionDestination}
-                              />
-                            </imageActions.Provider>
-                          )}
-                        </Show>
-                      </Match>
-                    </Switch>
-                  )}
-                >
-                  <Show when={cardReason() !== null && content()}>
-                    <HexView
-                      position={position}
-                      content={content()!}
-                      totalSize={totalSize()}
-                    />
+                        </Match>
+                        <Match when={viewMode() === 'image' && content()}>
+                          <Show when={imageViewport()} keyed>
+                            {viewport => (
+                              <imageActions.Provider>
+                                <ImageFileView
+                                  imageViewport={viewport}
+                                  position={position}
+                                  viewerReadiness={viewerReadiness}
+                                  content={content()!}
+                                  filePath={filePathValue()}
+                                  totalSize={totalSize()}
+                                  mode={displayMode()}
+                                  visible={props.visible !== false}
+                                  isTruncated={isTruncated()}
+                                  navigationTarget={pendingNavigationTarget()}
+                                  onRequestDisplayMode={props.onDisplayModeChange}
+                                  onNavigationConsumed={handleNavigationConsumed}
+                                  selectionDestination={props.selectionDestination}
+                                />
+                              </imageActions.Provider>
+                            )}
+                          </Show>
+                        </Match>
+                      </Switch>
+                    )}
+                  >
+                    <Show when={cardReason() !== null && content()}>
+                      <HexView
+                        position={position}
+                        content={content()!}
+                        totalSize={totalSize()}
+                      />
+                    </Show>
                   </Show>
                 </Show>
               </Show>
+            </div>
+            <Show when={statusBarShown()}>
+              <div
+                class={styles.statusBar}
+                classList={{
+                  [styles.statusBarInteractive]: downloadViewReturnShown(),
+                }}
+              >
+                <Show when={downloadViewReturnShown()}>
+                  <button
+                    type="button"
+                    class={styles.statusActionButton}
+                    data-testid="file-show-download-view-button"
+                    aria-label={`Return to the File Download View for ${basename(props.filePath, flavor())}`}
+                    onClick={showDownloadView}
+                  >
+                    Show Download View
+                  </button>
+                </Show>
+                <Show when={shownVersionTruncated()}>
+                  <span class={styles.truncationWarning}>
+                    {`Truncated at ${formatBytes(FILE_READ_LIMIT_BYTES)}`}
+                  </span>
+                </Show>
+                {/* The size of the working copy, which only working mode shows. */}
+                <Show when={isWorkingMode() && totalSize() > 0}>
+                  <span class={styles.statusMeta}>{formatBytes(totalSize())}</span>
+                </Show>
+              </div>
             </Show>
           </div>
-          <Show when={statusBarShown()}>
-            <div
-              class={styles.statusBar}
-              classList={{
-                [styles.statusBarInteractive]: downloadViewReturnShown(),
-              }}
-            >
-              <Show when={downloadViewReturnShown()}>
-                <button
-                  type="button"
-                  class={styles.statusActionButton}
-                  data-testid="file-show-download-view-button"
-                  aria-label={`Return to the File Download View for ${basename(props.filePath, flavor())}`}
-                  onClick={showDownloadView}
-                >
-                  Show Download View
-                </button>
-              </Show>
-              <Show when={shownVersionTruncated()}>
-                <span class={styles.truncationWarning}>
-                  {`Truncated at ${formatBytes(FILE_READ_LIMIT_BYTES)}`}
-                </span>
-              </Show>
-              {/* The size of the working copy, which only working mode shows. */}
-              <Show when={isWorkingMode() && totalSize() > 0}>
-                <span class={styles.statusMeta}>{formatBytes(totalSize())}</span>
-              </Show>
-            </div>
-          </Show>
-        </div>
+        </FileViewerCommentsContext.Provider>
       </SelectionCommentContext.Provider>
-      <Show when={shownReview()}>
-        {review => (
-          <ReviewCommentsBar
-            review={review()}
-            destination={props.selectionDestination}
-            sinceLastReview={sinceReview()}
-            onSinceLastReviewChange={setSinceReviewChosen}
-            newComment={newComment()}
-            onNewCommentClose={() => setNewComment(undefined)}
-          />
-        )}
+      <Show when={showReviewFooter()}>
+        <ReviewCommentsBar
+          review={props.review}
+          workerId={workerIdValue()}
+          workingDir={props.selectionCheckout ?? props.rootPath}
+          workspaceArchived={props.workspaceArchived}
+          sinceLastReview={sinceReview()}
+          onSinceLastReviewChange={setSinceReviewChosen}
+          onOpenDraftsDrawer={props.onOpenDraftsDrawer}
+          draftsDrawerOpen={props.draftsDrawerOpen}
+        />
       </Show>
       <Show when={revisionPickerOpen()}>
         <ArtifactRevisionPicker

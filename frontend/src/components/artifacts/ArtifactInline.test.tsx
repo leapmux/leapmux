@@ -1,5 +1,6 @@
 import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPublication'
 import type { GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -10,7 +11,9 @@ import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/com
 import { stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { deferred } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
@@ -1084,6 +1087,151 @@ describe('ArtifactInline floating table of contents', () => {
       mermaid.unmount()
     }
     finally {
+      globalThis.ResizeObserver = originalObserver
+    }
+  })
+
+  it('re-resolves FloatingCommentOverlay anchors after async Markdown artifact load without ResizeObserver firing', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    installControllableResizeObserver()
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(12, 24, 100, 18)],
+    })
+    const pending = deferred<GetArtifactResponse>()
+    vi.spyOn(workerArtifact, 'getArtifact').mockReturnValue(pending.promise)
+
+    const comment = create(ReviewDraftCommentSchema, {
+      id: 'c-inline-md',
+      workspaceId: 'workspace-1',
+      body: 'Clarify rollout step.',
+      quotedHunk: 'canary rollout step',
+      anchor: {
+        target: {
+          case: 'artifact',
+          value: {
+            artifactId: 'art-inline-overlay',
+            artifactRevisionId: 'rev-inline-overlay',
+            artifactOrdinal: 2n,
+            artifactTitle: 'Rollout Plan',
+            quoteExact: 'canary rollout step',
+            quotePrefix: 'Verify the ',
+            quoteSuffix: ' before promotion.',
+          },
+        },
+      },
+    })
+    const reportOverlayAnchors = vi.fn()
+    const clearOverlayAnchors = vi.fn()
+    const fakeStore = {
+      draftsForArtifact: (workerId: string, artifactId: string, revisionId?: string) => (
+        workerId === 'worker-1' && artifactId === 'art-inline-overlay' && revisionId === 'rev-inline-overlay'
+          ? [{ workerId, comment }]
+          : []
+      ),
+      reportOverlayAnchors,
+      clearOverlayAnchors,
+    } as unknown as DraftCommentsStore
+
+    try {
+      const view = render(() => (
+        <DraftCommentsContext.Provider value={fakeStore}>
+          <ArtifactInline
+            publication={{
+              ...publication,
+              artifactId: 'art-inline-overlay',
+              revisionId: 'rev-inline-overlay',
+              artifactKind: ArtifactKind.MARKDOWN,
+              title: 'Rollout Plan',
+              mediaType: 'text/markdown',
+              fileName: 'rollout.md',
+              inline: true,
+            }}
+            context={{
+              workerId: 'worker-1',
+              workspaceId: 'workspace-1',
+              messageId: 'msg-inline-overlay',
+              messageSeq: 1n,
+              lookup: () => undefined,
+              failed: () => false,
+              retry: vi.fn(),
+              visible: () => true,
+            }}
+          />
+        </DraftCommentsContext.Provider>
+      ))
+
+      // Before body loads, the overlay mounts the pin, stamps data-artifact-id, does not report moved, and has no highlight rect yet.
+      const card = view.getByRole('region', { name: 'Rollout Plan' })
+      expect(card).toHaveAttribute('data-artifact-id', 'art-inline-overlay')
+      expect(card).toHaveAttribute('data-artifact-revision', 'rev-inline-overlay')
+      expect(view.getByTestId('floating-comment-pin')).toBeInTheDocument()
+      expect(view.queryByTestId('floating-comment-rect')).toBeNull()
+      expect(reportOverlayAnchors).not.toHaveBeenCalled()
+
+      const mdBytes = new TextEncoder().encode('Verify the canary rollout step before promotion.')
+      pending.resolve(create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: { artifactId: 'art-inline-overlay', revisionId: 'rev-inline-overlay' },
+            title: 'Rollout Plan',
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 2n,
+            sourceSize: BigInt(mdBytes.length),
+          },
+          source: { reference: { case: 'messageId', value: 'msg-inline-overlay' } },
+        },
+        chunk: mdBytes,
+        totalSize: BigInt(mdBytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      }))
+
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(view.getByTestId('floating-comment-rect')).toBeInTheDocument()
+      })
+      const lastStates = reportOverlayAnchors.mock.calls.at(-1)?.[1] as ReadonlyMap<string, boolean> | undefined
+      expect(lastStates?.get('c-inline-md')).toBe(false)
+      view.unmount()
+
+      // When measure is true, ArtifactInline still emits data-artifact-id but skips mounting FloatingCommentOverlay.
+      const measured = render(() => (
+        <DraftCommentsContext.Provider value={fakeStore}>
+          <ArtifactInline
+            publication={{
+              ...publication,
+              artifactId: 'art-inline-overlay',
+              revisionId: 'rev-inline-overlay',
+              artifactKind: ArtifactKind.MARKDOWN,
+              title: 'Rollout Plan',
+              mediaType: 'text/markdown',
+              fileName: 'rollout.md',
+              inline: true,
+            }}
+            measure
+            context={{
+              workerId: 'worker-1',
+              workspaceId: 'workspace-1',
+              messageId: 'msg-inline-overlay',
+              messageSeq: 1n,
+              lookup: () => undefined,
+              failed: () => false,
+              retry: vi.fn(),
+              visible: () => true,
+            }}
+          />
+        </DraftCommentsContext.Provider>
+      ))
+      expect(measured.getByRole('region', { name: 'Rollout Plan' })).toHaveAttribute('data-artifact-id', 'art-inline-overlay')
+      expect(measured.queryByTestId('floating-comment-pin')).toBeNull()
+      measured.unmount()
+    }
+    finally {
+      if (originalRects)
+        Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+      else
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
       globalThis.ResizeObserver = originalObserver
     }
   })

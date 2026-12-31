@@ -2555,6 +2555,13 @@ func lazyProtoJSON(msg proto.Message) protoJSONValue {
 
 // sendProtoResponse is a helper that serializes a proto response and sends it.
 func sendProtoResponse(sender channel.ResponseWriter, msg proto.Message) {
+	_ = sendProtoResponseErr(sender, msg)
+}
+
+// sendProtoResponseErr serializes a proto response, sends it while preserving
+// metadata-only logging and the ResourceExhausted fallback, and returns any
+// transport or channel rejection error from SendResponse.
+func sendProtoResponseErr(sender channel.ResponseWriter, msg proto.Message) error {
 	private, metadataOnly := sender.(metadataOnlyPayloadWriter)
 	if !metadataOnly {
 		slog.Debug("response payload", "payload", lazyProtoJSON(msg))
@@ -2567,17 +2574,22 @@ func sendProtoResponse(sender channel.ResponseWriter, msg proto.Message) {
 			slog.Error("failed to marshal response", "error", err)
 		}
 		sendInternalError(sender, "internal: marshal response")
-		return
+		return err
 	}
 	if metadataOnly {
 		slog.Debug("private response", "method", private.procedure, "status", codes.OK, "bytes", len(data))
 	}
-	sendInnerResponse(sender, channelwire.NewPayloadResponse(data))
+	return sendInnerResponseErr(sender, channelwire.NewPayloadResponse(data))
 }
 
 // sendInnerResponse preserves the channel's explicit oversized-response failure.
 func sendInnerResponse(sender channel.ResponseWriter, response *leapmuxv1.InnerRpcResponse) {
-	if err := sender.SendResponse(response); err != nil {
+	_ = sendInnerResponseErr(sender, response)
+}
+
+func sendInnerResponseErr(sender channel.ResponseWriter, response *leapmuxv1.InnerRpcResponse) error {
+	err := sender.SendResponse(response)
+	if err != nil {
 		// A rejected message is the one send failure worth answering: the
 		// channel refused THIS payload on its own terms (it is over the
 		// size cap), so the transport is fine and a small reply will get
@@ -2596,6 +2608,7 @@ func sendInnerResponse(sender channel.ResponseWriter, response *leapmuxv1.InnerR
 				"response too large to deliver; request a smaller range")
 		}
 	}
+	return err
 }
 
 // unmarshalRequest is a helper that deserializes an InnerRpcRequest payload.

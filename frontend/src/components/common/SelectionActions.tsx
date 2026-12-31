@@ -21,7 +21,7 @@ export function SelectionActions(props: {
   destinationTitle?: string | undefined
   testId: (action: SelectionAction) => string
   onAction: (action: SelectionAction, event: MouseEvent) => void
-  /** Adds the **Comment** action, for a file that the user can review. */
+  /** Adds the **Comment** action for a file, artifact, or chat message that the user can comment on. */
   comment?: {
     disabledReason: string | undefined
     onStart: (event: MouseEvent) => void

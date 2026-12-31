@@ -3,7 +3,7 @@ title: "Revisar uma alteração e enviar comentários"
 description: "Leia o que um agente alterou em um branch, comente as linhas e envie todos os comentários de uma vez. Depois, faça commit e push e abra um pull request."
 type: docs
 weight: 2
-source_blob: 3c5174fe3a9a7c8a38e851c2b8af965d8686999b
+source_blob: 59cbc6f223d8c43c1861817ca817b2e9caadfc65
 ---
 
 Este guia mostra como revisar o trabalho de um agente da mesma forma que o trabalho de um colega: leia o diff, deixe comentários nas linhas, verifique a correção e faça push do resultado.
@@ -19,16 +19,16 @@ Este guia mostra como revisar o trabalho de um agente da mesma forma que o traba
 1. Selecione a aba do agente. A seção **Files**, à direita, mostra a pasta desse agente. Se a barra lateral direita estiver oculta, pressione `⇧⌘]` / `Ctrl+Shift+]`.
 2. Escolha **Branch**. A lista mostra cada arquivo que difere do branch base, como `main`: os commits do branch, as alterações sem commit e os arquivos novos.
 3. Clique em um arquivo. O diff dele é aberto em uma aba. Para ver o chat ao mesmo tempo, clique em **Split Vertically** na barra de abas. Clique com o botão direito na aba do arquivo, escolha **Move to Tile** e selecione o tile vazio.
-4. Arraste o mouse sobre os números das linhas que você quer discutir e clique em **Comment** na pequena barra de ferramentas. Escreva o seu comentário abaixo do arquivo e clique em **Add Comment**. Por exemplo:
+4. Arraste o mouse sobre os números das linhas que você quer discutir — incluindo linhas removidas e adicionadas juntas — e clique em **Comment** na pequena barra de ferramentas. Escreva o seu comentário em Markdown dentro do cartão embutido, clique em **Attach File** se quiser anexar arquivos e clique em **Add Comment**. Por exemplo:
 
    ```text
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   O comentário é um rascunho. O agente ainda não o recebe.
+   O comentário é um rascunho. O agente ainda não o recebe. Você também pode selecionar texto em Markdown renderizado, em uma pré-visualização de HTML, em um artefato ou em uma mensagem do chat para adicionar um rascunho de comentário lá.
 5. Depois de ler o arquivo inteiro, ative **Mark Viewed** acima do diff. A lista passa a mostrar quantos arquivos você já visualizou.
 6. Repita as etapas 3 a 5 para os outros arquivos.
-7. Abaixo do arquivo, clique no botão que mostra o número de rascunhos, como **Send 3 Review Comments**. O agente recebe uma única mensagem com todos os comentários, cada um com o caminho, os números das linhas e o código.
+7. Abra **Drafts** na barra de título ou abaixo de um arquivo para revisar, editar ou ir direto aos seus rascunhos a partir de qualquer aba, escolha o destinatário no menu **Target Agent** e clique no botão de envio (como **Send 3 Comments**). O agente recebe uma única mensagem com todos os comentários, cada um com a localização, o trecho citado e os anexos. Lotes grandes são divididos automaticamente em partes ordenadas.
 8. Observe o diff. Ele acompanha o arquivo, portanto você vê a correção assim que o agente a salva.
 9. Um arquivo que muda depois que você o marcou perde o selo **Viewed** na lista. Abra-o novamente e clique em **Since Last Review** abaixo do arquivo. Com isso, o diff mostra somente o que mudou depois da sua marcação.
 10. Clique em **New Terminal**, abra o terminal na mesma pasta e rode a verificação do seu projeto, por exemplo, `npm test`.

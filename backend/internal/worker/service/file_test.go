@@ -2122,3 +2122,127 @@ func TestReadFilePreviewStability(t *testing.T) {
 		})
 	}
 }
+
+func TestGlobFiles_IgnoreCaseAndHidden(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t)
+	root := filepath.Join(svc.HomeDir, "glob-case-hidden")
+	files := []string{
+		".env.auth",
+		".config/auth.go",
+		"AuthService.go",
+		"sub/AuthHelper.go",
+		"routes/[id].tsx",
+		".git/auth",
+	}
+	if runtime.GOOS != "windows" {
+		// Windows rejects '*' as a filename character.
+		files = append(files, "routes/star*name.ts")
+	}
+	for _, rel := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte("x"), 0o600))
+	}
+
+	runGlob := func(req *leapmuxv1.GlobFilesRequest) (*leapmuxv1.GlobFilesResponse, *testResponseWriter) {
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerFileServiceGlobFilesProcedure, req, w)
+		if len(w.errors) > 0 {
+			return nil, w
+		}
+		require.Len(t, w.responses, 1)
+		var resp leapmuxv1.GlobFilesResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+		return &resp, w
+	}
+
+	t.Run("case-sensitive default returns empty for uppercase pattern", func(t *testing.T) {
+		resp, w := runGlob(&leapmuxv1.GlobFilesRequest{
+			Path:          root,
+			Pattern:       "*AUTH*",
+			IgnoreCase:    false,
+			ExcludeHidden: false,
+		})
+		require.Empty(t, w.errors)
+		assert.Empty(t, resp.GetPaths())
+	})
+
+	t.Run("ignore case and exclude hidden skips dotfiles and dotdirs", func(t *testing.T) {
+		resp, w := runGlob(&leapmuxv1.GlobFilesRequest{
+			Path:          root,
+			Pattern:       "*AUTH*",
+			IgnoreCase:    true,
+			ExcludeHidden: true,
+		})
+		require.Empty(t, w.errors)
+		assert.ElementsMatch(t, []string{"AuthService.go", "sub/AuthHelper.go"}, resp.GetPaths())
+	})
+
+	t.Run("ignore case without exclude hidden includes dotfiles but skips .git", func(t *testing.T) {
+		resp, w := runGlob(&leapmuxv1.GlobFilesRequest{
+			Path:          root,
+			Pattern:       "*AUTH*",
+			IgnoreCase:    true,
+			ExcludeHidden: false,
+		})
+		require.Empty(t, w.errors)
+		assert.ElementsMatch(t, []string{
+			".env.auth",
+			".config/auth.go",
+			"AuthService.go",
+			"sub/AuthHelper.go",
+		}, resp.GetPaths())
+	})
+
+	t.Run("ignore case with slash matches relative path", func(t *testing.T) {
+		resp, w := runGlob(&leapmuxv1.GlobFilesRequest{
+			Path:       root,
+			Pattern:    "SUB/*AUTH*",
+			IgnoreCase: true,
+		})
+		require.Empty(t, w.errors)
+		assert.ElementsMatch(t, []string{"sub/AuthHelper.go"}, resp.GetPaths())
+	})
+
+	t.Run("literal mode matches brackets and wildcards without InvalidArgument", func(t *testing.T) {
+		resp, w := runGlob(&leapmuxv1.GlobFilesRequest{
+			Path:       root,
+			Pattern:    "[ID]",
+			IgnoreCase: true,
+			Literal:    true,
+		})
+		require.Empty(t, w.errors)
+		assert.ElementsMatch(t, []string{"routes/[id].tsx"}, resp.GetPaths())
+
+		respUnclosed, wUnclosed := runGlob(&leapmuxv1.GlobFilesRequest{
+			Path:       root,
+			Pattern:    "[id",
+			IgnoreCase: true,
+			Literal:    true,
+		})
+		require.Empty(t, wUnclosed.errors)
+		assert.ElementsMatch(t, []string{"routes/[id].tsx"}, respUnclosed.GetPaths())
+
+		respWildcardLiteral, wWildcardLiteral := runGlob(&leapmuxv1.GlobFilesRequest{
+			Path:       root,
+			Pattern:    "Auth*go",
+			IgnoreCase: false,
+			Literal:    true,
+		})
+		require.Empty(t, wWildcardLiteral.errors)
+		assert.Empty(t, respWildcardLiteral.GetPaths())
+
+		if runtime.GOOS != "windows" {
+			respStar, wStar := runGlob(&leapmuxv1.GlobFilesRequest{
+				Path:       root,
+				Pattern:    "star*name",
+				IgnoreCase: false,
+				Literal:    true,
+			})
+			require.Empty(t, wStar.errors)
+			assert.ElementsMatch(t, []string{"routes/star*name.ts"}, respStar.GetPaths())
+		}
+	})
+}

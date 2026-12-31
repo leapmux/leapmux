@@ -42,6 +42,7 @@ func MetadataOnlyLogging(procedure string) bool {
 		procedure == leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure ||

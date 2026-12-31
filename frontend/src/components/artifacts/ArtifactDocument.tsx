@@ -109,6 +109,7 @@ export function ArtifactDocument(props: {
   premeasureMode?: boolean | undefined
   readiness?: RenderReadiness | undefined
   onStaticMount?: ((element: HTMLElement | undefined) => void) | undefined
+  onContentApplied?: (() => void) | undefined
   openMermaidInTab?: (() => void) | undefined
   onFragmentNavigation?: (() => void) | undefined
   onOpenInOfflineBrowserTab?: (() => void) | undefined
@@ -224,6 +225,7 @@ export function ArtifactDocument(props: {
                 sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
                 get openMermaidInTab() { return props.openMermaidInTab },
                 keepPreviousWhileRendering: props.inline !== true,
+                get onContentApplied() { return props.onContentApplied },
                 onAnchorJump: props.onFragmentNavigation
                   ? () => props.onFragmentNavigation?.()
                   : undefined,

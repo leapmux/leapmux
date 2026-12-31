@@ -1,6 +1,6 @@
 import type { Component, JSX } from 'solid-js'
 import type { SwipeDirection } from '~/lib/horizontalSwipe'
-import { createEffect, createSignal, on, onCleanup, onMount } from 'solid-js'
+import { createEffect, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import { assertNever } from '~/lib/assertNever'
 import { attachHorizontalSwipe } from '~/lib/horizontalSwipe'
 import { cancelSoftKeyboardTransfer, isSoftKeyboardTarget, isSoftKeyboardVisible } from '~/lib/softKeyboard'
@@ -12,7 +12,7 @@ import { DraftLauncherLayer } from './DraftLauncherLayer'
  * drawers and the tab sheet: a value other than `'none'` IS the open overlay,
  * so two overlays can never be up at once by construction.
  */
-export type MobileOverlay = 'none' | 'left' | 'right' | 'sheet'
+export type MobileOverlay = 'none' | 'left' | 'right' | 'sheet' | 'drafts'
 
 /**
  * The overlay a horizontal swipe leaves up.
@@ -46,9 +46,9 @@ export function nextOverlayForSwipe(current: MobileOverlay, direction: SwipeDire
         ? 'none'
         : current
     case 'sheet':
-      // The sheet drops from the tab bar and closes through the chip that
-      // opened it. It covers the swipe region entirely, so a finger under it is
-      // not reaching for a drawer.
+    case 'drafts':
+      // The sheet and drafts drawer cover the swipe region entirely, so a finger
+      // under them is not reaching for a sidebar drawer.
       return current
     default:
       return assertNever(current)
@@ -79,6 +79,15 @@ export function createMobileOverlayState() {
       setOverlay(prev => (prev === 'sheet'
         ? 'none'
         : prev)),
+    toggleDrafts: () =>
+      setOverlay(prev => (prev === 'drafts'
+        ? 'none'
+        : 'drafts')),
+    openDrafts: () => setOverlay('drafts'),
+    closeDrafts: () =>
+      setOverlay(prev => (prev === 'drafts'
+        ? 'none'
+        : prev)),
     closeAll: () => setOverlay('none'),
     applySwipe: (direction: SwipeDirection) =>
       setOverlay(prev => nextOverlayForSwipe(prev, direction)),
@@ -94,6 +103,7 @@ interface MobileLayoutProps {
   onCloseSheet: () => void
   leftSidebarElement: JSX.Element
   rightSidebarElement: JSX.Element
+  draftsDrawerElement?: JSX.Element
   setupInvitation?: JSX.Element
   tabBarElement: JSX.Element
   /**
@@ -137,6 +147,7 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
   let bandEl: HTMLDivElement | undefined
   let leftDrawerEl: HTMLDivElement | undefined
   let rightDrawerEl: HTMLDivElement | undefined
+  let draftsDrawerEl: HTMLDivElement | undefined
 
   /**
    * Release soft-keyboard focus when the app backgrounds or returns while a
@@ -180,6 +191,7 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
       && bandEl?.contains(active)
       && !leftDrawerEl?.contains(active)
       && !rightDrawerEl?.contains(active)
+      && !draftsDrawerEl?.contains(active)
     ) {
       active.blur()
     }
@@ -254,6 +266,14 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
           aria-hidden="true"
           data-testid="tab-sheet-overlay"
         />
+
+        <Show when={props.overlay === 'drafts' ? props.draftsDrawerElement : undefined}>
+          {drawer => (
+            <div ref={draftsDrawerEl} data-testid="mobile-drawer-drafts">
+              {drawer()}
+            </div>
+          )}
+        </Show>
       </div>
     </div>
   )

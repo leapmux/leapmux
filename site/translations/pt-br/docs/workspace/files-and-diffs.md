@@ -3,7 +3,7 @@ title: "Arquivos e diffs"
 description: "Veja o que um agente alterou, compare versões de um arquivo, envie linhas ao agente com um comentário e pré-visualize Markdown, imagens e HTML."
 type: docs
 weight: 8
-source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 A seção **Files** da barra lateral direita mostra a pasta da aba ativa, na máquina em que essa aba roda. Use-a para ver o que um agente alterou, ler um arquivo e enviar linhas de volta ao agente com um comentário.
@@ -13,11 +13,11 @@ Não é possível editar um arquivo aqui. Peça a alteração a um agente ou use
 ## Ver o que um agente alterou {#see-what-an-agent-changed}
 
 1. Selecione a aba do agente. A seção **Files** passa a mostrar a pasta desse agente.
-2. Escolha **Changed** na parte superior da seção. A lista mostra cada arquivo que difere do último commit e cada arquivo novo.
+2. Escolha **Changes** na parte superior da seção. A lista mostra cada arquivo que difere do último commit e cada arquivo novo.
 3. Clique em um arquivo. Ele é aberto em uma aba como um diff entre o último commit (`HEAD`) e o arquivo no disco.
 4. Para ver as duas versões lado a lado, clique em **Split**; para vê-las em uma única coluna, clique em **Unified**. **Preferences → Appearance → Diff view** define o layout dos próximos diffs que você abrir.
 
-{{< screenshot src="file-browser-diff" alt="Seção Files com o filtro Changed, que lista três arquivos alterados com o número de linhas adicionadas e excluídas. Um diff de backoff.go está aberto ao lado dela." caption="O filtro Changed lista os arquivos que diferem do último commit. Um clique abre o diff." >}}
+{{< screenshot src="file-browser-diff" alt="Seção Files com o filtro Changes, que lista três arquivos alterados com o número de linhas adicionadas e excluídas. Um diff de backoff.go está aberto ao lado dela." caption="O filtro Changes lista os arquivos que diferem do último commit. Um clique abre o diff." >}}
 
 O diff acompanha o arquivo: quando o agente altera o arquivo novamente, a aba aberta mostra a nova versão.
 
@@ -25,15 +25,15 @@ Para revisar uma alteração do início ao fim, incluindo o commit, consulte [Re
 
 ### Alterações preparadas (staged) e não preparadas (unstaged) {#staged-and-unstaged-changes}
 
-O filtro que você escolhe na parte superior da seção define o que um clique abre:
+O filtro que você escolhe na parte superior da seção define o que um clique abre. **Branch** e **Changes** mostram a contagem de arquivos em tempo real:
 
 | Filtro | Arquivos na lista | Um clique abre |
 | --- | --- | --- |
 | **All** | Todos os arquivos | O arquivo como está no disco |
 | **Branch** | Arquivos que diferem do branch base: commits, alterações sem commit e arquivos novos | A versão da qual o branch partiu, comparada com o arquivo no disco |
-| **Changed** | Arquivos com qualquer alteração e arquivos novos | `HEAD` comparado com o arquivo no disco |
-| **Staged** | Arquivos com alterações preparadas | `HEAD` comparado com a cópia preparada |
-| **Unstaged** | Arquivos com alterações não preparadas | `HEAD` comparado com o arquivo no disco |
+| **Changes** | Arquivos com alterações sem commit e arquivos novos | `HEAD` comparado com o arquivo no disco |
+
+Quando o repositório tem alterações preparadas, **Changes** exibe os botões **All**, **Staged** e **Unstaged** abaixo da barra de filtros. **Staged** mostra somente arquivos preparados e abre `HEAD` comparado com a cópia preparada; **Unstaged** mostra somente arquivos não preparados e abre `HEAD` comparado com o arquivo no disco.
 
 Na aba, **Base** mostra a versão da qual o branch partiu, **HEAD** mostra a versão do último commit, e **Working** mostra o arquivo no disco.
 
@@ -46,12 +46,12 @@ Quando um arquivo tem alterações preparadas e não preparadas, mais dois botõ
 Escolha **Branch** quando um agente faz commit do próprio trabalho. O texto acima da lista mostra o número de arquivos e o branch base, como **4 changed since main**. Clique nele para [escolher outro branch base](/docs/guides/review-a-change/#choose-the-base-branch).
 
 - **Mark Viewed**, acima de um diff, marca um arquivo que você leu. A marcação vale para o conteúdo que o arquivo tem nesse momento. Depois da próxima alteração, a aba do arquivo mostra **Changed since last review**, e **Since Last Review** mostra somente essa alteração.
-- A lista mostra cada arquivo com o caminho dele dentro do repositório, sem uma árvore de pastas, em uma ordem própria para a revisão: primeiro, os esquemas de banco de dados e as definições de API; depois, os arquivos de build e os arquivos de lock; por fim, o código-fonte, os testes e os documentos. **Tree View** mostra as pastas.
-- **Comment**, na barra de ferramentas de uma seleção, cria um rascunho de comentário sobre as linhas. O botão abaixo do arquivo envia os rascunhos de todos os arquivos em uma única mensagem.
+- Tanto **Branch** quanto **Changes** começam em **Tree View** e compartilham o alternador **Tree View** / **Flat List**. Em **Branch**, **Sort By → Review Risk** ordena os arquivos para a revisão: primeiro, os esquemas de banco de dados e as definições de API; depois, os arquivos de build e os arquivos de lock; por fim, o código-fonte, os testes e os documentos.
+- **Comment**, na barra de ferramentas de uma seleção, cria um rascunho de comentário em Markdown com anexos opcionais em diffs (incluindo linhas removidas e adicionadas juntas), arquivos de código-fonte, Markdown renderizado, pré-visualizações de HTML, artefatos ou mensagens do chat. Comentários em código e diffs aparecem embutidos abaixo das linhas comentadas; comentários em texto renderizado, artefatos e mensagens do chat aparecem destacados com um marcador. Abra **Drafts** na barra de título ou abaixo de um arquivo para filtrar, ir direto ao local, editar ou enviar os seus rascunhos ao agente escolhido.
 
-As suas marcações e os seus rascunhos pertencem ao branch. Você os vê em todos os dispositivos, e `leapmux git review` usa os mesmos. Uma alteração feita em outro dispositivo ou na linha de comando aparece imediatamente. Uma revisão precisa de um branch, portanto não é possível marcar um arquivo nem escrever um comentário enquanto o checkout está sem branch (detached HEAD).
+As suas marcações de arquivo visualizado pertencem ao branch, e os seus rascunhos de comentários ficam no escopo do workspace em todas as abas — incluindo pastas fora do Git e checkouts sem branch (detached HEAD). Você os vê em todos os dispositivos, e `leapmux git review` usa os mesmos comentários de branch e marcações. Uma alteração feita em outro dispositivo ou na linha de comando aparece imediatamente. Marcar um arquivo como visualizado ainda exige um branch ativo, portanto **Mark Viewed** fica desativado em detached HEAD.
 
-{{< screenshot src="branch-review-comments" alt="Seção Files com o filtro Branch mostrando 3 changed since main e 1 of 3 viewed, ao lado de um diff de backoff.go com Mark Viewed, um rascunho de comentário de revisão nas linhas 18-19 e o botão Send 2 Review Comments." caption="Branch lista todos os arquivos alterados no branch, acompanha as marcações Viewed e reúne rascunhos de comentários de revisão para enviar todos de uma vez." >}}
+{{< screenshot src="branch-review-comments" alt="Seção Files com o filtro Branch mostrando 3 changed since main e 1 of 3 viewed, ao lado de um diff de backoff.go com Mark Viewed, um rascunho de comentário de revisão nas linhas 18-19 e o botão Send 2 Comments." caption="Branch lista todos os arquivos alterados no branch, acompanha as marcações Viewed e reúne rascunhos de comentários de revisão para enviar todos de uma vez." >}}
 
 ## Enviar linhas a um agente {#send-lines-to-an-agent}
 
@@ -67,6 +67,8 @@ Para fazer referência a um arquivo inteiro, abra o menu **`⋯`** dele e escolh
 
 ## Encontrar um arquivo {#find-a-file}
 
+Digite no campo de busca acima da lista de arquivos para filtrar por nome de arquivo ou caminho em **All**, **Branch** ou **Changes**. Buscar em **All** também encontra arquivos correspondentes dentro de pastas fechadas; pressione `Escape` para limpar o filtro.
+
 O LeapMux lê a pasta novamente cada vez que um agente conclui um turno. Para lê-la em outro momento, clique em **Refresh** (`⌘R` / `Ctrl+R`).
 
 Os ícones no cabeçalho da seção têm as outras funções:
@@ -74,8 +76,8 @@ Os ícones no cabeçalho da seção têm as outras funções:
 - **Locate Active File** mostra o arquivo da aba ativa na árvore.
 - **Collapse All** fecha todas as pastas.
 - **Hide Hidden Files** e **Show Hidden Files** (`⇧⌘H` / `Ctrl+Shift+H`) ocultam e mostram arquivos como `.env`. O LeapMux os mostra por padrão.
-- **Sort By** ordena os arquivos por nome, data de alteração, tamanho ou tipo.
-- **Flat List** e **Tree View** aparecem enquanto um filtro está ativo.
+- **Sort By** ordena os arquivos por nome, data de alteração, tamanho, tipo ou (em **Branch**) **Review Risk**.
+- **Tree View** e **Flat List** alternam a visualização de **Branch** e **Changes** e mantêm a sua escolha nas duas abas.
 
 Um agente pode ter [mais de uma pasta](/docs/agents/start-an-agent/). Nesse caso, um menu acima da árvore define a pasta que **Files** mostra.
 

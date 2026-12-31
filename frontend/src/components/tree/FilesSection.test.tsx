@@ -8,9 +8,9 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, For } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
-import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitFileStatusCode, GitFileStatusEntrySchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListGitBranchChangesResponseSchema, ListReviewDraftCommentsResponseSchema, ListReviewMarksResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
-import { localStorageGet, localStorageSet, PREFIX_FILES_SORT_ORDER } from '~/lib/browserStorage'
+import { localStorageGet, localStorageSet, PREFIX_FILES_SORT_ORDER, PREFIX_FILES_VIEW_MODE } from '~/lib/browserStorage'
 import { DEFAULT_FILE_SORT_ORDER } from '~/lib/fileSort'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -35,6 +35,10 @@ vi.mock('~/api/workerRpc', () => ({
     })),
     statFile: vi.fn(async () => ({
       info: { modTime: '2026-01-01T00:00:00Z' },
+    })),
+    globFiles: vi.fn(async () => ({
+      paths: [],
+      truncated: false,
     })),
   },
   workerGit: {
@@ -79,14 +83,31 @@ function gitEntry(init: EntryInit): GitFileStatusEntry {
  * would need an RPC round trip to hold any entries, and this test is about the
  * ordering the section applies to whatever the store returns.
  */
-function fakeGitStore(files: GitFileStatusEntry[]): ReturnType<typeof createRepoGitStore> {
+function fakeGitStore(files: GitFileStatusEntry[], branchFiles: GitFileStatusEntry[] = files): ReturnType<typeof createRepoGitStore> {
   return {
     focusedState: () => ({ toplevel: WORKING_DIR, files }),
     statusRoot: () => WORKING_DIR,
-    getChangedFiles: (_filter: GitFilterTab) => files,
+    getChangedFiles: (filter: GitFilterTab) => {
+      if (filter === 'branch')
+        return branchFiles
+      if (filter === 'all')
+        return files
+      if (filter === 'staged')
+        return files.filter(f => f.stagedStatus !== GitFileStatusCode.UNSPECIFIED)
+      if (filter === 'unstaged')
+        return files.filter(f => f.unstagedStatus !== GitFileStatusCode.UNSPECIFIED)
+      return files.filter(f => f.stagedStatus !== GitFileStatusCode.UNSPECIFIED || f.unstagedStatus !== GitFileStatusCode.UNSPECIFIED)
+    },
     getFileStatus: () => undefined,
     getNodeDiffStats: () => ({ added: 0, deleted: 0, untracked: 0 }),
     hasChanges: () => false,
+    branchStatus: {
+      getFileStatus: () => undefined,
+      getNodeDiffStats: () => ({ added: 0, deleted: 0, untracked: 0 }),
+      hasChanges: () => false,
+    },
+    focusedKey: () => undefined,
+    branches: { get: () => undefined },
   } as unknown as ReturnType<typeof createRepoGitStore>
 }
 
@@ -206,8 +227,8 @@ describe('FilesSection flat list ordering', () => {
   // The flat list only replaces the tree while a git filter is active, so the
   // tab has to move off "All" first.
   function openFlatList(handle: () => FilesSectionHandle) {
-    fireEvent.click(screen.getByTestId('files-filter-changed'))
-    handle().toggleFlatListMode()
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
+    handle().setViewMode('flat')
   }
 
   it('orders by path ascending by default', async () => {
@@ -325,8 +346,10 @@ describe('FilesSectionHeaderActions', () => {
       collapseAll: () => {},
       refresh: () => {},
       isFiltered: () => false,
-      flatListMode: () => false,
-      toggleFlatListMode: () => {},
+      viewMode: () => 'tree',
+      setViewMode: () => {},
+      allowReviewRisk: () => false,
+      effectiveSortOrder: () => DEFAULT_FILE_SORT_ORDER,
       showHiddenFiles: () => true,
       toggleShowHiddenFiles: () => {},
       sortOrder: () => DEFAULT_FILE_SORT_ORDER,
@@ -337,48 +360,66 @@ describe('FilesSectionHeaderActions', () => {
 
   it('renders with no handle at all, before the section mounts', () => {
     renderActions(undefined)
-    // Defaults: hidden files shown, no filter, so no flat-list toggle.
+    // Defaults: hidden files shown, no filter, so no segmented view-mode toggle.
     expect(screen.getByTestId('files-show-hidden-toggle')).toBeInTheDocument()
     expect(screen.getByTestId('files-collapse-all')).toBeInTheDocument()
     expect(screen.getByTestId('files-refresh')).toBeInTheDocument()
-    expect(screen.queryByTestId('files-flat-list-toggle')).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'View Mode' })).not.toBeInTheDocument()
   })
 
-  it('shows the flat-list toggle only while a filter is active', () => {
+  it('shows the segmented view-mode toggle only while a filter is active', () => {
     const { unmount } = renderActions(stubHandle({
       isFiltered: () => true,
     }))
-    expect(screen.getByTestId('files-flat-list-toggle')).toBeInTheDocument()
+    const group = screen.getByRole('radiogroup', { name: 'View Mode' })
+    expect(group).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Tree View' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Flat List' })).toHaveAttribute('aria-checked', 'false')
     unmount()
 
     renderActions(stubHandle({
       isFiltered: () => false,
     }))
-    expect(screen.queryByTestId('files-flat-list-toggle')).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'View Mode' })).not.toBeInTheDocument()
   })
 
   it('routes each toolbar click to the handle', () => {
     const calls: string[] = []
+    const [viewMode, setViewModeState] = createSignal<'tree' | 'flat'>('tree')
     renderActions(stubHandle({
       isFiltered: () => true,
+      viewMode,
       collapseAll: () => calls.push('collapseAll'),
-      toggleFlatListMode: () => calls.push('toggleFlatListMode'),
+      setViewMode: (mode) => {
+        calls.push(`setViewMode:${mode}`)
+        setViewModeState(mode)
+      },
       toggleShowHiddenFiles: () => calls.push('toggleShowHiddenFiles'),
     }))
 
     fireEvent.click(screen.getByTestId('files-collapse-all'))
-    fireEvent.click(screen.getByTestId('files-flat-list-toggle'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Flat List' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Tree View' }))
     fireEvent.click(screen.getByTestId('files-show-hidden-toggle'))
 
-    expect(calls).toEqual(['collapseAll', 'toggleFlatListMode', 'toggleShowHiddenFiles'])
+    expect(calls).toEqual(['collapseAll', 'setViewMode:flat', 'setViewMode:tree', 'toggleShowHiddenFiles'])
   })
 
-  it('reads the sort order off the handle', () => {
+  it('reads the effective sort order and allowReviewRisk off the handle', () => {
     renderActions(stubHandle({
-      sortOrder: () => ({ key: 'size', direction: 'desc' }),
+      effectiveSortOrder: () => ({ key: 'size', direction: 'desc' }),
+      allowReviewRisk: () => true,
     }))
     expect(screen.getByTestId('files-sort-key-size').getAttribute('aria-checked')).toBe('true')
     expect(screen.getByTestId('files-sort-direction-desc').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('files-sort-key-review-risk')).toBeInTheDocument()
+  })
+
+  it('hides Review Risk in FilesSortMenu when allowReviewRisk is false', () => {
+    renderActions(stubHandle({
+      allowReviewRisk: () => false,
+    }))
+    expect(screen.queryByTestId('files-sort-key-review-risk')).toBeNull()
   })
 
   it('falls back to the default sort order with no handle', () => {
@@ -533,7 +574,7 @@ describe('FilesSection request for the review of a branch', () => {
   it('gives the focus to the panel also when the branch changes nothing', () => {
     const { setBranchReview } = renderSections([false], undefined, [])
     setBranchReview(request)
-    expect(screen.getByTestId('files-flat-list')).not.toHaveTextContent('a.ts')
+    expect(screen.getByTestId('files-filter-branch')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tabpanel')).toHaveFocus()
   })
 
@@ -616,15 +657,15 @@ describe('FilesSection directory reveal', () => {
       />
     ))
 
-    fireEvent.click(screen.getByTestId('files-filter-changed'))
-    handle.toggleFlatListMode()
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
+    handle.setViewMode('flat')
     expect(screen.getByTestId('files-flat-list')).toBeInTheDocument()
 
     setReveal({ path: '/repo/src', nonce: 1 })
     await waitFor(() => expect(handled).toEqual([1]))
 
     expect(screen.queryByTestId('files-flat-list')).toBeNull()
-    expect(handle.flatListMode()).toBe(false)
+    expect(handle.viewMode()).toBe('tree')
     expect(findTreeRowByName('src')).toHaveAttribute('data-reveal-cue', 'true')
     expect(document.activeElement).toBe(findTreeRowByName('src'))
   })
@@ -684,8 +725,8 @@ describe('FilesSection directory reveal', () => {
       />
     ))
 
-    // Switch to Changed filter (src is changed; docs is unchanged).
-    fireEvent.click(screen.getByTestId('files-filter-changed'))
+    // Switch to Changes filter (src is changed; docs is unchanged).
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
     expect(handle.isFiltered()).toBe(true)
 
     // Revealing changed `/repo/src` keeps Changed active.
@@ -759,8 +800,8 @@ describe('FilesSection directory reveal', () => {
       />
     ))
 
-    // Changed filter includes `/repo/src` (canonicalPath) but excludes `/repo/link-src`.
-    fireEvent.click(screen.getByTestId('files-filter-changed'))
+    // Changes filter includes `/repo/src` (canonicalPath) but excludes `/repo/link-src`.
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
     expect(handle.isFiltered()).toBe(true)
 
     setReveal({ path: '/repo/link-src', canonicalPath: '/repo/src', nonce: 1 })
@@ -927,13 +968,16 @@ describe('FilesSection Branch tab', () => {
 
   const rows = () => [...screen.getByTestId('files-flat-list').children]
 
-  it('stands between All and Changed', async () => {
+  it('renders 3 streamlined tabs: All, Branch, and Changes with live counts', async () => {
     await renderBranch()
-    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['All', 'Branch', 'Changed', 'Staged', 'Unstaged'])
+    await settle()
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['All', 'Branch3', 'Changes0'])
   })
 
-  it('lists the files in the order of a review, and marks only a viewed one', async () => {
-    const { onFileOpen } = await renderBranch({ activeFilePath: '/repo/README.md' })
+  it('honors Review Risk sort in Branch Flat List, and marks only a viewed file', async () => {
+    const { handle, onFileOpen } = await renderBranch({ activeFilePath: '/repo/README.md' })
+    handle().setViewMode('flat')
+    handle().setSortOrder({ key: 'review-risk', direction: 'desc' })
     expect(screen.getByTestId('files-flat-list')).toHaveTextContent('Loading changes…')
     await settle()
     expect(rows().map(row => row.textContent)).toEqual(['db/schema.sql+2', 'src/app.tsViewed', 'README.md+1'])
@@ -947,7 +991,7 @@ describe('FilesSection Branch tab', () => {
     expect(onFileOpen).toHaveBeenCalledExactlyOnceWith('/repo/db/schema.sql', 'branch')
   })
 
-  it('shows the lines and the viewed mark of a committed file in the tree also', async () => {
+  it('shows the lines and the viewed mark of a committed file in the default tree view', async () => {
     const file = (path: string, name: string) => ({ ...makeDirFixture(path, name), isDir: false })
     const folders: Record<string, ReturnType<typeof makeDirFixture>[]> = {
       '/repo': [makeDirFixture('/repo/src', 'src'), file('/repo/README.md', 'README.md')],
@@ -959,7 +1003,7 @@ describe('FilesSection Branch tab', () => {
     }) as never)
     const { handle } = await renderBranch()
     await settle()
-    handle().toggleFlatListMode()
+    expect(handle().viewMode()).toBe('tree')
     await waitFor(() => expect(findTreeRowByName('src')).toBeDefined())
     fireEvent.click(findTreeRowByName('src')!)
     await waitFor(() => expect(findTreeRowByName('app.ts')).toBeDefined())
@@ -971,24 +1015,55 @@ describe('FilesSection Branch tab', () => {
     expect(rowOf('src').querySelector('[data-testid="git-diff-stats"]')).toHaveTextContent('+3 -1')
   })
 
-  it('starts as a list, and keeps the choice of a tree apart from the other tabs', async () => {
+  it('defaults both Branch and Changes to Tree View and shares one persisted view mode', async () => {
     const { handle } = await renderBranch()
     await settle()
-    expect(handle().flatListMode()).toBe(true)
-    handle().toggleFlatListMode()
+    expect(handle().viewMode()).toBe('tree')
     expect(screen.queryByTestId('files-flat-list')).toBeNull()
-    expect(screen.getByTestId('files-branch-header')).not.toHaveTextContent('Sorted by review risk')
-    fireEvent.click(screen.getByTestId('files-filter-changed'))
-    expect(handle().flatListMode()).toBe(false)
+
+    handle().setViewMode('flat')
+    expect(screen.getByTestId('files-flat-list')).toBeInTheDocument()
+    await waitFor(() => expect(
+      localStorageGet(`${PREFIX_FILES_VIEW_MODE}${WORKER_ID}:${WORKING_DIR}`),
+    ).toBe('flat'))
+
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
+    expect(handle().viewMode()).toBe('flat')
     expect(screen.queryByTestId('files-branch-header')).toBeNull()
-    handle().toggleFlatListMode()
+
+    handle().setViewMode('tree')
     fireEvent.click(screen.getByTestId('files-filter-branch'))
-    expect(handle().flatListMode()).toBe(false)
+    expect(handle().viewMode()).toBe('tree')
+  })
+
+  it('falls back to tree view when persisted view mode is corrupt', async () => {
+    localStorageSet(`${PREFIX_FILES_VIEW_MODE}${WORKER_ID}:${WORKING_DIR}`, 'invalid-mode')
+    const { handle } = await renderBranch()
+    await settle()
+    expect(handle().viewMode()).toBe('tree')
+  })
+
+  it('falls back effectiveSortOrder off Branch when Review Risk is selected, preserving preference', async () => {
+    const { handle } = await renderBranch()
+    await settle()
+    handle().setSortOrder({ key: 'review-risk', direction: 'desc' })
+    expect(handle().allowReviewRisk()).toBe(true)
+    expect(handle().effectiveSortOrder()).toEqual({ key: 'review-risk', direction: 'desc' })
+
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
+    expect(handle().allowReviewRisk()).toBe(false)
+    expect(handle().effectiveSortOrder()).toEqual(DEFAULT_FILE_SORT_ORDER)
+    expect(handle().sortOrder()).toEqual({ key: 'review-risk', direction: 'desc' })
+
+    fireEvent.click(screen.getByTestId('files-filter-branch'))
+    expect(handle().allowReviewRisk()).toBe(true)
+    expect(handle().effectiveSortOrder()).toEqual({ key: 'review-risk', direction: 'desc' })
   })
 
   it('shows why the branch has no list, with a usable menu', async () => {
     vi.mocked(workerGit.listGitBranchChanges).mockRejectedValue(new ConnectError('This branch and main have no common history.', Code.FailedPrecondition))
-    await renderBranch()
+    const { handle } = await renderBranch()
+    handle().setViewMode('flat')
     await settle()
     expect(screen.getByTestId('files-branch-error')).toHaveTextContent('This branch and main have no common history.')
     expect(screen.getByTestId('files-flat-list')).toHaveTextContent('')
@@ -997,7 +1072,8 @@ describe('FilesSection Branch tab', () => {
 
   it('says that a branch changes nothing, and that the list is cut', async () => {
     vi.mocked(workerGit.listGitBranchChanges).mockResolvedValue(create(ListGitBranchChangesResponseSchema, { branch: 'feat', baseRef: 'main', truncated: true }))
-    await renderBranch()
+    const { handle } = await renderBranch()
+    handle().setViewMode('flat')
     await settle()
     expect(screen.getByTestId('files-flat-list')).toHaveTextContent('No changes')
     expect(screen.getByTestId('files-branch-header')).toHaveTextContent('The branch changes more files than this list can show.')
@@ -1006,9 +1082,265 @@ describe('FilesSection Branch tab', () => {
   it('counts no viewed files on a detached HEAD', async () => {
     vi.mocked(workerGit.listGitBranchChanges).mockResolvedValue(create(ListGitBranchChangesResponseSchema, { baseRef: 'main', files: FILES_OF_BRANCH }))
     vi.mocked(workerGit.listReviewMarks).mockRejectedValue(new ConnectError('Check out a branch to review it.', Code.FailedPrecondition))
-    await renderBranch()
+    const { handle } = await renderBranch()
+    handle().setViewMode('flat')
     await settle()
     expect(rows()).toHaveLength(3)
     expect(screen.queryByTestId('files-branch-viewed')).toBeNull()
+  })
+})
+
+describe('FilesSection Changes sub-filter and inline search', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.mocked(workerFile.globFiles).mockReset()
+    vi.mocked(workerFile.globFiles).mockResolvedValue({ paths: [], truncated: false } as never)
+  })
+
+  it('shows the All/Staged/Unstaged sub-filter inside Changes only when staged files exist', () => {
+    const unstagedOnly = [gitEntry({ path: 'src/unstaged.ts', staged: false })]
+    const first = renderSection(unstagedOnly)
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
+    expect(screen.queryByTestId('files-changes-subfilter')).toBeNull()
+    first.unmount()
+
+    const mixed = [
+      gitEntry({ path: 'src/staged.ts', staged: true }),
+      gitEntry({ path: 'src/unstaged.ts', staged: false }),
+    ]
+    const second = renderSection(mixed)
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
+    second.handle().setViewMode('flat')
+    const subFilter = screen.getByTestId('files-changes-subfilter')
+    expect(subFilter).toBeInTheDocument()
+    expect(flatListNames()).toEqual(['src/staged.ts', 'src/unstaged.ts'])
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Staged 1' }))
+    expect(flatListNames()).toEqual(['src/staged.ts'])
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Unstaged 1' }))
+    expect(flatListNames()).toEqual(['src/unstaged.ts'])
+  })
+
+  it('filters Changes instantly with match count, Escape clear, and ArrowDown focus', async () => {
+    const { handle } = renderSection(FILES)
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
+    handle().setViewMode('flat')
+
+    const input = screen.getByTestId('files-search-input') as HTMLInputElement
+    fireEvent.input(input, { target: { value: 'ban' } })
+    expect(screen.getByTestId('files-search-count')).toHaveTextContent('1 / 3')
+    expect(flatListNames()).toEqual(['src/banana.md'])
+    expect(screen.getByTestId('files-search-match')).toHaveTextContent('ban')
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByTestId('files-flat-list-item'))
+
+    fireEvent.input(input, { target: { value: 'nomatch' } })
+    expect(screen.getByTestId('files-search-count')).toHaveTextContent('0 / 3')
+    expect(screen.getByTestId('files-flat-list')).toHaveTextContent('No matching files')
+
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(input.value).toBe('')
+    expect(flatListNames()).toHaveLength(3)
+  })
+
+  it('clears active search on directoryReveal', async () => {
+    const [reveal, setReveal] = createSignal<DirectoryRevealRequest | undefined>(undefined)
+    render(() => (
+      <FilesSection
+        workerId={WORKER_ID}
+        workingDir={WORKING_DIR}
+        homeDir="/home/alice"
+        flavor="posix"
+        fileTreePath={WORKING_DIR}
+        onFileSelect={() => {}}
+        gitStatusStore={fakeGitStore(FILES)}
+        hasActiveFileTab={false}
+        directoryReveal={reveal()}
+      />
+    ))
+    const input = screen.getByTestId('files-search-input') as HTMLInputElement
+    fireEvent.input(input, { target: { value: 'banana' } })
+    expect(input.value).toBe('banana')
+
+    setReveal({ path: '/repo/src', nonce: 1 })
+    await waitFor(() => expect(input.value).toBe(''))
+  })
+
+  it('debounces All-tab globFiles search with literal, ignoreCase, excludeHidden, truncation, stale-discard, and error states', async () => {
+    vi.useFakeTimers()
+    let resolveFirst!: (value: { paths: string[], truncated: boolean }) => void
+    const firstPromise = new Promise<{ paths: string[], truncated: boolean }>((resolve) => {
+      resolveFirst = resolve
+    })
+    vi.mocked(workerFile.globFiles)
+      .mockImplementationOnce(() => firstPromise as never)
+      .mockResolvedValueOnce({ paths: ['routes/[id].tsx'], truncated: true } as never)
+      .mockRejectedValueOnce(new Error('permission denied'))
+
+    const { handle } = renderSection([])
+    // Hide hidden files so excludeHidden: true is passed.
+    handle().toggleShowHiddenFiles()
+    expect(handle().showHiddenFiles()).toBe(false)
+
+    const input = screen.getByTestId('files-search-input') as HTMLInputElement
+    fireEvent.input(input, { target: { value: 'old' } })
+    await vi.advanceTimersByTimeAsync(180)
+    expect(workerFile.globFiles).toHaveBeenCalledTimes(1)
+    expect(workerFile.globFiles).toHaveBeenLastCalledWith(
+      WORKER_ID,
+      {
+        path: WORKING_DIR,
+        pattern: 'old',
+        limit: 200,
+        ignoreCase: true,
+        excludeHidden: true,
+        literal: true,
+      },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+
+    // Supersede before the first request resolves.
+    fireEvent.input(input, { target: { value: '[id]' } })
+    await vi.advanceTimersByTimeAsync(180)
+    expect(workerFile.globFiles).toHaveBeenCalledTimes(2)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // Now resolve the stale first response — it must be discarded.
+    resolveFirst({ paths: ['stale.ts'], truncated: false })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(flatListNames()).toEqual(['routes/[id].tsx'])
+    expect(screen.getByTestId('files-search-truncated')).toBeInTheDocument()
+    expect(screen.getByTestId('files-search-count')).toHaveTextContent('1+')
+
+    // Trigger RPC error state.
+    fireEvent.input(input, { target: { value: 'boom' } })
+    await vi.advanceTimersByTimeAsync(180)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(screen.getByTestId('files-search-error')).toHaveTextContent('permission denied')
+  })
+
+  it('preserves workingDir-relative paths when All-tab search matches a changed file inside a repo subdirectory', async () => {
+    vi.useFakeTimers()
+    const subdir = '/repo/frontend'
+    const key = repoKey(WORKER_ID, subdir)
+    vi.mocked(workerFile.globFiles).mockResolvedValueOnce({
+      paths: ['src/app.ts'],
+      truncated: false,
+    } as never)
+
+    const onFileOpen = vi.fn()
+    render(() => {
+      const store = createRepoGitStore()
+      store.upsert(key, {
+        workerId: WORKER_ID,
+        toplevel: WORKING_DIR,
+        repoRoot: WORKING_DIR,
+        files: [
+          create(GitFileStatusEntrySchema, {
+            path: 'frontend/src/app.ts',
+            unstagedStatus: GitFileStatusCode.MODIFIED,
+            linesAdded: 4,
+            linesDeleted: 1,
+          }),
+        ],
+      })
+      store.setFocusedKey(key)
+      return (
+        <FilesSection
+          workerId={WORKER_ID}
+          workingDir={subdir}
+          homeDir="/home/alice"
+          flavor="posix"
+          fileTreePath={subdir}
+          activeFilePath="/repo/frontend/src/app.ts"
+          onFileSelect={() => {}}
+          onFileOpen={onFileOpen}
+          gitStatusStore={store}
+          hasActiveFileTab={true}
+        />
+      )
+    })
+
+    const input = screen.getByTestId('files-search-input') as HTMLInputElement
+    fireEvent.input(input, { target: { value: 'app' } })
+    await vi.advanceTimersByTimeAsync(180)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const row = screen.getByTestId('files-flat-list-item')
+    expect(row.textContent).toBe('src/app.ts+4 -1')
+    expect(row).toHaveAttribute('data-active', 'true')
+    expect(row).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.click(row)
+    expect(onFileOpen).toHaveBeenCalledExactlyOnceWith('/repo/frontend/src/app.ts', 'all')
+  })
+
+  it('re-runs All-tab globFiles search when FilesSectionHandle.refresh() is called', async () => {
+    vi.useFakeTimers()
+    vi.mocked(workerFile.globFiles)
+      .mockRejectedValueOnce(new Error('temporary error'))
+      .mockResolvedValueOnce({ paths: ['src/found.ts'], truncated: false } as never)
+
+    const { handle } = renderSection([])
+    const input = screen.getByTestId('files-search-input') as HTMLInputElement
+    fireEvent.input(input, { target: { value: 'found' } })
+    await vi.advanceTimersByTimeAsync(180)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(workerFile.globFiles).toHaveBeenCalledTimes(1)
+
+    handle().refresh()
+    await vi.advanceTimersByTimeAsync(180)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(workerFile.globFiles).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId('files-flat-list-item')).toHaveTextContent('src/found.ts')
+  })
+
+  it('clamps non-Git folder state to All and preserves persisted flat viewMode across directoryReveal', async () => {
+    const [reveal, setReveal] = createSignal<DirectoryRevealRequest | undefined>(undefined)
+    const [inGitRepo, setInGitRepo] = createSignal(true)
+    let sectionHandle: FilesSectionHandle | undefined
+    const baseStore = fakeGitStore(FILES)
+    const store = {
+      ...baseStore,
+      focusedState: () => (inGitRepo() ? baseStore.focusedState() : undefined),
+    }
+    render(() => (
+      <FilesSection
+        workerId={WORKER_ID}
+        workingDir={WORKING_DIR}
+        homeDir="/home/alice"
+        flavor="posix"
+        fileTreePath={WORKING_DIR}
+        onFileSelect={() => {}}
+        gitStatusStore={store}
+        hasActiveFileTab={false}
+        directoryReveal={reveal()}
+        ref={(h) => { sectionHandle = h }}
+      />
+    ))
+
+    // Switch to Changes + Flat List, then trigger directoryReveal -> view switches to tree transiently without overwriting storage.
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
+    sectionHandle!.setViewMode('flat')
+    expect(sectionHandle!.viewMode()).toBe('flat')
+    const storageKey = `${PREFIX_FILES_VIEW_MODE}${WORKER_ID}:${WORKING_DIR}`
+    expect(localStorageGet(storageKey)).toBe('flat')
+
+    setReveal({ path: '/repo/src', nonce: 1 })
+    await waitFor(() => expect(sectionHandle!.viewMode()).toBe('tree'))
+    expect(localStorageGet(storageKey)).toBe('flat')
+
+    // Switching the store out of a Git repo clamps isFiltered() to false so non-Git folders never stall.
+    setInGitRepo(false)
+    expect(sectionHandle!.isFiltered()).toBe(false)
   })
 })

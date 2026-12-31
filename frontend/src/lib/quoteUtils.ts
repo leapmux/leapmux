@@ -8,30 +8,45 @@ import {
 import { dropNeedlessEscapes } from './markdownEscapes'
 import { diffSelectionRuns } from './selectionDiff'
 import {
+  composedContains,
   isShadowRoot,
   selectionRangesInContainer,
   serializePierreNodeText,
   SKIPPED_SELECTION_SELECTOR,
 } from './shadowDomSelection'
 
-interface SelectionPart {
+export interface SelectionPart {
   markdown: string
   source?: {
     filePath?: string | undefined
     previousFilePath?: string | undefined
     lines?: LineRange | undefined
     beforeChange?: boolean | undefined
+    isDiff?: boolean | undefined
+    patch?: boolean | undefined
+    oldLines?: LineRange | undefined
+    newLines?: LineRange | undefined
+    rawText?: string | undefined
   }
 }
 
-type SelectionExcerpt = readonly SelectionPart[]
+export type SelectionExcerpt = readonly SelectionPart[]
 
 export interface ArtifactQuoteContext {
   title: string
   revision: string
+  artifactId?: string | undefined
+  revisionId?: string | undefined
   element?: string | undefined
+  elementId?: string | undefined
   originKind?: 'browser' | undefined
   originUrl?: string | undefined
+}
+
+export interface QuoteContextSnippet {
+  exact: string
+  prefix: string
+  suffix: string
 }
 
 function escapeQuoteContext(value: string): string {
@@ -161,6 +176,11 @@ function codeParts(code: Element, ranges: readonly Range[]): SelectionPart[] {
         previousFilePath: run.patch ? previousPath : undefined,
         beforeChange: run.beforeChange,
         lines: run.lines,
+        isDiff: true,
+        patch: run.patch,
+        oldLines: run.oldLines,
+        newLines: run.newLines,
+        rawText: run.text,
       },
     }))
   }
@@ -171,7 +191,11 @@ function codeParts(code: Element, ranges: readonly Range[]): SelectionPart[] {
   return [
     {
       markdown: fenceCode(text, codeLanguage(code)),
-      source: { filePath, lines: lineRangeForRanges(ranges) ?? undefined },
+      source: {
+        filePath,
+        lines: lineRangeForRanges(ranges) ?? undefined,
+        rawText: text,
+      },
     },
   ]
 }
@@ -587,4 +611,294 @@ function resolveEndLine(range: Range): number | null {
       return num
   }
   return null
+}
+
+function nearestElement(node: Node | null): Element | null {
+  if (!node)
+    return null
+  return node instanceof Element ? node : node.parentElement
+}
+
+/**
+ * Reports whether `node` is a non-quoteable chrome or non-text element.
+ * Shared between quote extraction and quote matching so both skip identical subtrees.
+ */
+export function isSkippedQuoteElement(node: Node): boolean {
+  if (!(node instanceof Element))
+    return false
+  if (node.hasAttribute('data-inline-comment-overlay') || node.hasAttribute('data-selection-skip'))
+    return true
+  const tag = node.tagName
+  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE')
+    return true
+  try {
+    return node.matches(SKIPPED_SELECTION_SELECTOR)
+  }
+  catch {
+    return false
+  }
+}
+
+function isSkippedNode(node: Node, stopRoot?: Node): boolean {
+  let current: Node | null = nearestElement(node)
+  while (current && current !== stopRoot) {
+    if (isSkippedQuoteElement(current))
+      return true
+    if (current.parentNode) {
+      current = current.parentNode
+    }
+    else if (isShadowRoot(current)) {
+      current = current.host
+    }
+    else {
+      break
+    }
+  }
+  return false
+}
+
+function createVisibleTextWalker(doc: Document, root: Node): TreeWalker {
+  return doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return isSkippedNode(node)
+        ? NodeFilter.FILTER_SKIP
+        : NodeFilter.FILTER_ACCEPT
+    },
+  })
+}
+
+function extractRangeText(range: Range): string {
+  if (range.collapsed || isSkippedNode(range.commonAncestorContainer))
+    return ''
+  if (typeof range.cloneContents !== 'function')
+    return range.toString()
+  const fragment = range.cloneContents()
+  const doc = range.startContainer.ownerDocument ?? document
+  const walker = createVisibleTextWalker(doc, fragment)
+  let out = ''
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
+    out += node.textContent ?? ''
+  return out
+}
+
+function rightmostComposedChild(node: Node): Node | null {
+  if (node instanceof Element && node.shadowRoot)
+    return node.shadowRoot.lastChild
+  return node.lastChild
+}
+
+function leftmostComposedChild(node: Node): Node | null {
+  if (node instanceof Element && node.shadowRoot)
+    return node.shadowRoot.firstChild
+  return node.firstChild
+}
+
+function rightmostNonSkippedLeaf(node: Node): Node {
+  let cur = node
+  while (!isSkippedQuoteElement(cur)) {
+    const child = rightmostComposedChild(cur)
+    if (!child)
+      break
+    cur = child
+  }
+  return cur
+}
+
+function leftmostNonSkippedLeaf(node: Node): Node {
+  let cur = node
+  while (!isSkippedQuoteElement(cur)) {
+    const child = leftmostComposedChild(cur)
+    if (!child)
+      break
+    cur = child
+  }
+  return cur
+}
+
+function previousVisibleTextNode(start: Node, stopRoot: Node): Text | null {
+  let node: Node | null = start
+  while (node && node !== stopRoot) {
+    if (node.previousSibling) {
+      node = node.previousSibling
+      if (isSkippedQuoteElement(node))
+        continue
+      node = rightmostNonSkippedLeaf(node)
+      if (node.nodeType === Node.TEXT_NODE && !isSkippedNode(node, stopRoot))
+        return node as Text
+    }
+    else if (node.parentNode) {
+      node = node.parentNode
+    }
+    else if (isShadowRoot(node)) {
+      node = node.host
+    }
+    else {
+      break
+    }
+  }
+  return null
+}
+
+function nextVisibleTextNode(start: Node, stopRoot: Node): Text | null {
+  let node: Node | null = start
+  while (node && node !== stopRoot) {
+    if (node.nextSibling) {
+      node = node.nextSibling
+      if (isSkippedQuoteElement(node))
+        continue
+      node = leftmostNonSkippedLeaf(node)
+      if (node.nodeType === Node.TEXT_NODE && !isSkippedNode(node, stopRoot))
+        return node as Text
+    }
+    else if (node.parentNode) {
+      node = node.parentNode
+    }
+    else if (isShadowRoot(node)) {
+      node = node.host
+    }
+    else {
+      break
+    }
+  }
+  return null
+}
+
+function extractPrefixForRange(range: Range, stopRoot: Node, maxContextChars: number): string {
+  if (maxContextChars <= 0 || !composedContains(stopRoot, range.startContainer))
+    return ''
+  let prefix = ''
+  let lastRoot: Node = range.startContainer.getRootNode()
+  let cur: Node
+  if (range.startContainer.nodeType === Node.TEXT_NODE) {
+    if (!isSkippedNode(range.startContainer, stopRoot))
+      prefix = (range.startContainer.textContent ?? '').slice(0, range.startOffset)
+    cur = range.startContainer
+  }
+  else if (range.startOffset > 0 && range.startContainer.childNodes.length > 0) {
+    const prevChild = range.startContainer.childNodes[Math.min(range.startOffset - 1, range.startContainer.childNodes.length - 1)]!
+    cur = isSkippedQuoteElement(prevChild) ? prevChild : rightmostNonSkippedLeaf(prevChild)
+    if (cur.nodeType === Node.TEXT_NODE && !isSkippedNode(cur, stopRoot)) {
+      const text = cur.textContent ?? ''
+      if (text) {
+        const curRoot = cur.getRootNode()
+        prefix = curRoot !== lastRoot ? `${text}\n` : text
+        lastRoot = curRoot
+      }
+    }
+  }
+  else {
+    cur = range.startContainer
+  }
+  while (prefix.length < maxContextChars) {
+    const prev = previousVisibleTextNode(cur, stopRoot)
+    if (!prev)
+      break
+    cur = prev
+    const text = prev.textContent ?? ''
+    if (!text)
+      continue
+    const prevRoot = prev.getRootNode()
+    if (prevRoot !== lastRoot)
+      prefix = `\n${prefix}`
+    prefix = text + prefix
+    lastRoot = prevRoot
+  }
+  return prefix.slice(-maxContextChars)
+}
+
+function extractSuffixForRange(range: Range, stopRoot: Node, maxContextChars: number): string {
+  if (maxContextChars <= 0 || !composedContains(stopRoot, range.endContainer))
+    return ''
+  let suffix = ''
+  let lastRoot: Node = range.endContainer.getRootNode()
+  let cur: Node
+  if (range.endContainer.nodeType === Node.TEXT_NODE) {
+    if (!isSkippedNode(range.endContainer, stopRoot))
+      suffix = (range.endContainer.textContent ?? '').slice(range.endOffset)
+    cur = range.endContainer
+  }
+  else if (range.endOffset < range.endContainer.childNodes.length) {
+    const nextChild = range.endContainer.childNodes[range.endOffset]!
+    cur = isSkippedQuoteElement(nextChild) ? nextChild : leftmostNonSkippedLeaf(nextChild)
+    if (cur.nodeType === Node.TEXT_NODE && !isSkippedNode(cur, stopRoot)) {
+      const text = cur.textContent ?? ''
+      if (text) {
+        const curRoot = cur.getRootNode()
+        suffix = curRoot !== lastRoot ? `\n${text}` : text
+        lastRoot = curRoot
+      }
+    }
+  }
+  else {
+    cur = range.endContainer
+  }
+  while (suffix.length < maxContextChars) {
+    const next = nextVisibleTextNode(cur, stopRoot)
+    if (!next)
+      break
+    cur = next
+    const text = next.textContent ?? ''
+    if (!text)
+      continue
+    const nextRoot = next.getRootNode()
+    if (nextRoot !== lastRoot)
+      suffix += '\n'
+    suffix += text
+    lastRoot = nextRoot
+  }
+  return suffix.slice(0, maxContextChars)
+}
+
+/**
+ * Extracts exact selected text plus up to `maxContextChars` (default 64) of surrounding prefix
+ * and suffix text across Light DOM and open ShadowRoots within `fallbackContainer`, inserting
+ * `'\n'` at root boundaries to match `textQuoteMatcher` and skipping non-quoteable chrome.
+ */
+export function extractQuoteContextFromRanges(
+  ranges: readonly Range[],
+  fallbackContainer: Node,
+  maxContextChars = 64,
+): QuoteContextSnippet {
+  const first = ranges[0]
+  const last = ranges.at(-1)
+  if (!first || !last)
+    return { exact: '', prefix: '', suffix: '' }
+
+  const exact = ranges.map(extractRangeText).filter(Boolean).join('\n').trim()
+  return {
+    exact,
+    prefix: extractPrefixForRange(first, fallbackContainer, maxContextChars),
+    suffix: extractSuffixForRange(last, fallbackContainer, maxContextChars),
+  }
+}
+
+/**
+ * Extracts optional 1-based Markdown source line numbers from `data-md-line-start` /
+ * `data-md-line-end` attributes around the selection ranges.
+ */
+export function extractMarkdownSourceLines(ranges: readonly Range[]): LineRange | undefined {
+  const first = ranges[0]
+  const last = ranges.at(-1)
+  if (!first || !last)
+    return undefined
+  const findStart = (node: Node): number | undefined => {
+    const el = nearestElement(node)?.closest('[data-md-line-start]')
+    const raw = el?.getAttribute('data-md-line-start')
+    const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN
+    return Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined
+  }
+  const findEnd = (node: Node): number | undefined => {
+    const el = nearestElement(node)?.closest('[data-md-line-end], [data-md-line-start]')
+    const raw = el?.getAttribute('data-md-line-end') ?? el?.getAttribute('data-md-line-start')
+    const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN
+    return Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined
+  }
+  const start = findStart(first.startContainer)
+  const end = findEnd(last.endContainer) ?? start
+  if (start === undefined || end === undefined)
+    return undefined
+  return {
+    startLine: Math.min(start, end),
+    endLine: Math.max(start, end),
+  }
 }

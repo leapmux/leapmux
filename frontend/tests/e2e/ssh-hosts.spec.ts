@@ -915,7 +915,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await expect(treeRow(page, 'README.md', { exact: true })).toBeVisible()
     await expect(treeRow(page, 'notes.txt', { exact: true })).toBeVisible()
     await expect(page.getByTestId('files-filter-tab-bar')).toBeVisible()
-    await page.getByTestId('files-filter-changed').click()
+    await page.getByTestId('files-filter-changes').click()
     await expect(treeRow(page, 'notes.txt', { exact: true })).toBeVisible()
 
     // 3. The Agent launcher also lists the SSH Workers.

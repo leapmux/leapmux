@@ -3,7 +3,9 @@ import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
 import type { ArtifactStepping } from './ArtifactStepping'
 import type { RevealMessage } from './createBackToMessage'
+import type { FileAttachment } from '~/components/chat/attachments'
 import type { PillOptions } from '~/components/common/pillOptions'
+import type { SelectionComment, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ArtifactAddress, ArtifactBrowserProvenance } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
@@ -22,7 +24,8 @@ import Globe from 'lucide-solid/icons/globe'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import Table from 'lucide-solid/icons/table'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, useContext } from 'solid-js'
+import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -30,12 +33,14 @@ import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
+import { SelectionCommentContext } from '~/components/common/selectionComment'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
+import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { copyTextToClipboard } from '~/lib/clipboard'
@@ -43,14 +48,16 @@ import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { bindElementSignal } from '~/lib/keyedElementRefs'
 import { browserLinkOrigin } from '~/lib/systemInfo'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { breakpoints } from '~/styles/tokens'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
+import { createArtifactOverlayReadiness } from './artifactDraftComments'
 import { artifactDownloadName, artifactHtmlExportName, canExportArtifactHtml } from './artifactExport'
 import { buildPortableArtifactHtml } from './artifactHtmlExport'
 import { previewRegion } from './artifactHtmlPreview.css'
 import { artifactAddressLink, copyArtifactRevisionLink } from './artifactLinks'
-import { resolveArtifactQuoteContext } from './artifactQuoteContext'
+import { resolveArtifactCommentTarget, resolveArtifactQuoteContext } from './artifactQuoteContext'
 import { artifactCompareCandidates, ArtifactRasterCompare } from './ArtifactRasterCompare'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
@@ -100,6 +107,8 @@ interface ArtifactTabViewProps extends ArtifactViewerHandlers {
   onViewModeChange?: (mode: ArtifactViewMode) => void
   onRevision: (address: ArtifactAddress) => void
   onRevisionMeta?: (meta: ArtifactRevisionMeta) => void
+  focusedDraftCommentId?: string | undefined
+  onFocusedDraftCommentHandled?: (() => void) | undefined
   closeOriginalViewer?: (() => Promise<boolean>) | undefined
   /**
    * The path of the artifact in the group tab that holds this viewer. It takes the place
@@ -284,12 +293,12 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       : [preview, source]
   })
   const hasViewToggle = () => viewOptions().length > 1
-  const view = (): ArtifactViewMode => {
+  const view = createMemo<ArtifactViewMode>(() => {
     const requested = requestedView()
     return viewOptions().some(option => option.key === requested)
       ? requested
       : 'preview'
-  }
+  })
   let writing: AbortController | undefined
   onCleanup(() => writing?.abort())
 
@@ -641,215 +650,282 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       )}
     </Show>
   )
+  const draftComments = useContext(DraftCommentsContext)
+  const [pendingCommentTarget, setPendingCommentTarget] = createSignal<SelectionCommentTargetOf<'artifact'> | undefined>(undefined)
+  const overlayReadiness = createArtifactOverlayReadiness({
+    loaded: displayedBody,
+    documentKind: () => document()?.kind,
+    resetKey: view,
+    onStaticRegion: setStaticRegion,
+  })
+  const artifactDrafts = createMemo(() => {
+    const artId = revision()?.ref?.artifactId ?? props.address.ref?.artifactId
+    const revId = revision()?.ref?.revisionId ?? props.address.ref?.revisionId
+    if (!draftComments || !artId || !revId)
+      return []
+    return draftComments.draftsForArtifact(props.workerId, artId, revId).map(entry => entry.comment)
+  })
+  // Switch back to Preview when jumping to a draft comment from Source or Compare view.
+  createEffect(() => {
+    if (props.focusedDraftCommentId && view() !== 'preview')
+      setView('preview')
+  })
+  const selectionComment = createMemo((): SelectionComment | undefined => {
+    if (!draftComments)
+      return undefined
+    return {
+      disabledReason: () => props.workspaceArchived ? 'Unarchive this workspace to add comments.' : undefined,
+      start: (target) => {
+        if (target.anchor.target.case !== 'artifact')
+          return false
+        setPendingCommentTarget(target as SelectionCommentTargetOf<'artifact'>)
+        return true
+      },
+    }
+  })
+  const handleSaveArtifactComment = async (body: string, attachments: readonly FileAttachment[]): Promise<boolean> => {
+    const target = pendingCommentTarget()
+    if (!draftComments || !target)
+      return false
+    await draftComments.addComment(props.workerId, {
+      comment: {
+        anchor: target.anchor,
+        quotedHunk: target.quotedHunk,
+        body,
+        attachments: toReviewDraftAttachments(attachments),
+      },
+    })
+    return true
+  }
+
   return (
-    <SelectionQuotePopover
-      class={artifactReader}
-      destination={quoteDestination()}
-      active={scrollVisible() && !!body() && measurable()}
-      resolveQuoteContext={resolveArtifactQuoteContext}
-    >
-      <section
-        ref={pane}
-        class={artifactReaderPane}
-        aria-label={title()}
-        data-artifact-id={revision()?.ref?.artifactId}
-        data-artifact-revision={props.address.ref?.revisionId}
-        data-artifact-title={title()}
-        data-artifact-ordinal={revision()?.ordinal.toString()}
-        data-artifact-origin-kind={browserProvenance()
-          ? 'browser'
-          : undefined}
-        data-artifact-origin-url={browserProvenance()?.sanitizedUrl || undefined}
+    <SelectionCommentContext.Provider value={selectionComment}>
+      <SelectionQuotePopover
+        class={artifactReader}
+        destination={quoteDestination()}
+        active={scrollVisible() && !!body() && measurable()}
+        resolveQuoteContext={resolveArtifactQuoteContext}
+        resolveCommentTarget={resolveArtifactCommentTarget}
       >
-        <ViewerHeader
-          testId="artifact-tab-header"
-          title={embedded() ? undefined : title()}
-          leading={(
-            <Show when={embedded() && !mobile()} fallback={versionMenu()}>
-              {props.embeddedBreadcrumb?.()}
-              <Show when={props.embeddedStepping}>
-                {stepping => <ArtifactSteppingControls stepping={stepping()} />}
-              </Show>
-            </Show>
-          )}
+        <section
+          ref={pane}
+          class={artifactReaderPane}
+          aria-label={title()}
+          data-artifact-id={revision()?.ref?.artifactId}
+          data-artifact-revision={props.address.ref?.revisionId}
+          data-artifact-title={title()}
+          data-artifact-ordinal={revision()?.ordinal.toString()}
+          data-artifact-origin-kind={browserProvenance()
+            ? 'browser'
+            : undefined}
+          data-artifact-origin-url={browserProvenance()?.sanitizedUrl || undefined}
         >
-          <Show when={embedded() && !mobile()}>
-            {versionMenu()}
-          </Show>
-          <Show when={hasViewToggle()}>
-            <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
-          </Show>
-          <Show when={!compact() && hasViewToggle()}>
-            <span class={artifactHeaderDivider} aria-hidden="true" />
-          </Show>
-          <Show when={view() === 'source' && displayedBody()?.representation === ArtifactRepresentation.SOURCE}>
-            <IconButton
-              icon={Copy}
-              size="lg"
-              title="Copy Source"
-              state={body()?.representation === ArtifactRepresentation.SOURCE
-                ? IconButtonState.Enabled
-                : IconButtonState.Disabled}
-              onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}
-            />
-          </Show>
-          <Show when={!props.workspaceArchived && browserProvenance() && props.onOpenProvenanceInBrowser}>
-            <ArtifactHeaderLinkButton
-              compact={compact()}
-              icon={Globe}
-              label="Browser"
-              tooltip={browserProvenance()?.sanitizedUrl
-                ? `Open in Browser (${browserProvenance()!.sanitizedUrl})`
-                : 'Open in Browser'}
-              testId="artifact-open-provenance-browser"
-              onClick={() => {
-                const prov = browserProvenance()
-                if (prov)
-                  props.onOpenProvenanceInBrowser?.(prov)
-              }}
-            />
-          </Show>
-          <Show when={origin()?.agentId && props.backToMessage}>
-            <ArtifactHeaderLinkButton
-              compact={compact()}
-              icon={CornerUpLeft}
-              label="Message"
-              tooltip="Back to Message"
-              onClick={() => void backToMessage()}
-            />
-          </Show>
-          {previewActions.actions()}
-          {renderReaderActions(headerActions, false)}
-          <Show when={menuActions().some(action => action.visible())}>
-            <DropdownMenu trigger={trigger => (
-              <IconButton
-                {...trigger}
-                ref={(element) => {
-                  trigger.ref(element)
-                  moreTrigger = element
-                }}
-                icon={Ellipsis}
-                size="lg"
-                title="More Artifact Actions"
-              />
+          <ViewerHeader
+            testId="artifact-tab-header"
+            title={embedded() ? undefined : title()}
+            leading={(
+              <Show when={embedded() && !mobile()} fallback={versionMenu()}>
+                {props.embeddedBreadcrumb?.()}
+                <Show when={props.embeddedStepping}>
+                  {stepping => <ArtifactSteppingControls stepping={stepping()} />}
+                </Show>
+              </Show>
             )}
-            >
-              {renderReaderActions(menuActions, true)}
-            </DropdownMenu>
-          </Show>
-        </ViewerHeader>
-        <div class={artifactReaderStage}>
-          <div
-            ref={setBodyEl}
-            class={artifactReaderBody}
-            data-testid="artifact-tab-content"
-            aria-busy={loading()
-              ? 'true'
-              : undefined}
           >
-            <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
-            <Show when={notice()}><p role="status">{notice()}</p></Show>
-            <Show when={promoted()}>
-              {address => <button type="button" class={artifactActionOutline} onClick={() => props.onRevision(address())}>Open Saved Version</button>}
+            <Show when={embedded() && !mobile()}>
+              {versionMenu()}
             </Show>
-            <Show when={props.visible && canSaveRevision() && choosingRevision()
-              ? loadedRevision()
-              : undefined}
-            >
-              {base => (
-                <ArtifactRevisionPicker
-                  target={{
-                    kind: 'base',
-                    revision: base(),
-                    address: props.address,
+            <Show when={hasViewToggle()}>
+              <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
+            </Show>
+            <Show when={!compact() && hasViewToggle()}>
+              <span class={artifactHeaderDivider} aria-hidden="true" />
+            </Show>
+            <Show when={view() === 'source' && displayedBody()?.representation === ArtifactRepresentation.SOURCE}>
+              <IconButton
+                icon={Copy}
+                size="lg"
+                title="Copy Source"
+                state={body()?.representation === ArtifactRepresentation.SOURCE
+                  ? IconButtonState.Enabled
+                  : IconButtonState.Disabled}
+                onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}
+              />
+            </Show>
+            <Show when={!props.workspaceArchived && browserProvenance() && props.onOpenProvenanceInBrowser}>
+              <ArtifactHeaderLinkButton
+                compact={compact()}
+                icon={Globe}
+                label="Browser"
+                tooltip={browserProvenance()?.sanitizedUrl
+                  ? `Open in Browser (${browserProvenance()!.sanitizedUrl})`
+                  : 'Open in Browser'}
+                testId="artifact-open-provenance-browser"
+                onClick={() => {
+                  const prov = browserProvenance()
+                  if (prov)
+                    props.onOpenProvenanceInBrowser?.(prov)
+                }}
+              />
+            </Show>
+            <Show when={origin()?.agentId && props.backToMessage}>
+              <ArtifactHeaderLinkButton
+                compact={compact()}
+                icon={CornerUpLeft}
+                label="Message"
+                tooltip="Back to Message"
+                onClick={() => void backToMessage()}
+              />
+            </Show>
+            {previewActions.actions()}
+            {renderReaderActions(headerActions, false)}
+            <Show when={menuActions().some(action => action.visible())}>
+              <DropdownMenu trigger={trigger => (
+                <IconButton
+                  {...trigger}
+                  ref={(element) => {
+                    trigger.ref(element)
+                    moreTrigger = element
                   }}
-                  workerId={props.workerId}
-                  workspaceId={props.workspaceId}
-                  close={closePicker}
-                  saved={(result) => {
-                    setPromoted(artifactViewAddress(result))
-                    closePicker()
-                    if (result.revision)
-                      setNotice(`Saved ${result.revision.title} v${result.revision.ordinal}.`)
-                  }}
+                  icon={Ellipsis}
+                  size="lg"
+                  title="More Artifact Actions"
                 />
               )}
+              >
+                {renderReaderActions(menuActions, true)}
+              </DropdownMenu>
             </Show>
-            <Switch>
-              <Match when={error() !== undefined}>
-                <p role="status">The saved version is unavailable.</p>
-                <button type="button" class={artifactActionOutline} onClick={retry}>Retry</button>
-              </Match>
-              <Match when={!displayedBody() && props.visible}>
-                <p role="status">Loading version…</p>
-              </Match>
-              <Match when={displayedBody()}>
-                {(loaded) => {
-                  const renderDocument = () => (
-                    <previewActions.Provider>
-                      <ArtifactDocument
-                        body={loaded()}
-                        document={document()}
-                        workerId={props.workerId}
-                        visible={scrollVisible()}
-                        carouselTabActive={!embedded() && props.focused !== false}
-                        dataOnly={view() === 'data'}
-                        readiness={contentReadiness}
-                        onStaticMount={setStaticRegion}
-                        onFragmentNavigation={position.cancelRestore}
-                        onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
-                          ? openInOfflineBrowserTab
-                          : undefined}
-                      />
-                    </previewActions.Provider>
-                  )
-                  return (
-                    <Switch
-                      fallback={(
-                        <Show
-                          when={loaded().revision.kind === ArtifactKind.MARKDOWN}
-                          fallback={renderDocument()}
-                        >
-                          <div
-                            class={artifactDocumentContent}
-                            ref={bindElementSignal(setDocumentContentEl)}
-                          >
-                            {renderDocument()}
-                          </div>
-                        </Show>
-                      )}
-                    >
-                      <Match when={view() === 'source'}>
-                        <pre class={artifactSource}>{artifactSourceText(loaded().bytes)}</pre>
-                      </Match>
-                      <Match when={view() === 'compare' && supportsCompare()}>
-                        <ArtifactRasterCompare
-                          workerId={props.workerId}
+          </ViewerHeader>
+          <div class={artifactReaderStage}>
+            <div
+              ref={setBodyEl}
+              class={artifactReaderBody}
+              data-testid="artifact-tab-content"
+              aria-busy={loading()
+                ? 'true'
+                : undefined}
+            >
+              <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
+              <Show when={notice()}><p role="status">{notice()}</p></Show>
+              <Show when={promoted()}>
+                {address => <button type="button" class={artifactActionOutline} onClick={() => props.onRevision(address())}>Open Saved Version</button>}
+              </Show>
+              <Show when={props.visible && canSaveRevision() && choosingRevision()
+                ? loadedRevision()
+                : undefined}
+              >
+                {base => (
+                  <ArtifactRevisionPicker
+                    target={{
+                      kind: 'base',
+                      revision: base(),
+                      address: props.address,
+                    }}
+                    workerId={props.workerId}
+                    workspaceId={props.workspaceId}
+                    close={closePicker}
+                    saved={(result) => {
+                      setPromoted(artifactViewAddress(result))
+                      closePicker()
+                      if (result.revision)
+                        setNotice(`Saved ${result.revision.title} v${result.revision.ordinal}.`)
+                    }}
+                  />
+                )}
+              </Show>
+              <Switch>
+                <Match when={error() !== undefined}>
+                  <p role="status">The saved version is unavailable.</p>
+                  <button type="button" class={artifactActionOutline} onClick={retry}>Retry</button>
+                </Match>
+                <Match when={!displayedBody() && props.visible}>
+                  <p role="status">Loading version…</p>
+                </Match>
+                <Match when={displayedBody()}>
+                  {(loaded) => {
+                    const renderDocument = () => (
+                      <previewActions.Provider>
+                        <ArtifactDocument
                           body={loaded()}
-                          versions={revisions.versions()}
-                          readiness={contentReadiness}
+                          document={document()}
+                          workerId={props.workerId}
                           visible={scrollVisible()}
+                          carouselTabActive={!embedded() && props.focused !== false}
+                          dataOnly={view() === 'data'}
+                          readiness={contentReadiness}
+                          onStaticMount={overlayReadiness.onStaticMount}
+                          onContentApplied={overlayReadiness.onContentApplied}
+                          onFragmentNavigation={position.cancelRestore}
+                          onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
+                            ? openInOfflineBrowserTab
+                            : undefined}
                         />
-                      </Match>
-                    </Switch>
-                  )
-                }}
-              </Match>
-            </Switch>
+                      </previewActions.Provider>
+                    )
+                    return (
+                      <Switch
+                        fallback={(
+                          <Show
+                            when={loaded().revision.kind === ArtifactKind.MARKDOWN}
+                            fallback={renderDocument()}
+                          >
+                            <div
+                              class={artifactDocumentContent}
+                              ref={bindElementSignal(setDocumentContentEl)}
+                            >
+                              {renderDocument()}
+                            </div>
+                          </Show>
+                        )}
+                      >
+                        <Match when={view() === 'source'}>
+                          <pre class={artifactSource}>{artifactSourceText(loaded().bytes)}</pre>
+                        </Match>
+                        <Match when={view() === 'compare' && supportsCompare()}>
+                          <ArtifactRasterCompare
+                            workerId={props.workerId}
+                            body={loaded()}
+                            versions={revisions.versions()}
+                            readiness={contentReadiness}
+                            visible={scrollVisible()}
+                          />
+                        </Match>
+                      </Switch>
+                    )
+                  }}
+                </Match>
+              </Switch>
+              <Show when={view() === 'preview' && (artifactDrafts().length > 0 || pendingCommentTarget() !== undefined)}>
+                <FloatingCommentOverlay
+                  container={bodyEl}
+                  workerId={() => props.workerId}
+                  comments={artifactDrafts}
+                  contentVersion={overlayReadiness.overlayVersion}
+                  contentReady={() => contentReadiness.measurable() && overlayReadiness.contentReady()}
+                  pendingTarget={pendingCommentTarget}
+                  onSavePending={handleSaveArtifactComment}
+                  onCancelPending={() => setPendingCommentTarget(undefined)}
+                  focusedCommentId={() => props.focusedDraftCommentId}
+                  onFocusedCommentHandled={props.onFocusedDraftCommentHandled}
+                  disabled={props.workspaceArchived}
+                />
+              </Show>
+            </div>
+            <MarkdownToc
+              mode="viewer"
+              disabled={displayedBody()?.revision.kind !== ArtifactKind.MARKDOWN || view() !== 'preview' || loading()}
+              contentEl={documentContentEl}
+              scrollEl={bodyEl}
+              stickyTopPx={8}
+              bottomClearancePx={12}
+              rightOffset={VIEWER_TOC_RIGHT_OFFSET}
+              onAnchorJump={() => position.cancelRestore()}
+            />
           </div>
-          <MarkdownToc
-            mode="viewer"
-            disabled={displayedBody()?.revision.kind !== ArtifactKind.MARKDOWN || view() !== 'preview' || loading()}
-            contentEl={documentContentEl}
-            scrollEl={bodyEl}
-            stickyTopPx={8}
-            bottomClearancePx={12}
-            rightOffset={VIEWER_TOC_RIGHT_OFFSET}
-            onAnchorJump={() => position.cancelRestore()}
-          />
-        </div>
-      </section>
-    </SelectionQuotePopover>
+        </section>
+      </SelectionQuotePopover>
+    </SelectionCommentContext.Provider>
   )
 }
 

@@ -583,7 +583,7 @@ async function captureSplitDiffViews(
 }
 
 async function showChangedFiles(page: Page) {
-  const changedTab = page.locator('[data-testid="files-filter-changed"]:visible').first()
+  const changedTab = page.locator('[data-testid="files-filter-changes"]:visible').first()
   await changedTab.waitFor({ state: 'visible', timeout: 15_000 })
   await changedTab.click()
   await waitFor('Changed filter tab selected', async () => {

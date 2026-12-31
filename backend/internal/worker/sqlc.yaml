@@ -248,10 +248,15 @@ sql:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "WorkerColor"
               pointer: true
+          - column: "review_draft_comments.anchor_kind"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "ReviewCommentAnchorKind"
           - column: "review_draft_comments.side"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "ReviewCommentSide"
+              pointer: true
           - column: "automations.workspace_state"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"

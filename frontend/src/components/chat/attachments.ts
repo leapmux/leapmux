@@ -4,6 +4,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AttachmentCapabilities } from './providers/registry'
 import type { AttachmentKind } from '~/generated/contracts/attachment-media'
 import type { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
+import type { ReviewDraftAttachmentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { batch, createSignal } from 'solid-js'
 import { MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM, MAX_AGENT_INPUT_ITEM_BYTES } from '~/generated/contracts/agent-input'
 import { ATTACHMENT_MEDIA_AUDIO_MIME, ATTACHMENT_MEDIA_DOCUMENT_MIME, ATTACHMENT_MEDIA_IMAGE_MIME, ATTACHMENT_MEDIA_KIND } from '~/generated/contracts/attachment-media'
@@ -279,11 +280,13 @@ function isUtf8Text(data: Uint8Array): boolean {
   }
 }
 
-export function inferAttachmentDetails(filename: string, mimeType: string, data: Uint8Array): AttachmentDetails {
+export function inferAttachmentDetails(filename: string, mimeType: string, data?: Uint8Array): AttachmentDetails {
   const normalizedMime = normalizeMimeType(mimeType)
   const inferredMime = inferredMimeTypeFromFilename(filename)
   let utf8: boolean | undefined
-  const isTextData = () => utf8 ??= isUtf8Text(data)
+  // When only metadata is available (`data === undefined`), avoid probing empty bytes as UTF-8
+  // so generic binary MIME types with unrecognized extensions stay classified as Binary.
+  const isTextData = () => utf8 ??= (data !== undefined && isUtf8Text(data))
   const effectiveMime = !GENERIC_BINARY_MIME_TYPES.has(normalizedMime)
     ? normalizedMime
     : (inferredMime || (isTextData()
@@ -299,7 +302,7 @@ export function inferAttachmentDetails(filename: string, mimeType: string, data:
   if (effectiveMime.startsWith('audio/'))
     return { kind: ATTACHMENT_MEDIA_KIND.Audio, mimeType: effectiveMime }
 
-  if (isTextualMimeType(effectiveMime) && isTextData())
+  if (isTextualMimeType(effectiveMime) && (data === undefined || isTextData()))
     return { kind: ATTACHMENT_MEDIA_KIND.Text, mimeType: effectiveMime }
 
   if (GENERIC_BINARY_MIME_TYPES.has(normalizedMime) && (!inferredMime || isTextualMimeType(inferredMime)) && isTextData())
@@ -356,6 +359,15 @@ export function totalAttachmentSize(attachments: readonly FileAttachment[]): num
 /** Convert client file attachments to protobuf `Attachment` init shapes. */
 export function toProtoAttachments(attachments: readonly FileAttachment[]): MessageInitShape<typeof AttachmentSchema>[] {
   return attachments.map(({ filename, mimeType, data }) => ({ filename, mimeType, data }))
+}
+
+export function toReviewDraftAttachments(attachments: readonly FileAttachment[]): MessageInitShape<typeof ReviewDraftAttachmentSchema>[] {
+  return attachments.map(({ filename, mimeType, data, size }) => ({
+    filename,
+    mimeType,
+    data,
+    sizeBytes: BigInt(size),
+  }))
 }
 
 async function fileFromEntry(entry: FileSystemFileEntry): Promise<File> {

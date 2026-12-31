@@ -3,7 +3,7 @@ title: "Relire une modification et envoyer des commentaires"
 description: "Lisez ce qu’un agent a modifié sur une branche, commentez des lignes, envoyez le tout en un message, puis créez un commit, poussez et ouvrez une pull request."
 type: docs
 weight: 2
-source_blob: 3c5174fe3a9a7c8a38e851c2b8af965d8686999b
+source_blob: 59cbc6f223d8c43c1861817ca817b2e9caadfc65
 ---
 
 Ce guide montre comment relire le travail d’un agent comme celui d’un collègue : lire le diff, commenter des lignes, vérifier la correction et pousser le résultat.
@@ -19,16 +19,16 @@ Ce guide montre comment relire le travail d’un agent comme celui d’un collè
 1. Sélectionnez l’onglet de l’agent. À droite, la section **Files** affiche le dossier de cet agent. Si la barre latérale droite est masquée, appuyez sur `⇧⌘]` / `Ctrl+Shift+]`.
 2. Choisissez **Branch**. La liste affiche chaque fichier qui diffère de la branche de base, comme `main`. Elle tient compte des commits de la branche, des modifications non validées et des nouveaux fichiers.
 3. Cliquez sur un fichier. Son diff s’ouvre dans un onglet. Pour voir la discussion en même temps, cliquez sur **Split Vertically** dans la barre d’onglets. Faites un clic droit sur l’onglet du fichier, choisissez **Move to Tile**, puis sélectionnez la tuile vide.
-4. Faites glisser le pointeur vers le bas sur les numéros des lignes à commenter, puis cliquez sur **Comment** dans la petite barre d’outils. Écrivez votre commentaire sous le fichier, puis cliquez sur **Add Comment**. Par exemple :
+4. Faites glisser le pointeur vers le bas sur les numéros des lignes à commenter — y compris sur des lignes supprimées et ajoutées ensemble —, puis cliquez sur **Comment** dans la petite barre d’outils. Écrivez votre commentaire en Markdown dans la carte intégrée, cliquez éventuellement sur **Attach File**, puis cliquez sur **Add Comment**. Par exemple :
 
    ```text
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   Le commentaire est un brouillon. L’agent ne le reçoit pas encore.
+   Le commentaire est un brouillon. L’agent ne le reçoit pas encore. Vous pouvez aussi sélectionner du texte dans du Markdown mis en forme, un aperçu HTML, un artefact ou un message de discussion pour y ajouter un brouillon de commentaire.
 5. Après avoir lu tout le fichier, cochez **Mark Viewed** au-dessus du diff. La liste indique alors combien de fichiers vous avez vus.
 6. Répétez les étapes 3 à 5 pour les autres fichiers.
-7. Sous le fichier, cliquez sur le bouton qui indique le nombre de vos brouillons, par exemple **Send 3 Review Comments**. L’agent reçoit un seul message avec tous les commentaires, chacun accompagné du chemin, des numéros de ligne et du code correspondants.
+7. Ouvrez **Drafts** dans la barre de titre ou sous un fichier pour consulter ou modifier vos brouillons, ou y accéder directement depuis n’importe quel onglet, choisissez le destinataire dans le menu **Target Agent**, puis cliquez sur le bouton d’envoi (par exemple **Send 3 Comments**). L’agent reçoit un seul message contenant tous les commentaires, chacun accompagné de son emplacement, de son extrait cité et de ses pièces jointes. Les lots volumineux sont découpés automatiquement en parties ordonnées.
 8. Regardez le diff. Il se met à jour en même temps que le fichier : vous voyez donc la correction dès que l’agent l’enregistre.
 9. Un fichier qui change après que vous l’avez marqué perd le badge **Viewed** dans la liste. Ouvrez-le de nouveau, puis cliquez sur **Since Last Review** sous le fichier. Le diff n’affiche alors que ce qui a changé depuis que vous avez marqué le fichier.
 10. Cliquez sur **New Terminal**, ouvrez le terminal dans le même dossier et lancez la vérification de votre projet, par exemple `npm test`.

@@ -1,17 +1,28 @@
+import type { InlineDiffComposerState } from './fileViewerComments'
 import type { ShownVersionDiff } from './versionDiff'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import { create } from '@bufbuild/protobuf'
 import { render, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
-import { afterEach, describe, expect, it } from 'vitest'
+import { batch, createSignal } from 'solid-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computedPatchDiff } from '~/components/chat/diff/diffCompute'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
+import { PreferencesProvider } from '~/context/PreferencesContext'
+import { ReviewCommentAnchorSchema, ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
+import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { composedTextContent, queryComposed } from '~/test-support/shadowDomQueries'
+import { FileViewerCommentsContext } from './fileViewerComments'
 import { VersionDiffView } from './VersionDiffView'
 import { versionDiffMounting } from './VersionDiffView.css'
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   resetPierreWorkerPoolForTests()
+  _resetSyntaxThemeForTests()
 })
 
 function makeShownDiff(oldLine: string, newLine: string): ShownVersionDiff {
@@ -83,5 +94,322 @@ describe('VersionDiffView', () => {
       expect(scope.measurable()).toBe(true)
     })
     expect(measurableEvents).toBeGreaterThan(countBeforeReplace)
+  })
+
+  it('mounts direct Light-DOM annotation slots on diffs-container, preserves slot identity across sibling updates, and clears slots when empty', async () => {
+    const scope = createRenderReadinessScope()
+    const makeComment = (id: string, body: string, side: ReviewCommentSide): ReviewDraftComment =>
+      create(ReviewDraftCommentSchema, {
+        id,
+        workspaceId: 'ws-1',
+        body,
+        anchor: {
+          target: {
+            case: 'fileDiff',
+            value: {
+              filePath: 'example.ts',
+              workingDir: '/repo',
+              diffBase: 'merge-base-vs-working',
+              side,
+              oldStartLine: side === ReviewCommentSide.NEW ? 0 : 1,
+              oldEndLine: side === ReviewCommentSide.NEW ? 0 : 1,
+              newStartLine: side === ReviewCommentSide.OLD ? 0 : 1,
+              newEndLine: side === ReviewCommentSide.OLD ? 0 : 1,
+            },
+          },
+        },
+      })
+
+    const [drafts, setDrafts] = createSignal<ReviewDraftComment[]>([
+      makeComment('c-1', 'First inline comment', ReviewCommentSide.BOTH),
+    ])
+
+    const { container } = render(() => (
+      <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: drafts }}>
+        <VersionDiffView
+          shown={makeShownDiff('const a = 1', 'const a = 2')}
+          view="unified"
+          filePath="example.ts"
+          readLimit={1024}
+          readiness={scope}
+        />
+      </FileViewerCommentsContext.Provider>
+    ))
+
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryComposed(container, 'diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+
+    const host = container.querySelector('diffs-container')!
+    const slotEl = host.querySelector<HTMLElement>(':scope > div[slot="annotation-additions-1"]')
+    expect(slotEl).not.toBeNull()
+    expect(slotEl).toHaveAttribute('data-annotation-slot', '')
+    expect(slotEl).toHaveAttribute('data-inline-comment-overlay', '')
+    expect(slotEl).toHaveAttribute('data-selection-skip', '')
+    expect(slotEl).toHaveAttribute('data-no-tap-select', '')
+    expect(slotEl!.textContent).toContain('First inline comment')
+    expect(host.shadowRoot?.querySelector('slot[name="annotation-additions-1"]')).not.toBeNull()
+
+    // Adding a sibling comment on the same slot keeps the Light-DOM slot node mounted (preserving editor focus).
+    setDrafts([
+      makeComment('c-1', 'First inline comment', ReviewCommentSide.BOTH),
+      makeComment('c-2', 'Second sibling comment', ReviewCommentSide.NEW),
+    ])
+    await waitFor(() => {
+      expect(slotEl!.textContent).toContain('Second sibling comment')
+    })
+    expect(host.querySelector(':scope > div[slot="annotation-additions-1"]')).toBe(slotEl)
+
+    // Clearing all comments passes `lineAnnotations: []` and removes both the Light-DOM slot and Shadow DOM <slot>.
+    setDrafts([])
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(host.querySelector(':scope > div[slot="annotation-additions-1"]')).toBeNull()
+      expect(host.shadowRoot?.querySelector('slot[name="annotation-additions-1"]')).toBeNull()
+    })
+  })
+
+  it('preserves an open DraftCommentEditor DOM node and focus across sibling draft updates and syntax refreshes', async () => {
+    const scope = createRenderReadinessScope()
+    const makeComment = (id: string, body: string): ReviewDraftComment =>
+      create(ReviewDraftCommentSchema, {
+        id,
+        workspaceId: 'ws-1',
+        body,
+        anchor: {
+          target: {
+            case: 'fileDiff',
+            value: {
+              filePath: 'example.ts',
+              workingDir: '/repo',
+              diffBase: 'merge-base-vs-working',
+              side: ReviewCommentSide.NEW,
+              oldStartLine: 0,
+              oldEndLine: 0,
+              newStartLine: 1,
+              newEndLine: 1,
+            },
+          },
+        },
+      })
+
+    const [drafts, setDrafts] = createSignal<ReviewDraftComment[]>([])
+    const [composerText, setComposerText] = createSignal('Draft note')
+    const [submitting, setSubmitting] = createSignal(false)
+    const [composer, setComposer] = createSignal<InlineDiffComposerState | undefined>({
+      target: {
+        anchor: create(ReviewCommentAnchorSchema, {
+          target: {
+            case: 'fileDiff',
+            value: {
+              filePath: 'example.ts',
+              workingDir: '/repo',
+              diffBase: 'merge-base-vs-working',
+              side: ReviewCommentSide.NEW,
+              newStartLine: 1,
+              newEndLine: 1,
+            },
+          },
+        }) as InlineDiffComposerState['target']['anchor'],
+        quotedHunk: '+const a = 2',
+      },
+      value: composerText,
+      onChange: setComposerText,
+      attachments: () => [],
+      onAttachmentsChange: vi.fn(),
+      submitting,
+      error: () => undefined,
+      onSubmit: vi.fn(),
+      onCancel: vi.fn(),
+    })
+
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: drafts, activeDiffComposer: composer }}>
+          <VersionDiffView
+            shown={makeShownDiff('const a = 1', 'const a = 2')}
+            view="unified"
+            filePath="example.ts"
+            readLimit={1024}
+            readiness={scope}
+          />
+        </FileViewerCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryComposed(container, 'diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+
+    const host = container.querySelector('diffs-container')!
+    const slotEl = host.querySelector<HTMLElement>(':scope > div[slot="annotation-additions-1"]')!
+    const editorEl = slotEl.querySelector<HTMLElement>('[data-testid="draft-comment-editor"]')!
+    expect(editorEl).not.toBeNull()
+
+    // Focus a control inside the mounted DraftCommentEditor so we can assert focus preservation.
+    const focusable = editorEl.querySelector<HTMLElement>('[contenteditable="true"], textarea, button')!
+    focusable.focus()
+    expect(document.activeElement).toBe(focusable)
+
+    // 1. Add a sibling draft comment on the exact same slot.
+    setDrafts([makeComment('c-sib', 'Sibling comment on same line')])
+    await waitFor(() => {
+      expect(slotEl.textContent).toContain('Sibling comment on same line')
+    })
+    expect(host.querySelector(':scope > div[slot="annotation-additions-1"]')).toBe(slotEl)
+    expect(slotEl.querySelector('[data-testid="draft-comment-editor"]')).toBe(editorEl)
+    expect(document.activeElement).toBe(focusable)
+
+    // 2. Trigger a Pierre syntax theme refresh.
+    await setSyntaxTheme({
+      pair: { light: 'github-light', dark: 'github-dark' },
+      variant: { id: 'default-dark', polarity: 'dark' },
+    })
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryComposed(container, 'diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(host.querySelector(':scope > div[slot="annotation-additions-1"]')).toBe(slotEl)
+    expect(slotEl.querySelector('[data-testid="draft-comment-editor"]')).toBe(editorEl)
+    expect(document.activeElement).toBe(focusable)
+
+    // 3. Toggling submitting and clearing activeComposer (as FileViewer does on save) while a saved comment stays in the slot must unmount cleanly without throwing.
+    setSubmitting(true)
+    expect(() => {
+      batch(() => {
+        setSubmitting(false)
+        setComposer(undefined)
+      })
+    }).not.toThrow()
+    await waitFor(() => {
+      expect(slotEl.querySelector('[data-testid="draft-comment-editor"]')).toBeNull()
+    })
+    expect(slotEl.textContent).toContain('Sibling comment on same line')
+  })
+
+  it('renders inline comment annotations in PlainDiffBody fallback with isolation attributes when Worker is unavailable', () => {
+    vi.stubGlobal('Worker', undefined)
+    const scope = createRenderReadinessScope()
+    const comment = create(ReviewDraftCommentSchema, {
+      id: 'c-plain-diff',
+      workspaceId: 'ws-1',
+      body: 'Plain fallback diff note.',
+      anchor: {
+        target: {
+          case: 'fileDiff',
+          value: {
+            filePath: 'example.ts',
+            workingDir: '/repo',
+            diffBase: 'merge-base-vs-working',
+            side: ReviewCommentSide.NEW,
+            oldStartLine: 0,
+            oldEndLine: 0,
+            newStartLine: 1,
+            newEndLine: 1,
+          },
+        },
+      },
+    })
+
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: () => [comment] }}>
+          <VersionDiffView
+            shown={makeShownDiff('const a = 1', 'const a = 2')}
+            view="unified"
+            filePath="example.ts"
+            readLimit={1024}
+            readiness={scope}
+          />
+        </FileViewerCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+
+    expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+    expect(container.querySelector('diffs-container')).toBeNull()
+    const slotRow = container.querySelector<HTMLElement>('[data-annotation-slot]')
+    expect(slotRow).not.toBeNull()
+    expect(slotRow).toHaveAttribute('data-inline-comment-overlay', '')
+    expect(slotRow).toHaveAttribute('data-selection-skip', '')
+    expect(slotRow).toHaveAttribute('data-no-tap-select', '')
+    expect(slotRow!.textContent).toContain('New 1')
+  })
+
+  it('reports anchor-moved state for out-of-range or reverted diffs while respecting diffBase and stopsAtCut guards', () => {
+    const scope = createRenderReadinessScope()
+    const reportOverlayAnchors = vi.fn()
+    const clearOverlayAnchors = vi.fn()
+    const store = fakeDraftCommentsStore({ reportOverlayAnchors, clearOverlayAnchors })
+
+    const makeDiffDraft = (id: string, diffBase: string, newLine: number) => create(ReviewDraftCommentSchema, {
+      id,
+      workspaceId: 'ws-1',
+      body: id,
+      anchor: {
+        target: {
+          case: 'fileDiff',
+          value: {
+            filePath: 'example.ts',
+            workingDir: '/repo',
+            diffBase,
+            side: ReviewCommentSide.NEW,
+            newStartLine: newLine,
+            newEndLine: newLine,
+          },
+        },
+      },
+    })
+
+    const inRange = makeDiffDraft('c-ok', 'merge-base-vs-working', 1)
+    const missingLine = makeDiffDraft('c-oob', 'merge-base-vs-working', 42)
+    const otherBase = makeDiffDraft('c-other', 'head-vs-staged', 42)
+
+    const [shown, setShown] = createSignal<ShownVersionDiff>(makeShownDiff('const a = 1', 'const a = 2'))
+    const view = render(() => (
+      <DraftCommentsContext.Provider value={store}>
+        <FileViewerCommentsContext.Provider
+          value={{
+            workerId: () => 'w-1',
+            draftComments: () => [inRange, missingLine, otherBase],
+            activeDiffBase: () => 'merge-base-vs-working',
+          }}
+        >
+          <VersionDiffView
+            shown={shown()}
+            view="unified"
+            filePath="example.ts"
+            readLimit={1024}
+            readiness={scope}
+          />
+        </FileViewerCommentsContext.Provider>
+      </DraftCommentsContext.Provider>
+    ))
+
+    const firstReport = reportOverlayAnchors.mock.lastCall?.[1] as Map<string, boolean>
+    expect(firstReport.get('c-ok')).toBe(false)
+    expect(firstReport.get('c-oob')).toBe(true)
+    expect(firstReport.has('c-other')).toBe(false)
+
+    // Reverted equal-versions diff marks all matching fileDiff comments moved.
+    setShown({
+      diff: computedPatchDiff({ kind: 'hunks', hunks: [] }),
+      originalFile: 'const a = 1',
+      stopsAtCut: false,
+    })
+    const emptyReport = reportOverlayAnchors.mock.lastCall?.[1] as Map<string, boolean>
+    expect(emptyReport.get('c-ok')).toBe(true)
+    expect(emptyReport.get('c-oob')).toBe(true)
+    expect(emptyReport.has('c-other')).toBe(false)
+
+    // Truncated diff omits lines past the cut instead of reporting false positives.
+    setShown({ ...makeShownDiff('const a = 1', 'const a = 2'), stopsAtCut: true })
+    const truncatedReport = reportOverlayAnchors.mock.lastCall?.[1] as Map<string, boolean>
+    expect(truncatedReport.get('c-ok')).toBe(false)
+    expect(truncatedReport.has('c-oob')).toBe(false)
+
+    view.unmount()
+    expect(clearOverlayAnchors).toHaveBeenCalledOnce()
   })
 })

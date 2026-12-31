@@ -125,6 +125,7 @@ var userOnlyProcedures = map[string]string{
 	leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure:    msgEdit,
 	// A mark and a comment state what the user saw and wrote.
 	leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure:           msgReviewByAgent,
+	leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure:   msgReviewWorkspaceByAgent,
 	leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure:     msgReviewByAgent,
 	leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure:   msgReviewByAgent,
 	leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure: msgReviewByAgent,
@@ -297,9 +298,10 @@ const (
 	msgCommand  = "an agent cannot send this slash command to itself, or to an agent that opened it, because the command could change permissions; describe the task in words, or ask the user"
 	msgEdit     = "an agent cannot edit a queued message, because the edited text would count as the words of the user; to change your own message, remove it from the queue and send it again with the new text or the new time"
 
-	msgReviewByAgent       = "an agent can read the review of the user, but it cannot change it"
-	msgRenameWorkspace     = "a process in a LeapMux tab cannot rename a workspace"
-	msgDeleteScratchFolder = "an agent cannot delete a scratch folder; ask the user to delete it"
+	msgReviewByAgent          = "an agent can read the review of the user, but it cannot change it"
+	msgReviewWorkspaceByAgent = "an agent cannot read private workspace draft comments or attachments"
+	msgRenameWorkspace        = "a process in a LeapMux tab cannot rename a workspace"
+	msgDeleteScratchFolder    = "an agent cannot delete a scratch folder; ask the user to delete it"
 
 	msgAutomationNotice   = "an agent cannot hide from the user what an Automation did or what an agent changed; ask the user"
 	msgAutomationSettings = "an agent cannot change how many runs of an Automation this machine keeps; ask the user"

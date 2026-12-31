@@ -174,9 +174,13 @@ export const OpenChildFileDialog: Component<{
     onError: setError,
   })
   const [path, setPath] = createSignal(untrack(() => props.path))
-  const [mode, setMode] = createSignal<FileView>(untrack(() => props.openSource === 'unstaged'
-    ? 'changed'
-    : props.openSource ?? 'all'))
+  const [mode, setMode] = createSignal<FileView>(untrack(() => {
+    if (props.openSource === 'branch' || props.openSource === 'staged')
+      return props.openSource
+    if (props.openSource === 'changed' || props.openSource === 'unstaged')
+      return 'changed'
+    return 'all'
+  }))
   const flavor = createMemo(() => flavorFromOs(workerInfoStore.getOs(worker.workerId())))
   const base = () => worker.workerId() === props.workerId
     ? props.workingDir

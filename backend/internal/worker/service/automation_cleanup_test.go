@@ -290,8 +290,9 @@ func (f *cleanupFixture) opensElsewhere(t *testing.T, caller channel.Caller, met
 	awaitCreationRecovery(t, f.svc)
 	testutil.RequireEventually(t, func() bool {
 		// The start of a terminal waits a moment for its size.
-		if wait, waits := f.clock.Peek(); waits {
-			f.clock.Advance(min(wait, time.Second)).MustWait(testutil.WallClockContext(t))
+		if wait, waits := f.clock.Peek(); waits && wait <= pendingResizeWaitCap {
+			_, advanced := f.clock.AdvanceNext()
+			advanced.MustWait(testutil.WallClockContext(t))
 		}
 		return !f.svc.AgentStartup.hasUnfinishedClaim(tabID) && !f.svc.TerminalStartup.hasUnfinishedClaim(tabID)
 	}, "the tab started")

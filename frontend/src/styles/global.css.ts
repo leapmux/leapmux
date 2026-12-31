@@ -280,9 +280,31 @@ const DARK_ELEVATION_VARS = {
   '--overlay-shadow': 'var(--shadow-medium), var(--overlay-sheen)',
 } as const
 
+/**
+ * Immutable copies of the active UI theme's surface tokens so UI overlays
+ * mounted inside a `codeSurface` (such as inline diff and code comment cards)
+ * can restore the app UI palette even when a syntax theme uses `--code-card`
+ * tints or opposite polarity.
+ */
+function uiSurfaceVars(variant: ThemeVariant): Record<string, string> {
+  return {
+    '--ui-background': variant.palette['--background']!,
+    '--ui-foreground': variant.palette['--foreground']!,
+    '--ui-card': variant.palette['--card']!,
+    '--ui-border': variant.palette['--border']!,
+    '--ui-muted-foreground': variant.palette['--muted-foreground']!,
+    '--ui-faint-foreground': variant.palette['--faint-foreground']!,
+    '--ui-accent': variant.palette['--accent']!,
+    '--ui-danger': variant.palette['--danger']!,
+    '--ui-success': variant.palette['--success']!,
+    '--ui-color-scheme': variant.polarity,
+  }
+}
+
 function componentPaletteVars(variant: ThemeVariant): Record<string, string> {
   const diagramVars = diagramVarsForVariant(variant)
   return {
+    ...uiSurfaceVars(variant),
     ...diagramVars,
     ...chartSeriesVarsFromDiagramVars(diagramVars, variant),
     ...keyMaterialVarsForVariant(variant),

@@ -112,3 +112,100 @@ export const gitErrorHint = style({
   padding: 'var(--space-2) var(--space-3) var(--space-1)',
   fontSize: 'var(--text-7)',
 })
+
+/** Inline search field directly below the filter tabs. */
+export const searchWrap = style({
+  padding: 'var(--space-1) var(--space-2)',
+  borderBottom: '1px solid var(--border)',
+  flexShrink: 0,
+})
+
+export const searchBox = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  height: '26px',
+  paddingInline: 'var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid var(--input)',
+  backgroundColor: 'var(--background)',
+  fontSize: 'var(--text-8)',
+  selectors: {
+    '&:focus-within': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '-1px',
+    },
+  },
+})
+
+export const searchIcon = style({
+  color: 'var(--muted-foreground)',
+  flexShrink: 0,
+})
+
+export const searchInput = style({
+  all: 'unset',
+  flex: 1,
+  minWidth: 0,
+  fontSize: 'var(--text-8)',
+  color: 'var(--foreground)',
+  selectors: {
+    '&::placeholder': {
+      color: 'var(--muted-foreground)',
+    },
+  },
+})
+
+export const searchCount = style({
+  fontSize: 'var(--text-section-header)',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
+})
+
+export const searchClear = style({
+  all: 'unset',
+  boxSizing: 'border-box',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: '16px',
+  height: '16px',
+  borderRadius: 'var(--radius-small)',
+  color: 'var(--muted-foreground)',
+  cursor: 'pointer',
+  flexShrink: 0,
+  selectors: {
+    '&:hover': {
+      color: 'var(--foreground)',
+      backgroundColor: 'var(--hover-veil)',
+    },
+    '&:focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '0px',
+    },
+  },
+})
+
+/** Compact inline All · Staged · Unstaged sub-filter inside Changes. */
+export const subFilterBar = style({
+  padding: 'var(--space-1) var(--space-2) 0',
+  flexShrink: 0,
+})
+
+/** Highlighted search match span inside tree and flat-list labels. */
+export const searchMatch = style({
+  backgroundColor: 'var(--primary-subtle)',
+  color: 'var(--primary)',
+  fontWeight: 'var(--font-semibold)',
+  borderRadius: 'var(--radius-small)',
+})
+
+/** Notice shown below truncated search results on the All tab. */
+export const searchNotice = style({
+  padding: 'var(--space-1) var(--space-3)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  flexShrink: 0,
+})

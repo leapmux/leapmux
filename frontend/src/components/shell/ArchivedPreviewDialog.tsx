@@ -3,6 +3,7 @@ import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
 import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileTab } from '~/stores/tab.types'
@@ -15,6 +16,7 @@ import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { checkoutKeyOfFolder } from '~/components/workspace/branchKeys'
 import { usePreferences } from '~/context/PreferencesContext'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { sameResolvedFilePath } from '~/lib/draftCommentFileAnchor'
 import { optionalProp } from '~/lib/optionalProp'
 import { basename, parentDirectory } from '~/lib/paths'
 import { reviewBaseOf } from '~/stores/reviewBases'
@@ -31,6 +33,10 @@ export type ArchivedPreviewState
     filePath: string
     workingDir: string
     openSource?: FileOpenSource | undefined
+    forceModes?: {
+      fileViewMode: NonNullable<FileTab['fileViewMode']>
+      fileDiffBase?: FileDiffBase | undefined
+    } | undefined
     navigationTarget?: FileNavigationTarget | undefined
   }
   | {
@@ -67,6 +73,13 @@ export interface ArchivedPreviewDialogProps {
   messageContext?: ((workerId: string, agentId: string) => MessageContextResolver | undefined) | undefined
   onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => boolean | Promise<boolean>) | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
+  draftCommentJump?: {
+    workerId: string
+    resolvedFilePath?: string | undefined
+    comment: ReviewDraftComment
+    nonce: number
+  } | undefined
+  onDraftCommentJumpConsumed?: ((nonce: number) => void) | undefined
 }
 
 const ArchivedFilePreviewDialog: Component<{
@@ -75,9 +88,11 @@ const ArchivedFilePreviewDialog: Component<{
   isViewerWorkerOnline?: ((id: string) => boolean) | undefined
   repoGitStore?: ReturnType<typeof createRepoGitStore> | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
+  draftCommentJump?: ArchivedPreviewDialogProps['draftCommentJump']
+  onDraftCommentJumpConsumed?: ((nonce: number) => void) | undefined
 }> = (props) => {
   const preferences = usePreferences()
-  const initial = untrack(() => initialFileModes(props.preview.openSource, preferences.diffView()))
+  const initial = untrack(() => props.preview.forceModes ?? initialFileModes(props.preview.openSource, preferences.diffView()))
   const [fileViewMode, setFileViewMode] = createSignal<NonNullable<FileTab['fileViewMode']>>(initial.fileViewMode)
   const [fileDiffBase, setFileDiffBase] = createSignal<FileDiffBase | undefined>(initial.fileDiffBase)
   const [displayMode, setDisplayMode] = createSignal<FileTab['displayMode']>()
@@ -158,6 +173,18 @@ const ArchivedFilePreviewDialog: Component<{
                 if (navTarget()?.nonce === nonce)
                   setNavTarget(undefined)
               }}
+              draftCommentJump={(() => {
+                const jump = props.draftCommentJump
+                if (!jump || jump.workerId !== props.preview.workerId)
+                  return undefined
+                if (jump.resolvedFilePath && !sameResolvedFilePath(jump.resolvedFilePath, props.preview.filePath))
+                  return undefined
+                const target = jump.comment.anchor?.target
+                if (target?.case !== 'fileDiff' && target?.case !== 'fileLines' && target?.case !== 'fileQuote')
+                  return undefined
+                return { comment: jump.comment, nonce: jump.nonce }
+              })()}
+              onDraftCommentJumpConsumed={props.onDraftCommentJumpConsumed}
             />
           </MarkdownLocalLinkProvider>
         </div>
@@ -188,6 +215,20 @@ export const ArchivedPreviewDialog: Component<ArchivedPreviewDialogProps> = (pro
             onClose={props.onClose}
             onRevealOrigin={props.onRevealOrigin}
             onActivateLocalLink={props.onActivateLocalLink}
+            focusedDraftCommentId={(() => {
+              const jump = props.draftCommentJump
+              const anchor = jump?.comment.anchor?.target
+              if (!jump || jump.workerId !== item.workerId || anchor?.case !== 'artifact')
+                return undefined
+              if (anchor.value.artifactId !== item.address.ref?.artifactId || anchor.value.artifactRevisionId !== item.address.ref?.revisionId)
+                return undefined
+              return jump.comment.id
+            })()}
+            onFocusedDraftCommentHandled={() => {
+              const jump = props.draftCommentJump
+              if (jump)
+                props.onDraftCommentJumpConsumed?.(jump.nonce)
+            }}
           />
         )}
       </Match>
@@ -251,6 +292,8 @@ export const ArchivedPreviewDialog: Component<ArchivedPreviewDialogProps> = (pro
             onClose={props.onClose}
             repoGitStore={props.repoGitStore}
             onActivateLocalLink={props.onActivateLocalLink}
+            draftCommentJump={props.draftCommentJump}
+            onDraftCommentJumpConsumed={props.onDraftCommentJumpConsumed}
           />
         )}
       </Match>

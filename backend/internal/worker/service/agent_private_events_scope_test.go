@@ -758,3 +758,18 @@ func TestPrivatePayloadPermissions(t *testing.T) {
 	putBrokenPayload(t, svc.Queries, "hidden", leapmuxv1.TabType_TAB_TYPE_FILE, mustMarshalFilePayload("", ""))
 	read(files, true)
 }
+
+func TestPrivateEventVisibleWorkspaceReviewChangedBlocksAgents(t *testing.T) {
+	t.Parallel()
+	userGit := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("git:read")}
+	agentGit := agentTabCaller("agent-1")
+	agentGit.Scopes = mustScopes("git:read")
+
+	wsChanged := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
+			ReviewChanged: &leapmuxv1.ReviewChanged{WorkspaceId: "ws-1"},
+		},
+	})
+	assert.True(t, privateEventVisible(userGit, wsChanged), "user with git:read receives workspace ReviewChanged")
+	assert.False(t, privateEventVisible(agentGit, wsChanged), "agent caller must never receive workspace ReviewChanged")
+}

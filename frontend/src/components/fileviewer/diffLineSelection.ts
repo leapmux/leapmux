@@ -64,14 +64,20 @@ export function diffRows(hunks: readonly StructuredPatchHunk[], originalFile: st
   return rows
 }
 
-/** What the toolbar quotes for a line range of a diff. */
+/** What the toolbar quotes and comments on for a line range of a diff. */
 export interface DiffLineExcerpt {
   text: string
   language: string
-  /** The lines that the quote names, or undefined for a `diff` block, which spans both versions. */
+  /** Single-version lines for Quote/Copy/Paste, or undefined for a mixed `diff` block. */
   lines: LineRange | undefined
-  /** Whether `lines` count the lines of the old version. */
+  /** Whether single-version `lines` count the old version. */
   beforeChange: boolean
+  /** True when the selection spans both deletions and additions. */
+  patch?: boolean | undefined
+  /** Old-version line span covered by the selection (populated for OLD and BOTH selections). */
+  oldLines?: LineRange | undefined
+  /** New-version line span covered by the selection (populated for NEW and BOTH selections). */
+  newLines?: LineRange | undefined
 }
 
 /** The index of the row that Pierre identifies by a line number and a side. */
@@ -83,16 +89,30 @@ function rowIndex(rows: readonly DiffRow[], line: number, side: SelectedLineRang
     : rows.findIndex(row => row.kind !== 'deletion' && row.newLine === line)
 }
 
+function lineSpan(numbers: readonly (number | undefined)[]): LineRange | undefined {
+  let first: number | undefined
+  let last: number | undefined
+  for (const num of numbers) {
+    if (num === undefined)
+      continue
+    if (first === undefined)
+      first = num
+    last = num
+  }
+  return first !== undefined && last !== undefined
+    ? { startLine: first, endLine: last }
+    : undefined
+}
+
 /**
- * The lines that a gutter selection of a diff quotes, by the rules that a text selection of a diff
- * follows (`diffSelectionRuns` in ~/lib/quoteUtils.ts), so that the same lines quote the same way:
- * - Rows of the new version alone quote as code in `language`, with the line numbers of the new version.
- * - Rows of the old version alone quote as code, with the line numbers of the old version, before change.
+ * The lines that a gutter selection of a diff quotes and anchors comments to, matching
+ * `diffSelectionRuns` in ~/lib/selectionDiff.ts:
+ * - Rows of the new version alone quote as code in `language`, with `newLines`.
+ * - Rows of the old version alone quote as code, with `oldLines` and `beforeChange: true`.
  *   Unchanged rows belong to the version of the column that the range starts in.
- * - A range with a deleted and an added row quotes as a `diff` block, with a mark on every line and no
- *   line numbers, because its lines are in no single version.
- *
- * The excerpt is undefined when an end of the range is no row of the diff.
+ * - A range with both deleted and added rows quotes as a `diff` block (`patch: true`,
+ *   `lines: undefined` for Quote/Copy/Paste) while also providing both `oldLines` and `newLines`
+ *   so draft comments can anchor to mixed diff hunks (`REVIEW_COMMENT_SIDE_BOTH`).
  */
 export function diffLineExcerpt(rows: readonly DiffRow[], range: SelectedLineRange, language: string): DiffLineExcerpt | undefined {
   const from = rowIndex(rows, range.start, range.side)
@@ -104,24 +124,31 @@ export function diffLineExcerpt(rows: readonly DiffRow[], range: SelectedLineRan
   const hasAddition = selected.some(row => row.kind === 'addition')
   if (hasDeletion && hasAddition) {
     const mark = { context: ' ', deletion: '-', addition: '+' } as const
+    const oldLines = lineSpan(selected.map(row => row.oldLine))
+    const newLines = lineSpan(selected.map(row => row.newLine))
     return {
       text: selected.map(row => `${mark[row.kind]}${row.text}`).join('\n'),
       language: 'diff',
       lines: undefined,
       beforeChange: false,
+      patch: true,
+      ...(oldLines ? { oldLines } : {}),
+      ...(newLines ? { newLines } : {}),
     }
   }
   const beforeChange = hasDeletion || (!hasAddition && range.side === 'deletions')
   const numbers = selected.map(row => beforeChange
     ? row.oldLine!
     : row.newLine!)
+  const singleLines: LineRange = {
+    startLine: numbers[0]!,
+    endLine: numbers.at(-1)!,
+  }
   return {
     text: selected.map(row => row.text).join('\n'),
     language,
-    lines: {
-      startLine: numbers[0]!,
-      endLine: numbers.at(-1)!,
-    },
+    lines: singleLines,
     beforeChange,
+    ...(beforeChange ? { oldLines: singleLines } : { newLines: singleLines }),
   }
 }

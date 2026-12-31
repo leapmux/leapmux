@@ -10,11 +10,16 @@ import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { join } from '~/lib/paths'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { fileEntryToDiffStats } from '~/stores/repoGit.store'
+import { HighlightedFileText } from './FilesSearchInput'
 import * as styles from './FilesSection.css'
 import { getGitFileIconClass, RowLabelWithStats, ViewedBadge, ViewedIcon } from './gitStatusUtils'
 import { flatEntryOpenTarget } from './gitVisibility'
 import { nodeSelected } from './sharedTree.css'
 import { menuTrigger, sidebarActions } from './sidebarActions.css'
+
+export interface FlatFileListHandle {
+  focusFirstRow: () => void
+}
 
 export interface FlatFileListProps {
   entries: readonly GitFileStatusEntry[]
@@ -25,11 +30,16 @@ export interface FlatFileListProps {
   homeDir?: string | undefined
   /** The file that the active tab shows. */
   activeFilePath?: string | undefined
+  /** Optional search query whose literal occurrences are highlighted in row labels. */
+  highlightQuery?: string | undefined
+  /** Optional accessible label overriding `"Changed files"`. */
+  ariaLabel?: string | undefined
   isViewed: (path: string) => boolean
   onOpen: (path: string) => void
   onOpenAsChild?: ((path: string) => void) | undefined
   onOpenTerminal?: ((dirPath: string) => void) | undefined
   allowMention?: boolean | undefined
+  ref?: ((handle: FlatFileListHandle) => void) | undefined
 }
 
 /**
@@ -39,7 +49,15 @@ export interface FlatFileListProps {
  */
 export const FlatFileList: Component<FlatFileListProps> = (props) => {
   let listEl!: HTMLDivElement
-  onMount(() => onCleanup(observeScrollbarWidth(listEl)))
+  onMount(() => {
+    props.ref?.({
+      focusFirstRow: () => {
+        const first = listEl?.querySelector<HTMLElement>('[role="treeitem"]')
+        first?.focus()
+      },
+    })
+    onCleanup(observeScrollbarWidth(listEl))
+  })
 
   // By path, because each change of a file makes new entries, and a new row would lose the focus.
   const { keys, byKey } = createKeyedRows(() => props.entries, entry => entry.path)
@@ -80,7 +98,7 @@ export const FlatFileList: Component<FlatFileListProps> = (props) => {
   }
 
   return (
-    <div ref={listEl} class={styles.flatList} role="tree" aria-label="Changed files" data-testid="files-flat-list" onKeyDown={onKeyDown}>
+    <div ref={listEl} class={styles.flatList} role="tree" aria-label={props.ariaLabel ?? 'Changed files'} data-testid="files-flat-list" onKeyDown={onKeyDown}>
       <KeyedFor each={keys()} lookup={key => byKey().get(key)}>
         {(entry, key) => {
           const [row, setRow] = createContextMenuAnchor()
@@ -113,12 +131,26 @@ export const FlatFileList: Component<FlatFileListProps> = (props) => {
                 fallback={(
                   <>
                     <Icon icon={FileIcon} size="sm" class={gitIcon().class} data-testid={gitIcon().testId} />
-                    <RowLabelWithStats label={key} stats={fileEntryToDiffStats(entry())} />
+                    <RowLabelWithStats
+                      label={props.highlightQuery
+                        ? <HighlightedFileText text={key} query={props.highlightQuery} />
+                        : key}
+                      tooltipLabel={key}
+                      stats={fileEntryToDiffStats(entry())}
+                    />
                   </>
                 )}
               >
                 <ViewedIcon />
-                <RowLabelWithStats label={<span class={styles.viewedLabel}>{key}</span>} tooltipLabel={key} stats={undefined} />
+                <RowLabelWithStats
+                  label={(
+                    <span class={styles.viewedLabel}>
+                      <HighlightedFileText text={key} query={props.highlightQuery} />
+                    </span>
+                  )}
+                  tooltipLabel={key}
+                  stats={undefined}
+                />
                 <ViewedBadge />
               </Show>
               <div class={sidebarActions}>

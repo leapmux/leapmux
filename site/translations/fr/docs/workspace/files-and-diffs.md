@@ -3,7 +3,7 @@ title: "Fichiers et diffs"
 description: "Voyez ce qu’un agent a modifié, comparez les versions d’un fichier, renvoyez des lignes à l’agent avec un commentaire et prévisualisez Markdown, images et HTML."
 type: docs
 weight: 8
-source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 La section **Files** de la barre latérale droite affiche le dossier de l’onglet actif, sur la machine où cet onglet s’exécute. Utilisez-la pour voir ce qu’un agent a modifié, pour lire un fichier et pour renvoyer des lignes à l’agent avec un commentaire.
@@ -13,11 +13,11 @@ Vous ne pouvez pas modifier de fichier ici. Demandez-le à un agent, ou utilisez
 ## Voir ce qu’un agent a modifié {#see-what-an-agent-changed}
 
 1. Sélectionnez l’onglet de l’agent. **Files** affiche alors le dossier de cet agent.
-2. Choisissez **Changed** en haut de la section. La liste affiche chaque fichier qui diffère du dernier commit, ainsi que chaque nouveau fichier.
+2. Choisissez **Changes** en haut de la section. La liste affiche chaque fichier qui diffère du dernier commit, ainsi que chaque nouveau fichier.
 3. Cliquez sur un fichier. Il s’ouvre dans un onglet sous forme de diff entre le dernier commit (`HEAD`) et le fichier sur le disque.
 4. Cliquez sur **Split** pour voir les deux versions côte à côte, ou sur **Unified** pour les voir dans une seule colonne. **Preferences → Appearance → Diff view** définit la présentation des prochains diffs que vous ouvrez.
 
-{{< screenshot src="file-browser-diff" alt="La section Files avec le filtre Changed, qui répertorie trois fichiers modifiés avec le nombre de lignes ajoutées et supprimées. Un diff de backoff.go est ouvert à côté." caption="Le filtre Changed répertorie les fichiers qui diffèrent du dernier commit. Un clic ouvre le diff." >}}
+{{< screenshot src="file-browser-diff" alt="La section Files avec le filtre Changes, qui répertorie trois fichiers modifiés avec le nombre de lignes ajoutées et supprimées. Un diff de backoff.go est ouvert à côté." caption="Le filtre Changes répertorie les fichiers qui diffèrent du dernier commit. Un clic ouvre le diff." >}}
 
 Le diff suit le fichier : lorsque l’agent modifie de nouveau le fichier, l’onglet ouvert affiche la nouvelle version.
 
@@ -25,15 +25,15 @@ Pour relire une modification du début à la fin, commit compris, consultez la p
 
 ### Modifications indexées et non indexées {#staged-and-unstaged-changes}
 
-Le filtre que vous choisissez en haut de la section détermine ce qu’un clic ouvre :
+Le filtre que vous choisissez en haut de la section détermine ce qu’un clic ouvre. **Branch** et **Changes** affichent le nombre de fichiers en temps réel :
 
 | Filtre | Fichiers de la liste | Ce qu’un clic ouvre |
 | --- | --- | --- |
 | **All** | Tous les fichiers | Le fichier tel qu’il est sur le disque |
 | **Branch** | Les fichiers qui diffèrent de la branche de base : commits, modifications non validées et nouveaux fichiers | La version qui a servi de point de départ à la branche, comparée au fichier sur le disque |
-| **Changed** | Les fichiers modifiés, quelle que soit la modification, et les nouveaux fichiers | `HEAD` comparé au fichier sur le disque |
-| **Staged** | Les fichiers avec des modifications indexées | `HEAD` comparé à la copie indexée |
-| **Unstaged** | Les fichiers avec des modifications non indexées | `HEAD` comparé au fichier sur le disque |
+| **Changes** | Les fichiers contenant des modifications non validées et les nouveaux fichiers | `HEAD` comparé au fichier sur le disque |
+
+Lorsque le dépôt contient des modifications indexées, **Changes** affiche les boutons **All**, **Staged** et **Unstaged** sous la barre de filtres. **Staged** n’affiche que les fichiers indexés et ouvre `HEAD` comparé à la copie indexée ; **Unstaged** n’affiche que les fichiers non indexés et ouvre `HEAD` comparé au fichier sur le disque.
 
 Dans l’onglet, **Base** affiche la version qui a servi de point de départ à la branche, **HEAD** affiche la dernière version validée, et **Working** affiche le fichier sur le disque.
 
@@ -46,12 +46,12 @@ Lorsqu’un fichier contient à la fois des modifications indexées et non index
 Choisissez **Branch** lorsqu’un agent valide son travail dans des commits. Le texte au-dessus de la liste indique le nombre de fichiers et la branche de base, par exemple **4 changed since main**. Cliquez dessus pour [choisir une autre branche de base](/docs/guides/review-a-change/#choose-the-base-branch).
 
 - **Mark Viewed**, au-dessus d’un diff, marque un fichier que vous avez lu. Ce marquage vaut pour le contenu actuel du fichier. Après la modification suivante, l’onglet du fichier indique **Changed since last review**, et **Since Last Review** n’affiche que cette modification.
-- La liste affiche chaque fichier avec son chemin dans le dépôt, sans arborescence de dossiers, dans un ordre adapté à une relecture : d’abord les schémas de base de données et les définitions d’API, puis les fichiers de build et les fichiers de verrouillage (lock files), puis le code source, les tests et la documentation. **Tree View** affiche les dossiers.
-- **Comment**, dans la barre d’outils d’une sélection, permet d’écrire un brouillon de commentaire sur les lignes. Le bouton sous le fichier envoie les brouillons de tous les fichiers en un seul message.
+- **Branch** et **Changes** s’ouvrent tous deux en **Tree View** et partagent le sélecteur **Tree View** / **Flat List**. Dans **Branch**, **Sort By → Review Risk** trie les fichiers pour une relecture : d’abord les schémas de base de données et les définitions d’API, puis les fichiers de build et les fichiers de verrouillage (lock files), puis le code source, les tests et la documentation.
+- **Comment**, dans la barre d’outils d’une sélection, permet d’écrire un brouillon de commentaire en Markdown avec des pièces jointes facultatives sur les diffs (y compris sur des lignes supprimées et ajoutées ensemble), les fichiers source, le Markdown mis en forme, les aperçus HTML, les artefacts ou les messages de discussion. Les commentaires sur le code et les diffs s’affichent directement sous les lignes commentées ; les commentaires sur le texte mis en forme, les artefacts et les messages de discussion apparaissent en surbrillance avec une épingle. Ouvrez **Drafts** dans la barre de titre ou sous un fichier pour filtrer vos brouillons, y accéder directement, les modifier ou les envoyer à l’agent de votre choix.
 
-Vos marquages et vos brouillons appartiennent à la branche. Vous les voyez sur tous vos appareils, et `leapmux git review` utilise les mêmes. Une modification faite sur un autre appareil ou en ligne de commande s’affiche immédiatement. Une relecture nécessite une branche : vous ne pouvez donc ni marquer un fichier ni écrire un commentaire tant que le checkout a une HEAD détachée.
+Vos marquages de fichiers vus appartiennent à la branche, et vos brouillons de commentaires restent liés à l’espace de travail dans tous les onglets — y compris dans les dossiers hors Git et les checkouts ayant une HEAD détachée. Vous les voyez sur tous vos appareils, et `leapmux git review` utilise les mêmes commentaires de branche et marquages. Une modification faite sur un autre appareil ou en ligne de commande s’affiche immédiatement. Marquer un fichier comme vu exige toujours une branche extraite : **Mark Viewed** reste donc désactivé lorsque la HEAD est détachée.
 
-{{< screenshot src="branch-review-comments" alt="La section Files avec le filtre Branch affichant 3 changed since main et 1 of 3 viewed, à côté d’un diff de backoff.go avec Mark Viewed, un brouillon de commentaire de relecture aux lignes 18-19 et le bouton Send 2 Review Comments." caption="Branch répertorie tous les fichiers modifiés sur la branche, suit les marques Viewed et met en attente les brouillons de commentaires de relecture pour les envoyer ensemble." >}}
+{{< screenshot src="branch-review-comments" alt="La section Files avec le filtre Branch affichant 3 changed since main et 1 of 3 viewed, à côté d’un diff de backoff.go avec Mark Viewed, un brouillon de commentaire de relecture aux lignes 18-19 et le bouton Send 2 Comments." caption="Branch répertorie tous les fichiers modifiés sur la branche, suit les marques Viewed et met en attente les brouillons de commentaires de relecture pour les envoyer ensemble." >}}
 
 ## Envoyer des lignes à un agent {#send-lines-to-an-agent}
 
@@ -67,6 +67,8 @@ Pour faire référence à un fichier entier, ouvrez son menu **`⋯`** et choisi
 
 ## Trouver un fichier {#find-a-file}
 
+Saisissez du texte dans le champ de recherche au-dessus de la liste des fichiers pour filtrer par nom de fichier ou par chemin dans **All**, **Branch** ou **Changes**. Dans **All**, la recherche trouve aussi les fichiers correspondants dans les dossiers fermés ; appuyez sur `Escape` pour effacer le filtre.
+
 LeapMux relit le dossier chaque fois qu’un agent termine un tour. Pour le relire à un autre moment, cliquez sur **Refresh** (`⌘R` / `Ctrl+R`).
 
 Les icônes de l’en-tête de la section offrent les autres fonctions :
@@ -74,8 +76,8 @@ Les icônes de l’en-tête de la section offrent les autres fonctions :
 - **Locate Active File** affiche le fichier de l’onglet actif dans l’arborescence.
 - **Collapse All** ferme tous les dossiers.
 - **Hide Hidden Files** et **Show Hidden Files** (`⇧⌘H` / `Ctrl+Shift+H`) masquent et affichent les fichiers comme `.env`. LeapMux les affiche par défaut.
-- **Sort By** trie les fichiers par nom, date de modification, taille ou type.
-- **Flat List** et **Tree View** apparaissent lorsqu’un filtre est actif.
+- **Sort By** trie les fichiers par nom, date de modification, taille, type ou (dans **Branch**) **Review Risk**.
+- **Tree View** et **Flat List** basculent la présentation de **Branch** et **Changes** et conservent votre choix dans les deux onglets.
 
 Un agent peut avoir [plusieurs dossiers](/docs/agents/start-an-agent/). Un menu au-dessus de l’arborescence permet alors de choisir le dossier que **Files** affiche.
 

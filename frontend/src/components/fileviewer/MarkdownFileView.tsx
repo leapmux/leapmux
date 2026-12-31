@@ -7,7 +7,7 @@ import type { SelectionDestination } from '~/components/common/selectionDestinat
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
-import { createEffect, createMemo, createRenderEffect, createSignal, createUniqueId, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, createUniqueId, on, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
@@ -32,7 +32,9 @@ import {
 } from '~/lib/linkFragments'
 import { requestMarkdownDocument } from '~/lib/renderMarkdown'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
+import { createFileQuoteCommentTargetResolver } from './fileCommentTargets'
 import * as styles from './FileViewer.css'
+import { FileQuoteOverlay, FileViewerCommentsContext } from './fileViewerComments'
 import { resolveDisplayedLineRange, splitNumberedLines, TextFileView } from './TextFileView'
 
 type MarkdownSelectionOrigin = 'navigation' | 'gutter' | 'anchor' | null
@@ -505,6 +507,10 @@ export function MarkdownFileView(props: {
 
   const bindRenderedScrollRef = bindElementSignal(setRenderedScrollEl)
   const bindRenderedContentRef = bindElementSignal(setRenderedContentEl)
+  const viewerComments = useContext(FileViewerCommentsContext)
+  const resolveQuoteCommentTarget = createFileQuoteCommentTargetResolver(() =>
+    viewerComments?.fileAnchorMeta?.() ?? { filePath: props.filePath, workingDir: '', diffBase: 'working' },
+  )
 
   const renderRenderedPane = (split: boolean): JSX.Element => (
     <>
@@ -521,15 +527,21 @@ export function MarkdownFileView(props: {
             syncScroll(event.currentTarget, rightRef)
         }}
       >
-        <div ref={bindRenderedContentRef}>
+        <div ref={bindRenderedContentRef} style={{ position: 'relative' }}>
           <SelectionQuotePopover
             active={props.visible !== false}
             destination={props.selectionDestination}
             sourceFilePath={props.filePath}
+            resolveCommentTarget={resolveQuoteCommentTarget}
             onSelectionActiveChange={setRenderedSelectionActive}
           >
             <MarkdownText text={text()} context={renderedContext} />
           </SelectionQuotePopover>
+          <FileQuoteOverlay
+            container={renderedContentEl}
+            contentVersion={renderedRevision}
+            contentReady={() => renderedRevision() > 0}
+          />
         </div>
       </div>
       <MarkdownToc

@@ -13,6 +13,7 @@ function makeHandle(): DirectoryTreeHandle & {
     collapseAll: vi.fn<() => void>(),
     refresh: vi.fn<() => void>(),
     expandPath: vi.fn<(path: string) => void>(),
+    focusFirstRow: vi.fn<() => void>(),
   }
 }
 

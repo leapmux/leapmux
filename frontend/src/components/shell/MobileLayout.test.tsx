@@ -88,10 +88,35 @@ describe('MobileLayout', () => {
     ['left', false, true],
     ['right', true, false],
     ['sheet', true, true],
+    ['drafts', true, true],
   ] as const)('makes each closed drawer inert while the overlay is %s', (overlay, left, right) => {
     renderMobile({ overlay })
     expect(findSidebarPanel('left').hasAttribute('inert')).toBe(left)
     expect(findSidebarPanel('right').hasAttribute('inert')).toBe(right)
+  })
+
+  it('instantiates draftsDrawerElement only once when overlay is drafts', () => {
+    let mounts = 0
+    const CountingDrawer = () => {
+      mounts += 1
+      return <div data-testid="counting-drafts-drawer">drawer</div>
+    }
+    render(() => (
+      <MobileLayout
+        overlay="drafts"
+        tabBarHidden={false}
+        onCloseSheet={() => {}}
+        onSwipe={() => {}}
+        leftSidebarElement={<div data-testid="sidebar-left">left</div>}
+        rightSidebarElement={<div data-testid="sidebar-right">right</div>}
+        draftsDrawerElement={<CountingDrawer />}
+        tabBarElement={<div data-testid="tab-bar">tab-bar</div>}
+        tileContent={<div data-testid="tile-content">tiles</div>}
+        editorPanel={<div data-testid="editor-panel">editor</div>}
+      />
+    ))
+    expect(screen.getByTestId('counting-drafts-drawer')).toBeInTheDocument()
+    expect(mounts).toBe(1)
   })
 
   it('renders the sheet scrim inert while closed and active when the sheet is open', () => {
@@ -357,6 +382,9 @@ describe('nextOverlayForSwipe', () => {
     // The sheet covers the swipe region and closes through its own chip.
     ['sheet', 'left', 'sheet'],
     ['sheet', 'right', 'sheet'],
+    // The drafts drawer covers the swipe region and closes through its own control.
+    ['drafts', 'left', 'drafts'],
+    ['drafts', 'right', 'drafts'],
   ])('%s + a swipe %s leaves %s up', (current, direction, expected) => {
     expect(nextOverlayForSwipe(current, direction)).toBe(expected)
   })
@@ -470,6 +498,23 @@ describe('createMobileOverlayState', () => {
       expect(s.overlay()).toBe('sheet')
       s.openDrawer('right')
       expect(s.overlay()).toBe('right')
+      dispose()
+    })
+  })
+
+  it('excludes drafts overlay against left/right drawers and tab sheet', () => {
+    createRoot((dispose) => {
+      const s = createMobileOverlayState()
+      s.toggleDrafts()
+      expect(s.overlay()).toBe('drafts')
+      s.toggleDrawer('left')
+      expect(s.overlay()).toBe('left')
+      s.openDrafts()
+      expect(s.overlay()).toBe('drafts')
+      s.openDrafts()
+      expect(s.overlay()).toBe('drafts')
+      s.closeDrafts()
+      expect(s.overlay()).toBe('none')
       dispose()
     })
   })

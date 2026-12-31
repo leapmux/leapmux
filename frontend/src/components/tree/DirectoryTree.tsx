@@ -59,6 +59,7 @@ import {
   TREE_SORT_FIELDS,
   visibleSortedChildren,
 } from './directoryTreeState'
+import { HighlightedFileText } from './FilesSearchInput'
 import { getGitFileIconClass, RowLabelWithStats, ViewedBadge, ViewedIcon } from './gitStatusUtils'
 import { CHILDREN_TRANSITION_MS } from './sharedTree.css'
 import { menuTrigger, sidebarActionsSticky } from './sidebarActions.css'
@@ -101,6 +102,8 @@ export interface DirectoryTreeHandle {
    * therefore loses the expansion.
    */
   expandPath: (path: string) => void
+  /** Move keyboard focus to the first visible non-root row (or the root row if none). */
+  focusFirstRow: () => void
 }
 
 export interface DirectoryTreeProps {
@@ -188,6 +191,13 @@ export interface DirectoryTreeProps {
   onRevealHiddenRequired?: (() => void) | undefined
   /** Called when revealing a directory requires clearing an active visibility filter. */
   onClearFilterRequired?: (() => void) | undefined
+  /** Optional search query whose literal occurrences are highlighted in row labels. */
+  highlightQuery?: string | undefined
+  /**
+   * Optional set of ancestor directory paths to keep expanded transiently while
+   * filtering/searching, without overwriting persisted expansion state.
+   */
+  autoExpandPaths?: ReadonlySet<string> | undefined
 }
 
 // -------------------------------------------------------------------------
@@ -228,6 +238,7 @@ interface TreeContextValue {
    */
   unreadableReason: (path: string) => string | undefined
   isVisible: () => ((path: string) => boolean) | undefined
+  highlightQuery: () => string | undefined
   refreshVersion: () => number
   onSelect: (path: string) => void
   onFileOpen?: ((path: string) => void) | undefined
@@ -803,7 +814,11 @@ const TreeNode: Component<{
           // inside the row, and its items stay mounted after the menu first
           // opens, so they become part of the row's textContent. Anything
           // matching on the name needs this hook.
-          label={<span data-testid="tree-row-name" class={props.node.hidden || viewed() ? styles.nodeNameMuted : styles.nodeName}>{props.node.displayName}</span>}
+          label={(
+            <span data-testid="tree-row-name" class={props.node.hidden || viewed() ? styles.nodeNameMuted : styles.nodeName}>
+              <HighlightedFileText text={props.node.displayName} query={tree.highlightQuery()} />
+            </span>
+          )}
           tooltipLabel={props.node.displayName}
           stats={viewed() ? undefined : diffStats()}
         />
@@ -1267,30 +1282,52 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     }
   })
 
-  const isNodeExpanded = (path: string) => !!state.expandedPaths[path]
+  const [collapsedAutoPaths, setCollapsedAutoPaths] = createSignal<ReadonlySet<string>>(new Set())
+  createEffect(on(() => props.autoExpandPaths, () => {
+    setCollapsedAutoPaths(new Set<string>())
+  }))
+
+  const isNodeExpanded = (path: string) =>
+    !!state.expandedPaths[path]
+    || (Boolean(props.autoExpandPaths?.has(path)) && !collapsedAutoPaths().has(path))
+
   const setNodeExpanded = (path: string, expanded: boolean) => {
-    if (!!state.expandedPaths[path] === expanded)
+    if (isNodeExpanded(path) === expanded)
       return
-    setState(produce((s) => {
-      if (expanded) {
-        s.expandedPaths[path] = true
-      }
-      else {
-        delete s.expandedPaths[path]
-      }
-    }))
-    persistExpandedPaths(origin, rootPath())
+    const isAuto = Boolean(props.autoExpandPaths?.has(path))
+    if (isAuto) {
+      setCollapsedAutoPaths((prev) => {
+        const next = new Set(prev)
+        if (expanded)
+          next.delete(path)
+        else
+          next.add(path)
+        return next
+      })
+    }
+    if (!!state.expandedPaths[path] !== expanded) {
+      setState(produce((s) => {
+        if (expanded) {
+          s.expandedPaths[path] = true
+        }
+        else {
+          delete s.expandedPaths[path]
+        }
+      }))
+      persistExpandedPaths(origin, rootPath())
+    }
   }
 
   // Expose imperative handle via ref callback.
   let cancelReveal: (() => void) | undefined
+  let focusFirstRowImpl = () => {}
   createEffect(() => {
     props.ref?.({
       collapseAll: () => {
         cancelReveal?.()
         let changed = false
+        const rp = rootPath()
         setState(produce((s) => {
-          const rp = rootPath()
           for (const key of Object.keys(s.expandedPaths)) {
             if (key !== rp) {
               delete s.expandedPaths[key]
@@ -1298,6 +1335,14 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
             }
           }
         }))
+        if (props.autoExpandPaths && props.autoExpandPaths.size > 0) {
+          const next = new Set<string>()
+          for (const key of props.autoExpandPaths) {
+            if (key !== rp)
+              next.add(key)
+          }
+          setCollapsedAutoPaths(next)
+        }
         if (changed)
           persistExpandedPaths(origin, rootPath())
       },
@@ -1308,6 +1353,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
         if (path)
           setNodeExpanded(path, true)
       },
+      focusFirstRow: () => focusFirstRowImpl(),
     })
   })
 
@@ -1505,6 +1551,13 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     const el = rowEls.get(path)
     if (el?.isConnected)
       el.focus()
+  }
+
+  focusFirstRowImpl = () => {
+    const rows = untrack(visibleRows)
+    const first = rows[1] ?? rows[0]
+    if (first)
+      focusRow(first.path)
   }
 
   // -------------------------------------------------------------------------
@@ -1756,6 +1809,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     isViewed: path => props.isViewed?.(path) ?? false,
     get showGitStatus() { return props.showGitStatus !== false },
     isVisible: () => props.isVisible,
+    highlightQuery: () => props.highlightQuery,
     refreshVersion,
     onSelect: path => props.onSelect(path),
     get onFileOpen() { return props.onFileOpen },

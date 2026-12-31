@@ -6,15 +6,18 @@ import type { ViewerPositionController } from '~/components/common/viewerPositio
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import Globe from 'lucide-solid/icons/globe'
 import { parse as parseHtml } from 'parse5'
-import { batch, createEffect, createMemo, createRenderEffect, createSignal, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createRenderEffect, createSignal, Show, untrack, useContext } from 'solid-js'
 import { ArtifactHtmlPreview, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from '~/components/artifacts/ArtifactHtmlPreview'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
+import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { formatBytes } from '~/lib/formatBytes'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
+import { createFileQuoteCommentTargetResolver } from './fileCommentTargets'
 import * as styles from './FileViewer.css'
+import { FileQuoteOverlay, FileViewerCommentsContext } from './fileViewerComments'
 import { TextFileView } from './TextFileView'
 
 /**
@@ -77,6 +80,10 @@ export function HtmlFileView(props: {
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
 }) {
+  const viewerComments = useContext(FileViewerCommentsContext)
+  const resolveQuoteCommentTarget = createFileQuoteCommentTargetResolver(() =>
+    viewerComments?.fileAnchorMeta?.() ?? { filePath: props.filePath, workingDir: '', diffBase: 'working' },
+  )
   const initialMode = untrack<'source' | 'preview'>(() => {
     if (props.mode !== undefined)
       return props.mode
@@ -101,6 +108,8 @@ export function HtmlFileView(props: {
       props.onModeChange?.('source')
   })
   const [anchorHandle, setAnchorHandle] = createSignal<HtmlPreviewAnchorHandle>(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
+  const [previewContainerEl, setPreviewContainerEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  const [previewMountVersion, setPreviewMountVersion] = createSignal(0)
   const complete = () => props.bytes.length === props.totalSize
   const eligible = () => complete() && props.totalSize <= MAX_ARTIFACT_MARKUP_BYTES
   const openOffline = createMemo(() => {
@@ -128,6 +137,7 @@ export function HtmlFileView(props: {
     void props.bytes
     void previewActive()
     setAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
+    setPreviewMountVersion(0)
   })
 
   // Preview-mode navigation: switch immediately on pure line targets, wait for handle
@@ -230,16 +240,32 @@ export function HtmlFileView(props: {
           />
         )}
       >
-        <div class={styles.htmlPreviewBody}>
-          <ArtifactHtmlPreview
-            bytes={props.bytes}
-            filePreview={props.filePreview}
-            onStaticMount={props.onStaticMount}
-            onFragmentNavigation={props.position?.cancelRestore}
-            visible={props.visible}
-            readiness={props.readiness}
-            onAnchorHandle={setAnchorHandle}
-            onOpenInOfflineBrowserTab={openOffline()}
+        <div ref={setPreviewContainerEl} style={{ position: 'relative' }}>
+          <SelectionQuotePopover
+            class={styles.htmlPreviewBody}
+            destination={props.selectionDestination}
+            sourceFilePath={props.filePath}
+            resolveCommentTarget={resolveQuoteCommentTarget}
+            active={previewActive()}
+          >
+            <ArtifactHtmlPreview
+              bytes={props.bytes}
+              filePreview={props.filePreview}
+              onStaticMount={(region) => {
+                setPreviewMountVersion(v => (region ? v + 1 : 0))
+                props.onStaticMount?.(region)
+              }}
+              onFragmentNavigation={props.position?.cancelRestore}
+              visible={props.visible}
+              readiness={props.readiness}
+              onAnchorHandle={setAnchorHandle}
+              onOpenInOfflineBrowserTab={openOffline()}
+            />
+          </SelectionQuotePopover>
+          <FileQuoteOverlay
+            container={previewContainerEl}
+            contentVersion={previewMountVersion}
+            contentReady={() => previewMountVersion() > 0}
           />
         </div>
       </Show>

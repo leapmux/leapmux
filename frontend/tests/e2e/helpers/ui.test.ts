@@ -2260,14 +2260,27 @@ describe('treeRow', () => {
 })
 
 describe('openFileInDiffMode', () => {
-  it('selects the filter tab, opens the file from it, then waits for the diff mode toolbar', async () => {
+  it('selects Changes and the Staged sub-filter when requested, opens the file, then waits for the diff mode toolbar', async () => {
     const { root, log } = fakeTree()
 
     await openFileInDiffMode(root, 'staged', 'script.sh')
 
     expect(log).toEqual([
-      'click page >> [data-testid="files-filter-staged"]',
+      'click page >> [data-testid="files-filter-changes"]',
+      'click page >> [data-testid="files-changes-subfilter"] >> role=radio[name=/^Staged\\b/]',
       'click page >> [data-testid="tree-row"]:visible[hasText=script.sh].first',
+      'to.be.visible page >> [data-testid="diff-mode-toolbar"]',
+    ])
+  })
+
+  it('selects Changes directly for changed files without clicking the Staged sub-filter', async () => {
+    const { root, log } = fakeTree()
+
+    await openFileInDiffMode(root, 'changed', 'long.txt')
+
+    expect(log).toEqual([
+      'click page >> [data-testid="files-filter-changes"]',
+      'click page >> [data-testid="tree-row"]:visible[hasText=long.txt].first',
       'to.be.visible page >> [data-testid="diff-mode-toolbar"]',
     ])
   })

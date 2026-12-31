@@ -3,7 +3,7 @@ title: "檔案與差異"
 description: "查看代理程式變更的內容、比較檔案的各個版本、將特定行連同評論傳回給代理程式，以及預覽 Markdown、圖片與 HTML。"
 type: docs
 weight: 8
-source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 右側邊欄的 **Files** 區段會顯示目前分頁的資料夾，該資料夾位於執行該分頁的機器上。您可以在此區段查看代理程式變更的內容、閱讀檔案，並將特定行連同評論傳回給代理程式。
@@ -13,11 +13,11 @@ source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
 ## 查看代理程式變更的內容 {#see-what-an-agent-changed}
 
 1. 選取代理程式的分頁。**Files** 隨即顯示該代理程式的資料夾。
-2. 在區段頂端選擇 **Changed**。清單會顯示與最後一個提交不同的每個檔案，以及每個新檔案。
+2. 在區段頂端選擇 **Changes**。清單會顯示與最後一個提交不同的每個檔案，以及每個新檔案。
 3. 按一下檔案。檔案會在分頁中開啟，顯示最後一個提交（`HEAD`）與磁碟上檔案之間的差異。
 4. 按一下 **Split** 可並排查看兩個版本，按一下 **Unified** 則可在單一欄中查看。**Preferences → Appearance → Diff view** 可設定之後開啟的差異所使用的版面配置。
 
-{{< screenshot src="file-browser-diff" alt="套用 Changed 篩選條件的 Files 區段，列出 3 個已變更的檔案，以及新增與刪除的行數。旁邊開啟了 backoff.go 的差異。" caption="Changed 篩選條件會列出與最後一個提交不同的檔案。按一下檔案即可開啟差異。" >}}
+{{< screenshot src="file-browser-diff" alt="套用 Changes 篩選條件的 Files 區段，列出 3 個已變更的檔案，以及新增與刪除的行數。旁邊開啟了 backoff.go 的差異。" caption="Changes 篩選條件會列出與最後一個提交不同的檔案。按一下檔案即可開啟差異。" >}}
 
 差異會隨著檔案更新：當代理程式再次變更檔案時，已開啟的分頁會顯示新版本。
 
@@ -25,15 +25,15 @@ source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
 
 ### 已暫存與未暫存的變更 {#staged-and-unstaged-changes}
 
-您在區段頂端選擇的篩選條件，會決定按一下檔案後開啟的內容：
+您在區段頂端選擇的篩選條件，會決定按一下檔案後開啟的內容。**Branch** 與 **Changes** 會即時顯示檔案數量：
 
 | 篩選條件 | 清單中的檔案 | 按一下後開啟的內容 |
 | --- | --- | --- |
 | **All** | 所有檔案 | 磁碟上目前的檔案 |
 | **Branch** | 與基礎分支不同的檔案，包括提交、未提交的變更與新檔案 | 分支起始時的版本與磁碟上檔案的比較 |
-| **Changed** | 有任何變更的檔案，以及新檔案 | `HEAD` 與磁碟上檔案的比較 |
-| **Staged** | 有已暫存變更的檔案 | `HEAD` 與已暫存副本的比較 |
-| **Unstaged** | 有未暫存變更的檔案 | `HEAD` 與磁碟上檔案的比較 |
+| **Changes** | 有未提交變更的檔案，以及新檔案 | `HEAD` 與磁碟上檔案的比較 |
+
+當儲存庫有已暫存的變更時，**Changes** 會在篩選列下方顯示 **All**、**Staged** 與 **Unstaged** 按鈕。選擇 **Staged** 只會顯示已暫存的檔案，並開啟 `HEAD` 與已暫存副本的比較；選擇 **Unstaged** 只會顯示未暫存的檔案，並開啟 `HEAD` 與磁碟上檔案的比較。
 
 在分頁中，**Base** 會顯示分支起始時的版本，**HEAD** 會顯示最後提交的版本，**Working** 則會顯示磁碟上的檔案。
 
@@ -46,12 +46,12 @@ source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
 如果代理程式會提交其工作成果，請選擇 **Branch**。清單上方的文字會顯示檔案數量與基礎分支，例如 **4 changed since main**。按一下該文字，即可[選擇其他基礎分支](/docs/guides/review-a-change/#choose-the-base-branch)。
 
 - 差異上方的 **Mark Viewed** 可用來標記您已讀過的檔案。此標記只對檔案目前的內容有效。檔案再次變更後，其分頁會顯示 **Changed since last review**，而 **Since Last Review** 只會顯示這項變更。
-- 清單會顯示每個檔案在儲存庫中的路徑，不使用資料夾的樹狀結構，並依適合審查的順序排列：先是資料庫 schema 與 API 定義，接著是建置檔案與套件鎖定檔，然後是原始碼、測試與文件。**Tree View** 會顯示資料夾。
-- 選取程式碼行後，工具列中的 **Comment** 可為這些行撰寫評論草稿。檔案下方的按鈕會以一則訊息傳送所有檔案的草稿。
+- **Branch** 與 **Changes** 預設都會以 **Tree View** 開啟，並共用 **Tree View** / **Flat List** 切換狀態。在 **Branch** 中，**Sort By → Review Risk** 會依適合審查的順序排列檔案：先是資料庫 schema 與 API 定義，接著是建置檔案與套件鎖定檔，然後是原始碼、測試與文件。
+- 選取內容後，工具列中的 **Comment** 可撰寫含 Markdown 與選用附件的評論草稿，適用於差異（可同時選取刪除的行與新增的行）、原始碼檔案、轉譯後的 Markdown、HTML 預覽、artifact 或聊天訊息。程式碼與差異的評論會行內顯示在受評論的行下方；轉譯後文字、artifact 與聊天訊息的評論則會以醒目提示與圖釘顯示。在標題列或檔案下方開啟 **Drafts**，即可篩選草稿、跳至對應位置、編輯內容，或將草稿傳送給所選的代理程式。
 
-您的標記與草稿屬於分支。您可以在每部裝置上看到這些標記與草稿，`leapmux git review` 使用的也是相同的標記與草稿。在其他裝置上或命令列中所做的變更會立即顯示。審查需要有分支，因此當 checkout 處於 detached HEAD 狀態時，您無法標記檔案，也無法撰寫評論。
+您的已檢視標記屬於分支，而評論草稿則跨工作空間的每個分頁保留，包括 Git 以外的資料夾與處於 detached HEAD 狀態的 checkout。您可以在每部裝置上看到這些標記與草稿，`leapmux git review` 使用的也是相同的分支評論與標記。在其他裝置上或命令列中所做的變更會立即顯示。將檔案標記為已檢視仍需要已簽出的分支，因此處於 detached HEAD 狀態時會停用 **Mark Viewed**。
 
-{{< screenshot src="branch-review-comments" alt="套用 Branch 篩選條件的 Files 區段，顯示 3 changed since main 與 1 of 3 viewed；旁邊開啟了 backoff.go 的差異，其中包含 Mark Viewed、第 18-19 行的審查評論草稿，以及 Send 2 Review Comments 按鈕。" caption="Branch 會列出分支上變更的每個檔案、追蹤 Viewed 標記，並暫存審查評論草稿以便一併傳送。" >}}
+{{< screenshot src="branch-review-comments" alt="套用 Branch 篩選條件的 Files 區段，顯示 3 changed since main 與 1 of 3 viewed；旁邊開啟了 backoff.go 的差異，其中包含 Mark Viewed、第 18-19 行的審查評論草稿，以及 Send 2 Comments 按鈕。" caption="Branch 會列出分支上變更的每個檔案、追蹤 Viewed 標記，並暫存審查評論草稿以便一併傳送。" >}}
 
 ## 將特定行傳送給代理程式 {#send-lines-to-an-agent}
 
@@ -67,6 +67,8 @@ LeapMux 會選擇顯示在螢幕上，並在相同 checkout（也就是儲存庫
 
 ## 尋找檔案 {#find-a-file}
 
+在檔案清單上方的搜尋方塊中輸入文字，即可在 **All**、**Branch** 或 **Changes** 中依檔案名稱或路徑篩選。在 **All** 中搜尋時，也會找到未展開資料夾中相符的檔案；按 `Escape` 可清除篩選條件。
+
 每當代理程式完成一個回合，LeapMux 都會重新讀取資料夾。若要在其他時間讀取，請按一下 **Refresh**（`⌘R` / `Ctrl+R`）。
 
 區段標題列中的圖示提供其他功能：
@@ -74,8 +76,8 @@ LeapMux 會選擇顯示在螢幕上，並在相同 checkout（也就是儲存庫
 - **Locate Active File** 會在樹狀結構中顯示目前分頁的檔案。
 - **Collapse All** 會收合所有資料夾。
 - **Hide Hidden Files** 與 **Show Hidden Files**（`⇧⌘H` / `Ctrl+Shift+H`）會隱藏與顯示 `.env` 等檔案。LeapMux 預設會顯示這些檔案。
-- **Sort By** 會依名稱、變更日期、大小或類型排序檔案。
-- **Flat List** 與 **Tree View** 會在套用篩選條件時出現。
+- **Sort By** 會依名稱、變更日期、大小、類型或（在 **Branch** 中）**Review Risk** 排序檔案。
+- **Tree View** 與 **Flat List** 會切換 **Branch** 與 **Changes** 的版面配置，並在兩個分頁之間記住您的選擇。
 
 代理程式可以有[多個資料夾](/docs/agents/start-an-agent/)。此時，您可以使用樹狀結構上方的選單，選擇 **Files** 要顯示的資料夾。
 

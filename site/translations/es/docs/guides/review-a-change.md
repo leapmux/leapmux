@@ -3,7 +3,7 @@ title: "Revisar un cambio y enviar comentarios"
 description: "Lea qué cambió un agente en una rama, comente líneas concretas, envíe los comentarios en un solo mensaje, confirme y envíe los cambios, y abra un pull request."
 type: docs
 weight: 2
-source_blob: 3c5174fe3a9a7c8a38e851c2b8af965d8686999b
+source_blob: 59cbc6f223d8c43c1861817ca817b2e9caadfc65
 ---
 
 Esta guía muestra cómo revisar el trabajo de un agente igual que el de un compañero: leer el diff, comentar líneas, comprobar la corrección y enviar el resultado al repositorio remoto.
@@ -19,16 +19,16 @@ Esta guía muestra cómo revisar el trabajo de un agente igual que el de un comp
 1. Seleccione la pestaña del agente. La sección **Files**, a la derecha, muestra la carpeta de ese agente. Si la barra lateral derecha está oculta, presione `⇧⌘]` / `Ctrl+Shift+]`.
 2. Seleccione **Branch**. La lista muestra cada archivo que difiere de la rama base, como `main`: los commits de la rama, los cambios sin confirmar y los archivos nuevos.
 3. Haga clic en un archivo. Su diff se abre en una pestaña. Para ver el chat al mismo tiempo, haga clic en **Split Vertically** en la barra de pestañas. Haga clic con el botón derecho en la pestaña del archivo, seleccione **Move to Tile** y elija el tile vacío.
-4. Arrastre el cursor por los números de las líneas que quiere comentar y haga clic en **Comment** en la pequeña barra de herramientas. Escriba su comentario debajo del archivo y haga clic en **Add Comment**. Por ejemplo:
+4. Arrastre el cursor por los números de las líneas que quiere comentar — incluidas líneas eliminadas y añadidas juntas — y haga clic en **Comment** en la pequeña barra de herramientas. Escriba su comentario en Markdown dentro de la tarjeta integrada, haga clic opcionalmente en **Attach File** y haga clic en **Add Comment**. Por ejemplo:
 
    ```text
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   El comentario es un borrador. El agente todavía no lo recibe.
+   El comentario es un borrador. El agente todavía no lo recibe. También puede seleccionar texto en Markdown renderizado, en una vista previa de HTML, en un artefacto o en un mensaje del chat para añadir un borrador de comentario allí.
 5. Cuando haya leído el archivo completo, marque la casilla **Mark Viewed**, encima del diff. A partir de ese momento, la lista muestra cuántos archivos ha visto.
 6. Repita los pasos 3 a 5 para los demás archivos.
-7. Debajo del archivo, haga clic en el botón que indica cuántos borradores tiene, como **Send 3 Review Comments**. El agente recibe un solo mensaje con todos los comentarios, cada uno con su ruta, sus números de línea y su código.
+7. Abra **Drafts** en la barra de título o debajo de un archivo para consultar, editar o saltar a sus borradores desde cualquier pestaña, elija el destinatario en el menú **Target Agent** y haga clic en el botón de envío (como **Send 3 Comments**). El agente recibe un solo mensaje con todos los comentarios, cada uno con su ubicación, su fragmento citado y sus archivos adjuntos. Los lotes grandes se dividen automáticamente en partes ordenadas.
 8. Observe el diff. Se actualiza con el archivo, por lo que verá la corrección en cuanto el agente la guarde.
 9. Si un archivo cambia después de que usted lo marque, pierde el distintivo **Viewed** en la lista. Vuelva a abrirlo y haga clic en **Since Last Review**, debajo del archivo. Así, el diff muestra solo lo que cambió desde que usted lo marcó.
 10. Haga clic en **New Terminal**, abra la terminal en la misma carpeta y ejecute la comprobación de su proyecto, por ejemplo, `npm test`.

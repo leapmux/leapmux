@@ -19,6 +19,7 @@ const ARTIFACT_FRAGMENT_ATTRIBUTE = 'data-artifact-fragment'
 const baseProjectionStyles = [
   'img { max-width: 100%; height: auto; }',
   `:where(a[${LOCAL_LINK_ATTRIBUTE}][role="link"], a[${ARTIFACT_FRAGMENT_ATTRIBUTE}][role="link"]) { color: LinkText; text-decoration: underline; cursor: pointer; }`,
+  '::highlight(leapmux-draft-comment) { background-color: var(--primary-subtle); }',
 ].join('\n')
 
 type InputHandler = (nodeId: string, event: ProjectionEvent, value?: string, checked?: boolean) => void

@@ -1365,6 +1365,8 @@ describe('tabBar mobile variant', () => {
     onRename?: (tab: Tab, title: string) => void
     onNewAgentAdvanced?: () => void
     onToggleDrawer?: (side: 'left' | 'right') => void
+    draftCount?: () => number
+    onToggleDrafts?: () => void
     showAddButton?: boolean
     archived?: boolean
     initialOverlay?: MobileOverlay
@@ -1417,6 +1419,12 @@ describe('tabBar mobile variant', () => {
             },
             onToggleSheet: onToggleSheetSpy,
             onCloseSheet: mobileOverlay.closeSheet,
+            ...(opts.draftCount !== undefined
+              ? { draftCount: opts.draftCount }
+              : {}),
+            ...(opts.onToggleDrafts !== undefined
+              ? { onToggleDrafts: opts.onToggleDrafts }
+              : {}),
           }}
         />
       </PreferencesProvider>
@@ -1633,6 +1641,18 @@ describe('tabBar mobile variant', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Toggle Files' }))
     expect(onToggleDrawer).toHaveBeenCalledWith('right')
     expect(onToggleDrawer).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows mobile Drafts trigger pill when count > 0 and routes click to onToggleDrafts', () => {
+    const onToggleDrafts = vi.fn()
+    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, {
+      draftCount: () => 2,
+      onToggleDrafts,
+    })
+    const pill = screen.getByTestId('mobile-drafts-trigger-pill')
+    expect(screen.getByTestId('drafts-trigger-count')).toHaveTextContent('2')
+    fireEvent.click(pill)
+    expect(onToggleDrafts).toHaveBeenCalledOnce()
   })
 
   it('the files toggle sits at the right end of the bar, chip or no chip', () => {

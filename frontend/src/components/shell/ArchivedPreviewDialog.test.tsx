@@ -146,6 +146,29 @@ describe('ArchivedPreviewDialog', () => {
     expect(capturedFileViewerProps[0]).toMatchObject({ fileViewMode: 'split-diff', fileDiffBase: 'head-vs-working' })
   })
 
+  it('prefers explicit forceModes over openSource defaults when previewing an archived file', () => {
+    render(() => (
+      <ArchivedPreviewDialog
+        preview={{
+          kind: 'file',
+          workerId: 'w-1',
+          workspaceId: 'ws-arch',
+          filePath: '/repo/src/main.ts',
+          workingDir: '/repo',
+          forceModes: { fileViewMode: 'unified-diff', fileDiffBase: 'merge-base-vs-working' },
+          navigationTarget: { lineRange: { startLine: 8, endLine: 12 }, nonce: 1 },
+        }}
+        onClose={vi.fn()}
+      />
+    ))
+
+    expect(capturedFileViewerProps[0]).toMatchObject({
+      fileViewMode: 'unified-diff',
+      fileDiffBase: 'merge-base-vs-working',
+      navigationTarget: { lineRange: { startLine: 8, endLine: 12 }, nonce: 1 },
+    })
+  })
+
   it('renders ChatImageViewer for transcript images in an archived workspace', () => {
     const resolver = {} as MessageContextResolver
     const messageContext = vi.fn(() => resolver)

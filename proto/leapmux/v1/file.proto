@@ -209,6 +209,9 @@ message GlobFilesRequest {
   string path = 1;
   string pattern = 2;
   int32 limit = 3;
+  bool ignore_case = 4;
+  bool exclude_hidden = 5;
+  bool literal = 6; // When true, match pattern as a substring against relative paths/basenames instead of parsing glob syntax.
 }
 
 message GlobFilesResponse {
