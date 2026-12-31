@@ -32,6 +32,8 @@ interface Pane {
 export interface ViewerPositionController {
   registerPane: (role: ViewerPane, pane: Pane) => void
   capture: () => void
+  readCurrent: () => ViewerPosition | undefined
+  restoreNow: (position: ViewerPosition) => void
   beforeReplacement: () => void
   cancelRestore: () => void
   restoring: Accessor<boolean>
@@ -62,6 +64,8 @@ export function createViewerPosition<K>(options: {
   let shown: K | undefined
   let frame: { id?: number } | undefined
   let pending: ViewerPosition | undefined
+  let override: ViewerPosition | undefined
+  let skipOnRestored = false
   let interrupted: {
     saved: ViewerPosition | undefined
     beforeScroll?: PaneOffsets
@@ -143,6 +147,59 @@ export function createViewerPosition<K>(options: {
     options.writePosition(shown, position)
   }
 
+  function applyPosition(root: HTMLElement, pos: ViewerPosition): void {
+    for (const [role, pane] of panes(root)) {
+      const saved = pos[role]
+      if (!saved || !root.contains(pane.element))
+        continue
+      pane.beforeRestore?.()
+      pane.element.scrollTop = saved.top
+      pane.element.scrollLeft = saved.left
+      pane.afterRestore?.()
+    }
+  }
+
+  function readCurrent(): ViewerPosition | undefined {
+    const root = untrack(options.root)
+    if (!root || !root.isConnected || root.closest('[hidden]') || !untrack(options.visible) || shown === undefined || untrack(restoring))
+      return undefined
+    const position: ViewerPosition = {
+      outer: offset(root),
+    }
+    for (const [role, pane] of panes(root)) {
+      if (root.contains(pane.element))
+        position[role] = offset(pane.element)
+    }
+    return position
+  }
+
+  function restoreNow(position: ViewerPosition): void {
+    if (frame?.id !== undefined)
+      cancelAnimationFrame(frame.id)
+    frame = undefined
+    interrupted = undefined
+    const root = untrack(options.root)
+    if (
+      shown !== undefined
+      && root?.isConnected
+      && !root.closest('[hidden]')
+      && untrack(options.visible)
+      && untrack(options.measurable)
+      && !untrack(() => options.navigating?.())
+    ) {
+      applyPosition(root, position)
+      override = undefined
+      resetRestore()
+      return
+    }
+    override = position
+    if (shown !== undefined) {
+      pending = override
+      skipOnRestored = true
+      setRestoring(true)
+    }
+  }
+
   function beforeReplacement() {
     capture()
     shown = undefined
@@ -153,11 +210,13 @@ export function createViewerPosition<K>(options: {
       cancelAnimationFrame(frame.id)
     frame = undefined
     pending = undefined
+    skipOnRestored = false
     setRestoring(false)
   }
 
   function interruptRestore(scrollIntent: boolean) {
     untrack(() => {
+      override = undefined
       const root = options.root()
       if (!root || shown === undefined)
         return
@@ -177,17 +236,30 @@ export function createViewerPosition<K>(options: {
   }
 
   function cancelRestore() {
+    override = undefined
     interruptRestore(true)
   }
 
-  createComputed(on([options.key, options.identity, options.visible], ([key, , visible]) => {
+  createComputed(on([options.key, options.identity, options.visible], ([key, , visible], prev) => {
     capture()
     resetRestore()
     interrupted = undefined
     measured = false
+    if (prev !== undefined) {
+      const [prevKey, , prevVisible] = prev
+      if ((prevVisible && !visible) || (prevKey !== undefined && key !== undefined && prevKey !== key))
+        override = undefined
+    }
     shown = visible ? key : undefined
     if (shown !== undefined) {
-      pending = options.readPosition(shown)
+      if (override !== undefined) {
+        pending = override
+        skipOnRestored = true
+      }
+      else {
+        pending = options.readPosition(shown)
+        skipOnRestored = false
+      }
       setRestoring(!options.navigating?.())
     }
   }))
@@ -199,6 +271,7 @@ export function createViewerPosition<K>(options: {
     const navigating = options.navigating?.()
     measured = ready && !navigating
     if (navigating) {
+      override = undefined
       interrupted = undefined
       resetRestore()
       return
@@ -232,21 +305,17 @@ export function createViewerPosition<K>(options: {
         return
       }
       if (pending) {
-        for (const [role, pane] of panes(root)) {
-          const saved = pending[role]
-          if (!saved || !root.contains(pane.element))
-            continue
-          pane.beforeRestore?.()
-          pane.element.scrollTop = saved.top
-          pane.element.scrollLeft = saved.left
-          pane.afterRestore?.()
-        }
-        options.onRestored?.(shown, pending)
+        applyPosition(root, pending)
+        if (!skipOnRestored)
+          options.onRestored?.(shown, pending)
+        if (pending === override)
+          override = undefined
       }
       else {
         options.initial?.(root)
       }
       pending = undefined
+      skipOnRestored = false
       setRestoring(false)
     })
     onCleanup(() => {
@@ -303,6 +372,8 @@ export function createViewerPosition<K>(options: {
   })
   return {
     capture,
+    readCurrent,
+    restoreNow,
     cancelRestore,
     restoring,
     beforeReplacement,

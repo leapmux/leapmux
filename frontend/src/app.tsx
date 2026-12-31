@@ -28,6 +28,8 @@ import {
 import { AuthProvider } from '~/context/AuthContext'
 import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
 import {
+  TAURI_EVENT_MENU_GO_BACK,
+  TAURI_EVENT_MENU_GO_FORWARD,
   TAURI_EVENT_MENU_SHOW_ABOUT,
   TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS,
   TAURI_EVENT_MENU_SHOW_PREFERENCES,
@@ -41,6 +43,7 @@ import { initStorageCleanup, installStorageFlushListeners } from '~/lib/browserS
 import { resolveUiFontStack, setDiagramFonts } from '~/lib/diagramFontStore'
 import { createLogger } from '~/lib/logger'
 import { installStorageResetListener } from '~/lib/resetLocalStorage'
+import { executeCommand, getCommand } from '~/lib/shortcuts/commands'
 import { resolveSyntaxSelection, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { disableTextSubstitutions } from '~/lib/textInputBehavior'
 // Importing this module is what starts the live theme: it builds its store in a
@@ -250,6 +253,14 @@ export default function App() {
           })
           .catch((err: unknown) => log.warn(`onEvent(${event}) failed`, err))
       }
+      registerListener(TAURI_EVENT_MENU_GO_BACK, () => {
+        if (getCommand('app.goBack'))
+          executeCommand('app.goBack', { source: 'menu' })
+      })
+      registerListener(TAURI_EVENT_MENU_GO_FORWARD, () => {
+        if (getCommand('app.goForward'))
+          executeCommand('app.goForward', { source: 'menu' })
+      })
       registerListener(TAURI_EVENT_MENU_SHOW_ABOUT, () => setShowAboutDialog(true))
       registerListener(TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS, openDevtoolsFromNativeMenu)
       registerListener(TAURI_EVENT_MENU_SHOW_PREFERENCES, () => openPreferences())

@@ -66,6 +66,8 @@ vi.mock('~/components/common/Toast', async importOriginal => ({
 }))
 
 vi.mock('~/components/shell/UserMenuState', () => ({
+  closePreferences: vi.fn(),
+  isPreferencesTopmostDialog: () => false,
   openPreferences: vi.fn(),
 }))
 
@@ -779,9 +781,9 @@ describe('useShortcuts', () => {
       expect(props.openTerminalDraft).not.toHaveBeenCalled()
       press('Enter', 'Enter', mod)
       expect(props.advanceFocusedInputQueue).not.toHaveBeenCalled()
-      press('[', 'BracketLeft', mod)
+      press('[', 'BracketLeft', { ...mod, shiftKey: true })
       expect(props.tabOps.handleTabSelect).toHaveBeenCalledExactlyOnceWith(real)
-      press(']', 'BracketRight', mod)
+      press(']', 'BracketRight', { ...mod, shiftKey: true })
       expect(drafts.selected('tile')?.id).toBe(draft.id)
       press('w', 'KeyW', mod)
       expect(close).toHaveBeenCalledTimes(1)
@@ -1795,6 +1797,61 @@ describe('useShortcuts', () => {
       archived = true
       executeCommand('app.closeActiveTab')
       expect(props.tabOps.handleTabClose).toHaveBeenCalledOnce()
+    })
+
+    it('dispatches realigned tab, sidebar, and navigation history chords and passes Ctrl+[ through in a Linux terminal', () => {
+      const goBack = vi.fn(() => true)
+      const goForward = vi.fn(() => true)
+      const requestOpenHistoryPopover = vi.fn()
+      const withCause = <T,>(_c: unknown, fn: () => T): T => fn()
+      const props: UseShortcutsProps = {
+        ...makeProps(),
+        navigationHistory: {
+          goBack,
+          goForward,
+          requestOpenHistoryPopover,
+          withCause,
+        },
+      }
+      setContext('platform', 'linux')
+      setContext('isFirefoxWeb', false)
+      renderShortcuts(props)
+
+      // Sidebar toggles moved to $mod+Alt+BracketLeft/Right.
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', ctrlKey: true, altKey: true, cancelable: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', ctrlKey: true, altKey: true, cancelable: true }))
+      expect(props.toggleLeftSidebar).toHaveBeenCalledTimes(1)
+      expect(props.toggleRightSidebar).toHaveBeenCalledTimes(1)
+
+      // Alt+ArrowLeft / Alt+ArrowRight / BrowserBack dispatch navigation history with keyboard invocation.
+      const altLeft = new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', altKey: true, cancelable: true })
+      window.dispatchEvent(altLeft)
+      expect(goBack).toHaveBeenCalledWith('keyboard', altLeft)
+
+      const altRight = new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', altKey: true, cancelable: true })
+      window.dispatchEvent(altRight)
+      expect(goForward).toHaveBeenCalledWith('keyboard', altRight)
+
+      const browserBack = new KeyboardEvent('keydown', { key: 'BrowserBack', code: 'BrowserBack', cancelable: true })
+      window.dispatchEvent(browserBack)
+      expect(goBack).toHaveBeenCalledWith('keyboard', browserBack)
+
+      // Ctrl+[ in a focused Linux terminal is NOT swallowed (VIM Esc passthrough).
+      const xterm = document.createElement('div')
+      xterm.className = 'xterm'
+      const termInput = document.createElement('textarea')
+      xterm.appendChild(termInput)
+      document.body.appendChild(xterm)
+      termInput.focus()
+
+      const ctrlBracket = new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', ctrlKey: true, bubbles: true, cancelable: true })
+      termInput.dispatchEvent(ctrlBracket)
+      expect(ctrlBracket.defaultPrevented).toBe(false)
+
+      executeCommand('app.showNavigationHistory')
+      expect(requestOpenHistoryPopover).toHaveBeenCalledTimes(1)
+      deleteContext('platform')
+      deleteContext('isFirefoxWeb')
     })
   })
 })

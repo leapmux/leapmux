@@ -179,6 +179,8 @@ export interface UseWorkerPrivateStreamsOpts {
    * as a click on the tab in the sidebar does.
    */
   revealTab: (tab: Tab) => void
+  /** Reveal triggered by an external CLI/control `TabRevealCommand` (recorded with `'external'` cause). */
+  onExternalTabReveal?: ((tab: Tab) => void) | undefined
   revealWorkspace: (workspaceId: string) => void
   /**
    * Load an archived workspace, because the Hub sends none to this client. It does nothing for a
@@ -1238,8 +1240,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           // received the tab yet.
           openOrLoad(isCurrent, () => {
             const tab = placedTabOnWorker(opts.view, workerId, evt.tabId)
-            if (tab)
-              opts.revealTab(tab)
+            if (tab) {
+              if (opts.onExternalTabReveal)
+                opts.onExternalTabReveal(tab)
+              else
+                opts.revealTab(tab)
+            }
             return tab !== undefined
           }, () => opts.loadArchivedWorkspaceOfTab?.(evt.tabId))
         },

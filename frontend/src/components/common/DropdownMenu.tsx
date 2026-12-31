@@ -87,9 +87,10 @@ const TYPE_AHEAD_RESET_MS = 700
  */
 let swappingHoldMode = false
 
-function showMenuPopover(popover: HTMLElement): boolean {
+function showMenuPopover(popover: HTMLElement, holdOpen?: boolean): boolean {
   dismissActiveTooltip()
-  const manual = holdIsOverMenu()
+  const touchHold = holdIsOverMenu()
+  const manual = touchHold || Boolean(holdOpen)
   // The attribute can only be swapped while the popover is hidden -- changing
   // it on a showing one hides it -- so it brackets the show here and the close
   // in `handleToggle`. Every other way of opening this menu keeps `auto`.
@@ -107,7 +108,11 @@ function showMenuPopover(popover: HTMLElement): boolean {
       }
     }
     popover.setAttribute('popover', 'manual')
-    popover.setAttribute('data-ctx-hold-inert', '')
+    // Only touch long-press holds managed by `contextMenuGesture` set
+    // `data-ctx-hold-inert`, because only that gesture clears it on lift.
+    // Caller-driven `holdOpen` keeps rows immediately interactive.
+    if (touchHold)
+      popover.setAttribute('data-ctx-hold-inert', '')
   }
   popover.inert = false
   popover.showPopover()
@@ -179,6 +184,12 @@ export interface DropdownMenuProps {
    * the component calls showPopover()/hidePopover() reactively.
    */
   'open'?: Accessor<boolean> | undefined
+
+  /**
+   * Open in `popover="manual"` with outside-press dismissal so a popover opened
+   * during a primary press-and-hold does not light-dismiss on `pointerup`.
+   */
+  'holdOpen'?: boolean | undefined
 
   /**
    * The element whose RIGHT-CLICK or touch LONG-PRESS opens this menu -- normally
@@ -1205,6 +1216,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
     // of opening this menu wants the native light dismiss, and the attribute
     // can only be swapped while it is closed -- which it now is.
     disarmPressDismiss?.()
+    popoverEl?.removeAttribute('data-ctx-hold-inert')
     popoverEl?.setAttribute('popover', 'auto')
     // Make the closing popover inert and exit focus immediately so Oat's
     // 250ms `display allow-discrete` transition cannot retain focus or
@@ -1366,6 +1378,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
     createEffect(on(() => [
       props.open?.(),
       props.anchorRef?.(),
+      props.holdOpen,
     ], ([shouldOpen]) => {
       if (!popoverEl)
         return
@@ -1381,7 +1394,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
         // opens THROUGH here: the chat list's shared message menu is driven by
         // this `open` accessor, and its opens come from a long press whose
         // finger is still down. See `showMenuPopover`.
-        if (showMenuPopover(popoverEl))
+        if (showMenuPopover(popoverEl, props.holdOpen))
           armPressDismiss()
         // Position synchronously, before the browser paints this frame, so the
         // popover never appears at the UA-default position and then jumps. The
@@ -1392,6 +1405,10 @@ export function DropdownMenu(props: DropdownMenuProps) {
         reposition()
       }
       else if (shouldOpen && nativeOpen) {
+        if ((holdIsOverMenu() || props.holdOpen) && popoverEl.getAttribute('popover') !== 'manual') {
+          if (showMenuPopover(popoverEl, props.holdOpen))
+            armPressDismiss()
+        }
         // Open the whole time, anchor moved: re-anchor with no teardown. The
         // ResizeObserver from the first open re-refines once swapped content
         // settles its size, same as it does after a scroll.

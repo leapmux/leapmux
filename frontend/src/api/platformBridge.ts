@@ -1364,10 +1364,20 @@ export function openWebInspector(): void {
   tauriFireAndForget('open_web_inspector')
 }
 
+export const GO_BACK_MENU_ID = 'go_back'
+export const GO_FORWARD_MENU_ID = 'go_forward'
+
 export function setMenuItemAccelerator(itemId: string, accelerator?: string): void {
   tauriFireAndForget('set_menu_item_accelerator', {
     itemId,
     accelerator: accelerator ?? null,
+  })
+}
+
+export function setMenuItemEnabled(itemId: string, enabled: boolean): void {
+  tauriFireAndForget('set_menu_item_enabled', {
+    itemId,
+    enabled,
   })
 }
 

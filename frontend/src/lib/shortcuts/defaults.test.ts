@@ -174,4 +174,47 @@ describe('default keybindings', () => {
       seen.set(slot, b.command)
     }
   })
+
+  it('realigns tab switching, sidebars, and global navigation history defaults with empty-key override templates', () => {
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.previousTab')).toEqual([
+      { key: '$mod+Shift+BracketLeft', command: 'app.previousTab' },
+      { key: '$mod+PageUp', command: 'app.previousTab' },
+      { key: 'Control+Shift+Tab', command: 'app.previousTab', when: 'isDesktop' },
+    ])
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.nextTab')).toEqual([
+      { key: '$mod+Shift+BracketRight', command: 'app.nextTab' },
+      { key: '$mod+PageDown', command: 'app.nextTab' },
+      { key: 'Control+Tab', command: 'app.nextTab', when: 'isDesktop' },
+    ])
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.toggleLeftSidebar')).toEqual([
+      { key: '$mod+Alt+BracketLeft', command: 'app.toggleLeftSidebar' },
+    ])
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.toggleRightSidebar')).toEqual([
+      { key: '$mod+Alt+BracketRight', command: 'app.toggleRightSidebar' },
+    ])
+
+    const backBindings = WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.goBack')
+    expect(backBindings[0]).toEqual({ key: '', command: 'app.goBack', when: '!dialogOpen' })
+    expect(backBindings.slice(1).map(b => b.key)).toEqual([
+      '$mod+BracketLeft',
+      '$mod+ArrowLeft',
+      'Control+Minus',
+      'Alt+ArrowLeft',
+      'BrowserBack',
+    ])
+
+    const forwardBindings = WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.goForward')
+    expect(forwardBindings[0]).toEqual({ key: '', command: 'app.goForward', when: '!dialogOpen' })
+    expect(forwardBindings.slice(1).map(b => b.key)).toEqual([
+      '$mod+BracketRight',
+      '$mod+ArrowRight',
+      'Control+Shift+Minus',
+      'Alt+ArrowRight',
+      'BrowserForward',
+    ])
+
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.showNavigationHistory')).toEqual([
+      { key: '', command: 'app.showNavigationHistory', when: '!dialogOpen' },
+    ])
+  })
 })

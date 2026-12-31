@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from '@solidjs/router'
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 import { showWarnToast } from '~/components/common/Toast'
 import { DEFAULT_NAV_GROUP_ID } from '~/components/settings/navGroups'
+import { OPEN_DIALOG_SELECTOR } from '~/lib/textInputBehavior'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 
 /**
@@ -179,6 +180,17 @@ export function openAgentDiagnostics(workerId?: string): void {
  */
 export function showPreferencesDialog(): string | null {
   return address()?.category() ?? null
+}
+
+/** Whether the Preferences dialog is open and is the topmost open dialog in DOM order. */
+export function isPreferencesTopmostDialog(): boolean {
+  if (showPreferencesDialog() === null || typeof document === 'undefined')
+    return false
+  const openDialogs = document.querySelectorAll(OPEN_DIALOG_SELECTOR)
+  const topmost = openDialogs.length > 0
+    ? openDialogs[openDialogs.length - 1]
+    : null
+  return topmost?.matches('[data-testid="preferences-dialog"]') ?? false
 }
 
 /**

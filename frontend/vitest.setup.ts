@@ -244,8 +244,9 @@ function installJsdomPatches(): void {
     return originalMatches.call(this, selector)
   } as typeof HTMLElement.prototype.matches
 
-  const originalQuerySelector = Document.prototype.querySelector
-  Document.prototype.querySelector = function querySelector(this: Document, selector: string): Element | null {
+  const docProto = Object.getPrototypeOf(document) as Document
+  const originalQuerySelector = docProto.querySelector
+  docProto.querySelector = function querySelector(this: Document, selector: string): Element | null {
     const normalized = selector.includes(':popover-open')
       ? selector.replaceAll(':popover-open', '[data-popover-open]')
       : selector

@@ -254,6 +254,8 @@ use tokio::sync::{mpsc, oneshot};
 #[cfg(target_os = "macos")]
 const APP_SUBMENU_ID: &str = "leapmux-app-menu";
 #[cfg(target_os = "macos")]
+const GO_SUBMENU_ID: &str = "go";
+#[cfg(target_os = "macos")]
 const SHOW_ABOUT_MENU_ID: &str = "show-about";
 #[cfg(target_os = "macos")]
 const SHOW_PREFERENCES_MENU_ID: &str = "show-preferences";
@@ -265,6 +267,19 @@ const SHOW_TROUBLESHOOTING_MENU_ID: &str = "show-troubleshooting";
 const QUIT_APP_MENU_ID: &str = "quit-app";
 #[cfg(target_os = "macos")]
 const OPEN_WEB_INSPECTOR_MENU_ID: &str = "open-web-inspector";
+#[cfg(any(target_os = "macos", test))]
+const GO_BACK_MENU_ID: &str = "go_back";
+#[cfg(any(target_os = "macos", test))]
+const GO_FORWARD_MENU_ID: &str = "go_forward";
+
+#[cfg(any(target_os = "macos", test))]
+fn menu_event_for_id(id: &str) -> Option<&'static str> {
+    match id {
+        GO_BACK_MENU_ID => Some(contracts_generated::EVENT_MENU_GO_BACK),
+        GO_FORWARD_MENU_ID => Some(contracts_generated::EVENT_MENU_GO_FORWARD),
+        _ => None,
+    }
+}
 /// Write one diagnostic line from the shell to the log file and to standard
 /// error. The line reports a problem; an event that is no problem goes to
 /// `desktop_log::shell_line` with `Level::Info`.
@@ -2758,6 +2773,21 @@ fn open_web_inspector(app: AppHandle) {
     open_main_web_inspector(&app);
 }
 
+#[cfg(target_os = "macos")]
+fn find_menu_item(menu: &Menu<tauri::Wry>, item_id: &str) -> Result<MenuItem<tauri::Wry>, String> {
+    let item = [APP_SUBMENU_ID, GO_SUBMENU_ID, HELP_SUBMENU_ID]
+        .into_iter()
+        .filter_map(|submenu_id| {
+            menu.get(submenu_id)
+                .and_then(|entry| entry.as_submenu().cloned())
+        })
+        .find_map(|submenu| submenu.get(item_id))
+        .ok_or_else(|| format!("menu item not found: {item_id}"))?;
+    item.as_menuitem()
+        .cloned()
+        .ok_or_else(|| format!("menu item is not a standard menu item: {item_id}"))
+}
+
 #[tauri::command]
 #[cfg_attr(
     not(target_os = "macos"),
@@ -2776,20 +2806,7 @@ fn set_menu_item_accelerator(
         let menu = app
             .menu()
             .ok_or_else(|| "app menu is not available".to_string())?;
-        let app_menu = menu
-            .get(APP_SUBMENU_ID)
-            .and_then(|item| item.as_submenu().cloned());
-        let help_menu = menu
-            .get(HELP_SUBMENU_ID)
-            .and_then(|item| item.as_submenu().cloned());
-        let item = app_menu
-            .as_ref()
-            .and_then(|submenu| submenu.get(&item_id))
-            .or_else(|| help_menu.as_ref().and_then(|submenu| submenu.get(&item_id)))
-            .ok_or_else(|| format!("menu item not found: {item_id}"))?;
-        let menu_item = item
-            .as_menuitem()
-            .ok_or_else(|| format!("menu item is not a standard menu item: {item_id}"))?;
+        let menu_item = find_menu_item(&menu, &item_id)?;
         menu_item
             .set_accelerator(accelerator.as_deref())
             .map_err(|err| format!("set accelerator for {item_id}: {err}"))?;
@@ -2797,6 +2814,32 @@ fn set_menu_item_accelerator(
 
     #[cfg(not(target_os = "macos"))]
     let _ = (app, item_id, accelerator);
+
+    Ok(())
+}
+
+#[tauri::command]
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "the macOS menu can refuse a change"
+    )
+)]
+fn set_menu_item_enabled(app: AppHandle, item_id: String, enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let menu = app
+            .menu()
+            .ok_or_else(|| "app menu is not available".to_string())?;
+        let menu_item = find_menu_item(&menu, &item_id)?;
+        menu_item
+            .set_enabled(enabled)
+            .map_err(|err| format!("set enabled for {item_id}: {err}"))?;
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, item_id, enabled);
 
     Ok(())
 }
@@ -3244,6 +3287,13 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[&PredefinedMenuItem::fullscreen(app, None)?],
     )?;
 
+    // Click-only items with synchronized enabled state: the webview remains the
+    // single keyboard authority so AppKit never intercepts shortcut recording.
+    let go_back = MenuItem::with_id(app, GO_BACK_MENU_ID, "Back", false, None::<&str>)?;
+    let go_forward = MenuItem::with_id(app, GO_FORWARD_MENU_ID, "Forward", false, None::<&str>)?;
+    let go_menu =
+        Submenu::with_id_and_items(app, GO_SUBMENU_ID, "Go", true, &[&go_back, &go_forward])?;
+
     let window_menu = Submenu::with_id_and_items(
         app,
         tauri::menu::WINDOW_SUBMENU_ID,
@@ -3262,7 +3312,14 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     Menu::with_items(
         app,
-        &[&app_menu, &edit_menu, &view_menu, &window_menu, &help_menu],
+        &[
+            &app_menu,
+            &edit_menu,
+            &view_menu,
+            &go_menu,
+            &window_menu,
+            &help_menu,
+        ],
     )
 }
 
@@ -3334,7 +3391,9 @@ fn main() {
     builder
         .on_menu_event(|app, event| {
             #[cfg(target_os = "macos")]
-            if event.id() == SHOW_ABOUT_MENU_ID {
+            if let Some(event_name) = menu_event_for_id(event.id().as_ref()) {
+                let _ = app.emit(event_name, ());
+            } else if event.id() == SHOW_ABOUT_MENU_ID {
                 let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_ABOUT, ());
             } else if event.id() == SHOW_DEVELOPER_TOOLS_MENU_ID {
                 let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_DEVELOPER_TOOLS, ());
@@ -3435,16 +3494,23 @@ fn main() {
                 .ok_or_else(|| {
                     format!("tauri.conf.json must declare the {MAIN_WINDOW_LABEL} window")
                 })?;
-            tauri::WebviewWindowBuilder::from_config(app.handle(), window_config)?
-                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                .on_page_load(|window, payload| {
-                    if payload.event() == tauri::webview::PageLoadEvent::Started {
-                        if let Some(shell) = window.app_handle().try_state::<Arc<DesktopShell>>() {
-                            shell.quit_guard.cancel_webview_prompt();
+            let main_window =
+                tauri::WebviewWindowBuilder::from_config(app.handle(), window_config)?
+                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                    .on_page_load(|window, payload| {
+                        if payload.event() == tauri::webview::PageLoadEvent::Started {
+                            if let Some(shell) =
+                                window.app_handle().try_state::<Arc<DesktopShell>>()
+                            {
+                                shell.quit_guard.cancel_webview_prompt();
+                            }
                         }
-                    }
-                })
-                .build()?;
+                    });
+            // Disable WebView2 browser accelerator keys so native Alt+Left / Alt+Right
+            // do not bypass frontend global history handling on Windows.
+            #[cfg(target_os = "windows")]
+            let main_window = main_window.browser_accelerator_keys(false);
+            main_window.build()?;
 
             // titleBarStyle "Overlay" is a macOS-only option. On Linux and
             // Windows the native decorations are left in place by default,
@@ -3649,6 +3715,7 @@ fn main() {
             resolve_quit_confirmation,
             open_web_inspector,
             set_menu_item_accelerator,
+            set_menu_item_enabled,
             zoom_in_webview,
             zoom_out_webview,
             reset_webview_zoom,
@@ -3731,6 +3798,19 @@ mod tests {
     // moved to windows_impl, so this import is unix-only now.
     #[cfg(unix)]
     use std::time::SystemTime;
+
+    #[test]
+    fn menu_event_for_id_routes_navigation_menu_items() {
+        assert_eq!(
+            menu_event_for_id(GO_BACK_MENU_ID),
+            Some(contracts_generated::EVENT_MENU_GO_BACK)
+        );
+        assert_eq!(
+            menu_event_for_id(GO_FORWARD_MENU_ID),
+            Some(contracts_generated::EVENT_MENU_GO_FORWARD)
+        );
+        assert_eq!(menu_event_for_id("unknown-menu-item"), None);
+    }
 
     #[test]
     fn relay_carries_the_layout_sync_request() {

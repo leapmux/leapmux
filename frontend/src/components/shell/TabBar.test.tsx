@@ -136,13 +136,15 @@ vi.mock('~/components/common/DropdownMenu', async (importOriginal) => {
   const { createSignal, createContext, createEffect, onCleanup, Show } = await import('solid-js')
   const { attachContextMenuGesture } = await import('~/components/common/contextMenuGesture')
   return {
+    ...actual,
     DropdownMenuOpen: createContext(() => true),
     createContextMenuAnchor: () => {
       const [anchor, setAnchor] = createSignal<HTMLElement>()
       return [anchor, setAnchor]
     },
     DropdownMenu(props: any) {
-      const usesRealPopover = () => renderRealStripMenu && props['data-testid'] === 'tab-bar-tab-menu'
+      const usesRealPopover = () => (renderRealStripMenu && props['data-testid'] === 'tab-bar-tab-menu')
+        || props['data-testid'] === 'nav-history-popover'
       createEffect(() => {
         if (usesRealPopover())
           return
@@ -199,6 +201,7 @@ vi.mock('~/components/common/DropdownMenu', async (importOriginal) => {
             : 'menuitemradio'}
           aria-checked={props.checked}
           disabled={props.disabled}
+          data-testid={props['data-testid']}
           onClick={() => props.onSelect()}
         >
           <input type={props.kind} checked={props.checked} disabled />
@@ -216,6 +219,7 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   tab: 'tab',
   selectTab: 'selectTab',
   arrange: 'arrange',
+  sheetNavActions: 'sheetNavActions',
   tabIcon: 'tabIcon',
   tabText: 'tabText',
   attentionModeIndicator: 'attentionModeIndicator',
@@ -1228,12 +1232,16 @@ describe('TabBar tab status', () => {
 })
 
 describe('tabBar tooltip mode', () => {
+  let origShowPopover: typeof HTMLElement.prototype.showPopover
+
   beforeEach(() => {
     vi.useFakeTimers()
+    origShowPopover = HTMLElement.prototype.showPopover
     HTMLElement.prototype.showPopover = vi.fn()
   })
 
   afterEach(() => {
+    HTMLElement.prototype.showPopover = origShowPopover
     vi.useRealTimers()
   })
 
@@ -1371,6 +1379,7 @@ describe('tabBar mobile variant', () => {
     archived?: boolean
     initialOverlay?: MobileOverlay
     closingTabKeys?: () => Set<string>
+    navigation?: import('./TabBar').TabBarNavigationProps
   }
 
   /**
@@ -1426,6 +1435,9 @@ describe('tabBar mobile variant', () => {
               ? { onToggleDrafts: opts.onToggleDrafts }
               : {}),
           }}
+          {...(opts.navigation !== undefined
+            ? { navigation: opts.navigation }
+            : {})}
         />
       </PreferencesProvider>
     ))
@@ -2264,6 +2276,69 @@ describe('tabBar mobile variant', () => {
     fireEvent.click(screen.getByTestId('tab-sheet-arrange'))
     expect(onLocateTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a1' }))
     expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
+  })
+
+  it('offers Go Back, Go Forward, and Navigation History in the mobile app menu even with 0 tabs and opens the mobile history popover', () => {
+    const onGoBack = vi.fn()
+    const onGoForward = vi.fn()
+    const onJumpToVisit = vi.fn()
+    const [popoverReq, setPopoverReq] = createSignal(0)
+    const tab = makeTab(TabType.FILE, 'f1', 'auth.go')
+
+    renderMobileTabBar([], null, {
+      navigation: {
+        canGoBack: () => true,
+        canGoForward: () => false,
+        backLabel: () => 'auth.go',
+        forwardLabel: () => undefined,
+        onGoBack,
+        onGoForward,
+        entries: () => ({
+          forward: [],
+          current: undefined,
+          back: [{
+            visitId: 'v-1',
+            entry: {
+              visitId: 'v-1',
+              target: { kind: 'tab', tabType: TabType.FILE, tabId: 'f1', workspaceHintId: 'ws-1' },
+              recordedAt: 100,
+            },
+            title: 'auth.go',
+            workspaceName: 'Storefront',
+            detail: 'Line 142',
+            tabType: TabType.FILE,
+            tab,
+            kind: 'tab',
+            section: 'back',
+          }],
+        }),
+        onJumpToVisit,
+        popoverOpenRequest: popoverReq,
+      },
+    })
+
+    // 0 tabs: tab chip is hidden, but app-menu holds Go Back, Go Forward, and Navigation History….
+    expect(screen.queryByTestId('tab-chip')).toBeNull()
+    const backItem = screen.getByTestId('mobile-nav-back') as HTMLButtonElement
+    const forwardItem = screen.getByTestId('mobile-nav-forward') as HTMLButtonElement
+    const historyItem = screen.getByTestId('mobile-nav-history') as HTMLButtonElement
+    expect(backItem.disabled).toBe(false)
+    expect(forwardItem.disabled).toBe(true)
+    expect(historyItem.disabled).toBe(false)
+
+    fireEvent.click(backItem)
+    expect(onGoBack).toHaveBeenCalledTimes(1)
+
+    // Clicking Navigation History… opens the mobile NavigationHistoryPopover and jumps on row click.
+    fireEvent.click(historyItem)
+    const popover = screen.getByTestId('nav-history-popover')
+    expect(popover.matches(':popover-open')).toBe(true)
+    fireEvent.click(screen.getByTestId('nav-history-item'))
+    expect(onJumpToVisit).toHaveBeenCalledWith('v-1')
+
+    // Incrementing popoverOpenRequest opens the mobile popover again.
+    setPopoverReq(1)
+    expect(popover.matches(':popover-open')).toBe(true)
   })
 })
 

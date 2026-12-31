@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import type { NavigationControlsProps } from './NavigationControls'
 import type { WindowMode } from '~/api/platformBridge'
 import MenuIcon from 'lucide-solid/icons/menu'
 import PanelLeft from 'lucide-solid/icons/panel-left'
@@ -14,6 +15,7 @@ import { getShortcutHintsText, shortcutHint } from '~/lib/shortcuts/display'
 import { getPlatform } from '~/lib/shortcuts/platform'
 import { isDesktopApp } from '~/lib/systemInfo'
 import * as styles from './CustomTitlebar.css'
+import { NavigationControls } from './NavigationControls'
 import { OpenInAppButton } from './OpenInAppButton'
 import { PanelLeftFilled, PanelRightFilled } from './SidebarIcons'
 import { AppAboutMenuItem, AppTroubleshootingMenuItem, UserMenuItems } from './UserMenuItems'
@@ -39,6 +41,8 @@ interface WorkspaceCustomTitlebarProps {
   draftCount?: number | undefined
   draftsDrawerOpen?: boolean | undefined
   onToggleDraftsDrawer?: (() => void) | undefined
+  /** Global navigation history Back/Forward controls and popover. */
+  navigation?: NavigationControlsProps | undefined
 }
 
 interface MinimalCustomTitlebarProps {
@@ -153,6 +157,9 @@ export const CustomTitlebar: Component<CustomTitlebarProps> = (props) => {
           </button>
         </Show>
       </DropdownMenu>
+      <Show when={props.variant !== 'minimal' ? (props as WorkspaceCustomTitlebarProps).navigation : undefined}>
+        {nav => <NavigationControls {...nav()} />}
+      </Show>
       <div class={styles.dragRegion} data-tauri-drag-region>
         <div class={styles.titleText} data-testid="titlebar-title">{pageTitle()}</div>
       </div>

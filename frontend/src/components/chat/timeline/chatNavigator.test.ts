@@ -664,4 +664,49 @@ describe('createChatNavigator', () => {
       dispose()
     })
   })
+
+  it('persists one-origin state across remount via external origin bridge and delegates back to jumpToExternalOrigin', async () => {
+    let externalOrigin: SavedViewportScroll | undefined
+    const onJumpCommitted = vi.fn()
+    const jumpToExternalOrigin = vi.fn(() => true)
+    let state: SavedViewportScroll = makeState(20n, 0, false)
+
+    const createMounted = () => createRoot((dispose) => {
+      const nav = createChatNavigator({
+        entries: () => timelineEntries([
+          lm(1, LandmarkKind.USER_MESSAGE),
+          lm(10, LandmarkKind.USER_MESSAGE),
+          lm(20, LandmarkKind.USER_MESSAGE),
+        ], false),
+        seqAtViewportTop: () => (state.atBottom ? 20 : Number(state.anchor?.seq ?? 20n)),
+        scrollState: () => state,
+        jumpToSeq: vi.fn(async (seq: bigint) => {
+          state = makeState(seq, 0, false)
+          return 'moved' as const
+        }),
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
+        scrollToBottom: vi.fn(),
+        getExternalOrigin: () => externalOrigin,
+        setExternalOrigin: (origin: SavedViewportScroll | undefined) => { externalOrigin = origin },
+        onJumpCommitted,
+        jumpToExternalOrigin,
+      })
+      return { nav, dispose }
+    })
+
+    const first = createMounted()
+    await first.nav.jumpTo(10n)
+    await first.nav.jumpTo(1n)
+    // One-origin semantics: 20 -> 10 -> 1 keeps 20 as origin.
+    expect(externalOrigin).toEqual(makeState(20n, 0, false))
+    expect(onJumpCommitted).toHaveBeenCalledTimes(2)
+    first.dispose()
+
+    // Remount simulator: origin 20 survives unmount/remount and back() delegates to jumpToExternalOrigin.
+    const second = createMounted()
+    expect(second.nav.canGoBack()).toBe(true)
+    second.nav.back()
+    expect(jumpToExternalOrigin).toHaveBeenCalledTimes(1)
+    second.dispose()
+  })
 })

@@ -432,12 +432,14 @@ describe('ArtifactGroupTabView', () => {
 
       fireEvent.keyDown(pane, { key: ']' })
       expect(shown()).toBe('desktop-payment-png-v1')
-      fireEvent.keyDown(pane, { key: 'ArrowRight', altKey: true })
+      // Alt+ArrowLeft/Right are yielded to global history in ArtifactGroupTabView (allowAltArrows = false).
+      expect(fireEvent.keyDown(pane, { key: 'ArrowRight', altKey: true })).toBe(true)
+      expect(shown()).toBe('desktop-payment-png-v1')
+      fireEvent.keyDown(pane, { key: ']' })
       expect(shown()).toBe('mobile-cart-png-v1')
-      // At the end, Alt with an arrow key must not leave the page either.
-      expect(fireEvent.keyDown(pane, { key: 'ArrowRight', altKey: true })).toBe(false)
+      expect(fireEvent.keyDown(pane, { key: 'ArrowLeft', altKey: true })).toBe(true)
       expect(shown()).toBe('mobile-cart-png-v1')
-      fireEvent.keyDown(pane, { key: 'ArrowLeft', altKey: true })
+      fireEvent.keyDown(pane, { key: '[' })
       fireEvent.keyDown(pane, { key: '[' })
       expect(shown()).toBe('desktop-cart-png-v2')
 
@@ -1007,5 +1009,36 @@ describe('ArtifactGroupTabView', () => {
       expect(await within(nestedPicker).findByText('cart.png')).toBeInTheDocument()
       expect(within(nestedPicker).queryByText('desktop / cart.png')).not.toBeInTheDocument()
     })
+  })
+
+  it('emits visit and cycle sub-location callbacks and restores locally without re-emitting', async () => {
+    fakeArtifactGroupWorker({ files: FILES })
+    const onSubLocationChange = vi.fn()
+    let handle: import('~/stores/navigationHistory.types').ArtifactGroupHistoryHandle | undefined
+    renderTab({
+      onSubLocationChange,
+      onRegisterHistoryHandle: (h) => { handle = h },
+    })
+    await overview()
+    fireEvent.click(folderCard('desktop'))
+    fireEvent.click(await waitFor(() => {
+      const card = leafCard('desktop/cart.png')
+      expect(card).toBeTruthy()
+      return card!
+    }))
+    expect(onSubLocationChange).toHaveBeenCalledWith(expect.objectContaining({ kind: 'artifact-group' }), 'visit')
+
+    const captured = handle?.capture()
+    expect(captured?.kind).toBe('artifact-group')
+
+    onSubLocationChange.mockClear()
+    const pane = rootTab()
+    fireEvent.keyDown(pane, { key: ']' })
+    expect(onSubLocationChange).toHaveBeenCalledWith(expect.objectContaining({ kind: 'artifact-group' }), 'cycle')
+
+    onSubLocationChange.mockClear()
+    handle?.restore(captured!)
+    expect(onSubLocationChange).not.toHaveBeenCalled()
+    expect(viewer()?.dataset.artifactRevision).toBe('desktop-cart-png-v2')
   })
 })

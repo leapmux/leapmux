@@ -11,7 +11,7 @@ import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { browserTabPayload } from '~/lib/tabPayload'
 import { deferred } from '~/test-support/async'
-import { withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { addTestTab, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { usePayloadTabOpen } from './usePayloadTabOpen'
@@ -695,5 +695,42 @@ describe('handleFileOpen', () => {
     expect(stores.metadata.get('arch-pending-1')?.fileDiffBase).toBe('head-vs-working')
     archivedOpens[0]!.result.resolve(true)
     await expect(pendingArchived).resolves.toBe(true)
+  }))
+
+  it('notifies onFileNavigationTarget when reopening an existing file tab with a line range or fragment', () => withTestLayoutBridge(async ({ workspaceId, rootTileId }) => {
+    const stores = createTestTabStores(workspaceId)
+    addTestTab({
+      id: 'file-tab-1',
+      type: TabType.FILE,
+      workerId: 'w-1',
+      tileId: rootTileId,
+      workspaceId,
+    })
+    stores.metadata.patch('file-tab-1', {
+      filePath: '/repo/auth.go',
+      workingDir: '/repo',
+      fileViewMode: 'working',
+    })
+    const onFileNavigationTarget = vi.fn()
+    const payload = usePayloadTabOpen({
+      ...stores,
+      creation: { registerPayload: vi.fn() } as unknown as TabCreationCoordinator,
+      getActiveWorkspaceId: () => workspaceId,
+      getCurrentTabContext: () => ({ workerId: 'w-1', workingDir: '/repo', homeDir: '/home', gitToplevel: '/repo' }),
+      diffView: () => 'unified',
+      onFileNavigationTarget,
+    })
+
+    await payload.handleFileOpen(
+      '/repo/auth.go',
+      undefined,
+      { workerId: 'w-1', workingDir: '/repo' },
+      { lineRange: { startLine: 42, endLine: 45 } },
+    )
+
+    expect(onFileNavigationTarget).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'file-tab-1' }),
+      expect.objectContaining({ lineRange: { startLine: 42, endLine: 45 } }),
+    )
   }))
 })

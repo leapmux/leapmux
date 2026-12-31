@@ -24,7 +24,7 @@ import Globe from 'lucide-solid/icons/globe'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import Table from 'lucide-solid/icons/table'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack, useContext } from 'solid-js'
 import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
@@ -47,6 +47,7 @@ import { copyTextToClipboard } from '~/lib/clipboard'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { bindElementSignal } from '~/lib/keyedElementRefs'
+import { activateMarkdownAnchorTarget, findMarkdownAnchorElement } from '~/lib/linkFragments'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { breakpoints } from '~/styles/tokens'
@@ -96,6 +97,17 @@ export interface ArtifactViewerHandlers {
   onOpenInOfflineBrowserTab?: ((info: { address: ArtifactAddress, title: string }) => void) | undefined
 }
 
+export interface ArtifactScrollRestoreRequest {
+  revisionId: string
+  headingId?: string | undefined
+  scrollTop?: number | undefined
+}
+
+export interface ArtifactScrollHandle {
+  captureScrollTop: () => number | undefined
+  restoreScroll: (opts: ArtifactScrollRestoreRequest) => void
+}
+
 interface ArtifactTabViewProps extends ArtifactViewerHandlers {
   workerId: string
   workspaceId: string
@@ -119,6 +131,10 @@ interface ArtifactTabViewProps extends ArtifactViewerHandlers {
   embeddedStepping?: ArtifactStepping | undefined
   /** Open the artifact in a tab of its own. */
   onOpenStandaloneTab?: ((address: ArtifactAddress, title: string) => void) | undefined
+  /** Called when the user jumps to a Markdown heading or fragment anchor. */
+  onAnchorJump?: ((anchor: string) => void) | undefined
+  /** Register an imperative handle for local history scroll/heading capture and restore. */
+  onRegisterScrollHandle?: ((handle: ArtifactScrollHandle | undefined) => void) | undefined
 }
 
 export function ArtifactTabView(props: ArtifactTabViewProps) {
@@ -432,6 +448,45 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       preview: root.querySelector<HTMLElement>(`.${previewRegion}`),
       table: root.querySelector<HTMLElement>(`.${artifactScroll} > table`)?.parentElement ?? null,
     }),
+  })
+
+  const [pendingScrollRestore, setPendingScrollRestore] = createSignal<ArtifactScrollRestoreRequest | undefined>(undefined)
+
+  createEffect(() => {
+    const register = props.onRegisterScrollHandle
+    if (!register)
+      return
+    const handle: ArtifactScrollHandle = {
+      captureScrollTop: () => position.readCurrent()?.outer.top,
+      restoreScroll: opts => setPendingScrollRestore(opts),
+    }
+    register(handle)
+    onCleanup(() => register(undefined))
+  })
+
+  createEffect(() => {
+    const req = pendingScrollRestore()
+    if (!req || !scrollVisible() || !measurable())
+      return
+    const loadedRevId = displayedBody()?.revision.ref?.revisionId
+    if (loadedRevId !== req.revisionId)
+      return
+    const docRoot = documentContentEl() ?? bodyEl()
+    if (!docRoot)
+      return
+    untrack(() => {
+      setPendingScrollRestore(undefined)
+      if (req.headingId) {
+        const anchorEl = findMarkdownAnchorElement(docRoot, req.headingId)
+        if (anchorEl) {
+          position.cancelRestore()
+          activateMarkdownAnchorTarget(anchorEl, { docRoots: [docRoot] })
+          return
+        }
+      }
+      if (req.scrollTop !== undefined)
+        position.restoreNow({ outer: { top: req.scrollTop, left: 0 } })
+    })
   })
 
   createEffect(() => {
@@ -856,7 +911,11 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                           readiness={contentReadiness}
                           onStaticMount={overlayReadiness.onStaticMount}
                           onContentApplied={overlayReadiness.onContentApplied}
-                          onFragmentNavigation={position.cancelRestore}
+                          onFragmentNavigation={(anchor) => {
+                            position.cancelRestore()
+                            if (anchor)
+                              props.onAnchorJump?.(anchor)
+                          }}
                           onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
                             ? openInOfflineBrowserTab
                             : undefined}
@@ -920,7 +979,10 @@ function ArtifactReader(props: ArtifactTabViewProps) {
               stickyTopPx={8}
               bottomClearancePx={12}
               rightOffset={VIEWER_TOC_RIGHT_OFFSET}
-              onAnchorJump={() => position.cancelRestore()}
+              onAnchorJump={(anchor) => {
+                position.cancelRestore()
+                props.onAnchorJump?.(anchor)
+              }}
             />
           </div>
         </section>

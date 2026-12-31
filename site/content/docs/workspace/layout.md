@@ -100,7 +100,7 @@ Press [[cmd:app.toggleLeftSidebar]] and [[cmd:app.toggleRightSidebar]] to hide t
 
 The left sidebar holds your workspaces and your Workers. The right sidebar holds the files, the artifacts, and the background tasks of the current tab.
 
-- **Hide or show:** Press `⇧⌘[` / `Ctrl+Shift+[` for the left sidebar, and `⇧⌘]` / `Ctrl+Shift+]` for the right one. The two sidebar buttons in the title bar do the same.
+- **Hide or show:** Press `⌥⌘[` / `Ctrl+Alt+[` for the left sidebar, and `⌥⌘]` / `Ctrl+Alt+]` for the right one. The two sidebar buttons in the title bar do the same.
 - **Change the width:** Drag the border of the sidebar.
 
 LeapMux also hides the sidebars when they need more than half of the window. They come back when the window is wide enough.

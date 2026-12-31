@@ -8,7 +8,9 @@ import type { BrowserAction } from './BrowserToolbar'
 import type { BrowserViewportGeometry } from './BrowserViewport'
 import type { ArtifactAddress, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { BrowserDevServer, BrowserDialog as BrowserDialogState, BrowserDownload, BrowserFileChooser, BrowserPage, BrowserRecording, BrowserRect, BrowserSelectPopup as BrowserSelectPopupState, BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserHistoryStepOutcome } from '~/stores/focusedBrowserPane.store'
 import type { Tab } from '~/stores/tab.types'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
 import { workerBrowser } from '~/api/workerRpc'
 import { catalogPageArtifacts, fetchArtifactCatalogPage } from '~/components/artifacts/artifactCatalog'
@@ -16,7 +18,7 @@ import { ArtifactRevisionPicker } from '~/components/artifacts/ArtifactRevisionP
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { BROWSER_VIEWPORT_MAX_DEVICE_SCALE_FACTOR, BROWSER_VIEWPORT_MAX_SIZE_PX, BROWSER_VIEWPORT_MIN_SIZE_PX } from '~/generated/contracts/browser-viewport'
 import { ArtifactKind, ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { BrowserController, BrowserImageFormat, BrowserReadField, BrowserRecordOperation, BrowserSessionStatus, BrowserWindowOperation } from '~/generated/proto/leapmux/v1/browser_pb'
+import { BrowserController, BrowserHistoryStep, BrowserImageFormat, BrowserReadField, BrowserRecordOperation, BrowserSessionStatus, BrowserWindowOperation } from '~/generated/proto/leapmux/v1/browser_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { clamp } from '~/lib/clamp'
 import { copyTextToClipboard } from '~/lib/clipboard'
@@ -25,6 +27,7 @@ import { createLogger } from '~/lib/logger'
 import { extractUrlHost } from '~/lib/url'
 import { browserStore } from '~/stores/browser.store'
 import { browserProfilesStore } from '~/stores/browserProfiles.store'
+import { registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { BrowserActivityPanel } from './BrowserActivityPanel'
@@ -66,6 +69,40 @@ const HIDDEN_STREAM_VIEW: BrowserViewSize = { width: 0, height: 0, devicePixelRa
 
 /** How long a hidden Browser pane keeps its paused stream open before tearing it down. */
 const STREAM_HIDDEN_GRACE_MS = 30_000
+
+/** Fallback timeout to release an in-flight remote history step if BrowserState never changes. */
+const HISTORY_STEP_TIMEOUT_MS = 1500
+
+interface HistoryStepInFlight {
+  token: number
+  direction: -1 | 1
+  settled: boolean
+  pageId: string
+  url: string
+  canGoBack: boolean
+  canGoForward: boolean
+  timer: ReturnType<typeof setTimeout>
+}
+
+function hasCommittedHistoryStepChange(snap: HistoryStepInFlight, page: BrowserPage | undefined): boolean {
+  if (!snap.settled || !page)
+    return false
+  // Stepping away from an edge (e.g. Back when canGoForward was false): require
+  // pageId or history-flag change so SPA same-document URL updates do not release
+  // before CDP's asynchronous runHistoryRefresh updates canGoBack/canGoForward.
+  const steppingFromEdge = (snap.direction < 0 && !snap.canGoForward)
+    || (snap.direction > 0 && !snap.canGoBack)
+  if (steppingFromEdge) {
+    return page.pageId !== snap.pageId
+      || page.canGoBack !== snap.canGoBack
+      || page.canGoForward !== snap.canGoForward
+  }
+  const changed = page.pageId !== snap.pageId
+    || page.url !== snap.url
+    || page.canGoBack !== snap.canGoBack
+    || page.canGoForward !== snap.canGoForward
+  return changed && (!page.loading || page.canGoBack !== snap.canGoBack || page.canGoForward !== snap.canGoForward)
+}
 
 export interface BrowserPaneProps {
   tabId: string
@@ -214,6 +251,97 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     agents: () => props.agents,
     onShowAgent: agentId => props.onShowAgent(agentId),
     root: () => root,
+  })
+
+  // Serialize keyboard/mouse remote history steps until BrowserState reflects
+  // the navigation so rapid presses cannot read stale canGoBack/canGoForward.
+  let historyStepToken = 0
+  let historyStepInFlight: HistoryStepInFlight | null = null
+
+  const clearHistoryStepInFlight = (token?: number): void => {
+    if (!historyStepInFlight)
+      return
+    if (token !== undefined && historyStepInFlight.token !== token)
+      return
+    clearTimeout(historyStepInFlight.timer)
+    historyStepInFlight = null
+  }
+
+  onCleanup(() => clearHistoryStepInFlight())
+
+  createEffect(on(stableTabId, () => clearHistoryStepInFlight(), { defer: true }))
+
+  createEffect(() => {
+    const page = activePage()
+    if (historyStepInFlight && hasCommittedHistoryStepChange(historyStepInFlight, page))
+      clearHistoryStepInFlight()
+  })
+
+  const tryStepHistory = (direction: -1 | 1): BrowserHistoryStepOutcome => {
+    if (!userControls() || playing() !== undefined || !onScreen() || !props.workerId)
+      return 'boundary'
+    if (historyStepInFlight !== null)
+      return 'in-flight'
+    const page = activePage()
+    const canStep = direction < 0
+      ? Boolean(page?.canGoBack)
+      : Boolean(page?.canGoForward)
+    if (!page || !canStep)
+      return 'boundary'
+
+    const token = ++historyStepToken
+    const timer = setTimeout(() => clearHistoryStepInFlight(token), HISTORY_STEP_TIMEOUT_MS)
+    historyStepInFlight = {
+      token,
+      direction,
+      settled: false,
+      pageId: page.pageId,
+      url: page.url,
+      canGoBack: page.canGoBack,
+      canGoForward: page.canGoForward,
+      timer,
+    }
+
+    const workerId = props.workerId
+    const tabId = props.tabId
+    void workerBrowser.actOnBrowser(workerId, {
+      target: { tabId },
+      action: {
+        case: 'history',
+        value: direction < 0
+          ? BrowserHistoryStep.BACK
+          : BrowserHistoryStep.FORWARD,
+      },
+    }).then(() => {
+      if (historyStepInFlight?.token !== token)
+        return
+      historyStepInFlight.settled = true
+      if (hasCommittedHistoryStepChange(historyStepInFlight, untrack(activePage)))
+        clearHistoryStepInFlight(token)
+    }).catch((err: unknown) => {
+      clearHistoryStepInFlight(token)
+      if (!(err instanceof ConnectError && err.code === Code.Aborted))
+        showWarnToast('The browser did not do that', err)
+    })
+    return 'stepped'
+  }
+
+  const focusPane = (): boolean => {
+    if (!userControls() || playing() !== undefined || !onScreen() || !root)
+      return false
+    root.focus({ preventScroll: true })
+    return true
+  }
+
+  createEffect(() => {
+    const tabId = stableTabId()
+    if (!root)
+      return
+    onCleanup(registerBrowserPane(root, {
+      toggleElementPicker: picker.togglePicker,
+      tryStepHistory,
+      focusPane,
+    }, tabId))
   })
 
   const capture = useBrowserArtifactCapture({
@@ -803,7 +931,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   return (
     // `data-browser-pane` marks the pane for the `browserPaneFocused` shortcut
     // context and the focused-pane registry (BROWSER_PANE_ATTRIBUTE).
-    <div ref={root} class={styles.pane} data-testid="browser-pane" data-browser-pane="" data-tab-id={props.tabId}>
+    <div ref={root} tabIndex={-1} class={styles.pane} data-testid="browser-pane" data-browser-pane="" data-tab-id={props.tabId}>
       <BrowserToolbar
         state={state()}
         profileName={profileId() ? profileName() || 'Persistent profile' : undefined}

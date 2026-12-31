@@ -874,6 +874,7 @@ describe('activateBindings (IME composition)', () => {
 describe('isCommandAvailable', () => {
   afterEach(() => {
     unbindAll()
+    resetCommands()
     resetContext()
   })
 
@@ -889,11 +890,26 @@ describe('isCommandAvailable', () => {
     expect(isCommandAvailable('b')).toBe(true)
     expect(isCommandAvailable('without a key')).toBe(true)
   })
+
+  it('honors paletteAvailable even when all keyboard bindings are blocked by terminalFocused', () => {
+    registerCommand({
+      id: 'app.goBack',
+      title: 'Go Back',
+      paletteAvailable: () => true,
+      handler: () => {},
+    })
+    activateBindings([
+      { key: 'Alt+ArrowLeft', command: 'app.goBack', when: '!dialogOpen && !terminalFocused' },
+    ], 'workspace')
+    setContext('terminalFocused', true)
+    expect(isCommandAvailable('app.goBack')).toBe(true)
+  })
 })
 
 describe('getBindingsForCommand', () => {
   afterEach(() => {
     unbindAll()
+    resetCommands()
     resetContext()
   })
 
@@ -909,5 +925,41 @@ describe('getBindingsForCommand', () => {
     expect(getBindingsForCommand('app.openInExternalApp', { platform: 'mac', isDesktop: true })).toEqual(['$mod+Shift+e'])
     expect(getBindingsForCommand('app.openInExternalApp', { platform: 'mac', isDesktop: false })).toEqual([])
     expect(getBindingsForCommand('chat.toggleOutline', { platform: 'linux', isDesktop: false })).toEqual(['$mod+Alt+o'])
+  })
+
+  it('omits empty override templates and filters BrowserBack by isFirefoxWeb', () => {
+    activateBindings([
+      { key: '', command: 'app.goBack', when: '!dialogOpen' },
+      { key: 'Alt+ArrowLeft', command: 'app.goBack', when: '!dialogOpen && platform != "mac"' },
+      { key: 'BrowserBack', command: 'app.goBack', when: '!dialogOpen && !isFirefoxWeb' },
+    ], 'workspace')
+
+    expect(getBindingsForCommand('app.goBack', { platform: 'linux', isDesktop: false, isFirefoxWeb: false })).toEqual(['Alt+ArrowLeft', 'BrowserBack'])
+    expect(getBindingsForCommand('app.goBack', { platform: 'linux', isDesktop: false, isFirefoxWeb: true })).toEqual(['Alt+ArrowLeft'])
+  })
+
+  it('dispatches BrowserBack inside form inputs with keyboard CommandInvocation unless isFirefoxWeb', () => {
+    const handler = vi.fn()
+    registerCommand({ id: 'app.goBack', title: 'Go Back', handler })
+    activateBindings([
+      { key: 'BrowserBack', command: 'app.goBack', when: '!dialogOpen && !isFirefoxWeb' },
+    ], 'workspace')
+
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    input.focus()
+
+    setContext('inputFocused', true)
+    setContext('isFirefoxWeb', false)
+    const ev = new KeyboardEvent('keydown', { key: 'BrowserBack', code: 'BrowserBack', bubbles: true, cancelable: true })
+    input.dispatchEvent(ev)
+    expect(handler).toHaveBeenCalledWith({ source: 'keyboard', event: ev })
+
+    handler.mockClear()
+    setContext('isFirefoxWeb', true)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'BrowserBack', code: 'BrowserBack', bubbles: true, cancelable: true }))
+    expect(handler).not.toHaveBeenCalled()
+
+    input.remove()
   })
 })

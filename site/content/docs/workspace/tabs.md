@@ -25,7 +25,8 @@ Tabs sit in tiles. A tile is a rectangular area of the window with its own tab b
 
 ## Switch between tabs
 
-- **In the same tile:** Click the tab. The keys `⌘[` and `⌘]` / `Ctrl+[` and `Ctrl+]` go to the previous and the next tab.
+- **In the same tile:** Click the tab. The keys `⇧⌘[` and `⇧⌘]` / `Ctrl+Shift+[` and `Ctrl+Shift+]` go to the previous and the next tab. In LeapMux Desktop, `Ctrl+Shift+Tab` and `Ctrl+Tab` do the same.
+- **Back and forward through history:** Press `⌘[` and `⌘]` on macOS, or `Alt+←` and `Alt+→` on Windows and Linux, or use **Go Back** and **Go Forward** in the title bar. Right-click or press and hold either button to jump to an older entry in the list. On a phone, open the top-left menu for **Go Back**, **Go Forward**, and **Navigation History…**, or use the arrows at the top of the tab list.
 - **In another tile or workspace:** Click the tab in the left sidebar.
 - **On a phone:** Tap the name of the current tab at the top to see the tabs of this tile. For a tab of another tile, open the left sidebar.
 

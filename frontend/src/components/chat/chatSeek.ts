@@ -33,14 +33,14 @@ export interface ChatSeek {
    * `scrollTop`, or `'failed'` when no placement ran (detached/hidden, no row, aborted, or
    * fetch failed).
    */
-  jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: SeekLanding) => Promise<SeekOutcome>
+  jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: SeekLanding, signal?: AbortSignal) => Promise<SeekOutcome>
   /** Place an exact source already fetched by the caller, without fetching a replacement. */
   jumpToLoadedMessage: (seq: bigint, messageId: string) => Promise<SeekOutcome>
   /**
    * Seek to a saved row anchor with its offset inside the row (and align offset 0).
    * Fetches the page around `anchor.seq` when the row is outside the loaded window.
    */
-  jumpToAnchor: (anchor: { seq: bigint, offsetWithinRow: number }) => Promise<SeekOutcome>
+  jumpToAnchor: (anchor: { seq: bigint, offsetWithinRow: number }, signal?: AbortSignal) => Promise<SeekOutcome>
   /**
    * A placement for in-window rail thumb-drag live-scroll, at the content coordinate
    * `top`. A `top` at the content top (0) places the view at the top of the scroller,
@@ -107,7 +107,16 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
     return ctx.loadedRows.nearestId(seq)
   }
 
-  const landOn = (seq: bigint, offsetWithinRow: number, alignOffsetPx: number, landing: SeekLanding, expectedId?: string): Promise<SeekOutcome> => {
+  const landOn = (
+    seq: bigint,
+    offsetWithinRow: number,
+    alignOffsetPx: number,
+    landing: SeekLanding,
+    expectedId?: string,
+    signal?: AbortSignal,
+  ): Promise<SeekOutcome> => {
+    if (signal?.aborted)
+      return Promise.resolve('failed')
     if (!ctx.getVisibleEl())
       return Promise.resolve('failed')
     const id = resolveLoadedRowId(seq, landing)
@@ -129,8 +138,8 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
           ? null
           : resolved - alignOffsetPx
       })
-    }).then((shown): SeekOutcome => {
-      if (!shown || placed === null)
+    }, signal).then((shown): SeekOutcome => {
+      if (signal?.aborted || !shown || placed === null)
         return 'failed'
       return placed
         ? 'moved'
@@ -143,7 +152,15 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
    * In-window: land on the row. Out-of-window: fetch a page centered on `seq`
    * (`onJumpToSeq`), then land once the window has swapped.
    */
-  const seekTo = (seq: bigint, offsetWithinRow: number, alignOffsetPx: number, landing: SeekLanding): Promise<SeekOutcome> => {
+  const seekTo = (
+    seq: bigint,
+    offsetWithinRow: number,
+    alignOffsetPx: number,
+    landing: SeekLanding,
+    externalSignal?: AbortSignal,
+  ): Promise<SeekOutcome> => {
+    if (externalSignal?.aborted)
+      return Promise.resolve('failed')
     const el = ctx.getEl()
     if (!el)
       return Promise.resolve('failed')
@@ -161,7 +178,7 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
         // seek.
         ctx.abandonHistoryJump()
         ctx.retakeScrollControl()
-        return landOn(seq, offsetWithinRow, alignOffsetPx, landing)
+        return landOn(seq, offsetWithinRow, alignOffsetPx, landing, undefined, externalSignal)
       })
     }
     // Out-of-window: swap the window to a page centered on the seq, then land. The
@@ -170,7 +187,8 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
     // a reader at the loaded bottom enters follow mode again (see the hasNewerMessages effect
     // of the hook), and the landing then replaces that place. The centered fetch handles the
     // tail case too (BEFORE seq+1 returns the latest page when seq >= maxSeq).
-    const { signal, fetched } = batch(() => {
+    let fetchSettled = false
+    const { signal: jumpSignal, fetched } = batch(() => {
       ctx.cancelScrollAnimation()
       ctx.retakeScrollControl()
       ctx.leaveFollow()
@@ -178,18 +196,28 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
       // landing. The signal reaches the page fetch itself (onJumpToSeq passes it to the
       // paginator), so a seek that nobody wants any more ends its request instead of
       // completing and swapping the window.
-      const jumpSignal = ctx.beginHistoryJump()
+      const nextSignal = ctx.beginHistoryJump()
       return {
-        signal: jumpSignal,
-        fetched: extras.onJumpToSeq?.(seq, jumpSignal),
+        signal: nextSignal,
+        fetched: extras.onJumpToSeq?.(seq, nextSignal),
       }
     })
+    const onExternalAbort = () => {
+      if (!fetchSettled && !jumpSignal.aborted)
+        ctx.abandonHistoryJump()
+    }
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true })
+    const detachExternalAbort = () => {
+      fetchSettled = true
+      externalSignal?.removeEventListener('abort', onExternalAbort)
+    }
     // Each branch of the landing runs in one batch: it ends the pending jump of the hook
     // and asks for its place together (see ScrollContext.settleHistoryJump).
     return Promise.resolve(fetched)
       .then((applied): SeekOutcome | Promise<SeekOutcome> => batch(() => {
+        detachExternalAbort()
         // Superseded by a newer jump, or abandoned by an input of the reader.
-        if (!ctx.settleHistoryJump(signal))
+        if (!ctx.settleHistoryJump(jumpSignal) || externalSignal?.aborted)
           return 'failed'
         // Another history fetch of the store replaced this one, or no handler exists: the
         // window does not hold the page of this seek, so nothing lands on it.
@@ -198,7 +226,7 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
         if (ctx.getVisibleEl()) {
           // Visible: the store already swapped the window, so the loaded rows hold the
           // page of the seek. The landing waits for the measure of its rows (see landOn).
-          return landOn(seq, offsetWithinRow, alignOffsetPx, landing)
+          return landOn(seq, offsetWithinRow, alignOffsetPx, landing, undefined, externalSignal)
         }
         // Hidden mid-jump (tab switched away): hand the target to the SavedViewportScroll
         // restore path so the seek lands when the tab returns, instead of snapping to tail.
@@ -215,15 +243,21 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
         return 'failed'
       }))
       .catch((): SeekOutcome => batch(() => {
+        detachExternalAbort()
         // An aborted seek checks nothing: the reader, or a later command, has the view.
-        if (ctx.settleHistoryJump(signal))
+        if (ctx.settleHistoryJump(jumpSignal) && !externalSignal?.aborted)
           ctx.checkPosition()
         return 'failed'
       }))
   }
 
-  const jumpToSeq = (seq: bigint, alignOffsetPx = ROW_ALIGN_OFFSET_PX, landing: SeekLanding = 'nearest'): Promise<SeekOutcome> =>
-    seekTo(seq, 0, alignOffsetPx, landing)
+  const jumpToSeq = (
+    seq: bigint,
+    alignOffsetPx = ROW_ALIGN_OFFSET_PX,
+    landing: SeekLanding = 'nearest',
+    signal?: AbortSignal,
+  ): Promise<SeekOutcome> =>
+    seekTo(seq, 0, alignOffsetPx, landing, signal)
 
   const jumpToLoadedMessage = (seq: bigint, messageId: string): Promise<SeekOutcome> =>
     batch(() => {
@@ -235,8 +269,11 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
       return landOn(seq, 0, ROW_ALIGN_OFFSET_PX, 'exact', messageId)
     })
 
-  const jumpToAnchor = (anchor: { seq: bigint, offsetWithinRow: number }): Promise<SeekOutcome> =>
-    seekTo(anchor.seq, anchor.offsetWithinRow, 0, 'nearest')
+  const jumpToAnchor = (
+    anchor: { seq: bigint, offsetWithinRow: number },
+    signal?: AbortSignal,
+  ): Promise<SeekOutcome> =>
+    seekTo(anchor.seq, anchor.offsetWithinRow, 0, 'nearest', signal)
 
   const previewScrollTo = (top: number) => {
     if (!ctx.getEl())

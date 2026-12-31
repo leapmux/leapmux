@@ -14,6 +14,7 @@ import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/g
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
+import type { FileHistoryHandle, FileSubLocation } from '~/stores/navigationHistory.types'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import { createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, useContext } from 'solid-js'
@@ -215,6 +216,8 @@ interface FileViewerProps {
   onDraftCommentJumpConsumed?: ((nonce: number) => void) | undefined
   onOpenDraftsDrawer?: (() => void) | undefined
   draftsDrawerOpen?: boolean | undefined
+  onSubLocationJump?: ((sub: FileSubLocation) => void) | undefined
+  onRegisterHistoryHandle?: ((handle: FileHistoryHandle | undefined) => void) | undefined
 }
 
 export const FileViewer: Component<FileViewerProps> = (props) => {
@@ -238,21 +241,34 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const fileViewModeValue = createMemo(() => props.fileViewMode)
 
   const [lastConsumedNonce, setLastConsumedNonce] = createSignal(0)
+  const [historyNavigationTarget, setHistoryNavigationTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
+  let nextHistoryNavNonce = 0
   createComputed(on(() => [
     workerIdValue(),
     filePathValue(),
   ] as const, () => {
     setLastConsumedNonce(0)
+    setHistoryNavigationTarget(undefined)
   }, { defer: true }))
 
+  createComputed(() => {
+    const external = props.navigationTarget
+    if (external && external.nonce > lastConsumedNonce())
+      setHistoryNavigationTarget(undefined)
+  })
+
   const pendingNavigationTarget = createMemo<FileNavigationTarget | undefined>(() => {
-    const target = props.navigationTarget
-    return target && target.nonce > lastConsumedNonce()
-      ? target
-      : undefined
+    const external = props.navigationTarget
+    if (external && external.nonce > lastConsumedNonce())
+      return external
+    return historyNavigationTarget()
   })
 
   const handleNavigationConsumed = (nonce: number): void => {
+    if (nonce < 0) {
+      setHistoryNavigationTarget(prev => (prev?.nonce === nonce ? undefined : prev))
+      return
+    }
     setLastConsumedNonce(prev => Math.max(prev, nonce))
     props.onNavigationConsumed?.(nonce)
   }
@@ -330,6 +346,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     : '')
   /** Whether the view shows the working copy as it is, with no git version. */
   const isWorkingMode = () => diffSourceMode() === 'working'
+  createComputed(on(diffSourceMode, () => setHistoryNavigationTarget(undefined), { defer: true }))
 
   const pageVisible = useDocumentVisibility()
   const [mounted, setMounted] = createSignal(false)
@@ -1265,6 +1282,40 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     position.beforeReplacement()
   }
 
+  createEffect(() => {
+    const register = props.onRegisterHistoryHandle
+    if (!register)
+      return
+    const handle: FileHistoryHandle = {
+      capture: () => {
+        const viewerPosition = position.readCurrent()
+        if (!viewerPosition)
+          return undefined
+        return {
+          kind: 'file',
+          filePath: filePathValue(),
+          viewerPosition,
+        }
+      },
+      restore: (sub) => {
+        if (isWorkingMode() && (sub.lineRange !== undefined || sub.fragment !== undefined)) {
+          const nonce = --nextHistoryNavNonce
+          setHistoryNavigationTarget({
+            ...(sub.lineRange !== undefined ? { lineRange: sub.lineRange } : {}),
+            ...(sub.fragment !== undefined ? { fragment: sub.fragment } : {}),
+            nonce,
+          })
+          return
+        }
+        setHistoryNavigationTarget(undefined)
+        if (sub.viewerPosition)
+          position.restoreNow(sub.viewerPosition)
+      },
+    }
+    register(handle)
+    onCleanup(() => register(undefined))
+  })
+
   // Binary and raster-image views cannot resolve anchors or lines: consume pending
   // targets silently for non-line fragments and warn only for explicit line targets.
   createEffect(() => {
@@ -1572,8 +1623,15 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                             visible={props.visible !== false}
                             isTruncated={isTruncated()}
                             navigationTarget={pendingNavigationTarget()}
-                            onRequestDisplayMode={props.onDisplayModeChange}
+                            onRequestDisplayMode={pendingNavigationTarget() && pendingNavigationTarget()!.nonce < 0
+                              ? undefined
+                              : props.onDisplayModeChange}
                             onNavigationConsumed={handleNavigationConsumed}
+                            onAnchorJump={anchor => props.onSubLocationJump?.({
+                              kind: 'file',
+                              filePath: filePathValue(),
+                              fragment: anchor,
+                            })}
                             selectionDestination={props.selectionDestination}
                           />
                         </Match>
@@ -1592,7 +1650,9 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                                   visible={props.visible !== false}
                                   isTruncated={isTruncated()}
                                   navigationTarget={pendingNavigationTarget()}
-                                  onRequestDisplayMode={props.onDisplayModeChange}
+                                  onRequestDisplayMode={pendingNavigationTarget() && pendingNavigationTarget()!.nonce < 0
+                                    ? undefined
+                                    : props.onDisplayModeChange}
                                   onNavigationConsumed={handleNavigationConsumed}
                                   selectionDestination={props.selectionDestination}
                                 />

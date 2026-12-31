@@ -1,7 +1,9 @@
 import type { Component, JSX } from 'solid-js'
 import type { PaletteContent, PaletteEntry } from './commandPalette'
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
+import Clock from 'lucide-solid/icons/clock'
 import FileIcon from 'lucide-solid/icons/file'
+import FilePlus from 'lucide-solid/icons/file-plus'
 import GitBranch from 'lucide-solid/icons/git-branch'
 import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
 import Search from 'lucide-solid/icons/search'
@@ -44,11 +46,16 @@ export const CommandPaletteDialog: Component<{
 
   // The options stay the same objects while the user types, so the rows of the list stay also.
   const all = createMemo(() => {
-    const { approvals, workspaces, tabs, memory, files, commands } = props.content
+    const { approvals, history, workspaces, tabs, memory, files, commands } = props.content
     const places = `Workspaces and tabs (${tabs.length} open)`
     return {
       before: [
         ...approvals.map(entry => option('Needs attention', entry, { leading: icon(MessageCircleQuestionMark) })),
+        ...history.map(entry => option('Navigation History', entry, {
+          leading: entry.tab
+            ? () => <TabRefIcons tab={entry.tab!} />
+            : icon(entry.kind === 'workspace' ? GitBranch : entry.kind === 'draft' ? FilePlus : Clock),
+        })),
         ...workspaces.map(entry => option(places, entry, { leading: icon(entry.isAutomation ? Zap : GitBranch) })),
         ...tabs.map(entry => option(places, entry, { leading: () => <TabRefIcons tab={entry.tab} /> })),
       ],

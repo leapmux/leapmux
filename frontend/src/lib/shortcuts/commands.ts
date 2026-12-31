@@ -1,4 +1,4 @@
-import type { Command } from './types'
+import type { Command, CommandInvocation } from './types'
 import { createLogger } from '~/lib/logger'
 
 const log = createLogger('shortcuts')
@@ -22,14 +22,14 @@ export function unregisterCommand(id: string): void {
   commands.delete(id)
 }
 
-export function executeCommand(id: string): void {
+export function executeCommand(id: string, invocation?: CommandInvocation): void {
   const cmd = commands.get(id)
   if (!cmd) {
     log.warn(`Unknown command: ${id}`)
     return
   }
   try {
-    const result = cmd.handler()
+    const result = cmd.handler(invocation)
     if (result instanceof Promise)
       result.catch((err: unknown) => log.warn(`Command ${id} failed`, err))
   }

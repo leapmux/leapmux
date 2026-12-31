@@ -1,3 +1,4 @@
+import type { SeekOutcome } from './chatSeek'
 import type { ScrollContext } from './useChatScroll'
 import { batch } from 'solid-js'
 
@@ -120,9 +121,88 @@ export function createChatTailFollower(ctx: ScrollContext, extras: ChatTailFollo
     })
   }
 
+  const jumpToTail = (externalSignal?: AbortSignal): Promise<SeekOutcome> => {
+    if (externalSignal?.aborted)
+      return Promise.resolve('failed')
+    if (!ctx.hasNewerMessages()) {
+      return batch(() => {
+        latestJumpSignal = undefined
+        ctx.abandonHistoryJump()
+        ctx.cancelScrollAnimation()
+        ctx.retakeScrollControl()
+        const beforeTop = ctx.getVisibleEl()?.scrollTop
+        return ctx.requestPlace({ kind: 'tail' }, undefined, externalSignal).then((shown): SeekOutcome => {
+          if (!shown || externalSignal?.aborted)
+            return 'failed'
+          const afterTop = ctx.getVisibleEl()?.scrollTop
+          return beforeTop !== undefined && afterTop !== undefined && afterTop !== beforeTop
+            ? 'moved'
+            : 'unchanged'
+        })
+      })
+    }
+
+    let fetchSettled = false
+    let latestSignal!: AbortSignal
+    let fetched: Promise<boolean> | undefined
+    batch(() => {
+      latestJumpSignal = undefined
+      ctx.abandonHistoryJump()
+      ctx.cancelScrollAnimation()
+      ctx.retakeScrollControl()
+      latestSignal = ctx.beginHistoryJump()
+      ctx.followTail()
+      latestJumpSignal = latestSignal
+      fetched = extras.jumpToLatest(latestSignal)
+    })
+
+    const onExternalAbort = () => {
+      if (!fetchSettled && !latestSignal.aborted)
+        ctx.abandonHistoryJump()
+    }
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true })
+    const detachExternalAbort = () => {
+      fetchSettled = true
+      externalSignal?.removeEventListener('abort', onExternalAbort)
+    }
+
+    const settle = () => {
+      const current = latestJumpSignal === latestSignal
+      if (current)
+        latestJumpSignal = undefined
+      return ctx.settleHistoryJump(latestSignal) && current
+    }
+
+    return Promise.resolve(fetched)
+      .then((): SeekOutcome | Promise<SeekOutcome> => batch(() => {
+        detachExternalAbort()
+        if (!settle() || externalSignal?.aborted)
+          return 'failed'
+        if (!ctx.followRequested())
+          return 'failed'
+        if (ctx.hasNewerMessages()) {
+          ctx.checkPosition()
+          return 'failed'
+        }
+        return ctx.requestPlace({ kind: 'tail' }, undefined, externalSignal).then((shown): SeekOutcome =>
+          !shown || externalSignal?.aborted ? 'failed' : 'moved',
+        )
+      }))
+      .catch((): SeekOutcome => batch(() => {
+        detachExternalAbort()
+        if (settle() && !externalSignal?.aborted) {
+          if (ctx.followRequested())
+            ctx.leaveFollow()
+          ctx.checkPosition()
+        }
+        return 'failed'
+      }))
+  }
+
   return {
     forceScrollToBottom,
     scrollToBottom,
+    jumpToTail,
     /**
      * The signal of the latest-page jump that did not settle yet, or `null`. A jump whose
      * signal is aborted is not pending: its landing does nothing. Not reactive: the

@@ -1,3 +1,4 @@
+import type { ResolvedNavigationHistoryItem } from './useNavigationHistory'
 import type { LevelKey, LevelKind } from '~/components/memory/levelKeys'
 import type { AttentionItem, TabAttentionItem } from '~/components/workspace/attentionQueue'
 import type { MemoryEntryView } from '~/generated/proto/leapmux/v1/memory_pb'
@@ -46,6 +47,11 @@ export interface PaletteTab extends PaletteEntry {
   tab: Tab
 }
 
+export interface PaletteHistoryEntry extends PaletteEntry {
+  tab?: Tab | undefined
+  kind: 'tab' | 'draft' | 'workspace'
+}
+
 export interface PaletteFile extends PaletteEntry {
   linesAdded: number
   linesDeleted: number
@@ -58,6 +64,7 @@ export interface PaletteMemoryEntry extends PaletteEntry {
 /** What the palette offers. It is a snapshot, so no entry moves under the finger of the user. */
 export interface PaletteContent {
   approvals: PaletteEntry[]
+  history: PaletteHistoryEntry[]
   workspaces: PaletteWorkspace[]
   tabs: PaletteTab[]
   /** The entries of the shared memory. They show only in a search. */
@@ -69,6 +76,7 @@ export interface PaletteContent {
 export interface PaletteActions {
   /** Opens the tab of the entry with the focus on its prompt. It answers nothing. */
   openPrompt: (item: TabAttentionItem) => void
+  openHistoryEntry?: (visitId: string) => void
   openWorkspace: (workspaceId: string) => void
   openTab: (tab: Tab) => void
   /** Opens the memory view at an entry. It changes nothing. */
@@ -120,6 +128,7 @@ export function paletteContent(sources: {
   automationStateOf: (workspaceId: string) => { text: string | undefined } | undefined
   memoryEntries: readonly MemoryEntryView[]
   levelName: (level: LevelKey) => string
+  historyEntries?: readonly ResolvedNavigationHistoryItem[]
 }, actions: PaletteActions): PaletteContent {
   const nextAttention = getPrimaryShortcutHintText('app.nextAttentionTab')
   const workspaces = sources.workspaces.map(workspace => ({
@@ -138,6 +147,17 @@ export function paletteContent(sources: {
         : undefined,
       run: () => actions.openPrompt(item),
     })),
+    history: (sources.historyEntries ?? []).map((item) => {
+      const detailParts = [item.workspaceName, item.detail].filter((part): part is string => Boolean(part))
+      return {
+        id: `history:${item.visitId}`,
+        label: item.title,
+        ...(detailParts.length > 0 ? { detail: detailParts.join(' \u00B7 ') } : {}),
+        ...(item.tab ? { tab: item.tab } : {}),
+        kind: item.kind,
+        run: () => actions.openHistoryEntry?.(item.visitId),
+      }
+    }),
     workspaces: workspaces.map(({ id, title, tabs }) => {
       const automation = sources.automationStateOf(id)
       if (automation) {

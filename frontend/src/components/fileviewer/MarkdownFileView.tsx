@@ -57,6 +57,7 @@ export function MarkdownFileView(props: {
   navigationTarget?: FileNavigationTarget | undefined
   onRequestDisplayMode?: ((mode: FileDisplayMode) => void) | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
+  onAnchorJump?: ((anchor: string) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
 }): JSX.Element {
   const [renderedSelectionActive, setRenderedSelectionActive] = createSignal(false)
@@ -222,6 +223,7 @@ export function MarkdownFileView(props: {
     onContentApplied: () => setRenderedRevision(n => n + 1),
     onAnchorJump: (anchor) => {
       props.position?.cancelRestore()
+      props.onAnchorJump?.(anchor)
       if (modeValue() === 'split') {
         pauseScrollSync()
         const doc = renderedDoc()

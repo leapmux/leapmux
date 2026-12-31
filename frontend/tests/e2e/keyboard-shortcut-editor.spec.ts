@@ -33,9 +33,11 @@ test('removes one of two keys of a command, and Reset brings it back', async ({ 
   await expect(row).toContainText('Custom')
 
   // The Hub stores the change for the account, so a reload keeps it.
+  // Desktop-only bindings (Control+Tab) stay preserved in stored overrides while hidden on Web.
   const storedKeys = async () => (await runCLI(cli, ['settings', 'get', 'keybindings']) as { effective_json: unknown }).effective_json
   await expect.poll(storedKeys).toEqual([
     { key: '$mod+PageDown', command: 'app.nextTab' },
+    { key: 'Control+Tab', command: 'app.nextTab', when: 'isDesktop' },
   ])
   await page.reload()
   await expect(keys).toHaveCount(1)
@@ -46,7 +48,7 @@ test('removes one of two keys of a command, and Reset brings it back', async ({ 
   // press would come back to the agent tab.
   await agentTab.click()
   await expect(agentTab).toHaveAttribute('aria-selected', 'true')
-  await page.keyboard.press(`${PLATFORM_MOD}+BracketRight`)
+  await page.keyboard.press(`${PLATFORM_MOD}+Shift+BracketRight`)
   await page.keyboard.press(`${PLATFORM_MOD}+PageDown`)
   await expect(terminalTab).toHaveAttribute('aria-selected', 'true')
 
@@ -56,7 +58,7 @@ test('removes one of two keys of a command, and Reset brings it back', async ({ 
   await expect(row).toContainText('Default')
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
-  await page.keyboard.press(`${PLATFORM_MOD}+BracketRight`)
+  await page.keyboard.press(`${PLATFORM_MOD}+Shift+BracketRight`)
   await expect(agentTab).toHaveAttribute('aria-selected', 'true')
 })
 

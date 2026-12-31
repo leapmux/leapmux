@@ -27,3 +27,17 @@ export function getPlatform(): Platform {
 export function isMac(): boolean {
   return getPlatform() === 'mac'
 }
+
+const FIREFOX_RE = /Firefox\//i
+const SEAMONKEY_RE = /Seamonkey\//i
+
+export function isFirefoxUserAgent(ua: string): boolean {
+  return FIREFOX_RE.test(ua) && !SEAMONKEY_RE.test(ua)
+}
+
+export function isFirefox(): boolean {
+  const ua = typeof navigator !== 'undefined'
+    ? navigator.userAgent
+    : ''
+  return isFirefoxUserAgent(ua)
+}

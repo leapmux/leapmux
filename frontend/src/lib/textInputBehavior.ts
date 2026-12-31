@@ -123,19 +123,25 @@ export function isTypingContext(): boolean {
   return isTypingElement(active)
 }
 
-const OPEN_DIALOG_SELECTOR = '[role="dialog"]:not([aria-hidden="true"]), [role="alertdialog"]:not([aria-hidden="true"]), dialog[open]:not([aria-hidden="true"])'
+export const OPEN_DIALOG_SELECTOR = '[role="dialog"]:not([aria-hidden="true"]), [role="alertdialog"]:not([aria-hidden="true"]), dialog[open]:not([aria-hidden="true"])'
 
 /**
  * The popovers that show beside the work and take no key from it: a tooltip, a
  * toast, and the toolbar of a selection. The `popover` attribute cannot tell
  * them from a menu, because a menu that a long press opens is `manual` too.
  */
-const PASSIVE_POPOVER_SELECTOR = '[role="tooltip"], .toast-container, [data-selection-toolbar]'
+const PASSIVE_POPOVER_SELECTORS = [
+  '[role="tooltip"]',
+  '.toast-container',
+  '[data-selection-toolbar]',
+]
+
+const OPEN_MENU_POPOVER_SELECTOR = `:popover-open${PASSIVE_POPOVER_SELECTORS.map(s => `:not(${s})`).join('')}`
 
 /** Whether a popover is open that takes Enter and Escape for itself, such as a menu or a picker. */
 export function hasOpenMenuPopover(): boolean {
   try {
-    return document.querySelector(`:popover-open:not(${PASSIVE_POPOVER_SELECTOR})`) !== null
+    return document.querySelector(OPEN_MENU_POPOVER_SELECTOR) !== null
   }
   catch {
     return false

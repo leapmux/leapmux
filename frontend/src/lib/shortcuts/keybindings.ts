@@ -3,7 +3,7 @@ import { createSignal } from 'solid-js'
 import { matchKeybindingPress, parseKeybinding, tinykeys } from 'tinykeys'
 import { createLogger } from '~/lib/logger'
 import { isAltGrPress } from './altGraph'
-import { executeCommand } from './commands'
+import { executeCommand, getCommand } from './commands'
 import { canSatisfyWhen, evaluateWhen, getContext, whenReferencesKey } from './context'
 import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from './defaults'
 import { getPlatform } from './platform'
@@ -314,11 +314,17 @@ export function keyPressMatches(e: KeyboardEvent, key: string): boolean {
   return press !== undefined && rest.length === 0 && matchKeybindingPress(e, press)
 }
 
-/** Check if a key string is a plain function key like F5 or F12. */
-function isPlainFunctionKey(key: string): boolean {
+const DEDICATED_HARDWARE_KEYS: ReadonlySet<string> = new Set([
+  'BrowserBack',
+  'BrowserForward',
+])
+
+/** Check if a key string is a single-chord function key (F1–F12) or dedicated hardware navigation key. */
+function isDedicatedShortcutKey(key: string): boolean {
   const firstChord = key.split(' ')[0] ?? ''
   const parts = firstChord.split('+')
-  return parts.length === 1 && FUNCTION_KEY_RE.test(parts[0] ?? '')
+  const single = parts[0] ?? ''
+  return parts.length === 1 && (FUNCTION_KEY_RE.test(single) || DEDICATED_HARDWARE_KEYS.has(single))
 }
 
 /**
@@ -328,7 +334,7 @@ function isPlainFunctionKey(key: string): boolean {
 export function resolve(bindings: readonly Keybinding[], key: string): string | null {
   const inputFocused = !!getContext('inputFocused')
   const modifier = hasModifier(key)
-  const dedicated = isPlainFunctionKey(key)
+  const dedicated = isDedicatedShortcutKey(key)
 
   for (const binding of bindings) {
     // Non-modifier shortcuts are suppressed when input is focused,
@@ -402,7 +408,7 @@ export function activateBindings(bindings: readonly Keybinding[], slot: BindingS
       if (commandId) {
         e.preventDefault()
         e.stopPropagation()
-        executeCommand(commandId)
+        executeCommand(commandId, { source: 'keyboard', event: e })
       }
     }
   }
@@ -444,19 +450,36 @@ export function unbindAll(slot?: BindingSlot): void {
  * always available.
  */
 export function isCommandAvailable(commandId: string): boolean {
+  const cmd = getCommand(commandId)
+  if (cmd?.paletteAvailable)
+    return cmd.paletteAvailable()
   const own = activeBindings().filter(binding => binding.command === commandId)
   return own.length === 0 || own.some(binding => evaluateWhen(binding.when))
+}
+
+function defaultFixedContext(): Record<string, ContextValue> {
+  const ctx: Record<string, ContextValue> = {
+    platform: getContext('platform') ?? getPlatform(),
+  }
+  const isDesktop = getContext('isDesktop')
+  if (isDesktop !== undefined)
+    ctx.isDesktop = isDesktop
+  const isFirefoxWeb = getContext('isFirefoxWeb')
+  if (isFirefoxWeb !== undefined)
+    ctx.isFirefoxWeb = isFirefoxWeb
+  return ctx
 }
 
 /**
  * Get all active key strings for a command ID, preferring currently-enabled
  * bindings. Bindings whose `when` clause cannot hold under the static
  * environment values of `fixedContext` are excluded. By default that is the
- * current platform, so a key of another platform never becomes a hint.
+ * current platform (plus `isDesktop` and `isFirefoxWeb` when set), so keys
+ * from another environment never become hints.
  */
 export function getBindingsForCommand(
   commandId: string,
-  fixedContext: Readonly<Record<string, ContextValue>> = { platform: getContext('platform') ?? getPlatform() },
+  fixedContext: Readonly<Record<string, ContextValue>> = defaultFixedContext(),
 ): string[] {
   const active: string[] = []
   const fallback: string[] = []
@@ -467,7 +490,7 @@ export function getBindingsForCommand(
   }
 
   for (const b of activeBindings()) {
-    if (b.command !== commandId)
+    if (b.command !== commandId || b.key === '')
       continue
     if (!canSatisfyWhen(b.when, fixedContext))
       continue

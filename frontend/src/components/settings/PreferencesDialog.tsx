@@ -254,7 +254,7 @@ export const PreferencesDialog: Component<PreferencesDialogProps> = (props) => {
   })
 
   return (
-    <Dialog title="Preferences" huge onClose={props.onClose}>
+    <Dialog title="Preferences" huge onClose={props.onClose} data-testid="preferences-dialog">
       <ListWithDetails
         list={(
           <>

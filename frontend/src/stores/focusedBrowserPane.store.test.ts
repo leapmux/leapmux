@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BROWSER_PANE_ATTRIBUTE, getFocusedBrowserPane, registerBrowserPane } from './focusedBrowserPane.store'
+import { BROWSER_PANE_ATTRIBUTE, focusBrowserPane, getBrowserPaneForElement, getFocusedBrowserPane, registerBrowserPane } from './focusedBrowserPane.store'
 
 /** A pane root with one focusable button inside, attached to the document. */
 function paneWithButton(): { pane: HTMLElement, button: HTMLButtonElement } {
@@ -74,5 +74,34 @@ describe('getFocusedBrowserPane', () => {
     unregisterOld()
     button.focus()
     expect(getFocusedBrowserPane()).toBe(newer)
+  })
+})
+
+describe('getBrowserPaneForElement', () => {
+  it('resolves nested elements inside a registered pane and focuses by tabId', () => {
+    const { pane, button } = paneWithButton()
+    pane.setAttribute('data-tab-id', 'browser-tab-1')
+    const focusPane = vi.fn()
+    const handle = {
+      tabId: 'browser-tab-1',
+      toggleElementPicker: vi.fn(),
+      focusPane,
+    }
+    const unregister = registerBrowserPane(pane, handle)
+
+    expect(getBrowserPaneForElement(button)).toBe(handle)
+    expect(getBrowserPaneForElement(pane)).toBe(handle)
+
+    const outside = document.createElement('div')
+    document.body.append(outside)
+    expect(getBrowserPaneForElement(outside)).toBeUndefined()
+    expect(getBrowserPaneForElement(null)).toBeUndefined()
+
+    focusBrowserPane('browser-tab-1')
+    expect(focusPane).toHaveBeenCalledTimes(1)
+
+    unregister()
+    focusBrowserPane('browser-tab-1')
+    expect(focusPane).toHaveBeenCalledTimes(1)
   })
 })

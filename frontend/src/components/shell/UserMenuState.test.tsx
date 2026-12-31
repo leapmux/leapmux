@@ -12,6 +12,7 @@ import { collectFiles, frontendRoot, posixRelative } from '~/test-support/source
 import {
   clearPreferencesTarget,
   closePreferences,
+  isPreferencesTopmostDialog,
   openAgentDiagnostics,
   openDevtools,
   openDevtoolsFromNativeMenu,
@@ -246,6 +247,42 @@ describe('preferences address', () => {
     finally {
       clearScopeReader()
     }
+  })
+
+  it('reports isPreferencesTopmostDialog true only when Preferences is open and last in OPEN_DIALOG_SELECTOR order', async () => {
+    mountAddress()
+    expect(isPreferencesTopmostDialog()).toBe(false)
+
+    // Sole Preferences dialog open -> true.
+    openPreferences('appearance')
+    await waitFor(() => expect(showPreferencesDialog()).toBe('appearance'))
+    const prefsDialog = document.createElement('dialog')
+    prefsDialog.setAttribute('open', '')
+    prefsDialog.setAttribute('data-testid', 'preferences-dialog')
+    document.body.appendChild(prefsDialog)
+    expect(isPreferencesTopmostDialog()).toBe(true)
+
+    // Stacked native <dialog open> after Preferences -> false.
+    const confirmDialog = document.createElement('dialog')
+    confirmDialog.setAttribute('open', '')
+    document.body.appendChild(confirmDialog)
+    expect(isPreferencesTopmostDialog()).toBe(false)
+    confirmDialog.remove()
+    expect(isPreferencesTopmostDialog()).toBe(true)
+
+    // Stacked non-native [role="dialog"] (e.g. TabSheet) after Preferences -> false.
+    const sheet = document.createElement('div')
+    sheet.setAttribute('role', 'dialog')
+    document.body.appendChild(sheet)
+    expect(isPreferencesTopmostDialog()).toBe(false)
+    sheet.remove()
+    expect(isPreferencesTopmostDialog()).toBe(true)
+
+    // Closing Preferences -> false even if DOM element remains.
+    closePreferences()
+    await waitFor(() => expect(showPreferencesDialog()).toBeNull())
+    expect(isPreferencesTopmostDialog()).toBe(false)
+    prefsDialog.remove()
   })
 })
 

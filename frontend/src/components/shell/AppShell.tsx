@@ -6,6 +6,7 @@ import type { OverviewSelection } from './OverviewOverlay'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
 import type { ClosedTabReopener } from './useClosedTabReopen'
+import type { NavigationHistoryController } from './useNavigationHistory'
 import type { TabSelectOptions } from './useTabOperations'
 import type { AnyArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
@@ -82,7 +83,7 @@ import { FloatingCommentOverlayContext } from '~/components/review/floatingComme
 import { DevtoolsInvitation } from '~/components/shell/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { TerminalKeyBar } from '~/components/terminal/TerminalKeyBar'
-import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
+import { focusedTerminalId, focusTerminalInstance, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { ApproveWorkerDialog } from '~/components/workers/ApproveWorkerDialog'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
 import { WorkerLifecycleDialog } from '~/components/workers/WorkerLifecycleDialog'
@@ -117,6 +118,8 @@ import { createLocalWorkerController } from '~/hooks/createLocalWorkerController
 import { handleTerminalBell, handleTerminalNotification } from '~/hooks/terminalEvents'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { useChatAutoFocus } from '~/hooks/useChatAutoFocus'
+import { useHistoryEscapeGuard } from '~/hooks/useHistoryEscapeGuard'
+import { useHistoryMouseButtons } from '~/hooks/useHistoryMouseButtons'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { useDesktopCapabilities } from '~/hooks/useLocalSolo'
 import { useShortcuts } from '~/hooks/useShortcuts'
@@ -253,7 +256,9 @@ import { useFloatingWindowOps } from './useFloatingWindowOps'
 import { useFocusInvariant } from './useFocusInvariant'
 import { useLauncher } from './useLauncher'
 import { useLayoutRuntime } from './useLayoutRuntime'
+import { useNavigationHistory } from './useNavigationHistory'
 import { reviewedCheckouts, useReviewedCheckouts } from './useReviewedCheckouts'
+import { closePreferences, isPreferencesTopmostDialog } from './UserMenuState'
 import { useTabCreation } from './useTabCreation'
 import { useTabDeepLink } from './useTabDeepLink'
 import { useTabHydrators } from './useTabHydrators'
@@ -311,6 +316,7 @@ export const AppShell: Component = () => {
   })
 
   const [tabLocationStatus, setLocationStatus] = createSignal<{ text: string }>()
+  let navHistoryRef: NavigationHistoryController | undefined
   const setTabLocationStatus = (text: string) => setLocationStatus({ text })
 
   // Workspace & section loading. Keyed by `auth.storageAccount()` (Hub origin
@@ -1094,6 +1100,7 @@ export const AppShell: Component = () => {
     // A hoisted function declaration: the tab operations it calls exist only
     // further down, and a reveal arrives from an event, after they do.
     revealTab,
+    onExternalTabReveal: tab => (navHistoryRef ? navHistoryRef.withCause('external', () => revealTab(tab)) : revealTab(tab)),
     revealWorkspace: handleSelectWorkspace,
     loadArchivedWorkspace: archivedWorkspaces.loadWorkspace,
     loadArchivedWorkspaceOfTab: async (tabId) => {
@@ -1838,6 +1845,9 @@ export const AppShell: Component = () => {
       archivedPreviewDialog.open(preview)
     },
     onFocusExistingTab: () => archivedPreviewDialog.close(),
+    onBeforeTabSwitch: () => navHistoryRef?.captureDeparting(),
+    withNavigationCause: (cause, fn) => (navHistoryRef ? navHistoryRef.withCause(cause, fn) : fn()),
+    onFileNavigationTarget: (tab, target) => navHistoryRef?.recordFileNavigationTarget(tab, target),
   })
   closeExitedTerminalTab = tab => tabOps.handleTabClose(tab)
   openMemoryFile = (workerId, path, workingDir) => void tabOps.handleFileOpen(path, undefined, { workerId, workingDir })
@@ -2018,6 +2028,8 @@ export const AppShell: Component = () => {
     selection,
     layout: layoutStore,
     focusTile: (tileId, workspaceId) => {
+      if (layoutStore.focusedTileId() !== tileId)
+        navHistoryRef?.captureDeparting()
       focusTileShared(layoutStore, floatingWindowStore, tileId, workspaceId)
       if (isMobileLayout())
         closeMobileOverlay()
@@ -2048,6 +2060,8 @@ export const AppShell: Component = () => {
     onDraftClosed: (draft, atts, closeOpts) => closedTabReopen.recordClosedDraft(draft, atts, closeOpts),
     closedTabs,
     onDismissUndoToast: entryId => closedTabReopen.dismissUndoToastForEntry(entryId),
+    onDraftPromoted: (draftId, tab) => navHistoryRef?.promoteDraftToTab(draftId, tab),
+    onBeforeSelectDraft: () => navHistoryRef?.captureDeparting(),
   })
 
   const openSubagentDeps = {
@@ -2362,8 +2376,11 @@ export const AppShell: Component = () => {
     isSettled: tabSelectionRestorer.isSettled,
   })
 
-  const focusTile = (tileId: string, workspaceId?: string) =>
+  const focusTile = (tileId: string, workspaceId?: string) => {
+    if (layoutStore.focusedTileId() !== tileId)
+      navHistoryRef?.captureDeparting()
     focusTileShared(layoutStore, floatingWindowStore, tileId, workspaceId)
+  }
 
   // --- Floating window tab movement operations ---
   const { handleDetachTab, handleAttachTab, handleToggleFloatingTab, handleActivateFloatingWindow }
@@ -2629,7 +2646,7 @@ export const AppShell: Component = () => {
     isTabVisible,
     isWorkspaceArchived,
     canWriteTab: tab => Boolean(auth.user()) && isWorkspaceMutatableById(tab.workspaceId),
-    shouldAutoAck: tab => !isTabAttentionSuppressed(tabView.attentionPolicyFor(tab)),
+    shouldAutoAck: tab => !isTabAttentionSuppressed(tabView.attentionPolicyFor(tab)) && !(navHistoryRef?.isAutoAckDeferred(tab) ?? false),
   })
 
   const hasBlockingPrompt = (tab: Tab): boolean =>
@@ -2717,9 +2734,14 @@ export const AppShell: Component = () => {
         },
         memoryEntries: memoryStore.entries(),
         levelName: memoryNames.nameOf,
+        historyEntries: (() => {
+          const list = navHistoryRef?.resolvedHistoryEntries()
+          return list ? [...list.back, ...list.forward] : []
+        })(),
       }, {
         // The user can answer the prompt elsewhere while the palette is open.
         openPrompt: showPrompt,
+        openHistoryEntry: (visitId) => { navHistoryRef?.jumpToVisit(visitId, 'palette') },
         openWorkspace(id) {
           const shown = selection.activeTabForWorkspace(id)
           if (shown && hasBlockingPrompt(shown))
@@ -2738,7 +2760,7 @@ export const AppShell: Component = () => {
             void tabOps.handleFileOpen(fileOfCheckout(checkout, path), 'branch', filesContext())
         },
         runCommand(id) {
-          executeCommand(id)
+          executeCommand(id, { source: 'palette' })
           // `Enter` ran the command, and a second one in the empty composer would approve the prompt of the
           // tab that shows now.
           const shown = activeTab()
@@ -2790,6 +2812,8 @@ export const AppShell: Component = () => {
   }
 
   function showWorkspace(id: string) {
+    if (id !== workspace.activeWorkspaceId())
+      navHistoryRef?.captureDeparting()
     runTabSwitchTrace('workspace', id, () => {
       workspaceCreation.stopStarting()
       closeMobileOverlay()
@@ -3890,9 +3914,71 @@ export const AppShell: Component = () => {
       ? openBrowserPageInSystemBrowser
       : undefined,
     usageWorkers,
+    navigationHistory: {
+      getChatOrigin: agentId => navHistoryRef?.chatOriginBridge.getChatOrigin(agentId),
+      setChatOrigin: (agentId, origin) => navHistoryRef?.chatOriginBridge.setChatOrigin(agentId, origin),
+      onChatJumpCommitted: (agentId, before, after, cause) => navHistoryRef?.chatOriginBridge.onChatJumpCommitted(agentId, before, after, cause),
+      jumpToChatOrigin: agentId => navHistoryRef?.chatOriginBridge.jumpToChatOrigin(agentId) ?? false,
+      onSubLocationChange: (tab, subLocation, cause) => navHistoryRef?.recordSubLocationJump(tab, subLocation, cause),
+      onBeforeFocusTile: () => navHistoryRef?.captureDeparting(),
+      highlightedTileId: () => navHistoryRef?.highlightedTileId() ?? null,
+      tabBarNavigation: {
+        canGoBack: () => navHistoryRef?.canGoBack() ?? false,
+        canGoForward: () => navHistoryRef?.canGoForward() ?? false,
+        backLabel: () => navHistoryRef?.backDestination()?.title,
+        forwardLabel: () => navHistoryRef?.forwardDestination()?.title,
+        onGoBack: () => { navHistoryRef?.goBack('mobile') },
+        onGoForward: () => { navHistoryRef?.goForward('mobile') },
+        entries: () => navHistoryRef?.resolvedHistoryEntries() ?? { forward: [], current: undefined, back: [] },
+        onJumpToVisit: (visitId) => { navHistoryRef?.jumpToVisit(visitId, 'popover') },
+        popoverOpenRequest: () => navHistoryRef?.openHistoryPopoverSignal() ?? 0,
+      },
+    },
   })
   startupBannerVisibleRef.set(tileRenderer.startupBannerVisible)
   isFocusedChatOutlineOpenRef = tileRenderer.isFocusedChatOutlineOpen
+
+  const navHistory = useNavigationHistory({
+    browserTabId: browserTab.tabId,
+    isBootstrapped,
+    displayedItem,
+    activeWorkspaceId: workspace.activeWorkspaceId,
+    tabView,
+    drafts,
+    layoutStore,
+    floatingWindowStore,
+    workspaceStore,
+    workspaceTitle,
+    archivedWorkspaces,
+    isTabVisible,
+    visibleKeyForTile,
+    hasBlockingPrompt,
+    revealTab,
+    showWorkspace,
+    focusTile,
+    focusEditor,
+    focusTerminal: focusTerminalInstance,
+    setLocationStatus: text => setLocationStatus({ text }),
+    captureChatSubLocation: tileRenderer.captureChatSubLocation,
+    seekChatFromHistory: tileRenderer.seekChatFromHistory,
+    captureSurfaceSubLocation: tileRenderer.captureSurfaceSubLocation,
+    restoreSurfaceSubLocation: tileRenderer.restoreSurfaceSubLocation,
+    onAccountEnd: auth.onAccountEnd,
+  })
+  navHistoryRef = navHistory
+
+  useHistoryMouseButtons({
+    onBack: (ev) => { navHistory.goBack('mouse', ev) },
+    onForward: (ev) => { navHistory.goForward('mouse', ev) },
+    onClosePreferences: closePreferences,
+    isPreferencesTopmost: isPreferencesTopmostDialog,
+  })
+  useHistoryEscapeGuard({
+    onBack: (ev) => { navHistory.goBack('keyboard', ev) },
+    onForward: (ev) => { navHistory.goForward('keyboard', ev) },
+    onClosePreferences: closePreferences,
+    isPreferencesTopmost: isPreferencesTopmostDialog,
+  })
 
   useChatAutoFocus(() => tileRenderer.focusedAgentId())
 
@@ -3928,7 +4014,7 @@ export const AppShell: Component = () => {
     const next = currentIdx >= 0
       ? items[(currentIdx + 1) % items.length]!
       : items[0]!
-    handleSelectAttentionItem(next)
+    navHistory.withCause('attention-cycle', () => handleSelectAttentionItem(next))
   }
 
   const [overviewOpen, setOverviewOpen] = createSignal(false)
@@ -3987,6 +4073,7 @@ export const AppShell: Component = () => {
     toggleRightSidebar: () => toggleRightSidebarRef()?.(),
     onNextAttentionTab: handleNextAttentionTab,
     onOpenCommandPalette: openCommandPalette,
+    navigationHistory: navHistory,
     doubleTapShift: preferences.doubleTapShiftCommandPalette,
     onLocateActiveTab: () => locateWorkspaceTab(),
     activeTabType,
@@ -4578,6 +4665,17 @@ export const AppShell: Component = () => {
         draftCount={draftComments.draftCount()}
         draftsDrawerOpen={draftsDrawerOpen()}
         onToggleDraftsDrawer={toggleDraftsDrawer}
+        navigation={{
+          canGoBack: navHistory.canGoBack,
+          canGoForward: navHistory.canGoForward,
+          backLabel: () => navHistory.backDestination()?.title,
+          forwardLabel: () => navHistory.forwardDestination()?.title,
+          onBack: () => { navHistory.goBack('titlebar') },
+          onForward: () => { navHistory.goForward('titlebar') },
+          entries: navHistory.resolvedHistoryEntries,
+          onJumpToVisit: (visitId) => { navHistory.jumpToVisit(visitId, 'popover') },
+          popoverOpenRequest: navHistory.openHistoryPopoverSignal,
+        }}
       />
       {invitation}
       <div class={titlebarStyles.titlebarContent}>

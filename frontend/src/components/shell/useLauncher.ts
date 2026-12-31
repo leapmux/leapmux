@@ -132,6 +132,10 @@ interface LauncherOptions {
   closedTabs?: Pick<ClosedTabStore, 'forWorkspace' | 'removeById'> | undefined
   /** Dismiss an active Undo toast when its closed-tab entry is restored or dismissed inline. */
   onDismissUndoToast?: ((entryId: string) => void) | undefined
+  /** Called inside `onObserved` when a draft promotes to its canonical live tab. */
+  onDraftPromoted?: ((draftId: string, tab: Tab) => void) | undefined
+  /** Called immediately before selecting a draft tab so the departing tab can capture its sub-location. */
+  onBeforeSelectDraft?: (() => void) | undefined
 }
 
 export interface RestorableDraftOffer {
@@ -588,6 +592,7 @@ export function useLauncher(opts: LauncherOptions) {
           destination: {
             label: 'Open Draft',
             run: () => {
+              opts.onBeforeSelectDraft?.()
               opts.selectWorkspace(targetDraft.workspaceId)
               focusLauncherTile(drafts.effectiveTileId(targetDraft), targetDraft.workspaceId)
               drafts.selectDraft(targetDraft.id)
@@ -752,7 +757,9 @@ export function useLauncher(opts: LauncherOptions) {
             }
           }
         },
-        onObserved: () => {
+        onObserved: (tab) => {
+          if (tab)
+            opts.onDraftPromoted?.(targetDraft.id, tab)
           salvageUnusedModes(targetDraft)
           drafts.remove(targetDraft.id)
         },

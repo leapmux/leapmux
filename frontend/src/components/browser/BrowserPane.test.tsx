@@ -6,6 +6,7 @@ import type { BrowserEvent, BrowserInputEvent, BrowserPickSchema, SetBrowserPick
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import type { FakeStreamChannel } from '~/test-support/channelStreamFake'
 import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,12 +14,12 @@ import { __resetProviderRegistryForTest, registerProvider } from '~/components/c
 import { createBrowserAgentDirectory } from '~/components/shell/browserAgentDirectory'
 import { AgentActivityState, AgentInputKind, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { BrowserController, BrowserDialogKind, BrowserEventSchema, BrowserReadField, BrowserRecordOperation, BrowserRectSchema, BrowserSessionStatus, BrowserStateSchema, BrowserWindowOperation, WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
+import { BrowserController, BrowserDialogKind, BrowserEventSchema, BrowserHistoryStep, BrowserReadField, BrowserRecordOperation, BrowserRectSchema, BrowserSessionStatus, BrowserStateSchema, BrowserWindowOperation, WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { setStorageAccount, setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { WORKER_STREAM_RECONNECT_BACKOFF } from '~/lib/workerPrivateEvents'
-import { getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
+import { focusBrowserPane, getBrowserPaneForElement, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, flush, settle } from '~/test-support/async'
 import { installBrowserCanvasStubs } from '~/test-support/browserCanvas'
@@ -3557,6 +3558,85 @@ describe('BrowserPane', () => {
         clientY: 400,
       })
       await waitFor(() => expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(2))
+    })
+
+    it('serializes page-first tryStepHistory with historyStepInFlight, enforces edge committed-change predicate, suppresses boundary Code.Aborted toast, and focuses pane without textarea', async () => {
+      const firstStep = deferred<Record<string, never>>()
+      rpc.actOnBrowser.mockReturnValueOnce(firstStep.promise)
+
+      const { setOnScreen } = await openedPane({
+        controller: BrowserController.USER,
+        pages: [{
+          pageId: 'p1',
+          url: 'http://localhost:5173/page2',
+          title: 'Page 2',
+          canGoBack: true,
+          canGoForward: false,
+          loading: false,
+        }],
+      })
+      const paneEl = document.querySelector<HTMLElement>('[data-browser-pane]')!
+      expect(paneEl).not.toBeNull()
+      const handle = getBrowserPaneForElement(paneEl)!
+      expect(handle).toBeDefined()
+
+      // First step enters flight; rapid second step returns 'in-flight' without issuing a duplicate RPC.
+      expect(handle.tryStepHistory?.(-1)).toBe('stepped')
+      expect(handle.tryStepHistory?.(-1)).toBe('in-flight')
+      expect(rpc.actOnBrowser).toHaveBeenCalledExactlyOnceWith('w-1', {
+        target: { tabId: 'b1' },
+        action: { case: 'history', value: BrowserHistoryStep.BACK },
+      })
+
+      firstStep.resolve({})
+      await flush()
+
+      // Edge-to-middle step: intermediate loading:true or same-document URL update before canGoForward flips keeps lock held.
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        pages: [{
+          pageId: 'p1',
+          url: 'http://localhost:5173/page1',
+          title: 'Page 1',
+          canGoBack: true,
+          canGoForward: false,
+          loading: true,
+        }],
+      }))
+      await flush()
+      expect(handle.tryStepHistory?.(-1)).toBe('in-flight')
+
+      // Once canGoForward updates, the committed-change predicate clears the lock.
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        pages: [{
+          pageId: 'p1',
+          url: 'http://localhost:5173/page1',
+          title: 'Page 1',
+          canGoBack: false,
+          canGoForward: true,
+          loading: false,
+        }],
+      }))
+      await flush()
+      expect(handle.tryStepHistory?.(-1)).toBe('boundary')
+
+      // Boundary Code.Aborted rejection clears lock silently without popping showWarnToast.
+      toasts.showWarnToast.mockClear()
+      rpc.actOnBrowser.mockRejectedValueOnce(new ConnectError('no forward entry', Code.Aborted))
+      expect(handle.tryStepHistory?.(1)).toBe('stepped')
+      await flush()
+      await flush()
+      expect(toasts.showWarnToast).not.toHaveBeenCalled()
+
+      // focusBrowserPane focuses [data-browser-pane] without focusing the remote keyboard textarea.
+      focusBrowserPane('b1')
+      expect(document.activeElement).toBe(paneEl)
+
+      // Hidden pane returns 'boundary'.
+      setOnScreen(false)
+      await flush()
+      expect(handle.tryStepHistory?.(1)).toBe('boundary')
     })
   })
 })

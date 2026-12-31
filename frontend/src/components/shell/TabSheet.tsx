@@ -1,10 +1,20 @@
 import type { Component, JSX } from 'solid-js'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
+import ArrowRight from 'lucide-solid/icons/arrow-right'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { createEffect, onCleanup, Show } from 'solid-js'
+import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { centerUnlessVisible } from '~/components/workspace/revealWorkspaceRow'
 import { createSlidePanel } from '~/hooks/createSlidePanel'
 import { pluralize } from '~/lib/plural'
 import * as styles from './TabBar.css'
+
+export interface TabSheetNavigationProps {
+  canGoBack: () => boolean
+  canGoForward: () => boolean
+  onGoBack: () => void
+  onGoForward: () => void
+}
 
 interface TabSheetProps {
   /** Whether the sheet is open — the shell's overlay state owns this. */
@@ -14,6 +24,8 @@ interface TabSheetProps {
   /** How many tabs the header counts. */
   tabCount: () => number
   scrollerRef?: ((el: HTMLElement | undefined) => void) | undefined
+  /** Optional global history Back/Forward controls rendered in the sheet header. */
+  navigation?: TabSheetNavigationProps | undefined
   /** The list rows, built by the tab bar that owns the row renderers. */
   children: JSX.Element
   recovery?: JSX.Element
@@ -112,6 +124,36 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
             <span class={styles.sheetTitle} data-testid="tab-sheet-title">
               {pluralize(props.tabCount(), 'tab')}
             </span>
+            <Show when={props.navigation}>
+              {nav => (
+                <div class={styles.sheetNavActions}>
+                  <IconButton
+                    icon={ArrowLeft}
+                    iconSize="md"
+                    size="md"
+                    state={nav().canGoBack() ? IconButtonState.Enabled : IconButtonState.Disabled}
+                    title="Go Back"
+                    data-testid="tab-sheet-back"
+                    onClick={() => {
+                      props.onClose()
+                      nav().onGoBack()
+                    }}
+                  />
+                  <IconButton
+                    icon={ArrowRight}
+                    iconSize="md"
+                    size="md"
+                    state={nav().canGoForward() ? IconButtonState.Enabled : IconButtonState.Disabled}
+                    title="Go Forward"
+                    data-testid="tab-sheet-forward"
+                    onClick={() => {
+                      props.onClose()
+                      nav().onGoForward()
+                    }}
+                  />
+                </div>
+              )}
+            </Show>
             <Show when={props.onArrange}>
               {arrange => (
                 <button type="button" class={styles.arrange} data-testid="tab-sheet-arrange" onClick={() => arrange()()}>

@@ -461,6 +461,8 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   }
 
   const onPointerDown = (e: PointerEvent) => {
+    if (e.button === 3 || e.button === 4)
+      return
     if (props.streamPaused)
       return
     if (!props.inputEnabled) {
@@ -531,6 +533,8 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   }
 
   const onPointerUp = (e: PointerEvent) => {
+    if (e.button === 3 || e.button === 4)
+      return
     if (!canSendInput()) {
       pressed.delete(e.button)
       return

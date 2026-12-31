@@ -1,11 +1,12 @@
 import type { Component, ParentComponent } from 'solid-js'
 import type { ClassifiedEntry } from './chatEntryCache'
 import type { ChatRowItem } from './chatRowItem'
+import type { SeekOutcome } from './chatSeek'
 import type { MessageBubbleHost } from './MessageBubble'
 import type { MessageContextResolver } from './messageContextResolver'
 import type { MessageUiKey } from './messageUiKeys'
 import type { RenderReadiness } from './renderReadiness'
-import type { StepTarget } from './timeline/chatNavigator'
+import type { ChatNavigatorDeps, StepTarget } from './timeline/chatNavigator'
 import type { ChatTimelineSource } from './timeline/createChatTimeline'
 import type { EpisodeHeaderNavigation } from './timeline/EpisodeHeader'
 import type { ReadPositionDeps, StoredReadPosition } from './timeline/readPosition'
@@ -24,6 +25,7 @@ import type { LiveCompaction } from '~/stores/chatCompaction'
 import type { GoalSurface } from '~/stores/chatGoal'
 
 import type { LandingRefillPages, ViewportHistoryIntent } from '~/stores/chatTypes'
+import type { ChatHistoryPosition } from '~/stores/navigationHistory.types'
 import type { AgentRestartAction, ArtifactViewMode } from '~/stores/tab.types'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
@@ -149,6 +151,8 @@ function readSpacerInset(listEl: HTMLElement): number {
   return (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.rowGap) || 0)
 }
 
+export { chatHistoryPositionToSavedScroll, savedScrollToChatHistoryPosition } from '~/stores/navigationHistory.types'
+
 /** Imperative scroll API published by ChatView via `onScrollApiReady`. */
 export interface ChatScrollApi {
   noteScrollRange: () => void
@@ -162,6 +166,7 @@ export interface ChatScrollApi {
   isOutlineOpen: () => boolean
   navigateBack: () => void
   jumpToMessage?: (seq: bigint, messageId: string) => Promise<'found' | 'missing' | 'interrupted'>
+  seekFromHistory?: (position: ChatHistoryPosition, signal: AbortSignal) => Promise<SeekOutcome>
   noteReaderInput: () => void
 }
 
@@ -325,6 +330,8 @@ interface ChatViewProps {
   /** Draft comment ID to highlight/open after jumping from the Review Drawer. */
   focusedDraftCommentId?: string | undefined
   onFocusedDraftCommentHandled?: (() => void) | undefined
+  /** Optional global history bridge for layered chat origin backing and jump reporting. */
+  globalHistory?: Pick<ChatNavigatorDeps, 'getExternalOrigin' | 'setExternalOrigin' | 'onJumpCommitted' | 'jumpToExternalOrigin'> | undefined
 }
 
 /**
@@ -1405,6 +1412,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     returnPoint: () => readPosition.returnPoint(),
     virt,
     scroll,
+    globalHistory: {
+      getExternalOrigin: () => props.globalHistory?.getExternalOrigin?.(),
+      setExternalOrigin: origin => props.globalHistory?.setExternalOrigin?.(origin),
+      onJumpCommitted: (before, after, cause) => props.globalHistory?.onJumpCommitted?.(before, after, cause),
+      jumpToExternalOrigin: () => props.globalHistory?.jumpToExternalOrigin?.() ?? false,
+    },
   })
   computeSeenSeq = timeline.computeSeenSeq
 
@@ -1673,6 +1686,21 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         return loadedRows.exactId?.(seq) === messageId
           ? 'interrupted'
           : 'missing'
+      },
+      seekFromHistory: async (position, signal) => {
+        if (signal.aborted)
+          return 'failed'
+        switch (position.kind) {
+          case 'tail':
+            return scroll.jumpToTail(signal)
+          case 'anchor':
+            return scroll.jumpToAnchor({
+              seq: BigInt(position.seq),
+              offsetWithinRow: position.offsetWithinRow,
+            }, signal)
+          case 'message':
+            return scroll.jumpToSeq(BigInt(position.seq), undefined, undefined, signal)
+        }
       },
       noteReaderInput: () => {
         readPosition.noteInput()

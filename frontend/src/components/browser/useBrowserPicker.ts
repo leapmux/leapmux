@@ -9,7 +9,6 @@ import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
 import { randomUUID } from '~/lib/idGenerator'
 import { sendAgentInput } from '~/lib/sendAgentInput'
-import { registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { formatPickMessage, pickAttachments } from './browserPick'
 
 /** A pick that the popover shows, and the page that it was made on. */
@@ -221,14 +220,12 @@ export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerCo
     el.addEventListener('keyup', onKeyUpCapture, true)
     el.addEventListener('focusout', onFocusOut)
     window.addEventListener('blur', resetSwallowedEscape)
-    const unregister = registerBrowserPane(el, { toggleElementPicker: togglePicker })
     onCleanup(() => {
       swallowedEscape = false
       el.removeEventListener('keydown', onKeyDownCapture, true)
       el.removeEventListener('keyup', onKeyUpCapture, true)
       el.removeEventListener('focusout', onFocusOut)
       window.removeEventListener('blur', resetSwallowedEscape)
-      unregister()
     })
   })
 

@@ -7,6 +7,7 @@ import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { UsageAccountFilterSchema, UsageFilterSchema, UsagePriceOverride } from '~/generated/proto/leapmux/v1/usage_pb'
 import type { UsagePaceMode } from '~/lib/browserPreferences'
 import type { MergedUsageOverview } from '~/lib/usageAggregation'
+import type { UsageHistoryHandle } from '~/stores/navigationHistory.types'
 import type { UsageViewMode } from '~/stores/tab.types'
 import type { TabMetadataStore, UsageModeRequest } from '~/stores/tabMetadata.store'
 import type { UsageStore, UsageWorkerTarget, WorkerUsageSessionItem } from '~/stores/usage.store'
@@ -65,6 +66,10 @@ export interface UsageTabViewProps {
   store?: UsageStore | undefined
   /** Optional clock provider for deterministic tests. */
   now?: (() => Date) | undefined
+  /** Called when the user switches Usage mode via pills or the Limits jump button. */
+  onModeChange?: ((mode: UsageViewMode) => void) | undefined
+  /** Register an imperative handle for local history capture and restore. */
+  onRegisterHistoryHandle?: ((handle: UsageHistoryHandle | undefined) => void) | undefined
 }
 
 const MODE_OPTIONS = [
@@ -159,6 +164,34 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
   const initialCustomStart = new Date(initialToday.getFullYear(), initialToday.getMonth(), 1)
 
   const [mode, setMode] = createSignal<UsageViewMode>('overview')
+  let restoringFromHistory = false
+  const selectUserMode = (next: UsageViewMode) => {
+    if (next === mode())
+      return
+    setMode(next)
+    if (!restoringFromHistory)
+      props.onModeChange?.(next)
+  }
+
+  createEffect(() => {
+    const register = props.onRegisterHistoryHandle
+    if (!register)
+      return
+    const handle: UsageHistoryHandle = {
+      capture: () => ({ kind: 'usage', mode: mode() }),
+      restore: (sub) => {
+        restoringFromHistory = true
+        try {
+          setMode(sub.mode)
+        }
+        finally {
+          restoringFromHistory = false
+        }
+      },
+    }
+    register(handle)
+    onCleanup(() => register(undefined))
+  })
   const [range, setRange] = createSignal<UsageRangePreset>('30d')
   const [customStart, setCustomStart] = createSignal(formatLocalYmd(initialCustomStart))
   const [customEnd, setCustomEnd] = createSignal(formatLocalYmd(initialToday))
@@ -812,7 +845,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
               label="Dashboard mode"
               options={MODE_OPTIONS}
               selectedKey={mode()}
-              onSelect={setMode}
+              onSelect={selectUserMode}
               small
             />
             <Show when={mode() !== 'limits'}>
@@ -1006,7 +1039,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
             hiddenSeries={hiddenSeries()}
             onToggleSeries={toggleSeries}
             onSelectProvider={p => setProviderFilter(p === null ? [] : [String(p)])}
-            onJumpToLimits={() => setMode('limits')}
+            onJumpToLimits={() => selectUserMode('limits')}
             onOpenPriceOverride={m => void handleOpenPriceOverride(m)}
           />
         </Show>

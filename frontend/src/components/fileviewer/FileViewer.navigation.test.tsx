@@ -981,4 +981,44 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
     })
     view.unmount()
   })
+
+  it('captures and restores local history sub-locations via negative nonces without mutating tab displayMode', async () => {
+    const md = '# Intro\n\nBody text\n\n## Details\n\nMore text\n'
+    readFileImpl.mockResolvedValueOnce(textResp(md))
+    const onDisplayModeChange = vi.fn()
+    const [visible, setVisible] = createSignal(true)
+    let handle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/doc.md"
+        displayMode="render"
+        onDisplayModeChange={onDisplayModeChange}
+        visible={visible()}
+        onRegisterHistoryHandle={(h) => { handle = h }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    expect(handle).toBeDefined()
+    expect(handle?.capture()).toMatchObject({ kind: 'file', filePath: '/repo/doc.md' })
+
+    // Restoring a lineRange on Markdown in render mode must NEVER call onDisplayModeChange (no Hub presentation mutation).
+    handle?.restore({ kind: 'file', filePath: '/repo/doc.md', lineRange: { startLine: 5, endLine: 5 } })
+    await settleWorkerReplies()
+    expect(onDisplayModeChange).not.toHaveBeenCalled()
+
+    // Restoring a fragment highlights the anchor locally.
+    handle?.restore({ kind: 'file', filePath: '/repo/doc.md', fragment: 'details' })
+    await waitFor(() => {
+      expect(view.container.querySelector(`h2[data-md-anchor="details"][${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).not.toBeNull()
+    })
+    expect(onDisplayModeChange).not.toHaveBeenCalled()
+
+    // While hidden, capture() returns undefined so hidden tabs never overwrite anchors with zeroed DOM metrics.
+    setVisible(false)
+    expect(handle?.capture()).toBeUndefined()
+    view.unmount()
+  })
 })

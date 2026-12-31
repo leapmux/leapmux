@@ -7,6 +7,7 @@ import type { StartWorkspaceArgs } from '~/components/shell/useWorkspaceCreation
 import type { UserKeybindingOverride } from '~/lib/shortcuts/types'
 import type { StripItem } from '~/stores/draftStrip'
 import type { createLayoutStore, SplitOrientation } from '~/stores/layout.store'
+import type { NavigationCause, NavigationTriggerSource } from '~/stores/navigationHistory.types'
 import type { QuakeKey } from '~/stores/quakeTerminal.store'
 import type { Tab } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
@@ -15,9 +16,10 @@ import { createEffect, onCleanup } from 'solid-js'
 import { newAutomation } from '~/components/automation/automationShell'
 import { openMemory } from '~/components/memory/memoryShell'
 import { focusTabBarAfterClose } from '~/components/shell/tileLifecycle'
-import { openPreferences } from '~/components/shell/UserMenuState'
+import { closePreferences, isPreferencesTopmostDialog, openPreferences } from '~/components/shell/UserMenuState'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { dispatchHostHistoryStep } from '~/hooks/historyHostGuard'
 import { launchExternalApp, loadExternalApps, resolvePreferredExternalApp } from '~/lib/externalApps'
 import { refreshDialogFileTree, refreshFileTree, toggleHiddenFiles } from '~/lib/fileTreeOps'
 import { registerCommand } from '~/lib/shortcuts/commands'
@@ -54,6 +56,13 @@ export interface UseShortcutsProps {
   onLocateActiveTab?: () => void
   onNextAttentionTab?: () => void
   onOpenCommandPalette?: () => void
+  navigationHistory?: {
+    goBack: (source: NavigationTriggerSource, event?: KeyboardEvent | MouseEvent) => boolean
+    goForward: (source: NavigationTriggerSource, event?: KeyboardEvent | MouseEvent) => boolean
+    requestOpenHistoryPopover: () => void
+    withCause: <T>(cause: NavigationCause, fn: () => T) => T
+    captureDeparting?: () => void
+  } | undefined
   /** Whether two quick taps of Shift open the command palette. */
   doubleTapShift?: Accessor<boolean>
   activeTabType: Accessor<TabType | null>
@@ -275,6 +284,58 @@ export function useShortcuts(props: UseShortcutsProps): void {
   cmd('app.toggleRightSidebar', 'Toggle Right Sidebar', toggleRightSidebar, 'Layout')
   cmd('app.locateActiveTab', 'Locate Active Tab', () => props.onLocateActiveTab?.(), 'Tab')
   cmd('app.nextAttentionTab', 'Jump to Next Tab Needing Attention', () => props.onNextAttentionTab?.(), 'Tab')
+  if (props.navigationHistory) {
+    const navHistory = props.navigationHistory
+    const menuGuardCallbacks = {
+      onBack: () => { navHistory.goBack('menu') },
+      onForward: () => { navHistory.goForward('menu') },
+      onClosePreferences: closePreferences,
+      isPreferencesTopmost: isPreferencesTopmostDialog,
+    }
+    cleanups.push(registerCommand({
+      id: 'app.goBack',
+      title: 'Go Back',
+      category: 'Navigation',
+      paletteAvailable: () => true,
+      handler: (invocation) => {
+        if (invocation?.source === 'keyboard') {
+          navHistory.goBack('keyboard', invocation.event)
+        }
+        else if (invocation?.source === 'menu') {
+          dispatchHostHistoryStep('back', undefined, menuGuardCallbacks)
+        }
+        else {
+          navHistory.goBack('palette')
+        }
+      },
+    }))
+    cleanups.push(registerCommand({
+      id: 'app.goForward',
+      title: 'Go Forward',
+      category: 'Navigation',
+      paletteAvailable: () => true,
+      handler: (invocation) => {
+        if (invocation?.source === 'keyboard') {
+          navHistory.goForward('keyboard', invocation.event)
+        }
+        else if (invocation?.source === 'menu') {
+          dispatchHostHistoryStep('forward', undefined, menuGuardCallbacks)
+        }
+        else {
+          navHistory.goForward('palette')
+        }
+      },
+    }))
+    cleanups.push(registerCommand({
+      id: 'app.showNavigationHistory',
+      title: 'Show Navigation History\u2026',
+      category: 'Navigation',
+      paletteAvailable: () => true,
+      handler: () => {
+        navHistory.requestOpenHistoryPopover()
+      },
+    }))
+  }
   cmd('app.commandPalette', 'Command Palette', () => props.onOpenCommandPalette?.(), 'App')
   createEffect(() => {
     if (props.doubleTapShift?.()) {
@@ -329,15 +390,24 @@ export function useShortcuts(props: UseShortcutsProps): void {
     return tabs.map(tab => ({ kind: 'crdt', tab }))
   }
 
-  function selectItem(target: StripItem | undefined) {
-    if (target?.kind === 'draft')
-      props.launcher?.drafts.selectDraft(target.draft.id)
-    else if (target)
-      tabOps.handleTabSelect(target.tab)
+  function selectItem(target: StripItem | undefined, cause?: NavigationCause) {
+    const run = () => {
+      if (target?.kind === 'draft') {
+        props.navigationHistory?.captureDeparting?.()
+        props.launcher?.drafts.selectDraft(target.draft.id)
+      }
+      else if (target) {
+        tabOps.handleTabSelect(target.tab)
+      }
+    }
+    if (cause && props.navigationHistory)
+      props.navigationHistory.withCause(cause, run)
+    else
+      run()
   }
 
   for (let i = 1; i <= 9; i++)
-    cmd(`app.switchToTab${i}`, `Switch to Tab ${i}`, () => selectItem(getVisibleTabs()[i - 1]), 'Tab')
+    cmd(`app.switchToTab${i}`, `Switch to Tab ${i}`, () => selectItem(getVisibleTabs()[i - 1], 'cycle'), 'Tab')
 
   function navigateTab(direction: -1 | 1) {
     const tabs = getVisibleTabs()
@@ -357,7 +427,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
           ? 0
           : tabs.length - 1)
       : (idx + direction + tabs.length) % tabs.length
-    selectItem(tabs[nextIdx])
+    selectItem(tabs[nextIdx], 'cycle')
   }
 
   cmd('app.previousTab', 'Previous Tab', () => navigateTab(-1), 'Tab')

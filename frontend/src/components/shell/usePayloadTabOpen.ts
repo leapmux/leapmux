@@ -50,6 +50,8 @@ interface UsePayloadTabOpenDeps {
   onlineWorkerIds?: (() => ReadonlySet<string>) | undefined
   onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
   onFocusExistingTab?: (() => void) | undefined
+  /** Called when a file open or jump carries a semantic target (`lineRange` / `fragment`). */
+  onFileNavigationTarget?: ((tab: FileTab, target: FileNavigationRequest) => void) | undefined
 }
 
 export function tabArtifactAddress(artifactId: string, revisionId: string, tabId: string) {
@@ -117,6 +119,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     isWorkspaceArchived,
     onArchivedPreview,
     onFocusExistingTab,
+    onFileNavigationTarget,
   } = deps
 
   type FileModes = ReturnType<typeof initialFileModes>
@@ -366,6 +369,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         : {}),
       parentTabId: open.parentTabId,
       onObserved: (tab) => {
+        if (tab?.type === TabType.FILE && open.metadataPatch?.fileTarget)
+          onFileNavigationTarget?.(tab, open.metadataPatch.fileTarget)
         for (const observer of observers)
           observer.onObserved?.(tab)
       },
@@ -958,6 +963,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
           ? nextModes
           : undefined,
     )
+    if (nextTarget !== undefined)
+      onFileNavigationTarget?.(tab, nextTarget)
     observer?.onObserved?.(tab)
     return true
   }

@@ -48,10 +48,21 @@ describe('buildCommandRows', () => {
   })
 
   it('includes default-bound commands that are not registered, titled by id', () => {
-    const rows = buildCommandRows(WORKSPACE_KEYBINDINGS, [], [])
+    const rows = buildCommandRows(WORKSPACE_KEYBINDINGS, [], [], 'linux', { isDesktop: false, isFirefoxWeb: false })
     const prev = rows.find(r => r.command === 'app.previousTab')
     expect(prev?.title).toBe('app.previousTab')
-    expect(keysOf(prev)).toEqual(['$mod+BracketLeft', '$mod+PageUp'])
+    expect(keysOf(prev)).toEqual(['$mod+Shift+BracketLeft', '$mod+PageUp'])
+  })
+
+  it('hides Desktop-only Control+Tab on Web and BrowserBack on Firefox Web', () => {
+    const webLinux = buildCommandRows(WORKSPACE_KEYBINDINGS, [], [], 'linux', { isDesktop: false, isFirefoxWeb: false })
+    const desktopLinux = buildCommandRows(WORKSPACE_KEYBINDINGS, [], [], 'linux', { isDesktop: true, isFirefoxWeb: false })
+    const firefoxWeb = buildCommandRows(WORKSPACE_KEYBINDINGS, [], [], 'linux', { isDesktop: false, isFirefoxWeb: true })
+
+    expect(keysOf(webLinux.find(r => r.command === 'app.nextTab'))).toEqual(['$mod+Shift+BracketRight', '$mod+PageDown'])
+    expect(keysOf(desktopLinux.find(r => r.command === 'app.nextTab'))).toEqual(['$mod+Shift+BracketRight', '$mod+PageDown', 'Control+Tab'])
+    expect(keysOf(webLinux.find(r => r.command === 'app.goBack'))).toEqual(['Alt+ArrowLeft', 'BrowserBack'])
+    expect(keysOf(firefoxWeb.find(r => r.command === 'app.goBack'))).toEqual(['Alt+ArrowLeft'])
   })
 
   /**
@@ -267,14 +278,18 @@ describe('KeybindingsControl', () => {
     await waitFor(() => expect(screen.getByTestId('keybinding-capture-app.openPreferences')).toBeTruthy())
 
     // app.openPreferences has no when-clause; so does app.previousTab, the
-    // default holder of $mod+BracketLeft — a genuine same-context conflict.
+    // default holder of $mod+Shift+BracketLeft — a genuine same-context conflict.
     const mac = getPlatform() === 'mac'
-    keydown({ key: '[', code: 'BracketLeft', [mac ? 'metaKey' : 'ctrlKey']: true })
+    keydown({ key: '{', code: 'BracketLeft', shiftKey: true, [mac ? 'metaKey' : 'ctrlKey']: true })
     await waitFor(() => expect(screen.getByTestId('keybinding-error').textContent).toContain('app.previousTab'))
     expect(updateUserSetting).not.toHaveBeenCalled()
   })
 
   it('refuses a key that a default spells with another name', async () => {
+    ;(window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    onTestFinished(() => {
+      delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+    })
     renderControl()
     await waitFor(() => expect(screen.getByText('New Agent')).toBeTruthy())
     // Every zoom key has the condition `isDesktop`, so record it for Quit, which has it also.
@@ -294,6 +309,10 @@ describe('KeybindingsControl', () => {
   })
 
   it('shows each key of a command, and replaces only the clicked one', async () => {
+    ;(window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    onTestFinished(() => {
+      delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+    })
     renderControl()
     await waitFor(() => expect(screen.getByText('New Agent')).toBeTruthy())
     const keys = () => screen.getAllByTestId('keybinding-app.openWebInspector')
@@ -317,6 +336,10 @@ describe('KeybindingsControl', () => {
   })
 
   it('writes nothing when the person records the key that is already there', async () => {
+    ;(window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    onTestFinished(() => {
+      delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+    })
     renderControl()
     await waitFor(() => expect(screen.getByText('New Agent')).toBeTruthy())
     fireEvent.click(screen.getAllByTestId('keybinding-app.openWebInspector')[1]!)

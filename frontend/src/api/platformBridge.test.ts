@@ -32,7 +32,7 @@ import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setElevationPrompter } from '~/lib/elevationPrompt'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
-import { DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen, windowSetTitle } from './platformBridge'
+import { DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, GO_BACK_MENU_ID, GO_FORWARD_MENU_ID, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, setMenuItemEnabled, windowExitFullscreen, windowSetTitle } from './platformBridge'
 import { decodeProxyResponse as decodeProxyResponseEnvelope } from './proxyResponse'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
@@ -4445,5 +4445,35 @@ describe('platformBridge getRelaySeqFloors', () => {
       return null
     })
     await expect(platformBridge.getRelaySeqFloors()).resolves.toBeNull()
+  })
+})
+
+describe('setMenuItemEnabled', () => {
+  afterEach(() => {
+    clearMocks()
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  })
+
+  it('invokes set_menu_item_enabled with itemId and enabled inside Tauri', async () => {
+    const calls: Array<{ cmd: string, args: unknown }> = []
+    mockWindows('main')
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args })
+      return null
+    })
+
+    setMenuItemEnabled(GO_BACK_MENU_ID, true)
+    setMenuItemEnabled(GO_FORWARD_MENU_ID, false)
+    await vi.waitFor(() => expect(calls).toHaveLength(2))
+
+    expect(calls).toEqual([
+      { cmd: 'set_menu_item_enabled', args: { itemId: 'go_back', enabled: true } },
+      { cmd: 'set_menu_item_enabled', args: { itemId: 'go_forward', enabled: false } },
+    ])
+  })
+
+  it('is a no-op outside the Tauri app', () => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+    expect(() => setMenuItemEnabled(GO_BACK_MENU_ID, true)).not.toThrow()
   })
 })

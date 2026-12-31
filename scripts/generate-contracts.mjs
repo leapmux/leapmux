@@ -3233,6 +3233,8 @@ export const DESKTOP_RS_EVENT_NAMES = {
   menuShowPreferences: 'EVENT_MENU_SHOW_PREFERENCES',
   menuShowDeveloperTools: 'EVENT_MENU_SHOW_DEVELOPER_TOOLS',
   menuShowTroubleshooting: 'EVENT_MENU_SHOW_TROUBLESHOOTING',
+  menuGoBack: 'EVENT_MENU_GO_BACK',
+  menuGoForward: 'EVENT_MENU_GO_FORWARD',
   tunnelsChanged: 'EVENT_TUNNELS_CHANGED',
   localWorkerStatusChanged: 'EVENT_LOCAL_WORKER_STATUS_CHANGED',
   appConfirmQuit: 'EVENT_APP_CONFIRM_QUIT',
@@ -3245,7 +3247,14 @@ export const DESKTOP_RS_EVENT_NAMES = {
 // #[cfg(target_os = "macos")] code (the native app menu; Linux and Windows
 // render the menu in the webview). Their consts carry a non-macOS
 // dead_code allow so `cargo clippy -D warnings` stays green off macOS.
-export const DESKTOP_RS_MACOS_ONLY_EVENTS = new Set(['menuShowAbout', 'menuShowPreferences', 'menuShowDeveloperTools', 'menuShowTroubleshooting'])
+export const DESKTOP_RS_MACOS_ONLY_EVENTS = new Set([
+  'menuShowAbout',
+  'menuShowPreferences',
+  'menuShowDeveloperTools',
+  'menuShowTroubleshooting',
+  'menuGoBack',
+  'menuGoForward',
+])
 
 export const DESKTOP_TS_EVENT_NAMES = {
   sidecarLog: 'TAURI_EVENT_SIDECAR_LOG',
@@ -3254,6 +3263,8 @@ export const DESKTOP_TS_EVENT_NAMES = {
   menuShowPreferences: 'TAURI_EVENT_MENU_SHOW_PREFERENCES',
   menuShowDeveloperTools: 'TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS',
   menuShowTroubleshooting: 'TAURI_EVENT_MENU_SHOW_TROUBLESHOOTING',
+  menuGoBack: 'TAURI_EVENT_MENU_GO_BACK',
+  menuGoForward: 'TAURI_EVENT_MENU_GO_FORWARD',
   tunnelsChanged: 'TAURI_EVENT_TUNNELS_CHANGED',
   localWorkerStatusChanged: 'TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED',
   appConfirmQuit: 'TAURI_EVENT_APP_CONFIRM_QUIT',

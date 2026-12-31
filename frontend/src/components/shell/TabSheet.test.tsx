@@ -100,4 +100,35 @@ describe('TabSheet', () => {
     ))
     expect(screen.getByTestId('tab-sheet-title')).toHaveTextContent(expected)
   })
+
+  it('renders header Back and Forward arrows when navigation is provided and closes sheet before navigating', () => {
+    const onClose = vi.fn()
+    const onGoBack = vi.fn()
+    const onGoForward = vi.fn()
+
+    render(() => (
+      <TabSheet
+        open={() => true}
+        onClose={onClose}
+        tabCount={() => 2}
+        navigation={{
+          canGoBack: () => true,
+          canGoForward: () => false,
+          onGoBack,
+          onGoForward,
+        }}
+      >
+        <button type="button" role="tab" aria-selected="true">Alpha</button>
+      </TabSheet>
+    ))
+
+    const back = screen.getByTestId('tab-sheet-back') as HTMLButtonElement
+    const forward = screen.getByTestId('tab-sheet-forward') as HTMLButtonElement
+    expect(back.disabled).toBe(false)
+    expect(forward.disabled).toBe(true)
+
+    fireEvent.click(back)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onGoBack).toHaveBeenCalledTimes(1)
+  })
 })

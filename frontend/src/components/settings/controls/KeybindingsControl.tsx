@@ -1,8 +1,9 @@
 import type { Component, JSX } from 'solid-js'
-import type { Keybinding, Platform, UserKeybindingOverride } from '~/lib/shortcuts/types'
+import type { ContextValue, Keybinding, Platform, UserKeybindingOverride } from '~/lib/shortcuts/types'
 import Plus from 'lucide-solid/icons/plus'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from 'solid-js'
+import { isTauriApp } from '~/api/platformBridge'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -13,7 +14,7 @@ import { canSatisfyWhen, sameWhen } from '~/lib/shortcuts/context'
 import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { keyPressMatches, mergeKeybindings, physicalKeyAliasFor, suspendBindings, withCommandKeys } from '~/lib/shortcuts/keybindings'
-import { getPlatform } from '~/lib/shortcuts/platform'
+import { getPlatform, isFirefox } from '~/lib/shortcuts/platform'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './KeybindingsControl.css'
 import { removeButton } from './StringListControl.css'
@@ -50,21 +51,37 @@ function groupByCommand(bindings: readonly Keybinding[]): Map<string, Keybinding
   return groups
 }
 
+export interface CommandRowEnv {
+  isDesktop?: boolean
+  isFirefoxWeb?: boolean
+}
+
+function fixedContextFor(platform: Platform, env?: CommandRowEnv): Record<string, ContextValue> {
+  const ctx: Record<string, ContextValue> = { platform }
+  if (env?.isDesktop !== undefined)
+    ctx.isDesktop = env.isDesktop
+  if (env?.isFirefoxWeb !== undefined)
+    ctx.isFirefoxWeb = env.isFirefoxWeb
+  return ctx
+}
+
 /**
  * Build the merged command table: every registered command plus any default
  * binding whose command is not (yet) registered, each with its effective keys
  * and whether an override customizes it. Pure, for testing.
  *
- * A command whose keys all belong to another platform has no row, such as the
- * line navigation of a terminal, which exists on macOS only.
+ * A command whose keys all belong to another platform or environment has no
+ * row, such as the line navigation of a terminal, which exists on macOS only.
  */
 export function buildCommandRows(
   defaults: readonly Keybinding[],
   overrides: readonly UserKeybindingOverride[],
   registered: { id: string, title: string, category?: string }[],
   platform: Platform = getPlatform(),
+  env?: CommandRowEnv,
 ): CommandRow[] {
-  const runsHere = (b: Keybinding) => canSatisfyWhen(b.when, { platform })
+  const fixedContext = fixedContextFor(platform, env)
+  const runsHere = (b: Keybinding) => canSatisfyWhen(b.when, fixedContext)
   const commands = new Map<string, { title: string, category: string }>()
   for (const d of defaults)
     commands.set(d.command, { title: d.command, category: 'Other' })
@@ -196,7 +213,14 @@ export const KeybindingsControl: Component = () => {
   const [error, setError] = createSignal<{ command: string, message: string } | null>(null)
   let tableBody: HTMLTableSectionElement | undefined
 
-  const rows = createMemo(() => buildCommandRows(ALL_DEFAULTS, prefs.customKeybindings(), getAllCommands()))
+  const env = (): CommandRowEnv => {
+    const desktop = isTauriApp()
+    return {
+      isDesktop: desktop,
+      isFirefoxWeb: !desktop && isFirefox(),
+    }
+  }
+  const rows = createMemo(() => buildCommandRows(ALL_DEFAULTS, prefs.customKeybindings(), getAllCommands(), getPlatform(), env()))
 
   let writeSequence = 0
   const write = (command: string, next: UserKeybindingOverride[]) => {
@@ -275,9 +299,7 @@ export const KeybindingsControl: Component = () => {
       const held = r.bindings[k.index]
       return held !== replaced
         && (k.key === chord || keyPressMatches(e, k.key))
-        && (r.command === command || sameWhen(held?.when, when, {
-          platform: getPlatform(),
-        }))
+        && (r.command === command || sameWhen(held?.when, when, fixedContextFor(getPlatform(), env())))
     }))
     if (holder) {
       setError({ command, message: `“${formatShortcut(chord)}” is already bound to ${holder.title}` })

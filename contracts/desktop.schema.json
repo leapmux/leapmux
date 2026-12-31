@@ -40,7 +40,7 @@
     "tauriEvents": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["sidecarLog", "browserAuthResult", "menuShowAbout", "menuShowPreferences", "menuShowDeveloperTools", "menuShowTroubleshooting", "tunnelsChanged", "localWorkerStatusChanged", "appConfirmQuit", "sshAuthPrompt", "sshAuthPromptClosed", "sshAuthStateChanged"],
+      "required": ["sidecarLog", "browserAuthResult", "menuShowAbout", "menuShowPreferences", "menuShowDeveloperTools", "menuShowTroubleshooting", "menuGoBack", "menuGoForward", "tunnelsChanged", "localWorkerStatusChanged", "appConfirmQuit", "sshAuthPrompt", "sshAuthPromptClosed", "sshAuthStateChanged"],
       "properties": {
         "sidecarLog": { "$ref": "#/$defs/tauriEvent" },
         "browserAuthResult": { "$ref": "#/$defs/tauriEvent" },
@@ -48,6 +48,8 @@
         "menuShowPreferences": { "$ref": "#/$defs/tauriEvent" },
         "menuShowDeveloperTools": { "$ref": "#/$defs/tauriEvent" },
         "menuShowTroubleshooting": { "$ref": "#/$defs/tauriEvent" },
+        "menuGoBack": { "$ref": "#/$defs/tauriEvent" },
+        "menuGoForward": { "$ref": "#/$defs/tauriEvent" },
         "tunnelsChanged": { "$ref": "#/$defs/tauriEvent" },
         "localWorkerStatusChanged": { "$ref": "#/$defs/tauriEvent" },
         "appConfirmQuit": { "$ref": "#/$defs/tauriEvent" },

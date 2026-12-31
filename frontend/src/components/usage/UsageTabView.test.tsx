@@ -1590,6 +1590,35 @@ describe('UsageTabView', () => {
       vi.useRealTimers()
     }
   })
+
+  it('captures and restores usage mode locally without re-emitting onModeChange', async () => {
+    const { store, workers } = setupHarness()
+    const onModeChange = vi.fn()
+    let handle: import('~/stores/navigationHistory.types').UsageHistoryHandle | undefined
+
+    render(withPreferences(() => (
+      <UsageTabView
+        tabId="usage-1"
+        visible={true}
+        workers={workers}
+        store={store}
+        onModeChange={onModeChange}
+        onRegisterHistoryHandle={(h) => { handle = h }}
+      />
+    )))
+
+    expect(handle?.capture()).toEqual({ kind: 'usage', mode: 'overview' })
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Limits' }))
+    expect(onModeChange).toHaveBeenCalledWith('limits')
+    expect(handle?.capture()).toEqual({ kind: 'usage', mode: 'limits' })
+
+    onModeChange.mockClear()
+    handle?.restore({ kind: 'usage', mode: 'sessions' })
+    expect(onModeChange).not.toHaveBeenCalled()
+    expect(handle?.capture()).toEqual({ kind: 'usage', mode: 'sessions' })
+    expect(screen.getByRole('radio', { name: 'Sessions' })).toHaveAttribute('aria-checked', 'true')
+  })
 })
 
 describe('UsageQuotaMeter', () => {

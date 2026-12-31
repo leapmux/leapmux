@@ -1,11 +1,17 @@
 export type Platform = 'mac' | 'windows' | 'linux'
 export type ContextValue = string | boolean | number | undefined
 
+export type CommandInvocation
+  = | { source: 'keyboard', event: KeyboardEvent }
+    | { source: 'palette' | 'menu' | 'programmatic' }
+
 export interface Command {
   id: string
   title: string
   category?: string
-  handler: () => void | Promise<void>
+  handler: (invocation?: CommandInvocation) => void | Promise<void>
+  /** Override Command Palette availability independently of current-focus keybindings. */
+  paletteAvailable?: () => boolean
 }
 
 export interface Keybinding {

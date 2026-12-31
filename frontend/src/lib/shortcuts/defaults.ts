@@ -63,12 +63,32 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: 'Alt+9', command: 'app.switchToTab9', when: 'platform != "mac"' },
 
   // Tab navigation
-  { key: '$mod+BracketLeft', command: 'app.previousTab' },
-  { key: '$mod+BracketRight', command: 'app.nextTab' },
+  { key: '$mod+Shift+BracketLeft', command: 'app.previousTab' },
+  { key: '$mod+Shift+BracketRight', command: 'app.nextTab' },
   { key: '$mod+PageUp', command: 'app.previousTab' },
   { key: '$mod+PageDown', command: 'app.nextTab' },
+  { key: 'Control+Shift+Tab', command: 'app.previousTab', when: 'isDesktop' },
+  { key: 'Control+Tab', command: 'app.nextTab', when: 'isDesktop' },
   { key: '$mod+Shift+a', command: 'app.nextAttentionTab', when: '!dialogOpen' },
   { key: '$mod+Shift+p', command: 'app.commandPalette', when: '!dialogOpen && !browserFocused' },
+
+  // Global navigation history
+  // First entry for each command is a platform-neutral empty-key template so
+  // user overrides inherit `!dialogOpen`. Never gate on canGoBack/canGoForward:
+  // an unresolved chord would skip preventDefault() and let the host browser leave `/`.
+  { key: '', command: 'app.goBack', when: '!dialogOpen' },
+  { key: '$mod+BracketLeft', command: 'app.goBack', when: 'platform == "mac" && !dialogOpen' },
+  { key: '$mod+ArrowLeft', command: 'app.goBack', when: 'platform == "mac" && !inputFocused && !editorFocused && !terminalFocused && !dialogOpen' },
+  { key: 'Control+Minus', command: 'app.goBack', when: 'platform == "mac" && !terminalFocused && !dialogOpen' },
+  { key: 'Alt+ArrowLeft', command: 'app.goBack', when: 'platform != "mac" && !terminalFocused && !dialogOpen' },
+  { key: 'BrowserBack', command: 'app.goBack', when: '!dialogOpen && !isFirefoxWeb' },
+  { key: '', command: 'app.goForward', when: '!dialogOpen' },
+  { key: '$mod+BracketRight', command: 'app.goForward', when: 'platform == "mac" && !dialogOpen' },
+  { key: '$mod+ArrowRight', command: 'app.goForward', when: 'platform == "mac" && !inputFocused && !editorFocused && !terminalFocused && !dialogOpen' },
+  { key: 'Control+Shift+Minus', command: 'app.goForward', when: 'platform == "mac" && !terminalFocused && !dialogOpen' },
+  { key: 'Alt+ArrowRight', command: 'app.goForward', when: 'platform != "mac" && !terminalFocused && !dialogOpen' },
+  { key: 'BrowserForward', command: 'app.goForward', when: '!dialogOpen && !isFirefoxWeb' },
+  { key: '', command: 'app.showNavigationHistory', when: '!dialogOpen' },
 
   // Page scrolling
   { key: 'Alt+PageUp', command: 'app.scrollActiveTabPageUp', when: '!dialogOpen' },
@@ -86,8 +106,8 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   // Layout
   { key: '$mod+Backslash', command: 'app.splitTileHorizontal' },
   { key: '$mod+Shift+Backslash', command: 'app.splitTileVertical' },
-  { key: '$mod+Shift+BracketLeft', command: 'app.toggleLeftSidebar' },
-  { key: '$mod+Shift+BracketRight', command: 'app.toggleRightSidebar' },
+  { key: '$mod+Alt+BracketLeft', command: 'app.toggleLeftSidebar' },
+  { key: '$mod+Alt+BracketRight', command: 'app.toggleRightSidebar' },
 
   // Preferences
   { key: '$mod+Comma', command: 'app.openPreferences' },

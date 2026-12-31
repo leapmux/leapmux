@@ -390,6 +390,38 @@ describe('CustomTitlebar title text', () => {
     expect(titleEl).toHaveTextContent('LeapMux Web')
     expect(titleEl.textContent).toBe(document.title)
   })
+
+  it('renders navigation arrows between hamburger menu and drag region in workspace variant and omits them in minimal variant', () => {
+    const view = render(withPreferences(() => (
+      <CustomTitlebar
+        onToggleLeftSidebar={() => {}}
+        onToggleRightSidebar={() => {}}
+        leftSidebarVisible={true}
+        rightSidebarVisible={false}
+        navigation={{
+          canGoBack: () => true,
+          canGoForward: () => false,
+          backLabel: () => 'auth.go',
+          forwardLabel: () => undefined,
+          onBack: () => {},
+          onForward: () => {},
+          entries: () => ({ forward: [], current: undefined, back: [] }),
+          onJumpToVisit: () => {},
+        }}
+      />
+    )))
+
+    const menuTrigger = screen.getByTestId('app-menu-trigger')
+    const backBtn = screen.getByTestId('nav-back-button')
+    const titleEl = screen.getByTestId('titlebar-title')
+    expect(menuTrigger.compareDocumentPosition(backBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(backBtn.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    view.unmount()
+
+    renderMinimalTitlebar()
+    expect(screen.queryByTestId('nav-back-button')).toBeNull()
+    expect(screen.queryByTestId('nav-forward-button')).toBeNull()
+  })
 })
 
 describe('CustomTitlebar drafts trigger pill', () => {

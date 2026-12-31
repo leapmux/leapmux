@@ -19,7 +19,7 @@ This guide shows how to review the work of an agent like the work of a colleague
 Choose Branch in the Files section, and write a comment on lines of several files. The agent then reads all of your comments in one message.
 {{< /tip-of-the-day >}}
 
-1. Select the tab of the agent. The **Files** section on the right shows the folder of that agent. If the right sidebar is hidden, press `⇧⌘]` / `Ctrl+Shift+]`.
+1. Select the tab of the agent. The **Files** section on the right shows the folder of that agent. If the right sidebar is hidden, press `⌥⌘]` / `Ctrl+Alt+]`.
 2. Choose **Branch**. The list shows each file that differs from the base branch, such as `main`: the commits of the branch, the changes without a commit, and the new files.
 3. Click a file. Its diff opens in a tab. To see the chat at the same time, click **Split Vertically** on the tab bar. Right-click the file tab, choose **Move to Tile**, and select the empty tile.
 4. Drag down the line numbers of the lines that you want to discuss — including deleted and added lines together — and click **Comment** in the small toolbar. Write your comment in Markdown inside the inline card, optionally click **Attach File**, and click **Add Comment**. For example:
