@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1784,4 +1785,48 @@ func TestClaimReviewDraftComments_ReleasesOnAnySendFailure(t *testing.T) {
 	}), &leapmuxv1.ClaimReviewDraftCommentsResponse{})
 	assert.NotEmpty(t, retryClaim.GetClaimId())
 	f.release(retryClaim.GetClaimId())
+}
+
+func TestSaveReviewDraftCommentHelpers_RejectUnmintedOwner(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	anchor := &leapmuxv1.ReviewCommentAnchor{
+		Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+			ChatMessage: &leapmuxv1.ChatMessageAnchor{AgentId: "agent-1", AgentTitle: "Agent", MessageSeq: 1},
+		},
+	}
+
+	_, _, err := f.svc.saveNewReviewDraftComment(t.Context(), userid.UserID{}, "ws-unminted", &leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-unminted",
+			Anchor:      anchor,
+			Body:        "should fail",
+		},
+	}, contracts.MaxMessageSize)
+	statusErr, ok := errors.AsType[*reviewStatusError](err)
+	require.True(t, ok, "expected reviewStatusError, got %v", err)
+	assert.Equal(t, codes.PermissionDenied, statusErr.code)
+
+	_, _, alreadySent, err := f.svc.updateExistingReviewDraftComment(t.Context(), userid.UserID{}, "ws-unminted", &leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			Id:          "nonexistent",
+			WorkspaceId: "ws-unminted",
+			Anchor:      anchor,
+			Body:        "should fail",
+		},
+	}, contracts.MaxMessageSize, newTestWriter())
+	assert.False(t, alreadySent)
+	statusErr, ok = errors.AsType[*reviewStatusError](err)
+	require.True(t, ok, "expected reviewStatusError, got %v", err)
+	assert.Equal(t, codes.PermissionDenied, statusErr.code)
+
+	w := newTestWriter()
+	f.svc.handleSaveReviewDraftComment(t.Context(), channel.Caller{}, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-unminted",
+			Anchor:      anchor,
+			Body:        "should fail",
+		},
+	}, w)
+	assert.Equal(t, int32(codes.PermissionDenied), f.refusal(w).code)
 }

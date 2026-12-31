@@ -2134,8 +2134,11 @@ func TestGlobFiles_IgnoreCaseAndHidden(t *testing.T) {
 		"AuthService.go",
 		"sub/AuthHelper.go",
 		"routes/[id].tsx",
-		"routes/star*name.ts",
 		".git/auth",
+	}
+	if runtime.GOOS != "windows" {
+		// Windows rejects '*' as a filename character.
+		files = append(files, "routes/star*name.ts")
 	}
 	for _, rel := range files {
 		full := filepath.Join(root, filepath.FromSlash(rel))
@@ -2222,13 +2225,24 @@ func TestGlobFiles_IgnoreCaseAndHidden(t *testing.T) {
 		require.Empty(t, wUnclosed.errors)
 		assert.ElementsMatch(t, []string{"routes/[id].tsx"}, respUnclosed.GetPaths())
 
-		respStar, wStar := runGlob(&leapmuxv1.GlobFilesRequest{
+		respWildcardLiteral, wWildcardLiteral := runGlob(&leapmuxv1.GlobFilesRequest{
 			Path:       root,
-			Pattern:    "star*name",
+			Pattern:    "Auth*go",
 			IgnoreCase: false,
 			Literal:    true,
 		})
-		require.Empty(t, wStar.errors)
-		assert.ElementsMatch(t, []string{"routes/star*name.ts"}, respStar.GetPaths())
+		require.Empty(t, wWildcardLiteral.errors)
+		assert.Empty(t, respWildcardLiteral.GetPaths())
+
+		if runtime.GOOS != "windows" {
+			respStar, wStar := runGlob(&leapmuxv1.GlobFilesRequest{
+				Path:       root,
+				Pattern:    "star*name",
+				IgnoreCase: false,
+				Literal:    true,
+			})
+			require.Empty(t, wStar.errors)
+			assert.ElementsMatch(t, []string{"routes/star*name.ts"}, respStar.GetPaths())
+		}
 	})
 }

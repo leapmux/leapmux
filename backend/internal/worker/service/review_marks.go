@@ -899,7 +899,11 @@ func isFileAnchorKind(anchorKind leapmuxv1.ReviewCommentAnchorKind) bool {
 		anchorKind == leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_QUOTE
 }
 
-func (svc *Service) saveNewReviewDraftComment(ctx context.Context, owner, workspaceID string, r *leapmuxv1.SaveReviewDraftCommentRequest, payloadBudget int64) (db.ReviewDraftComment, []*leapmuxv1.ReviewDraftAttachment, error) {
+func (svc *Service) saveNewReviewDraftComment(ctx context.Context, owner userid.UserID, workspaceID string, r *leapmuxv1.SaveReviewDraftCommentRequest, payloadBudget int64) (db.ReviewDraftComment, []*leapmuxv1.ReviewDraftAttachment, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return db.ReviewDraftComment{}, nil, &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+	}
 	comment := r.GetComment()
 	var repoRoot, branchName string
 	if isFileAnchor(comment.GetAnchor()) {
@@ -954,7 +958,7 @@ func (svc *Service) saveNewReviewDraftComment(ctx context.Context, owner, worksp
 
 	row, err := qtx.CreateReviewDraftComment(ctx, db.CreateReviewDraftCommentParams{
 		ID:                   id.Generate(),
-		UserID:               owner,
+		UserID:               ownerID,
 		WorkspaceID:          workspaceID,
 		RepoRoot:             repoRoot,
 		BranchName:           branchName,
@@ -997,7 +1001,11 @@ func (svc *Service) saveNewReviewDraftComment(ctx context.Context, owner, worksp
 	return row, resultMeta, nil
 }
 
-func (svc *Service) updateExistingReviewDraftComment(ctx context.Context, owner, workspaceID string, r *leapmuxv1.SaveReviewDraftCommentRequest, payloadBudget int64, sender channel.ResponseWriter) (db.ReviewDraftComment, []*leapmuxv1.ReviewDraftAttachment, bool, error) {
+func (svc *Service) updateExistingReviewDraftComment(ctx context.Context, owner userid.UserID, workspaceID string, r *leapmuxv1.SaveReviewDraftCommentRequest, payloadBudget int64, sender channel.ResponseWriter) (db.ReviewDraftComment, []*leapmuxv1.ReviewDraftAttachment, bool, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return db.ReviewDraftComment{}, nil, false, &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+	}
 	comment := r.GetComment()
 	var cliBranch reviewBranch
 	var cliBranchScoped bool
@@ -1030,7 +1038,7 @@ func (svc *Service) updateExistingReviewDraftComment(ctx context.Context, owner,
 
 		existing, err := qtx.GetReviewDraftCommentByID(ctx, db.GetReviewDraftCommentByIDParams{
 			ID:     comment.GetId(),
-			UserID: owner,
+			UserID: ownerID,
 		})
 		if err != nil {
 			return err
@@ -1157,7 +1165,7 @@ func (svc *Service) updateExistingReviewDraftComment(ctx context.Context, owner,
 			QuotedHunk:           comment.GetQuotedHunk(),
 			Body:                 comment.GetBody(),
 			ID:                   existing.ID,
-			UserID:               owner,
+			UserID:               ownerID,
 		})
 		if err != nil {
 			return err
@@ -1168,8 +1176,7 @@ func (svc *Service) updateExistingReviewDraftComment(ctx context.Context, owner,
 }
 
 func (svc *Service) handleSaveReviewDraftComment(ctx context.Context, caller channel.Caller, r *leapmuxv1.SaveReviewDraftCommentRequest, sender channel.ResponseWriter) {
-	owner, ok := userid.OwnerFilter(caller.UserID)
-	if !ok {
+	if caller.UserID.IsZero() {
 		sendPermissionDenied(sender, "access denied")
 		return
 	}
@@ -1191,10 +1198,10 @@ func (svc *Service) handleSaveReviewDraftComment(ctx context.Context, caller cha
 	var resultMeta []*leapmuxv1.ReviewDraftAttachment
 	var err error
 	if comment.GetId() == "" {
-		row, resultMeta, err = svc.saveNewReviewDraftComment(ctx, owner, workspaceID, r, payloadBudget)
+		row, resultMeta, err = svc.saveNewReviewDraftComment(ctx, caller.UserID, workspaceID, r, payloadBudget)
 	} else {
 		var alreadySent bool
-		row, resultMeta, alreadySent, err = svc.updateExistingReviewDraftComment(ctx, owner, workspaceID, r, payloadBudget, sender)
+		row, resultMeta, alreadySent, err = svc.updateExistingReviewDraftComment(ctx, caller.UserID, workspaceID, r, payloadBudget, sender)
 		if alreadySent {
 			return
 		}
