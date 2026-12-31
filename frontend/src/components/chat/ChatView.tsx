@@ -1397,6 +1397,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   // Timeline reactive state: landmarks, episodes, rail geometry, single-source scrollbar
   // ownership (using viewportHeight()'s content-box coordinate space), navigator, label
   // warming, outline toggle, day clock, and read-divider placement.
+  const hasExternalOrigin = untrack(() => Boolean(
+    props.globalHistory?.getExternalOrigin && props.globalHistory?.setExternalOrigin,
+  ))
   const timeline = createChatTimeline({
     timeline: () => props.timeline,
     agentWorking: () => Boolean(props.agentLifecycle?.agentWorking),
@@ -1413,8 +1416,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     virt,
     scroll,
     globalHistory: {
-      getExternalOrigin: () => props.globalHistory?.getExternalOrigin?.(),
-      setExternalOrigin: origin => props.globalHistory?.setExternalOrigin?.(origin),
+      ...(hasExternalOrigin
+        ? {
+            getExternalOrigin: () => props.globalHistory?.getExternalOrigin?.(),
+            setExternalOrigin: origin => props.globalHistory?.setExternalOrigin?.(origin),
+          }
+        : {}),
       onJumpCommitted: (before, after, cause) => props.globalHistory?.onJumpCommitted?.(before, after, cause),
       jumpToExternalOrigin: () => props.globalHistory?.jumpToExternalOrigin?.() ?? false,
     },

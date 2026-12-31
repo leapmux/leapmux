@@ -883,4 +883,33 @@ describe('draftTabs', () => {
     expect(added.id).toBe('missing-replacement')
     expect(drafts.get('missing-replacement')).toBeDefined()
   })
+
+  it('invokes onBeforeSelectDraft synchronously before draft selection mutates', () => {
+    const observedBefore: Array<string | undefined> = []
+    const drafts = createDraftTabStore({
+      onBeforeSelectDraft: () => {
+        observedBefore.push(drafts.selected('tile-1')?.id)
+      },
+    })
+
+    // Opening unselected does not invoke the pre-switch callback.
+    const background = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' }, [], undefined, false)
+    expect(observedBefore).toEqual([])
+    expect(drafts.selected('tile-1')).toBeUndefined()
+
+    // Selecting an unknown draft ID does not invoke the callback.
+    drafts.selectDraft('no-such-draft')
+    expect(observedBefore).toEqual([])
+
+    // Direct selectDraft invokes callback while previous selection (undefined) is still active.
+    drafts.selectDraft(background.id)
+    expect(observedBefore).toEqual([undefined])
+    expect(drafts.selected('tile-1')?.id).toBe(background.id)
+
+    // Opening a second selected draft invokes callback while `background` is still selected.
+    drafts.edit(background.id, { prompt: 'keep me dirty' })
+    const second = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'terminal' }, [], undefined, true)
+    expect(observedBefore).toEqual([undefined, background.id])
+    expect(drafts.selected('tile-1')?.id).toBe(second.id)
+  })
 })

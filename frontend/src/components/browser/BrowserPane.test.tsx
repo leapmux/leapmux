@@ -3560,11 +3560,11 @@ describe('BrowserPane', () => {
       await waitFor(() => expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(2))
     })
 
-    it('serializes page-first tryStepHistory with historyStepInFlight, enforces edge committed-change predicate, suppresses boundary Code.Aborted toast, and focuses pane without textarea', async () => {
+    it('serializes page-first tryStepHistory with historyStepInFlight, enforces edge committed-change predicate, handles rejections and timeout, and enforces boundary states', async () => {
       const firstStep = deferred<Record<string, never>>()
       rpc.actOnBrowser.mockReturnValueOnce(firstStep.promise)
 
-      const { setOnScreen } = await openedPane({
+      const { setOnScreen, unmount } = await openedPane({
         controller: BrowserController.USER,
         pages: [{
           pageId: 'p1',
@@ -3591,7 +3591,7 @@ describe('BrowserPane', () => {
       firstStep.resolve({})
       await flush()
 
-      // Edge-to-middle step: intermediate loading:true or same-document URL update before canGoForward flips keeps lock held.
+      // Edge-to-middle step: intermediate loading:true before canGoForward flips keeps lock held.
       channel.last().message(stateEvent({
         controller: BrowserController.USER,
         pages: [{
@@ -3601,6 +3601,21 @@ describe('BrowserPane', () => {
           canGoBack: true,
           canGoForward: false,
           loading: true,
+        }],
+      }))
+      await flush()
+      expect(handle.tryStepHistory?.(-1)).toBe('in-flight')
+
+      // Edge same-document URL change with loading:false and unchanged history flags also keeps lock held.
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        pages: [{
+          pageId: 'p1',
+          url: 'http://localhost:5173/page1#section',
+          title: 'Page 1',
+          canGoBack: true,
+          canGoForward: false,
+          loading: false,
         }],
       }))
       await flush()
@@ -3629,6 +3644,33 @@ describe('BrowserPane', () => {
       await flush()
       expect(toasts.showWarnToast).not.toHaveBeenCalled()
 
+      // Non-boundary rejection proves the previous lock cleared, pops showWarnToast, and clears its own lock.
+      const failure = new ConnectError('browser crashed', Code.Internal)
+      rpc.actOnBrowser.mockRejectedValueOnce(failure)
+      expect(handle.tryStepHistory?.(1)).toBe('stepped')
+      await flush()
+      await flush()
+      expect(toasts.showWarnToast).toHaveBeenCalledExactlyOnceWith('The browser did not do that', failure)
+
+      // Fallback 1500 ms timer clears a stuck lock when BrowserState never reflects a change.
+      vi.useFakeTimers()
+      try {
+        rpc.actOnBrowser.mockResolvedValueOnce({})
+        expect(handle.tryStepHistory?.(1)).toBe('stepped')
+        await flush()
+        expect(handle.tryStepHistory?.(1)).toBe('in-flight')
+        vi.advanceTimersByTime(1499)
+        expect(handle.tryStepHistory?.(1)).toBe('in-flight')
+        vi.advanceTimersByTime(1)
+        rpc.actOnBrowser.mockResolvedValueOnce({})
+        expect(handle.tryStepHistory?.(1)).toBe('stepped')
+        await flush()
+        vi.advanceTimersByTime(1500)
+      }
+      finally {
+        vi.useRealTimers()
+      }
+
       // focusBrowserPane focuses [data-browser-pane] without focusing the remote keyboard textarea.
       focusBrowserPane('b1')
       expect(document.activeElement).toBe(paneEl)
@@ -3637,6 +3679,93 @@ describe('BrowserPane', () => {
       setOnScreen(false)
       await flush()
       expect(handle.tryStepHistory?.(1)).toBe('boundary')
+      setOnScreen(true)
+      await flush()
+
+      // Agent-controlled pane returns 'boundary'.
+      channel.last().message(stateEvent({
+        controller: BrowserController.AGENT,
+        pages: [{
+          pageId: 'p1',
+          url: 'http://localhost:5173/page2',
+          title: 'Page 2',
+          canGoBack: true,
+          canGoForward: true,
+          loading: false,
+        }],
+      }))
+      await flush()
+      expect(handle.tryStepHistory?.(-1)).toBe('boundary')
+
+      // Playing a recording returns 'boundary' even when user controls.
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        pages: [{
+          pageId: 'p1',
+          url: 'http://localhost:5173/page2',
+          title: 'Page 2',
+          canGoBack: true,
+          canGoForward: true,
+          loading: false,
+        }],
+      }))
+      await flush()
+      inspectAnswers.set('recordings', {
+        result: {
+          case: 'recordings',
+          value: {
+            recordings: [{
+              recordingId: 'rec-history',
+              startUnixMs: 1_000n,
+              endUnixMs: 2_000n,
+              frameCount: 1,
+            }],
+          },
+        },
+      })
+      fireEvent.click(screen.getByTestId('browser-activity-toggle'))
+      fireEvent.click(await screen.findByTestId('browser-recording-play'))
+      await flush()
+      expect(handle.tryStepHistory?.(-1)).toBe('boundary')
+      unmount()
+
+      // Paused pane (empty workerId) returns 'boundary'.
+      browserStore.reset()
+      const paused = renderPane({ workerId: '', networkWorkerId: '' })
+      browserStore.applyState('b1', create(BrowserStateSchema, {
+        controller: BrowserController.USER,
+        status: BrowserSessionStatus.READY,
+        activePageId: 'p1',
+        pages: [{
+          pageId: 'p1',
+          url: 'http://localhost:5173/page2',
+          title: 'Page 2',
+          canGoBack: true,
+          canGoForward: true,
+          loading: false,
+        }],
+      }))
+      await flush()
+      const pausedHandle = getBrowserPaneForElement(document.querySelector<HTMLElement>('[data-browser-pane]')!)!
+      expect(pausedHandle.tryStepHistory?.(-1)).toBe('boundary')
+      paused.unmount()
+
+      // Archived workspace pane returns 'boundary'.
+      browserStore.reset()
+      const archived = await openedPane({
+        controller: BrowserController.USER,
+        pages: [{
+          pageId: 'p1',
+          url: 'http://localhost:5173/page2',
+          title: 'Page 2',
+          canGoBack: true,
+          canGoForward: true,
+          loading: false,
+        }],
+      }, { archived: true })
+      const archivedHandle = getBrowserPaneForElement(document.querySelector<HTMLElement>('[data-browser-pane]')!)!
+      expect(archivedHandle.tryStepHistory?.(-1)).toBe('boundary')
+      archived.unmount()
     })
   })
 })

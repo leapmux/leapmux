@@ -18,7 +18,7 @@ import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabView } from '~/stores/tabView'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { create, mergeFromBinary } from '@bufbuild/protobuf'
-import { batch, createEffect, createMemo, onCleanup, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerAgentInput } from '~/api/workerRpc'
 import { parsePersistedControlResponse } from '~/components/chat/persistedControlResponse'
 import { showWarnToastUnlessDisconnected } from '~/components/common/Toast'
@@ -523,9 +523,42 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
   }
   const staged = new Map<WatchEventsHandle, Map<string, StagedList>>()
   const recoveries = new Map<string, { controller: AbortController, receipt: RequestedReplay, reading: boolean }>()
+  const [deferredJumpLandmarks, setDeferredJumpLandmarks] = createSignal<ReadonlyMap<string, RequestedReplay>>(new Map())
   let disposed = false
 
+  function clearDeferredJumpLandmarks(agentId: string) {
+    setDeferredJumpLandmarks((prev) => {
+      if (!prev.has(agentId))
+        return prev
+      const next = new Map(prev)
+      next.delete(agentId)
+      return next
+    })
+  }
+
+  function seedLandmarksAfterViewportJump(agentId: string, receipt: RequestedReplay) {
+    if (disposed || receipt.rejection !== undefined || receipt.lifetime.aborted
+      || !isAgentVisible(agentId) || view.getAgentTab(agentId)?.workerId !== receipt.workerId) {
+      return
+    }
+    if (chatStore.isInitialLoadComplete(agentId)) {
+      clearDeferredJumpLandmarks(agentId)
+      void chatStore.loadLandmarks(receipt.workerId, agentId, receipt.lifetime)
+      return
+    }
+    if (chatStore.viewportJumpPending(agentId)) {
+      setDeferredJumpLandmarks((prev) => {
+        if (prev.get(agentId) === receipt)
+          return prev
+        const next = new Map(prev)
+        next.set(agentId, receipt)
+        return next
+      })
+    }
+  }
+
   function discardRecovery(agentId: string) {
+    clearDeferredJumpLandmarks(agentId)
     const recovery = recoveries.get(agentId)
     if (recovery) {
       recovery.controller.abort()
@@ -536,6 +569,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
 
   function resetReads() {
     staged.clear()
+    setDeferredJumpLandmarks(new Map())
     for (const [id, receipt] of resumeTails) {
       chatStore.cancelInitialReplay(id, receipt.lifetime)
       agentSessionStore.finishInitialHistory(id, receipt.replayId)
@@ -708,6 +742,8 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       || view.getAgentTab(id)?.workerId !== workerId || (receipt.lifetime.aborted && !params.workerOnline.isOnline(workerId))
       || chatStore.isInitialLoadComplete(id) || chatStore.viewportJumpPending(id)) {
       agentSessionStore.finishInitialHistory(id, receipt.replayId)
+      if (chatStore.isInitialLoadComplete(id) || chatStore.viewportJumpPending(id))
+        seedLandmarksAfterViewportJump(id, receipt)
       return
     }
     const controller = new AbortController()
@@ -856,6 +892,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           }
           else if (!requested.initial || requested.pageLanded) {
             void chatStore.loadLandmarks(streamWorkerId, agentId, requested.lifetime)
+          }
+          else if (chatStore.isInitialLoadComplete(agentId) || chatStore.viewportJumpPending(agentId)) {
+            seedLandmarksAfterViewportJump(agentId, requested)
           }
           if (inner.case === 'initialReplayFailed') {
             const failures = inner.value.failedParts
@@ -1084,6 +1123,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             else
               agentSessionStore.finishInitialHistory(agentId, replayId)
             resumeTails.delete(agentId)
+            clearDeferredJumpLandmarks(agentId)
             replayPaging.remove(agentId)
             chatStore.setCatchingUp(agentId, false)
           }
@@ -1131,6 +1171,27 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         }
       })
     })
+  })
+
+  createEffect(() => {
+    const waiting = deferredJumpLandmarks()
+    if (waiting.size === 0)
+      return
+    for (const [id, receipt] of waiting) {
+      const loaded = chatStore.isInitialLoadComplete(id)
+      if (disposed || receipt.rejection !== undefined || receipt.lifetime.aborted
+        || resumeTails.get(id) !== receipt || !isAgentVisible(id)
+        || view.getAgentTab(id)?.workerId !== receipt.workerId) {
+        untrack(() => clearDeferredJumpLandmarks(id))
+        continue
+      }
+      if (loaded) {
+        untrack(() => {
+          clearDeferredJumpLandmarks(id)
+          void chatStore.loadLandmarks(receipt.workerId, id, receipt.lifetime)
+        })
+      }
+    }
   })
 
   createEffect(() => {

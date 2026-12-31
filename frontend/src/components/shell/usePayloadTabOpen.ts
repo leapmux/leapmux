@@ -291,6 +291,11 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
             applyPayloadPatch(publication.tab.tabId, open.metadataPatch)
         },
         ...open.observer,
+        onObserved: (tab) => {
+          if (tab?.type === TabType.FILE && open.metadataPatch?.fileTarget)
+            onFileNavigationTarget?.(tab, open.metadataPatch.fileTarget)
+          open.observer?.onObserved?.(tab)
+        },
         parentTabId: open.parentTabId,
       })
     }
@@ -369,8 +374,9 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         : {}),
       parentTabId: open.parentTabId,
       onObserved: (tab) => {
-        if (tab?.type === TabType.FILE && open.metadataPatch?.fileTarget)
-          onFileNavigationTarget?.(tab, open.metadataPatch.fileTarget)
+        const fileTarget = payloadOpenPatches.get(key)?.fileTarget ?? open.metadataPatch?.fileTarget
+        if (tab?.type === TabType.FILE && fileTarget)
+          onFileNavigationTarget?.(tab, fileTarget)
         for (const observer of observers)
           observer.onObserved?.(tab)
       },

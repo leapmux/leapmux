@@ -27,6 +27,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onAccountDataDeleted, onStorageAccountChange } from '~/lib/browserStorage'
 import { createLogger } from '~/lib/logger'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
+import { onCommandExecuted } from '~/lib/shortcuts/commands'
 import { isMac } from '~/lib/shortcuts/platform'
 import { draftTabLabel } from '~/stores/draftTabs.store'
 import { focusBrowserPane, getBrowserPaneForElement, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
@@ -47,6 +48,23 @@ const DEFAULT_SAVE_DEBOUNCE_MS = 250
 const MODIFIER_HOLD_FOCUS_KEY = '__nav-history-hold__'
 
 const PURE_MODIFIER_KEYS = new Set(['Alt', 'Meta', 'Control', 'Shift', 'AltGraph'])
+
+const NON_SETTLING_COMMANDS = new Set([
+  'app.previousTab',
+  'app.nextTab',
+  'app.switchToTab1',
+  'app.switchToTab2',
+  'app.switchToTab3',
+  'app.switchToTab4',
+  'app.switchToTab5',
+  'app.switchToTab6',
+  'app.switchToTab7',
+  'app.switchToTab8',
+  'app.switchToTab9',
+  'app.nextAttentionTab',
+  'app.goBack',
+  'app.goForward',
+])
 
 export type ShellDisplayedItem
   = | { kind: 'crdt', tab: Tab }
@@ -535,8 +553,25 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     if (!current || current.target.kind !== 'tab')
       return
     const sub = captureSubLocationForTarget(current.target)
-    if (sub !== undefined)
-      store.updateCurrentSubLocation(current.target, sub)
+    if (sub === undefined)
+      return
+    // Preserve explicit file link anchors (`lineRange` / `fragment`) when departure
+    // only captures scroll offsets (`viewerPosition`), so Back/Forward and reload
+    // restore both line selection and scroll position.
+    const merged: TabSubLocation = sub.kind === 'file'
+      && current.subLocation?.kind === 'file'
+      && current.subLocation.filePath === sub.filePath
+      ? {
+          ...sub,
+          ...(sub.lineRange === undefined && current.subLocation.lineRange !== undefined
+            ? { lineRange: current.subLocation.lineRange }
+            : {}),
+          ...(sub.fragment === undefined && current.subLocation.fragment !== undefined
+            ? { fragment: current.subLocation.fragment }
+            : {}),
+        }
+      : sub
+    store.updateCurrentSubLocation(current.target, merged)
   }
 
   const getVisibleTabKeys = (): Set<string> => {
@@ -566,6 +601,13 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     setProvisionalAutoAckBlocked(nextBlocked)
   }
 
+  const abortActiveTraversal = () => {
+    if (activeAbortController) {
+      activeAbortController.abort()
+      activeAbortController = null
+    }
+  }
+
   const resetAllState = (disableMacMenu: boolean) => {
     clearDwellTimer()
     clearAutoAckTimer()
@@ -573,10 +615,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     clearSaveTimer()
     clearBrowserFocusRaf()
     clearModifierHold()
-    if (activeAbortController) {
-      activeAbortController.abort()
-      activeAbortController = null
-    }
+    abortActiveTraversal()
     pendingArrivalSubLocation = null
     autoAckPausedByBlur = false
     hydratedBrowserTabId = null
@@ -627,10 +666,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
         // drop the inherited trail rather than overwriting the original tab's key.
         clearDwellTimer()
         clearSaveTimer()
-        if (activeAbortController) {
-          activeAbortController.abort()
-          activeAbortController = null
-        }
+        abortActiveTraversal()
         store.reset()
       }
       const loaded = loadNavigationHistory(tabId)
@@ -676,6 +712,10 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       return
 
     let cause: NavigationCause = scopedCause ?? 'visit'
+    if (cause === 'traversal')
+      return
+    if (activeTraversal)
+      abortActiveTraversal()
     if (
       cause === 'visit'
       && prev
@@ -785,6 +825,14 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     })
   }
 
+  // Executing any non-cycling, non-traversal command settles provisional entries immediately.
+  onCleanup(onCommandExecuted((id) => {
+    if (NON_SETTLING_COMMANDS.has(id))
+      return
+    if (untrack(store.provisional) !== null)
+      settleProvisional()
+  }))
+
   // Account lifecycle teardown.
   if (opts.onAccountEnd)
     onCleanup(opts.onAccountEnd(() => resetAllState(true)))
@@ -813,9 +861,12 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     const { epoch, entry, direction } = stepResult
     const holdModifierFocus = source === 'keyboard' && Boolean(event && (event.altKey || event.metaKey || event.ctrlKey))
 
+    const isStaleTraversal = () =>
+      signal.aborted || disposed || untrack(store.activeTraversal)?.epoch !== epoch
+
     const pruneAndAdvance = () => {
-      store.abortStep(epoch, { prune: true })
-      if (advanceOnPrune && !signal.aborted && !disposed)
+      const aborted = store.abortStep(epoch, { prune: true })
+      if (aborted && advanceOnPrune && !signal.aborted && !disposed)
         executeStep({ direction }, source, event, true)
     }
 
@@ -833,7 +884,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
             )
             if (shouldLoadArchive) {
               await opts.archivedWorkspaces.loadWorkspaceOfTab(target.tabId)
-              if (signal.aborted || disposed) {
+              if (isStaleTraversal()) {
                 store.abortStep(epoch)
                 return
               }
@@ -895,14 +946,14 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
           if (entry.subLocation) {
             if (entry.subLocation.kind === 'chat' && liveTab.type === TabType.AGENT) {
               await opts.seekChatFromHistory(liveTab.id, entry.subLocation.position, signal)
-              if (signal.aborted || disposed) {
+              if (isStaleTraversal()) {
                 store.abortStep(epoch)
                 return
               }
             }
             else {
               await opts.restoreSurfaceSubLocation(liveTab, entry.subLocation, signal)
-              if (signal.aborted || disposed) {
+              if (isStaleTraversal()) {
                 store.abortStep(epoch)
                 return
               }
@@ -973,7 +1024,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
           )
           if (needsArchiveLoad) {
             await opts.archivedWorkspaces.loadWorkspace(target.workspaceId)
-            if (signal.aborted || disposed) {
+            if (isStaleTraversal()) {
               store.abortStep(epoch)
               return
             }
@@ -1012,6 +1063,10 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     catch (err) {
       log.warn('Navigation history restore aborted due to error', err)
       store.abortStep(epoch)
+    }
+    finally {
+      if (activeAbortController?.signal === signal)
+        activeAbortController = null
     }
   }
 
@@ -1082,6 +1137,8 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   ) => {
     if (restoringDepth > 0)
       return
+    if (untrack(store.activeTraversal) !== null)
+      abortActiveTraversal()
     const target = tabTarget(tab)
     captureDeparting()
     store.arrive({ target, subLocation, cause })
@@ -1104,7 +1161,13 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     }
     const target = tabTarget(tab)
     const current = untrack(store.currentEntry)
-    if (current && isSameHistoryTarget(current.target, target)) {
+    const activeTraversal = untrack(store.activeTraversal)
+    if (
+      (current && isSameHistoryTarget(current.target, target))
+      || (activeTraversal && isSameHistoryTarget(activeTraversal.entry.target, target))
+    ) {
+      if (activeTraversal)
+        abortActiveTraversal()
       captureDeparting()
       store.arrive({ target, subLocation: sub, cause: 'visit' })
       clearDwellTimer()
@@ -1160,14 +1223,16 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       if (!tab)
         return
       const target = tabTarget(tab)
+      const afterPos = after !== undefined ? savedScrollToChatHistoryPosition(after) : undefined
+      if (afterPos !== undefined && untrack(store.activeTraversal) !== null)
+        abortActiveTraversal()
       const beforePos = before !== undefined ? savedScrollToChatHistoryPosition(before) : undefined
-      if (beforePos !== undefined) {
+      if (beforePos !== undefined && untrack(store.activeTraversal) === null) {
         store.updateCurrentSubLocation(target, {
           kind: 'chat',
           position: beforePos,
         })
       }
-      const afterPos = after !== undefined ? savedScrollToChatHistoryPosition(after) : undefined
       if (afterPos !== undefined) {
         store.arrive({
           target,

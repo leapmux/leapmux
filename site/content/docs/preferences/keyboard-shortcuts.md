@@ -144,9 +144,11 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| Go Back | `⌘[` or `⌃-` | `Alt+←` or `BrowserBack` | Steps back through visited tabs, workspaces, and places inside tabs. Mouse Back buttons work on every platform. On Windows and Linux, `Ctrl+[` passes through to a focused terminal. |
-| Go Forward | `⌘]` or `⌃⇧-` | `Alt+→` or `BrowserForward` | Steps forward through navigation history. Mouse Forward buttons work on every platform. On Windows and Linux, `Ctrl+]` passes through to a focused terminal. |
+| Go Back | `⌘[`, `⌘←`, `⌃-`, or `BrowserBack` | `Alt+←` or `BrowserBack` | Steps back through visited tabs, workspaces, and places inside tabs. On macOS, `⌘←` works outside text fields, editors, and terminals. |
+| Go Forward | `⌘]`, `⌘→`, `⌃⇧-`, or `BrowserForward` | `Alt+→` or `BrowserForward` | Steps forward through navigation history. On macOS, `⌘→` works outside text fields, editors, and terminals. |
 | Show Navigation History… | Unbound | Unbound | Opens the navigation history list. Right-click or press and hold **Go Back** or **Go Forward** in the title bar to open it with the mouse. |
+
+`BrowserBack` and `BrowserForward` work on every platform except Firefox in a web browser. Mouse Back and Forward buttons work on every platform. On Windows and Linux, `Ctrl+[` and `Ctrl+]` pass through to a focused terminal.
 
 ### Launcher
 

@@ -1,28 +1,34 @@
 import type { ArtifactGroupLeafSelection } from './artifactGroupData'
 import type { ArtifactGroupTabViewProps } from './ArtifactGroupTabView'
+import type { ArtifactGroupHistoryHandle } from '~/stores/navigationHistory.types'
 import type { ArtifactGroupLeafTarget } from '~/stores/tabMetadata.store'
 import type { FakeGroupFiles } from '~/test-support/artifactGroupTree'
 import { create, toJsonString } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerArtifact } from '~/api/workerRpc'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
+import { stubElementBox } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { ArtifactChartShape, ArtifactChartSnapshotSchema, ArtifactKind, ArtifactRepresentation, GetArtifactGroupTreeResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import * as artifactHtmlWorker from '~/lib/artifactHtmlWorkerClient'
 import { KEY_ARTIFACT_GROUP_TREE_WIDTH, localStorageGet, localStorageRemove, localStorageSet } from '~/lib/browserStorage'
 import * as clipboard from '~/lib/clipboard'
 import * as fileDownload from '~/lib/fileDownload'
+import { MARKDOWN_ANCHOR_TARGET_ATTRIBUTE } from '~/lib/linkFragments'
 import * as systemInfo from '~/lib/systemInfo'
 import { fakeArtifactGroupWorker, fakeArtifactId, fakeGroupId } from '~/test-support/artifactGroupTree'
 import { deferred } from '~/test-support/async'
 import { installControllableIntersectionObserver, removeControllableIntersectionObserver, revealObservedElements } from '~/test-support/intersectionObserverStub'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
 import { artifactGroupAddress } from './artifactGroupData'
 import * as artifactGroupData from './artifactGroupData'
 import { ArtifactGroupTabView } from './ArtifactGroupTabView'
 import { invalidateArtifactHistory } from './artifactHistory'
 import { parseArtifactGroupLinkHash } from './artifactLinks'
+import { artifactDocumentContent } from './artifacts.css'
 
 const TAB_ID = 'group-tab'
 
@@ -1011,34 +1017,158 @@ describe('ArtifactGroupTabView', () => {
     })
   })
 
-  it('emits visit and cycle sub-location callbacks and restores locally without re-emitting', async () => {
-    fakeArtifactGroupWorker({ files: FILES })
-    const onSubLocationChange = vi.fn()
-    let handle: import('~/stores/navigationHistory.types').ArtifactGroupHistoryHandle | undefined
-    renderTab({
-      onSubLocationChange,
-      onRegisterHistoryHandle: (h) => { handle = h },
-    })
-    await overview()
-    fireEvent.click(folderCard('desktop'))
-    fireEvent.click(await waitFor(() => {
-      const card = leafCard('desktop/cart.png')
-      expect(card).toBeTruthy()
-      return card!
-    }))
-    expect(onSubLocationChange).toHaveBeenCalledWith(expect.objectContaining({ kind: 'artifact-group' }), 'visit')
+  it('emits visit and cycle sub-location callbacks and restores revision, folder, and heading locally without mutating Worker tab revision', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const updateTabRevisionSpy = vi.spyOn(workerArtifact, 'updateArtifactTabRevision')
+    const markdownFiles: FakeGroupFiles = {
+      ...FILES,
+      'summary.md': {
+        kind: ArtifactKind.MARKDOWN,
+        ordinal: 2,
+        text: '# Audit result\n\nAll captures **passed**.\n\n## Details\n\nDetailed numbers.\n\n## Benchmarks\n\nFast.\n',
+      },
+    }
+    try {
+      fakeArtifactGroupWorker({ files: markdownFiles })
+      const onSubLocationChange = vi.fn()
+      let handle: ArtifactGroupHistoryHandle | undefined
+      renderTab({
+        onSubLocationChange,
+        onRegisterHistoryHandle: (h) => { handle = h },
+      })
+      await overview()
 
-    const captured = handle?.capture()
-    expect(captured?.kind).toBe('artifact-group')
+      // Folder switch emits 'visit'.
+      fireEvent.click(folderCard('desktop'))
+      expect(onSubLocationChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'artifact-group',
+          selection: expect.objectContaining({ kind: 'folder', groupId: fakeGroupId('desktop') }),
+        }),
+        'visit',
+      )
+      const capturedFolder = handle?.capture()
+      expect(capturedFolder?.selection).toMatchObject({ kind: 'folder', groupId: fakeGroupId('desktop') })
 
-    onSubLocationChange.mockClear()
-    const pane = rootTab()
-    fireEvent.keyDown(pane, { key: ']' })
-    expect(onSubLocationChange).toHaveBeenCalledWith(expect.objectContaining({ kind: 'artifact-group' }), 'cycle')
+      // Leaf click emits 'visit'.
+      onSubLocationChange.mockClear()
+      fireEvent.click(await waitFor(() => {
+        const card = leafCard('desktop/cart.png')
+        expect(card).toBeTruthy()
+        return card!
+      }))
+      expect(onSubLocationChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'artifact-group',
+          selection: expect.objectContaining({
+            kind: 'leaf',
+            artifactId: 'desktop-cart-png',
+            revisionId: 'desktop-cart-png-v2',
+          }),
+        }),
+        'visit',
+      )
+      const capturedLeaf = handle?.capture()
+      expect(capturedLeaf?.kind).toBe('artifact-group')
 
-    onSubLocationChange.mockClear()
-    handle?.restore(captured!)
-    expect(onSubLocationChange).not.toHaveBeenCalled()
-    expect(viewer()?.dataset.artifactRevision).toBe('desktop-cart-png-v2')
+      // Stepping via ']' emits 'cycle'.
+      onSubLocationChange.mockClear()
+      const pane = rootTab()
+      fireEvent.keyDown(pane, { key: ']' })
+      expect(onSubLocationChange).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'artifact-group' }),
+        'cycle',
+      )
+
+      // Open summary.md (Markdown with multiple headings and 2 revisions).
+      onSubLocationChange.mockClear()
+      fireEvent.click(treeItem('summary.md').firstElementChild!)
+      await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('summary-md-v2'))
+      await screen.findByText('Audit result')
+      expect(onSubLocationChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'artifact-group',
+          selection: expect.objectContaining({
+            kind: 'leaf',
+            artifactId: 'summary-md',
+            revisionId: 'summary-md-v2',
+          }),
+        }),
+        'visit',
+      )
+
+      // Click a Markdown TOC heading on summary.md and assert 'visit' with headingId.
+      const docContent = rootTab().querySelector<HTMLElement>(`.${artifactDocumentContent}`)!
+      const scrollPane = docContent.parentElement as HTMLElement
+      stubElementBox(scrollPane, { width: 900, height: 600, scrollHeight: 1200 })
+      stubElementBox(docContent, { width: 900, height: 1200 })
+      await triggerResizeObserverFor(docContent)
+      await triggerResizeObserverFor(scrollPane)
+      const detailsHeadingButton = await waitFor(() => {
+        const btn = screen.getAllByTestId('markdown-toc-item').find(b => b.textContent?.includes('Details'))
+        expect(btn).toBeTruthy()
+        return btn!
+      })
+      onSubLocationChange.mockClear()
+      fireEvent.click(detailsHeadingButton)
+      expect(onSubLocationChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'artifact-group',
+          headingId: 'details',
+          selection: expect.objectContaining({
+            kind: 'leaf',
+            artifactId: 'summary-md',
+            revisionId: 'summary-md-v2',
+          }),
+        }),
+        'visit',
+      )
+      const capturedHeading = handle?.capture()
+      expect(capturedHeading?.headingId).toBe('details')
+
+      // Switch revision via the version menu (openRevision) and assert 'visit'.
+      onSubLocationChange.mockClear()
+      fireEvent.click(await screen.findByRole('button', { name: 'Version 2' }))
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: /Version 1/u }))
+      await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('summary-md-v1'))
+      expect(onSubLocationChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'artifact-group',
+          selection: expect.objectContaining({
+            kind: 'leaf',
+            artifactId: 'summary-md',
+            revisionId: 'summary-md-v1',
+          }),
+        }),
+        'visit',
+      )
+
+      // Restore revision + heading locally without re-emitting onSubLocationChange or mutating Worker tab revision.
+      onSubLocationChange.mockClear()
+      updateTabRevisionSpy.mockClear()
+      handle?.restore(capturedHeading!)
+      await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('summary-md-v2'))
+      await waitFor(() => {
+        expect(rootTab().querySelector(`h2[data-md-anchor="details"][${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).not.toBeNull()
+      })
+      expect(onSubLocationChange).not.toHaveBeenCalled()
+      expect(updateTabRevisionSpy).not.toHaveBeenCalled()
+
+      // Restore image leaf locally without re-emitting onSubLocationChange or mutating Worker tab revision.
+      handle?.restore(capturedLeaf!)
+      await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('desktop-cart-png-v2'))
+      expect(onSubLocationChange).not.toHaveBeenCalled()
+      expect(updateTabRevisionSpy).not.toHaveBeenCalled()
+
+      // Restore folder locally without re-emitting onSubLocationChange or mutating Worker tab revision.
+      handle?.restore(capturedFolder!)
+      await waitFor(() => expect(leafCardIds()).toEqual(['desktop-cart-png', 'desktop-payment-png']))
+      expect(onSubLocationChange).not.toHaveBeenCalled()
+      expect(updateTabRevisionSpy).not.toHaveBeenCalled()
+    }
+    finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
   })
 })

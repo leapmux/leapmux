@@ -3,7 +3,20 @@ import { createLogger } from '~/lib/logger'
 
 const log = createLogger('shortcuts')
 
+export type CommandExecutedListener = (id: string, invocation?: CommandInvocation) => void
+
 const commands = new Map<string, Command>()
+const executedListeners = new Set<CommandExecutedListener>()
+
+/**
+ * Subscribe to registered command executions. Returns an unsubscribe function.
+ */
+export function onCommandExecuted(listener: CommandExecutedListener): () => void {
+  executedListeners.add(listener)
+  return () => {
+    executedListeners.delete(listener)
+  }
+}
 
 /**
  * Register a command. Returns an unregister function.
@@ -36,6 +49,14 @@ export function executeCommand(id: string, invocation?: CommandInvocation): void
   catch (err) {
     log.warn(`Command ${id} threw`, err)
   }
+  for (const listener of [...executedListeners]) {
+    try {
+      listener(id, invocation)
+    }
+    catch (err) {
+      log.warn(`Command execution listener failed for ${id}`, err)
+    }
+  }
 }
 
 export function getCommand(id: string): Command | undefined {
@@ -51,4 +72,5 @@ export function getAllCommands(): Command[] {
 /** Clear all commands — mainly useful for tests. */
 export function resetCommands(): void {
   commands.clear()
+  executedListeners.clear()
 }

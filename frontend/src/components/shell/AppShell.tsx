@@ -620,7 +620,10 @@ export const AppShell: Component = () => {
   // via useTabPersistence.
   const tilePlacement = createTilePlacement()
   onCleanup(auth.onAccountEnd(tilePlacement.clear))
-  const drafts = createDraftTabStore({ placement: tilePlacement })
+  const drafts = createDraftTabStore({
+    placement: tilePlacement,
+    onBeforeSelectDraft: () => navHistoryRef?.captureDeparting(),
+  })
   const draftsLoaded = createDraftTabsPersistence(drafts, { onAccountEnd: auth.onAccountEnd })
   useDraftBeforeUnloadGuard(drafts)
   const closedTabs = createClosedTabStore()
@@ -2061,7 +2064,6 @@ export const AppShell: Component = () => {
     closedTabs,
     onDismissUndoToast: entryId => closedTabReopen.dismissUndoToastForEntry(entryId),
     onDraftPromoted: (draftId, tab) => navHistoryRef?.promoteDraftToTab(draftId, tab),
-    onBeforeSelectDraft: () => navHistoryRef?.captureDeparting(),
   })
 
   const openSubagentDeps = {
@@ -2390,6 +2392,7 @@ export const AppShell: Component = () => {
       view: tabView,
       selection,
       drafts,
+      onBeforeFocusTile: () => navHistoryRef?.captureDeparting(),
     })
 
   const { move: handleCrossWorkspaceMove, canMove: canTransferTab } = useCrossWorkspaceMove({

@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LayoutCommandCommittedSchema, LayoutCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { setLayoutBridge } from '~/lib/layout'
@@ -265,6 +265,40 @@ describe('useFloatingWindowOps with draft tabs', () => {
       expect(await floatingWindowStore.removeIfEmpty(win.windowId, 'ws-test', win.tileId, view.forTile, id => removedTiles.push(id))).toBe(true)
       expect(removedTiles).toEqual([win.tileId])
       dispose()
+    })
+  })
+
+  it('invokes onBeforeFocusTile before switching focus when activating a floating window', () => {
+    createRoot((dispose) => {
+      try {
+        const harness = installTestLayoutBridge({ rootTileId: 'main' })
+        const stores = createTestTabStores(harness.workspaceId)
+        const mainTileId = stores.layoutStore.focusedTileId()!
+        const win = stores.floatingWindowStore.addWindow()!
+        stores.layoutStore.setFocusedTile(mainTileId)
+
+        const observedFocusedTileDuringHook: Array<string | null> = []
+        const onBeforeFocusTile = vi.fn(() => {
+          observedFocusedTileDuringHook.push(stores.layoutStore.focusedTileId())
+        })
+
+        const ops = useFloatingWindowOps({
+          ...stores,
+          onBeforeFocusTile,
+        })
+
+        ops.handleActivateFloatingWindow(win.windowId)
+        expect(onBeforeFocusTile).toHaveBeenCalledTimes(1)
+        expect(observedFocusedTileDuringHook).toEqual([mainTileId])
+        expect(stores.layoutStore.focusedTileId()).toBe(win.tileId)
+
+        // Activating an already-focused floating window does not re-capture departing state.
+        ops.handleActivateFloatingWindow(win.windowId)
+        expect(onBeforeFocusTile).toHaveBeenCalledTimes(1)
+      }
+      finally {
+        dispose()
+      }
     })
   })
 })

@@ -6,6 +6,7 @@ import { workerGit } from '~/api/workerRpc'
 import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
 import { TabArtifactViewMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
@@ -732,5 +733,62 @@ describe('handleFileOpen', () => {
       expect.objectContaining({ id: 'file-tab-1' }),
       expect.objectContaining({ lineRange: { startLine: 42, endLine: 45 } }),
     )
+  }))
+
+  it('notifies onFileNavigationTarget when opening a new child file tab via explicitFile with a line range', () => withTestLayoutBridge(async ({ workspaceId, rootTileId }) => {
+    const stores = createTestTabStores(workspaceId)
+    const gitInfoSpy = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({
+      checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND,
+      checkoutRoot: '/repo',
+    } as never)
+    const onFileNavigationTarget = vi.fn()
+    const observerOnObserved = vi.fn()
+    let registeredOnObserved: ((tab?: unknown) => void) | undefined
+    const registerPayload = vi.fn((arg: { onObserved?: (tab?: unknown) => void }) => {
+      registeredOnObserved = arg.onObserved
+      return Promise.resolve(true)
+    })
+
+    try {
+      const payload = usePayloadTabOpen({
+        ...stores,
+        creation: { registerPayload } as unknown as TabCreationCoordinator,
+        getActiveWorkspaceId: () => workspaceId,
+        getCurrentTabContext: () => ({ workerId: 'w-1', workingDir: '/repo', homeDir: '/home', gitToplevel: '/repo' }),
+        diffView: () => 'unified',
+        onFileNavigationTarget,
+      })
+
+      const ok = await payload.handleFileOpen(
+        '/repo/sample.ts',
+        undefined,
+        { workerId: 'w-1', workingDir: '/repo', parentTabId: 'agent-1', workspaceId, tileId: rootTileId },
+        { lineRange: { startLine: 32, endLine: 35 } },
+        { onObserved: observerOnObserved, onError: vi.fn() },
+      )
+      expect(ok).toBe(true)
+      expect(registerPayload).toHaveBeenCalledOnce()
+
+      const createdFileTab = {
+        id: 'file-child-1',
+        type: TabType.FILE,
+        workerId: 'w-1',
+        tileId: rootTileId,
+        workspaceId,
+        filePath: '/repo/sample.ts',
+        workingDir: '/repo',
+        parentTabId: 'agent-1',
+      }
+      registeredOnObserved?.(createdFileTab)
+
+      expect(observerOnObserved).toHaveBeenCalledWith(createdFileTab)
+      expect(onFileNavigationTarget).toHaveBeenCalledWith(
+        createdFileTab,
+        expect.objectContaining({ lineRange: { startLine: 32, endLine: 35 } }),
+      )
+    }
+    finally {
+      gitInfoSpy.mockRestore()
+    }
   }))
 })

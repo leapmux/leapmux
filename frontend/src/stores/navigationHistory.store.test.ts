@@ -190,6 +190,114 @@ describe('createNavigationHistoryStore', () => {
     expect(store.peekReachable(1, withoutX)?.target).toEqual(tabTarget('b'))
   })
 
+  it('prunes unreachable entries only inside the walked segment during beginStep', () => {
+    const tabIds = (store: ReturnType<typeof createNavigationHistoryStore>) =>
+      store.entries().map(e => (e.target as Extract<HistoryTarget, { kind: 'tab' }>).tabId)
+
+    // Direction stepping preserves unreachable entries behind the landed target and in the opposite direction.
+    const store = createNavigationHistoryStore()
+    for (const id of ['u1', 'a', 'u2', 'b', 'u3', 'c', 'u4', 'd'])
+      store.arrive({ target: tabTarget(id), cause: 'visit' })
+
+    const withoutU = (entry: HistoryEntry) =>
+      !(entry.target.kind === 'tab' && entry.target.tabId.startsWith('u'))
+
+    const backToC = store.beginStep({ direction: -1 }, withoutU)!
+    expect(backToC.entry.target).toEqual(tabTarget('c'))
+    expect(tabIds(store)).toEqual(['u1', 'a', 'u2', 'b', 'u3', 'c', 'd'])
+    store.commitStep(backToC.epoch)
+
+    const backToB = store.beginStep({ direction: -1 }, withoutU)!
+    expect(backToB.entry.target).toEqual(tabTarget('b'))
+    expect(tabIds(store)).toEqual(['u1', 'a', 'u2', 'b', 'c', 'd'])
+    store.commitStep(backToB.epoch)
+
+    const withoutUAndC = (entry: HistoryEntry) =>
+      withoutU(entry) && !(entry.target.kind === 'tab' && entry.target.tabId === 'c')
+
+    const backToA = store.beginStep({ direction: -1 }, withoutUAndC)!
+    expect(backToA.entry.target).toEqual(tabTarget('a'))
+    // `u2` in the walked segment is pruned; `u1` (behind target) and `c` (opposite direction) stay.
+    expect(tabIds(store)).toEqual(['u1', 'a', 'b', 'c', 'd'])
+    store.commitStep(backToA.epoch)
+
+    const fwdToB = store.beginStep({ direction: 1 }, withoutUAndC)!
+    expect(fwdToB.entry.target).toEqual(tabTarget('b'))
+    expect(tabIds(store)).toEqual(['u1', 'a', 'b', 'c', 'd'])
+    store.commitStep(fwdToB.epoch)
+
+    const fwdToD = store.beginStep({ direction: 1 }, withoutUAndC)!
+    expect(fwdToD.entry.target).toEqual(tabTarget('d'))
+    // `c` in the walked segment is pruned; `u1` (opposite direction) stays.
+    expect(tabIds(store)).toEqual(['u1', 'a', 'b', 'd'])
+    store.commitStep(fwdToD.epoch)
+
+    // Newly adjacent duplicates exposed inside the walked segment collapse while outside unreachable entries stay.
+    const dupStore = createNavigationHistoryStore()
+    for (const id of ['u0', 'z', 'u1', 'a', 'u2', 'a', 'u3', 'b', 'u4'])
+      dupStore.arrive({ target: tabTarget(id), cause: 'visit' })
+
+    const stepToB = dupStore.beginStep({ direction: -1 }, withoutU)!
+    expect(stepToB.entry.target).toEqual(tabTarget('b'))
+    dupStore.commitStep(stepToB.epoch)
+
+    const stepToA = dupStore.beginStep({ direction: -1 }, withoutU)!
+    expect(stepToA.entry.target).toEqual(tabTarget('a'))
+    dupStore.commitStep(stepToA.epoch)
+    expect(tabIds(dupStore)).toEqual(['u0', 'z', 'u1', 'a', 'u2', 'a', 'b', 'u4'])
+
+    const stepToZ = dupStore.beginStep({ direction: -1 }, withoutU)!
+    expect(stepToZ.entry.target).toEqual(tabTarget('z'))
+    // Walked segment [u1, a, u2] prunes u1/u2 and collapses duplicate `a` into the pivot `a`, keeping u0 and u4.
+    expect(tabIds(dupStore)).toEqual(['u0', 'z', 'a', 'b', 'u4'])
+    dupStore.commitStep(stepToZ.epoch)
+
+    // Direct jump by visitId prunes and collapses only inside the walked segment between pivot and target.
+    const jumpStore = createNavigationHistoryStore()
+    for (const id of ['u0', 'a', 'u1', 'b', 'u2', 'b', 'u3', 'c', 'u4'])
+      jumpStore.arrive({ target: tabTarget(id), cause: 'visit' })
+
+    const backToTargetC = jumpStore.beginStep({ direction: -1 }, withoutU)!
+    expect(backToTargetC.entry.target).toEqual(tabTarget('c'))
+    jumpStore.commitStep(backToTargetC.epoch)
+
+    const entryA = jumpStore.entries().find(e => e.target.kind === 'tab' && e.target.tabId === 'a')!
+    const jumpToA = jumpStore.beginStep({ visitId: entryA.visitId }, withoutU)!
+    expect(jumpToA.direction).toBe(-1)
+    expect(jumpToA.entry.visitId).toBe(entryA.visitId)
+    expect(tabIds(jumpStore)).toEqual(['u0', 'a', 'b', 'c', 'u4'])
+    jumpStore.commitStep(jumpToA.epoch)
+
+    // Direct jump to an equivalent location separated only by unreachable entries returns null without mutating.
+    const sameLocStore = createNavigationHistoryStore()
+    for (const id of ['u0', 'a', 'u1', 'a', 'u2'])
+      sameLocStore.arrive({ target: tabTarget(id), cause: 'visit' })
+    const toSecondA = sameLocStore.beginStep({ direction: -1 }, withoutU)!
+    sameLocStore.commitStep(toSecondA.epoch)
+    const firstA = sameLocStore.entries().find(e => e.target.kind === 'tab' && e.target.tabId === 'a')!
+    expect(sameLocStore.beginStep({ visitId: firstA.visitId }, withoutU)).toBeNull()
+    expect(tabIds(sameLocStore)).toEqual(['u0', 'a', 'u1', 'a', 'u2'])
+
+    // Chained rapid beginStep calls before commit relocate committedIndex and preserve outside unreachable entries.
+    const rapidStore = createNavigationHistoryStore()
+    for (const id of ['u0', 'a', 'u1', 'b', 'u2', 'c', 'u3'])
+      rapidStore.arrive({ target: tabTarget(id), cause: 'visit' })
+    const landC = rapidStore.beginStep({ direction: -1 }, withoutU)!
+    rapidStore.commitStep(landC.epoch)
+
+    const rapid1 = rapidStore.beginStep({ direction: -1 }, withoutU)!
+    expect(rapid1.entry.target).toEqual(tabTarget('b'))
+    expect(tabIds(rapidStore)).toEqual(['u0', 'a', 'u1', 'b', 'c', 'u3'])
+    expect(rapidStore.entries()[rapidStore.committedIndex()]?.target).toEqual(tabTarget('c'))
+
+    const rapid2 = rapidStore.beginStep({ direction: -1 }, withoutU)!
+    expect(rapid2.entry.target).toEqual(tabTarget('a'))
+    expect(tabIds(rapidStore)).toEqual(['u0', 'a', 'b', 'c', 'u3'])
+    expect(rapidStore.entries()[rapidStore.committedIndex()]?.target).toEqual(tabTarget('c'))
+    expect(rapidStore.commitStep(rapid2.epoch)).toBe(true)
+    expect(rapidStore.currentEntry()?.target).toEqual(tabTarget('a'))
+  })
+
   it('applies sub-location deduplication tolerances and departure updates', () => {
     const store = createNavigationHistoryStore()
     const chat = tabTarget('agent-1', TabType.AGENT)
@@ -362,5 +470,92 @@ describe('createNavigationHistoryStore', () => {
 
     store.clearChatOrigin('agent-1')
     expect(store.getChatOrigin('agent-1')).toBeUndefined()
+  })
+
+  it('keeps committedIndex on the collapsed location when boundary duplicate collapse drops the committed visitId during a chained step', () => {
+    const store = createNavigationHistoryStore()
+    for (const id of ['z', 'a', 'b', 'a', 'd', 'e'])
+      store.arrive({ target: tabTarget(id), cause: 'visit' })
+
+    // Move committed cursor back from 'e' to the second 'a' (index 3: [z, a1, b, a2, d, e]).
+    const backToD = store.beginStep({ direction: -1 }, alwaysReachable)!
+    expect(store.commitStep(backToD.epoch)).toBe(true)
+    const backToA2 = store.beginStep({ direction: -1 }, alwaysReachable)!
+    expect(store.commitStep(backToA2.epoch)).toBe(true)
+    expect(store.committedIndex()).toBe(3)
+    expect((store.currentEntry()!.target as { tabId: string }).tabId).toBe('a')
+
+    // Chain two uncommitted Back steps: requested lands on a1 (index 1), committed stays on a2 (index 3).
+    const stepB = store.beginStep({ direction: -1 }, alwaysReachable)!
+    expect((stepB.entry.target as { tabId: string }).tabId).toBe('b')
+    const stepA1 = store.beginStep({ direction: -1 }, alwaysReachable)!
+    expect((stepA1.entry.target as { tabId: string }).tabId).toBe('a')
+    expect(store.committedIndex()).toBe(3)
+
+    // Now 'b' closes; stepping Forward to 'd' prunes 'b' and collapses 'a2' into 'a1'.
+    const liveWithoutB = (entry: HistoryEntry) =>
+      entry.target.kind === 'tab' && entry.target.tabId !== 'b'
+    const stepD = store.beginStep({ direction: 1 }, liveWithoutB)!
+    expect((stepD.entry.target as { tabId: string }).tabId).toBe('d')
+    expect(store.entries().map(e => (e.target as { tabId: string }).tabId)).toEqual(['z', 'a', 'd', 'e'])
+
+    // committedIndex must remain on 'a' (index 1), never jumping onto uncommitted 'd' or 'e'.
+    expect(store.committedIndex()).toBe(1)
+    expect((store.currentEntry()!.target as { tabId: string }).tabId).toBe('a')
+
+    // Aborting the step to 'd' leaves the cursor safely on 'a'.
+    expect(store.abortStep(stepD.epoch)).toBe(true)
+    expect(store.committedIndex()).toBe(1)
+    expect(store.requestedIndex()).toBe(1)
+    expect((store.currentEntry()!.target as { tabId: string }).tabId).toBe('a')
+
+    // Left boundary collapse on a direct { visitId } jump where collapsedPreferIndex !== pivotIndex:
+    // committed is on a2, uncommitted pivot is on 'e', 'b' closes, jump to a1 -> a2 collapses into a1 (loIndex),
+    // so committedIndex must land on 'a' (not uncommitted pivot 'e').
+    const leftStore = createNavigationHistoryStore()
+    for (const id of ['z', 'a', 'b', 'a', 'd', 'e'])
+      leftStore.arrive({ target: tabTarget(id), cause: 'visit' })
+    const a1VisitId = leftStore.entries()[1]!.visitId
+    expect(leftStore.commitStep(leftStore.beginStep({ direction: -1 }, alwaysReachable)!.epoch)).toBe(true)
+    expect(leftStore.commitStep(leftStore.beginStep({ direction: -1 }, alwaysReachable)!.epoch)).toBe(true)
+    expect(leftStore.committedIndex()).toBe(3)
+    // Uncommitted Forward twice to 'e' (index 5).
+    expect(leftStore.beginStep({ direction: 1 }, alwaysReachable)).not.toBeNull()
+    expect(leftStore.beginStep({ direction: 1 }, alwaysReachable)).not.toBeNull()
+    expect(leftStore.committedIndex()).toBe(3)
+    expect(leftStore.requestedIndex()).toBe(5)
+    // Close 'b' and jump by visitId to a1 (index 1); a2 collapses into a1 at loIndex (1) while pivot stays at 'e'.
+    const leftJump = leftStore.beginStep({ visitId: a1VisitId }, liveWithoutB)!
+    expect(leftJump.entry.visitId).toBe(a1VisitId)
+    expect(leftStore.committedIndex()).toBe(1)
+    expect((leftStore.currentEntry()!.target as { tabId: string }).tabId).toBe('a')
+    expect(leftStore.abortStep(leftJump.epoch)).toBe(true)
+    expect(leftStore.committedIndex()).toBe(1)
+    expect((leftStore.currentEntry()!.target as { tabId: string }).tabId).toBe('a')
+
+    // Right boundary collapse on a direct { visitId } jump where collapsedPreferIndex !== pivotIndex:
+    // committed is on a2, uncommitted pivot is on 'x', 'd' closes, jump to a3 -> a2 collapses into a3 (hiIndex),
+    // so committedIndex must land on 'a' (not uncommitted pivot 'x').
+    const rightStore = createNavigationHistoryStore()
+    for (const id of ['z', 'x', 'b', 'a', 'd', 'a'])
+      rightStore.arrive({ target: tabTarget(id), cause: 'visit' })
+    const a3VisitId = rightStore.entries()[5]!.visitId
+    expect(rightStore.commitStep(rightStore.beginStep({ direction: -1 }, alwaysReachable)!.epoch)).toBe(true)
+    expect(rightStore.commitStep(rightStore.beginStep({ direction: -1 }, alwaysReachable)!.epoch)).toBe(true)
+    expect(rightStore.committedIndex()).toBe(3)
+    // Uncommitted Back twice to 'x' (index 1).
+    expect(rightStore.beginStep({ direction: -1 }, alwaysReachable)).not.toBeNull()
+    expect(rightStore.beginStep({ direction: -1 }, alwaysReachable)).not.toBeNull()
+    expect(rightStore.committedIndex()).toBe(3)
+    expect(rightStore.requestedIndex()).toBe(1)
+    const liveWithoutD = (entry: HistoryEntry) =>
+      entry.target.kind === 'tab' && entry.target.tabId !== 'd'
+    const rightJump = rightStore.beginStep({ visitId: a3VisitId }, liveWithoutD)!
+    expect(rightJump.entry.visitId).toBe(a3VisitId)
+    expect(rightStore.committedIndex()).toBe(3)
+    expect((rightStore.currentEntry()!.target as { tabId: string }).tabId).toBe('a')
+    expect(rightStore.abortStep(rightJump.epoch)).toBe(true)
+    expect(rightStore.committedIndex()).toBe(3)
+    expect((rightStore.currentEntry()!.target as { tabId: string }).tabId).toBe('a')
   })
 })

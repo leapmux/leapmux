@@ -9,6 +9,7 @@ import type {
   ProvisionalState,
   TabSubLocation,
 } from './navigationHistory.types'
+import type { ViewerPosition } from '~/components/common/viewerPosition'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { batch, createSignal, untrack } from 'solid-js'
 import {
@@ -190,6 +191,20 @@ function collapseAroundIndex(
   return { entries: next, index: idx }
 }
 
+const INNER_VIEWER_PANES = ['rendered', 'source', 'hex', 'preview', 'table'] as const
+
+function compactViewerPosition(pos: ViewerPosition): ViewerPosition {
+  const result: ViewerPosition = {
+    outer: { top: pos.outer.top, left: pos.outer.left },
+  }
+  for (const role of INNER_VIEWER_PANES) {
+    const offset = pos[role]
+    if (offset !== undefined)
+      result[role] = { top: offset.top, left: offset.left }
+  }
+  return result
+}
+
 function compactEntryForPersistence(entry: HistoryEntry): HistoryEntry {
   const target: HistoryTarget = entry.target.kind === 'tab'
     ? {
@@ -238,7 +253,7 @@ function compactEntryForPersistence(entry: HistoryEntry): HistoryEntry {
             ? { lineRange: { startLine: sub.lineRange.startLine, endLine: sub.lineRange.endLine } }
             : {}),
           ...(sub.fragment !== undefined ? { fragment: sub.fragment } : {}),
-          ...(sub.viewerPosition !== undefined ? { viewerPosition: { outer: { ...sub.viewerPosition.outer } } } : {}),
+          ...(sub.viewerPosition !== undefined ? { viewerPosition: compactViewerPosition(sub.viewerPosition) } : {}),
         }
         break
       case 'artifact-group':
@@ -506,30 +521,66 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
     })
   }
 
-  const pruneForTraversal = (
+  const pruneWalkedSegment = (
     list: readonly HistoryEntry[],
-    idx: number,
+    pivotIdx: number,
+    rawTargetIdx: number,
     isReachable: (entry: HistoryEntry) => boolean,
-    preferVisitId?: string,
-  ): { entries: HistoryEntry[], index: number, currentReachable: boolean } => {
-    const curr = list[idx]!
-    const currentReachable = isReachable(curr)
-    const before = collapseSegment(list.slice(0, idx).filter(isReachable), preferVisitId)
-    const after = collapseSegment(list.slice(idx + 1).filter(isReachable), preferVisitId)
+    preferMiddleVisitId?: string,
+  ): { entries: HistoryEntry[], targetIndex: number, pivotIndex: number, collapsedPreferIndex?: number } | null => {
+    const lo = Math.min(pivotIdx, rawTargetIdx)
+    const hi = Math.max(pivotIdx, rawTargetIdx)
+    const leftEnd = list[lo]!
+    const rightEnd = list[hi]!
+    const pivotReachable = isReachable(list[pivotIdx]!)
 
-    if (currentReachable) {
-      while (before.length > 0 && isSameHistoryLocation(before.at(-1)!, curr))
-        before.pop()
-      while (after.length > 0 && isSameHistoryLocation(after[0]!, curr))
-        after.shift()
+    const prefix = list.slice(0, lo)
+    const middle = collapseSegment(list.slice(lo + 1, hi).filter(isReachable), preferMiddleVisitId)
+    const suffix = list.slice(hi + 1)
+
+    const canCollapseLeft = lo === rawTargetIdx || pivotReachable
+    const canCollapseRight = hi === rawTargetIdx || pivotReachable
+
+    let collapsedTo: 'left' | 'right' | undefined
+    if (canCollapseLeft) {
+      while (middle.length > 0 && isSameHistoryLocation(leftEnd, middle[0]!)) {
+        const dropped = middle.shift()!
+        if (preferMiddleVisitId !== undefined && dropped.visitId === preferMiddleVisitId)
+          collapsedTo = 'left'
+      }
+    }
+    if (canCollapseRight) {
+      while (middle.length > 0 && isSameHistoryLocation(middle.at(-1)!, rightEnd)) {
+        const dropped = middle.pop()!
+        if (preferMiddleVisitId !== undefined && dropped.visitId === preferMiddleVisitId)
+          collapsedTo = 'right'
+      }
     }
 
-    const rebuilt = [...before, curr, ...after]
-    return {
-      entries: rebuilt,
-      index: before.length,
-      currentReachable,
-    }
+    if (middle.length === 0 && pivotReachable && isSameHistoryLocation(leftEnd, rightEnd))
+      return null
+
+    const rebuilt = [...prefix, leftEnd, ...middle, rightEnd, ...suffix]
+    const loIndex = prefix.length
+    const hiIndex = prefix.length + 1 + middle.length
+    const collapsedPreferIndex = collapsedTo === 'left'
+      ? loIndex
+      : collapsedTo === 'right'
+        ? hiIndex
+        : undefined
+    return rawTargetIdx < pivotIdx
+      ? {
+          entries: rebuilt,
+          targetIndex: loIndex,
+          pivotIndex: hiIndex,
+          ...(collapsedPreferIndex !== undefined ? { collapsedPreferIndex } : {}),
+        }
+      : {
+          entries: rebuilt,
+          targetIndex: hiIndex,
+          pivotIndex: loIndex,
+          ...(collapsedPreferIndex !== undefined ? { collapsedPreferIndex } : {}),
+        }
   }
 
   const beginStep = (
@@ -552,56 +603,68 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
         return
       }
 
-      const preferVisitId = 'visitId' in spec ? spec.visitId : undefined
-      const pruned = pruneForTraversal(list, pivotIdx, isReachable, preferVisitId)
-
-      let targetIndex = -1
+      const pivot = list[pivotIdx]!
+      const pivotReachable = isReachable(pivot)
+      let rawTargetIdx = -1
       let direction: -1 | 1 = -1
 
       if ('direction' in spec) {
         direction = spec.direction
-        const candidate = pruned.index + direction
-        if (candidate >= 0 && candidate < pruned.entries.length)
-          targetIndex = candidate
+        for (let i = pivotIdx + direction; i >= 0 && i < list.length; i += direction) {
+          const candidate = list[i]!
+          if (!isReachable(candidate))
+            continue
+          if (pivotReachable && isSameHistoryLocation(candidate, pivot))
+            continue
+          rawTargetIdx = i
+          break
+        }
       }
       else {
-        if (pruned.entries[pruned.index]?.visitId === spec.visitId) {
+        if (pivot.visitId === spec.visitId) {
           if (!active)
             setActiveTraversal(null)
           return
         }
-        const found = pruned.entries.findIndex(e => e.visitId === spec.visitId)
-        if (found >= 0 && found !== pruned.index) {
-          targetIndex = found
-          direction = found < pruned.index ? -1 : 1
+        const found = list.findIndex(e => e.visitId === spec.visitId)
+        if (found >= 0 && found !== pivotIdx && isReachable(list[found]!)) {
+          rawTargetIdx = found
+          direction = found < pivotIdx ? -1 : 1
         }
       }
 
-      if (targetIndex < 0) {
+      if (rawTargetIdx < 0) {
         if (!active)
           setActiveTraversal(null)
         return
       }
 
-      let nextCommitted = pruned.index
+      const prevCommittedVisitId = active ? list[baseCommitted]?.visitId : undefined
+      const pruned = pruneWalkedSegment(list, pivotIdx, rawTargetIdx, isReachable, prevCommittedVisitId)
+      if (!pruned) {
+        if (!active)
+          setActiveTraversal(null)
+        return
+      }
+
+      let nextCommitted = pruned.pivotIndex
       if (active) {
-        const prevCommittedVisitId = list[baseCommitted]?.visitId
         const relocated = prevCommittedVisitId !== undefined
           ? pruned.entries.findIndex(e => e.visitId === prevCommittedVisitId)
           : -1
         nextCommitted = relocated >= 0
           ? relocated
-          : Math.max(0, Math.min(baseCommitted, pruned.entries.length - 1))
+          : (pruned.collapsedPreferIndex ?? pruned.pivotIndex)
       }
 
       setEntries(pruned.entries)
       setCommittedIndex(nextCommitted)
 
-      const targetEntry = pruned.entries[targetIndex]!
+      const targetEntry = pruned.entries[pruned.targetIndex]!
       const epoch = ++traversalEpoch
       setActiveTraversal({
         epoch,
-        requestedIndex: targetIndex,
+        requestedIndex: pruned.targetIndex,
         entry: targetEntry,
         direction,
       })

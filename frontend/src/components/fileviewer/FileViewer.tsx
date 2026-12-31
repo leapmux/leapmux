@@ -246,7 +246,14 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   createComputed(on(() => [
     workerIdValue(),
     filePathValue(),
-  ] as const, () => {
+  ] as const, ([nextWorkerId, nextFilePath], prev) => {
+    const [prevWorkerId, prevFilePath] = prev ?? ['', '']
+    if (prevWorkerId === nextWorkerId && prevFilePath === nextFilePath)
+      return
+    // Preserve a queued history target across initial payload hydration ('' -> path)
+    // after a reload, when history restore runs before Worker metadata resolves.
+    if (!prevWorkerId || !prevFilePath)
+      return
     setLastConsumedNonce(0)
     setHistoryNavigationTarget(undefined)
   }, { defer: true }))

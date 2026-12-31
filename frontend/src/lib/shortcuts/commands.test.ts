@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { executeCommand, getAllCommands, getCommand, registerCommand, resetCommands, unregisterCommand } from './commands'
+import { executeCommand, getAllCommands, getCommand, onCommandExecuted, registerCommand, resetCommands, unregisterCommand } from './commands'
 
 afterEach(() => {
   resetCommands()
@@ -112,5 +112,39 @@ describe('command registry', () => {
     })
     // Should not throw
     executeCommand('test.async')
+  })
+
+  it('notifies execution listeners for registered commands and supports unsubscribe and reset', () => {
+    const received: Array<{ id: string, source: string | undefined }> = []
+    const unsubscribe = onCommandExecuted((id, invocation) => {
+      received.push({ id, source: invocation?.source })
+    })
+    const throwingListener = vi.fn(() => {
+      throw new Error('listener failure')
+    })
+    const afterThrow = vi.fn()
+    onCommandExecuted(throwingListener)
+    onCommandExecuted(afterThrow)
+
+    registerCommand({ id: 'test.ping', title: 'Ping', handler: () => {} })
+
+    executeCommand('test.missing')
+    expect(received).toEqual([])
+    expect(afterThrow).not.toHaveBeenCalled()
+
+    executeCommand('test.ping', { source: 'palette' })
+    expect(received).toEqual([{ id: 'test.ping', source: 'palette' }])
+    expect(throwingListener).toHaveBeenCalledOnce()
+    expect(afterThrow).toHaveBeenCalledWith('test.ping', { source: 'palette' })
+
+    unsubscribe()
+    executeCommand('test.ping')
+    expect(received).toHaveLength(1)
+    expect(afterThrow).toHaveBeenCalledTimes(2)
+
+    resetCommands()
+    registerCommand({ id: 'test.ping', title: 'Ping', handler: () => {} })
+    executeCommand('test.ping')
+    expect(afterThrow).toHaveBeenCalledTimes(2)
   })
 })

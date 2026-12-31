@@ -2,12 +2,11 @@ import type { ShellDisplayedItem, UseNavigationHistoryOpts } from './useNavigati
 import type { TabSelectOptions } from './useTabOperations'
 import type { DraftTab } from '~/stores/draftTabs.store'
 import type { BrowserHistoryStepOutcome, FocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
-import type { Tab } from '~/stores/tab.types'
-import { createRoot, createSignal } from 'solid-js'
+import type { FileTab, Tab } from '~/stores/tab.types'
+import { createEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GO_BACK_MENU_ID, GO_FORWARD_MENU_ID } from '~/api/platformBridge'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { dispatchHostHistoryStep } from '~/hooks/historyHostGuard'
 import {
   deleteAccountData,
   resetStorageAccountForTests,
@@ -16,7 +15,8 @@ import {
   storageAccountId,
 } from '~/lib/browserStorage'
 import { executeCommand, registerCommand, resetCommands } from '~/lib/shortcuts/commands'
-import { endFocusRequest, keepsFocusElsewhere } from '~/stores/focusRequest.store'
+import { endFocusRequest, keepsFocusElsewhere, wantsPromptFocus } from '~/stores/focusRequest.store'
+import { loadNavigationHistory, saveNavigationHistory } from '~/stores/navigationHistory.persistence'
 import { PROVISIONAL_AUTO_ACK_SETTLE_MS } from '~/stores/navigationHistory.types'
 import { useNavigationHistory } from './useNavigationHistory'
 
@@ -31,6 +31,13 @@ function makeTab(id: string, type: TabType, workspaceId = 'ws-1', tileId = 'tile
     position: 0,
     pinned: false,
   } as unknown as Tab
+}
+
+function makeFileTab(id: string, filePath: string, workspaceId = 'ws-1', tileId = 'tile-1'): FileTab {
+  return {
+    ...makeTab(id, TabType.FILE, workspaceId, tileId),
+    filePath,
+  } as unknown as FileTab
 }
 
 function makeDraft(id: string, workspaceId = 'ws-1', tileId = 'tile-1', implicit = false): DraftTab {
@@ -51,10 +58,16 @@ function makeDraft(id: string, workspaceId = 'ws-1', tileId = 'tile-1', implicit
   } as unknown as DraftTab
 }
 
-function createHarness(overrides: Partial<UseNavigationHistoryOpts> = {}) {
-  const [browserTabId, setBrowserTabId] = createSignal('bt-1')
+interface HarnessOptions extends Partial<UseNavigationHistoryOpts> {
+  initialBrowserTabId?: string
+  initialWorkspaceId?: string | null
+}
+
+function createHarness(options: HarnessOptions = {}) {
+  const { initialBrowserTabId = 'bt-1', initialWorkspaceId = 'ws-1', ...overrides } = options
+  const [browserTabId, setBrowserTabId] = createSignal(initialBrowserTabId)
   const [isBootstrapped, setIsBootstrapped] = createSignal(true)
-  const [activeWorkspaceId, setActiveWorkspaceId] = createSignal<string | null>('ws-1')
+  const [activeWorkspaceId, setActiveWorkspaceId] = createSignal<string | null>(initialWorkspaceId)
   const [focusedTileId, setFocusedTileId] = createSignal<string | null>('tile-1')
   const [displayedItem, setDisplayedItem] = createSignal<ShellDisplayedItem | undefined>(undefined)
 
@@ -186,10 +199,13 @@ function createHarness(overrides: Partial<UseNavigationHistoryOpts> = {}) {
   return {
     controller,
     dispose,
+    browserTabId,
     setBrowserTabId,
     setIsBootstrapped,
+    activeWorkspaceId,
     setActiveWorkspaceId,
     setFocusedTileId,
+    displayedItem,
     setDisplayedItem,
     addTab(tab: Tab) {
       liveTabs.set(`${tab.type}:${tab.id}`, tab)
@@ -204,6 +220,7 @@ function createHarness(overrides: Partial<UseNavigationHistoryOpts> = {}) {
       setDraftsVersion(v => v + 1)
     },
     setWorkspaces,
+    archivedIds,
     setArchivedIds,
     setArchivedLayouts,
     visibleTabs,
@@ -221,6 +238,7 @@ function createHarness(overrides: Partial<UseNavigationHistoryOpts> = {}) {
     loadWorkspaceOfTab,
     loadWorkspace,
     seekChatFromHistory,
+    restoreSurfaceSubLocation,
     selectDraft,
     triggerAccountEnd,
   }
@@ -245,7 +263,117 @@ describe('useNavigationHistory', () => {
     vi.useRealTimers()
   })
 
-  it('defers auto-ack in batch with blur/focus pause and holds modifier focus until all modifiers lift', () => {
+  it('defers auto-ack atomically in batch for multi-tile split workspaces, retains still-visible keys, prunes hidden ones, and pauses on blur', () => {
+    const splitA1 = makeTab('split-a1', TabType.AGENT, 'ws-1', 'tile-1')
+    const splitA2 = makeTab('split-a2', TabType.AGENT, 'ws-1', 'tile-1')
+    const splitB1 = makeTab('split-b1', TabType.AGENT, 'ws-1', 'tile-2')
+    const otherC1 = makeTab('other-c1', TabType.AGENT, 'ws-2', 'tile-3')
+
+    const activeByTile = new Map<string, Tab>([
+      ['tile-1', splitA1],
+      ['tile-2', splitB1],
+      ['tile-3', otherC1],
+    ])
+    const tileIdsByWorkspace = new Map<string, string[]>([
+      ['ws-1', ['tile-1', 'tile-2']],
+      ['ws-2', ['tile-3']],
+    ])
+
+    let h!: ReturnType<typeof createHarness>
+    const syncVisibilityForWorkspace = (wsId: string) => {
+      h.visibleTabs.clear()
+      for (const tileId of tileIdsByWorkspace.get(wsId) ?? []) {
+        const shown = activeByTile.get(tileId)
+        if (shown)
+          h.visibleTabs.add(`${shown.type}:${shown.id}`)
+      }
+    }
+
+    h = createHarness({
+      revealTab: vi.fn((tab: Tab) => {
+        if (tab.tileId)
+          activeByTile.set(tab.tileId, tab)
+        h.setActiveWorkspaceId(tab.workspaceId)
+        if (tab.tileId)
+          h.setFocusedTileId(tab.tileId)
+        syncVisibilityForWorkspace(tab.workspaceId)
+        h.setDisplayedItem({ kind: 'crdt', tab })
+      }),
+    })
+
+    h.addTab(splitA1)
+    h.addTab(splitA2)
+    h.addTab(splitB1)
+    h.addTab(otherC1)
+
+    // Visit splitA1 -> splitA2 (in ws-1 with splitB1 alongside) -> otherC1 (in ws-2).
+    activeByTile.set('tile-1', splitA1)
+    h.setActiveWorkspaceId('ws-1')
+    syncVisibilityForWorkspace('ws-1')
+    h.setDisplayedItem({ kind: 'crdt', tab: splitA1 })
+
+    activeByTile.set('tile-1', splitA2)
+    syncVisibilityForWorkspace('ws-1')
+    h.setDisplayedItem({ kind: 'crdt', tab: splitA2 })
+
+    h.setActiveWorkspaceId('ws-2')
+    syncVisibilityForWorkspace('ws-2')
+    h.setDisplayedItem({ kind: 'crdt', tab: otherC1 })
+
+    // Reactive observer mirroring useVisibleFocusedAttentionAutoAck: must NEVER observe
+    // a newly revealed tab with `isAutoAckDeferred === false` between revealTab and batch end.
+    const observations: Array<{ tabId: string, tabDeferred: boolean, siblingDeferred: boolean }> = []
+    const disposeObserver = createRoot((d) => {
+      createEffect(() => {
+        const item = h.displayedItem()
+        if (item?.kind !== 'crdt')
+          return
+        observations.push({
+          tabId: item.tab.id,
+          tabDeferred: h.controller.isAutoAckDeferred(item.tab),
+          siblingDeferred: h.controller.isAutoAckDeferred(splitB1),
+        })
+      })
+      return d
+    })
+    observations.length = 0
+
+    // Back #1: ws-2 (otherC1) -> ws-1 (splitA2 + unread splitB1). Both newly visible tabs are blocked atomically.
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(observations).toEqual([
+      { tabId: 'split-a2', tabDeferred: true, siblingDeferred: true },
+    ])
+    expect(h.controller.isAutoAckDeferred(splitA2)).toBe(true)
+    expect(h.controller.isAutoAckDeferred(splitB1)).toBe(true)
+
+    observations.length = 0
+    // Back #2: splitA2 -> splitA1 within ws-1. splitB1 stays visible (retained), splitA2 leaves screen (pruned),
+    // and splitA1 becomes visible (blocked atomically inside batch).
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(observations).toEqual([
+      { tabId: 'split-a1', tabDeferred: true, siblingDeferred: true },
+    ])
+    expect(h.controller.isAutoAckDeferred(splitA1)).toBe(true)
+    expect(h.controller.isAutoAckDeferred(splitB1)).toBe(true)
+    expect(h.controller.isAutoAckDeferred(splitA2)).toBe(false)
+
+    // Window blur pauses settle timer; advancing past settle delay keeps both blocked.
+    window.dispatchEvent(new Event('blur'))
+    vi.advanceTimersByTime(PROVISIONAL_AUTO_ACK_SETTLE_MS + 200)
+    expect(h.controller.isAutoAckDeferred(splitA1)).toBe(true)
+    expect(h.controller.isAutoAckDeferred(splitB1)).toBe(true)
+
+    // Window focus re-arms settle timer and clears both once settled.
+    window.dispatchEvent(new Event('focus'))
+    vi.advanceTimersByTime(PROVISIONAL_AUTO_ACK_SETTLE_MS)
+    expect(h.controller.isAutoAckDeferred(splitA1)).toBe(false)
+    expect(h.controller.isAutoAckDeferred(splitB1)).toBe(false)
+
+    disposeObserver()
+    h.dispose()
+  })
+
+  it('holds modifier focus across rapid multi-step Alt+ArrowLeft bursts until all modifiers lift and cancels on blur', () => {
     const h = createHarness()
     const agent = makeTab('agent-1', TabType.AGENT)
     const term = makeTab('term-1', TabType.TERMINAL)
@@ -255,42 +383,112 @@ describe('useNavigationHistory', () => {
     h.addTab(browser)
     h.blockingPromptIds.add(agent.id)
 
+    // Trail: agent (blocking prompt) -> browser -> term.
     h.setDisplayedItem({ kind: 'crdt', tab: agent })
     h.setDisplayedItem({ kind: 'crdt', tab: browser })
     h.setDisplayedItem({ kind: 'crdt', tab: term })
 
-    // Press Alt+ArrowLeft: reveals browser with focusElsewhere, defers auto-ack immediately.
-    const ev1 = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true })
-    expect(h.controller.goBack('keyboard', ev1)).toBe(true)
+    // Step 1: Alt+ArrowLeft lands on browser with focusElsewhere held.
+    expect(h.controller.goBack('keyboard', new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true }))).toBe(true)
     expect(h.revealTab).toHaveBeenLastCalledWith(browser, { focusElsewhere: true })
-    expect(h.controller.isAutoAckDeferred(browser)).toBe(true)
     expect(keepsFocusElsewhere(browser.id)).toBe(true)
     expect(h.focusBrowser).not.toHaveBeenCalled()
 
-    // Releasing ArrowLeft while Alt is STILL held keeps focus held (persistent keyup, not { once: true }).
+    // Releasing ArrowLeft while Alt stays held keeps the modifier hold armed.
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', altKey: true }))
     expect(h.focusBrowser).not.toHaveBeenCalled()
+    expect(keepsFocusElsewhere(browser.id)).toBe(true)
 
-    // Window blur pauses auto-ack settle timer AND cancels modifier focus hold without stealing focus.
-    window.dispatchEvent(new Event('blur'))
-    vi.advanceTimersByTime(PROVISIONAL_AUTO_ACK_SETTLE_MS + 200)
-    expect(h.controller.isAutoAckDeferred(browser)).toBe(true)
-    expect(h.focusBrowser).not.toHaveBeenCalled()
-
-    // Window focus re-arms auto-ack settle timer.
-    window.dispatchEvent(new Event('focus'))
-    vi.advanceTimersByTime(PROVISIONAL_AUTO_ACK_SETTLE_MS)
-    expect(h.controller.isAutoAckDeferred(browser)).toBe(false)
-
-    // Press Alt+ArrowLeft again onto blocking-prompt agent, then lift Alt -> requests prompt focus (not editor).
-    const ev2 = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true })
-    expect(h.controller.goBack('keyboard', ev2)).toBe(true)
-    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false }))
+    // Step 2 (while Alt is STILL held): second Alt+ArrowLeft lands on blocking-prompt agent.
+    expect(h.controller.goBack('keyboard', new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true }))).toBe(true)
+    expect(h.revealTab).toHaveBeenLastCalledWith(agent, { focusElsewhere: true })
+    expect(keepsFocusElsewhere(agent.id)).toBe(true)
+    expect(wantsPromptFocus(agent.id)).toBe(false)
     expect(h.focusEditor).not.toHaveBeenCalled()
 
-    // Non-modifier forward onto BROWSER calls focusBrowserPane immediately.
+    // Releasing ArrowLeft before Alt still does not release the hold.
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', altKey: true }))
+    expect(wantsPromptFocus(agent.id)).toBe(false)
+
+    // Lifting Alt finally ends focusElsewhere and requests prompt focus (never editor focus).
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false }))
+    expect(wantsPromptFocus(agent.id)).toBe(true)
+    expect(h.focusEditor).not.toHaveBeenCalled()
+
+    // Rapid multi-step Alt+ArrowRight -> Alt+ArrowRight onto terminal, lifting Alt after ArrowRight.
+    expect(h.controller.goForward('keyboard', new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true }))).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', altKey: true }))
+    expect(h.focusBrowser).not.toHaveBeenCalled()
+
+    expect(h.controller.goForward('keyboard', new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true }))).toBe(true)
+    expect(h.revealTab).toHaveBeenLastCalledWith(term, { focusElsewhere: true })
+    expect(keepsFocusElsewhere(term.id)).toBe(true)
+    expect(h.focusTerminal).not.toHaveBeenCalled()
+
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', altKey: true }))
+    expect(h.focusTerminal).not.toHaveBeenCalled()
+
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false }))
+    expect(h.focusTerminal).toHaveBeenCalledWith(term.id)
+
+    // Window blur during modifier hold clears hold without stealing focus back to the pane.
+    expect(h.controller.goBack('keyboard', new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true }))).toBe(true)
+    expect(keepsFocusElsewhere(browser.id)).toBe(true)
+    window.dispatchEvent(new Event('blur'))
+    expect(keepsFocusElsewhere(browser.id)).toBe(false)
+    expect(h.focusBrowser).not.toHaveBeenCalled()
+
+    // Non-modifier traversal onto BROWSER calls focusBrowser immediately.
+    expect(h.controller.goBack('titlebar')).toBe(true)
     expect(h.controller.goForward('titlebar')).toBe(true)
     expect(h.focusBrowser).toHaveBeenCalledWith(browser.id)
+
+    h.dispose()
+  })
+
+  it('settles provisional entries immediately on non-cycling command execution while cycling commands keep them provisional', () => {
+    const h = createHarness()
+    const a = makeTab('a', TabType.AGENT)
+    const b = makeTab('b', TabType.AGENT)
+    const c = makeTab('c', TabType.AGENT)
+    h.addTab(a)
+    h.addTab(b)
+    h.addTab(c)
+
+    registerCommand({ id: 'app.nextTab', title: 'Next Tab', handler: () => {} })
+    registerCommand({ id: 'app.toggleSidebar', title: 'Toggle Sidebar', handler: () => {} })
+
+    // Establish settled trail [a, b], step back to a (Forward = [b]).
+    h.setDisplayedItem({ kind: 'crdt', tab: a })
+    h.setDisplayedItem({ kind: 'crdt', tab: b })
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(h.controller.forwardDestination()?.tab?.id).toBe('b')
+
+    // Cycle to provisional c; executing app.nextTab must NOT settle c.
+    h.controller.withCause('cycle', () => {
+      h.setDisplayedItem({ kind: 'crdt', tab: c })
+    })
+    executeCommand('app.nextTab')
+
+    // Cycling back to origin a discards provisional c and restores Forward = [b].
+    h.controller.withCause('cycle', () => {
+      h.setDisplayedItem({ kind: 'crdt', tab: a })
+    })
+    expect(h.controller.canGoForward()).toBe(true)
+    expect(h.controller.forwardDestination()?.tab?.id).toBe('b')
+
+    // Cycle to provisional c again; executing a non-cycling command settles c immediately.
+    h.controller.withCause('cycle', () => {
+      h.setDisplayedItem({ kind: 'crdt', tab: c })
+    })
+    executeCommand('app.toggleSidebar', { source: 'palette' })
+
+    // Because c settled, cycling back to a now pushes provisional a after settled c (no Forward [b]).
+    h.controller.withCause('cycle', () => {
+      h.setDisplayedItem({ kind: 'crdt', tab: a })
+    })
+    expect(h.controller.canGoForward()).toBe(false)
+    expect(h.controller.backDestination()?.tab?.id).toBe('c')
 
     h.dispose()
   })
@@ -351,7 +549,7 @@ describe('useNavigationHistory', () => {
     h.dispose()
   })
 
-  it('handles archived workspace read-only load, rejection abort, missing-tab prune fallback, and async chat abort', async () => {
+  it('handles archived workspace read-only load without unarchiving, rejection abort, missing-tab prune fallback, and rapid chat abort', async () => {
     let resolveChat!: () => void
     const chatSignals: AbortSignal[] = []
     const h = createHarness({
@@ -371,25 +569,51 @@ describe('useNavigationHistory', () => {
     h.setDisplayedItem({ kind: 'crdt', tab: archivedTab })
     h.setDisplayedItem({ kind: 'crdt', tab: liveB })
 
-    // Archive ws-arch and unload its layout: archivedTab is absent from liveTabs but still reachable via unloaded archive.
+    // Archive ws-arch and unload its layout: archivedTab is absent from liveTabs but reachable via unloaded archive.
     h.removeTab(archivedTab)
     h.setArchivedIds(new Set(['ws-arch']))
 
-    // 1. Rejected archived load aborts cleanly without throwing unhandled rejection.
-    h.loadWorkspaceOfTab.mockRejectedValueOnce(new Error('offline'))
+    // 1. Successful archived workspace read-only load lands on archivedTab without unarchiving ws-arch.
+    h.loadWorkspaceOfTab.mockImplementationOnce(async () => {
+      h.addTab(archivedTab)
+      h.setArchivedLayouts(new Map([['ws-arch', { loaded: true }]]))
+    })
     expect(h.controller.goBack('titlebar')).toBe(true)
     await Promise.resolve()
     await Promise.resolve()
     expect(h.loadWorkspaceOfTab).toHaveBeenCalledWith('arch-tab')
+    expect(h.revealTab).toHaveBeenLastCalledWith(archivedTab, { focusPrompt: false })
+    expect(h.archivedIds().has('ws-arch')).toBe(true)
+    expect(h.controller.resolvedHistoryEntries().current?.tab?.id).toBe('arch-tab')
+    expect(h.controller.backDestination()?.tab?.id).toBe('live-a')
+    expect(h.controller.forwardDestination()?.tab?.id).toBe('live-b')
 
-    // 2. Resolved load that still lacks the deleted tab prunes it and advances to liveA.
+    // Return to liveB and unload archivedTab again to test failure & missing-tab fallback paths.
+    expect(h.controller.goForward('titlebar')).toBe(true)
+    h.removeTab(archivedTab)
+    h.setArchivedLayouts(new Map())
+
+    // 2. Rejected archived load aborts cleanly without throwing unhandled rejection or stranding activeTraversal.
+    h.revealTab.mockClear()
+    h.loadWorkspaceOfTab.mockRejectedValueOnce(new Error('offline'))
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.loadWorkspaceOfTab).toHaveBeenCalledTimes(2)
+    expect(h.loadWorkspaceOfTab).toHaveBeenLastCalledWith('arch-tab')
+    expect(h.revealTab).not.toHaveBeenCalled()
+    expect(h.controller.resolvedHistoryEntries().current?.tab?.id).toBe('live-b')
+
+    // 3. Resolved load that still lacks the deleted tab retries arch-tab, prunes it, and advances to liveA.
     h.loadWorkspaceOfTab.mockResolvedValueOnce(undefined)
     expect(h.controller.goBack('titlebar')).toBe(true)
     await Promise.resolve()
     await Promise.resolve()
+    expect(h.loadWorkspaceOfTab).toHaveBeenCalledTimes(3)
     expect(h.revealTab).toHaveBeenLastCalledWith(liveA, { focusPrompt: false })
+    expect(h.controller.forwardDestination()?.tab?.id).toBe('live-b')
 
-    // 3. Rapid async chat seek aborts prior signal when a second step starts.
+    // 4. Rapid async chat seek aborts prior signal when a second step starts.
     h.controller.chatOriginBridge.onChatJumpCommitted(
       'live-a',
       { atBottom: true, hasMoreNewer: false },
@@ -407,20 +631,152 @@ describe('useNavigationHistory', () => {
     h.dispose()
   })
 
-  it('routes menu invocation through host guard, syncs macOS Go menu items, re-keys on browserTabId change, and resets on account teardown', async () => {
+  it('aborts in-flight archive load, chat seek, and surface restore when a non-traversal navigation arrives', async () => {
+    let resolveArchive!: () => void
+    let resolveChat!: () => void
+    let resolveSurface!: () => void
+    const chatSignals: AbortSignal[] = []
+    const surfaceSignals: AbortSignal[] = []
+    const h = createHarness({
+      seekChatFromHistory: vi.fn((_id, _pos, signal) => {
+        chatSignals.push(signal)
+        return new Promise<'moved'>(r => (resolveChat = () => r('moved')))
+      }),
+      restoreSurfaceSubLocation: vi.fn((_tab, _sub, signal) => {
+        surfaceSignals.push(signal)
+        return new Promise<void>(r => (resolveSurface = r))
+      }),
+    })
+    const liveA = makeTab('live-a', TabType.AGENT, 'ws-1')
+    const archivedTab = makeTab('arch-tab', TabType.AGENT, 'ws-arch')
+    const liveB = makeTab('live-b', TabType.AGENT, 'ws-1')
+    const liveC = makeTab('live-c', TabType.AGENT, 'ws-1')
+    const fileTab = makeFileTab('file-1', 'src/app.ts', 'ws-1')
+    h.addTab(liveA)
+    h.addTab(archivedTab)
+    h.addTab(liveB)
+    h.addTab(liveC)
+    h.addTab(fileTab)
+
+    h.setDisplayedItem({ kind: 'crdt', tab: liveA })
+    h.setDisplayedItem({ kind: 'crdt', tab: archivedTab })
+    h.setDisplayedItem({ kind: 'crdt', tab: liveB })
+
+    // 1. Back begins loading an unloaded archived tab; user clicks live tab C while load is pending.
+    h.removeTab(archivedTab)
+    h.setArchivedIds(new Set(['ws-arch']))
+    h.loadWorkspaceOfTab.mockImplementationOnce(() => new Promise<void>(r => (resolveArchive = r)))
+    h.revealTab.mockClear()
+    h.setLocationStatus.mockClear()
+
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(h.loadWorkspaceOfTab).toHaveBeenCalledWith('arch-tab')
+
+    // User switches to liveC before archive load resolves.
+    h.setDisplayedItem({ kind: 'crdt', tab: liveC })
+
+    // Archive load now completes and populates the archived tab.
+    h.addTab(archivedTab)
+    h.setArchivedLayouts(new Map([['ws-arch', { loaded: true }]]))
+    resolveArchive()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(h.revealTab).not.toHaveBeenCalled()
+    expect(h.setLocationStatus).not.toHaveBeenCalled()
+    expect(h.controller.resolvedHistoryEntries().current?.tab?.id).toBe('live-c')
+
+    // 2. Back starts an async chat seek on liveA; user switches away to liveC while seek is pending.
+    h.setDisplayedItem({ kind: 'crdt', tab: liveA })
+    h.controller.chatOriginBridge.onChatJumpCommitted(
+      'live-a',
+      { atBottom: true, hasMoreNewer: false },
+      { atBottom: false, hasMoreNewer: false, anchor: { id: 'm-10', seq: 10n, offsetWithinRow: 0 } },
+      'visit',
+    )
+    h.setDisplayedItem({ kind: 'crdt', tab: liveB })
+    h.setLocationStatus.mockClear()
+
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(chatSignals).toHaveLength(1)
+    expect(chatSignals[0]!.aborted).toBe(false)
+
+    h.setDisplayedItem({ kind: 'crdt', tab: liveC })
+    expect(chatSignals[0]!.aborted).toBe(true)
+
+    resolveChat()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.setLocationStatus).not.toHaveBeenCalled()
+    expect(h.controller.resolvedHistoryEntries().current?.tab?.id).toBe('live-c')
+
+    // 3. In-flight surface restore is aborted when a sub-location jump arrives on the same file tab.
+    h.setDisplayedItem({ kind: 'crdt', tab: fileTab })
+    h.controller.recordSubLocationJump(fileTab, {
+      kind: 'file',
+      filePath: 'src/app.ts',
+      lineRange: { startLine: 10, endLine: 10 },
+    })
+    h.setDisplayedItem({ kind: 'crdt', tab: liveB })
+    h.setLocationStatus.mockClear()
+
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(surfaceSignals).toHaveLength(1)
+    expect(surfaceSignals[0]!.aborted).toBe(false)
+
+    h.controller.recordFileNavigationTarget(fileTab, { lineRange: { startLine: 80, endLine: 80 } })
+    expect(surfaceSignals[0]!.aborted).toBe(true)
+
+    resolveSurface()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.setLocationStatus).not.toHaveBeenCalled()
+
+    h.dispose()
+  })
+
+  it('chains BrowserPane page history, syncs macOS Go menu items, and hydrates asynchronously on browserTabId transitions', () => {
+    const a = makeTab('a', TabType.AGENT)
+    const b = makeTab('b', TabType.AGENT)
+
+    // Pre-populate persisted trail for browser tab 'bt-1' before controller hydrates.
+    saveNavigationHistory({
+      version: 1,
+      browserTabId: 'bt-1',
+      committedIndex: 1,
+      entries: [
+        {
+          visitId: 'v-1',
+          recordedAt: 1000,
+          target: { kind: 'tab', tabType: TabType.AGENT, tabId: 'a', workerId: 'w-1', workspaceHintId: 'ws-1' },
+        },
+        {
+          visitId: 'v-2',
+          recordedAt: 2000,
+          target: { kind: 'tab', tabType: TabType.AGENT, tabId: 'b', workerId: 'w-1', workspaceHintId: 'ws-1' },
+        },
+      ],
+    })
+
     const paneStep = vi.fn((): BrowserHistoryStepOutcome => 'stepped')
     const fakePane = { tryStepHistory: paneStep } as unknown as FocusedBrowserPane
     const h = createHarness({
+      initialBrowserTabId: '',
       getFocusedBrowser: () => fakePane,
     })
-    const a = makeTab('a', TabType.AGENT)
-    const b = makeTab('b', TabType.AGENT)
     h.addTab(a)
     h.addTab(b)
-    h.setDisplayedItem({ kind: 'crdt', tab: a })
     h.setDisplayedItem({ kind: 'crdt', tab: b })
 
-    // macOS Go menu sync enabled Back after visiting A -> B.
+    // While browserTabId is still '', hydration and recording stay gated.
+    expect(h.controller.canGoBack()).toBe(false)
+    expect(h.controller.resolvedHistoryEntries().current).toBeUndefined()
+
+    // Async browserTabId resolution to 'bt-1' hydrates persisted [a, b] from sessionStorage.
+    h.setBrowserTabId('bt-1')
+    expect(h.controller.canGoBack()).toBe(true)
+    expect(h.controller.backDestination()?.tab?.id).toBe('a')
+    expect(h.controller.resolvedHistoryEntries().current?.tab?.id).toBe('b')
     expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_BACK_MENU_ID, true)
     expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_FORWARD_MENU_ID, false)
 
@@ -437,65 +793,166 @@ describe('useNavigationHistory', () => {
     paneStep.mockReturnValueOnce('boundary')
     expect(h.controller.goBack('keyboard')).toBe(true)
     expect(h.revealTab).toHaveBeenCalledWith(a, { focusPrompt: false })
-    expect(h.controller.goForward('titlebar')).toBe(true)
-    h.revealTab.mockClear()
 
-    // Menu invocation routed through dispatchHostHistoryStep respects open dialogs, popovers, & Preferences.
-    let prefsTopmost = false
-    const closePreferences = vi.fn()
-    registerCommand({
-      id: 'app.goBack',
-      title: 'Go Back',
-      handler: (inv) => {
-        if (inv?.source === 'menu') {
-          dispatchHostHistoryStep('back', undefined, {
-            onBack: () => { h.controller.goBack('menu') },
-            onForward: () => { h.controller.goForward('menu') },
-            onClosePreferences: closePreferences,
-            isPreferencesTopmost: () => prefsTopmost,
-          })
-        }
-      },
-    })
-
-    const dialog = document.createElement('dialog')
-    dialog.setAttribute('open', '')
-    document.body.appendChild(dialog)
-    executeCommand('app.goBack', { source: 'menu' })
-    expect(h.revealTab).not.toHaveBeenCalled()
-    dialog.remove()
-
-    // Open menu popover over topmost Preferences consumes silently without closing Preferences.
-    prefsTopmost = true
-    const menuPopover = document.createElement('menu')
-    menuPopover.setAttribute('popover', 'auto')
-    document.body.appendChild(menuPopover)
-    menuPopover.showPopover()
-    executeCommand('app.goBack', { source: 'menu' })
-    expect(closePreferences).not.toHaveBeenCalled()
-    expect(h.revealTab).not.toHaveBeenCalled()
-    menuPopover.remove()
-
-    executeCommand('app.goBack', { source: 'menu' })
-    expect(closePreferences).toHaveBeenCalledTimes(1)
-    prefsTopmost = false
-
-    // Duplicated tab changing browserTabId resets inherited trail.
+    // Subsequent browserTabId change (duplicated tab) resets inherited history.
     h.setBrowserTabId('bt-duplicated')
     expect(h.controller.canGoBack()).toBe(false)
+    expect(h.controller.canGoForward()).toBe(false)
 
-    // Re-add history, then trigger account end and deleteAccountData -> clears trail & disables macOS menu.
+    h.dispose()
+  })
+
+  function setupActiveTrailForTeardown() {
+    const chatSignals: AbortSignal[] = []
+    const h = createHarness({
+      seekChatFromHistory: vi.fn((_id, _pos, signal) => {
+        chatSignals.push(signal)
+        return new Promise<'moved'>(() => {})
+      }),
+    })
+    const a = makeTab('a', TabType.AGENT)
+    const b = makeTab('b', TabType.AGENT)
+    h.addTab(a)
+    h.addTab(b)
     h.setDisplayedItem({ kind: 'crdt', tab: a })
+    h.controller.chatOriginBridge.onChatJumpCommitted(
+      'a',
+      { atBottom: true, hasMoreNewer: false },
+      { atBottom: false, hasMoreNewer: false, anchor: { id: 'm-1', seq: 1n, offsetWithinRow: 0 } },
+      'visit',
+    )
     h.setDisplayedItem({ kind: 'crdt', tab: b })
-    expect(h.controller.canGoBack()).toBe(true)
+
+    // Start an async Back traversal so an AbortSignal, auto-ack timer, and debounced save timer are all live.
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(chatSignals).toHaveLength(1)
+    expect(chatSignals[0]!.aborted).toBe(false)
+    expect(h.controller.isAutoAckDeferred(a)).toBe(true)
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
     h.syncMenuItemEnabled.mockClear()
+
+    return { h, a, activeSignal: chatSignals[0]! }
+  }
+
+  it('clears entries, aborts in-flight signals, cancels timers, and disables macOS Go menu on onAccountEnd', () => {
+    const { h, a, activeSignal } = setupActiveTrailForTeardown()
+
     h.triggerAccountEnd()
+
     expect(h.controller.canGoBack()).toBe(false)
+    expect(h.controller.canGoForward()).toBe(false)
+    expect(h.controller.resolvedHistoryEntries().current).toBeUndefined()
+    expect(activeSignal.aborted).toBe(true)
+    expect(h.controller.isAutoAckDeferred(a)).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
     expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_BACK_MENU_ID, false)
     expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_FORWARD_MENU_ID, false)
 
+    vi.advanceTimersByTime(5000)
+    expect(loadNavigationHistory('bt-1')).toBeNull()
+
+    h.dispose()
+  })
+
+  it('clears entries, aborts in-flight signals, cancels timers, and disables macOS Go menu on onStorageAccountChange', () => {
+    const { h, a, activeSignal } = setupActiveTrailForTeardown()
+
+    setStorageAccountForTests('user-b')
+
+    expect(h.controller.canGoBack()).toBe(false)
+    expect(h.controller.canGoForward()).toBe(false)
+    expect(h.controller.resolvedHistoryEntries().current).toBeUndefined()
+    expect(activeSignal.aborted).toBe(true)
+    expect(h.controller.isAutoAckDeferred(a)).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_BACK_MENU_ID, false)
+    expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_FORWARD_MENU_ID, false)
+
+    vi.advanceTimersByTime(5000)
+    expect(loadNavigationHistory('bt-1')).toBeNull()
+
+    h.dispose()
+  })
+
+  it('clears entries, aborts in-flight signals, cancels timers, and disables macOS Go menu on onAccountDataDeleted', async () => {
+    const { h, a, activeSignal } = setupActiveTrailForTeardown()
+
+    const deletion = deleteAccountData(storageAccountId()!)
+
+    expect(h.controller.canGoBack()).toBe(false)
+    expect(h.controller.canGoForward()).toBe(false)
+    expect(h.controller.resolvedHistoryEntries().current).toBeUndefined()
+    expect(activeSignal.aborted).toBe(true)
+    expect(h.controller.isAutoAckDeferred(a)).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_BACK_MENU_ID, false)
+    expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_FORWARD_MENU_ID, false)
+
+    vi.advanceTimersByTime(5000)
+    expect(loadNavigationHistory('bt-1')).toBeNull()
+
     vi.useRealTimers()
-    await deleteAccountData(storageAccountId()!)
+    await deletion
+    h.dispose()
+  })
+
+  it('preserves semantic file lineRange and fragment anchors when captureDeparting records viewerPosition', async () => {
+    const fileTab = {
+      ...makeTab('file-1', TabType.FILE),
+      filePath: '/repo/sample.ts',
+    } as unknown as FileTab
+    const otherTab = makeTab('agent-1', TabType.AGENT)
+    const captureSurfaceSubLocation = vi.fn(() => ({
+      kind: 'file' as const,
+      filePath: '/repo/sample.ts',
+      viewerPosition: { outer: { top: 420, left: 0 } },
+    }))
+    const restoreSurfaceSubLocation = vi.fn()
+    const h = createHarness({
+      captureSurfaceSubLocation,
+      restoreSurfaceSubLocation,
+    })
+    h.addTab(fileTab)
+    h.addTab(otherTab)
+
+    h.setDisplayedItem({ kind: 'crdt', tab: otherTab })
+    h.controller.recordFileNavigationTarget(fileTab, {
+      lineRange: { startLine: 32, endLine: 35 },
+      fragment: 'L32-L35',
+    })
+    h.setDisplayedItem({ kind: 'crdt', tab: fileTab })
+
+    // Departing the file tab records scroll position while retaining lineRange and fragment.
+    h.controller.captureDeparting()
+    h.setDisplayedItem({ kind: 'crdt', tab: otherTab })
+
+    expect(h.controller.backDestination()?.detail).toBe('Lines 32\u201335')
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(restoreSurfaceSubLocation).toHaveBeenCalledWith(
+      fileTab,
+      expect.objectContaining({
+        kind: 'file',
+        filePath: '/repo/sample.ts',
+        lineRange: { startLine: 32, endLine: 35 },
+        fragment: 'L32-L35',
+        viewerPosition: { outer: { top: 420, left: 0 } },
+      }),
+      expect.any(AbortSignal),
+    )
+
+    // Allow the async restore to commit so currentEntry is fileTab, then depart with a different filePath:
+    // stale lineRange/fragment from '/repo/sample.ts' must NOT be carried over onto '/repo/other.ts'.
+    await Promise.resolve()
+    await Promise.resolve()
+    captureSurfaceSubLocation.mockReturnValueOnce({
+      kind: 'file' as const,
+      filePath: '/repo/other.ts',
+      viewerPosition: { outer: { top: 50, left: 0 } },
+    })
+    h.controller.captureDeparting()
+    h.setDisplayedItem({ kind: 'crdt', tab: otherTab })
+    expect(h.controller.backDestination()?.detail).toBeUndefined()
+
     h.dispose()
   })
 })

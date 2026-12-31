@@ -357,6 +357,76 @@ interface TileRendererOpts {
   } | undefined
 }
 
+function createSurfaceHandleRegistry<H>() {
+  const handles = new Map<string, H>()
+  const waiters = new Map<string, Set<(handle: H | undefined) => void>>()
+  let disposed = false
+
+  const register = (tabId: string, handle: H | undefined): void => {
+    if (handle) {
+      handles.set(tabId, handle)
+      const set = waiters.get(tabId)
+      if (set) {
+        waiters.delete(tabId)
+        for (const resolve of set)
+          resolve(handle)
+      }
+    }
+    else {
+      handles.delete(tabId)
+    }
+  }
+
+  const waitFor = (tabId: string, signal: AbortSignal): Promise<H | undefined> => {
+    const existing = handles.get(tabId)
+    if (existing)
+      return Promise.resolve(existing)
+    if (disposed || signal.aborted)
+      return Promise.resolve(undefined)
+    return new Promise<H | undefined>((resolve) => {
+      let settled = false
+      let onAbort = () => {}
+      const finish = (handle: H | undefined) => {
+        if (settled)
+          return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        const set = waiters.get(tabId)
+        if (set) {
+          set.delete(finish)
+          if (set.size === 0)
+            waiters.delete(tabId)
+        }
+        resolve(handle)
+      }
+      onAbort = () => finish(undefined)
+      let set = waiters.get(tabId)
+      if (!set) {
+        set = new Set()
+        waiters.set(tabId, set)
+      }
+      set.add(finish)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  const dispose = (): void => {
+    disposed = true
+    for (const set of waiters.values()) {
+      for (const resolve of set)
+        resolve(undefined)
+    }
+    waiters.clear()
+  }
+
+  return {
+    get: (tabId: string) => handles.get(tabId),
+    register,
+    waitFor,
+    dispose,
+  }
+}
+
 export function createTileRenderer(opts: TileRendererOpts) {
   const landmarkLabels = opts.landmarkLabels ?? createLandmarkLabelCache()
   const preferences = usePreferences()
@@ -476,9 +546,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
 
   const chatHandlers = new Map<string, { tileId: string, api: ChatScrollApi, isVisible: () => boolean }>()
   const chatApiWaiters = new Map<string, Set<(api: ChatScrollApi | undefined) => void>>()
-  const fileHistoryHandles = new Map<string, FileHistoryHandle>()
-  const artifactGroupHistoryHandles = new Map<string, ArtifactGroupHistoryHandle>()
-  const usageHistoryHandles = new Map<string, UsageHistoryHandle>()
+  const fileHistoryHandles = createSurfaceHandleRegistry<FileHistoryHandle>()
+  const artifactGroupHistoryHandles = createSurfaceHandleRegistry<ArtifactGroupHistoryHandle>()
+  const usageHistoryHandles = createSurfaceHandleRegistry<UsageHistoryHandle>()
+  onCleanup(() => {
+    fileHistoryHandles.dispose()
+    artifactGroupHistoryHandles.dispose()
+    usageHistoryHandles.dispose()
+  })
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
 
   function notifyChatApiWaiters(agentId: string, api: ChatScrollApi): void {
@@ -1897,8 +1972,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         }}
                         globalHistory={opts.navigationHistory
                           ? {
-                              getExternalOrigin: () => opts.navigationHistory?.getChatOrigin?.(agentId),
-                              setExternalOrigin: origin => opts.navigationHistory?.setChatOrigin?.(agentId, origin),
+                              ...(opts.navigationHistory.getChatOrigin && opts.navigationHistory.setChatOrigin
+                                ? {
+                                    getExternalOrigin: () => opts.navigationHistory?.getChatOrigin?.(agentId),
+                                    setExternalOrigin: origin => opts.navigationHistory?.setChatOrigin?.(agentId, origin),
+                                  }
+                                : {}),
                               onJumpCommitted: (before, after, cause) => opts.navigationHistory?.onChatJumpCommitted?.(agentId, before, after, cause),
                               jumpToExternalOrigin: () => opts.navigationHistory?.jumpToChatOrigin?.(agentId) ?? false,
                             }
@@ -2109,10 +2188,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           opts.navigationHistory?.onSubLocationChange?.(current, sub, 'visit')
                       }}
                       onRegisterHistoryHandle={(handle) => {
-                        if (handle)
-                          fileHistoryHandles.set(fileTabId, handle)
-                        else
-                          fileHistoryHandles.delete(fileTabId)
+                        fileHistoryHandles.register(fileTabId, handle)
                       }}
                       hasStagedAndUnstaged={hasStagedAndUnstaged()}
                       onFileViewModeChange={(mode) => {
@@ -2328,10 +2404,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                               opts.navigationHistory?.onSubLocationChange?.(current, sub, cause)
                           }}
                           onRegisterHistoryHandle={(handle) => {
-                            if (handle)
-                              artifactGroupHistoryHandles.set(groupTabId, handle)
-                            else
-                              artifactGroupHistoryHandles.delete(groupTabId)
+                            artifactGroupHistoryHandles.register(groupTabId, handle)
                           }}
                           {...host.viewer}
                         />
@@ -2535,10 +2608,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         opts.navigationHistory?.onSubLocationChange?.(current, { kind: 'usage', mode }, 'visit')
                     }}
                     onRegisterHistoryHandle={(handle) => {
-                      if (handle)
-                        usageHistoryHandles.set(usageTabId, handle)
-                      else
-                        usageHistoryHandles.delete(usageTabId)
+                      usageHistoryHandles.register(usageTabId, handle)
                     }}
                   />
                 </div>
@@ -3050,16 +3120,25 @@ export function createTileRenderer(opts: TileRendererOpts) {
           await seekChatFromHistory(tab.id, subLocation.position, signal)
         return
       case 'file':
-        if (tab.type === TabType.FILE)
-          fileHistoryHandles.get(tab.id)?.restore(subLocation)
+        if (tab.type === TabType.FILE) {
+          const handle = await fileHistoryHandles.waitFor(tab.id, signal)
+          if (handle && !signal.aborted)
+            handle.restore(subLocation)
+        }
         return
       case 'artifact-group':
-        if (tab.type === TabType.ARTIFACT_GROUP)
-          artifactGroupHistoryHandles.get(tab.id)?.restore(subLocation)
+        if (tab.type === TabType.ARTIFACT_GROUP) {
+          const handle = await artifactGroupHistoryHandles.waitFor(tab.id, signal)
+          if (handle && !signal.aborted)
+            handle.restore(subLocation)
+        }
         return
       case 'usage':
-        if (tab.type === TabType.USAGE)
-          usageHistoryHandles.get(tab.id)?.restore(subLocation)
+        if (tab.type === TabType.USAGE) {
+          const handle = await usageHistoryHandles.waitFor(tab.id, signal)
+          if (handle && !signal.aborted)
+            handle.restore(subLocation)
+        }
     }
   }
 

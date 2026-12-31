@@ -4449,7 +4449,14 @@ describe('platformBridge getRelaySeqFloors', () => {
 })
 
 describe('setMenuItemEnabled', () => {
+  let logs: ReturnType<typeof captureLoggerOutput>
+
+  beforeEach(() => {
+    logs = captureLoggerOutput()
+  })
+
   afterEach(() => {
+    logs.restore()
     clearMocks()
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
   })
@@ -4470,10 +4477,24 @@ describe('setMenuItemEnabled', () => {
       { cmd: 'set_menu_item_enabled', args: { itemId: 'go_back', enabled: true } },
       { cmd: 'set_menu_item_enabled', args: { itemId: 'go_forward', enabled: false } },
     ])
+    expect(logs.messages('warn', 'platformBridge')).toEqual([])
   })
 
-  it('is a no-op outside the Tauri app', () => {
+  it('is a no-op outside the Tauri app without invoking IPC', async () => {
+    // Preload the Tauri core module so a bypassed `!isTauriApp()` guard rejects
+    // and emits a warning before `settle()` resolves even if this test runs first.
+    await import('@tauri-apps/api/core')
+    const calls: Array<{ cmd: string, args: unknown }> = []
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args })
+      return null
+    })
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
-    expect(() => setMenuItemEnabled(GO_BACK_MENU_ID, true)).not.toThrow()
+
+    setMenuItemEnabled(GO_BACK_MENU_ID, true)
+    await settle()
+
+    expect(calls).toEqual([])
+    expect(logs.messages('warn', 'platformBridge')).toEqual([])
   })
 })

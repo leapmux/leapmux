@@ -4,7 +4,7 @@ import { isTauriApp } from '~/api/platformBridge'
 import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { isAltGrPress } from '~/lib/shortcuts/altGraph'
 import { getContext } from '~/lib/shortcuts/context'
-import { isFirefox, isMac } from '~/lib/shortcuts/platform'
+import { getPlatform, isFirefox } from '~/lib/shortcuts/platform'
 import { isTypingContext, isTypingElement } from '~/lib/textInputBehavior'
 import { dispatchHostHistoryStep } from './historyHostGuard'
 
@@ -22,8 +22,12 @@ function isTypingEventTarget(e: KeyboardEvent): boolean {
   return isTypingContext() || (e.target instanceof Element && isTypingElement(e.target))
 }
 
+function isMacPlatform(): boolean {
+  return (getContext('platform') ?? getPlatform()) === 'mac'
+}
+
 function matchUnhandledHostHistoryChord(e: KeyboardEvent): 'back' | 'forward' | null {
-  const mac = isMac()
+  const mac = isMacPlatform()
 
   if ((e.key === 'BrowserBack' || e.key === 'BrowserForward') && !(!isTauriApp() && isFirefox()))
     return e.key === 'BrowserBack' ? 'back' : 'forward'
@@ -70,7 +74,7 @@ export function useHistoryEscapeGuard(opts: HistoryHostGuardCallbacks<KeyboardEv
 
     // Narrow AltGr+ArrowLeft/Right handler on non-macOS keyboards where Chromium
     // maps EF_ALTGR_DOWN + Arrow to browser history navigation.
-    if (!isMac() && isAltGrPress(e) && !e.shiftKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    if (!isMacPlatform() && isAltGrPress(e) && !e.shiftKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault()
       const dir = e.key === 'ArrowLeft' ? 'back' : 'forward'
       const canNavigate = !isTypingEventTarget(e) && !isTerminalFocused(e)

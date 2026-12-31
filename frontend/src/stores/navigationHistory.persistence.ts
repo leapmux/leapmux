@@ -265,14 +265,15 @@ export function sanitizePersistedNavigationHistory(
 
   const seenVisitIds = new Set<string>()
   const sanitized: HistoryEntry[] = []
-  let adjustedIndex = typeof raw.committedIndex === 'number' && Number.isInteger(raw.committedIndex)
+  const rawCommittedIndex = typeof raw.committedIndex === 'number' && Number.isInteger(raw.committedIndex)
     ? raw.committedIndex
     : -1
+  let adjustedIndex = rawCommittedIndex
 
   for (let i = 0; i < raw.entries.length; i++) {
     const entry = sanitizeEntry(raw.entries[i])
     if (!entry || seenVisitIds.has(entry.visitId)) {
-      if (i <= adjustedIndex)
+      if (i <= rawCommittedIndex)
         adjustedIndex--
       continue
     }

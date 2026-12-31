@@ -1,5 +1,6 @@
 import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { deleteContext, setContext } from '~/lib/shortcuts/context'
 import { useHistoryEscapeGuard } from './useHistoryEscapeGuard'
 
 function keydown(
@@ -23,6 +24,7 @@ function keydown(
 
 describe('useHistoryEscapeGuard', () => {
   afterEach(() => {
+    deleteContext('platform')
     document.body.innerHTML = ''
   })
 
@@ -158,5 +160,56 @@ describe('useHistoryEscapeGuard', () => {
     const closePrefs = keydown({ key: 'ArrowLeft', altKey: true })
     expect(closePrefs.defaultPrevented).toBe(true)
     expect(onClosePreferences).toHaveBeenCalledTimes(1)
+  })
+
+  it('prevents default on macOS Meta+BracketLeft/Right chords, closes topmost Preferences on Back, and ignores non-macOS Alt/AltGr chords', () => {
+    setContext('platform', 'mac')
+    const onBack = vi.fn()
+    const onForward = vi.fn()
+    const onClosePreferences = vi.fn()
+    let preferencesTopmost = false
+
+    const dispose = createRoot((d) => {
+      useHistoryEscapeGuard({
+        onBack,
+        onForward,
+        onClosePreferences,
+        isPreferencesTopmost: () => preferencesTopmost,
+      })
+      return d
+    })
+    onTestFinished(dispose)
+
+    // Without Preferences open, Meta+BracketLeft/Right prevent default and consume silently.
+    const metaBracketLeft = keydown({ key: '[', code: 'BracketLeft', metaKey: true })
+    expect(metaBracketLeft.defaultPrevented).toBe(true)
+    expect(onBack).not.toHaveBeenCalled()
+    expect(onClosePreferences).not.toHaveBeenCalled()
+
+    const metaBracketRight = keydown({ key: ']', code: 'BracketRight', metaKey: true })
+    expect(metaBracketRight.defaultPrevented).toBe(true)
+    expect(onForward).not.toHaveBeenCalled()
+
+    // With Preferences topmost, Meta+BracketLeft closes Preferences without calling onBack;
+    // Meta+BracketRight prevents default without closing Preferences.
+    preferencesTopmost = true
+    const closeViaMetaBracketLeft = keydown({ key: '[', code: 'BracketLeft', metaKey: true })
+    expect(closeViaMetaBracketLeft.defaultPrevented).toBe(true)
+    expect(onClosePreferences).toHaveBeenCalledTimes(1)
+    expect(onBack).not.toHaveBeenCalled()
+
+    const forwardOverPrefs = keydown({ key: ']', code: 'BracketRight', metaKey: true })
+    expect(forwardOverPrefs.defaultPrevented).toBe(true)
+    expect(onClosePreferences).toHaveBeenCalledTimes(1)
+    expect(onForward).not.toHaveBeenCalled()
+
+    // Non-macOS Alt+ArrowLeft and AltGr+ArrowLeft are untouched on macOS.
+    preferencesTopmost = false
+    const altLeft = keydown({ key: 'ArrowLeft', altKey: true })
+    expect(altLeft.defaultPrevented).toBe(false)
+
+    const altGrLeft = keydown({ key: 'ArrowLeft' }, document.body, { AltGraph: true })
+    expect(altGrLeft.defaultPrevented).toBe(false)
+    expect(onBack).not.toHaveBeenCalled()
   })
 })

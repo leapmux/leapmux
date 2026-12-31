@@ -1947,34 +1947,47 @@ describe('BrowserViewport', () => {
     expect(inputs).toHaveLength(0)
   })
 
-  it('ignores mouse side buttons 3 and 4 on pointerdown and pointerup without capturing pointer or emitting input', async () => {
+  it('ignores mouse side buttons 3 and 4 on pointerdown and pointerup without capturing pointer, focusing keyboard, or emitting input', async () => {
     const { draw, inputs, viewport } = renderViewport()
     draw(frame(1n))
     await flush()
     await flush()
     inputs.length = 0
 
-    const setPointerCapture = vi.fn()
-    viewport.setPointerCapture = setPointerCapture
+    const outside = document.createElement('button')
+    outside.textContent = 'Outside control'
+    document.body.append(outside)
+    try {
+      outside.focus()
+      expect(document.activeElement).toBe(outside)
 
-    for (const button of [3, 4]) {
-      fireEvent.pointerDown(viewport, {
-        pointerType: 'mouse',
-        pointerId: 1,
-        button,
-        clientX: 320,
-        clientY: 400,
-      })
-      fireEvent.pointerUp(viewport, {
-        pointerType: 'mouse',
-        pointerId: 1,
-        button,
-        clientX: 320,
-        clientY: 400,
-      })
+      const setPointerCapture = vi.fn()
+      viewport.setPointerCapture = setPointerCapture
+
+      for (const button of [3, 4]) {
+        fireEvent.pointerDown(viewport, {
+          pointerType: 'mouse',
+          pointerId: 1,
+          button,
+          clientX: 320,
+          clientY: 400,
+        })
+        fireEvent.pointerUp(viewport, {
+          pointerType: 'mouse',
+          pointerId: 1,
+          button,
+          clientX: 320,
+          clientY: 400,
+        })
+      }
+
+      expect(setPointerCapture).not.toHaveBeenCalled()
+      expect(document.activeElement).not.toBe(screen.getByTestId('browser-keyboard'))
+      expect(document.activeElement).toBe(outside)
+      expect(inputs).toHaveLength(0)
     }
-
-    expect(setPointerCapture).not.toHaveBeenCalled()
-    expect(mouseEvents(inputs)).toHaveLength(0)
+    finally {
+      outside.remove()
+    }
   })
 })

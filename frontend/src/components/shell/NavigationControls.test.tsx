@@ -2,7 +2,9 @@ import type { ResolvedNavigationHistoryItem, ResolvedNavigationHistoryList } fro
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { dismissActiveTooltip, HIDE_DELAY_MS, SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { shortcutHint } from '~/lib/shortcuts/display'
 import { NavigationControls, PRESS_SLOP_PX, PRIMARY_HOLD_MS } from './NavigationControls'
 
 function makeItem(
@@ -30,6 +32,7 @@ function makeItem(
 
 describe('NavigationControls', () => {
   afterEach(() => {
+    dismissActiveTooltip()
     cleanup()
     vi.useRealTimers()
   })
@@ -193,5 +196,73 @@ describe('NavigationControls', () => {
     const filteredRows = screen.getAllByTestId('nav-history-item')
     expect(filteredRows).toHaveLength(1)
     expect(filteredRows[0]!.textContent).toContain('Preview Login')
+  })
+
+  it('shows dynamic Title Case tooltips for disabled, boundary, and enabled arrows', () => {
+    vi.useFakeTimers()
+    const [canGoBack, setCanGoBack] = createSignal(false)
+    const [canGoForward, setCanGoForward] = createSignal(false)
+    const [backLabel, setBackLabel] = createSignal<string | undefined>('README.md')
+    const [forwardLabel] = createSignal<string | undefined>('auth.go')
+    const entries = (): ResolvedNavigationHistoryList => ({
+      forward: canGoForward() ? [makeItem('f1', 'auth.go', 'forward')] : [],
+      current: makeItem('c1', 'Fix login', 'current'),
+      back: canGoBack() ? [makeItem('b1', 'README.md', 'back')] : [],
+    })
+
+    render(() => (
+      <NavigationControls
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        backLabel={backLabel}
+        forwardLabel={forwardLabel}
+        onBack={vi.fn()}
+        onForward={vi.fn()}
+        entries={entries}
+        onJumpToVisit={vi.fn()}
+      />
+    ))
+
+    const backBtn = screen.getByTestId('nav-back-button')
+    const fwdBtn = screen.getByTestId('nav-forward-button')
+
+    const expectHoverTooltip = (target: HTMLElement, expectedText: string) => {
+      fireEvent.mouseEnter(target)
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(expectedText)
+      fireEvent.mouseLeave(target)
+      vi.advanceTimersByTime(HIDE_DELAY_MS)
+      expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+    }
+
+    const expectFocusTooltip = (target: HTMLElement, expectedText: string) => {
+      fireEvent.focusIn(target)
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(expectedText)
+      fireEvent.focusOut(target)
+      vi.advanceTimersByTime(HIDE_DELAY_MS)
+      expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+    }
+
+    // Disabled arrows (empty history) render plain "Go Back" / "Go Forward" even if labels exist.
+    expectHoverTooltip(backBtn, shortcutHint('Go Back', 'app.goBack'))
+    expectHoverTooltip(fwdBtn, shortcutHint('Go Forward', 'app.goForward'))
+
+    // Boundary arrow (aria-disabled Back while Forward is enabled) renders "Go Back" vs "Go Forward to auth.go".
+    setCanGoForward(true)
+    expectHoverTooltip(backBtn, shortcutHint('Go Back', 'app.goBack'))
+    expectFocusTooltip(backBtn, shortcutHint('Go Back', 'app.goBack'))
+    expectHoverTooltip(fwdBtn, shortcutHint('Go Forward to auth.go', 'app.goForward'))
+    expectFocusTooltip(fwdBtn, shortcutHint('Go Forward to auth.go', 'app.goForward'))
+
+    // Both arrows enabled render "Go Back to README.md" and "Go Forward to auth.go".
+    setCanGoBack(true)
+    expectHoverTooltip(backBtn, shortcutHint('Go Back to README.md', 'app.goBack'))
+    expectFocusTooltip(backBtn, shortcutHint('Go Back to README.md', 'app.goBack'))
+    expectHoverTooltip(fwdBtn, shortcutHint('Go Forward to auth.go', 'app.goForward'))
+
+    // Enabled arrow with an absent label falls back to "Go Back".
+    setBackLabel(undefined)
+    expectHoverTooltip(backBtn, shortcutHint('Go Back', 'app.goBack'))
   })
 })

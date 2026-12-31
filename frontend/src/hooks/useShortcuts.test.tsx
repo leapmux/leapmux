@@ -3,10 +3,12 @@ import type { Launcher } from '~/components/shell/useLauncher'
 import type { WorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import type { FocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import type { BaseTab, Tab } from '~/stores/tab.types'
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { createMemoryHistory, MemoryRouter, Route } from '@solidjs/router'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { automationFormTarget, closeAutomationForm } from '~/components/automation/automationShell'
+import { openPreferences, PreferencesAddress, showPreferencesDialog } from '~/components/shell/UserMenuState'
 import { setLocationSortOrder } from '~/components/workspace/workspaceListState'
 import { createWorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -65,12 +67,6 @@ vi.mock('~/components/common/Toast', async importOriginal => ({
   showWarnToastWithLoggedCause: (...args: unknown[]) => showWarnToastMock(...args),
 }))
 
-vi.mock('~/components/shell/UserMenuState', () => ({
-  closePreferences: vi.fn(),
-  isPreferencesTopmostDialog: () => false,
-  openPreferences: vi.fn(),
-}))
-
 vi.mock('~/lib/fileTreeOps', () => ({
   refreshDialogFileTree: () => refreshDialogFileTree(),
   refreshFileTree: () => refreshFileTree(),
@@ -80,6 +76,8 @@ vi.mock('~/lib/fileTreeOps', () => ({
 afterEach(() => {
   cleanup()
   document.body.innerHTML = ''
+  deleteContext('platform')
+  deleteContext('isFirefoxWeb')
   resetCommands()
   refreshDialogFileTree.mockReset()
   refreshFileTree.mockReset()
@@ -1850,8 +1848,121 @@ describe('useShortcuts', () => {
 
       executeCommand('app.showNavigationHistory')
       expect(requestOpenHistoryPopover).toHaveBeenCalledTimes(1)
-      deleteContext('platform')
-      deleteContext('isFirefoxWeb')
+    })
+
+    it('dispatches macOS $mod+BracketLeft and $mod+BracketRight navigation history chords with keyboard invocation', () => {
+      const goBack = vi.fn(() => true)
+      const goForward = vi.fn(() => true)
+      const props: UseShortcutsProps = {
+        ...makeProps(),
+        navigationHistory: {
+          goBack,
+          goForward,
+          requestOpenHistoryPopover: vi.fn(),
+          withCause: <T,>(_c: unknown, fn: () => T): T => fn(),
+        },
+      }
+      setContext('platform', 'mac')
+      renderShortcuts(props)
+
+      const mod = /mac/i.test(navigator.platform)
+        ? { metaKey: true }
+        : { ctrlKey: true }
+
+      const backEv = new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', ...mod, cancelable: true })
+      window.dispatchEvent(backEv)
+      expect(backEv.defaultPrevented).toBe(true)
+      expect(goBack).toHaveBeenCalledExactlyOnceWith('keyboard', backEv)
+
+      const forwardEv = new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', ...mod, cancelable: true })
+      window.dispatchEvent(forwardEv)
+      expect(forwardEv.defaultPrevented).toBe(true)
+      expect(goForward).toHaveBeenCalledExactlyOnceWith('keyboard', forwardEv)
+
+      // Outside macOS, $mod+BracketLeft/Right are not bound to navigation history.
+      setContext('platform', 'linux')
+      const linuxBackEv = new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', ...mod, cancelable: true })
+      window.dispatchEvent(linuxBackEv)
+      expect(linuxBackEv.defaultPrevented).toBe(false)
+      expect(goBack).toHaveBeenCalledTimes(1)
+    })
+
+    it('routes menu-triggered app.goBack and app.goForward through the host guard and passes palette invocations directly', async () => {
+      const goBack = vi.fn(() => true)
+      const goForward = vi.fn(() => true)
+      const props: UseShortcutsProps = {
+        ...makeProps(),
+        navigationHistory: {
+          goBack,
+          goForward,
+          requestOpenHistoryPopover: vi.fn(),
+          withCause: <T,>(_c: unknown, fn: () => T): T => fn(),
+        },
+      }
+
+      const history = createMemoryHistory()
+      render(() => (
+        <MemoryRouter history={history}>
+          <Route path="/" component={PreferencesAddress} />
+        </MemoryRouter>
+      ))
+      renderShortcuts(props)
+
+      // 1. With no dialog open -> calls goBack('menu') and goForward('menu').
+      executeCommand('app.goBack', { source: 'menu' })
+      expect(goBack).toHaveBeenCalledExactlyOnceWith('menu')
+      executeCommand('app.goForward', { source: 'menu' })
+      expect(goForward).toHaveBeenCalledExactlyOnceWith('menu')
+
+      // Mount Preferences as topmost open dialog.
+      openPreferences('appearance')
+      await waitFor(() => expect(showPreferencesDialog()).toBe('appearance'))
+      const prefsDialog = document.createElement('dialog')
+      prefsDialog.setAttribute('open', '')
+      prefsDialog.setAttribute('data-testid', 'preferences-dialog')
+      document.body.appendChild(prefsDialog)
+
+      // 3. Open menu popover over topmost Preferences -> app.goBack neither closes Preferences nor navigates.
+      const menu = document.createElement('menu')
+      menu.setAttribute('popover', 'auto')
+      document.body.appendChild(menu)
+      menu.showPopover()
+
+      executeCommand('app.goBack', { source: 'menu' })
+      executeCommand('app.goForward', { source: 'menu' })
+      await flush()
+      expect(showPreferencesDialog()).toBe('appearance')
+      expect(goBack).toHaveBeenCalledTimes(1)
+      expect(goForward).toHaveBeenCalledTimes(1)
+      menu.remove()
+
+      // 2. Topmost Preferences without popover -> app.goForward does not navigate, app.goBack closes Preferences without calling goBack.
+      executeCommand('app.goForward', { source: 'menu' })
+      await flush()
+      expect(showPreferencesDialog()).toBe('appearance')
+      expect(goForward).toHaveBeenCalledTimes(1)
+
+      executeCommand('app.goBack', { source: 'menu' })
+      await waitFor(() => expect(showPreferencesDialog()).toBeNull())
+      expect(goBack).toHaveBeenCalledTimes(1)
+      prefsDialog.remove()
+
+      // 4. Another open modal dialog -> neither app.goBack nor app.goForward navigates.
+      const otherDialog = document.createElement('dialog')
+      otherDialog.setAttribute('open', '')
+      document.body.appendChild(otherDialog)
+
+      executeCommand('app.goBack', { source: 'menu' })
+      executeCommand('app.goForward', { source: 'menu' })
+      expect(goBack).toHaveBeenCalledTimes(1)
+      expect(goForward).toHaveBeenCalledTimes(1)
+      otherDialog.remove()
+
+      // 5. Palette invocation -> calls goBack('palette') and goForward('palette').
+      executeCommand('app.goBack', { source: 'palette' })
+      executeCommand('app.goForward', { source: 'palette' })
+      expect(goBack).toHaveBeenNthCalledWith(2, 'palette')
+      expect(goForward).toHaveBeenNthCalledWith(2, 'palette')
     })
   })
 })
