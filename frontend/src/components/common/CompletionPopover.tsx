@@ -290,8 +290,8 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
                   type="button"
                   role="tab"
                   aria-selected={props.controller.mentionCategory() === cat.key}
-                  class={styles.categoryPill}
-                  classList={{ [styles.categoryPillActive]: props.controller.mentionCategory() === cat.key }}
+                  class={styles.categoryTab}
+                  classList={{ [styles.categoryTabActive]: props.controller.mentionCategory() === cat.key }}
                   data-testid={`completion-category-${cat.key}`}
                   onMouseDown={e => e.preventDefault()}
                   onClick={() => props.controller.setMentionCategory(cat.key)}

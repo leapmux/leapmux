@@ -365,7 +365,7 @@ export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
                 <ClippedText text={label(item())} />
                 <ClippedText text={detail(item())} class={styles.shortcode} />
               </span>
-              <Show when={invisible(item())}><span class="badge compact">Invisible</span></Show>
+              <Show when={invisible(item())}><span class="badge compact" data-variant="secondary">Invisible</span></Show>
             </>
           )}
         </Show>

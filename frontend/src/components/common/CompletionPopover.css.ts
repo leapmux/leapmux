@@ -40,7 +40,7 @@ export const categoryBar = style({
   flexShrink: 0,
 })
 
-export const categoryPill = style({
+export const categoryTab = style({
   appearance: 'none',
   border: 'none',
   borderRadius: 'var(--radius-pill)',
@@ -64,7 +64,7 @@ export const categoryPill = style({
   },
 })
 
-export const categoryPillActive = style({
+export const categoryTabActive = style({
   color: 'var(--foreground)',
   backgroundColor: 'var(--sidebar-selected)',
 })

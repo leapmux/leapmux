@@ -584,12 +584,11 @@ func readGitPaths(ctx context.Context, root string, limit int, args ...string) (
 	}
 }
 
+// shouldSkipFindDir reports the directories of tools and build outputs. Only the
+// walk of a folder without Git needs the list, because Git leaves out the ignored files.
 func shouldSkipFindDir(name string) bool {
-	if shouldSkipSearchDir(name) {
-		return true
-	}
 	switch name {
-	case ".venv", "__pycache__", ".git":
+	case ".git", ".hg", ".svn", "node_modules", "dist", "build", "target", ".venv", "__pycache__":
 		return true
 	default:
 		return false
@@ -615,7 +614,7 @@ func buildWalkFileIndex(ctx context.Context, root string) ([]indexedFilePath, bo
 		}
 		if len(entries) >= findFilesWalkMaxEntries {
 			truncated = true
-			return errSearchLimitReached
+			return fs.SkipAll
 		}
 		rel, relErr := filepath.Rel(root, p)
 		if relErr != nil {
@@ -628,7 +627,7 @@ func buildWalkFileIndex(ctx context.Context, root string) ([]indexedFilePath, bo
 		entries = append(entries, makeIndexedFilePath(norm, d.IsDir(), false))
 		return nil
 	})
-	if errors.Is(err, errSearchLimitReached) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) {
 		err = nil
 	}
 	return entries, truncated, err
