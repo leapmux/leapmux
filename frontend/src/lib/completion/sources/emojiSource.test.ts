@@ -27,9 +27,24 @@ describe('emojiSource', () => {
     expect(tonedWave).toBe('👋🏽')
   })
 
-  it('uses the same glyph for a suggested shortcode and automatic replacement', async () => {
-    const result = await resolveEmojiCompletions({ trigger: 'emoji', prefix: ':', query: 'dog', from: 0, to: 4 }, 0)
-    expect(result.items.filter(i => i.label === ':dog:').map(i => i.insertText)).toEqual(['🐶'])
+  it.each([
+    ['slight_smile', '🙂'],
+    ['upside_down', '🙃'],
+    ['nerd', '🤓'],
+    ['clown', '🤡'],
+    ['rolling_eyes', '🙄'],
+    ['skull_crossbones', '☠️'],
+    ['hand_with_index_and_middle_finger_crossed', '🤞'],
+    ['raised_hand_with_part_between_middle_and_ring_fingers', '🖖'],
+    ['+1', '👍'],
+    ['laugh', '😆'],
+    ['dog', '🐶'],
+    ['pouting_face', '🙎'],
+    ['medal', '🎖️'],
+  ])('uses the same glyph for :%s: in suggestions and automatic replacement', async (query, glyph) => {
+    const result = await resolveEmojiCompletions({ trigger: 'emoji', prefix: ':', query, from: 0, to: query.length + 1 }, 0)
+    expect(result.items.filter(i => i.label === `:${query}:`).map(i => i.insertText)).toEqual([glyph])
+    expect(resolveExactEmojiShortcodeSync(query)).toBe(glyph)
   })
 
   it('ranks frequently used emojis higher via persisted frecency', async () => {

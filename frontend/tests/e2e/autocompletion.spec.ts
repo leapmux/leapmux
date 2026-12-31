@@ -110,6 +110,11 @@ test.describe('Autocompletion and Command Palette skills', () => {
     await page.keyboard.press('Backspace')
     await expect(editor).toContainText(':laugh:')
 
+    await page.keyboard.type(' :slight_smile: :raised_hand_with_part_between_middle_and_ring_fingers:')
+    await expect(editor).toContainText('🙂 🖖')
+    await page.keyboard.press('Backspace')
+    await expect(editor).toContainText('🙂 :raised_hand_with_part_between_middle_and_ring_fingers:')
+
     await page.keyboard.type(' &middot;')
     await expect(editor).toContainText('·')
     await page.keyboard.press('Backspace')

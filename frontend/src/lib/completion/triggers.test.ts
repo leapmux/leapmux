@@ -118,6 +118,21 @@ describe('detectCompletionTrigger', () => {
 })
 
 describe('detectClosingAutoReplace', () => {
+  it.each(['hand_with_index_and_middle_finger_crossed', 'raised_hand_with_part_between_middle_and_ring_fingers'])('accepts the long Discord shortcode %s while typing and on closing', (token) => {
+    const prefix = `hi :${token}`
+    expect(detectCompletionTrigger(prefix, { enabledTriggers: ALL_TRIGGERS })).toMatchObject({ trigger: 'emoji', query: token, from: 3 })
+    expect(detectClosingAutoReplace(`${prefix}:`, { enableEmoji: true, enableEntity: false })).toMatchObject({ kind: 'emoji', token, from: 3 })
+  })
+
+  it('limits both emoji trigger paths to 64 characters', () => {
+    const prefix = `:${'a'.repeat(64)}`
+    const opts = { enableEmoji: true, enableEntity: false }
+    expect(detectCompletionTrigger(prefix, { enabledTriggers: ALL_TRIGGERS })).toBeTruthy()
+    expect(detectClosingAutoReplace(`${prefix}:`, opts)).toBeTruthy()
+    expect(detectCompletionTrigger(`${prefix}a`, { enabledTriggers: ALL_TRIGGERS })).toBeNull()
+    expect(detectClosingAutoReplace(`${prefix}a:`, opts)).toBeNull()
+  })
+
   it('matches :laugh: and &middot; at word boundaries and ignores URLs/operators', () => {
     expect(detectClosingAutoReplace('hi :laugh:', { enableEmoji: true, enableEntity: true })).toEqual({
       kind: 'emoji',

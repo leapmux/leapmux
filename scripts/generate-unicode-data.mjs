@@ -5,7 +5,7 @@
 //   - frontend/src/generated/unicode/unicodeNamesData.ts
 //
 // Inputs (all vendored or lockfile-pinned — zero network access):
-//   - frontend/node_modules/emojibase-data/en/{data,shortcodes/{cldr,github,iamcal}}.json
+//   - frontend/node_modules/emojibase-data/en/{data,shortcodes/{github,iamcal,joypixels,cldr}}.json
 //   - frontend/node_modules/character-entities/index.js (2.0.2)
 //   - scripts/data/DerivedName-16.0.0.txt.gz
 //   - scripts/unicode-aliases.json
@@ -70,50 +70,49 @@ function cleanHexcode(hex) {
   return hex.toUpperCase().replace(/-FE0F$/g, '')
 }
 
+/**
+ * Assign each shortcode once, in source order, so both suggestions and
+ * exact replacement prefer curated aliases, GitHub, Slack, Discord, then CLDR.
+ * Emojibase uses iamcal for Slack and JoyPixels for Discord.
+ */
 export function buildEmojiDataset(emojibaseDir, aliases) {
   const data = JSON.parse(fs.readFileSync(path.join(emojibaseDir, 'data.json'), 'utf8'))
-  const cldr = JSON.parse(fs.readFileSync(path.join(emojibaseDir, 'shortcodes/cldr.json'), 'utf8'))
-  const github = JSON.parse(fs.readFileSync(path.join(emojibaseDir, 'shortcodes/github.json'), 'utf8'))
-  const slack = JSON.parse(fs.readFileSync(path.join(emojibaseDir, 'shortcodes/iamcal.json'), 'utf8'))
+  const codesByHex = new Map()
+  for (const entry of data) {
+    if (entry.emoji)
+      codesByHex.set(cleanHexcode(entry.hexcode), [])
+  }
 
-  // Reverse map hexcode -> curated alias names.
-  const curatedByHex = new Map()
-  for (const [alias, hex] of Object.entries(aliases.emojiAliases)) {
-    const key = cleanHexcode(hex)
-    const list = curatedByHex.get(key) ?? []
-    list.push(alias)
-    curatedByHex.set(key, list)
+  // Some sources assign the same code to different glyphs. Process a whole
+  // source before the next so the order of emoji in data.json cannot decide.
+  const claimed = new Set()
+  function addCode(hex, raw) {
+    const codes = codesByHex.get(cleanHexcode(hex))
+    const code = String(raw).trim().toLowerCase()
+    if (!codes || !code || claimed.has(code))
+      return
+    claimed.add(code)
+    codes.push(code)
+  }
+
+  for (const [alias, hex] of Object.entries(aliases.emojiAliases))
+    addCode(hex, alias)
+  for (const source of ['github', 'iamcal', 'joypixels', 'cldr']) {
+    const file = path.join(emojibaseDir, 'shortcodes', `${source}.json`)
+    const catalog = JSON.parse(fs.readFileSync(file, 'utf8'))
+    for (const [hex, value] of Object.entries(catalog)) {
+      for (const code of normalizeShortcodeList(value))
+        addCode(hex, code)
+    }
   }
 
   const records = []
   const byShortcode = Object.create(null)
-
   for (const entry of data) {
     if (!entry.emoji)
       continue
-    const hex = entry.hexcode
-    const baseHex = cleanHexcode(hex)
-    const seen = new Set()
-    const shortcodes = []
-    const addCode = (raw) => {
-      const code = String(raw).trim().toLowerCase()
-      if (!code || seen.has(code))
-        return
-      seen.add(code)
-      shortcodes.push(code)
-    }
-
-    // Curated aliases first so display shortcode and lookup map prefer them.
-    for (const alias of curatedByHex.get(baseHex) ?? [])
-      addCode(alias)
-    for (const code of normalizeShortcodeList(github[hex]))
-      addCode(code)
-    for (const code of normalizeShortcodeList(slack[hex]))
-      addCode(code)
-    for (const code of normalizeShortcodeList(cldr[hex]))
-      addCode(code)
-
-    if (shortcodes.length === 0)
+    const shortcodes = codesByHex.get(cleanHexcode(entry.hexcode))
+    if (!shortcodes.length)
       continue
 
     const idx = records.length
@@ -132,26 +131,9 @@ export function buildEmojiDataset(emojibaseDir, aliases) {
     }
     records.push(rec)
 
-    for (const code of shortcodes) {
-      if (!(code in byShortcode))
-        byShortcode[code] = idx
-    }
+    for (const code of shortcodes)
+      byShortcode[code] = idx
   }
-
-  // Enforce curated alias precedence in EMOJI_BY_SHORTCODE regardless of emoji order.
-  for (const [alias, hex] of Object.entries(aliases.emojiAliases)) {
-    const targetHex = cleanHexcode(hex)
-    const matchIdx = data.findIndex(e => e.emoji && cleanHexcode(e.hexcode) === targetHex)
-    if (matchIdx >= 0) {
-      const emojiChar = data[matchIdx].emoji
-      const recIdx = records.findIndex(r => r.e === emojiChar)
-      if (recIdx >= 0)
-        byShortcode[alias.toLowerCase()] = recIdx
-    }
-  }
-
-  for (const [i, record] of records.entries())
-    record.s = record.s.filter(code => byShortcode[code] === i)
 
   const sortedByShortcode = Object.fromEntries(
     Object.entries(byShortcode).sort(([a], [b]) => a.localeCompare(b)),
@@ -205,7 +187,7 @@ export function renderEmojiDataTs({ records, byShortcode }) {
   return `${GENERATED_HEADER}export interface EmojiRecord {
   /** Base emoji character sequence. */
   readonly e: string
-  /** Shortcodes in priority order (curated, GitHub, Slack, CLDR). */
+  /** Shortcodes in priority order (curated, GitHub, Slack, Discord, CLDR). */
   readonly s: readonly string[]
   /** Human-readable CLDR label. */
   readonly l: string

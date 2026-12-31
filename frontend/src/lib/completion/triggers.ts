@@ -18,8 +18,15 @@ function atBoundary(pattern: RegExp): RegExp {
 const LEADING_SLASH_RE = /^([ \t]*)\/([^\s]*)$/
 const INLINE_DOLLAR_RE = atBoundary(/\$([a-zA-Z0-9_.:-]*)$/)
 const MENTION_AT_RE = atBoundary(/@([^\s]*)$/)
-const EMOJI_COLON_RE = atBoundary(/:([a-zA-Z0-9_+-]{2,32})$/)
+// Discord includes descriptive shortcodes longer than 32 characters.
+const EMOJI_COLON_RE = atBoundary(/:([a-zA-Z0-9_+-]{2,64})$/)
 const ENTITY_AMP_RE = atBoundary(/&(?:(U\+[0-9a-fA-F]{1,6})|(#[xX][0-9a-fA-F]{1,6})|(#[0-9]{1,7})|([a-zA-Z][a-zA-Z0-9_-]{1,31}))$/)
+
+function emojiQuery(text: string): string | undefined {
+  const token = EMOJI_COLON_RE.exec(text)?.[1]
+  return token && !/^\d+$/.test(token) ? token : undefined
+}
+
 function inCommandArguments(text: string, opts: DetectTriggerOptions): boolean {
   const token = /^[ \t]*(\S+)\s+/.exec(text)?.[1]
   if (!token)
@@ -118,19 +125,14 @@ export function detectCompletionTrigger(
 
   // 4. `:` emoji shortcode (2+ chars, non-numeric, at boundary).
   if (enabled.has('emoji')) {
-    const colonMatch = EMOJI_COLON_RE.exec(textBeforeCaret)
-    if (colonMatch) {
-      const query = colonMatch[1]!
-      const from = to - 1 - query.length
-      // Reject purely numeric tokens (10:30, :12) and double-colon (::foo).
-      if (!/^\d+$/.test(query)) {
-        return {
-          trigger: 'emoji',
-          prefix: ':',
-          query,
-          from,
-          to: endOfToken(/^[a-zA-Z0-9_+-]*:?/),
-        }
+    const query = emojiQuery(textBeforeCaret)
+    if (query) {
+      return {
+        trigger: 'emoji',
+        prefix: ':',
+        query,
+        from: to - 1 - query.length,
+        to: endOfToken(/^[a-zA-Z0-9_+-]*:?/),
       }
     }
   }
@@ -167,7 +169,6 @@ export interface ClosingAutoReplaceMatch {
   to: number
 }
 
-const CLOSING_EMOJI_RE = atBoundary(/(:([a-zA-Z0-9_+-]{2,32}):)$/)
 const CLOSING_ENTITY_RE = atBoundary(/(&([a-zA-Z][a-zA-Z0-9]{1,31});)$/)
 
 /**
@@ -181,14 +182,10 @@ export function detectClosingAutoReplace(
 ): ClosingAutoReplaceMatch | null {
   const to = textBeforeCaret.length
   if (opts.enableEmoji && textBeforeCaret.endsWith(':')) {
-    const m = CLOSING_EMOJI_RE.exec(textBeforeCaret)
-    if (m) {
-      const raw = m[1]!
-      const token = m[2]!
-      const from = to - raw.length
-      if (!/^\d+$/.test(token)) {
-        return { kind: 'emoji', token: token.toLowerCase(), raw, from, to }
-      }
+    const token = emojiQuery(textBeforeCaret.slice(0, -1))
+    if (token) {
+      const from = to - token.length - 2
+      return { kind: 'emoji', token: token.toLowerCase(), raw: textBeforeCaret.slice(from), from, to }
     }
   }
   if (opts.enableEntity && textBeforeCaret.endsWith(';')) {
