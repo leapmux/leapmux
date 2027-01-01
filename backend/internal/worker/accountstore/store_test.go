@@ -134,14 +134,14 @@ func TestChange_AConflict(t *testing.T) {
 	}
 	// other writes before each of the first commits of a machine.
 	other := func(m, by *labMachine, times int) {
-		m.calls.Before = func(call string, _ proto.Message) error {
+		m.calls.SetBefore(func(call string, _ proto.Message) error {
 			if call == accountstoretest.Commit && times > 0 {
 				times--
 				by.mustPass()
 				by.mustWrite(text(noteA, by.value(noteA)+"+other"))
 			}
 			return nil
-		}
+		})
 	}
 
 	t.Run("that the rules solve", func(t *testing.T) {
@@ -193,12 +193,12 @@ func TestChange_AConflict(t *testing.T) {
 		l := newTestLab(t)
 		m := l.readyMachines(1)[0]
 		var late *labMachine
-		m.calls.Before = func(call string, _ proto.Message) error {
+		m.calls.SetBefore(func(call string, _ proto.Message) error {
 			if call == accountstoretest.Commit && late == nil {
 				late = l.machine()
 			}
 			return nil
-		}
+		})
 		m.mustWrite(text(noteA, "one"))
 		late.mustPass()
 		assert.Equal(t, "one", late.value(noteA), "the change has a key for it, so it needs no copy")
@@ -244,18 +244,18 @@ func TestChange_ARepeatedIDReturnsTheFirstResult(t *testing.T) {
 	})
 
 	t.Run("while nobody knows the result", func(t *testing.T) {
-		m[0].calls.Before = func(call string, _ proto.Message) error {
+		m[0].calls.SetBefore(func(call string, _ proto.Message) error {
 			if call == accountstoretest.Commit {
 				return connect.NewError(connect.CodeUnavailable, "no answer")
 			}
 			return nil
-		}
+		})
 		for range 2 {
 			_, err := m[0].writeNow("c3", text(noteC, "two"))
 			require.ErrorIs(t, err, ErrUnknownResult)
 			assert.Len(t, m[0].st().outbox, 1)
 		}
-		m[0].calls.Before = nil
+		m[0].calls.SetBefore(nil)
 		repeated, err := m[0].build("c3", never)
 		require.NoError(t, err)
 		assert.Len(t, repeated.Versions, 1)
@@ -386,20 +386,20 @@ func TestChangeAll(t *testing.T) {
 		l := newTestLab(t)
 		m := l.readyMachines(1)[0]
 		commits := 0
-		m.calls.Before = func(call string, _ proto.Message) error {
+		m.calls.SetBefore(func(call string, _ proto.Message) error {
 			if call == accountstoretest.Commit {
 				if commits++; commits > 1 {
 					return connect.NewError(connect.CodeUnavailable, "no answer")
 				}
 			}
 			return nil
-		}
+		})
 		stop := m.running(t)
 		outcomes, err := m.ChangeAll(context.Background(), "import", missingOf(three))
 		require.ErrorIs(t, err, ErrUnknownResult)
 		assert.Len(t, outcomes, 1)
 		stop()
-		m.calls.Before = nil
+		m.calls.SetBefore(nil)
 		m.restart()
 		m.running(t)
 		outcomes, err = m.ChangeAll(context.Background(), "import", missingOf(three))
@@ -453,14 +453,14 @@ func TestChangeAll(t *testing.T) {
 		l := newTestLab(t)
 		m := l.readyMachines(1)[0]
 		commits := 0
-		m.calls.Before = func(call string, _ proto.Message) error {
+		m.calls.SetBefore(func(call string, _ proto.Message) error {
 			if call == accountstoretest.Commit {
 				if commits++; commits == 2 {
 					return connect.NewError(connect.CodeUnavailable, "no answer")
 				}
 			}
 			return nil
-		}
+		})
 		stop := m.running(t)
 		var firstPassCommitted []int
 		outcomes, err := m.ChangeAllBatches(context.Background(), "batched", func(view View, committed []Outcome) ([]*leapmuxv1.StoredObject, error) {
@@ -472,7 +472,7 @@ func TestChangeAll(t *testing.T) {
 		assert.Equal(t, []int{0, 1}, firstPassCommitted)
 		stop()
 
-		m.calls.Before = nil
+		m.calls.SetBefore(nil)
 		m.restart()
 		m.running(t)
 		var retryCommitted [][]string
@@ -548,12 +548,12 @@ func TestRun_Refresh(t *testing.T) {
 
 	t.Run("it does not wait for a Hub that hangs", func(t *testing.T) {
 		called, release := make(chan struct{}), make(chan struct{})
-		m[0].calls.Before = func(string, proto.Message) error {
+		m[0].calls.SetBefore(func(string, proto.Message) error {
 			close(called)
 			<-release
-			m[0].calls.Before = nil
+			m[0].calls.SetBefore(nil)
 			return nil
-		}
+		})
 		ctx, cancel := context.WithCancel(context.Background())
 		returned := make(chan struct{})
 		go func() {
@@ -575,13 +575,13 @@ func TestRun_ACallerWaitsAtMostTenSeconds(t *testing.T) {
 		l := newTestLab(t)
 		m := l.readyMachines(1)[0]
 		called, release := make(chan struct{}), make(chan struct{})
-		m.calls.Before = func(call string, _ proto.Message) error {
+		m.calls.SetBefore(func(call string, _ proto.Message) error {
 			if call == accountstoretest.Commit {
 				close(called)
 				<-release
 			}
 			return nil
-		}
+		})
 		m.running(t)
 		result := make(chan error, 1)
 		go func() {
@@ -603,14 +603,14 @@ func TestRun_ACallerWaitsAtMostTenSeconds(t *testing.T) {
 		l := newTestLab(t)
 		m := l.readyMachines(1)[0]
 		called, release := make(chan struct{}), make(chan struct{})
-		m.calls.Before = func(call string, _ proto.Message) error {
+		m.calls.SetBefore(func(call string, _ proto.Message) error {
 			if call == accountstoretest.Sync {
 				close(called)
 				<-release
-				m.calls.Before = nil
+				m.calls.SetBefore(nil)
 			}
 			return nil
-		}
+		})
 		stop := m.running(t)
 		m.Trigger()
 		testutil.Receive(t, called, "the pass must start")
@@ -668,7 +668,7 @@ func TestRun_RepeatsAPass(t *testing.T) {
 	m := l.machine()
 	var fails atomic.Bool
 	calls := make(chan struct{}, 10)
-	m.calls.Before = func(call string, _ proto.Message) error {
+	m.calls.SetBefore(func(call string, _ proto.Message) error {
 		if call != accountstoretest.Sync {
 			return nil
 		}
@@ -677,7 +677,7 @@ func TestRun_RepeatsAPass(t *testing.T) {
 			return connect.NewError(connect.CodeUnavailable, "no answer")
 		}
 		return nil
-	}
+	})
 	resets := l.clock.Trap().TimerReset(passTimerTag)
 	defer resets.Close()
 	afterPass := func() time.Duration {
@@ -871,13 +871,13 @@ func TestChange_ARepeatedCallWhileTheFirstOneWaits(t *testing.T) {
 	m := l.machine()
 	m.mustPass()
 	called, release := make(chan struct{}), make(chan struct{})
-	m.calls.Before = func(call string, _ proto.Message) error {
+	m.calls.SetBefore(func(call string, _ proto.Message) error {
 		if call == accountstoretest.Commit {
 			close(called)
 			<-release
 		}
 		return nil
-	}
+	})
 	m.running(t)
 	change := func(changeID string) chan error {
 		result := make(chan error, 1)

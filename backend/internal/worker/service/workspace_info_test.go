@@ -245,7 +245,7 @@ func TestListWorkspaceInfo_AChangeOnItsWay(t *testing.T) {
 	f := setupAccountStoreService(t)
 	f.change(t, "c1", titleObject("w1", "One"), titleObject("w2", "One"))
 	commits := 0
-	f.calls.Before = func(name string, _ proto.Message) error {
+	f.calls.SetBefore(func(name string, _ proto.Message) error {
 		if commits > 0 && name == accountstoretest.Sync {
 			return connect.NewError(connect.CodeUnavailable, "no answer")
 		}
@@ -255,7 +255,7 @@ func TestListWorkspaceInfo_AChangeOnItsWay(t *testing.T) {
 			}
 		}
 		return nil
-	}
+	})
 	saved, refusal := f.setTitle(t, direct(), &leapmuxv1.SetWorkspaceTitleRequest{WorkspaceId: "w1", Title: "Two", ChangeId: "c2"})
 	require.Zero(t, refusal, "the Hub has it")
 	assert.True(t, proto.Equal(saved, f.titles(t, false)["w1"]))
@@ -326,14 +326,14 @@ func TestSetWorkspaceTitle_TheAnswerBelongsToItsLevel(t *testing.T) {
 	f.change(t, "c1", titleObject("w1", "One"))
 	other.Refresh(t.Context())
 	committed, renamed := false, false
-	f.calls.Before = func(name string, _ proto.Message) error {
+	f.calls.SetBefore(func(name string, _ proto.Message) error {
 		committed = committed || name == accountstoretest.Commit
 		if name == accountstoretest.Sync && committed && !renamed {
 			renamed = true
 			writeObjects(t, other, "c3", titleObject("w1", "From the phone"))
 		}
 		return nil
-	}
+	})
 	resp := &leapmuxv1.SetWorkspaceTitleResponse{}
 	refusal := f.callAs(t, direct(), leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure,
 		&leapmuxv1.SetWorkspaceTitleRequest{WorkspaceId: "w1", Title: "Mine", ExpectedChangeId: "c1", ChangeId: "c2"}, resp)

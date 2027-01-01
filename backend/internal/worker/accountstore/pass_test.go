@@ -382,12 +382,12 @@ func TestPass_ARefusalNeverStopsTheReading(t *testing.T) {
 		require.NoError(t, err)
 		m[0].offline = false
 		m[1].mustWrite(text(noteB, "two"))
-		m[0].calls.Before = func(call string, _ proto.Message) error {
+		m[0].calls.SetBefore(func(call string, _ proto.Message) error {
 			if call == accountstoretest.Commit {
 				return connect.NewError(connect.CodeInvalidArgument, "no")
 			}
 			return nil
-		}
+		})
 		m[0].mustPass()
 		assert.Equal(t, "two", m[0].value(noteB))
 		assert.Empty(t, m[0].st().outbox)
@@ -402,16 +402,16 @@ func TestPass_ARefusalNeverStopsTheReading(t *testing.T) {
 		require.NoError(t, err)
 		m[0].offline = false
 		m[1].mustWrite(text(noteB, "two"))
-		m[0].calls.Before = func(call string, _ proto.Message) error {
+		m[0].calls.SetBefore(func(call string, _ proto.Message) error {
 			if call == accountstoretest.Commit {
 				return connect.NewError(connect.CodeInternal, "no")
 			}
 			return nil
-		}
+		})
 		require.Error(t, m[0].pass(context.Background()))
 		assert.Equal(t, "two", m[0].value(noteB), "the pass reads first")
 		assert.Len(t, m[0].st().outbox, 1)
-		m[0].calls.Before = nil
+		m[0].calls.SetBefore(nil)
 		m[0].mustPass()
 		assert.Equal(t, "one", m[0].value(noteA))
 	})
@@ -422,16 +422,16 @@ func TestPass_ARefusalNeverStopsTheReading(t *testing.T) {
 		m := l.readyMachines(2)
 		m[0].mustWrite(text(noteA, "one"))
 		m[1].mustPass()
-		m[0].calls.Before = func(call string, _ proto.Message) error {
+		m[0].calls.SetBefore(func(call string, _ proto.Message) error {
 			if call == accountstoretest.Commit {
 				return connect.NewError(connect.CodeUnavailable, "no answer")
 			}
 			return nil
-		}
+		})
 		_, err := m[0].writeNow("c1", text(noteA, "mine"), text(noteB, "belongs to it"))
 		require.ErrorIs(t, err, ErrUnknownResult)
 		m[1].mustWrite(text(noteA, "theirs"))
-		m[0].calls.Before = nil
+		m[0].calls.SetBefore(nil)
 		m[0].mustPass()
 		assert.Equal(t, "theirs", m[0].value(noteA))
 		assert.Equal(t, "(absent)", m[0].value(noteB), "a decision and its entry belong together")
@@ -629,13 +629,13 @@ func TestPass_FailureCases(t *testing.T) {
 
 	for name, stop := range map[string]func(receiver *labMachine){
 		"between two pages": func(receiver *labMachine) {
-			receiver.calls.Before = func(_ string, req proto.Message) error {
+			receiver.calls.SetBefore(func(_ string, req proto.Message) error {
 				if page, ok := req.(*leapmuxv1.GetAccountCopyPageRequest); ok && page.GetPage() == 2 {
-					receiver.calls.Before = nil
+					receiver.calls.SetBefore(nil)
 					return errLost
 				}
 				return nil
-			}
+			})
 		},
 		"after the last page": func(receiver *labMachine) { receiver.failsAt("before-join", 1) },
 	} {
@@ -888,14 +888,14 @@ func TestPass_ARowThatTheHubCommittedInPart(t *testing.T) {
 	require.ErrorIs(t, server.pass(context.Background()), ErrWaitsForCopy)
 	desktop.mustPass()
 	commits := 0
-	server.calls.Before = func(name string, _ proto.Message) error {
+	server.calls.SetBefore(func(name string, _ proto.Message) error {
 		if name == accountstoretest.Commit {
 			if commits++; commits > 10 {
 				return errLost
 			}
 		}
 		return nil
-	}
+	})
 	server.mustPass()
 	assert.Empty(t, server.st().outbox)
 	assert.Equal(t, "the entry", server.value(noteB))

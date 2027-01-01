@@ -314,7 +314,7 @@ func TestMemoryImport_AnImportThatStops(t *testing.T) {
 	items := f.items(origin)
 	require.EqualValues(t, len(parts), items[0].GetParts())
 	commits := 0
-	f.calls.Before = func(name string, _ proto.Message) error {
+	f.calls.SetBefore(func(name string, _ proto.Message) error {
 		if name == accountstoretest.Commit {
 			if commits++; commits > 1 {
 				f.offline.Store(true)
@@ -322,11 +322,11 @@ func TestMemoryImport_AnImportThatStops(t *testing.T) {
 			}
 		}
 		return nil
-	}
+	})
 	request := importRequest("import", origin, selectItems(items...)...)
 	refusal := f.callAs(t, direct(), leapmuxv1connect.WorkerMemoryServiceImportMemoriesProcedure, request, &leapmuxv1.ImportMemoriesResponse{})
 	require.NotZero(t, refusal)
-	f.calls.Before = nil
+	f.calls.SetBefore(nil)
 	f.offline.Store(false)
 	f.svc.AccountStore.Refresh(t.Context())
 

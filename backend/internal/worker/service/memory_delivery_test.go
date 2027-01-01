@@ -958,7 +958,7 @@ func TestMemoryDelivery_AConfirmedSwitchThatDidNotComeBack(t *testing.T) {
 		f.apply(direct(), addEntry("r1", onRepository(testRepositoryKey), "Use the fake clock."))
 		require.Contains(t, f.sendFirst("one"), "fake clock")
 		var committed atomic.Bool
-		f.calls.Before = func(name string, _ proto.Message) error {
+		f.calls.SetBefore(func(name string, _ proto.Message) error {
 			if name == accountstoretest.Commit {
 				committed.Store(true)
 			}
@@ -966,7 +966,7 @@ func TestMemoryDelivery_AConfirmedSwitchThatDidNotComeBack(t *testing.T) {
 				return errors.New("the connection is gone")
 			}
 			return nil
-		}
+		})
 		f.callAs(t, direct(), leapmuxv1connect.WorkerMemoryServiceSetMemorySettingsProcedure, &leapmuxv1.SetMemorySettingsRequest{Enabled: new(false), ChangeId: f.nextChange()}, &leapmuxv1.SetMemorySettingsResponse{})
 		assert.Empty(t, f.send("two").Memory, "the entries of the repository still hold")
 	})
@@ -980,12 +980,12 @@ func TestMemoryDelivery_AHubThatHangsHoldsNoInputUp(t *testing.T) {
 		f.sendFirst("one")
 		run(t, f.repo, "git", "remote", "set-url", "origin", "https://git.example.com/acme/other.git")
 		release := make(chan struct{})
-		f.calls.Before = func(name string, _ proto.Message) error {
+		f.calls.SetBefore(func(name string, _ proto.Message) error {
 			if name == accountstoretest.Commit {
 				<-release
 			}
 			return nil
-		}
+		})
 		// The Hub answers only after both inputs, so an input that waited for it would never arrive.
 		assert.Contains(t, f.send("two").Memory, saysGone, "the user did not decide yet")
 		assert.Empty(t, f.send("three").Memory)

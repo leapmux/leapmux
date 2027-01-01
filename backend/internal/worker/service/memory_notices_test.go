@@ -275,20 +275,20 @@ func TestRestoreMemoryRole_MultiBatchRetryAndErrors(t *testing.T) {
 		f, other, _, _ := setupRole250(t)
 		other.Refresh(t.Context())
 		commits := 0
-		f.calls.Before = func(name string, _ proto.Message) error {
+		f.calls.SetBefore(func(name string, _ proto.Message) error {
 			if name == "CommitAccountChange" {
 				if commits++; commits == 2 {
 					return assert.AnError
 				}
 			}
 			return nil
-		}
+		})
 		retryID := f.nextChange()
 		failed := f.callAs(t, direct(), leapmuxv1connect.WorkerMemoryServiceRestoreMemoryRoleProcedure, &leapmuxv1.RestoreMemoryRoleRequest{
 			RoleId: "oncall", ChangeId: retryID,
 		}, &leapmuxv1.RestoreMemoryRoleResponse{})
 		require.NotZero(t, failed)
-		f.calls.Before = nil
+		f.calls.SetBefore(nil)
 
 		// Retrying with the same ChangeID completes Batch 2 cleanly.
 		resp := &leapmuxv1.RestoreMemoryRoleResponse{}
@@ -310,7 +310,7 @@ func TestRestoreMemoryRole_MultiBatchRetryAndErrors(t *testing.T) {
 		}, &leapmuxv1.DeleteMemoryRoleResponse{})
 		other.Refresh(t.Context())
 		commits = 0
-		f.calls.Before = func(name string, _ proto.Message) error {
+		f.calls.SetBefore(func(name string, _ proto.Message) error {
 			if name == "CommitAccountChange" {
 				if commits++; commits == 2 {
 					writeObjects(t, other, "concurrent-edit", &leapmuxv1.StoredObject{
@@ -320,7 +320,7 @@ func TestRestoreMemoryRole_MultiBatchRetryAndErrors(t *testing.T) {
 				}
 			}
 			return nil
-		}
+		})
 		aborted := f.callAs(t, direct(), leapmuxv1connect.WorkerMemoryServiceRestoreMemoryRoleProcedure, &leapmuxv1.RestoreMemoryRoleRequest{
 			RoleId: "oncall", ChangeId: f.nextChange(),
 		}, &leapmuxv1.RestoreMemoryRoleResponse{})
