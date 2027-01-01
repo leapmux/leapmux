@@ -1,3 +1,4 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { SelectionComment } from '~/components/common/selectionComment'
 import type { FileReviewJump } from '~/components/review/reviewJump'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
@@ -48,7 +49,6 @@ let lastTextComposer: {
   value: () => string
   onChange: (text: string) => void
 } | undefined
-let lastTextDraftComments: readonly { id: string, body: string }[] | undefined
 let lastDiffComposer: unknown
 vi.mock('./TextFileView', () => ({
   TextFileView: (props: { content: Uint8Array }) => {
@@ -56,7 +56,6 @@ vi.mock('./TextFileView', () => ({
     const comments = useContext(FileViewerCommentsContext)
     createEffect(() => {
       lastTextComposer = comments?.activeLinesComposer?.()
-      lastTextDraftComments = comments?.draftComments()
     })
     return (
       <div>
@@ -678,11 +677,9 @@ describe('a comment on selected lines', () => {
           value: {
             filePath: 'notes.txt',
             diffBase: 'reviewed-vs-working',
-            side: ReviewCommentSide.NEW,
-            oldStartLine: 0,
-            oldEndLine: 0,
-            newStartLine: 1,
-            newEndLine: 1,
+            side: ReviewCommentSide.OLD,
+            oldStartLine: 1,
+            oldEndLine: 1,
           },
         },
       },
@@ -729,11 +726,9 @@ describe('a comment on selected lines', () => {
           value: {
             filePath: 'notes.txt',
             diffBase: 'reviewed-vs-working',
-            side: ReviewCommentSide.NEW,
-            oldStartLine: 0,
-            oldEndLine: 0,
-            newStartLine: 1,
-            newEndLine: 1,
+            side: ReviewCommentSide.OLD,
+            oldStartLine: 1,
+            oldEndLine: 1,
           },
         },
       },
@@ -741,7 +736,7 @@ describe('a comment on selected lines', () => {
     const [jump, setJump] = createSignal(commentJump(jumpComment, 1))
     await renderViewer({
       mode: 'unified-diff',
-      diffBase: 'merge-base-vs-working',
+      diffBase: 'head-vs-working',
       fake,
       draftsStore: makeDraftCommentsStore([{ workerId: 'one', comment: jumpComment }]),
       reviewJump: jump,
@@ -765,12 +760,12 @@ describe('a comment on selected lines', () => {
       'This file has not changed since you last marked it viewed; showing branch diff instead.',
     )
 
-    // A later jump with a new nonce still emits the fallback toast once.
+    // The diff of the branch shows already, so a later jump changes nothing and explains nothing.
     setJump(commentJump(jumpComment, 2))
     await shown()
     expect(consumed).toHaveBeenCalledTimes(2)
     expect(consumed).toHaveBeenLastCalledWith(2)
-    expect(toast.showInfoToast).toHaveBeenCalledTimes(2)
+    expect(toast.showInfoToast).toHaveBeenCalledTimes(1)
   })
 
   it('waits for the fallback merge-base-vs-working diff before consuming a reviewed-vs-working jump from head-vs-working', async () => {
@@ -791,11 +786,9 @@ describe('a comment on selected lines', () => {
           value: {
             filePath: 'notes.txt',
             diffBase: 'reviewed-vs-working',
-            side: ReviewCommentSide.NEW,
-            oldStartLine: 0,
-            oldEndLine: 0,
-            newStartLine: 1,
-            newEndLine: 1,
+            side: ReviewCommentSide.OLD,
+            oldStartLine: 1,
+            oldEndLine: 1,
           },
         },
       },
@@ -908,11 +901,9 @@ describe('a comment on selected lines', () => {
           value: {
             filePath: 'notes.txt',
             diffBase: 'reviewed-vs-working',
-            side: ReviewCommentSide.NEW,
-            oldStartLine: 0,
-            oldEndLine: 0,
-            newStartLine: 1,
-            newEndLine: 1,
+            side: ReviewCommentSide.OLD,
+            oldStartLine: 1,
+            oldEndLine: 1,
           },
         },
       },
@@ -948,11 +939,9 @@ describe('a comment on selected lines', () => {
           value: {
             filePath: 'notes.txt',
             diffBase: 'merge-base-vs-working',
-            side: ReviewCommentSide.NEW,
-            oldStartLine: 0,
-            oldEndLine: 0,
-            newStartLine: 1,
-            newEndLine: 1,
+            side: ReviewCommentSide.OLD,
+            oldStartLine: 1,
+            oldEndLine: 1,
           },
         },
       },
@@ -964,7 +953,7 @@ describe('a comment on selected lines', () => {
           case: 'fileLines',
           value: {
             filePath: 'notes.txt',
-            diffBase: 'working',
+            diffBase: 'head',
             startLine: 1,
             endLine: 2,
           },
@@ -1001,8 +990,8 @@ describe('a comment on selected lines', () => {
     await shown()
     expect(viewer.text()).toContain('reviewed')
     setJump(commentJump(fileLinesComment, 11))
-    viewer.setMode('working')
     await shown()
+    expect(viewer.mode()).toBe('head')
     expect(consumed).toHaveBeenCalledWith(11)
     // Switching back to diff mode confirms Since Last Review was cleared instead of staying active.
     viewer.setMode('unified-diff')
@@ -1082,56 +1071,33 @@ describe('a comment on selected lines', () => {
     expect(lastTextComposer?.value()).toBe('Unsaved review note')
   })
 
-  it('shows a comment only in its own version, and counts the others in the footer', async () => {
-    const diffComment = reviewDraft({
-      id: 'c-diff',
-      body: 'On the diff',
-      anchor: create(ReviewCommentAnchorSchema, {
-        target: {
-          case: 'fileDiff',
-          value: {
-            filePath: 'notes.txt',
-            workingDir: '/repo',
-            side: ReviewCommentSide.NEW,
-            newStartLine: 1,
-            newEndLine: 1,
-          },
-        },
-      }),
-    })
-    const linesComment = reviewDraft({
-      id: 'c-lines',
-      body: 'On the working file',
-      anchor: create(ReviewCommentAnchorSchema, {
-        target: {
-          case: 'fileLines',
-          value: {
-            filePath: 'notes.txt',
-            workingDir: '/repo',
-            startLine: 1,
-            endLine: 1,
-          },
-        },
-      }),
-    })
+  it('shows a comment in each view of its version, and counts the others in the footer', async () => {
+    const comment = (id: string, target: NonNullable<MessageInitShape<typeof ReviewCommentAnchorSchema>['target']>) =>
+      ({ workerId: 'one', comment: reviewDraft({ id, body: `Comment ${id}`, anchor: create(ReviewCommentAnchorSchema, { target }) }) })
+    const file = { filePath: 'notes.txt', workingDir: '/repo' }
     const draftsStore = makeDraftCommentsStore([
-      { workerId: 'one', comment: diffComment },
-      { workerId: 'one', comment: linesComment },
+      comment('c-diff', { case: 'fileDiff', value: { ...file, diffBase: 'head-vs-working', side: ReviewCommentSide.NEW, newStartLine: 1, newEndLine: 1 } }),
+      comment('c-lines', { case: 'fileLines', value: { ...file, startLine: 2, endLine: 2 } }),
+      comment('c-head', { case: 'fileLines', value: { ...file, diffBase: 'head', startLine: 2, endLine: 2 } }),
+      // A quote shows in a view that renders the file. No other version has it.
+      comment('c-quote', { case: 'fileQuote', value: { ...file, quoteExact: 'two' } }),
     ])
     const onShowDraftComment = vi.fn()
     const viewer = await renderViewer({ mode: 'working', diffBase: 'merge-base-vs-working', draftsStore, onShowDraftComment })
-    await shown()
     const hidden = () => screen.queryByTestId('review-hidden-comments')
-    expect(lastTextDraftComments?.map(c => c.id)).toEqual(['c-lines'])
     expect(hidden()).toHaveTextContent('1 comment in another version')
     fireEvent.click(screen.getByRole('button', { name: 'Show Comment' }))
-    expect(onShowDraftComment).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'c-diff' }))
+    expect(onShowDraftComment).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'c-head' }))
 
     viewer.setMode('unified-diff')
     await shown()
-    await settleWorkerReplies()
-    expect(screen.getByText('On the diff')).toBeInTheDocument()
-    expect(screen.queryByText('On the working file')).not.toBeInTheDocument()
+    expect(screen.getByText('Comment c-diff')).toBeInTheDocument()
+    expect(screen.getByText('Comment c-lines')).toBeInTheDocument()
+    expect(screen.queryByText('Comment c-head')).not.toBeInTheDocument()
     expect(hidden()).toHaveTextContent('1 comment in another version')
+
+    viewer.setMode('head')
+    await shown()
+    expect(hidden()).toHaveTextContent('2 comments in another version')
   })
 })

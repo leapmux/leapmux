@@ -1,6 +1,7 @@
 import type { ComparedVersions, VersionRead } from './versionDiff'
 import type { FilePreviewState } from '~/components/artifacts/ArtifactHtmlPreview'
 import type { ReadFileResponse } from '~/generated/proto/leapmux/v1/file_pb'
+import type { FileView } from '~/lib/anchorPlacement'
 import type { FileViewMode } from '~/lib/fileType'
 import type { SelectedGitBlob } from '~/lib/readGitBlob'
 import type { FileDiffBase } from '~/stores/tab.types'
@@ -65,6 +66,11 @@ export function isRefMode(mode: DiffSourceMode): mode is RefMode {
 
 export function isDiffSourceMode(mode: DiffSourceMode): mode is DiffMode {
   return mode in SIDES_OF_DIFF
+}
+
+/** What a mode shows, by the name that an anchor stores. */
+export function viewOfMode(mode: DiffSourceMode): FileView {
+  return isDiffSourceMode(mode) ? mode.slice('diff:'.length) as FileView : mode
 }
 
 /** The version on the left of a diff, or the one version of a ref mode. */

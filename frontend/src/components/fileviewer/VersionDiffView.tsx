@@ -1,20 +1,21 @@
 import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
-import type { FileSideChat, SideChatPlace } from './fileViewerComments'
+import type { SideChatPlace } from './fileViewerComments'
 import type { ShownVersionDiff } from './versionDiff'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadinessScope } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
-import type { FileDiffAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { AnchorPlacement } from '~/lib/anchorPlacement'
 import type { PierreDiffLine } from '~/lib/pierreSurface'
 import { getLineAnnotationName } from '@pierre/diffs'
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, useContext } from 'solid-js'
 import { DiffView } from '~/components/chat/diff'
 import { diffTruncationNotice } from '~/components/chat/diff/diffStyles.css'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
-import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { anchorPlacement, writtenView } from '~/lib/anchorPlacement'
 import { boundingBox } from '~/lib/boundingBox'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
@@ -24,21 +25,6 @@ import { diffLineExcerpt, diffRows } from './diffLineSelection'
 import { createFileDiffCommentTargetResolver } from './fileCommentTargets'
 import { FileViewerCommentsContext, renderInlineAnnotationSlot } from './fileViewerComments'
 import { equalVersionsNotice, versionDiffMounting } from './VersionDiffView.css'
-
-function diffAnchorPosition(
-  side: ReviewCommentSide,
-  oldStart: number,
-  oldEnd: number,
-  newStart: number,
-  newEnd: number,
-): { side: 'deletions' | 'additions', lineNumber: number } | undefined {
-  if (side === ReviewCommentSide.OLD) {
-    const line = oldEnd || oldStart
-    return line >= 1 ? { side: 'deletions', lineNumber: line } : undefined
-  }
-  const line = newEnd || newStart || oldEnd || oldStart
-  return line >= 1 ? { side: 'additions', lineNumber: line } : undefined
-}
 
 /**
  * The diff of two versions of a file in the file viewer's diff mode.
@@ -132,26 +118,35 @@ export function VersionDiffView(props: {
       return 'placed'
     return props.shown.stopsAtCut && pos.lineNumber > lines.last[pos.side] ? 'past' : 'missing'
   }
-  const sideChatPosition = ({ anchor: { target } }: FileSideChat) => target.case === 'fileDiff'
-    ? diffAnchorPosition(target.value.side, target.value.oldStartLine, target.value.oldEndLine, target.value.newStartLine, target.value.newEndLine)
-    : undefined
+  /** Where the card of an anchor stands in this diff. Undefined when the diff does not show its version. */
+  const placementOf = (anchor: ReviewCommentAnchor | undefined, baseRef?: string) =>
+    comments && anchorPlacement(anchor, baseRef, comments.shownView())
   /** Where each side chat about this diff shows. A diff without hunks draws no line. */
-  const sideChatPlaces = createMemo(() => new Map((comments?.sideChats?.() ?? []).map((chat): [string, SideChatPlace] => {
-    const pos = sideChatPosition(chat)
-    const place = pos ? placeOfLine(pos) : 'missing'
-    return [chat.id, place === 'placed' && props.shown.diff.hunks.length === 0 ? 'missing' : place]
+  const sideChatPlaces = createMemo(() => new Map((comments?.sideChats?.() ?? []).flatMap(({ id, anchor, baseRef }): [string, SideChatPlace][] => {
+    const placement = placementOf(anchor, baseRef)
+    if (!placement)
+      return []
+    const place = placeOfLine(placement)
+    return [[id, place === 'placed' && props.shown.diff.hunks.length === 0 ? 'missing' : place]]
   })))
   // A computation, because the jump of the viewer reads the places in an effect, and the effects of a parent run first.
   createComputed(() => comments?.reportSideChats?.(overlayKey, sideChatPlaces()))
+  /** Whether the diff shows a line without opening a gap. */
+  const isInHunk = ({ side, lineNumber }: PierreDiffLine) => props.shown.diff.hunks.some(({ oldStart, oldLines, newStart, newLines }) =>
+    side === 'deletions'
+      ? lineNumber >= oldStart && lineNumber < oldStart + oldLines
+      : lineNumber >= newStart && lineNumber < newStart + newLines)
   /**
-   * The lines that a side chat needs. `placeOfLine` counts a line in a collapsed gap as shown, so the gap must open.
-   * The comments do not open theirs, because their list also holds the comments of other versions, whose line numbers
-   * mean nothing here. The same lines keep their list, because a new one builds the plain rows again.
+   * The lines in a collapsed gap that the cards need. `placeOfLine` counts such a line as shown, so the gap must open.
+   * The same lines keep their list, because a new one builds the plain rows again. A card on a line of a hunk, which
+   * is where a user normally comments, therefore adds nothing.
    */
-  const revealLines = createMemo(() => (comments?.sideChats?.() ?? []).flatMap((chat): PierreDiffLine[] => {
-    const pos = sideChatPosition(chat)
-    return pos && sideChatPlaces().get(chat.id) === 'placed' ? [pos] : []
-  }), [], {
+  const revealLines = createMemo(() => [
+    ...(comments?.draftComments() ?? []).map(({ anchor }) => placementOf(anchor)),
+    ...(comments?.sideChats?.() ?? []).map(({ anchor, baseRef }) => placementOf(anchor, baseRef)),
+  ].flatMap((placement): PierreDiffLine[] => placement && placeOfLine(placement) === 'placed' && !isInHunk(placement)
+    ? [{ side: placement.side, lineNumber: placement.lineNumber }]
+    : []), [], {
     equals: (a, b) => a.length === b.length
       && a.every((line, index) => line.side === b[index]?.side && line.lineNumber === b[index]?.lineNumber),
   })
@@ -171,52 +166,36 @@ export function VersionDiffView(props: {
       return slotName
     }
 
-    /** Marks the lines of an anchor on both sides. */
-    const addLineKeys = (a: Pick<FileDiffAnchor, 'oldStartLine' | 'oldEndLine' | 'newStartLine' | 'newEndLine'>) => {
-      for (let l = a.oldStartLine; l >= 1 && l <= Math.max(a.oldStartLine, a.oldEndLine); l++)
-        keys.add(`deletions:${l}`)
-      for (let l = a.newStartLine; l >= 1 && l <= Math.max(a.newStartLine, a.newEndLine); l++)
-        keys.add(`additions:${l}`)
+    const addLineKeys = ({ ranges }: AnchorPlacement) => {
+      for (const { side, start, end } of ranges) {
+        for (let line = start; line >= 1 && line <= end; line++)
+          keys.add(`${side}:${line}`)
+      }
     }
 
     for (const comment of comments?.draftComments() ?? []) {
-      const target = comment.anchor?.target
-      if (target?.case !== 'fileDiff')
+      const placement = placementOf(comment.anchor)
+      if (!placement || placement.lineNumber < 1)
         continue
-      const a = target.value
-      const pos = diffAnchorPosition(a.side, a.oldStartLine, a.oldEndLine, a.newStartLine, a.newEndLine)
-      if (!pos)
-        continue
-      const slotName = registerSlot(pos)
+      const slotName = registerSlot(placement)
       map.set(slotName, [...map.get(slotName) ?? [], comment])
-      addLineKeys(a)
+      addLineKeys(placement)
     }
 
     const sideChats = new Map<string, string[]>()
-    for (const chat of comments?.sideChats?.() ?? []) {
-      const pos = sideChatPosition(chat)
-      const { target } = chat.anchor
-      if (!pos || target.case !== 'fileDiff' || sideChatPlaces().get(chat.id) !== 'placed')
+    for (const { id, anchor, baseRef } of comments?.sideChats?.() ?? []) {
+      const placement = placementOf(anchor, baseRef)
+      if (!placement || sideChatPlaces().get(id) !== 'placed')
         continue
-      const slotName = registerSlot(pos)
-      sideChats.set(slotName, [...sideChats.get(slotName) ?? [], chat.id])
-      addLineKeys(target.value)
+      const slotName = registerSlot(placement)
+      sideChats.set(slotName, [...sideChats.get(slotName) ?? [], id])
+      addLineKeys(placement)
     }
 
     let composerSlot: string | undefined
-    const composer = comments?.activeDiffComposer?.()
-    if (composer) {
-      const a = composer.target.anchor.target.value
-      const pos = diffAnchorPosition(
-        a.side,
-        a.oldStartLine,
-        a.oldEndLine,
-        a.newStartLine,
-        a.newEndLine,
-      )
-      if (pos)
-        composerSlot = registerSlot(pos)
-    }
+    const composer = placementOf(comments?.activeDiffComposer?.()?.target.anchor)
+    if (composer && composer.lineNumber >= 1)
+      composerSlot = registerSlot(composer)
 
     return { map, sideChats, keys, annotations, composerSlot }
   })
@@ -224,29 +203,21 @@ export function VersionDiffView(props: {
   createEffect(() => {
     if (!draftCommentsStore)
       return
-    const activeBase = comments?.activeDiffBase?.()
     const hasHunks = props.shown.diff.hunks.length > 0
     const states = new Map<string, boolean>()
-    for (const comment of comments?.draftComments() ?? []) {
-      const target = comment.anchor?.target
-      if (target?.case !== 'fileDiff')
+    for (const { id, anchor } of comments?.draftComments() ?? []) {
+      const placement = placementOf(anchor)
+      if (!placement)
         continue
-      const a = target.value
-      if (a.diffBase && activeBase && a.diffBase !== activeBase)
-        continue
-      const pos = diffAnchorPosition(a.side, a.oldStartLine, a.oldEndLine, a.newStartLine, a.newEndLine)
-      if (!pos) {
-        states.set(comment.id, true)
-        continue
-      }
       if (!hasHunks) {
-        if (!props.shown.stopsAtCut)
-          states.set(comment.id, true)
+        // The change that the user wrote about is gone. A comment of another view says nothing about a change here.
+        if (!props.shown.stopsAtCut && writtenView(anchor) === comments?.shownView().view)
+          states.set(id, true)
         continue
       }
-      const place = placeOfLine(pos)
+      const place = placeOfLine(placement)
       if (place !== 'past')
-        states.set(comment.id, place === 'missing')
+        states.set(id, place === 'missing')
     }
     draftCommentsStore.reportOverlayAnchors(overlayKey, states)
   })

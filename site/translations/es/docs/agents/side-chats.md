@@ -3,7 +3,7 @@ title: "Preguntar en un chat paralelo"
 description: "Pregunte a un agente de programación al margen de su conversación, vea cómo encontró la respuesta, elija el modelo y vuelva a encontrar la pregunta."
 type: docs
 weight: 3
-source_blob: 8e1030802987c020509a7ce39c5b81c13969fa04
+source_blob: 299b9e3f43c90cffe122a0fb62f5805f77ce52fe
 ---
 
 Un chat paralelo responde a una pregunta sin modificar la conversación. El agente continúa el turno, y tanto la pregunta como la respuesta quedan fuera del historial y de la cola de entrada del agente.
@@ -36,7 +36,7 @@ En la barra de pestañas, haga clic en la flecha situada junto a los botones par
 
 {{< screenshot src="side-chats-tab" alt="La pestaña Side Chats. La lista de la izquierda muestra una pregunta con su archivo y sus líneas. La parte derecha muestra la conversación, el botón Show in File y el campo para una pregunta de seguimiento." >}}
 
-El Worker conserva un chat paralelo durante 30 días después de la última pregunta y luego lo elimina. Una tarjeta abierta en un archivo pertenece a una sola versión del archivo. Cuando usted consulta otra versión, la barra situada debajo del archivo muestra **1 side chat in another version**. Haga clic en **Show** en esa barra para volver.
+El Worker conserva un chat paralelo durante 30 días después de la última pregunta y luego lo elimina. Una tarjeta abierta en un archivo aparece en cada vista que incluye la versión de las líneas de la tarjeta, como un diff y el archivo en el disco. En una vista sin esa versión, la barra situada debajo del archivo muestra **1 side chat in another version**. Haga clic en **Show** en esa barra para ir a la tarjeta.
 
 ## Quién responde {#who-answers}
 

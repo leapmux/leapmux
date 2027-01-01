@@ -1,3 +1,4 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { FileSideChat, InlineDiffComposerState } from './fileViewerComments'
 import type { ShownVersionDiff } from './versionDiff'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
@@ -13,7 +14,7 @@ import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
-import { fakeDraftCommentsStore } from '~/test-support/fileReview'
+import { fakeDraftCommentsStore, shownFileView } from '~/test-support/fileReview'
 import { composedTextContent, queryComposed } from '~/test-support/shadowDomQueries'
 import { FileViewerCommentsContext } from './fileViewerComments'
 import { VersionDiffView } from './VersionDiffView'
@@ -125,7 +126,7 @@ describe('VersionDiffView', () => {
     ])
 
     const { container } = render(() => (
-      <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: drafts }}>
+      <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', shownView: shownFileView('merge-base-vs-working'), draftComments: drafts }}>
         <VersionDiffView
           shown={makeShownDiff('const a = 1', 'const a = 2')}
           view="unified"
@@ -226,7 +227,7 @@ describe('VersionDiffView', () => {
 
     const { container } = render(() => (
       <PreferencesProvider>
-        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: drafts, activeDiffComposer: composer }}>
+        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', shownView: shownFileView('merge-base-vs-working'), draftComments: drafts, activeDiffComposer: composer }}>
           <VersionDiffView
             shown={makeShownDiff('const a = 1', 'const a = 2')}
             view="unified"
@@ -315,7 +316,7 @@ describe('VersionDiffView', () => {
 
     const { container } = render(() => (
       <PreferencesProvider>
-        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: () => [comment] }}>
+        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', shownView: shownFileView('merge-base-vs-working'), draftComments: () => [comment] }}>
           <VersionDiffView
             shown={makeShownDiff('const a = 1', 'const a = 2')}
             view="unified"
@@ -373,7 +374,7 @@ describe('VersionDiffView', () => {
           value={{
             workerId: () => 'w-1',
             draftComments: () => [inRange, missingLine, otherBase],
-            activeDiffBase: () => 'merge-base-vs-working',
+            shownView: shownFileView('merge-base-vs-working'),
           }}
         >
           <VersionDiffView
@@ -413,6 +414,47 @@ describe('VersionDiffView', () => {
     expect(clearOverlayAnchors).toHaveBeenCalledOnce()
   })
 
+  describe.each(['unified', 'split'] as const)('the draft comments in the %s view', (view) => {
+    const range = (side: ReviewCommentSide, line: number) => side === ReviewCommentSide.OLD
+      ? { side, oldStartLine: line, oldEndLine: line }
+      : { side, newStartLine: line, newEndLine: line }
+    const onLines = (diffBase: string, line: number): MessageInitShape<typeof ReviewCommentAnchorSchema> =>
+      ({ target: { case: 'fileLines', value: { filePath: 'a.ts', workingDir: '/repo', diffBase, startLine: line, endLine: line } } })
+    const onDiff = (diffBase: string, side: ReviewCommentSide, line: number): MessageInitShape<typeof ReviewCommentAnchorSchema> =>
+      ({ target: { case: 'fileDiff', value: { filePath: 'a.ts', workingDir: '/repo', diffBase, ...range(side, line) } } })
+    const lines = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`)
+
+    it.each([
+      ['a comment on the working file, on the right', onLines('working', 399), 'annotation-additions-399'],
+      ['a comment on HEAD, on the left', onLines('head', 399), 'annotation-deletions-399'],
+      ['new lines of another diff, on the right', onDiff('merge-base-vs-working', ReviewCommentSide.NEW, 399), 'annotation-additions-399'],
+      // HEAD is on the right of the diff where the user wrote this comment.
+      ['lines of HEAD from another diff, on the left', onDiff('merge-base-vs-head', ReviewCommentSide.NEW, 399), 'annotation-deletions-399'],
+      ['a new line in a collapsed gap', onDiff('head-vs-working', ReviewCommentSide.NEW, 200), 'annotation-additions-200'],
+      ['an old line in a collapsed gap', onDiff('head-vs-working', ReviewCommentSide.OLD, 200), 'annotation-deletions-200'],
+      ['a comment on the working file in a collapsed gap', onLines('working', 200), 'annotation-additions-200'],
+      ['nothing for a comment on the index', onLines('staged', 399), undefined],
+    ])('show %s', async (_name, anchor, slot) => {
+      const comment = create(ReviewDraftCommentSchema, { id: 'c-1', workspaceId: 'ws-1', body: 'A note', anchor })
+      const { container } = render(() => (
+        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', shownView: shownFileView('head-vs-working'), draftComments: () => [comment] }}>
+          <VersionDiffView
+            shown={makeShownDiff(`${lines.join('\n')}\n`, `${lines.with(398, 'changed').join('\n')}\n`)}
+            view={view}
+            filePath="a.ts"
+            readLimit={100_000}
+            readiness={createRenderReadinessScope()}
+          />
+        </FileViewerCommentsContext.Provider>
+      ))
+      await settleWorkerReplies()
+      await waitFor(() => expect(queryComposed(container, 'diffs-container[data-pierre-highlighted="true"]')).not.toBeNull())
+      const shadow = container.querySelector('diffs-container')!.shadowRoot!
+      expect([...shadow.querySelectorAll<HTMLSlotElement>('slot[name^="annotation-"]')].map(({ name }) => name)).toEqual(slot ? [slot] : [])
+      expect(container.textContent!.includes('A note')).toBe(slot !== undefined)
+    })
+  })
+
   describe('the plain rows without the highlighter', () => {
     const diffAnchor = (line: number) => create(ReviewCommentAnchorSchema, {
       target: { case: 'fileDiff', value: { filePath: 'example.ts', workingDir: '/repo', diffBase: 'head-vs-working', side: ReviewCommentSide.NEW, newStartLine: line, newEndLine: line } },
@@ -433,7 +475,7 @@ describe('VersionDiffView', () => {
       const [sideChats, setSideChats] = createSignal<FileSideChat[]>([])
       const [shown, setShown] = createSignal(shownAt(99))
       const { container } = render(() => (
-        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: drafts, sideChats }}>
+        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', shownView: shownFileView('merge-base-vs-working'), draftComments: drafts, sideChats }}>
           <VersionDiffView shown={shown()} view="unified" filePath="example.ts" readLimit={1024} readiness={createRenderReadinessScope()} />
         </FileViewerCommentsContext.Provider>
       ))
@@ -443,7 +485,7 @@ describe('VersionDiffView', () => {
 
     it.each([
       ['no side chat', []],
-      ['a side chat in a gap', [{ id: 'chat', anchor: diffAnchor(20) }]],
+      ['a side chat in a gap', [{ id: 'chat', baseRef: '', anchor: diffAnchor(20) }]],
     ])('keeps the rows when a comment or a side chat arrives, with %s', (_name, chats) => {
       const { row, setDrafts, setSideChats } = mountPlain()
       setSideChats(chats)
@@ -452,9 +494,9 @@ describe('VersionDiffView', () => {
       setDrafts(drafts => [...drafts, comment('c-2')])
       expect(row(99)).toBe(first)
       // This chat is about a line that shows already, with the same line twice.
-      setSideChats([...chats, { id: 'chat-2', anchor: diffAnchor(99) }])
+      setSideChats([...chats, { id: 'chat-2', baseRef: '', anchor: diffAnchor(99) }])
       const second = row(99)
-      setSideChats([...chats, { id: 'chat-2', anchor: diffAnchor(99) }])
+      setSideChats([...chats, { id: 'chat-2', baseRef: '', anchor: diffAnchor(99) }])
       expect(row(99)).toBe(second)
       expect(row(99)).toBeInTheDocument()
     })
@@ -462,7 +504,7 @@ describe('VersionDiffView', () => {
     it('shows the line of a side chat also after the diff changes', () => {
       const { row, setSideChats, setShown } = mountPlain()
       expect(row(20)).toBeNull()
-      setSideChats([{ id: 'chat', anchor: diffAnchor(20) }])
+      setSideChats([{ id: 'chat', baseRef: '', anchor: diffAnchor(20) }])
       expect(row(20)).toBeInTheDocument()
       setShown(shownAt(50))
       expect(row(50)).toBeInTheDocument()

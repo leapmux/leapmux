@@ -83,15 +83,28 @@ test('reviews the commits of an agent against a base branch, and sends two comme
   const drafts = page.locator('[data-testid="inline-comment-card"]:visible')
   await expect(drafts).toHaveCount(2)
   await expect(page.locator('[data-testid="review-open-drafts"]:visible')).toContainText('Drafts (2)')
-  // A line number of the diff can mean another line in another version, so the comments show only in their own.
+  // The working file is the right side of the diff, so the comments stand below the same line there.
   const modes = page.locator('[data-testid="diff-mode-toolbar"]:visible')
+  const expectBelowLine = (line: number) => expect.poll(async () => {
+    const number = await page.locator(`[data-testid="file-viewer-content"]:visible [data-column-number="${line}"]`).filter({ visible: true }).last().boundingBox()
+    const first = await drafts.first().boundingBox()
+    const gap = number && first ? first.y - (number.y + number.height) : Number.NaN
+    return gap >= 0 && gap < number!.height
+  }, `the comments stand below line ${line}`).toBe(true)
+  await expectBelowLine(2)
   await modes.getByRole('button', { name: 'Working', exact: true }).click()
+  await expect(drafts).toHaveCount(2)
+  await expectBelowLine(2)
+  await expect(page.locator('[data-testid="review-hidden-comments"]:visible')).toHaveCount(0)
+  // HEAD is another version, where the same number can mean another line.
+  await modes.getByRole('button', { name: 'HEAD', exact: true }).click()
   await expect(drafts).toHaveCount(0)
   const hidden = page.locator('[data-testid="review-hidden-comments"]:visible')
   await expect(hidden).toContainText('2 comments in another version')
   await hidden.getByRole('button', { name: 'Show Comment' }).click()
   await expect(drafts).toHaveCount(2)
   await expect(hidden).toHaveCount(0)
+  await expectBelowLine(2)
   await modelScript.queue({ text: 'I answer both comments.' })
   await page.getByRole('button', { name: 'Send 2 Comments' }).click()
   await modelScript.waitForSteps()

@@ -7,7 +7,8 @@ import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { AnchorPlacement } from '~/lib/anchorPlacement'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import { getLineAnnotationName } from '@pierre/diffs'
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, useContext } from 'solid-js'
@@ -16,6 +17,7 @@ import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
+import { anchorPlacement } from '~/lib/anchorPlacement'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
@@ -263,6 +265,9 @@ export function TextFileView(props: {
     props.onNavigationConsumed?.(target.nonce)
   })
 
+  /** Where the card of an anchor stands in this version. Undefined when the anchor is about another version. */
+  const placementOf = (anchor: ReviewCommentAnchor | undefined, baseRef?: string) =>
+    comments && anchorPlacement(anchor, baseRef, comments.shownView())
   /** Where each side chat about this version shows. */
   const sideChatPlaces = createMemo(() => {
     const places = new Map<string, SideChatPlace>()
@@ -272,12 +277,11 @@ export function TextFileView(props: {
       if (line.num !== null)
         numbers.add(line.num)
     }
-    for (const { id, anchor } of comments?.sideChats?.() ?? []) {
-      // A selection in rendered Markdown or HTML has no line.
-      if (anchor.target.case !== 'fileLines')
+    for (const { id, anchor, baseRef } of comments?.sideChats?.() ?? []) {
+      const placement = placementOf(anchor, baseRef)
+      if (!placement)
         continue
-      const { startLine, endLine } = anchor.target.value
-      places.set(id, numbers.has(endLine || startLine)
+      places.set(id, numbers.has(placement.lineNumber)
         ? 'placed'
         : props.isTruncated || limited ? 'past' : 'missing')
     }
@@ -301,43 +305,36 @@ export function TextFileView(props: {
       return slotName
     }
 
-    for (const comment of comments?.draftComments() ?? []) {
-      const target = comment.anchor?.target
-      if (target?.case !== 'fileLines')
-        continue
-      const { startLine, endLine } = target.value
-      const anchorLine = endLine || startLine
-      if (anchorLine < 1)
-        continue
-      const slotName = registerSlot(anchorLine)
-      const list = map.get(slotName) ?? []
-      list.push(comment)
-      map.set(slotName, list)
-      if (startLine >= 1) {
-        for (let l = startLine; l <= Math.max(startLine, endLine); l++)
-          commented.add(l)
+    const markLines = ({ ranges }: AnchorPlacement) => {
+      for (const { start, end } of ranges) {
+        for (let line = start; line >= 1 && line <= end; line++)
+          commented.add(line)
       }
     }
 
-    const sideChats = new Map<string, string[]>()
-    for (const { id, anchor } of comments?.sideChats?.() ?? []) {
-      if (anchor.target.case !== 'fileLines' || sideChatPlaces().get(id) !== 'placed')
+    for (const comment of comments?.draftComments() ?? []) {
+      const placement = placementOf(comment.anchor)
+      if (!placement || placement.lineNumber < 1)
         continue
-      const { startLine, endLine } = anchor.target.value
-      const slotName = registerSlot(endLine || startLine)
+      const slotName = registerSlot(placement.lineNumber)
+      map.set(slotName, [...map.get(slotName) ?? [], comment])
+      markLines(placement)
+    }
+
+    const sideChats = new Map<string, string[]>()
+    for (const { id, anchor, baseRef } of comments?.sideChats?.() ?? []) {
+      const placement = placementOf(anchor, baseRef)
+      if (!placement || sideChatPlaces().get(id) !== 'placed')
+        continue
+      const slotName = registerSlot(placement.lineNumber)
       sideChats.set(slotName, [...sideChats.get(slotName) ?? [], id])
-      for (let l = startLine; l <= Math.max(startLine, endLine); l++)
-        commented.add(l)
+      markLines(placement)
     }
 
     let composerSlot: string | undefined
-    const composer = comments?.activeLinesComposer?.()
-    if (composer) {
-      const a = composer.target.anchor.target.value
-      const lineNum = a.endLine || a.startLine
-      if (lineNum >= 1)
-        composerSlot = registerSlot(lineNum)
-    }
+    const composer = placementOf(comments?.activeLinesComposer?.()?.target.anchor)
+    if (composer && composer.lineNumber >= 1)
+      composerSlot = registerSlot(composer.lineNumber)
 
     return { map, sideChats, commented, annotations, composerSlot }
   })
@@ -345,29 +342,15 @@ export function TextFileView(props: {
   createEffect(() => {
     if (!draftCommentsStore)
       return
-    const normalizeRefBase = (base: string) =>
-      (!base || base === 'working' ? 'working' : base === 'base' ? 'merge-base' : base)
-    const activeBase = comments?.activeDiffBase?.()
-    const normalizedActive = activeBase ? normalizeRefBase(activeBase) : undefined
     const allLines = lines()
     const { lines: displayedLines, limited: displayLimited } = limitTextLinesForDisplay(allLines)
 
     const states = new Map<string, boolean>()
-    for (const comment of comments?.draftComments() ?? []) {
-      const target = comment.anchor?.target
-      if (target?.case !== 'fileLines')
+    for (const { id, anchor } of comments?.draftComments() ?? []) {
+      const line = placementOf(anchor)?.lineNumber
+      if (line === undefined || ((props.isTruncated || displayLimited) && line > displayedLines.length))
         continue
-      const a = target.value
-      if (normalizedActive && normalizeRefBase(a.diffBase) !== normalizedActive)
-        continue
-      const anchorLine = a.endLine || a.startLine
-      if (anchorLine < 1) {
-        states.set(comment.id, true)
-        continue
-      }
-      if ((props.isTruncated || displayLimited) && anchorLine > displayedLines.length)
-        continue
-      states.set(comment.id, anchorLine > allLines.length)
+      states.set(id, line < 1 || line > allLines.length)
     }
     draftCommentsStore.reportOverlayAnchors(overlayKey, states)
   })

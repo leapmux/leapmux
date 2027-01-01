@@ -3,7 +3,7 @@ title: "Poser une question dans une discussion parallèle"
 description: "Interrogez un agent de programmation en marge de sa conversation, voyez comment il a trouvé la réponse, choisissez le modèle et retrouvez la question."
 type: docs
 weight: 3
-source_blob: 8e1030802987c020509a7ce39c5b81c13969fa04
+source_blob: 299b9e3f43c90cffe122a0fb62f5805f77ce52fe
 ---
 
 Une discussion parallèle répond à une question sans modifier la conversation. L’agent poursuit son tour, et votre question et la réponse restent en dehors de l’historique de sa discussion et de sa file d’attente des messages.
@@ -36,7 +36,7 @@ Dans la barre d’onglets, cliquez sur la flèche à côté des boutons de nouve
 
 {{< screenshot src="side-chats-tab" alt="L’onglet Side Chats. À gauche, la liste affiche une question avec son fichier et ses lignes. À droite figurent la conversation, le bouton Show in File et le champ pour une question complémentaire." >}}
 
-Le Worker conserve une discussion parallèle pendant 30 jours après sa dernière question, puis la supprime. Une carte ouverte dans un fichier est liée à une seule version du fichier. Lorsque vous consultez une autre version, la barre sous le fichier affiche **1 side chat in another version**. Cliquez sur **Show** dans cette barre pour revenir à la version de la carte.
+Le Worker conserve une discussion parallèle pendant 30 jours après sa dernière question, puis la supprime. Une carte ouverte dans un fichier s’affiche dans chaque vue qui contient la version de ses lignes, comme un diff et le fichier sur le disque. Dans une vue sans cette version, la barre sous le fichier affiche **1 side chat in another version**. Cliquez sur **Show** dans cette barre pour accéder à la carte.
 
 ## Qui répond {#who-answers}
 

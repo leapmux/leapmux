@@ -97,8 +97,12 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   await expect.poll(async () => (await card(page).boundingBox())?.x ?? 0, 'a wide diff keeps the card in its half').toBeGreaterThan(desktopSize.width / 2)
   await visibleOnly(page.getByTestId('diff-mode-unified')).click()
 
-  // 2. Another version hides the card, and Show brings it back.
-  await visibleOnly(page.getByTestId('diff-mode-toolbar')).getByRole('button', { name: 'Working', exact: true }).click()
+  // 2. The working file is a side of the diff and keeps the card. HEAD hides it, and Show brings it back.
+  const modes = visibleOnly(page.getByTestId('diff-mode-toolbar'))
+  await modes.getByRole('button', { name: 'Working', exact: true }).click()
+  await expectSideChatAnswers(card(page), twoAnswers)
+  await expect(visibleOnly(page.getByTestId('review-hidden-side-chats'))).toHaveCount(0)
+  await modes.getByRole('button', { name: 'HEAD', exact: true }).click()
   await expect(card(page)).toHaveCount(0)
   const hidden = visibleOnly(page.getByTestId('review-hidden-side-chats'))
   await expect(hidden).toContainText('1 side chat in another version')

@@ -1,9 +1,8 @@
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { ReviewCommentAnchorSchema, ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   fileAnchorGroupScope,
-  isAnchorOfVersion,
   matchesFileAnchor,
   resolveFileAnchorJump,
   sameResolvedFilePath,
@@ -37,28 +36,6 @@ function makeFileComment(opts: {
 }
 
 describe('draftCommentFileAnchor', () => {
-  describe('isAnchorOfVersion', () => {
-    const diff = (diffBase: string) => create(ReviewCommentAnchorSchema, { target: { case: 'fileDiff', value: { diffBase } } })
-    const lines = (diffBase: string) => create(ReviewCommentAnchorSchema, { target: { case: 'fileLines', value: { diffBase } } })
-    const quote = create(ReviewCommentAnchorSchema, { target: { case: 'fileQuote', value: { quoteExact: 'text' } } })
-
-    it.each([
-      ['a diff in the same diff', diff('head-vs-staged'), 'head-vs-staged', true],
-      ['a diff in another diff', diff('head-vs-working'), 'merge-base-vs-working', false],
-      ['a diff beside the working file', diff('head-vs-working'), 'working', false],
-      ['a comment of the command line in the diff of the branch', diff(''), 'merge-base-vs-working', true],
-      ['a comment of the command line in another diff', diff(''), 'head-vs-working', false],
-      ['lines of the same version', lines('head'), 'head', true],
-      ['lines without a version in the working file', lines(''), 'working', true],
-      ['lines of the older name of the base', lines('base'), 'merge-base', true],
-      ['lines of another version', lines('head'), 'working', false],
-      ['lines in a diff', lines('working'), 'head-vs-working', false],
-      ['a quote in each version', quote, 'head', true],
-    ])('decides for %s', (_name, anchor, version, expected) => {
-      expect(isAnchorOfVersion(anchor, version)).toBe(expected)
-    })
-  })
-
   it('compares Windows and uncleaned resolved file paths canonically', () => {
     expect(sameResolvedFilePath('C:\\Repo\\src\\app.ts', 'c:\\repo\\src\\app.ts')).toBe(true)
     expect(sameResolvedFilePath('/repo//src/./app.ts', '/repo/src/app.ts')).toBe(true)

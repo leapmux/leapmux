@@ -35,7 +35,7 @@ Click the arrow beside the buttons for a new tab in the tab bar, and choose **Si
 
 {{< screenshot src="side-chats-tab" alt="The Side Chats tab. The list on the left shows one question with its file and lines. The right side shows the conversation, the Show in File button, and the field for a follow-up." >}}
 
-The Worker keeps a side chat for 30 days after its last question, and then deletes it. An open card in a file belongs to one version of the file. When you look at another version, the bar below the file shows **1 side chat in another version**. Click **Show** there to go back.
+The Worker keeps a side chat for 30 days after its last question, and then deletes it. An open card in a file shows in each view that includes the version of its lines, for example in a diff and in the file on disk. In a view without that version, the bar below the file shows **1 side chat in another version**. Click **Show** there to go to the card.
 
 ## Who answers
 

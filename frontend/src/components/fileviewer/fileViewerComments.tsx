@@ -3,6 +3,7 @@ import type { FileCommentAnchorMeta } from './fileCommentTargets'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { ShownFileView } from '~/lib/anchorPlacement'
 import type { UnsavedCommentContent } from '~/stores/unsavedComments'
 import { createMemo, For, Show, useContext } from 'solid-js'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
@@ -36,6 +37,8 @@ export type InlineLinesComposerState = InlineComposerState<SelectionCommentTarge
 export interface FileSideChat {
   readonly id: string
   readonly anchor: ReviewCommentAnchor
+  /** The base branch of a merge base. */
+  readonly baseRef: string
 }
 
 /**
@@ -51,11 +54,12 @@ export type SideChatPlace = 'placed' | 'missing' | 'past'
 export interface FileViewerComments {
   readonly workerId: Accessor<string | undefined>
   readonly draftComments: Accessor<readonly ReviewDraftComment[]>
-  /** The open side chats about the version that the view shows. */
+  /** The open side chats about this file. */
   readonly sideChats?: Accessor<readonly FileSideChat[]>
   /** A mounted view tells where it put each of `sideChats`. An undefined map withdraws the answer. */
   readonly reportSideChats?: ((view: string, places: ReadonlyMap<string, SideChatPlace> | undefined) => void) | undefined
-  readonly activeDiffBase?: Accessor<string | undefined>
+  /** What the viewer shows now. It decides where each card stands. */
+  readonly shownView: Accessor<ShownFileView>
   readonly fileAnchorMeta?: Accessor<FileCommentAnchorMeta>
   readonly activeLinesComposer?: Accessor<InlineLinesComposerState | undefined>
   readonly activeDiffComposer?: Accessor<InlineDiffComposerState | undefined>

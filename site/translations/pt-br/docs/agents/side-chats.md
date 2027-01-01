@@ -3,7 +3,7 @@ title: "Perguntar em um chat paralelo"
 description: "Pergunte a um agente de programação à margem da conversa, veja como ele encontrou a resposta, escolha o modelo e encontre a pergunta novamente."
 type: docs
 weight: 3
-source_blob: 8e1030802987c020509a7ce39c5b81c13969fa04
+source_blob: 299b9e3f43c90cffe122a0fb62f5805f77ce52fe
 ---
 
 Um chat paralelo responde a uma pergunta sem alterar a conversa. O agente continua o turno, e a sua pergunta e a resposta ficam fora do histórico da conversa e da fila de entrada dele.
@@ -36,7 +36,7 @@ Na barra de abas, clique na seta ao lado dos botões de nova aba e escolha **Sid
 
 {{< screenshot src="side-chats-tab" alt="Aba Side Chats. A lista à esquerda mostra uma pergunta com o arquivo e as linhas dela. O lado direito mostra a conversa, o botão Show in File e o campo para uma pergunta de acompanhamento." >}}
 
-O Worker mantém um chat paralelo por 30 dias após a última pergunta e depois o exclui. Um cartão aberto em um arquivo pertence a uma única versão do arquivo. Quando você visualiza outra versão, a barra abaixo do arquivo mostra **1 side chat in another version**. Para voltar, clique em **Show** nessa barra.
+O Worker mantém um chat paralelo por 30 dias após a última pergunta e depois o exclui. Um cartão aberto em um arquivo aparece em cada visualização que inclui a versão das linhas do cartão, como um diff e o arquivo no disco. Em uma visualização sem essa versão, a barra abaixo do arquivo mostra **1 side chat in another version**. Para ir até o cartão, clique em **Show** nessa barra.
 
 ## Quem responde {#who-answers}
 

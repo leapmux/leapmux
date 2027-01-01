@@ -45,7 +45,7 @@ import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
-import type { AgentTab, ArtifactViewMode, FileDiffBase, FileOpenSource, Tab, TabItemOps, TerminalTab, UsageViewMode } from '~/stores/tab.types'
+import type { AgentTab, ArtifactViewMode, FileOpenSource, Tab, TabItemOps, TerminalTab, UsageViewMode } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
@@ -143,6 +143,7 @@ import { useShortcuts } from '~/hooks/useShortcuts'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
 import { createVisibleTileSelection, isTabOnScreen, resolveDisplayedTileItem } from '~/hooks/watchPlan'
+import { fileModesOf, writtenView } from '~/lib/anchorPlacement'
 import { scheduleDeferredFrame } from '~/lib/animationFrame'
 import { assertNever } from '~/lib/assertNever'
 import { effectiveTabAttentionMode, isTabAttentionSuppressed } from '~/lib/attentionPolicy'
@@ -4624,43 +4625,19 @@ export const AppShell: Component = () => {
       navHistoryRef?.captureDeparting()
       setActiveReviewJump({ workerId, resolvedFilePath: absPath, target: jumpTarget, nonce })
 
-      if (target.case === 'fileDiff') {
-        const rawBase = target.value.diffBase
-        const persistedBase: FileDiffBase = rawBase === 'head-vs-working'
-          || rawBase === 'head-vs-staged'
-          || rawBase === 'merge-base-vs-working'
-          || rawBase === 'merge-base-vs-head'
-          ? rawBase
-          : 'merge-base-vs-working'
-        void tabOps.handleFileOpen(absPath, undefined, {
-          workerId,
-          workingDir: workingDir || absPath,
-          workspaceId,
-          forceModes: {
-            fileViewMode: preferences.diffView() === 'split' ? 'split-diff' : 'unified-diff',
-            fileDiffBase: persistedBase,
-          },
-        })
-      }
-      else {
-        const refMode: 'merge-base' | 'head' | 'staged' | 'working' = target.case === 'fileLines'
-          ? target.value.diffBase === 'merge-base' || target.value.diffBase === 'base'
-            ? 'merge-base'
-            : target.value.diffBase === 'head'
-              ? 'head'
-              : target.value.diffBase === 'staged'
-                ? 'staged'
-                : 'working'
-          : 'working'
-        void tabOps.handleFileOpen(absPath, undefined, {
-          workerId,
-          workingDir: workingDir || absPath,
-          workspaceId,
-          forceModes: {
-            fileViewMode: refMode,
-          },
-        })
-      }
+      // An open file keeps its view, and the viewer changes it only when it does not show the version of the card.
+      const isOpen = tabView.forWorkspace(workspaceId).some(tab =>
+        tab.type === TabType.FILE && tab.workerId === workerId && tab.filePath === absPath)
+      const written = writtenView(anchored.anchor) ?? 'working'
+      void tabOps.handleFileOpen(absPath, undefined, {
+        workerId,
+        workingDir: workingDir || absPath,
+        workspaceId,
+        ...(isOpen
+          ? {}
+          // No tab stores the diff since the last review. The viewer opens it after the review loaded.
+          : { forceModes: fileModesOf(written === 'reviewed-vs-working' ? 'merge-base-vs-working' : written, preferences.diffView()) }),
+      })
       return
     }
 

@@ -3,7 +3,7 @@ title: "In einem Nebenchat fragen"
 description: "Stellen Sie einem Coding-Agent neben der Unterhaltung eine Frage, sehen Sie den Weg zur Antwort, wählen Sie das Modell und finden Sie die Frage wieder."
 type: docs
 weight: 3
-source_blob: 8e1030802987c020509a7ce39c5b81c13969fa04
+source_blob: 299b9e3f43c90cffe122a0fb62f5805f77ce52fe
 ---
 
 Ein Nebenchat beantwortet eine Frage, ohne die Unterhaltung zu verändern. Der Agent setzt seinen Durchgang fort, und Ihre Frage und die Antwort gelangen weder in seinen Chatverlauf noch in seine Eingabewarteschlange.
@@ -36,7 +36,7 @@ Klicken Sie in der Tab-Leiste auf den Pfeil neben den Schaltflächen für neue T
 
 {{< screenshot src="side-chats-tab" alt="Der Tab Side Chats. Die Liste links zeigt eine Frage mit ihrer Datei und ihren Zeilen. Die rechte Seite zeigt die Unterhaltung, die Schaltfläche Show in File und das Feld für eine Folgefrage." >}}
 
-Der Worker bewahrt einen Nebenchat nach dessen letzter Frage 30 Tage lang auf und löscht ihn dann. Eine geöffnete Karte in einer Datei gehört zu einer bestimmten Version der Datei. Wenn Sie eine andere Version ansehen, zeigt die Leiste unter der Datei **1 side chat in another version**. Klicken Sie dort auf **Show**, um zurückzukehren.
+Der Worker bewahrt einen Nebenchat nach dessen letzter Frage 30 Tage lang auf und löscht ihn dann. Eine geöffnete Karte in einer Datei erscheint in jeder Ansicht, die die Version ihrer Zeilen enthält, zum Beispiel in einem Diff und in der Datei auf dem Datenträger. In einer Ansicht ohne diese Version zeigt die Leiste unter der Datei **1 side chat in another version**. Klicken Sie dort auf **Show**, um zur Karte zu gelangen.
 
 ## Wer antwortet {#who-answers}
 

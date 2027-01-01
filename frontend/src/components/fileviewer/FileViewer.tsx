@@ -15,7 +15,8 @@ import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { SideChatSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { FileView, ShownFileView } from '~/lib/anchorPlacement'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { WorkerFileWindowResult } from '~/lib/readWorkerFile'
 import type { FileHistoryHandle, FileSubLocation } from '~/stores/navigationHistory.types'
@@ -53,9 +54,10 @@ import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { anchorPlacement, fileModesOf, plainViewOf, writtenView } from '~/lib/anchorPlacement'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
-import { isAnchorOfVersion, matchesFileAnchor } from '~/lib/draftCommentFileAnchor'
+import { matchesFileAnchor } from '~/lib/draftCommentFileAnchor'
 import { isHtmlExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
 import { randomUUID } from '~/lib/idGenerator'
@@ -71,7 +73,7 @@ import { DiffModeToolbar } from './DiffModeToolbar'
 import { FileFindBar } from './FileFindBar'
 import * as styles from './FileViewer.css'
 import { FileViewerCommentsContext } from './fileViewerComments'
-import { isDiffSourceMode, isRefMode, leftRefOf, showsWorkingFile, statWorkingFile } from './fileViewerSource'
+import { isDiffSourceMode, isRefMode, leftRefOf, showsWorkingFile, statWorkingFile, viewOfMode } from './fileViewerSource'
 import { HexView } from './HexView'
 import { effectiveHtmlMode, HtmlFileView } from './HtmlFileView'
 import { createImageViewport, ImageFileView } from './ImageFileView'
@@ -1155,15 +1157,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     }
   }
 
-  const currentDiffBaseString = () => {
-    if (sinceReview())
-      return 'reviewed-vs-working'
-    if (isDiffMode())
-      return diffBase()
-    if (isWorkingMode())
-      return 'working'
-    return fileViewModeValue() ?? 'working'
-  }
+  const currentView = () => viewOfMode(diffSourceMode())
 
   async function saveActiveComment(
     target: SelectionCommentTarget,
@@ -1260,7 +1254,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     return {
       filePath: anchorFilePath,
       workingDir,
-      diffBase: currentDiffBaseString(),
+      diffBase: currentView(),
     }
   })
 
@@ -1282,16 +1276,29 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     const checkoutRoot = props.selectionCheckout ?? props.rootPath
     const matches = (source: SideChatSource) =>
       matchesFileAnchor({ anchor: sideChatAnchor(source), repoRoot: '', branchName: '' }, path, { checkoutRoot })
-    return (sideChats?.forFile(workerIdValue(), matches) ?? []).flatMap(({ id, source }): (FileSideChat & { baseRef: string })[] => {
+    return (sideChats?.forFile(workerIdValue(), matches) ?? []).flatMap(({ id, source }): FileSideChat[] => {
       const anchor = sideChatAnchor(source)
       return source && anchor ? [{ id, anchor, baseRef: source.baseRef }] : []
     })
   }, [], {
     equals: (a, b) => a.length === b.length && a.every((chat, index) => chat.id === b[index]?.id && chat.anchor === b[index]?.anchor),
   })
-  const versionSideChats = createMemo(() => fileSideChats().filter(({ anchor: { target }, baseRef: chatBase }) =>
-    (target.case === 'fileDiff' || target.case === 'fileLines')
-    && target.value.diffBase === currentDiffBaseString() && chatBase === baseRef()))
+  /** A folder without a checkout never gets a review. Git then cannot read the diff of its branch. */
+  const isCheckoutGone = () => props.selectionCheckout === undefined
+    && currentView() === 'merge-base-vs-working' && shownReadFailure()?.transient === false
+  /** Whether the version of the last review is gone. Undefined while the review of the checkout can still load. */
+  const isReviewGone = (): boolean | undefined => {
+    const { review } = props
+    if (!review)
+      return props.workspaceArchived || isCheckoutGone() ? true : undefined
+    return review.marksSettled() ? review.state() !== 'changed' : undefined
+  }
+  const shownView = createMemo((): ShownFileView => ({ view: currentView(), baseRef: baseRef(), isReviewGone: isReviewGone() === true }), undefined, {
+    equals: (a, b) => a.view === b.view && a.baseRef === b.baseRef && a.isReviewGone === b.isReviewGone,
+  })
+  /** Whether the view shows each version that an anchor needs. */
+  const showsVersionOf = (anchor: ReviewCommentAnchor | undefined, chatBase?: string) =>
+    anchorPlacement(anchor, chatBase, shownView()) !== undefined
   const [sideChatReports, setSideChatReports] = createSignal<ReadonlyMap<string, ReadonlyMap<string, SideChatPlace>>>(new Map())
   const sideChatPlace = (id: string): SideChatPlace | undefined => {
     for (const places of sideChatReports().values()) {
@@ -1307,34 +1314,29 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     : gitReadFailure() !== undefined || !gitModePending()
   /** Why each side chat without a card between the lines has none. */
   const hiddenSideChats = createMemo(() => {
-    const inVersion = new Set(versionSideChats().map(chat => chat.id))
-    const elsewhere: string[] = []
-    const past: string[] = []
-    for (const { id } of fileSideChats()) {
-      const place = inVersion.has(id) ? sideChatPlace(id) : 'missing'
+    const ids = { elsewhere: [] as string[], unshown: [] as string[], past: [] as string[] }
+    for (const { id, anchor, baseRef: chatBase } of fileSideChats()) {
+      if (!showsVersionOf(anchor, chatBase)) {
+        ids.elsewhere.push(id)
+        continue
+      }
+      const place = sideChatPlace(id)
       if (place === 'past')
-        past.push(id)
+        ids.past.push(id)
       else if (place === 'missing' || (place === undefined && versionSettled()))
-        elsewhere.push(id)
+        ids.unshown.push(id)
     }
-    return [{ ids: elsewhere, where: 'in another version' }, { ids: past, where: 'past the shown part' }]
+    return [
+      { ids: ids.elsewhere, where: 'in another version' },
+      // The file lost the line, the diff has no change, or the view shows the rendered file.
+      { ids: ids.unshown, where: 'on a line not shown here' },
+      { ids: ids.past, where: 'past the shown part' },
+    ]
       .filter(({ ids }) => ids.length > 0)
       .map(({ ids, where }) => ({ kind: 'side-chat' as const, count: ids.length, where, onShow: () => sideChatHost?.showSource(ids[0]!) }))
   })
 
-  /** The draft comments of the shown version. A line number of another version can mean another line here. */
-  const versionDrafts = createMemo(() => {
-    const version = currentDiffBaseString()
-    // The changes since the last review are gone after the user viewed the file. The diff of the branch then shows the
-    // comments on them, and the jump to such a comment opens it.
-    const showsOldReview = version === 'merge-base-vs-working' && props.review?.state() !== 'changed'
-    return fileDrafts().filter(({ anchor }) => isAnchorOfVersion(anchor, version)
-      || (showsOldReview && isAnchorOfVersion(anchor, 'reviewed-vs-working')))
-  })
-  const hiddenDrafts = createMemo(() => {
-    const shown = new Set(versionDrafts())
-    return fileDrafts().filter(comment => !shown.has(comment))
-  })
+  const hiddenDrafts = createMemo(() => fileDrafts().filter(({ anchor }) => writtenView(anchor) !== undefined && !showsVersionOf(anchor)))
   const hiddenCards = createMemo((): HiddenCards[] => {
     const hidden = hiddenDrafts()
     const comments: HiddenCards = {
@@ -1348,8 +1350,8 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
 
   const viewerComments: FileViewerComments = {
     workerId: workerIdValue,
-    draftComments: versionDrafts,
-    sideChats: versionSideChats,
+    draftComments: fileDrafts,
+    sideChats: fileSideChats,
     reportSideChats: (view, places) => setSideChatReports((previous) => {
       const next = new Map(previous)
       if (places)
@@ -1358,7 +1360,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         next.delete(view)
       return next
     }),
-    activeDiffBase: currentDiffBaseString,
+    shownView,
     fileAnchorMeta,
     activeLinesComposer,
     activeDiffComposer,
@@ -1400,7 +1402,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         scrollToCard('data-comment-id', id)
     }
     else if (scrollCard) {
-      const place = versionSideChats().some(chat => chat.id === id) ? sideChatPlace(id) : 'missing'
+      const place = sideChatPlace(id)
       if (place === 'placed')
         scrollToCard('data-side-chat-id', id)
       else
@@ -1412,109 +1414,131 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   /** Whether the viewer could not read the version, and the next read can succeed. */
   const isReadRepeated = () => shownReadFailure()?.transient === true
 
-  // Handle imperative jumps to a comment or to a side chat, restoring
-  // the matching sub-view/ref mode and waiting for readiness before scrolling.
+  /** The views that the present jump asked for. A tab stores its view on the Hub, so the answer can take a moment. */
+  let requested: { nonce: number, views: Set<FileView> } | undefined
+  /** Changes the view for a jump, once for each view. */
+  const openViewFor = (jump: FileReviewJump, view: FileView) => {
+    if (requested?.nonce !== jump.nonce)
+      requested = { nonce: jump.nonce, views: new Set() }
+    if (requested.views.has(view))
+      return
+    requested.views.add(view)
+    if (view === 'reviewed-vs-working') {
+      setSinceReviewChosen(true)
+      return
+    }
+    setSinceReviewChosen(false)
+    const { fileViewMode, fileDiffBase } = fileModesOf(view, prefs.diffView())
+    if (fileDiffBase && fileDiffBase !== diffBase())
+      props.onFileDiffBaseChange?.(fileDiffBase)
+    if (!fileDiffBase || !isDiffMode())
+      props.onFileViewModeChange?.(fileViewMode)
+  }
+
+  /** Opens a view that shows the version of an anchor. Returns false when no view has it. */
+  const openVersionFor = (jump: FileReviewJump): boolean => {
+    const written = writtenView(jump.target.anchor)
+    if (!written)
+      return false
+    if (written !== 'reviewed-vs-working') {
+      // The view is right already, so the base branch of the card is gone.
+      if (currentView() === written)
+        return false
+      openViewFor(jump, written)
+      return true
+    }
+    const reviewGone = isReviewGone()
+    if (reviewGone === false) {
+      openViewFor(jump, written)
+      return true
+    }
+    // The branch of the checkout can load after the jump. Its diff shows meanwhile, and also when the review is gone.
+    if (!props.review || reviewGone) {
+      if (currentView() === 'merge-base-vs-working')
+        return !reviewGone
+      if (reviewGone && lastFallbackToastNonce !== jump.nonce) {
+        lastFallbackToastNonce = jump.nonce
+        showInfoToast('This file has not changed since you last marked it viewed; showing branch diff instead.')
+      }
+      openViewFor(jump, 'merge-base-vs-working')
+    }
+    return true
+  }
+
+  // Handle imperative jumps to a comment or to a side chat. The present view stays when it shows the version of the
+  // card. Each step that changes the view returns, and the new view runs the effect again.
   createEffect(() => {
     const jump = pendingReviewJump()
     if (!jump)
       return
-    const target = jump.target.anchor?.target
-    if (!target) {
+    const { anchor, kind } = jump.target
+    const isSideChat = kind === 'sideChat'
+    const isQuote = anchor?.target.case === 'fileQuote'
+    if (!isQuote && !writtenView(anchor)) {
       finishReviewJump(jump)
       return
     }
-    const isSideChat = jump.target.kind === 'sideChat'
-    if (isSideChat && !sinceReviewChosen()) {
-      // The mode of the jump can arrive after the jump. A side chat shows only in its own version, so it waits.
-      // A jump to a quote always shows the working file.
-      const ownBase = target.case === 'fileDiff' || target.case === 'fileLines' ? target.value.diffBase : 'working'
-      if (ownBase !== 'reviewed-vs-working' && currentDiffBaseString() !== ownBase)
+    if (isQuote) {
+      // The text can be absent from another version, so a quote always opens the working file.
+      if (!isWorkingMode()) {
+        openViewFor(jump, 'working')
         return
+      }
     }
-    if (target.case === 'fileDiff') {
-      if (target.value.diffBase === 'reviewed-vs-working') {
-        const rev = props.review
-        // The branch of the checkout can load after the jump. An archived workspace has no review, and neither has a
-        // folder that is no checkout now. Git then cannot read the diff of the branch, which the jump opens first.
-        // A known checkout always gets its review, also when its chosen base branch is gone.
-        const isCheckoutGone = props.selectionCheckout === undefined
-          && currentDiffBaseString() === 'merge-base-vs-working' && shownReadFailure()?.transient === false
-        if (isSideChat && !rev && !props.workspaceArchived && !isCheckoutGone)
-          return
-        if (rev && !rev.marksSettled())
-          return
-        if (isSideChat && rev?.state() !== 'changed') {
+    else {
+      const chatBase = isSideChat ? fileSideChats().find(chat => chat.id === jump.target.id)?.baseRef : undefined
+      if (!showsVersionOf(anchor, chatBase)) {
+        if (!openVersionFor(jump))
           completeReviewJump(jump, true)
-          return
-        }
-        if (rev?.state() === 'changed') {
-          if (!sinceReviewChosen()) {
-            setSinceReviewChosen(true)
-            return
-          }
-        }
-        else {
-          if (lastFallbackToastNonce !== jump.nonce) {
-            lastFallbackToastNonce = jump.nonce
-            showInfoToast('This file has not changed since you last marked it viewed; showing branch diff instead.')
-          }
-          if (diffBase() !== 'merge-base-vs-working' && props.onFileDiffBaseChange) {
-            props.onFileDiffBaseChange('merge-base-vs-working')
-            return
-          }
-        }
-      }
-      else if (sinceReviewChosen()) {
-        setSinceReviewChosen(false)
         return
       }
+    }
+    if (isDiffMode()) {
       // A file without a diff, such as a binary one or one that nobody can read, never shows a diff.
       const withoutDiff = isSideChat && !diffLoading() && viewerDiff().status === 'none' && !isReadRepeated()
       if (!withoutDiff && (!shownDiff() || gitModePending() || !diffReadiness.measurable()))
         return
+      // A diff of two equal versions draws no line.
+      const plain = plainViewOf(anchor)
+      if (plain && shownDiff()?.diff.hunks.length === 0) {
+        openViewFor(jump, plain)
+        return
+      }
       completeReviewJump(jump, true)
       return
     }
-    if (target.case === 'fileLines' || target.case === 'fileQuote') {
-      if (sinceReviewChosen()) {
-        setSinceReviewChosen(false)
-        return
-      }
-      const isRefReady = refVersion()?.version !== undefined && !gitModePending()
-      const isWorkingReady = isWorkingMode() && !loading() && content() !== null
-      if (!isWorkingReady && !isRefReady) {
-        // A version that nobody can read has no card to wait for.
-        if (isSideChat && versionSettled() && !isReadRepeated())
-          completeReviewJump(jump, true)
-        return
-      }
-
-      if (target.case === 'fileLines') {
-        if (isHtmlExt(ext()) && presentation() === 'preview') {
-          setHtmlMode('source')
-          return
-        }
-        if ((viewMode() === 'markdown' || (viewMode() === 'image' && isSvgExt(ext()))) && displayMode() === 'render' && props.onDisplayModeChange) {
-          props.onDisplayModeChange('source')
-          return
-        }
-        if (!viewerReadiness.measurable())
-          return
+    const isRefReady = refVersion()?.version !== undefined && !gitModePending()
+    const isWorkingReady = isWorkingMode() && !loading() && content() !== null
+    if (!isWorkingReady && !isRefReady) {
+      // A version that nobody can read has no card to wait for.
+      if (isSideChat && versionSettled() && !isReadRepeated())
         completeReviewJump(jump, true)
-        return
-      }
-
-      // fileQuote: ensure rendered/preview sub-view is active so FloatingCommentOverlay mounts.
-      if (isHtmlExt(ext()) && htmlMode() === 'source') {
-        setHtmlMode('preview')
-        return
-      }
-      if (viewMode() === 'markdown' && displayMode() === 'source' && props.onDisplayModeChange) {
-        props.onDisplayModeChange('render')
-        return
-      }
-      completeReviewJump(jump, false)
+      return
     }
+    if (!isQuote) {
+      if (isHtmlExt(ext()) && presentation() === 'preview') {
+        setHtmlMode('source')
+        return
+      }
+      if ((viewMode() === 'markdown' || (viewMode() === 'image' && isSvgExt(ext()))) && displayMode() === 'render' && props.onDisplayModeChange) {
+        props.onDisplayModeChange('source')
+        return
+      }
+      if (!viewerReadiness.measurable())
+        return
+      completeReviewJump(jump, true)
+      return
+    }
+    // A quote needs the rendered file, where FloatingCommentOverlay finds its text.
+    if (isHtmlExt(ext()) && htmlMode() === 'source') {
+      setHtmlMode('preview')
+      return
+    }
+    if (viewMode() === 'markdown' && displayMode() === 'source' && props.onDisplayModeChange) {
+      props.onDisplayModeChange('render')
+      return
+    }
+    completeReviewJump(jump, false)
   })
 
   /** The slim review footer shows when Git branch review exists, file drafts exist, or workspace drafts exist. */

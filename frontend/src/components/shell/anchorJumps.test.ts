@@ -4,7 +4,7 @@ import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SideChatSourceSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { ReviewCommentAnchorSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { ReviewCommentAnchorSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { repoKey } from '~/stores/repoGit'
 import { reviewBaseOf } from '~/stores/reviewBases'
 import { deferred } from '~/test-support/async'
@@ -69,14 +69,17 @@ describe('showSideChatSource', () => {
     expect(f.store.get(id)).toMatchObject({ workerId: undefined, saved: false, card: { ...card, collapsed: false } })
   })
 
-  it('chooses the base that the chat compares with', () => {
+  it.each([
+    ['chooses the base branch of a chat on old lines', ReviewCommentSide.OLD, '/old', 'refs/heads/release'],
+    ['keeps the base branch for a chat on new lines, which show against each one', ReviewCommentSide.NEW, '/new', ''],
+  ])('%s', (_name, side, workingDir, base) => {
     const source = create(SideChatSourceSchema, {
       workerId: 'worker',
       baseRef: 'refs/heads/release',
-      subject: { case: 'anchor', value: create(ReviewCommentAnchorSchema, { target: { case: 'fileDiff', value: { filePath: 'a.go', workingDir: '/repo', diffBase: 'merge-base-vs-working', newStartLine: 1, newEndLine: 1 } } }) },
+      subject: { case: 'anchor', value: create(ReviewCommentAnchorSchema, { target: { case: 'fileDiff', value: { filePath: 'a.go', workingDir, diffBase: 'merge-base-vs-working', side, newStartLine: 1, newEndLine: 1, oldStartLine: 1, oldEndLine: 1 } } }) },
     })
     show(f.store.open({ source, placement: { kind: 'code' } }))
-    expect(reviewBaseOf(repoKey('worker', '/repo'))).toBe('refs/heads/release')
+    expect(reviewBaseOf(repoKey('worker', workingDir))).toBe(base)
   })
 
   it('does nothing for a chat about a selection without an anchor', () => {

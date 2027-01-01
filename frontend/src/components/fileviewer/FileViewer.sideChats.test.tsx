@@ -122,12 +122,18 @@ describe('side chats in a file', () => {
     } } }) },
   })
 
-  async function mount(init: { mode?: FileViewMode, diffBase?: FileDiffBase, baseRef?: string, review?: FileReview | undefined, workspaceArchived?: boolean, jumpTo?: string, selectionCheckout?: string | undefined } = {}) {
+  async function mount(init: { mode?: FileViewMode, diffBase?: FileDiffBase, baseRef?: string, review?: FileReview | undefined, workspaceArchived?: boolean, jumpTo?: string, selectionCheckout?: string | undefined, holdsModes?: boolean } = {}) {
     const jumpOf = (chatId: string, nonce: number): FileReviewJump => ({
       target: { kind: 'sideChat', id: chatId, anchor: sideChatAnchor(f.store.get(chatId)?.source) },
       nonce,
     })
     const [mode, setMode] = createSignal<FileViewMode>(init.mode ?? 'working')
+    const [diffBase, setDiffBase] = createSignal(init.diffBase)
+    /** The Hub stores the mode of a tab, so the answer can arrive later. */
+    const askedMode = vi.fn((next: FileViewMode) => {
+      if (!init.holdsModes)
+        setMode(next)
+    })
     const [jump, setJump] = createSignal(init.jumpTo === undefined ? undefined : jumpOf(init.jumpTo, 1))
     const [baseRef, setBaseRef] = createSignal(init.baseRef)
     const [review, setReview] = createSignal('review' in init ? init.review : fakeFileReview().review)
@@ -142,14 +148,15 @@ describe('side chats in a file', () => {
               rootPath="/repo"
               selectionCheckout={'selectionCheckout' in init ? init.selectionCheckout : '/repo'}
               fileViewMode={mode()}
-              {...(init.diffBase ? { fileDiffBase: init.diffBase } : {})}
+              {...(diffBase() ? { fileDiffBase: diffBase()! } : {})}
               baseRef={baseRef()}
               gitFileStatus={null}
               review={review()}
               workspaceArchived={init.workspaceArchived}
               reviewJump={jump()}
               onReviewJumpConsumed={consumed}
-              onFileViewModeChange={setMode}
+              onFileViewModeChange={askedMode}
+              onFileDiffBaseChange={setDiffBase}
             />
           </SideChatsContext.Provider>
         </AvailableProvidersContext.Provider>
@@ -157,7 +164,7 @@ describe('side chats in a file', () => {
     ))
     await shown()
     const jumpTo = (chatId: string) => setJump(previous => jumpOf(chatId, (previous?.nonce ?? 0) + 1))
-    return { ...view, setMode, setBaseRef, setReview, jumpTo, consumed }
+    return { ...view, mode, diffBase, askedMode, setMode, setBaseRef, setReview, jumpTo, consumed }
   }
   const footer = () => screen.queryByTestId('review-hidden-side-chats')
 
@@ -246,7 +253,7 @@ describe('side chats in a file', () => {
   it('tells a missing line from a line past the part that the viewer reads', async () => {
     open(linesSource({ line: 400_000 }))
     await mount()
-    expect(footer()).toHaveTextContent('1 side chat in another version')
+    expect(footer()).toHaveTextContent('1 side chat on a line not shown here')
     cleanup()
     working = 'x\n'.repeat(700_000)
     await mount()
@@ -257,17 +264,66 @@ describe('side chats in a file', () => {
     open(diffSource())
     versions[GitFileRef.HEAD] = working
     await mount({ mode: 'unified-diff', diffBase: 'head-vs-working' })
-    expect(footer()).toHaveTextContent('1 side chat in another version')
+    expect(footer()).toHaveTextContent('1 side chat on a line not shown here')
   })
 
   it('shows a chat on a merge base only against its own base branch', async () => {
-    open(diffSource({ diffBase: 'merge-base-vs-working', baseRef: RELEASE }))
+    const removed = open(diffSource({ diffBase: 'merge-base-vs-working', side: ReviewCommentSide.OLD, baseRef: RELEASE }))
     const view = await mount({ mode: 'unified-diff', diffBase: 'merge-base-vs-working' })
     expect(footer()).toHaveTextContent('1 side chat in another version')
     view.setBaseRef(RELEASE)
     await shown()
-    expect(screen.getByTestId('card')).toBeInTheDocument()
+    expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', removed)
     expect(footer()).not.toBeInTheDocument()
+  })
+
+  it('shows a chat on new lines against every base branch', async () => {
+    const added = open(diffSource({ diffBase: 'merge-base-vs-working', baseRef: RELEASE }))
+    await mount({ mode: 'unified-diff', diffBase: 'merge-base-vs-working' })
+    expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', added)
+    expect(footer()).not.toBeInTheDocument()
+  })
+
+  it('keeps the card in each view that shows the version of its line', async () => {
+    const id = open(diffSource())
+    const view = await mount({ mode: 'unified-diff', diffBase: 'head-vs-working' })
+    for (const mode of ['working', 'split-diff'] as const) {
+      view.setMode(mode)
+      await shown()
+      expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+      expect(footer()).not.toBeInTheDocument()
+    }
+    view.setMode('head')
+    await shown()
+    expect(screen.queryByTestId('card')).not.toBeInTheDocument()
+    expect(footer()).toHaveTextContent('1 side chat in another version')
+  })
+
+  it.each([
+    ['the working file', 'working', undefined, () => diffSource()],
+    ['HEAD', 'head', undefined, () => diffSource({ side: ReviewCommentSide.OLD })],
+    ['another diff', 'unified-diff', 'merge-base-vs-working', () => linesSource()],
+  ] as const)('keeps %s for a jump, when it shows the version of the card', async (_name, mode, diffBase, source) => {
+    const id = open(source())
+    const view = await mount({ mode, ...(diffBase ? { diffBase } : {}) })
+    view.jumpTo(id)
+    await shown()
+    expect(view.askedMode).not.toHaveBeenCalled()
+    expect(view.diffBase()).toBe(diffBase)
+    expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it('opens the file alone for a jump when the diff has no change', async () => {
+    const id = open(diffSource())
+    versions[GitFileRef.HEAD] = working
+    const view = await mount({ mode: 'unified-diff', diffBase: 'head-vs-working' })
+    view.jumpTo(id)
+    await shown()
+    expect(view.mode()).toBe('working')
+    expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+    expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
   })
 
   it('scrolls to the card of a jump after the view shows its version', async () => {
@@ -276,10 +332,11 @@ describe('side chats in a file', () => {
       scrolled(this.getAttribute('data-side-chat-id'))
     })
     const id = open(linesSource({ diffBase: 'head' }))
-    const view = await mount()
+    const view = await mount({ holdsModes: true })
     view.jumpTo(id)
     await shown()
     // The mode of the jump did not arrive yet.
+    expect(view.askedMode).toHaveBeenCalledExactlyOnceWith('head')
     expect(view.consumed).not.toHaveBeenCalled()
     view.setMode('head')
     await shown()
@@ -306,7 +363,7 @@ describe('side chats in a file', () => {
     describe.each([
       ['lines of the working file', 'head', 'working', () => linesSource()],
       ['lines of a git version', 'working', 'head', () => linesSource({ diffBase: 'head' })],
-      ['a diff', 'working', 'unified-diff', () => diffSource()],
+      ['a diff', 'working', 'unified-diff', () => diffSource({ side: ReviewCommentSide.OLD })],
     ] as const)('scrolls to the card of a jump to %s', (_target, otherMode, mode, source) => {
       it.each([
         ['that changes the mode of the view', false],
@@ -337,7 +394,7 @@ describe('side chats in a file', () => {
   })
 
   it('says that the version is gone when a jump finds no place for the card', async () => {
-    const id = open(diffSource({ diffBase: 'merge-base-vs-working', baseRef: RELEASE }))
+    const id = open(diffSource({ diffBase: 'merge-base-vs-working', side: ReviewCommentSide.OLD, baseRef: RELEASE }))
     // Somebody deleted the base branch, so the viewer shows the default one.
     const view = await mount({ mode: 'unified-diff', diffBase: 'merge-base-vs-working' })
     view.jumpTo(id)
@@ -476,7 +533,7 @@ describe('side chats in a file', () => {
     const gone = new ChannelError('rpc', 'no such file', { code: Code.NotFound })
     vi.mocked(workerFile.readFile).mockRejectedValue(gone)
     vi.mocked(workerFile.statFile).mockRejectedValue(gone)
-    const view = await mount()
+    const view = await mount({ holdsModes: true })
     const inHead = open(linesSource({ diffBase: 'head' }))
     view.jumpTo(inHead)
     await shown()
@@ -497,7 +554,7 @@ describe('side chats in a file', () => {
 
   describe('since the last review', () => {
     const changed = () => fakeFileReview({ state: 'changed', viewedBlob: 'a'.repeat(40) }).review
-    const reviewed = () => open(diffSource({ diffBase: 'reviewed-vs-working' }))
+    const reviewed = () => open(diffSource({ diffBase: 'reviewed-vs-working', side: ReviewCommentSide.OLD }))
     beforeEach(() => {
       versions[GitFileRef.REVIEWED] = 'one\nviewed\nthree\n'
     })
@@ -567,11 +624,16 @@ describe('side chats in a file', () => {
       ['the file is viewed', { review: fakeFileReview({ state: 'viewed' }).review }],
       // An archived workspace has no review.
       ['the workspace is archived', { review: undefined, workspaceArchived: true }],
-    ])('says that the version is gone when %s', async (_name, init) => {
+    ])('shows the card in the diff of the branch when %s', async (_name, init) => {
       const view = await mount(init)
-      view.jumpTo(reviewed())
+      const id = reviewed()
+      expect(footer()).toHaveTextContent('1 side chat in another version')
+      view.jumpTo(id)
       await shown()
-      expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('This version of the file is no longer available.')
+      expect(view.mode()).toBe('split-diff')
+      expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+      expect(toast.showInfoToast).toHaveBeenCalledOnce()
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
       expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
     })
   })
@@ -623,10 +685,10 @@ describe('side chats in a file', () => {
     it('draws the line before a jump scrolls to its card', async () => {
       changeAt(399)
       const scrolled = vi.fn()
-      const id = open(diffSource({ line: 200 }))
-      const view = await mount({ diffBase: 'head-vs-working' })
+      const id = open(diffSource({ line: 200, side: ReviewCommentSide.OLD }))
+      const view = await mount({ diffBase: 'head-vs-working', holdsModes: true })
       vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-        scrolled(this.getAttribute('data-side-chat-id'), drawsSlot(view.container, 'annotation-additions-200'))
+        scrolled(this.getAttribute('data-side-chat-id'), drawsSlot(view.container, 'annotation-deletions-200'))
       })
       view.jumpTo(id)
       view.setMode('unified-diff')

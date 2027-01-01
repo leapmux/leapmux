@@ -2,6 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { FileReview } from '~/components/fileviewer/fileReview'
 import type { FileReviewJump } from '~/components/review/reviewJump'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { FileView, ShownFileView } from '~/lib/anchorPlacement'
 import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import type { FileReviewState, ReviewSummary } from '~/stores/reviewMarks.store'
 import { create } from '@bufbuild/protobuf'
@@ -34,6 +35,12 @@ export function reviewDraft(init: MessageInitShape<typeof ReviewDraftCommentSche
     revision: 1n,
     ...init,
   })
+}
+
+/** What a file viewer shows, for a test that mounts only one of its views. */
+export function shownFileView(view: FileView, over: Partial<ShownFileView> = {}): () => ShownFileView {
+  const shown = { view, baseRef: '', isReviewGone: false, ...over }
+  return () => shown
 }
 
 /** The jump of the Draft Comments drawer to a comment. */

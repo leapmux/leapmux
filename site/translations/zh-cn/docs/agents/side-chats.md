@@ -3,7 +3,7 @@ title: "在侧边聊天中提问"
 description: "在不影响对话的情况下向编程智能体提问，查看其得出回答的过程，选择回答问题的模型，并再次找到该问题。"
 type: docs
 weight: 3
-source_blob: 8e1030802987c020509a7ce39c5b81c13969fa04
+source_blob: 299b9e3f43c90cffe122a0fb62f5805f77ce52fe
 ---
 
 侧边聊天可以回答问题，而不会更改对话。智能体会继续当前轮次，您的问题和回答都不会进入它的对话记录或输入队列。
@@ -36,7 +36,7 @@ source_blob: 8e1030802987c020509a7ce39c5b81c13969fa04
 
 {{< screenshot src="side-chats-tab" alt="Side Chats 标签页。左侧的列表显示一个问题及其文件和行号。右侧显示对话、Show in File 按钮和用于追问的输入框。" >}}
 
-Worker 会在最后一次提问后将侧边聊天保留 30 天，然后将其删除。文件中打开的卡片属于该文件的某一个版本。查看其他版本时，文件下方的栏会显示 **1 side chat in another version**。点击其中的 **Show** 即可返回原来的版本。
+Worker 会在最后一次提问后将侧边聊天保留 30 天，然后将其删除。文件中打开的卡片会显示在包含其对应行所属版本的每个视图中，例如差异和磁盘上的文件。在不包含该版本的视图中，文件下方的栏会显示 **1 side chat in another version**。点击其中的 **Show** 即可转到该卡片。
 
 ## 由谁回答 {#who-answers}
 

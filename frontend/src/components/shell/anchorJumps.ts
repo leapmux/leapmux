@@ -7,6 +7,7 @@ import type { TabView } from '~/stores/tabView'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { sideChatAnchor } from '~/components/sidechat/sideChatSource'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { needsMergeBase } from '~/lib/anchorPlacement'
 import { repoKey } from '~/stores/repoGit'
 import { setReviewBase } from '~/stores/reviewBases'
 
@@ -28,8 +29,8 @@ export function showSideChatSource(chatId: string, deps: {
     if (conversation?.workerId)
       sideChats.openSaved(conversation.workerId, chatId, { kind: 'code' })
     sideChats.collapse(chatId, false)
-    // A card shows only against its own base. The base menu of the checkout shows the choice.
-    if (target.value.diffBase.startsWith('merge-base'))
+    // Lines of a merge base show only against their own base. The base menu of the checkout shows the choice.
+    if (needsMergeBase(anchor))
       setReviewBase(repoKey(source.workerId, target.value.workingDir), source.baseRef)
   }
   // A side chat records no repository and no branch.

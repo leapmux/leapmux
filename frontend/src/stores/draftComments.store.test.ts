@@ -760,6 +760,11 @@ describe('createDraftCommentsStore', () => {
         await store.getAttachment('w1', 'd2', 'att-d2')
         expect(getAtt).toHaveBeenCalledTimes(2)
 
+        // An edit keeps the anchor as the user wrote it, whatever view shows the comment.
+        saveDraft.mockImplementationOnce(async () => create(SaveReviewDraftCommentResponseSchema, { comment: d2Updated }))
+        await store.editComment('w1', d2, { body: 'Edited in another view' })
+        expect(saveDraft.mock.lastCall![1].comment).toMatchObject({ id: 'd2', body: 'Edited in another view', anchor: d2.anchor })
+
         // deleteComment removes draft locally, calls RPC, and invalidates attachment cache.
         deleteDrafts.mockImplementationOnce(async () => {
           currentServerDrafts.splice(1, 1)
