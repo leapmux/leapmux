@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -15,7 +16,11 @@ import (
 //
 // A failover by the user counts as a restart by the user, because both ask for a program. So an ended run continues. The
 // stored creation of the replacement says who asked, also after a restart of the Worker.
-func (svc *Service) passRunOn(ctx context.Context, q *db.Queries, row db.AgentFailover) (runChange, error) {
+func (svc *Service) passRunOn(ctx context.Context, q *db.Queries, owner userid.UserID, row db.AgentFailover) (runChange, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return runChange{}, errFailoverOwnerChanged
+	}
 	run, err := runOfTab(ctx, q, row.OldAgentID)
 	if err != nil || run == nil {
 		return runChange{}, err
@@ -26,7 +31,7 @@ func (svc *Service) passRunOn(ctx context.Context, q *db.Queries, row db.AgentFa
 			return runChange{}, err
 		}
 	}
-	creation, err := q.GetTabCreation(ctx, db.GetTabCreationParams{UserID: row.OwnerUserID, WorkerID: row.WorkerID, TabID: row.NewAgentID})
+	creation, err := q.GetTabCreation(ctx, db.GetTabCreationParams{UserID: ownerID, WorkerID: row.WorkerID, TabID: row.NewAgentID})
 	if err != nil {
 		return runChange{}, fmt.Errorf("read the creation of a replacement: %w", err)
 	}

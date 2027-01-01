@@ -631,7 +631,7 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 		if err := svc.rewriteFailoverChildAncestry(ctx, q, owner, row); err != nil {
 			return err
 		}
-		if continued, err = svc.passRunOn(ctx, q, row); err != nil {
+		if continued, err = svc.passRunOn(ctx, q, owner, row); err != nil {
 			return err
 		}
 		for _, candidate := range browserRows {

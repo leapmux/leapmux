@@ -14,7 +14,9 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
 // replacesTabs lets the Hub replace the tab of an agent, as a failover asks for it.
@@ -287,4 +289,14 @@ func TestAgentNotes_AnAgentJoinsARunLater(t *testing.T) {
 	notes.addStranger("replacement", before)
 	_, _, _ = notes.take()
 	assert.True(t, notes.write("replacement", "", false), "the old answer counts as nothing")
+}
+
+// An owner without an ID owns nothing, so no run follows a failover of it.
+func TestPassRunOn_WithoutAnOwner(t *testing.T) {
+	t.Parallel()
+	f := newCleanupFixture(t, scratchSpec())
+	run := f.starts(t, "r001")
+	_, err := f.svc.passRunOn(t.Context(), f.svc.Queries, userid.UserID{}, db.AgentFailover{OldAgentID: run.AgentID, NewAgentID: "replacement", WorkerID: f.svc.WorkerID})
+	require.ErrorIs(t, err, errFailoverOwnerChanged)
+	assert.Equal(t, run.AgentID, f.byID(t, run.ID).AgentID)
 }
