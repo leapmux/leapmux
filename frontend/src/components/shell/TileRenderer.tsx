@@ -2193,6 +2193,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   <MarkdownLocalLinkProvider value={fileLocalLinkContext}>
                     <FileViewer
                       onRegisterFind={fn => registerPaneFindHandler(fileTabId, fn)}
+                      tabId={fileTabId}
                       workerOnline={fileWorkerOnline()}
                       workerId={ft()?.workerId ?? ''}
                       filePath={filePath()}
@@ -2373,6 +2374,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       return (
                         <MarkdownLocalLinkProvider value={host.localLinkContext}>
                           <ArtifactTabView
+                            tabId={artifactTabId}
                             onRegisterFind={fn => registerPaneFindHandler(artifactTabId, fn)}
                             workerId={artifact()?.workerId ?? ''}
                             workspaceId={artifact()?.workspaceId ?? ''}

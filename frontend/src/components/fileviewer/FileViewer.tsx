@@ -64,6 +64,7 @@ import { readSelectedGitBlob } from '~/lib/readGitBlob'
 import { readWorkerFileWindow, splitNumberedLines } from '~/lib/readWorkerFile'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
+import { useUnsavedComment } from '~/stores/unsavedComments'
 import { DiffModeToolbar } from './DiffModeToolbar'
 import { FileFindBar } from './FileFindBar'
 import * as styles from './FileViewer.css'
@@ -219,6 +220,8 @@ interface FileViewerProps {
   workspaceId?: string | undefined
   tileId?: string | undefined
   workspaceArchived?: boolean | undefined
+  /** The tab of the viewer. It keeps an unsaved comment when the layout builds the viewer again. */
+  tabId?: string | undefined
   onOpenArtifact?: ((address: ArtifactAddress) => void) | undefined
   onOpenInOfflineBrowserTab?: ((bytes: Uint8Array) => void) | undefined
   /** Imperative jump to a draft comment (from the Review Drawer) or to a side chat in this file. */
@@ -1068,19 +1071,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       : totalSize())
   })
   const draftComments = useContext(DraftCommentsContext)
-  const [activeCommentTarget, setActiveCommentTarget] = createSignal<SelectionCommentTarget | undefined>(undefined)
-  const [composerBody, setComposerBody] = createSignal('')
-  const [composerAttachments, setComposerAttachments] = createSignal<FileAttachment[]>([])
-  const [composerSubmitting, setComposerSubmitting] = createSignal(false)
-  const [composerError, setComposerError] = createSignal<string | undefined>(undefined)
+  const unsavedComment = useUnsavedComment<SelectionCommentTarget>(draftComments?.unsavedComments, () => props.tabId && `tab:${props.tabId}`)
+  const activeCommentTarget = () => unsavedComment().target()
+  const closeInlineComposer = () => unsavedComment().close()
   const [highlightedCommentId, setHighlightedCommentId] = createSignal<string | undefined>(undefined)
-
-  function closeInlineComposer() {
-    setActiveCommentTarget(undefined)
-    setComposerBody('')
-    setComposerAttachments([])
-    setComposerError(undefined)
-  }
 
   createComputed(on([workerIdValue, filePathValue], () => {
     closeInlineComposer()
@@ -1112,8 +1106,8 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         showWarnToast('Select lines to comment on them.')
         return false
       }
-      setComposerError(undefined)
-      setActiveCommentTarget(target)
+      unsavedComment().setError(undefined)
+      unsavedComment().setTarget(target)
       return true
     }
     if (anchorTarget.case === 'fileLines') {
@@ -1121,8 +1115,8 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         showWarnToast('Select lines to comment on them.')
         return false
       }
-      setComposerError(undefined)
-      setActiveCommentTarget(target)
+      unsavedComment().setError(undefined)
+      unsavedComment().setTarget(target)
       return true
     }
     if (anchorTarget.case === 'fileQuote') {
@@ -1130,8 +1124,8 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         showWarnToast('Select lines to comment on this view.')
         return false
       }
-      setComposerError(undefined)
-      setActiveCommentTarget(target)
+      unsavedComment().setError(undefined)
+      unsavedComment().setTarget(target)
       return true
     }
     return false
@@ -1172,15 +1166,17 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     body: string,
     attachments: readonly FileAttachment[],
   ): Promise<boolean> {
-    if (!draftComments || composerSubmitting())
+    // The layout can build the viewer again during the save, and the new viewer shows the same comment.
+    const composer = unsavedComment()
+    if (!draftComments || composer.submitting())
       return false
     const anchorCase = target.anchor.target.case
     if (anchorCase !== 'fileDiff' && anchorCase !== 'fileLines' && anchorCase !== 'fileQuote')
       return false
     const { repoPath } = currentFileAnchorPaths()
     const protoAttachments = toReviewDraftAttachments(attachments)
-    setComposerSubmitting(true)
-    setComposerError(undefined)
+    composer.setSubmitting(true)
+    composer.setError(undefined)
     try {
       await draftComments.addComment(workerIdValue(), {
         path: repoPath,
@@ -1191,15 +1187,15 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           attachments: protoAttachments,
         },
       })
-      closeInlineComposer()
+      composer.close()
       return true
     }
     catch (err) {
-      setComposerError(err instanceof Error ? err.message : 'Failed to save comment.')
+      composer.setError(err instanceof Error ? err.message : 'Failed to save comment.')
       return false
     }
     finally {
-      setComposerSubmitting(false)
+      composer.setSubmitting(false)
     }
   }
 
@@ -1221,17 +1217,18 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
 
   function createInlineComposer<K extends 'fileDiff' | 'fileLines'>(kind: K) {
     return createMemo((): InlineComposerState<SelectionCommentTargetOf<K>> | undefined => {
-      const initialTarget = activeCommentTarget()
+      const composer = unsavedComment()
+      const initialTarget = composer.target()
       if (!initialTarget || initialTarget.anchor.target.case !== kind)
         return undefined
       return {
         target: initialTarget as SelectionCommentTargetOf<K>,
-        value: composerBody,
-        onChange: setComposerBody,
-        attachments: composerAttachments,
-        onAttachmentsChange: setComposerAttachments,
-        submitting: composerSubmitting,
-        error: composerError,
+        value: composer.body,
+        onChange: composer.setBody,
+        attachments: composer.attachments,
+        onAttachmentsChange: composer.setAttachments,
+        submitting: composer.submitting,
+        error: composer.error,
         onSubmit: (body: string, attachments: readonly FileAttachment[]) =>
           saveActiveComment(initialTarget, body, attachments),
         onCancel: closeInlineComposer,
@@ -1340,6 +1337,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     pendingQuoteTarget,
     onSaveQuoteComment: handleSaveQuoteComment,
     onCancelQuoteComment: closeInlineComposer,
+    unsavedQuoteComment: unsavedComment,
     highlightedCommentId,
     onHighlightedCommentHandled: () => setHighlightedCommentId(undefined),
     disabled: () => props.workspaceArchived,

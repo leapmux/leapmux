@@ -60,6 +60,7 @@ import {
 } from '~/lib/search/documentHighlights'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { useUnsavedComment } from '~/stores/unsavedComments'
 import { breakpoints } from '~/styles/tokens'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, isValidUtf8TextArtifact, readArtifactDocument } from './ArtifactDocument'
@@ -122,6 +123,8 @@ interface ArtifactTabViewProps extends ArtifactViewerHandlers {
   workerId: string
   workspaceId: string
   workspaceArchived?: boolean | undefined
+  /** The tab of the view. It keeps an unsaved comment when the layout builds the view again. */
+  tabId?: string | undefined
   address: ArtifactAddress
   visible: boolean
   focused?: boolean
@@ -844,7 +847,8 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     </Show>
   )
   const draftComments = useContext(DraftCommentsContext)
-  const [pendingCommentTarget, setPendingCommentTarget] = createSignal<SelectionCommentTargetOf<'artifact'> | undefined>(undefined)
+  const unsavedComment = useUnsavedComment<SelectionCommentTargetOf<'artifact'>>(draftComments?.unsavedComments, () => props.tabId && `tab:${props.tabId}`)
+  const pendingCommentTarget = () => unsavedComment().target()
   const overlayReadiness = createArtifactOverlayReadiness({
     loaded: displayedBody,
     documentKind: () => document()?.kind,
@@ -876,7 +880,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       start: (target) => {
         if (target.anchor.target.case !== 'artifact')
           return false
-        setPendingCommentTarget(target as SelectionCommentTargetOf<'artifact'>)
+        unsavedComment().setTarget(target as SelectionCommentTargetOf<'artifact'>)
         return true
       },
     }
@@ -1189,7 +1193,8 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                   contentReady={() => contentReadiness.measurable() && overlayReadiness.contentReady()}
                   pendingTarget={pendingCommentTarget}
                   onSavePending={handleSaveArtifactComment}
-                  onCancelPending={() => setPendingCommentTarget(undefined)}
+                  onCancelPending={() => unsavedComment().close()}
+                  pendingDraft={unsavedComment()}
                   focusedCommentId={() => props.focusedDraftCommentId}
                   onFocusedCommentHandled={props.onFocusedDraftCommentHandled}
                   disabled={props.workspaceArchived}

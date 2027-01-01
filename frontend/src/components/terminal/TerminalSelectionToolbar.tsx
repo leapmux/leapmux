@@ -16,6 +16,7 @@ import { boundingBox } from '~/lib/boundingBox'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { fenceCode } from '~/lib/quoteUtils'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { useUnsavedComment } from '~/stores/unsavedComments'
 import { terminalLineCount, terminalSelectionRects } from './terminalSelection'
 
 /** What the toolbar needs to describe a terminal. */
@@ -42,7 +43,8 @@ export const TerminalSelectionToolbar: Component<{
   // The text from the time of the selection. A program can draw over the selected rows, and then the terminal
   // holds another text at the same place.
   const [text, setText] = createSignal('')
-  const [pendingComment, setPendingComment] = createSignal<{ target: SelectionCommentTarget, rect: DOMRect | undefined }>()
+  const unsavedComment = useUnsavedComment<{ target: SelectionCommentTarget, rect: DOMRect | undefined }>(draftComments?.unsavedComments, () => `terminal:${props.source.workerId}:${props.source.terminalId}`)
+  const pendingComment = () => unsavedComment().target()
 
   const toolbarTarget = () => {
     if (!untrack(text))
@@ -163,7 +165,7 @@ export const TerminalSelectionToolbar: Component<{
             ? {
                 disabledReason: props.workspaceArchived ? 'Unarchive this workspace to add comments.' : undefined,
                 onStart: () => {
-                  setPendingComment({ target: { anchor: anchor(), quotedHunk: text() }, rect: selectionRect() })
+                  unsavedComment().setTarget({ target: { anchor: anchor(), quotedHunk: text() }, rect: selectionRect() })
                   finish(true)
                 },
               }
@@ -186,7 +188,8 @@ export const TerminalSelectionToolbar: Component<{
             pendingTarget={() => pending().target}
             pendingAnchorRect={() => pending().rect}
             onSavePending={saveComment}
-            onCancelPending={() => setPendingComment(undefined)}
+            onCancelPending={() => unsavedComment().close()}
+            pendingDraft={unsavedComment()}
             disabled={props.workspaceArchived}
           />
         )}

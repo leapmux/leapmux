@@ -8,7 +8,7 @@ import Paperclip from 'lucide-solid/icons/paperclip'
 import Pencil from 'lucide-solid/icons/pencil'
 import Trash from 'lucide-solid/icons/trash'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createSignal, For, onCleanup, Show, useContext } from 'solid-js'
+import { batch, createEffect, createSignal, For, onCleanup, Show, useContext } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
@@ -18,6 +18,7 @@ import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatBytes } from '~/lib/formatBytes'
 import { pluralize } from '~/lib/plural'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { useUnsavedComment } from '~/stores/unsavedComments'
 import { downloadDraftAttachment, previewDraftAttachment } from './draftCommentActions'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './InlineCommentAnnotation.css'
@@ -216,7 +217,14 @@ export interface InlineCommentCardProps {
 export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
   const draftComments = useContext(DraftCommentsContext)
   const [collapsed, setCollapsed] = createSignal(false)
-  const [editing, setEditing] = createSignal(false)
+  // The card of another comment can take the place of this one, and then the edit changes with it.
+  const edit = useUnsavedComment<true>(draftComments?.unsavedComments, () => `edit:${props.workerId}:${props.comment.id}`)
+  const editing = () => edit().target() !== undefined
+  const startEdit = () => batch(() => {
+    edit().setBody(props.comment.body)
+    edit().setKeptAttachmentIds(props.comment.attachments.map(({ id }) => id))
+    edit().setTarget(true)
+  })
   const [busy, setBusy] = createSignal(false)
   const [errorText, setErrorText] = createSignal<string | undefined>(undefined)
 
@@ -247,11 +255,12 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
   const handleEditSubmit = async (result: { body: string, newAttachments: FileAttachment[], keepAttachmentIds: string[] }): Promise<boolean> => {
     if (!draftComments)
       return false
+    const saved = edit()
     setBusy(true)
     setErrorText(undefined)
     try {
       await draftComments.editComment(props.workerId, props.comment, result)
-      setEditing(false)
+      saved.close()
       return true
     }
     catch (err) {
@@ -302,7 +311,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
               state={busy() ? IconButtonState.Disabled : IconButtonState.Enabled}
               onClick={() => {
                 setCollapsed(false)
-                setEditing(true)
+                startEdit()
               }}
             />
           </Show>
@@ -338,7 +347,8 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
 
       <Show when={!collapsed()}>
         <Show
-          when={editing()}
+          when={editing() && edit()}
+          keyed
           fallback={(
             <>
               <div class={styles.cardBody} data-testid="inline-comment-body">
@@ -352,19 +362,27 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
             </>
           )}
         >
-          <DraftCommentEditor
-            mode="edit"
-            initialMarkdown={props.comment.body}
-            existingAttachments={props.comment.attachments}
-            submitting={busy()}
-            completionTarget={() => commentCompletionTarget(props.workerId, props.comment.anchor)}
-            onPreviewExistingAttachment={att => handlePreviewExisting(att)}
-            onCancel={() => {
-              setEditing(false)
-              setErrorText(undefined)
-            }}
-            onSubmit={result => handleEditSubmit(result)}
-          />
+          {unsaved => (
+            <DraftCommentEditor
+              mode="edit"
+              initialMarkdown={props.comment.body}
+              value={unsaved.body()}
+              onValueChange={unsaved.setBody}
+              attachments={unsaved.attachments()}
+              onAttachmentsChange={unsaved.setAttachments}
+              keptAttachmentIds={unsaved.keptAttachmentIds()}
+              onKeptAttachmentIdsChange={unsaved.setKeptAttachmentIds}
+              existingAttachments={props.comment.attachments}
+              submitting={busy()}
+              completionTarget={() => commentCompletionTarget(props.workerId, props.comment.anchor)}
+              onPreviewExistingAttachment={att => handlePreviewExisting(att)}
+              onCancel={() => {
+                unsaved.close()
+                setErrorText(undefined)
+              }}
+              onSubmit={result => handleEditSubmit(result)}
+            />
+          )}
         </Show>
       </Show>
     </article>

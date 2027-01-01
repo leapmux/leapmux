@@ -9,6 +9,7 @@ import { createSignal } from 'solid-js'
 import { vi } from 'vitest'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitBranchChangeSchema, ReviewCommentAnchorSchema, ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { createUnsavedComments } from '~/stores/unsavedComments'
 
 export function reviewDraft(init: MessageInitShape<typeof ReviewDraftCommentSchema> = {}): ReviewDraftComment {
   const defaultAnchor = create(ReviewCommentAnchorSchema, {
@@ -75,6 +76,7 @@ export function fakeFileReview(init: {
 /** Shared test stub for `DraftCommentsStore` so component tests override only the methods they exercise. */
 export function fakeDraftCommentsStore(overrides: Partial<DraftCommentsStore> = {}): DraftCommentsStore {
   return {
+    unsavedComments: createUnsavedComments(),
     allDrafts: () => [],
     draftCount: () => 0,
     draftsForFile: () => [],

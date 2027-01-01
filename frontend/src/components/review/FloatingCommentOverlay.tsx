@@ -3,6 +3,7 @@ import type { ResolvedQuoteAnchor, TextQuoteAnchor } from './textQuoteMatcher'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { UnsavedCommentContent } from '~/stores/unsavedComments'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { Portal } from 'solid-js/web'
@@ -125,6 +126,8 @@ export interface FloatingCommentOverlayProps {
   pendingAnchorRect?: Accessor<DOMRect | undefined> | undefined
   onSavePending?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
   onCancelPending?: (() => void) | undefined
+  /** Holds the text of the new comment outside of the overlay, so that it survives a change of the layout. */
+  pendingDraft?: UnsavedCommentContent | undefined
   /** Comment ID to open and highlight when jumping from the Review Drawer. */
   focusedCommentId?: Accessor<string | undefined> | undefined
   onFocusedCommentHandled?: (() => void) | undefined
@@ -589,6 +592,10 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
                   </Show>
                   <DraftCommentEditor
                     mode="create"
+                    value={props.pendingDraft?.body()}
+                    onValueChange={body => props.pendingDraft?.setBody(body)}
+                    attachments={props.pendingDraft?.attachments()}
+                    onAttachmentsChange={files => props.pendingDraft?.setAttachments(files)}
                     submitting={pendingSaving()}
                     completionTarget={() => commentCompletionTarget(props.workerId(), pending().anchor)}
                     onCancel={() => props.onCancelPending?.()}

@@ -169,6 +169,41 @@ describe('InlineCommentAnnotation', () => {
     expect(screen.getByTestId('inline-comment-body')).toBeInTheDocument()
   })
 
+  it('keeps an unsaved edit when the layout builds the card again, and never shows it on another comment', async () => {
+    const [comment, other] = [makeDiffComment(), makeDiffComment()]
+    other.id = 'another'
+    other.body = 'Another note.'
+    const store = makeFakeStore()
+    const [shown, setShown] = createSignal(comment)
+    const mount = () => render(() => (
+      <PreferencesProvider>
+        <DraftCommentsContext.Provider value={store}>
+          <InlineCommentCard workerId="w-1" comment={shown()} />
+        </DraftCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+    const field = async () => {
+      await waitFor(() => expect(screen.getByTestId('draft-comment-editor').querySelector('[contenteditable="true"]')).toBeTruthy())
+      return screen.getByTestId('draft-comment-editor').querySelector<HTMLElement>('.ProseMirror')!
+    }
+    const first = mount()
+    fireEvent.click(screen.getByTestId('inline-comment-edit'))
+    const editor = await field()
+    editor.dispatchEvent(pasteEvent({ data: { 'text/plain': 'Edited. ' } }))
+    // A new editor takes text a moment before it can report it.
+    const unsaved = store.unsavedComments.acquire(`edit:w-1:${comment.id}`)
+    await waitFor(() => expect(unsaved.body()).toContain('Edited.'))
+    first.unmount()
+
+    mount()
+    expect(await field()).toHaveTextContent('Edited.')
+    setShown(other)
+    await waitFor(() => expect(screen.getByTestId('inline-comment-body')).toHaveTextContent('Another note.'))
+    expect(screen.queryByTestId('draft-comment-editor')).not.toBeInTheDocument()
+    setShown(comment)
+    expect(await field()).toHaveTextContent('Edited.')
+  })
+
   it('renders InlineNewCommentCard with target range label and controlled state', async () => {
     const find = vi.fn()
     setFindFilesRpcForTests(find)

@@ -1,3 +1,4 @@
+import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -7,8 +8,10 @@ import { PreferencesProvider } from '~/context/PreferencesContext'
 import { ReviewCommentAnchorSchema, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
 import { createDraftCommentsStore, DraftCommentsContext } from '~/stores/draftComments.store'
+import { useUnsavedComment } from '~/stores/unsavedComments'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
+import { pasteEvent } from '~/test-support/pasteEvent'
 import { FloatingCommentOverlay } from './FloatingCommentOverlay'
 
 function makeFakeStore(overrides: Partial<DraftCommentsStore> = {}): DraftCommentsStore {
@@ -90,6 +93,49 @@ describe('FloatingCommentOverlay', () => {
     // Escape closes the view popover.
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByTestId('floating-comment-popover')).toBeNull()
+  })
+
+  it('keeps the text of a new comment when the layout builds the overlay again', async () => {
+    const store = makeFakeStore()
+    const target = { anchor: makeQuoteComment().anchor!, quotedHunk: 'target phrase' }
+    const Host = () => {
+      const unsaved = useUnsavedComment<SelectionCommentTarget>(store.unsavedComments, () => 'chat:agent')
+      return (
+        <PreferencesProvider>
+          <DraftCommentsContext.Provider value={store}>
+            <button type="button" onClick={() => unsaved().setTarget(target)}>Comment</button>
+            <FloatingCommentOverlay
+              container={() => undefined}
+              workerId={() => 'w-1'}
+              comments={() => []}
+              pendingTarget={() => unsaved().target()}
+              pendingDraft={unsaved()}
+              onCancelPending={() => unsaved().close()}
+            />
+          </DraftCommentsContext.Provider>
+        </PreferencesProvider>
+      )
+    }
+    const field = async () => {
+      await waitFor(() => expect(screen.getByTestId('draft-comment-editor').querySelector('[contenteditable="true"]')).toBeTruthy())
+      return screen.getByTestId('draft-comment-editor').querySelector<HTMLElement>('.ProseMirror')!
+    }
+    const first = render(() => <Host />)
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+    const editor = await field()
+    editor.dispatchEvent(pasteEvent({ data: { 'text/plain': 'Name this limit.' } }))
+    // A new editor takes text a moment before it can report it.
+    const unsaved = store.unsavedComments.acquire('chat:agent')
+    await waitFor(() => expect(unsaved.body()).toBe('Name this limit.'))
+    first.unmount()
+
+    render(() => <Host />)
+    expect(await field()).toHaveTextContent('Name this limit.')
+    fireEvent.click(screen.getByTestId('draft-comment-cancel'))
+    fireEvent.click(screen.getByTestId('draft-comment-discard'))
+    expect(screen.queryByTestId('floating-comment-popover')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+    expect(await field()).toHaveTextContent('')
   })
 
   it('opens the popover automatically for pendingTarget and focusedCommentId', () => {

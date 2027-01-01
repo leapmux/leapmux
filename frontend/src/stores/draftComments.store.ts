@@ -45,6 +45,7 @@ import { sleep } from '~/lib/sleep'
 import { utf8ByteLength } from '~/lib/validate'
 import { getEditorRef } from '~/stores/editorRef.store'
 import { isSteerableAgentTab } from '~/stores/tab.helpers'
+import { createUnsavedComments } from '~/stores/unsavedComments'
 
 const log = createLogger('draftComments.store')
 
@@ -126,6 +127,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   const [overlayAnchors, setOverlayAnchors] = createStore<Record<string, Record<string, boolean>>>({})
   const [selectedTargetAgentId, setSelectedTargetAgentId] = createSignal<string | undefined>(undefined)
   const [sending, setSending] = createSignal(false)
+  const unsavedComments = createUnsavedComments()
 
   /** Incremented on every workspace switch and account clear to discard stale RPC replies. */
   let workspaceGeneration = 0
@@ -276,6 +278,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
 
   function clearAll(): void {
     resetWorkspaceState('', { clearPendingSent: true })
+    unsavedComments.clear()
   }
 
   onCleanup(onAccountDataDeleted(clearAll))
@@ -942,6 +945,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   }
 
   return {
+    unsavedComments,
     allDrafts,
     draftCount,
     draftsForFile,

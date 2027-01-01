@@ -3,6 +3,7 @@ import type { FileCommentAnchorMeta } from './fileCommentTargets'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { UnsavedCommentContent } from '~/stores/unsavedComments'
 import { createMemo, For, Show, useContext } from 'solid-js'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { InlineCommentSlotGroup, InlineNewCommentCard } from '~/components/review/InlineCommentAnnotation'
@@ -61,6 +62,7 @@ export interface FileViewerComments {
   readonly pendingQuoteTarget?: Accessor<SelectionCommentTargetOf<'fileQuote'> | undefined>
   readonly onSaveQuoteComment?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
   readonly onCancelQuoteComment?: (() => void) | undefined
+  readonly unsavedQuoteComment?: Accessor<UnsavedCommentContent>
   readonly highlightedCommentId?: Accessor<string | undefined>
   readonly onHighlightedCommentHandled?: (() => void) | undefined
   readonly disabled?: Accessor<boolean | undefined>
@@ -134,6 +136,7 @@ export function FileQuoteOverlay(props: FileQuoteOverlayProps): JSX.Element {
         pendingTarget={() => comments?.pendingQuoteTarget?.()}
         onSavePending={comments?.onSaveQuoteComment}
         onCancelPending={comments?.onCancelQuoteComment}
+        pendingDraft={comments?.unsavedQuoteComment?.()}
         focusedCommentId={() => comments?.highlightedCommentId?.()}
         onFocusedCommentHandled={comments?.onHighlightedCommentHandled}
         disabled={comments?.disabled?.()}

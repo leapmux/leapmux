@@ -109,7 +109,20 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
     await page.getByTestId(action).click()
     const slot = visibleOnly(page.getByTestId('inline-comment-slot-group'))
     await expectFullWidth(slot)
-    await slot.getByRole('button', { name: 'Cancel' }).click()
+    if (action === 'comment-selection-button') {
+      // A change of the layout builds the viewer again, and the unsaved comment stays.
+      const editor = slot.locator('[contenteditable="true"]')
+      await editor.fill('Name this limit.')
+      for (const size of [desktopSize, { width: 390, height: 844 }]) {
+        await page.setViewportSize(size)
+        await expect(editor).toHaveText('Name this limit.')
+      }
+      await slot.getByRole('button', { name: 'Cancel' }).click()
+      await slot.getByTestId('draft-comment-discard').click()
+    }
+    else {
+      await slot.getByRole('button', { name: 'Cancel' }).click()
+    }
     await expect(slot).toHaveCount(0)
   }
   await page.setViewportSize(desktopSize)
@@ -248,6 +261,12 @@ test('asks about a chat selection, an artifact, and a terminal, and sends a comm
   const comment = popover.locator('[contenteditable="true"]')
   await comment.click()
   await comment.fill(modelScript.prompt('Pass a fixed random source to this test.'))
+  // The floating editor also keeps its text through a change of the layout.
+  const wideSize = page.viewportSize()!
+  for (const size of [{ width: 390, height: 844 }, wideSize]) {
+    await page.setViewportSize(size)
+    await expect(comment).toContainText('Pass a fixed random source to this test.')
+  }
   await popover.getByTestId('draft-comment-submit').click()
   await expect(popover).toHaveCount(0)
   await page.getByTestId('titlebar-drafts-pill').click()

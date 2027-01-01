@@ -53,6 +53,7 @@ import { SEARCH_PART_FIELD } from '~/lib/search/chatPartFields'
 import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { searchStore } from '~/stores/search.store'
+import { useUnsavedComment } from '~/stores/unsavedComments'
 import { motion } from '~/styles/tokens'
 import { AgentStartupBanner } from './AgentStartupBanner'
 import { createChatCommentTargetResolver } from './chatCommentTarget'
@@ -372,9 +373,11 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   const prefs = usePreferences()
   const chatInstanceID = createUniqueId()
   const draftComments = useContext(DraftCommentsContext)
-  const [pendingChatComment, setPendingChatComment] = createSignal<
-    SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'> | undefined
-  >(undefined)
+  const unsavedComment = useUnsavedComment<SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>>(
+    draftComments?.unsavedComments,
+    () => props.agentId && `chat:${props.agentId}`,
+  )
+  const pendingChatComment = () => unsavedComment().target()
   // The scroll container (also handed to scroll.attachListRef below). Read
   // non-reactively by isRowNearViewport at worker-dispatch time.
   let listEl: HTMLElement | undefined
@@ -433,7 +436,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         const anchorCase = target.anchor.target.case
         if (anchorCase !== 'chatMessage' && anchorCase !== 'artifact')
           return false
-        setPendingChatComment(target as SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>)
+        unsavedComment().setTarget(target as SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>)
         return true
       },
     }
@@ -2418,7 +2421,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                                                   ? savePendingChatOrArtifactComment(target, body, attachments)
                                                   : Promise.resolve(false)
                                               }}
-                                              onCancelPending={() => setPendingChatComment(undefined)}
+                                              onCancelPending={() => unsavedComment().close()}
+                                              pendingDraft={unsavedComment()}
                                               focusedCommentId={() => props.focusedDraftCommentId}
                                               onFocusedCommentHandled={props.onFocusedDraftCommentHandled}
                                               disabled={props.artifactWorkspaceArchived}
@@ -2447,7 +2451,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                             ? savePendingChatOrArtifactComment(target, body, attachments)
                             : Promise.resolve(false)
                         }}
-                        onCancelPending={() => setPendingChatComment(undefined)}
+                        onCancelPending={() => unsavedComment().close()}
+                        pendingDraft={unsavedComment()}
                         disabled={props.artifactWorkspaceArchived}
                       />
                     </Show>
