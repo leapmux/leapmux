@@ -34,9 +34,10 @@ description: |
 # setup-cli-tools/action.yaml.
 # A compiled archive contains build outputs. Its key includes the toolchain and
 # runner image. Only the main-branch CI platform jobs save it, and they do so
-# through explicit save-cache-snapshot steps at the end of the job, after all
-# required validation. The callers register the compiled-cache pruner after
-# those saves.
+# through explicit save-cache-snapshot steps after the validation of the
+# saved outputs. Linux and Windows save at the end of the job. macOS saves
+# earlier, because a cold run can reach the time limit of the job. The callers
+# register the compiled-cache pruner after those saves.
 inputs:
   version-override:
     description: >
@@ -55,8 +56,9 @@ inputs:
       completes the full build and validation for its runner on main. A subset
       job must not save, because actions/cache never replaces an existing key,
       so the first saver's partial archive would stay.
-      The job ends with explicit save-cache-snapshot steps after all required
-      validation, and registers the compiled-cache pruner after those saves.
+      The job has explicit save-cache-snapshot steps after the last step that
+      fills each cache, and registers the compiled-cache pruner after those
+      saves.
     required: false
     default: 'false'
   setup-desktop:
@@ -498,7 +500,7 @@ runs:
       # A writer passes no fallback: a missed exact key starts from empty
       # owned roots. A reader may fall back across dependency changes within
       # the week but never saves the resulting directory. Writers publish
-      # through explicit save-cache-snapshot steps at the end of the job.
+      # through explicit save-cache-snapshot steps later in the job.
       id: go-restore
       uses: ./.github/actions/build-output-cache
       with:
@@ -535,7 +537,7 @@ runs:
       # The snapshot holds the trimmed dependency outputs of every profile
       # and feature configuration, the extracted -sys sources, and the Git
       # checkouts that their reuse requires. Writers publish through an
-      # explicit save-cache-snapshot step at the end of the job.
+      # explicit save-cache-snapshot step later in the job.
       id: rust-restore
       if: inputs.setup-desktop == 'true'
       uses: ./.github/actions/build-output-cache

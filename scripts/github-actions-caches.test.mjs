@@ -1922,7 +1922,7 @@ describe('cache native setup', () => {
   const setupSteps = () => actionSteps('.github/actions/setup-build/action.yaml')
   const aptPackages = 'libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libsoup-3.0-dev xdg-utils libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-tools gstreamer1.0-x gstreamer1.0-alsa gstreamer1.0-gl gstreamer1.0-gtk3 gstreamer1.0-pulseaudio'
 
-  it('restores the compiled caches in the setup and saves them only after the complete validation', () => {
+  it('restores the compiled caches in the setup and saves them only after the validation of their outputs', () => {
     const steps = setupSteps()
     const goBuild = steps.find(step => step.id === 'go-build')
     const goRestore = steps.find(step => step.id === 'go-restore')
@@ -1961,12 +1961,26 @@ describe('cache native setup', () => {
       // The pruner follows the Go save and a capacity skip cannot request it.
       expect(prune.if).toBe('github.ref == \'refs/heads/main\' && steps.go-cache-save.outputs.result == \'ready\'')
       expect(job.steps.indexOf(prune)).toBeGreaterThan(job.steps.indexOf(goSave))
-      // The saves run at the end of the job, after every validation step.
-      const lastValidation = Math.max(...job.steps.map((step, index) => (/\btask (?:test(?:-ci)?|test-native(?:-linux)?|build|check-build-cache|lint)$/.test(step.run ?? '') || step.run?.endsWith('node scripts/native-cli-ci.mjs'))
-        ? index
-        : -1))
+      const indexOfRun = pattern => job.steps.findLastIndex(step => pattern.test(step.run ?? ''))
+      if (name === 'macos') {
+        // A cold run can reach the time limit of the job. So each save follows the last step that compiles or needs its
+        // outputs, and the next run starts warm.
+        expect(job.steps.indexOf(goSave)).toBeGreaterThan(indexOfRun(/\btask test-native$/))
+        expect(job.steps.indexOf(goSave)).toBeLessThan(indexOfRun(/^task build$/))
+        expect(job.steps.indexOf(rustSave)).toBeGreaterThan(indexOfRun(/^task check-build-cache$/))
+        expect(job.steps.indexOf(rustSave)).toBeLessThan(indexOfRun(/native-cli-ci\.mjs$/))
+        continue
+      }
+      // The other saves run at the end of the job, after every validation step.
+      const lastValidation = indexOfRun(/\btask (?:test(?:-ci)?|test-native(?:-linux)?|build|check-build-cache|lint)$|node scripts\/native-cli-ci\.mjs$/)
       expect(job.steps.indexOf(goSave)).toBeGreaterThan(lastValidation)
+      expect(job.steps.indexOf(rustSave)).toBeGreaterThan(lastValidation)
     }
+    // The Rust save trims desktop/rust/target in place. The macOS service check then builds the desktop app again when an
+    // output of its build is in there.
+    const outputs = yaml('Taskfile.yaml').tasks['build-desktop-darwin'].vars.OUTPUTS
+    expect(outputs.length).toBeGreaterThan(0)
+    expect(outputs.filter(output => output.startsWith('desktop/rust/target'))).toEqual([])
     // The artifact jobs stay readers: they save no compiled cache and pass no writer input.
     const desktop = yaml('.github/workflows/desktop-artifacts.yaml')
     for (const job of Object.values(desktop.jobs)) {

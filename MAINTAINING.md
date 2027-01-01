@@ -46,7 +46,8 @@ CI caches restore through one policy registry in `scripts/cache-policy.mjs`. Eve
 - An unusable exact hit rebuilds locally without overwriting the occupied archive key or pruning older archives.
 - Dependency archives populate an isolated empty directory from current declarations so obsolete dependencies cannot leak in.
 - Compiled archives trim before publication (for example, the Rust rule retains per-profile dependency outputs and required metadata while dropping app binaries, bundles, and incremental data).
-- Any build, test, trim, or export failure blocks saving; a capacity skip reports `skipped-capacity`, saves nothing, and prunes nothing remotely.
+- Any earlier build or test failure and any trim or export failure blocks saving; a capacity skip reports `skipped-capacity`, saves nothing, and prunes nothing remotely.
+- The Linux and Windows jobs save their compiled archives at the end. The macOS core job saves Go after `task test-native` and Rust after `task check-build-cache`. With cold caches it can reach its 30-minute limit, and a save at the end would then never run.
 - The remote pruner deletes older archives only after verifying the replacement archive under the exact key and branch.
 
 Local cache verification targets:

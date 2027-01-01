@@ -203,7 +203,9 @@ describe('native CLI per-commit verification', () => {
         : 'matrix.shard == \'core\'')
       const position = job.steps.indexOf(checks[0])
       expect(position).toBeGreaterThan(job.steps.findIndex(step => step.run === 'task build'))
-      expect(position).toBeLessThan(job.steps.findIndex(step => step.id === 'go-cache-save'))
+      // macOS saves its compiled caches before this check (see github-actions-caches.test.mjs).
+      if (name !== 'macos')
+        expect(position).toBeLessThan(job.steps.findIndex(step => step.id === 'go-cache-save'))
       if (name === 'windows')
         expect(checks[0].shell).toBe('pwsh')
     }

@@ -391,6 +391,20 @@ jobs:
           LEAPMUX_BACKEND_TEST_SHARD: ${{ matrix.shard }}
         run: node scripts/run-test-suite.mjs native-backend task test-native-backend-shard
 
+      - name: Save the Go build outputs snapshot
+        # With cold caches, this job can reach its time limit. A save at the
+        # end would then never run, and the next run would start cold again.
+        # So each compiled cache is saved after the last step that fills it.
+        # The tests above compile all Go code of the packaging build. The few
+        # Go programs of the service check stay out of the archive. A capacity
+        # skip publishes nothing and keeps the job successful.
+        id: go-cache-save
+        if: github.ref == 'refs/heads/main' && steps.setup.outputs.go-save-required == 'true'
+        uses: ./.github/actions/save-cache-snapshot
+        with:
+          kind: native-go
+          key: ${{ steps.setup.outputs.cache-key }}
+
       - name: Build
         # MACOS_CODESIGN_IDENTITY is intentionally unset here.
         # build-desktop-darwin in Taskfile.yaml signs the .app with an ad-hoc
@@ -404,6 +418,18 @@ jobs:
       - name: Check the unchanged native build
         if: matrix.shard == 'core'
         run: task check-build-cache
+
+      - name: Save the Rust build outputs snapshot
+        # The build above adds the release outputs, and a stored key never gets
+        # another archive. The save trims desktop/rust/target in place, so it
+        # follows the check of the unchanged build. The service check needs
+        # only the app that the build copied out of this directory. On Windows
+        # the app stays in there, so that job saves at its end.
+        if: github.ref == 'refs/heads/main' && steps.setup.outputs.rust-save-required == 'true'
+        uses: ./.github/actions/save-cache-snapshot
+        with:
+          kind: native-rust
+          key: ${{ steps.setup.outputs.rust-cache-key }}
 
       - name: Verify native CLI service lifecycle
         if: matrix.shard == 'core'
@@ -435,25 +461,6 @@ jobs:
         with:
           kind: model-catalog
           key: ${{ steps.setup.outputs.model-catalog-cache-key }}
-
-      - name: Save the Go build outputs snapshot
-        # The job completed all required validation, so the trimmed build
-        # outputs may publish. The saves precede the pruner, which verifies
-        # the stored replacement before it deletes older archives. A
-        # capacity skip publishes nothing and keeps the job successful.
-        id: go-cache-save
-        if: github.ref == 'refs/heads/main' && steps.setup.outputs.go-save-required == 'true'
-        uses: ./.github/actions/save-cache-snapshot
-        with:
-          kind: native-go
-          key: ${{ steps.setup.outputs.cache-key }}
-
-      - name: Save the Rust build outputs snapshot
-        if: github.ref == 'refs/heads/main' && steps.setup.outputs.rust-save-required == 'true'
-        uses: ./.github/actions/save-cache-snapshot
-        with:
-          kind: native-rust
-          key: ${{ steps.setup.outputs.rust-cache-key }}
 
       - name: Replace older Go build caches
         # A capacity skip published nothing, so it must not request a remote

@@ -196,7 +196,7 @@ const TRIM_APT = 'apt'
 
 // writerScope 'main' refuses preparation when the job does not run on a
 // main-branch push or manual dispatch, which keeps compiled-cache
-// publication on the jobs that completed full validation.
+// publication on the jobs that run the full validation.
 const WRITER_SCOPE_MAIN = 'main'
 const WRITER_SCOPE_ANY = 'any'
 
@@ -292,11 +292,11 @@ const CACHE_POLICIES = {
   'native-go': {
     kind: 'native-go',
     category: 'compiled',
-    description: 'Go build outputs and golangci-lint results from a complete native validation of the current workspace.',
+    description: 'Go build outputs and golangci-lint results from the native validation of the current workspace.',
     population: POPULATION_ACTIVATE_THEN_PRODUCE,
     trim: TRIM_NONE,
     writerScope: WRITER_SCOPE_MAIN,
-    writers: 'Only the CI platform jobs on a main-branch push or dispatch, after all required validation.',
+    writers: 'Only the CI platform jobs on a main-branch push or dispatch, after the validation of these outputs.',
     keyedByWeek: true,
     hashSegment: 'required',
     fallback: 'prefix',
@@ -326,7 +326,7 @@ const CACHE_POLICIES = {
     population: POPULATION_ACTIVATE_THEN_PRODUCE,
     trim: TRIM_RUST,
     writerScope: WRITER_SCOPE_MAIN,
-    writers: 'Only the CI platform jobs on a main-branch push or dispatch, after all required validation.',
+    writers: 'Only the CI platform jobs on a main-branch push or dispatch, after the validation of these outputs.',
     keyedByWeek: false,
     // The Rust key carries no weekly epoch: the trimming rule restricts its
     // growth, and a weekly rotation would cold-build every dependency tree
