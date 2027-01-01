@@ -3,7 +3,7 @@ title: "Verschlüsselung und Daten"
 description: "Welche Daten LeapMux auf Hub, Worker und im Browser speichert, was davon verschlüsselt ist und wie Sie die Schlüsseldatei schützen und die Schlüssel rotieren."
 type: docs
 weight: 4
-source_blob: 0cca0ac9b92461919b75dee64593e0386a701ac9
+source_blob: a6316671d1cdc125a9e3a5416656cc793b7c37d6
 ---
 
 Diese Seite führt die Daten auf, die LeapMux auf einem Datenträger speichert, beschreibt den Schutz jedes Teils und zeigt, wie Sie die Schlüssel eines Hubs wechseln. Zu Daten auf ihrem Weg durch den Hub siehe [Vertrauensmodell](/docs/security/trust-model/).
@@ -53,7 +53,7 @@ Zwei Secrets, die nur einmal funktionieren, haben einen Digest ohne Pepper (SHA-
 
 | Daten | Datei | Schutz |
 | --- | --- | --- |
-| Unterhaltungen, Nebenchats mit dem von Ihnen markierten Text, Terminalausgabe, Artefakte, Worktree-Einträge, Nutzungsdaten, die Liste der SSH-Rechner, die Titel **aller** Ihrer Workspaces und das vollständige gemeinsame Gedächtnis | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
+| Unterhaltungen, Nebenchats mit dem von Ihnen markierten Text und den Schritten zu jeder Antwort, Terminalausgabe, Artefakte, Worktree-Einträge, Nutzungsdaten, die Liste der SSH-Rechner, die Titel **aller** Ihrer Workspaces und das vollständige gemeinsame Gedächtnis | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
 | Der Schlüssel des Workers und seine Hub-Zugangsdaten | `credentials.json` im Datenverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. Behandeln Sie die Datei wie ein Passwort. |
 | Dieselben Secrets, solange eine Registrierung nicht abgeschlossen ist | `pending-registration.json` im Statusverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. LeapMux löscht die Datei, wenn die Registrierung abgeschlossen ist oder wenn der Hub die Registrierung ablehnt. |
 

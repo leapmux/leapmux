@@ -1,3 +1,4 @@
+import type { SideChatSelection } from './selectionSideChat'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
@@ -115,8 +116,27 @@ describe('ContextSelectionActions', () => {
     expect(screen.getAllByRole('menuitem').at(-1)).toBe(item)
     fireEvent.click(item)
     expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ excerpt: 'Every test passes', element: expect.any(Element) }))
-    setReason('No agent in this workspace supports side chats.')
+    setReason('No agent on this Worker can answer side chats.')
     expect(item).toBeDisabled()
-    expect(reasonOf(item)).toBe('No agent in this workspace supports side chats.')
+    expect(reasonOf(item)).toBe('No agent on this Worker can answer side chats.')
+  })
+
+  it('leaves the subject of the menu visible, and not the menu that closes', () => {
+    const start = vi.fn((_selection: SideChatSelection) => true)
+    render(() => (
+      <ContextSelectionComposer.Provider value={() => undefined}>
+        <div data-side-chat-subject="" data-testid="card">
+          <ContextSelectionActions
+            subject="goal"
+            testIdPrefix="goal"
+            text={() => 'Every test passes'}
+            sideChat={{ agentTitle: () => 'Planner', disabledReason: () => undefined, start }}
+          />
+        </div>
+      </ContextSelectionComposer.Provider>
+    ))
+    vi.spyOn(screen.getByTestId('card'), 'getBoundingClientRect').mockReturnValue(new DOMRect(900, 300, 300, 120))
+    fireEvent.click(screen.getByTestId('goal-side-chat'))
+    expect(start.mock.calls[0]![0].rect).toMatchObject({ left: 900, top: 300, width: 300, height: 120 })
   })
 })

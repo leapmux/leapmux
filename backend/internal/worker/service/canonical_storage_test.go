@@ -333,7 +333,7 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	require.NoError(t, queries.SetSideChatLastAskedAt(ctx, gendb.SetSideChatLastAskedAtParams{ID: "chat", LastAskedAt: sqltime.NewSQLiteTime(now)}))
 	require.NoError(t, queries.CreateSideChatTurn(ctx, gendb.CreateSideChatTurnParams{
 		ID: "turn", ChatID: "chat", Ordinal: 1, AgentID: "agent-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		Question: "question", State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING, AskedAt: sqltime.NewSQLiteTime(now),
+		Options: "{}", RequestedOptions: "{}", Question: "question", State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING, AskedAt: sqltime.NewSQLiteTime(now),
 	}))
 
 	require.NoError(t, queries.AddMemoryIncorporation(ctx, gendb.AddMemoryIncorporationParams{

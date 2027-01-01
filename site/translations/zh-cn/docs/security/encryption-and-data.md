@@ -3,7 +3,7 @@ title: "加密与数据"
 description: "LeapMux 在 Hub、Worker 和浏览器中存储哪些数据、加密其中的哪些内容，以及如何保护密钥文件和轮换密钥。"
 type: docs
 weight: 4
-source_blob: 0cca0ac9b92461919b75dee64593e0386a701ac9
+source_blob: a6316671d1cdc125a9e3a5416656cc793b7c37d6
 ---
 
 本页列出 LeapMux 存储在磁盘上的数据，说明各部分的保护方式，并介绍如何更改 Hub 的密钥。有关经由 Hub 传输的数据，请参阅[信任模型](/docs/security/trust-model/)。
@@ -53,7 +53,7 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 
 | 数据 | 文件 | 保护方式 |
 | --- | --- | --- |
-| 对话、侧边聊天（包括您选中的文本）、终端输出、artifact、worktree 记录、用量、SSH 机器列表、您**所有**工作空间的标题，以及完整的共享记忆 | 数据目录中的 `worker.db` | 未加密。只有 Worker 的账户可以读取该文件（权限 `0600`）。 |
+| 对话、侧边聊天（包括您选中的文本和每个回答背后的步骤）、终端输出、artifact、worktree 记录、用量、SSH 机器列表、您**所有**工作空间的标题，以及完整的共享记忆 | 数据目录中的 `worker.db` | 未加密。只有 Worker 的账户可以读取该文件（权限 `0600`）。 |
 | Worker 的密钥及其 Hub 凭据 | 数据目录中的 `credentials.json` | 未加密，权限 `0600`。请将其视同密码。 |
 | 注册尚未完成时的上述机密信息 | 状态目录中的 `pending-registration.json` | 未加密，权限 `0600`。注册完成后，或 Hub 拒绝注册时，LeapMux 会删除该文件。 |
 

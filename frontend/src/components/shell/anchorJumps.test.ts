@@ -80,7 +80,7 @@ describe('showSideChatSource', () => {
   })
 
   it('does nothing for a chat about a selection without an anchor', () => {
-    show(f.store.open({ source: selectionSource, placement: { kind: 'floating', anchorRect: undefined, dialog: undefined } }))
+    show(f.store.open({ source: selectionSource, placement: { kind: 'floating', anchor: undefined, dialog: undefined } }))
     expect(jumpToAnchor).not.toHaveBeenCalled()
   })
 })

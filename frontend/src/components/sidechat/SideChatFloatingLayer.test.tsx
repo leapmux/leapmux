@@ -8,13 +8,14 @@ import { PreviousAttemptDialog } from '~/components/chat/PreviousAttemptDialog'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { ListAgentMessagesResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { dispatchHostHistoryStep } from '~/hooks/historyHostGuard'
+import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
 import { reportChatViewportSize } from '~/test-support/chatViewRows'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { makeMessage, rawContent } from '~/test-support/messageFactory'
-import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
-import { acceptQuestion, codeSource, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
+import { acceptQuestion, codeSource, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { SideChatFloatingLayer } from './SideChatFloatingLayer'
 
 const WIDTH = 430
@@ -28,10 +29,10 @@ describe('SideChatFloatingLayer', () => {
     f = sideChatsFixture()
     setPhone(false)
     resize(1200, 800)
-    // The test DOM has no layout. Each card has one size, at the place that the layer gives it.
+    // The test DOM has no layout. Each card has the place and the size that the layer gives it, or one fixed size.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this.dataset.testid === 'side-chat-floating'
-        ? new DOMRect(Number.parseFloat(this.style.left), Number.parseFloat(this.style.top), WIDTH, HEIGHT)
+        ? new DOMRect(Number.parseFloat(this.style.left), Number.parseFloat(this.style.top), Number.parseFloat(this.style.width) || WIDTH, Number.parseFloat(this.style.height) || HEIGHT)
         : new DOMRect()
     })
   })
@@ -46,13 +47,15 @@ describe('SideChatFloatingLayer', () => {
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: height })
     window.dispatchEvent(new Event('resize'))
   }
-  const open = (anchorRect?: DOMRect) => f.store.open({ source: codeSource, placement: { kind: 'floating', anchorRect, dialog: undefined } })
+  const open = (anchorRect?: DOMRect) => f.store.open({ source: codeSource, placement: { kind: 'floating', anchor: anchorRect && { selection: anchorRect }, dialog: undefined } })
   const mount = () => render(() => (
     <PreferencesProvider>
       <DraftCommentsContext.Provider value={fakeDraftCommentsStore()}>
-        <SideChatsContext.Provider value={f.store}>
-          <SideChatFloatingLayer phone={phone()} />
-        </SideChatsContext.Provider>
+        <AvailableProvidersContext.Provider value={sideChatProviders(undefined)}>
+          <SideChatsContext.Provider value={f.store}>
+            <SideChatFloatingLayer phone={phone()} />
+          </SideChatsContext.Provider>
+        </AvailableProvidersContext.Provider>
       </DraftCommentsContext.Provider>
     </PreferencesProvider>
   ))
@@ -67,21 +70,55 @@ describe('SideChatFloatingLayer', () => {
     fireEvent.pointerUp(document, { clientX: to[0], clientY: to[1] })
   }
 
-  it('opens beside the selection and keeps the whole card in the viewport', () => {
-    const corners = [[0, 0], [1190, 0], [0, 790], [1190, 790], [600, 400]] as const
+  it('opens above the selection and keeps the whole card in the viewport', () => {
     mount()
-    for (const [left, top] of corners) {
+    for (const [left, top] of [[0, 0], [1190, 0], [0, 790], [1190, 790], [600, 400]] as const) {
       const id = open(new DOMRect(left, top, 10, 10))
       const card = cardAt()
       expect(card.left).toBeGreaterThanOrEqual(8)
       expect(card.top).toBeGreaterThanOrEqual(8)
       expect(card.left + WIDTH).toBeLessThanOrEqual(1192)
       expect(card.top + HEIGHT).toBeLessThanOrEqual(792)
+      // It never covers the selection.
+      expect(card.top + HEIGHT <= top || card.top >= top + 10).toBe(true)
       f.store.close(id)
     }
-    // The place is beside the selection, and not at a fixed point.
-    open(new DOMRect(100, 300, 50, 20))
-    expect(cardAt()).toMatchObject({ left: 158, top: 300 })
+    open(new DOMRect(100, 500, 50, 20))
+    expect(cardAt()).toMatchObject({ left: 100, top: 500 - 8 - HEIGHT })
+  })
+
+  it('grows away from the selection, up to the free space, until the user moves it', () => {
+    installControllableResizeObserver()
+    let height = HEIGHT
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.testid === 'side-chat-floating'
+        ? new DOMRect(0, 0, WIDTH, Math.min(height, Number.parseFloat(this.style.maxHeight) || height))
+        : new DOMRect()
+    })
+    mount()
+    open(new DOMRect(100, 400, 50, 20))
+    const { el } = cardAt()
+    const grow = (next: number) => {
+      height = next
+      triggerResizeObserverForSync(el)
+    }
+    expect(cardAt().top + HEIGHT).toBe(392)
+    grow(300)
+    expect(cardAt().top).toBe(92)
+    grow(2000)
+    expect(cardAt().top).toBe(8)
+    expect(el.style.maxHeight).toBe('384px')
+    drag(header(el), [100, 100], [140, 120])
+    const moved = cardAt()
+    grow(450)
+    expect(cardAt()).toMatchObject({ left: moved.left, top: moved.top })
+  })
+
+  it('opens below a selection at the top of the view, and grows down', () => {
+    mount()
+    open(new DOMRect(100, 60, 50, 20))
+    expect(cardAt()).toMatchObject({ left: 100, top: 88 })
+    expect(cardAt().el.style.maxHeight).toBe('560px')
   })
 
   it('moves with the header, but not with its buttons, and stops at the edges', () => {
@@ -111,6 +148,118 @@ describe('SideChatFloatingLayer', () => {
     expect(cardAt()).toMatchObject({ left: left + 16, top: top + 16 })
   })
 
+  it('changes its opacity with the mouse wheel on the header only', () => {
+    mount()
+    const id = open(new DOMRect(100, 100, 50, 20))
+    const { el } = cardAt()
+    const opacity = () => Number(el.style.opacity || 1)
+    const wheel = (target: Element, deltaY: number) => fireEvent.wheel(target, { deltaY })
+    wheel(within(el).getByTestId('side-chat-scroll'), 100)
+    expect(opacity()).toBe(1)
+    // The page must not scroll, so the handler prevents the default.
+    expect(wheel(header(el), 100)).toBe(false)
+    expect(opacity()).toBeCloseTo(0.95)
+    wheel(header(el), 0)
+    expect(opacity()).toBeCloseTo(0.95)
+    for (let i = 0; i < 30; i++)
+      wheel(header(el), 100)
+    expect(opacity()).toBeCloseTo(0.2)
+    fireEvent.click(within(el).getByTestId('side-chat-collapse'))
+    expect(opacity()).toBeCloseTo(0.2)
+    setPhone(true)
+    expect(opacity()).toBe(1)
+    setPhone(false)
+    for (let i = 0; i < 30; i++)
+      wheel(header(el), -100)
+    expect(opacity()).toBe(1)
+    f.store.close(id)
+  })
+
+  describe('resize', () => {
+    // The resize reads the pointer once per frame, and the end of the drag reads the last one.
+    const handle = (el: HTMLElement, dir: string) => el.querySelector<HTMLElement>(`[data-resize-handle="${dir}"]`)!
+    const sizeOf = (el: HTMLElement) => ({ width: el.style.width, height: el.style.height })
+
+    it('resizes from a corner and keeps the opposite corner', () => {
+      mount()
+      open(new DOMRect(400, 300, 50, 20))
+      const { el, left, top } = cardAt()
+      drag(handle(el, 'se'), [0, 0], [100, 150])
+      expect(sizeOf(el)).toEqual({ width: '530px', height: '350px' })
+      expect(cardAt()).toMatchObject({ left, top })
+      drag(handle(el, 'nw'), [0, 0], [-50, -40])
+      expect(sizeOf(el)).toEqual({ width: '580px', height: '390px' })
+      expect(cardAt()).toMatchObject({ left: left - 50, top: top - 40 })
+    })
+
+    it('lets the card grow with its text after a change of the width only', () => {
+      mount()
+      open(new DOMRect(400, 300, 50, 20))
+      const { el } = cardAt()
+      drag(handle(el, 'e'), [0, 0], [60, 90])
+      expect(sizeOf(el)).toEqual({ width: '490px', height: '' })
+      expect(el.style.maxHeight).toBe('560px')
+      expect(el).not.toHaveAttribute('data-fixed-height')
+      drag(handle(el, 's'), [0, 0], [60, 90])
+      expect(sizeOf(el)).toEqual({ width: '490px', height: '290px' })
+      expect(el.style.maxHeight).toBe('784px')
+      expect(el).toHaveAttribute('data-fixed-height')
+    })
+
+    it('stops at the smallest size and at the edges of the viewport', () => {
+      mount()
+      open(new DOMRect(400, 300, 50, 20))
+      const { el, left, top } = cardAt()
+      drag(handle(el, 'se'), [0, 0], [-5000, -5000])
+      expect(sizeOf(el)).toEqual({ width: '320px', height: '240px' })
+      drag(handle(el, 'se'), [0, 0], [5000, 5000])
+      expect(sizeOf(el)).toEqual({ width: `${1192 - left}px`, height: `${792 - top}px` })
+      expect(cardAt()).toMatchObject({ left, top })
+      drag(handle(el, 'nw'), [0, 0], [-5000, -5000])
+      expect(sizeOf(el)).toEqual({ width: '1184px', height: '784px' })
+      expect(cardAt()).toMatchObject({ left: 8, top: 8 })
+    })
+
+    it('fits a smaller window, and gets its size back with the window', async () => {
+      mount()
+      open(new DOMRect(100, 100, 50, 20))
+      const { el } = cardAt()
+      drag(handle(el, 'se'), [0, 0], [300, 300])
+      resize(500, 400)
+      await waitFor(() => expect(sizeOf(el)).toEqual({ width: '484px', height: '384px' }))
+      expect(cardAt()).toMatchObject({ left: 8, top: 8 })
+      resize(1200, 800)
+      await waitFor(() => expect(sizeOf(el)).toEqual({ width: '730px', height: '500px' }))
+    })
+
+    it('resizes by 16 px with Shift and an arrow key', () => {
+      mount()
+      open(new DOMRect(100, 100, 50, 20))
+      const { el, left, top } = cardAt()
+      drag(handle(el, 's'), [0, 0], [0, 100])
+      const title = within(header(el)).getByText('Side Chat')
+      fireEvent.keyDown(title, { key: 'ArrowRight', shiftKey: true })
+      fireEvent.keyDown(title, { key: 'ArrowUp', shiftKey: true })
+      expect(sizeOf(el)).toEqual({ width: '446px', height: '284px' })
+      expect(cardAt()).toMatchObject({ left, top })
+    })
+
+    it('drops the height while the card is collapsed, and offers no handle then or on a phone', () => {
+      mount()
+      open(new DOMRect(100, 100, 50, 20))
+      const { el } = cardAt()
+      drag(handle(el, 'se'), [0, 0], [50, 100])
+      fireEvent.click(within(el).getByTestId('side-chat-collapse'))
+      expect(sizeOf(el)).toEqual({ width: '480px', height: '' })
+      expect(handle(el, 'se')).toBeNull()
+      fireEvent.click(within(el).getByTestId('side-chat-collapse'))
+      expect(sizeOf(el)).toEqual({ width: '480px', height: '300px' })
+      setPhone(true)
+      expect(sizeOf(el)).toEqual({ width: '', height: '' })
+      expect(handle(el, 'se')).toBeNull()
+    })
+  })
+
   it('comes back into view after the window gets smaller', async () => {
     mount()
     open(new DOMRect(700, 500, 50, 20))
@@ -119,7 +268,7 @@ describe('SideChatFloatingLayer', () => {
     expect(cardAt().top).toBeLessThanOrEqual(400 - HEIGHT - 8)
   })
 
-  it('opens a second card 24 px away from a card that it would cover', () => {
+  it('opens a second card 24 px further away from the text than a card that it would cover', () => {
     mount()
     const rect = new DOMRect(100, 100, 50, 20)
     open(rect)
@@ -214,12 +363,14 @@ describe('SideChatFloatingLayer', () => {
       const view = render(() => (
         <PreferencesProvider>
           <DraftCommentsContext.Provider value={fakeDraftCommentsStore()}>
-            <SideChatsContext.Provider value={f.store}>
-              <Show when={dialogOpen()}>
-                <PreviousAttemptDialog agentId="source" agentTitle="Planner" workerId="worker" onClose={() => setDialogOpen(false)} />
-              </Show>
-              <SideChatFloatingLayer phone={false} />
-            </SideChatsContext.Provider>
+            <AvailableProvidersContext.Provider value={sideChatProviders(undefined)}>
+              <SideChatsContext.Provider value={f.store}>
+                <Show when={dialogOpen()}>
+                  <PreviousAttemptDialog agentId="source" agentTitle="Planner" workerId="worker" onClose={() => setDialogOpen(false)} />
+                </Show>
+                <SideChatFloatingLayer phone={false} />
+              </SideChatsContext.Provider>
+            </AvailableProvidersContext.Provider>
           </DraftCommentsContext.Provider>
         </PreferencesProvider>
       ))

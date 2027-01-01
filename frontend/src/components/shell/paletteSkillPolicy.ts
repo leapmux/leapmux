@@ -31,6 +31,8 @@ export interface ResolvePaletteSkillTargetsDeps {
   defaultProvider: (workerId: string) => AgentProvider | undefined
   focusedCheckout: () => { workerId: string, workingDir: string } | undefined
   hasPendingControlRequests?: (agentId: string) => boolean
+  /** Whether a side chat can be about the agent. */
+  acceptsSideChat: (agent: AgentTab) => boolean
   getEditorRef: (agentId: string) => EditorRef | undefined
 }
 
@@ -71,7 +73,7 @@ export function resolvePaletteSkillTargetsWith(deps: ResolvePaletteSkillTargetsD
       workspaceId: tab.workspaceId,
       provider: tab.agentProvider,
       idle: activity === AgentActivityState.IDLE,
-      supportsSideQuestion: tab.supportsSideQuestion,
+      supportsSideQuestion: deps.acceptsSideChat(tab),
       allowClientBuiltins: !control && (editor?.composerMode?.() ?? 'message') === 'message',
       workerOnline,
       workerName: deps.workerName(tab.workerId),

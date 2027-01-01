@@ -81,7 +81,15 @@ describe('useSideChatStarter', () => {
   ] as const)('places the card for %s', (_name, inline, anchor, kind) => {
     expect(starterOf({ inline })!.start({ anchor, excerpt: 'text', rect, element })).toBe(true)
     expect(f.store.forFile('worker', () => true)).toHaveLength(kind === 'code' ? 1 : 0)
-    expect(f.store.floating().map(({ card }) => card?.placement)).toEqual(kind === 'code' ? [] : [{ kind, anchorRect: rect, dialog: undefined }])
+    expect(f.store.floating().map(({ card }) => card?.placement)).toEqual(kind === 'code' ? [] : [{ kind, anchor: { selection: rect }, dialog: undefined }])
+  })
+
+  it('keeps the surroundings of the selection for the place of the card', () => {
+    const content = new DOMRect(0, 0, 100, 50)
+    const surroundings = vi.fn(() => ({ content, bottomLimit: 700 }))
+    starterOf({ surroundings })!.start({ anchor: fileLines, excerpt: 'text', rect, element })
+    expect(surroundings).toHaveBeenCalledWith(fileLines)
+    expect(f.store.floating()[0]?.card?.placement).toMatchObject({ anchor: { selection: rect, content, bottomLimit: 700 } })
   })
 
   it('opens inside the open dialog of the selection, with the typed text unsent', () => {
@@ -99,7 +107,7 @@ describe('useSideChatStarter', () => {
     expect(archived.start({ excerpt: 'text', rect, element })).toBe(false)
     f.resolve.mockReturnValue(undefined)
     const alone = starterOf()!
-    expect(alone.disabledReason()).toBe('No agent in this workspace supports side chats.')
+    expect(alone.disabledReason()).toBe('No agent on this Worker can answer side chats.')
     expect(alone.start({ excerpt: 'text', rect, element })).toBe(false)
     expect(f.store.floating()).toHaveLength(0)
   })

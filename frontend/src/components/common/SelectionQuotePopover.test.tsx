@@ -1654,7 +1654,7 @@ describe('selection quote popover', () => {
       expect(start.mock.calls[0]![0]).toMatchObject({
         anchor: undefined,
         excerpt: '+first()\n\n-second()',
-        rect: { left: 40, top: 240, width: 90, height: 20 },
+        rect: { left: 40, top: 200, width: 90, height: 60 },
       })
       expect(removeAllRanges).toHaveBeenCalledOnce()
     })
@@ -1668,7 +1668,7 @@ describe('selection quote popover', () => {
     })
 
     it.each([
-      'No agent in this workspace supports side chats.',
+      'No agent on this Worker can answer side chats.',
       'Unarchive this workspace to ask.',
     ])('is disabled with its reason: %s', (reason) => {
       const { start, button } = renderWithSideChat({ disabledReason: () => reason }, excerpt())

@@ -60,6 +60,32 @@ const PIERRE_SHARED_UNSAFE_CSS = `
   background-color: var(--diffs-bg);
 }
 
+/* An inline card on a narrow view covers the line numbers also, and both halves of a split diff. A percentage of
+ * the margin is the width of the code column, which ends at the right edge. Only the deletions of a split diff
+ * end in the middle. markLoneAnnotations excludes a row of a split diff with a card in each half, because one
+ * card would cover the other. The z-index paints the card above the line numbers. */
+[data-overflow='wrap']:has([data-annotation-content] slot) {
+  container: lm-annotations / inline-size;
+}
+
+@container lm-annotations (max-width: 48rem) {
+  :is([data-file], [data-diff-type='single']) [data-line-annotation],
+  [data-lone-annotation] {
+    z-index: 5;
+  }
+
+  :is([data-file], [data-diff-type='single']) [data-annotation-content],
+  [data-lone-annotation] [data-annotation-content] {
+    flex: none;
+    width: 100cqi;
+    margin-inline-start: calc(100% - 100cqi);
+  }
+
+  [data-diff-type='split'] [data-deletions] [data-lone-annotation] [data-annotation-content] {
+    margin-inline-start: calc(100% - 50cqi);
+  }
+}
+
 ::highlight(leapmux-search) {
   background-color: color-mix(in oklab, var(--warning) 28%, transparent);
   color: inherit;

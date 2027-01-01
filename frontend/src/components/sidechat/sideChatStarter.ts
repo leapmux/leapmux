@@ -2,6 +2,7 @@ import type { SelectionSource } from '~/components/common/selectionDestination'
 import type { SelectionSideChat, SideChatSelection } from '~/components/common/selectionSideChat'
 import type { SideChatSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ReviewCommentAnchor } from '~/generated/proto/leapmux/v1/git_pb'
+import type { SideChatAnchor } from '~/stores/sideChats.store'
 import { clone, create } from '@bufbuild/protobuf'
 import { createMemo, useContext } from 'solid-js'
 import { SideChatSourceKind, SideChatSourceSchema } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -25,6 +26,8 @@ export interface SideChatSurface {
   origin?: (() => SelectionSource) | undefined
   /** The base branch of a file viewer that compares with a merge base. */
   baseRef?: (() => string) | undefined
+  /** What a card must leave visible around a selection: the whole quoted content, and the end of the surface. */
+  surroundings?: ((anchor: ReviewCommentAnchor | undefined) => Pick<SideChatAnchor, 'content' | 'bottomLimit'>) | undefined
   /** Whether a card for an anchored selection shows between the lines. */
   inline?: boolean | undefined
 }
@@ -79,7 +82,7 @@ export function useSideChatStarter(surface: SideChatSurface): () => SelectionSid
             ? { kind: 'code' }
             : {
                 kind: 'floating',
-                anchorRect: selection.rect,
+                anchor: selection.rect && { selection: selection.rect, ...surface.surroundings?.(selection.anchor) },
                 dialog: selection.element.closest<HTMLDialogElement>('dialog[open]') ?? undefined,
               },
         })

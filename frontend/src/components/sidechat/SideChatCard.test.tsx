@@ -1,4 +1,5 @@
 import type { SideChatHost } from './sideChatHost'
+import type { AvailableAgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { SideChatsFixture, TestSideChatTurn } from '~/test-support/sideChats'
 import { clone, create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
@@ -12,20 +13,23 @@ import {
   AgentCommandOrigin,
   AgentCommandSchema,
   AgentCommandSource,
+  AgentProvider,
   ListAgentCommandsResponseSchema,
   SideChatSourceKind,
   SideChatSourceSchema,
   SideChatTurnState,
 } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
 import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
 import { flush } from '~/test-support/async'
+import { hoverForTooltip } from '~/test-support/clipStub'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { openMenu } from '~/test-support/menu'
-import { acceptQuestion, codeSource, deletedError, failQuestion, lostError, refusedError, selectionSource, sideChatDelta, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { acceptQuestion, codeSource, deletedError, failQuestion, lostError, refusedError, selectionSource, sideChatDelta, sideChatProvider, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { SideChatCard, SideChatView } from './SideChatCard'
 import { SideChatHostContext } from './sideChatHost'
 
@@ -58,7 +62,15 @@ describe('SideChatCard', () => {
   const insert = vi.fn(() => true)
   const addComment = vi.fn(async () => ({} as never))
 
+  /** What the Worker offers. */
+  let offered: readonly AvailableAgentProvider[] | undefined
+
   beforeEach(() => {
+    offered = [
+      sideChatProvider(AgentProvider.CLAUDE_CODE, { opus: ['low', 'high'], haiku: [] }),
+      sideChatProvider(AgentProvider.CODEX, { sol: ['low', 'medium'] }),
+      sideChatProvider(AgentProvider.HERMES, { any: [] }, false),
+    ]
     f = sideChatsFixture()
     host.openInTab.mockClear()
     host.isWorkspaceArchived.mockReset().mockReturnValue(false)
@@ -75,15 +87,17 @@ describe('SideChatCard', () => {
   function mount(ids: string[], variant: 'inline' | 'floating' | 'composer' = 'inline') {
     return render(() => (
       <PreferencesProvider>
-        <DraftCommentsContext.Provider value={fakeDraftCommentsStore({ addComment })}>
-          <ContextSelectionComposer.Provider value={() => ({ title: 'Planner', insert, formatSourcePath: path => path })}>
-            <SideChatHostContext.Provider value={host}>
-              <SideChatsContext.Provider value={f.store}>
-                <For each={ids}>{id => <SideChatCard chatId={id} variant={variant} />}</For>
-              </SideChatsContext.Provider>
-            </SideChatHostContext.Provider>
-          </ContextSelectionComposer.Provider>
-        </DraftCommentsContext.Provider>
+        <AvailableProvidersContext.Provider value={sideChatProviders(offered)}>
+          <DraftCommentsContext.Provider value={fakeDraftCommentsStore({ addComment })}>
+            <ContextSelectionComposer.Provider value={() => ({ title: 'Planner', insert, formatSourcePath: path => path })}>
+              <SideChatHostContext.Provider value={host}>
+                <SideChatsContext.Provider value={f.store}>
+                  <For each={ids}>{id => <SideChatCard chatId={id} variant={variant} />}</For>
+                </SideChatsContext.Provider>
+              </SideChatHostContext.Provider>
+            </ContextSelectionComposer.Provider>
+          </DraftCommentsContext.Provider>
+        </AvailableProvidersContext.Provider>
       </PreferencesProvider>
     ))
   }
@@ -190,7 +204,7 @@ describe('SideChatCard', () => {
     const view = mount([empty], 'composer')
     await readyEditor()
     const cancel = screen.getByTestId('side-chat-cancel')
-    expect(cancel.nextElementSibling).toBe(screen.getByTestId('side-chat-ask'))
+    expect(cancel.nextElementSibling).toContainElement(screen.getByTestId('side-chat-ask'))
     fireEvent.click(cancel)
     expect(f.store.get(empty)).toBeUndefined()
     expect(screen.queryByTestId('side-chat-card')).not.toBeInTheDocument()
@@ -527,5 +541,85 @@ describe('SideChatCard', () => {
     await waitFor(() => expect(screen.getByTestId('side-chat-question').querySelector('strong')).toHaveTextContent('Why'))
     expect(screen.getByTestId('side-chat-ask-refusal')).toHaveTextContent('Open an agent on Laptop to ask a follow-up.')
     expect(screen.queryByTestId('side-chat-editor')).not.toBeInTheDocument()
+  })
+
+  describe('settings', () => {
+    const model = () => screen.getByTestId('launcher-model-picker-trigger')
+    const effort = () => screen.queryByTestId('side-chat-effort-trigger')
+    const choose = (provider: AgentProvider, id: string) => {
+      openMenu('launcher-model-picker')
+      const toggle = screen.queryByTestId(`launcher-provider-toggle-${provider}`)
+      if (toggle?.getAttribute('aria-expanded') === 'false')
+        fireEvent.click(toggle)
+      fireEvent.click(screen.getByTestId(`launcher-model-option-${provider}-${id}`))
+    }
+
+    it('starts with the settings of the agent, and sends the ones that the user chose', async () => {
+      const id = openCard()
+      f.store.setQuestion(id, 'Why?')
+      mount([id])
+      expect(screen.getByTestId('side-chat-agent-trigger')).toHaveTextContent('About:')
+      expect(model()).toHaveTextContent('Model opus')
+      expect(model()).not.toHaveTextContent('Claude Code')
+      expect(effort()).toHaveTextContent('High')
+      openMenu('launcher-model-picker')
+      expect(screen.queryByTestId(`agent-provider-option-${AgentProvider.HERMES}`)).not.toBeInTheDocument()
+      choose(AgentProvider.CODEX, 'sol')
+      expect(model()).toHaveTextContent('Model sol')
+      // The effort of Claude Code never reaches Codex.
+      expect(f.store.settings(id)).toEqual({ provider: AgentProvider.CODEX, options: { model: 'sol' } })
+      openMenu('side-chat-effort')
+      fireEvent.click(screen.getByTestId('side-chat-effort-medium'))
+      fireEvent.click(screen.getByTestId('side-chat-ask'))
+      expect(f.ask.mock.lastCall![1]).toMatchObject({ provider: AgentProvider.CODEX, options: { model: 'sol', effort: 'medium' } })
+    })
+
+    it('has no effort menu for a model without levels, and drops the effort', () => {
+      const id = openCard()
+      mount([id])
+      choose(AgentProvider.CLAUDE_CODE, 'haiku')
+      expect(effort()).not.toBeInTheDocument()
+      expect(f.store.settings(id)).toEqual({ provider: AgentProvider.CLAUDE_CODE, options: { model: 'haiku' } })
+    })
+
+    it('keeps the choice of a provider that went away, and says why nobody can ask', () => {
+      offered = [sideChatProvider(AgentProvider.CLAUDE_CODE, { opus: [] })]
+      const id = openCard()
+      f.store.setQuestion(id, 'Why?')
+      f.store.setChoice(id, { provider: AgentProvider.CODEX, options: { model: 'sol' } })
+      mount([id])
+      expect(model()).toHaveAccessibleName(/^Codex/)
+      const ask = screen.getByTestId('side-chat-ask')
+      expect(ask).toBeDisabled()
+      vi.useFakeTimers()
+      try {
+        expect(hoverForTooltip(ask)).toHaveTextContent('Codex cannot answer on this Worker.')
+      }
+      finally {
+        vi.useRealTimers()
+      }
+      choose(AgentProvider.CLAUDE_CODE, 'opus')
+      expect(ask).toBeEnabled()
+    })
+
+    it('shows both menus without the agent above the composer', () => {
+      f.store.openComposer({ agentId: 'agent', source: btwSource })
+      mount([f.store.forComposer('agent')!.id], 'composer')
+      expect(screen.queryByTestId('side-chat-agent-trigger')).not.toBeInTheDocument()
+      expect(model()).toBeInTheDocument()
+      expect(effort()).toBeInTheDocument()
+    })
+
+    it('shows what answered, and the provider only when it is not the one of the agent', () => {
+      mount([savedCard([
+        { id: 'own', answer: 'One.', model: 'opus', options: { model: 'opus', effort: 'low' } },
+        { id: 'other', answer: 'Two.', model: 'sol', agentProvider: AgentProvider.CODEX, options: { model: 'sol' } },
+      ])])
+      const [own, other] = screen.getAllByTestId('side-chat-turn')
+      expect(within(own!).getByTestId('side-chat-turn-meta')).toHaveTextContent('Model opus · Low · 0ms')
+      expect(within(own!).queryByTestId('side-chat-turn-provider')).not.toBeInTheDocument()
+      expect(within(other!).getByTestId('side-chat-turn-meta')).toHaveTextContent('Model sol · 0ms')
+      expect(within(other!).getByRole('img', { name: 'Codex' })).toBeInTheDocument()
+    })
   })
 })

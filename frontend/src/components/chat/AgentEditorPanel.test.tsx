@@ -38,6 +38,7 @@ import {
   SideChatSourceKind,
 } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
+import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { accountStorageKey, flushStorageWrites, localStorageGet, localStorageSet, localStorageStore, PREFIX_COMPOSER_SCHEDULE_DRAFT, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
 import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
 import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
@@ -59,7 +60,7 @@ import { ALLOW_DENY_OPTIONS, testControlRequest } from '~/test-support/controlRe
 import { holdFileReads } from '~/test-support/fileReads'
 import { pasteEvent } from '~/test-support/pasteEvent'
 import { useTestStorage } from '~/test-support/persistentStorage'
-import { acceptQuestion, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { acceptQuestion, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { createAgentComposerActionStateStore } from './agentComposerActionState'
@@ -533,7 +534,7 @@ describe('AgentEditorPanel /btw', () => {
     cleanup()
     f.dispose()
   })
-  const withStore: ParentComponent = props => <SideChatsContext.Provider value={f.store}>{props.children}</SideChatsContext.Provider>
+  const withStore: ParentComponent = props => <AvailableProvidersContext.Provider value={sideChatProviders(undefined)}><SideChatsContext.Provider value={f.store}>{props.children}</SideChatsContext.Provider></AvailableProvidersContext.Provider>
   const deliver = (id: string, answer: string) =>
     f.openWatches().find(watch => watch.chatId === id)!.handlers.onEvent(sideChatSnapshot(id, f.store.get(id)!.source!, { id: f.store.get(id)!.sent!.request.turnId, answer }))
 
@@ -583,9 +584,11 @@ describe('AgentEditorPanel /btw', () => {
     const [agentId, setAgentId] = createSignal('a1')
     render(() => (
       <PreferencesProvider>
-        <SideChatsContext.Provider value={f.store}>
-          <AgentEditorPanel agentId={agentId()} agent={agent({ id: agentId(), supportsSideQuestion: true })} repoGitStore={createRepoGitStore()} onSendMessage={() => {}} />
-        </SideChatsContext.Provider>
+        <AvailableProvidersContext.Provider value={sideChatProviders(undefined)}>
+          <SideChatsContext.Provider value={f.store}>
+            <AgentEditorPanel agentId={agentId()} agent={agent({ id: agentId(), supportsSideQuestion: true })} repoGitStore={createRepoGitStore()} onSendMessage={() => {}} />
+          </SideChatsContext.Provider>
+        </AvailableProvidersContext.Provider>
       </PreferencesProvider>
     ))
     await submitBtw('Why?')
@@ -4877,24 +4880,26 @@ describe('agent editor panel queue edit drafts', () => {
     const controlStore = options.controlStore ?? createControlStore()
     render(() => (
       <PreferencesProvider>
-        <SideChatsContext.Provider value={options.sideChats}>
-          <Show when={shown()}>
-            <AgentEditorPanel
-              agentId="a1"
-              agent={agent({ supportsSideQuestion: options.supportsSideQuestion ?? false })}
-              repoGitStore={createRepoGitStore()}
-              onSendMessage={options.onSendMessage ?? (() => {})}
-              controlRequests={controlStore.getRequests('a1')}
-              inputQueue={queue()}
-              queueClientId="client-a"
-              onBeginQueueEdit={onBeginQueueEdit}
-              onCancelQueueEdit={onCancelQueueEdit}
-              {...(options.onUpdateQueueItem !== undefined
-                ? { onUpdateQueueItem: options.onUpdateQueueItem }
-                : {})}
-            />
-          </Show>
-        </SideChatsContext.Provider>
+        <AvailableProvidersContext.Provider value={sideChatProviders(undefined)}>
+          <SideChatsContext.Provider value={options.sideChats}>
+            <Show when={shown()}>
+              <AgentEditorPanel
+                agentId="a1"
+                agent={agent({ supportsSideQuestion: options.supportsSideQuestion ?? false })}
+                repoGitStore={createRepoGitStore()}
+                onSendMessage={options.onSendMessage ?? (() => {})}
+                controlRequests={controlStore.getRequests('a1')}
+                inputQueue={queue()}
+                queueClientId="client-a"
+                onBeginQueueEdit={onBeginQueueEdit}
+                onCancelQueueEdit={onCancelQueueEdit}
+                {...(options.onUpdateQueueItem !== undefined
+                  ? { onUpdateQueueItem: options.onUpdateQueueItem }
+                  : {})}
+              />
+            </Show>
+          </SideChatsContext.Provider>
+        </AvailableProvidersContext.Provider>
       </PreferencesProvider>
     ))
     return { controlStore, onBeginQueueEdit, setQueue, setShown }
@@ -5168,18 +5173,22 @@ describe('AgentEditorPanel completion', () => {
   })
 
   it('shows /btw in / completion only when supportsSideQuestion is true and composer is in normal message mode', async () => {
+    const f = sideChatsFixture()
+    onTestFinished(f.dispose)
     const rpc = makeCommandsRpc()
     resetSkillSourceCacheForTests(rpc)
 
     // 1. supportsSideQuestion: true in normal message mode -> /btw appears.
     const view1 = render(() => (
       <PreferencesProvider>
-        <AgentEditorPanel
-          agentId="a1"
-          agent={agent({ workerId: 'w1', supportsSideQuestion: true })}
-          repoGitStore={createRepoGitStore()}
-          onSendMessage={() => {}}
-        />
+        <SideChatsContext.Provider value={f.store}>
+          <AgentEditorPanel
+            agentId="a1"
+            agent={agent({ workerId: 'w1', supportsSideQuestion: true })}
+            repoGitStore={createRepoGitStore()}
+            onSendMessage={() => {}}
+          />
+        </SideChatsContext.Provider>
       </PreferencesProvider>
     ))
     await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
@@ -5191,12 +5200,14 @@ describe('AgentEditorPanel completion', () => {
     // 2. supportsSideQuestion: false -> /btw is hidden while backend /review still appears.
     const view2 = render(() => (
       <PreferencesProvider>
-        <AgentEditorPanel
-          agentId="a1"
-          agent={agent({ workerId: 'w1', supportsSideQuestion: false })}
-          repoGitStore={createRepoGitStore()}
-          onSendMessage={() => {}}
-        />
+        <SideChatsContext.Provider value={f.store}>
+          <AgentEditorPanel
+            agentId="a1"
+            agent={agent({ workerId: 'w1', supportsSideQuestion: false })}
+            repoGitStore={createRepoGitStore()}
+            onSendMessage={() => {}}
+          />
+        </SideChatsContext.Provider>
       </PreferencesProvider>
     ))
     await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
@@ -5229,15 +5240,17 @@ describe('AgentEditorPanel completion', () => {
     }))
     render(() => (
       <PreferencesProvider>
-        <AgentEditorPanel
-          agentId="a1"
-          agent={agent({ workerId: 'w1', supportsSideQuestion: true })}
-          repoGitStore={createRepoGitStore()}
-          onSendMessage={() => {}}
-          inputQueue={ownedQueue}
-          queueClientId="client-a"
-          onBeginQueueEdit={onBeginQueueEdit}
-        />
+        <SideChatsContext.Provider value={f.store}>
+          <AgentEditorPanel
+            agentId="a1"
+            agent={agent({ workerId: 'w1', supportsSideQuestion: true })}
+            repoGitStore={createRepoGitStore()}
+            onSendMessage={() => {}}
+            inputQueue={ownedQueue}
+            queueClientId="client-a"
+            onBeginQueueEdit={onBeginQueueEdit}
+          />
+        </SideChatsContext.Provider>
       </PreferencesProvider>
     ))
     await waitFor(() => expect(onBeginQueueEdit).toHaveBeenCalledOnce())

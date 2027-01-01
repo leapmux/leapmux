@@ -16,6 +16,7 @@ import { sideChatAnchor } from '~/components/sidechat/sideChatSource'
 import { SideChatSourceSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GitFileRef, ReadGitFileResponseSchema, ReviewCommentAnchorSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { ChannelError } from '~/lib/channelError'
 import * as pierreSurface from '~/lib/pierreSurface'
 import { _setPierreSurfaceImporterForTests, _setPierreSurfaceModuleForTests } from '~/lib/pierreSurfaceLoader'
@@ -24,7 +25,7 @@ import { SideChatsContext } from '~/stores/sideChats.store'
 import { deferred } from '~/test-support/async'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeFileReview } from '~/test-support/fileReview'
-import { acceptQuestion, sideChatDelta, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { acceptQuestion, sideChatDelta, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { FileViewer } from './FileViewer'
 import '~/test-support/preloadPierreSurface'
 
@@ -133,23 +134,25 @@ describe('side chats in a file', () => {
     const consumed = vi.fn()
     const view = render(() => (
       <SideChatHostContext.Provider value={host}>
-        <SideChatsContext.Provider value={f.store}>
-          <FileViewer
-            workerId="worker"
-            filePath="/repo/notes.txt"
-            rootPath="/repo"
-            selectionCheckout={'selectionCheckout' in init ? init.selectionCheckout : '/repo'}
-            fileViewMode={mode()}
-            {...(init.diffBase ? { fileDiffBase: init.diffBase } : {})}
-            baseRef={baseRef()}
-            gitFileStatus={null}
-            review={review()}
-            workspaceArchived={init.workspaceArchived}
-            reviewJump={jump()}
-            onReviewJumpConsumed={consumed}
-            onFileViewModeChange={setMode}
-          />
-        </SideChatsContext.Provider>
+        <AvailableProvidersContext.Provider value={sideChatProviders(undefined)}>
+          <SideChatsContext.Provider value={f.store}>
+            <FileViewer
+              workerId="worker"
+              filePath="/repo/notes.txt"
+              rootPath="/repo"
+              selectionCheckout={'selectionCheckout' in init ? init.selectionCheckout : '/repo'}
+              fileViewMode={mode()}
+              {...(init.diffBase ? { fileDiffBase: init.diffBase } : {})}
+              baseRef={baseRef()}
+              gitFileStatus={null}
+              review={review()}
+              workspaceArchived={init.workspaceArchived}
+              reviewJump={jump()}
+              onReviewJumpConsumed={consumed}
+              onFileViewModeChange={setMode}
+            />
+          </SideChatsContext.Provider>
+        </AvailableProvidersContext.Provider>
       </SideChatHostContext.Provider>
     ))
     await shown()

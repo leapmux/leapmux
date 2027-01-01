@@ -84,8 +84,11 @@ export function ContextSelectionActions(props: {
             reason={sideChat().disabledReason()}
             data-testid={`${props.testIdPrefix}-side-chat`}
             onClick={() => {
-              if (firstItem)
-                sideChat().start({ excerpt: props.text(), rect: firstItem.getBoundingClientRect(), element: firstItem })
+              if (!firstItem)
+                return
+              // The menu closes, so the card must leave the thing that the menu belongs to visible.
+              const subject = firstItem.closest('[data-side-chat-subject]') ?? firstItem
+              sideChat().start({ excerpt: props.text(), rect: subject.getBoundingClientRect(), element: firstItem })
             }}
           >
             <Icon icon={MessageCircleQuestionMark} size="sm" />

@@ -2,16 +2,15 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"strings"
-	"sync"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -40,8 +39,10 @@ type sideChatTurnRequest struct {
 	agent       db.Agent
 	source      *leapmuxv1.SideChatSource
 	question    string
-	timeout     time.Duration
-	askedAt     time.Time
+	// settings are the provider and the options of the helper. The agent gives only its directory and its messages.
+	settings sideChatSettings
+	timeout  time.Duration
+	askedAt  time.Time
 }
 
 type sideChatOutcome struct {
@@ -117,25 +118,50 @@ func (svc *Service) runSideChat(ctx context.Context, req sideChatTurnRequest) {
 }
 
 func (svc *Service) settleSideChat(req sideChatTurnRequest, outcome sideChatOutcome) {
-	changed, err := svc.Queries.SettleSideChatTurn(bgCtx(), db.SettleSideChatTurnParams{
-		ID:         req.run.turnID,
-		State:      outcome.state,
-		Answer:     strings.ToValidUTF8(req.run.sink.progress().text, "\uFFFD"),
-		Failure:    outcome.failure,
-		Model:      req.run.modelName(),
-		DurationMs: max(0, svc.Clock.Now().Sub(req.askedAt).Milliseconds()),
-		Running:    leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING,
-	})
+	changed, err := svc.storeSideChatEnd(req, outcome)
 	if err != nil {
 		// The next question of this chat marks the turn as failed.
 		slog.Error("store the end of a side chat turn", "turn_id", req.run.turnID, "error", err)
 	}
 	svc.sideChats.release(req.run)
 	// A deleted chat has no row, and its delete already told everybody.
-	if changed > 0 {
+	if changed {
 		svc.PrivateEvents.PublishSideChatChanged(req.owner, req.run.chatID, req.workspaceID, false)
 		svc.sideChats.turnsChanged(req.run.chatID)
 	}
+}
+
+// storeSideChatEnd stores the result of a turn. The step that repeats the answer goes away with it.
+func (svc *Service) storeSideChatEnd(req sideChatTurnRequest, outcome sideChatOutcome) (bool, error) {
+	result := req.run.sink.result()
+	settings := req.run.settings()
+	ctx := bgCtx()
+	tx, err := svc.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := svc.Queries.WithTx(tx)
+	changed, err := q.SettleSideChatTurn(ctx, db.SettleSideChatTurnParams{
+		ID:             req.run.turnID,
+		State:          outcome.state,
+		Answer:         strings.ToValidUTF8(result.text, "\uFFFD"),
+		Failure:        outcome.failure,
+		Model:          settings.model,
+		Options:        marshalOptions(settings.options),
+		StepsTruncated: ptrconv.BoolToInt64(result.stepsTruncated),
+		DurationMs:     max(0, svc.Clock.Now().Sub(req.askedAt).Milliseconds()),
+		Running:        leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING,
+	})
+	if err != nil || changed == 0 {
+		return false, err
+	}
+	if result.answerStep > 0 {
+		if err := q.DeleteSideChatStep(ctx, db.DeleteSideChatStepParams{TurnID: req.run.turnID, Ordinal: result.answerStep}); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
 }
 
 // answerSideChat starts the helper, gives it the prompt, and waits for the end of its turn.
@@ -153,9 +179,8 @@ func (svc *Service) answerSideChat(ctx context.Context, req sideChatTurnRequest,
 		return sideChatFailure(sideChatFailedInternal)
 	}
 
-	registry := svc.Agents.Registry()
-	opts := svc.baseAgentOptions("side-chat-"+run.turnID, req.agent.WorkingDir, req.agent.AgentProvider)
-	opts.Options = loadOptions(registry, req.agent.Options, req.agent.AgentProvider)
+	opts := svc.baseAgentOptions("side-chat-"+run.turnID, req.agent.WorkingDir, req.settings.provider)
+	opts.Options = req.settings.options
 	opts.SideQuestionText = run.sink.appendText
 	launchCtx, stopLaunch := context.WithCancel(ctx)
 	helper.stopLaunch = stopLaunch
@@ -164,14 +189,13 @@ func (svc *Service) answerSideChat(ctx context.Context, req sideChatTurnRequest,
 		if ctx.Err() != nil {
 			return sideChatOutcomeOf(context.Cause(ctx))
 		}
-		return sideChatFailure(svc.Agents.RedactProbeError(ctx, req.agent.AgentProvider, opts, err))
+		return sideChatFailure(svc.Agents.RedactProbeError(ctx, req.settings.provider, opts, err))
 	}
 	helper.started(process)
 	if ctx.Err() != nil {
 		return sideChatOutcomeOf(context.Cause(ctx))
 	}
-	model := agent.CurrentOptions(process.OptionGroups())[agent.OptionIDModel]
-	run.model.Store(&model)
+	run.started.Store(startedSideChatSettings(svc.Agents.Registry(), req.settings, process.OptionGroups()))
 	if _, err := process.SendInput(agent.Input{Text: prompt}); err != nil {
 		if ctx.Err() != nil {
 			return sideChatOutcomeOf(context.Cause(ctx))
@@ -204,177 +228,3 @@ func (svc *Service) answerSideChat(ctx context.Context, req sideChatTurnRequest,
 		}
 	}
 }
-
-// sideQuerySink receives the output of a helper. It keeps the text in memory and refuses every control
-// request, so a helper never writes to a transcript and never waits for the user.
-type sideQuerySink struct {
-	agent.NopServiceFacets
-	plugin agent.Provider
-	// changed wakes the one reader that waits for the end of the turn.
-	changed chan struct{}
-	// onText tells the watches that the text grew. It can be nil.
-	onText func()
-
-	mu           sync.Mutex
-	queue        agent.OutputQueue
-	text         strings.Builder
-	fallbackText string
-	session      string
-	settled      bool
-	failed       bool
-	overflow     bool
-}
-
-func newSideQuerySink(plugin agent.Provider, onText func()) *sideQuerySink {
-	return &sideQuerySink{plugin: plugin, changed: make(chan struct{}, 1), onText: onText}
-}
-
-// sideQueryProgress is the state of a helper's turn at one moment.
-type sideQueryProgress struct {
-	text string
-	// settled means that the turn ended, and failed that it ended without a complete answer.
-	settled, failed bool
-	// overflow means that the answer passed the limit. Such a turn is always settled and failed, so the
-	// result does not depend on which goroutine reads it first.
-	overflow bool
-}
-
-func (s *sideQuerySink) signal() {
-	select {
-	case s.changed <- struct{}{}:
-	default:
-	}
-	if s.onText != nil {
-		s.onText()
-	}
-}
-
-func (s *sideQuerySink) recordOverflowLocked() {
-	s.settled, s.failed, s.overflow = true, true, true
-}
-
-func (s *sideQuerySink) appendText(delta string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.settled {
-		return
-	}
-	if len(delta) > maxSideChatAnswerBytes-s.text.Len() {
-		s.recordOverflowLocked()
-	} else {
-		s.text.WriteString(delta)
-	}
-	s.signal()
-}
-
-func (s *sideQuerySink) progress() sideQueryProgress {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return sideQueryProgress{text: s.text.String(), settled: s.settled, failed: s.failed, overflow: s.overflow}
-}
-
-func (s *sideQuerySink) PublishControlRequest(agent.ControlRequest) error {
-	return agent.ErrCatalogProbeControlRefused
-}
-
-func (s *sideQuerySink) OutputQueue() *agent.OutputQueue { return &s.queue }
-
-func (s *sideQuerySink) MessageSessionID() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.session
-}
-
-func (s *sideQuerySink) UpdateSessionID(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.session = id
-}
-
-func (s *sideQuerySink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, _ agent.SpanInfo) error {
-	if source == leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT && s.plugin != nil && len(content.Original) > 0 {
-		if text, ok := agent.ReplyText(s.plugin, content); ok && text != "" {
-			s.mu.Lock()
-			if !s.settled {
-				s.fallbackText = text
-			}
-			s.mu.Unlock()
-		}
-	}
-	return nil
-}
-
-func (s *sideQuerySink) PersistTurnEnd(content agent.MessageContent, _ agent.SpanInfo) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.overflow {
-		return nil
-	}
-	s.settled = true
-	s.failed = content.Completion == agent.MessageCompletionError || content.Completion == agent.MessageCompletionInterrupted
-	var resultFrame struct {
-		IsError bool   `json:"is_error"`
-		Result  string `json:"result"`
-	}
-	if len(content.Original) > 0 && json.Unmarshal(content.Original, &resultFrame) == nil && resultFrame.IsError {
-		s.failed = true
-	}
-	if !s.failed && s.text.Len() == 0 {
-		fallback := ""
-		if s.plugin != nil && len(content.Original) > 0 {
-			if text, ok := agent.ReplyText(s.plugin, content); ok && text != "" {
-				fallback = text
-			}
-		}
-		if fallback == "" {
-			fallback = s.fallbackText
-		}
-		if fallback == "" {
-			fallback = resultFrame.Result
-		}
-		if len(fallback) > maxSideChatAnswerBytes {
-			s.recordOverflowLocked()
-		} else {
-			s.text.WriteString(fallback)
-		}
-	}
-	s.signal()
-	return nil
-}
-
-func (s *sideQuerySink) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
-	return s.PersistTurnEnd(content, span)
-}
-
-func (s *sideQuerySink) TranscriptScopeFor(captured agent.CapturedTranscript) (agent.TranscriptScope, error) {
-	writer := captured.TranscriptWriter()
-	if writer == nil {
-		writer = s
-	}
-	return sideQueryTranscriptScope{writer: writer}, nil
-}
-
-func (s *sideQuerySink) HistoricalTranscriptScopeFor(captured agent.CapturedTranscript) (agent.TranscriptScope, error) {
-	return s.TranscriptScopeFor(captured)
-}
-
-func (*sideQuerySink) GoalWriterFor(agent.CapturedTranscript) (agent.CapturedGoalWriter, error) {
-	return sideQueryGoalWriter{}, nil
-}
-
-type sideQueryTranscriptScope struct {
-	agent.NopServiceFacets
-	writer agent.TranscriptServices
-}
-
-func (s sideQueryTranscriptScope) CaptureTranscript(content agent.MessageContent, span agent.SpanInfo) (agent.CapturedTranscript, error) {
-	if content.WriteReceipt != nil {
-		return agent.CaptureTranscriptWithReceipt(s.writer, content, span)
-	}
-	return agent.CaptureTranscript(s.writer, content, span), nil
-}
-
-type sideQueryGoalWriter struct{}
-
-func (sideQueryGoalWriter) UpsertGoal(agent.GoalUpdate) error { return nil }
-func (sideQueryGoalWriter) ClearGoal() error                  { return nil }

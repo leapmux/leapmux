@@ -1,9 +1,14 @@
 import type { SelectionSource } from '~/components/common/selectionDestination'
+import type { AvailableAgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AgentTab, Tab } from '~/stores/tab.types'
-import { describe, expect, it } from 'vitest'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { create } from '@bufbuild/protobuf'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { AgentProvider, AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { touchMruProvider } from '~/lib/mruAgentProviders'
+import { sideChatProvider } from '~/test-support/sideChats'
 import { createSideChatAgents } from './sideChatTarget'
+import '~/components/chat/providers'
 
 function agent(id: string, fields: Partial<AgentTab> = {}): AgentTab {
   return {
@@ -20,7 +25,7 @@ function agent(id: string, fields: Partial<AgentTab> = {}): AgentTab {
   }
 }
 
-function agents(tabs: Tab[], opts: { visible?: string[], offline?: string[], busy?: string[] } = {}) {
+function agents(tabs: Tab[], opts: { visible?: string[], offline?: string[], busy?: string[], providers?: readonly AvailableAgentProvider[] } = {}) {
   return createSideChatAgents({
     mruTabs: () => tabs,
     visibleAgentIds: () => new Set(opts.visible),
@@ -28,6 +33,8 @@ function agents(tabs: Tab[], opts: { visible?: string[], offline?: string[], bus
     isWorkerOnline: id => !opts.offline?.includes(id),
     isBusy: id => opts.busy?.includes(id) === true,
     branchLabel: () => 'main',
+    // These Workers listed their providers, and none of them can answer on its own.
+    providers: () => opts.providers ?? [],
   })
 }
 
@@ -106,5 +113,52 @@ describe('createSideChatAgents', () => {
 
   it('takes the most recent agent without a source Worker', () => {
     expect(agents([remote, visible]).resolve({})?.agentId).toBe('remote')
+  })
+
+  describe('with an agent whose own provider cannot answer', () => {
+    const hermes = agent('hermes', { agentProvider: AgentProvider.HERMES, supportsSideQuestion: false })
+    const resolve = (providers: readonly AvailableAgentProvider[] | undefined, tab = hermes) => {
+      const target = createSideChatAgents({
+        mruTabs: () => [tab],
+        visibleAgentIds: () => new Set(),
+        checkout: item => item.gitToplevel ?? '',
+        isWorkerOnline: () => true,
+        isBusy: () => false,
+        branchLabel: () => '',
+        providers: () => providers,
+      })
+      expect(target.accepts(tab)).toBe(target.resolve({ source }) !== undefined)
+      return target.resolve({ source })
+    }
+    const none = sideChatProvider(AgentProvider.HERMES, { any: [] }, false)
+    const claude = sideChatProvider(AgentProvider.CLAUDE_CODE, { opus: [] })
+    const codex = sideChatProvider(AgentProvider.CODEX, { sol: [] })
+
+    beforeEach(() => localStorage.clear())
+
+    it('takes another provider of the Worker, and prefers the one that the user started last', () => {
+      expect(resolve([none, codex, claude])).toMatchObject({ agentId: 'hermes', answers: false, settings: { provider: AgentProvider.CLAUDE_CODE, options: {} } })
+      touchMruProvider(AgentProvider.CODEX)
+      expect(resolve([none, codex, claude])?.settings).toEqual({ provider: AgentProvider.CODEX, options: {} })
+    })
+
+    it('accepts no agent when the Worker offers nobody who can answer, and waits for the list otherwise', () => {
+      expect(resolve([none])).toBeUndefined()
+      expect(resolve(undefined)).toMatchObject({ agentId: 'hermes', answers: false, settings: undefined })
+    })
+
+    it('believes the list when the agent does not know yet that its provider can answer', () => {
+      const early = agent('early', { supportsSideQuestion: false, optionValues: { model: 'opus', permissionMode: 'bypass' } })
+      expect(resolve([claude], early)).toMatchObject({ answers: true, settings: { provider: AgentProvider.CLAUDE_CODE } })
+    })
+  })
+
+  it('takes only the model and the effort from the settings of the agent', () => {
+    const grok = agent('grok', {
+      agentProvider: AgentProvider.GROK_BUILD,
+      optionValues: { model: 'grok-5', reasoning_effort: 'high', permissionMode: 'bypass' },
+      optionGroups: ['model', 'reasoning_effort', 'permissionMode'].map(id => create(AvailableOptionGroupSchema, { id })),
+    })
+    expect(agents([grok]).resolve({ source })?.settings).toEqual({ provider: AgentProvider.GROK_BUILD, options: { model: 'grok-5', reasoning_effort: 'high' } })
   })
 })

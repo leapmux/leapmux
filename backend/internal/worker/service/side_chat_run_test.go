@@ -70,19 +70,73 @@ func TestSideQuerySinkTakesTheAnswerFromTheLastMessage(t *testing.T) {
 		sent(t, sink, fromAgent, "It waits for the jitter.")
 		sent(t, sink, fromUser, "not an answer")
 		require.NoError(t, sink.PersistTurnEndUnpublished(end, agent.SpanInfo{}))
-		assert.Equal(t, sideQueryProgress{text: "It waits for the jitter.", settled: true}, sink.progress())
+		progress := sink.progress()
+		assert.Equal(t, sideQueryProgress{text: "It waits for the jitter.", epoch: progress.epoch, settled: true}, progress)
 		sent(t, sink, fromAgent, "too late")
 		assert.Equal(t, "It waits for the jitter.", sink.progress().text)
 	})
 
-	t.Run("the deltas win", func(t *testing.T) {
+	t.Run("the complete message replaces its deltas", func(t *testing.T) {
 		t.Parallel()
 		sink := newSideQuerySink(plugin, nil)
 		sink.appendText("streamed")
 		sent(t, sink, fromAgent, "message")
 		require.NoError(t, sink.PersistTurnEnd(end, agent.SpanInfo{}))
-		assert.Equal(t, "streamed", sink.progress().text)
+		assert.Equal(t, "message", sink.progress().text)
 	})
+}
+
+// A helper often writes a remark before a tool call. The remark is a step and not a part of the answer.
+func TestSideChatAnswerIsTheLastMessage(t *testing.T) {
+	t.Parallel()
+	const remark, answer = "Let me check the code.", "The handler stops after attempt 10."
+	for name, tc := range map[string]struct {
+		provider     v1.AgentProvider
+		streams      bool
+		text         func(string) string
+		call, result string
+	}{
+		"Claude Code with deltas": {
+			provider: v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, streams: true,
+			text: func(text string) string {
+				return `{"type":"assistant","message":{"content":[{"type":"text","text":"` + text + `"}]}}`
+			},
+			call:   `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"call","name":"Read","input":{"file_path":"a.go"}}]}}`,
+			result: `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"package a"}]}}`,
+		},
+		"Codex with whole messages": {
+			provider: v1.AgentProvider_AGENT_PROVIDER_CODEX,
+			text: func(text string) string {
+				return `{"item":{"type":"agentMessage","id":"message","text":"` + text + `"}}`
+			},
+			call:   `{"item":{"type":"commandExecution","id":"call","command":"cat a.go","status":"inProgress"}}`,
+			result: `{"item":{"type":"commandExecution","id":"call","command":"cat a.go","status":"completed","aggregatedOutput":"package a"}}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sink := newSideQuerySink(testRegistry.Plugin(tc.provider), nil)
+			send := func(content string, span agent.SpanInfo) {
+				t.Helper()
+				require.NoError(t, sink.PersistMessage(v1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(content)}, span))
+			}
+			say := func(text string) {
+				t.Helper()
+				if tc.streams {
+					sink.appendText(text[:5])
+					sink.appendText(text[5:])
+				}
+				send(tc.text(text), agent.SpanInfo{})
+			}
+			call := agent.SpanInfo{SpanID: "call", SpanType: "Read"}
+			say(remark)
+			send(tc.call, call)
+			send(tc.result, call)
+			say(answer)
+			require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
+			assert.Equal(t, answer, sink.progress().text)
+		})
+	}
 }
 
 func TestSideChatSinkReportsOverflowAsFailure(t *testing.T) {

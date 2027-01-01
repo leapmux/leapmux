@@ -1,4 +1,5 @@
 import type { Component, JSX } from 'solid-js'
+import type { SideChatMachine } from './SideChatSettingsMenus'
 import type { DraftCommentSubmitPayload } from '~/components/review/DraftCommentEditor'
 import type { SideChatSource, SideChatTurn } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { CompletionConfig } from '~/lib/completion/types'
@@ -16,17 +17,20 @@ import { createEditorBinding } from '~/components/chat/markdownEditor/editorBind
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { formatDuration } from '~/components/chat/rendererUtils'
+import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ClippedText } from '~/components/common/ClippedText'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { selectionActionTitle } from '~/components/common/selectionDestination'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { Tooltip } from '~/components/common/Tooltip'
 import { DraftCommentEditor } from '~/components/review/DraftCommentEditor'
 import { discardBar } from '~/components/review/DraftCommentEditor.css'
 import { formatAnchorRangeLabel } from '~/components/review/InlineCommentAnnotation'
 import { TargetAgentPicker } from '~/components/review/TargetAgentPicker'
 import { SideChatSourceKind, SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { isAbsolute } from '~/lib/paths'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
@@ -35,9 +39,11 @@ import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { runningTurn, SIDE_CHAT_DELETED, SideChatsContext } from '~/stores/sideChats.store'
 import * as css from './SideChatCard.css'
 import { SideChatHostContext } from './sideChatHost'
+import { sideChatSettingsLabels, SideChatSettingsMenus, sideChatSettingsRefusal } from './SideChatSettingsMenus'
 import { sideChatAnchor, sideChatIcon, sideChatLocation } from './sideChatSource'
+import { SideChatSteps } from './SideChatSteps'
 
-export const NO_SIDE_CHAT_AGENT = 'No agent in this workspace supports side chats.'
+export const NO_SIDE_CHAT_AGENT = 'No agent on this Worker can answer side chats.'
 
 /** How far from the end the reader can be while the newest text still stays in view. */
 const AT_END_PX = 80
@@ -85,7 +91,7 @@ function Question(props: { text: string }): JSX.Element {
   return <div class={css.question} data-testid="side-chat-question"><MarkdownText text={props.text} /></div>
 }
 
-function TurnView(props: { conversation: SideChatConversation, turn: SideChatTurn }): JSX.Element {
+function TurnView(props: { conversation: SideChatConversation, turn: SideChatTurn, machine: SideChatMachine, onToggleSteps: () => void }): JSX.Element {
   const store = useContext(SideChatsContext)
   const host = useContext(SideChatHostContext)
   const draftComments = useContext(DraftCommentsContext)
@@ -101,14 +107,25 @@ function TurnView(props: { conversation: SideChatConversation, turn: SideChatTur
       return 'Unarchive this workspace to comment.'
     return props.conversation.commentDraft ? 'Finish the open comment first.' : undefined
   }
+  const labels = createMemo(() => sideChatSettingsLabels(props.machine, { provider: props.turn.agentProvider, options: props.turn.options }))
+  /** The provider shows only when the reader cannot expect it from the agent. */
+  const isOtherProvider = () => store?.agents(props.conversation.id).find(agent => agent.agentId === props.turn.agentId)?.agentProvider !== props.turn.agentProvider
   const meta = () => [
-    props.turn.model || props.turn.agentTitle,
+    labels().model || props.turn.model || props.turn.agentTitle,
+    labels().effort,
     formatDuration(Number(props.turn.durationMs)),
     ...(props.turn.state === SideChatTurnState.STOPPED ? ['Stopped'] : []),
   ].filter(Boolean).join(' · ')
   return (
     <div class={css.turn} data-testid="side-chat-turn">
       <Question text={props.turn.question} />
+      <SideChatSteps
+        chatId={props.conversation.id}
+        workerId={props.conversation.workerId ?? ''}
+        turn={props.turn}
+        onToggle={props.onToggleSteps}
+        workingDir={store?.agents(props.conversation.id).find(agent => agent.agentId === props.turn.agentId)?.workingDir}
+      />
       {/* `aria-busy` holds the announcement back until the turn ends. */}
       <div class={css.answer} aria-live="polite" aria-busy={running()} data-testid="side-chat-answer">
         <Show when={props.turn.answer}>
@@ -118,8 +135,13 @@ function TurnView(props: { conversation: SideChatConversation, turn: SideChatTur
           <p class={css.failure} data-testid="side-chat-failure">{props.turn.failure}</p>
         </Show>
       </div>
-      <Show when={!running()} fallback={<div class={css.note} role="status">Answering…</div>}>
+      <Show when={!running()}>
         <div class={css.turnFooter}>
+          <Show when={isOtherProvider()}>
+            <Tooltip text={agentProviderLabel(props.turn.agentProvider)} ariaLabel>
+              <span class={css.provider} role="img" data-testid="side-chat-turn-provider"><AgentProviderIcon provider={props.turn.agentProvider} size={14} /></span>
+            </Tooltip>
+          </Show>
           <span data-testid="side-chat-turn-meta">{meta()}</span>
           <div class={css.turnActions}>
             <Show when={props.turn.answer}>
@@ -297,6 +319,13 @@ export const SideChatView: Component<{
       props.focusHost?.()
     return asked
   }
+  const machine = useAvailableProviders(() => conversation()?.workerId ?? store?.target(props.chatId)?.workerId ?? '')
+  const settings = createMemo(() => store?.settings(props.chatId))
+  /** Why the chosen provider cannot answer. */
+  const settingsRefusal = () => {
+    const chosen = settings()
+    return chosen ? sideChatSettingsRefusal(machine, chosen) : undefined
+  }
   const agents = createMemo(() => store?.agents(props.chatId) ?? [])
   const target = createMemo(() => store?.target(props.chatId))
   const turnCount = () => conversation()?.chat?.turns.length ?? 0
@@ -329,12 +358,25 @@ export const SideChatView: Component<{
         agents={agents()}
         value={target()?.agentId}
         onChange={agentId => store?.setAgent(props.chatId, agentId)}
-        prefix="Ask:"
+        prefix="About:"
+        hideBranch
         emptyLabel="No agent"
         disabled={busy()}
         disabledReason={agents().length === 0 ? NO_SIDE_CHAT_AGENT : undefined}
         testId="side-chat-agent"
       />
+    </Show>
+  )
+  const menus = () => (
+    <Show when={target()}>
+      <div class={css.menus}>
+        <SideChatSettingsMenus
+          machine={machine}
+          workerId={target()?.workerId}
+          settings={settings()}
+          onChange={choice => store?.setChoice(props.chatId, choice)}
+        />
+      </div>
     </Show>
   )
   // It takes the accessor, because a value would build new buttons, without the focus, for each typed character.
@@ -350,15 +392,17 @@ export const SideChatView: Component<{
           Cancel
         </button>
       </Show>
-      <button
-        type="button"
-        class="small"
-        disabled={!current().question.trim() || !target() || current().deleted}
-        data-testid="side-chat-ask"
-        onClick={ask}
-      >
-        Ask
-      </button>
+      <Tooltip text={settingsRefusal()}>
+        <button
+          type="button"
+          class="small"
+          disabled={!current().question.trim() || !target() || !settings() || settingsRefusal() !== undefined || current().deleted}
+          data-testid="side-chat-ask"
+          onClick={ask}
+        >
+          Ask
+        </button>
+      </Tooltip>
     </div>
   )
 
@@ -380,7 +424,7 @@ export const SideChatView: Component<{
               <For each={current().chat?.turns.map(turn => turn.id) ?? []}>
                 {id => (
                   <Show when={current().chat?.turns.find(turn => turn.id === id)}>
-                    {turn => <TurnView conversation={current()} turn={turn()} />}
+                    {turn => <TurnView conversation={current()} turn={turn()} machine={machine} onToggleSteps={() => { atEnd = false }} />}
                   </Show>
                 )}
               </For>
@@ -441,19 +485,18 @@ export const SideChatView: Component<{
               <p class={css.note} data-testid="side-chat-ask-refusal">{props.askRefusal}</p>
             </Match>
             <Match when={current().source}>
-              <div class={css.composer} classList={{ [css.composerRow]: props.variant === 'composer' }}>
+              <div class={css.composer}>
                 <QuestionEditor
                   conversation={current()}
                   variant={props.variant}
                   shouldFocus={() => props.shouldFocus?.() === true || (turnCount() > 0 && root?.contains(document.activeElement) === true)}
                   onAsk={ask}
                 />
-                <Show when={props.variant !== 'composer'} fallback={askActions(current)}>
-                  <div class={css.footer}>
-                    {picker()}
-                    {askActions(current)}
-                  </div>
-                </Show>
+                <div class={css.footer}>
+                  {picker()}
+                  {menus()}
+                  {askActions(current)}
+                </div>
               </div>
             </Match>
           </Switch>
@@ -528,7 +571,7 @@ export const SideChatCard: Component<{
             ref={heading}
             class={css.title}
             tabIndex={props.variant === 'floating' ? 0 : -1}
-            aria-description={props.variant === 'floating' ? 'Press the arrow keys to move the card.' : undefined}
+            aria-description={props.variant === 'floating' ? 'Press the arrow keys to move the card, or Shift and an arrow key to resize it.' : undefined}
           >
             Side Chat
           </strong>

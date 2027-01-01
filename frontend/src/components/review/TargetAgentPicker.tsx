@@ -26,6 +26,8 @@ export interface TargetAgentPickerProps<Agent extends TargetAgentChoice = Target
   /** Why the picker is disabled. It is the tooltip of the trigger. */
   disabledReason?: string | undefined
   disabled?: boolean | undefined
+  /** The trigger leaves out the branch, for a host without the room. The menu still shows it. */
+  hideBranch?: boolean | undefined
   testId?: string | undefined
 }
 
@@ -97,7 +99,7 @@ export function TargetAgentPicker<Agent extends TargetAgentChoice>(props: Target
                   <span class={styles.triggerTitle}>
                     <ClippedText text={target().title} />
                   </span>
-                  <Show when={target().branchLabel}>
+                  <Show when={!props.hideBranch && target().branchLabel}>
                     {branch => <ClippedText text={`· ${branch()}`} class={styles.triggerBranch} />}
                   </Show>
                   <Show when={hasWarning()}>

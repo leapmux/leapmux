@@ -147,6 +147,7 @@ func TestMetadataOnlyLogging_TheMemoryTheTitlesAndTheAutomations(t *testing.T) {
 		leapmuxv1connect.WorkerAgentServiceAskSideChatProcedure,
 		leapmuxv1connect.WorkerAgentServiceWatchSideChatProcedure,
 		leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure,
+		leapmuxv1connect.WorkerAgentServiceListSideChatStepsProcedure,
 		leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure,
 		leapmuxv1connect.WorkerAgentServiceDeleteSideChatProcedure,
 		leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure,

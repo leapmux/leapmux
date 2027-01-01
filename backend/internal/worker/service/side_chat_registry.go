@@ -28,15 +28,16 @@ type sideChatRun struct {
 	turnID string
 	cancel context.CancelCauseFunc
 	sink   *sideQuerySink
-	// model is the model of the helper, from the moment that the helper runs.
-	model atomic.Pointer[string]
+	// planned are the settings that the helper starts with, and started the ones that it reported.
+	planned sideChatRunSettings
+	started atomic.Pointer[sideChatRunSettings]
 }
 
-func (r *sideChatRun) modelName() string {
-	if model := r.model.Load(); model != nil {
-		return *model
+func (r *sideChatRun) settings() sideChatRunSettings {
+	if started := r.started.Load(); started != nil {
+		return *started
 	}
-	return ""
+	return r.planned
 }
 
 // sideChatWatcher waits for the changes of one side chat. It holds no text: each watch keeps its own

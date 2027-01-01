@@ -63,6 +63,8 @@ export interface ComposerStatusBarProps {
    */
   infoTrigger?: () => JSX.Element
   onOpenSideChat?: (() => void) | undefined
+  /** Whether somebody can answer about this agent in a side chat. */
+  canAskSideChat?: boolean | undefined
 }
 
 /** A group is present and offers at least one option. */
@@ -147,10 +149,8 @@ export function ComposerStatusBar(props: ComposerStatusBarProps): JSX.Element {
       </div>
       <div class={styles.statusBarRight}>
         <Show when={props.onOpenSideChat}>
-          <Tooltip text={props.agent?.supportsSideQuestion ? 'Ask in a read-only side chat' : 'Side chats are unavailable for this agent.'}>
-            <span>
-              <button type="button" class={styles.axisChip} data-testid="composer-btw" disabled={!props.agent?.supportsSideQuestion} onClick={() => props.onOpenSideChat?.()}>/btw</button>
-            </span>
+          <Tooltip text={props.canAskSideChat ? 'Ask in a read-only side chat' : 'Side chats are unavailable for this agent.'}>
+            <button type="button" class={styles.axisChip} data-testid="composer-btw" disabled={!props.canAskSideChat} onClick={() => props.onOpenSideChat?.()}>/btw</button>
           </Tooltip>
         </Show>
         <Show when={props.infoTrigger}>

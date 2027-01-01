@@ -1746,6 +1746,10 @@ CREATE TABLE side_chat_turns (
     agent_provider INTEGER NOT NULL
         CHECK (typeof(agent_provider) = 'integer') CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
     model          TEXT NOT NULL DEFAULT '',
+    -- The model and effort options that the helper started with.
+    options        TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(options) AND json_type(options) = 'object'),
+    -- The options of the request. A repeated request with other options is another question.
+    requested_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(requested_options) AND json_type(requested_options) = 'object'),
     question       TEXT NOT NULL CHECK (question <> ''),
     answer         TEXT NOT NULL DEFAULT '',
     -- SideChatTurnState ordinal (1..4); pinned in enum_column_numbering_test.go.
@@ -1753,9 +1757,21 @@ CREATE TABLE side_chat_turns (
     failure        TEXT NOT NULL DEFAULT '',
     asked_at       DATETIME NOT NULL,
     duration_ms    INTEGER NOT NULL DEFAULT 0 CHECK (typeof(duration_ms) = 'integer' AND duration_ms >= 0),
+    steps_truncated INTEGER NOT NULL DEFAULT 0 CHECK (typeof(steps_truncated) = 'integer' AND steps_truncated IN (0, 1)),
     UNIQUE (chat_id, ordinal)
 );
 CREATE UNIQUE INDEX idx_side_chat_turns_running ON side_chat_turns(chat_id) WHERE state = 1;
+
+-- The messages of the helper behind one answer, in their provider form, for the Steps row.
+CREATE TABLE side_chat_steps (
+    turn_id             TEXT NOT NULL REFERENCES side_chat_turns(id) ON DELETE CASCADE,
+    ordinal             INTEGER NOT NULL CHECK (typeof(ordinal) = 'integer' AND ordinal >= 1),
+    -- The tool call of the message. Its request and its result have one span. Empty for other messages.
+    span_id             TEXT NOT NULL DEFAULT '',
+    -- AgentChatMessage, as ListAgentMessages returns it. Its seq is the ordinal.
+    message             BLOB NOT NULL CHECK (typeof(message) = 'blob'),
+    PRIMARY KEY (turn_id, ordinal)
+) WITHOUT ROWID;
 
 -- The Automations that this worker stores and runs. A registration for another user keeps
 -- the rows, so every reader filters by owner_user_id and hub_url.
@@ -2445,6 +2461,7 @@ DROP TABLE IF EXISTS automation_snoozes;
 DROP TABLE IF EXISTS automation_replaced_specs;
 DROP TABLE IF EXISTS automation_settings;
 DROP TABLE IF EXISTS automations;
+DROP TABLE IF EXISTS side_chat_steps;
 DROP TABLE IF EXISTS side_chat_turns;
 DROP TABLE IF EXISTS side_chats;
 DROP TABLE IF EXISTS review_draft_comment_attachments;

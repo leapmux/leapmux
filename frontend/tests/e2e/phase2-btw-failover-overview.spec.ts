@@ -11,7 +11,7 @@ import { bashToolCall } from './helpers/providerToolCalls'
 import { gitRepositoryWorkingDir } from './helpers/providerWorkingDir'
 import { sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { quotePosixShellArgument } from './helpers/shellArguments'
-import { activeWorkspaceId, answerControl, assistantBubbles, chooseSettingsOption, composerEditor, controlButton, PLATFORM_MOD, sendMessage, tabById, userBubbles, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from './helpers/ui'
+import { activeWorkspaceId, answerControl, assistantBubbles, chooseSettingsOption, composerEditor, controlButton, PLATFORM_MOD, sendMessage, tabById, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from './helpers/ui'
 import { authenticatedAgentWorkspace } from './helpers/workspace'
 
 test.use({ deviceScaleFactor: 2 })
@@ -76,7 +76,8 @@ sideChatTest('answers /btw without changing the live transcript or waiting for t
     const command = spawnCLILive(cli, ['agent', 'btw', id, cliQuestion])
     try {
       await modelScript.waitForGate(cliGate)
-      await expect.poll(command.stdout, { message: 'The command writes stdout while the final model chunk is held.' }).toBe(firstText)
+      // The text can still turn out to be a remark before a tool call, so stdout waits for the whole answer.
+      expect(command.stdout()).toBe('')
       expect(command.child.exitCode).toBeNull()
       expect(command.child.signalCode).toBeNull()
       await modelScript.releaseGate(cliGate)
@@ -114,6 +115,23 @@ sideChatTest('keeps the answer of /btw after a switch to another tab and back', 
     await modelScript.releaseGateIfHeld(gate)
   }
   await expect(page.getByTestId('side-chat-answer')).toContainText('The retry keeps the invoice ID.')
+
+  // Everything in the status bar below the composer is on one line.
+  const desktopSize = page.viewportSize()!
+  const bar = visibleOnly(page.getByTestId('composer-status-bar'))
+  for (const size of [desktopSize, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size)
+    await expect(bar.getByTestId('composer-model-trigger')).toBeVisible()
+    const centers = () => bar.evaluate((element) => {
+      const items = element.querySelectorAll('[data-testid="composer-btw"], [data-testid="agent-info-trigger"] svg, [data-testid^="composer-"][data-testid$="-trigger"]')
+      return [...items].map(item => item.getBoundingClientRect()).filter(box => box.height > 0).map(box => box.top + box.height / 2)
+    })
+    // A phone hides the effort and the mode.
+    await expect.poll(async () => (await centers()).length).toBeGreaterThanOrEqual(size === desktopSize ? 5 : 3)
+    const found = await centers()
+    expect(Math.max(...found) - Math.min(...found), `the centers ${found.join(', ')}`).toBeLessThanOrEqual(0.5)
+  }
+  await page.setViewportSize(desktopSize)
 })
 
 sideChatTest('closes Overview with Escape while an empty composer has a permission prompt', async ({ page, modelScript, sideChatWorkspace }) => {

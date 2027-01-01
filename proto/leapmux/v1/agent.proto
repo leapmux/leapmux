@@ -23,6 +23,10 @@ service WorkerAgentService {
   rpc ListSideChats(ListSideChatsRequest) returns (ListSideChatsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
+  // The messages of the helper behind one answer, oldest first.
+  rpc ListSideChatSteps(ListSideChatStepsRequest) returns (ListSideChatStepsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
   rpc StopSideChat(StopSideChatRequest) returns (StopSideChatResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
@@ -2264,6 +2268,10 @@ message SideChatTurn {
   string failure = 9; // A sentence for the user. Set only with FAILED.
   int64 asked_at_ms = 10;
   uint64 duration_ms = 11; // 0 while the turn runs.
+  // What the helper did before the answer. A tool call and its result count once.
+  uint32 step_count = 12;
+  map<string, string> options = 13; // The model and effort options that the helper started with.
+  bool steps_truncated = 14; // The Worker did not save the later steps.
 }
 
 message SideChat {
@@ -2283,10 +2291,13 @@ message SideChatCreation {
 message AskSideChatRequest {
   string chat_id = 1;           // The client generates it.
   string turn_id = 2;           // The client generates it. The idempotency key.
-  string agent_id = 3;          // The agent whose settings the helper uses.
+  string agent_id = 3;          // The agent that the question is about: its directory, its recent messages, and its settings.
   string question = 4;          // 1 to 16384 bytes.
   uint32 timeout_seconds = 5;   // Optional; default 90, max 300.
   SideChatCreation create = 6;  // Set for the first question only.
+  AgentProvider provider = 7;   // Unspecified: the provider of the agent.
+  // Model and effort. Empty: those of the agent, or the launch defaults of another provider.
+  map<string, string> options = 8;
 }
 
 // The turn exists. WatchSideChat delivers its state.
@@ -2300,7 +2311,25 @@ message SideChatEvent {
   oneof event {
     SideChat snapshot = 1;
     SideChatTextDelta text_delta = 2;
+    SideChatStep step = 3;
   }
+}
+
+// A new step of the running turn.
+message SideChatStep {
+  string turn_id = 1;
+  AgentChatMessage message = 2; // Its seq is the position among the steps of the turn.
+}
+
+message ListSideChatStepsRequest {
+  string chat_id = 1;
+  string turn_id = 2;
+  uint32 after_ordinal = 3; // 0 starts at the first step.
+}
+
+message ListSideChatStepsResponse {
+  repeated AgentChatMessage messages = 1;
+  bool has_more = 2;
 }
 
 message SideChatTextDelta {

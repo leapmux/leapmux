@@ -11,9 +11,10 @@ import { workerAgent } from '~/api/workerRpc'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
 import { ListSideChatsResponseSchema, SideChatSummarySchema, SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { SideChatsContext } from '~/stores/sideChats.store'
 import { flush } from '~/test-support/async'
-import { codeSource, deletedError, failQuestion, lostError, selectionSource, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { codeSource, deletedError, failQuestion, lostError, selectionSource, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { reportSideChatsChanged } from './sideChatCatalog'
 import { SideChatHostContext } from './sideChatHost'
 import { SideChatsTabView } from './SideChatsTabView'
@@ -86,16 +87,18 @@ describe('SideChatsTabView', () => {
     render(() => (
       <PreferencesProvider>
         <SideChatHostContext.Provider value={host}>
-          <SideChatsContext.Provider value={f.store}>
-            <SideChatsTabView
-              tabId={`tab-${++nextTab}`}
-              workspaceId="ws-1"
-              target={target()}
-              onTargetConsumed={consumed}
-              onSelectionChange={next => reported.push({ departing: handle!.capture().chat?.chatId, next: next?.chatId })}
-              onRegisterHistoryHandle={(next) => { handle = next }}
-            />
-          </SideChatsContext.Provider>
+          <AvailableProvidersContext.Provider value={sideChatProviders(undefined)}>
+            <SideChatsContext.Provider value={f.store}>
+              <SideChatsTabView
+                tabId={`tab-${++nextTab}`}
+                workspaceId="ws-1"
+                target={target()}
+                onTargetConsumed={consumed}
+                onSelectionChange={next => reported.push({ departing: handle!.capture().chat?.chatId, next: next?.chatId })}
+                onRegisterHistoryHandle={(next) => { handle = next }}
+              />
+            </SideChatsContext.Provider>
+          </AvailableProvidersContext.Provider>
         </SideChatHostContext.Provider>
       </PreferencesProvider>
     ))
@@ -208,7 +211,7 @@ describe('SideChatsTabView', () => {
   })
 
   it('shows the answer to a first question whose reply was lost, without Retry', async () => {
-    const id = f.store.open({ source: codeSource, placement: { kind: 'floating', anchorRect: undefined, dialog: undefined } })
+    const id = f.store.open({ source: codeSource, placement: { kind: 'floating', anchor: undefined, dialog: undefined } })
     f.store.setQuestion(id, 'Lost reply?')
     f.store.ask(id)
     await failQuestion(f, lostError)

@@ -46,6 +46,8 @@ import { forgetRetiredAgents } from './retiredTabCleanup'
 import '~/components/chat/providers'
 
 export interface UseAgentOperationsProps {
+  /** The provider lists that the whole app shares. A caller without one gets its own. */
+  providerStore?: ReturnType<typeof createAvailableProvidersStore>
   creation: TabCreationCoordinator
   agentSessionStore: ReturnType<typeof createAgentSessionStore>
   agentInputQueueStore: ReturnType<typeof createAgentInputQueueStore>
@@ -118,7 +120,7 @@ export interface HandleOpenAgentOptions {
 }
 
 export function useAgentOperations(props: UseAgentOperationsProps) {
-  const providerStore = createAvailableProvidersStore()
+  const providerStore = props.providerStore ?? createAvailableProvidersStore()
   useAvailableProviders(
     () => props.getCurrentTabContext().workerId,
     () => true,

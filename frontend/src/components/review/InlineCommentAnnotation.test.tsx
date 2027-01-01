@@ -1,11 +1,16 @@
+import type { FileAttachment } from '~/components/chat/attachments'
+import type { SelectionCommentTargetOf } from '~/components/common/selectionComment'
+import type { InlineLinesComposerState } from '~/components/fileviewer/fileViewerComments'
 import type { ReviewDraftAttachment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createMemo, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
+import { renderInlineAnnotationSlot } from '~/components/fileviewer/fileViewerComments'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import {
   ReviewCommentAnchorSchema,
@@ -287,6 +292,66 @@ describe('InlineCommentAnnotation', () => {
     finally {
       sel.removeAllRanges()
     }
+  })
+
+  it.each([['the plain lines', true], ['the highlighted lines', false]])('closes a new comment between %s when the user cancels it', async (_name, premeasureMode) => {
+    const [target, setTarget] = createSignal<SelectionCommentTargetOf<'fileLines'> | undefined>({
+      anchor: create(ReviewCommentAnchorSchema, { target: { case: 'fileLines', value: { filePath: 'sample.ts', workingDir: '/repo', diffBase: 'working', startLine: 11, endLine: 11 } } }),
+      quotedHunk: 'const middle = 2',
+    } as SelectionCommentTargetOf<'fileLines'>)
+    const [body, setBody] = createSignal('')
+    const [attachments, setAttachments] = createSignal<FileAttachment[]>([])
+    const Host = () => {
+      // The viewer derives the composer and its slots from one signal, as here.
+      const composer = createMemo((): InlineLinesComposerState | undefined => {
+        const current = target()
+        return current && {
+          target: current,
+          value: body,
+          onChange: setBody,
+          attachments,
+          onAttachmentsChange: setAttachments,
+          submitting: () => false,
+          error: () => undefined,
+          onSubmit: () => Promise.resolve(true),
+          onCancel: () => {
+            setTarget(undefined)
+            setBody('')
+            setAttachments([])
+          },
+        }
+      })
+      const slots = createMemo(() => ({ annotations: composer() ? [{ lineNumber: 11 }] : [], composerSlot: composer() && 'annotation-11' }))
+      return (
+        <ReadResultView
+          lines={[{ num: 10, text: 'const first = 1' }, { num: 11, text: 'const middle = 2' }, { num: 12, text: 'const last = 3' }]}
+          filePath="sample.ts"
+          context={{ premeasureMode }}
+          lineAnnotations={slots().annotations}
+          renderAnnotationSlot={slots().annotations.length > 0
+            ? slotName => renderInlineAnnotationSlot({
+              slotName,
+              workerId: () => 'w-1',
+              comments: () => [],
+              sideChatIds: () => [],
+              highlightedCommentId: () => undefined,
+              disabled: () => false,
+              activeComposer: composer,
+              composerSlot: () => slots().composerSlot,
+            })
+            : undefined}
+        />
+      )
+    }
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <DraftCommentsContext.Provider value={makeFakeStore()}><Host /></DraftCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => expect(container.querySelector('[contenteditable="true"]')).toBeTruthy())
+    fireEvent.click(screen.getAllByTestId('draft-comment-cancel')[0]!)
+    expect(screen.queryByTestId('inline-comment-composer')).not.toBeInTheDocument()
   })
 
   it('does not allocate a blob ObjectURL when unmounted before getAttachment resolves', async () => {

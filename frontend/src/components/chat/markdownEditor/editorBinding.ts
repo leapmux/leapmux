@@ -16,15 +16,26 @@ export function createEditorBinding(opts: { value: () => string | undefined, onC
   const [content, setContent] = createSignal<{ get: () => string, set: (text: string) => boolean }>()
   let read: (() => string) | undefined
   let applying = false
+  /** The text that the host has. Undefined until the document is known. */
+  let reported: string | undefined
+  const live = (get: () => string) => read?.() ?? get()
 
   /**
    * Reports the live document. The text that a callback brings can be older, because its listener waits.
    * A document that this binding does not know yet still has the text of the mount, which can be old also.
+   *
+   * The editor reports once more while it goes away. The host then gets nothing that it has already, because its
+   * callback can read state that is gone, and SolidJS fails when a cleanup makes it dispose the same owner again.
    */
   const report = () => {
     const document = untrack(content)
-    if (document && !applying)
-      opts.onChange(read?.() ?? document.get())
+    if (!document || applying)
+      return
+    const text = live(document.get)
+    if (text === reported)
+      return
+    reported = text
+    opts.onChange(text)
   }
 
   createEffect(() => {
@@ -35,6 +46,7 @@ export function createEditorBinding(opts: { value: () => string | undefined, onC
     applying = true
     try {
       document.set(text)
+      reported = live(document.get)
     }
     finally {
       applying = false
@@ -47,11 +59,16 @@ export function createEditorBinding(opts: { value: () => string | undefined, onC
     onDocChange: report,
     contentRef: ((get, set) => {
       // The user can type before the editor gives this reference. That text is newer than the one of the host.
-      const live = get()
-      if (live !== initial)
-        opts.onChange(live)
+      const text = get()
+      if (text !== initial)
+        opts.onChange(text)
+      reported = live(get)
       setContent({ get, set })
     }) satisfies NonNullable<MarkdownEditorImperative['contentRef']>,
-    readRef: ((reader) => { read = reader }) satisfies NonNullable<MarkdownEditorImperative['readRef']>,
+    readRef: ((reader) => {
+      read = reader
+      if (reported !== undefined)
+        reported = reader()
+    }) satisfies NonNullable<MarkdownEditorImperative['readRef']>,
   }
 }

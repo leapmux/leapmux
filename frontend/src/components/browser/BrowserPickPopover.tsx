@@ -164,12 +164,20 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
     kind: SideChatSourceKind.BROWSER_ELEMENT,
     origin: () => ({ agentId: props.boundAgentId || undefined, workingDir: props.workingDir || undefined }),
   })
+  /** The picked element in the viewport. An element without a box leaves the place of the popover. */
+  const pickedRect = () => {
+    const box = props.anchor()
+    const area = popover.parentElement?.getBoundingClientRect()
+    return box && area
+      ? new DOMRect(area.left + box.x, area.top + box.y, box.width, box.height)
+      : popover.getBoundingClientRect()
+  }
   /** The side chat takes the note along. It gets no image, because a side chat has no attachments. */
   const askInSideChat = () => {
     const started = sideChat()?.start({
       excerpt: props.pick.block,
       question: noteText(),
-      rect: popover.getBoundingClientRect(),
+      rect: pickedRect(),
       element: popover,
     })
     if (started)

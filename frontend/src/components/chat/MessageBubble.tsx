@@ -267,6 +267,8 @@ export interface MessageBubbleHost {
    * draws its request side itself.
    */
   requestRowDrawn?: ((identity: MessageSpanIdentity) => boolean) | undefined
+  /** The row only reports what happened, as a step of a side chat does. It offers Expand and no other action. */
+  plain?: boolean | undefined
 }
 
 /** Starts a side chat about one message. */
@@ -627,7 +629,7 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   // the getters they read, so changes to one field don't cascade to siblings.
   const renderContext: RowRenderContext = {
     get artifact() { return props.host?.artifact },
-    get hasOuterToolbar() { return !hasInternalActions() },
+    get hasOuterToolbar() { return !hasInternalActions() || props.host?.plain === true },
     onExpandableChange: expandable => setToolExpandable(expandable),
     get loneCall() { return props.message.spanId === '' },
     get workingDir() { return props.workingDir },
@@ -1018,8 +1020,17 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
             </ErrorBoundary>
           </div>
         </div>
-        <Show when={!props.pending && !hasInternalActions()}>
-          <ToolHeaderActions caller={actionsCaller()} layout={actionsLayout()} />
+        <Show
+          when={props.host?.plain}
+          fallback={(
+            <Show when={!props.pending && !hasInternalActions()}>
+              <ToolHeaderActions caller={actionsCaller()} layout={actionsLayout()} />
+            </Show>
+          )}
+        >
+          <Show when={toolExpandable()}>
+            <ToolHeaderActions layout={{ expanded: toolResultExpanded(), onToggleExpand: toggleToolResultExpanded }} />
+          </Show>
         </Show>
       </div>
     </div>

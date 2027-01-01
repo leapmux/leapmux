@@ -83,10 +83,20 @@ func (svc *Service) askSideChat(ctx context.Context, caller channel.Caller, owne
 		return err
 	}
 
+	settings, err := svc.resolveSideChatSettings(ctx, agentRow, req)
+	if err != nil {
+		return err
+	}
+
 	// The run belongs to the Worker and not to the caller, so an answer survives a closed page.
 	runCtx, cancel := context.WithCancelCause(bgCtx())
-	run := &sideChatRun{chatID: req.GetChatId(), turnID: req.GetTurnId(), cancel: cancel}
-	run.sink = newSideQuerySink(svc.Agents.Registry().Plugin(agentRow.AgentProvider), func() { svc.sideChats.textChanged(run.chatID) })
+	registry := svc.Agents.Registry()
+	run := &sideChatRun{
+		chatID: req.GetChatId(), turnID: req.GetTurnId(), cancel: cancel,
+		planned: sideChatRunSettingsOf(registry, settings.provider, settings.options),
+	}
+	run.sink = newSideQuerySink(registry.Plugin(settings.provider), func() { svc.sideChats.textChanged(run.chatID) })
+	run.sink.steps = svc.sideChatStepStore(run.turnID, settings.provider)
 	if err := svc.admitSideChat(caller, run); err != nil {
 		cancel(nil)
 		return err
@@ -99,7 +109,7 @@ func (svc *Service) askSideChat(ctx context.Context, caller channel.Caller, owne
 	}()
 
 	askedAt := svc.Clock.Now()
-	chat, err := svc.storeSideChatTurn(ctx, ask, agentRow, askedAt)
+	chat, err := svc.storeSideChatTurn(ctx, ask, agentRow, settings.provider, run.planned, askedAt)
 	if err != nil || chat == nil {
 		return err
 	}
@@ -111,7 +121,7 @@ func (svc *Service) askSideChat(ctx context.Context, caller channel.Caller, owne
 	}
 	started = true
 	go svc.runSideChat(runCtx, sideChatTurnRequest{
-		run: run, owner: caller.UserID, workspaceID: chat.WorkspaceID, agent: agentRow, source: source,
+		run: run, owner: caller.UserID, workspaceID: chat.WorkspaceID, agent: agentRow, source: source, settings: settings,
 		question: question, timeout: sideChatTimeout(req.GetTimeoutSeconds()), askedAt: askedAt,
 	})
 	return nil
@@ -182,7 +192,7 @@ func (svc *Service) validateSideChatCreation(create *leapmuxv1.SideChatCreation)
 	}
 }
 
-// sideChatAgent returns the live agent whose settings the helper uses.
+// sideChatAgent returns the live agent that the question is about. Its own provider need not answer.
 func (svc *Service) sideChatAgent(ctx context.Context, caller channel.Caller, agentID string) (db.Agent, error) {
 	if agentID == "" || validate.ValidateSessionID(agentID) != nil {
 		return db.Agent{}, sideChatInvalid("invalid agent ID")
@@ -199,9 +209,6 @@ func (svc *Service) sideChatAgent(ctx context.Context, caller channel.Caller, ag
 	}
 	if row.ClosedAt.Valid || row.WorkingDir == "" {
 		return db.Agent{}, &rpcStatusError{code: codes.FailedPrecondition, message: "the selected agent cannot answer in a side chat"}
-	}
-	if !svc.Agents.Registry().SupportsSideQuestion(row.AgentProvider) {
-		return db.Agent{}, &rpcStatusError{code: codes.FailedPrecondition, message: "this agent does not support side chats"}
 	}
 	return row, nil
 }
@@ -244,11 +251,14 @@ func (svc *Service) handleWatchSideChat(ctx context.Context, caller channel.Call
 	watcher, release := svc.sideChats.watch(chatID)
 	defer release()
 	var (
-		run  *sideChatRun
-		sent int // The bytes of the running answer that this watch sent.
+		run   *sideChatRun
+		turn  string // The turn that the next two belong to.
+		sent  int    // The bytes of the running answer that this watch sent.
+		steps int    // The steps of the running turn that this watch sent.
+		epoch uint64 // The text that sent counts in.
 	)
 	for {
-		if svc.sideChats.takeStale(watcher) {
+		if svc.sideChats.takeStale(watcher) || (run != nil && run.sink.progress().epoch != epoch) {
 			// Read the run before the rows. A run ends in the database first, so a run that is already gone
 			// has a complete row, and a row that is still running has a run.
 			run = svc.sideChats.running(chatID)
@@ -264,7 +274,10 @@ func (svc *Service) handleWatchSideChat(ctx context.Context, caller channel.Call
 				}
 				return
 			}
-			run, sent = mergeRunningAnswer(chat, run)
+			run, sent, epoch = mergeRunningAnswer(chat, run)
+			if run != nil && run.turnID != turn {
+				turn, steps = run.turnID, 0
+			}
 			event := &leapmuxv1.SideChatEvent{Event: &leapmuxv1.SideChatEvent_Snapshot{Snapshot: chat}}
 			fitSideChatSnapshot(event, sender.MaxPayloadBudget())
 			if !sendSideChatEvent(ctx, sender, event) {
@@ -272,7 +285,22 @@ func (svc *Service) handleWatchSideChat(ctx context.Context, caller channel.Call
 			}
 		}
 		if run != nil {
-			text := validPrefix(run.sink.progress().text)
+			for _, step := range run.sink.stepsAfter(steps) {
+				steps++
+				event := &leapmuxv1.SideChatEvent{Event: &leapmuxv1.SideChatEvent_Step{Step: &leapmuxv1.SideChatStep{TurnId: run.turnID, Message: step}}}
+				// A step that no frame can hold must not end the watch of the answer.
+				if budget := sender.MaxPayloadBudget(); budget > 0 && proto.Size(event) > budget {
+					continue
+				}
+				if !sendSideChatEvent(ctx, sender, event) {
+					return
+				}
+			}
+			progress := run.sink.progress()
+			if progress.epoch != epoch {
+				continue
+			}
+			text := validPrefix(progress.text)
 			for sent < len(text) {
 				chunk := text[sent:]
 				if budget := sender.MaxPayloadBudget(); budget > 0 {
@@ -300,19 +328,21 @@ const sideChatDeltaOverhead = 256
 
 // mergeRunningAnswer puts the partial text of run into its turn. It returns no run when the turn of run
 // ended or is not stored yet, and a later snapshot then brings the change.
-func mergeRunningAnswer(chat *leapmuxv1.SideChat, run *sideChatRun) (*sideChatRun, int) {
+func mergeRunningAnswer(chat *leapmuxv1.SideChat, run *sideChatRun) (running *sideChatRun, sent int, epoch uint64) {
 	if run == nil {
-		return nil, 0
+		return nil, 0, 0
 	}
 	for _, turn := range chat.GetTurns() {
 		if turn.GetId() == run.turnID && turn.GetState() == leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING {
-			text := validPrefix(run.sink.progress().text)
+			progress := run.sink.progress()
+			text := validPrefix(progress.text)
+			settings := run.settings()
 			turn.Answer = strings.ToValidUTF8(text, "\uFFFD")
-			turn.Model = run.modelName()
-			return run, len(text)
+			turn.Model, turn.Options = settings.model, settings.options
+			return run, len(text), progress.epoch
 		}
 	}
-	return nil, 0
+	return nil, 0, 0
 }
 
 // validPrefix leaves out an incomplete character at the end, which the next output completes.
@@ -378,6 +408,25 @@ func (svc *Service) handleListSideChats(ctx context.Context, caller channel.Call
 	sendProtoResponse(sender, page)
 }
 
+func (svc *Service) handleListSideChatSteps(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListSideChatStepsRequest, sender channel.ResponseWriter) {
+	owner, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		sendPermissionDenied(sender, sideChatOwnerRefusal)
+		return
+	}
+	page, err := listSideChatSteps(ctx, svc.Queries, owner, req, sender.MaxPayloadBudget())
+	if err != nil {
+		if _, ok := errors.AsType[*rpcStatusError](err); !ok {
+			slog.Error("list the steps of a side chat", "turn_id", req.GetTurnId(), "error", err)
+			sendInternalError(sender, "The Worker could not read the steps.")
+			return
+		}
+		sendStatusError(sender, err)
+		return
+	}
+	sendProtoResponse(sender, page)
+}
+
 // handleStopSideChat ends the run of one turn. It compares the turn ID, so a late stop of an earlier turn
 // leaves the present one alone. A turn that already ended is a success.
 func (svc *Service) handleStopSideChat(ctx context.Context, caller channel.Caller, req *leapmuxv1.StopSideChatRequest, sender channel.ResponseWriter) {
@@ -414,6 +463,7 @@ func (svc *Service) stopSideChatTurn(ctx context.Context, userID userid.UserID, 
 	// The card shows only Stop for such a turn, so Stop must end it.
 	changed, err := svc.Queries.SettleSideChatTurn(ctx, db.SettleSideChatTurnParams{
 		ID: turn.ID, State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_STOPPED,
+		Answer: turn.Answer, Model: turn.Model, Options: turn.Options, StepsTruncated: turn.StepsTruncated,
 		Running: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING,
 	})
 	if err != nil || changed == 0 {

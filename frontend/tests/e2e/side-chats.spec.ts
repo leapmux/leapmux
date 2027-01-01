@@ -1,10 +1,14 @@
 import type { Locator, Page } from '@playwright/test'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { capturePhase2, captureSideChatInlineMedia, captureSideChatsTabMedia } from '../../scripts/site-media/phase2'
+import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { escapeRegExp } from '../../src/lib/regexp'
 import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
 import { chooseInNewTabMenu, openBrowserPageViaUI, pickPageElement } from './helpers/browserTabs'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { readToolCall } from './helpers/providerToolCalls'
 import { sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { askSideChat, expectSideChatAnswers, floatingSideChat } from './helpers/sideChats'
 import { typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
@@ -79,11 +83,36 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   await capturePhase2(viewer, 'side-chat-inline')
   expect(await transcript(), 'a side chat never reaches the transcript').toEqual(transcriptBefore)
 
+  // On a phone, a card between the lines covers the line numbers also, and both halves of a split diff.
+  const desktopSize = page.viewportSize()!
+  const expectFullWidth = (host: Locator) => expect.poll(async () => {
+    const box = await host.boundingBox()
+    return box && box.x >= 0 && box.x + box.width <= 390 ? box.width : 0
+  }).toBeGreaterThan(355)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expectFullWidth(card(page))
+  await visibleOnly(page.getByTestId('diff-mode-split')).click()
+  await expectFullWidth(card(page))
+  await page.setViewportSize(desktopSize)
+  await expect.poll(async () => (await card(page).boundingBox())?.x ?? 0, 'a wide diff keeps the card in its half').toBeGreaterThan(desktopSize.width / 2)
+  await visibleOnly(page.getByTestId('diff-mode-unified')).click()
+
   // 2. Another version hides the card, and Show brings it back.
   await visibleOnly(page.getByTestId('diff-mode-toolbar')).getByRole('button', { name: 'Working', exact: true }).click()
   await expect(card(page)).toHaveCount(0)
   const hidden = visibleOnly(page.getByTestId('review-hidden-side-chats'))
   await expect(hidden).toContainText('1 side chat in another version')
+  // The cards of a source file have the same width on a phone, for a side chat and for a comment.
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const action of ['side-chat-selection-button', 'comment-selection-button']) {
+    await selectLines(page, 4, 5, 'new')
+    await page.getByTestId(action).click()
+    const slot = visibleOnly(page.getByTestId('inline-comment-slot-group'))
+    await expectFullWidth(slot)
+    await slot.getByRole('button', { name: 'Cancel' }).click()
+    await expect(slot).toHaveCount(0)
+  }
+  await page.setViewportSize(desktopSize)
   await hidden.getByRole('button').click()
   await expectSideChatAnswers(card(page), twoAnswers)
   await expect(card(page)).toBeInViewport()
@@ -157,17 +186,40 @@ test('asks about a chat selection, an artifact, and a terminal, and sends a comm
   await selectText(page, bubble, 'exponential backoff')
   const chat = await askAbout(/Retry jitter, message #\d+/, 'exponential backoff', 'Each delay doubles.')
   await capturePhase2(chat, 'side-chat-floating')
+  // The answer made the card higher, and the whole message and the composer are still visible.
+  const [cardBox, messageBox] = [(await chat.boundingBox())!, (await bubble.boundingBox())!]
+  expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(messageBox.y)
+  expect(messageBox.y + messageBox.height).toBeLessThanOrEqual((await composerEditor(page).boundingBox())!.y)
   // An open card is no open menu: the composer still takes text, and the card moves by its title.
   const placed = (await chat.boundingBox())!
   const title = (await chat.getByText('Side Chat', { exact: true }).boundingBox())!
   await page.mouse.move(title.x + 5, title.y + 5)
   await page.mouse.down()
-  await page.mouse.move(title.x - 55, title.y - 35, { steps: 5 })
+  await page.mouse.move(title.x - 55, title.y + 45, { steps: 5 })
   await page.mouse.up()
   await expect.poll(async () => {
     const moved = (await chat.boundingBox())!
     return [Math.round(moved.x - placed.x), Math.round(moved.y - placed.y)]
-  }).toEqual([-60, -40])
+  }).toEqual([-60, 40])
+  // The corner resizes it, and the question field stays at the bottom.
+  const before = (await chat.boundingBox())!
+  await page.mouse.move(before.x + before.width - 6, before.y + before.height - 6)
+  await page.mouse.down()
+  await page.mouse.move(before.x + before.width + 74, before.y + before.height + 24, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => {
+    const resized = (await chat.boundingBox())!
+    const ask = (await chat.getByTestId('side-chat-ask').boundingBox())!
+    return {
+      moved: [Math.round(resized.x - before.x), Math.round(resized.y - before.y)],
+      grown: [Math.round(resized.width - before.width), Math.round(resized.height - before.height)],
+      askAtBottom: resized.y + resized.height - ask.y - ask.height < 24,
+    }
+  }).toEqual({ moved: [0, 0], grown: [80, 30], askAtBottom: true })
+  // The wheel on the title makes it transparent, as for a floating window.
+  await chat.getByText('Side Chat', { exact: true }).hover()
+  await page.mouse.wheel(0, 100)
+  await expect.poll(() => chat.evaluate(element => Number(getComputedStyle(element).opacity))).toBeCloseTo(0.95)
   // Paste into Chat puts the answer into the draft of the agent.
   await chat.getByTestId('side-chat-paste').click()
   await expect(composerEditor(page)).toContainText('Each delay doubles.')
@@ -260,6 +312,81 @@ test('asks from the message menu, a picked Browser element, and the Quake termin
   await expect(tab.getByTestId('side-chats-row').nth(0)).toContainText('button "Plain button" on')
   await expect(tab.getByTestId('side-chats-row').nth(1)).toContainText('Terminal')
   await expect(tab.getByTestId('side-chats-row').nth(2)).toContainText('Planner, message #')
+})
+
+test('shows the steps behind an answer, and answers with another provider, model, and effort', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+  const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+  const { workspaceId } = authenticatedEmptyWorkspace
+  const repo = createGitRepo(dataDir, 'side-chat-steps')
+  commitFile(repo, 'src/backoff.go', 'package retry\n\nconst limit = 10\n', 'Add the limit')
+  const agentId = await openAgentViaAPI(leapmuxServer, workspaceId, repo, { title: 'Retry jitter' })
+  await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+  await tabById(page, agentId).click()
+  await sendScriptedTurn(page, modelScript, { prompt: 'Name the retry policy.', answer: 'The retry policy is full jitter.' })
+  await selectText(page, assistantBubbles(page).filter({ hasText: 'full jitter' }).first(), 'full jitter')
+  await page.getByTestId('side-chat-selection-button').click()
+  const chat = floatingSideChat(page)
+  await expect(chat.getByTestId('side-chat-agent-trigger')).toContainText('About:')
+
+  // 1. A remark and a file read come before the answer.
+  const gate = 'side-chat-steps'
+  await modelScript.queue(
+    { text: 'Let me check the code.', toolCalls: [readToolCall(AgentProvider.CLAUDE_CODE, 'read-limit', join(repo, 'src/backoff.go'))] },
+    { text: 'The limit is 10.', gate },
+  )
+  await askSideChat(chat, 'What is the limit?')
+  await modelScript.waitForGate(gate)
+  await expect(chat.getByTestId('side-chat-activity')).toContainText('src/backoff.go')
+  await expect(chat.getByTestId('side-chat-answer')).toHaveText('')
+  await expect(chat.getByTestId('side-chat-steps-toggle')).toHaveText('2 steps')
+  await modelScript.releaseGate(gate)
+  await expectSideChatAnswers(chat, ['The limit is 10.'])
+  await expect(chat.getByTestId('side-chat-answer')).not.toContainText('Let me check')
+  await expect(chat.getByTestId('side-chat-activity')).toHaveCount(0)
+  const expectSteps = async (host: Locator) => {
+    const toggle = host.getByTestId('side-chat-steps-toggle').first()
+    await expect(toggle).toHaveText('2 steps')
+    await toggle.click()
+    const steps = host.getByTestId('side-chat-step-list').first()
+    await expect(steps).toContainText('Let me check the code.')
+    await expect(steps).toContainText('src/backoff.go')
+    await expect(steps).toContainText('const limit = 10')
+    await expect(steps).not.toContainText('The limit is 10.')
+  }
+  await expectSteps(chat)
+
+  // 2. Another provider answers the follow-up, and the next one keeps it.
+  await chat.getByTestId('launcher-model-picker-trigger').click()
+  const menu = page.locator('[data-testid="launcher-model-picker-menu"]:popover-open')
+  const modelName = 'GPT-5.6-Sol'
+  // The list shows only some models of a provider, and the installed CLI decides which ones.
+  await menu.getByPlaceholder('Search agent or model…').fill(modelName)
+  await menu.getByRole('menuitemradio', { name: modelName }).click()
+  await expect(chat.getByTestId('launcher-model-picker-trigger')).toContainText(modelName)
+  await chat.getByTestId('side-chat-effort-trigger').click()
+  await page.locator('[data-testid="side-chat-effort-popover"]:popover-open').getByTestId('side-chat-effort-low').click()
+  await modelScript.queue({ text: 'Ten attempts.' })
+  await askSideChat(chat, 'How many attempts?')
+  await expectSideChatAnswers(chat, ['The limit is 10.', 'Ten attempts.'])
+  const meta = (host: Locator) => host.getByTestId('side-chat-turn-meta')
+  await expect(meta(chat).nth(1)).toHaveText(new RegExp(`^${escapeRegExp(modelName)} · Low · `))
+  await expect(chat.getByTestId('side-chat-turn-provider')).toHaveCount(1)
+  await modelScript.queue({ text: 'In milliseconds.' })
+  await askSideChat(chat, 'What is the unit?')
+  await expect(meta(chat)).toHaveCount(3)
+  await expect(meta(chat).nth(2)).toContainText(`${modelName} · Low · `)
+  await expect(visibleOnly(page.getByTestId('composer-model-trigger')), 'the agent keeps its own model').not.toContainText(modelName)
+
+  // 3. Everything is still there after a reload.
+  await page.reload()
+  await expect(tabById(page, agentId)).toBeVisible()
+  const tab = await openSideChatsTab(page)
+  await tab.getByTestId('side-chats-row').click()
+  const detail = tab.getByTestId('side-chats-detail')
+  await expectSideChatAnswers(detail, ['The limit is 10.', 'Ten attempts.', 'In milliseconds.'])
+  await expect(meta(detail).nth(1)).toContainText(`${modelName} · Low · `)
+  await expect(detail.getByTestId('launcher-model-picker-trigger')).toContainText(modelName)
+  await expectSteps(detail)
 })
 
 test('shows a sheet and one pane at a time on a phone', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {

@@ -1,4 +1,6 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
+import { axisChipBar } from '~/components/chat/composer/composer.css'
+import { trigger as launcherTrigger } from '~/components/shell/LauncherModelPicker.css'
 import { appUiSurfaceReset } from '~/styles/appUiSurface.css'
 
 export const card = style({
@@ -33,6 +35,8 @@ export const cardFloating = style({
 
 export const header = style({
   display: 'flex',
+  // One half of a split diff on a phone has no room for the title and the buttons in one line.
+  flexWrap: 'wrap',
   alignItems: 'center',
   gap: 'var(--space-2)',
   minWidth: 0,
@@ -44,7 +48,7 @@ export const title = style({ flexShrink: 0 })
 export const collapsedQuestion = style({
   color: 'var(--muted-foreground)',
   minWidth: 0,
-  flex: '1 1 auto',
+  flex: '1 1 0',
 })
 
 export const headerActions = style({
@@ -120,7 +124,7 @@ export const turn = style({
 
 export const question = style({
   alignSelf: 'stretch',
-  marginInlineStart: 'var(--space-12)',
+  marginInlineStart: 'min(var(--space-12), 15%)',
   padding: 'var(--space-1) var(--space-3)',
   borderRadius: 'var(--radius-large)',
   backgroundColor: 'var(--muted)',
@@ -138,6 +142,8 @@ export const turnFooter = style({
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-8)',
 })
+
+export const provider = style({ display: 'inline-flex', flexShrink: 0 })
 
 export const turnActions = style({
   display: 'flex',
@@ -165,9 +171,6 @@ export const composer = style({
   minWidth: 0,
 })
 
-/** The pane above the composer puts the buttons beside the editor. */
-export const composerRow = style({ flexDirection: 'row', alignItems: 'flex-end' })
-
 export const editor = style({ flex: '1 1 auto', minWidth: 0 })
 
 export const footer = style({
@@ -178,6 +181,11 @@ export const footer = style({
   flexShrink: 0,
   minWidth: 0,
 })
+
+/** The menus have the border of the picker beside them. */
+export const menus = style({ display: 'contents' })
+
+globalStyle(`${menus} .${launcherTrigger}, ${menus} .${axisChipBar}`, { border: '1px solid var(--border)', minWidth: 0 })
 
 export const footerActions = style({
   display: 'flex',

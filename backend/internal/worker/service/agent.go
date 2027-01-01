@@ -103,6 +103,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// These two write nothing, and Shutdown must not wait for an open watch.
 	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceWatchSideChatProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleWatchSideChat)
 	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleListSideChats)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceListSideChatStepsProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleListSideChatSteps)
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceReconcileAgentMessagesProcedure, svc.reconcileAgentMessages)
 	registerAgentInputQueueHandlers(d, svc)
 	registerAgentSearchHandlers(d, svc)

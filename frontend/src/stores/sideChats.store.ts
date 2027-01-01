@@ -3,8 +3,8 @@ import type { Accessor, Setter } from 'solid-js'
 import type { SideChatWatch, SideChatWatchHandlers } from '~/api/workerRpc'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionSource } from '~/components/common/selectionDestination'
-import type { SideChatAgent, SideChatAgentRequest, SideChatAgents } from '~/components/shell/sideChatTarget'
-import type { AskSideChatRequestSchema, SideChat, SideChatEvent, SideChatSource, SideChatTurn } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { SideChatAgent, SideChatAgentRequest, SideChatAgents, SideChatSettings } from '~/components/shell/sideChatTarget'
+import type { AgentChatMessage, AskSideChatRequestSchema, ListSideChatStepsResponse, SideChat, SideChatEvent, SideChatSource, SideChatTurn } from '~/generated/proto/leapmux/v1/agent_pb'
 import { Code } from '@connectrpc/connect'
 import { createSignal, onCleanup, untrack } from 'solid-js'
 import { SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -13,6 +13,7 @@ import { createStableContext } from '~/lib/createStableContext'
 import { createLogger } from '~/lib/logger'
 import { createExponentialBackoff } from '~/lib/retry'
 import { isRefusedInput } from '~/lib/sendAgentInput'
+import { shallowEqual } from '~/lib/shallowEqual'
 import { WORKER_STREAM_RECONNECT_BACKOFF } from '~/lib/workerPrivateEvents'
 
 const log = createLogger('sideChats')
@@ -24,18 +25,44 @@ export interface SideChatPosition {
   top: number
 }
 
+/** What a new floating card must leave visible. All rectangles are in the viewport. */
+export interface SideChatAnchor {
+  selection: DOMRect
+  /** The whole quoted content, such as the message of a selection. Absent when it is the selection. */
+  content?: DOMRect | undefined
+  /** The bottom edge of the quoted surface, such as the top of the composer below a chat. */
+  bottomLimit?: number | undefined
+}
+
+/**
+ * The place that the layer chose for a card. The card keeps one edge, and grows from it up to `maxHeight`, so
+ * that it never grows over the quoted text.
+ */
+export type SideChatSpot = { left: number, maxHeight: number } & ({ top: number, bottom?: undefined } | { bottom: number, top?: undefined })
+
+/** The size that the user gave a floating card. Without a height, the card grows with its text. */
+export interface SideChatSize {
+  width: number
+  height?: number | undefined
+}
+
 /** Where a card shows. */
 export type SideChatPlacement
   = | { kind: 'composer', agentId: string }
     | { kind: 'code' }
     | {
       kind: 'floating'
-      /** The rectangle of the selection, in the viewport. */
-      anchorRect: DOMRect | undefined
+      anchor: SideChatAnchor | undefined
       /** The open modal dialog that holds the source. Everything outside it is inert. */
       dialog: HTMLDialogElement | undefined
-      /** Where the card is. The layer sets it once, beside the selection, and then the user can move the card. */
+      /** Where the layer put the card when it opened. */
+      spot?: SideChatSpot | undefined
+      /** Where the user put the card. It wins over `spot`. */
       position?: SideChatPosition | undefined
+      /** Absent until the user resizes the card. */
+      size?: SideChatSize | undefined
+      /** From the mouse wheel on the title bar. Absent means opaque. */
+      opacity?: number | undefined
     }
 
 export interface SideChatCard {
@@ -80,10 +107,16 @@ export interface SideChatConversation {
   deleted: boolean
   /** The last snapshot with the text that came after it. */
   chat: SideChat | undefined
+  /** What the helper of the running turn did so far. They stay after the end until another turn runs. */
+  steps: { turnId: string, messages: readonly AgentChatMessage[] } | undefined
+  /** The turns whose steps the user opened. Each copy of a card shows the same, also after the layout changed. */
+  openSteps: ReadonlySet<string>
   /** The text that the user did not send. */
   question: string
-  /** The choice in **Ask:**. Undefined means the automatic choice. */
+  /** The choice in **About:**. Undefined means the automatic choice. */
   agentId: string | undefined
+  /** The model and the effort that the user chose for the next question. */
+  choice: SideChatSettings | undefined
   sent: SentQuestion | undefined
   /** Why the last question failed before it had a turn. */
   failure: string | undefined
@@ -106,6 +139,8 @@ export interface SideChatsStoreDeps {
   generateId: () => string
   ask: (workerId: string, request: SentQuestion['request']) => Promise<unknown>
   stop: (workerId: string, request: { chatId: string, turnId: string }) => Promise<unknown>
+  /** One page of the saved steps behind an answer. */
+  steps: (workerId: string, request: { chatId: string, turnId: string, afterOrdinal: number }, signal: AbortSignal) => Promise<Pick<ListSideChatStepsResponse, 'messages' | 'hasMore'>>
   watch: (workerId: string, chatId: string, handlers: SideChatWatchHandlers) => SideChatWatch
   notify: (message: string) => void
 }
@@ -135,6 +170,14 @@ function originOf(source: SideChatSource | undefined): SelectionSource {
 
 function applyDelta(chat: SideChat, turnId: string, text: string): SideChat {
   return { ...chat, turns: chat.turns.map(turn => turn.id === turnId ? { ...turn, answer: turn.answer + text } : turn) }
+}
+
+function sameSettings(a: SideChatSettings, b: SideChatSettings) {
+  return a.provider === b.provider && shallowEqual(a.options, b.options)
+}
+
+function sentSettings({ request }: SentQuestion): SideChatSettings | undefined {
+  return request.provider ? { provider: request.provider, options: request.options ?? {} } : undefined
 }
 
 interface Entry {
@@ -230,6 +273,13 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
         ...(chat.turns.some(turn => turn.id === conversation.sent?.request.turnId) ? { sent: undefined } : {}),
       })
     }
+    else if (event.event.case === 'step' && event.event.value.message) {
+      const { turnId, message } = event.event.value
+      const known = conversation.steps?.turnId === turnId ? conversation.steps.messages : []
+      // A new watch sends the steps from the first one again.
+      if (message.seq > (known.at(-1)?.seq ?? 0n))
+        patch(id, { steps: { turnId, messages: [...known, message] } })
+    }
     else if (event.event.case === 'textDelta' && conversation.chat) {
       patch(id, { chat: applyDelta(conversation.chat, event.event.value.turnId, event.event.value.text) })
     }
@@ -292,12 +342,39 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     return chosen ?? deps.agents.resolve(request)
   }
 
+  /** What answers the next question, and while one is on its way, what answers that one. */
+  function settings(id: string): SideChatSettings | undefined {
+    const conversation = get(id)
+    if (!conversation)
+      return undefined
+    const agent = target(id)
+    const last = conversation.chat?.turns.at(-1)
+    // A follow-up keeps the settings of the last answer. Another agent brings its own.
+    const repeated = last && last.agentId === agent?.agentId
+      ? { provider: last.agentProvider, options: last.options }
+      : undefined
+    const { sent } = conversation
+    return (sent ? sentSettings(sent) : conversation.choice) ?? repeated ?? agent?.settings
+  }
+
+  /** What the request says about the settings. The Worker knows the ones of the agent itself. */
+  function requestedSettings(id: string, agent: SideChatAgent): Pick<SentQuestion['request'], 'provider' | 'options'> {
+    const wanted = untrack(() => settings(id))
+    return wanted === undefined || (agent.answers && agent.settings !== undefined && sameSettings(wanted, agent.settings))
+      ? {}
+      : { provider: wanted.provider, options: { ...wanted.options } }
+  }
+
   async function deliver(id: string, sent: SentQuestion): Promise<void> {
     patch(id, { sent: { ...sent, state: 'inFlight' }, failure: undefined })
+    const chosen = peek(id)?.choice
     /** A snapshot can answer first, and the user can ask again after it. */
     const isCurrent = () => peek(id)?.sent?.request.turnId === sent.request.turnId
     const accept = () => {
       patch(id, { saved: true })
+      // The next question starts with what this one used, unless the user already chose again.
+      if (peek(id)?.choice === chosen)
+        patch(id, { choice: undefined })
       if (isCurrent())
         patch(id, { sent: { ...sent, state: 'accepted' } })
       ensureWatch(id)
@@ -331,7 +408,8 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     if (!conversation || conversation.sent || conversation.deleted || !text || runningTurn(conversation))
       return false
     const agent = untrack(() => target(id))
-    if (!agent)
+    // Without settings, the Worker did not list yet which provider can answer.
+    if (!agent || untrack(() => settings(id)) === undefined)
       return false
     const workerId = conversation.workerId ?? agent.workerId
     const sent: SentQuestion = {
@@ -343,6 +421,7 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
         turnId: deps.generateId(),
         agentId: agent.agentId,
         question: text,
+        ...requestedSettings(id, agent),
         ...(conversation.saved ? {} : { create: { workspaceId: conversation.workspaceId ?? '', source: conversation.source! } }),
       },
     }
@@ -424,8 +503,11 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     saved: false,
     deleted: false,
     chat: undefined,
+    steps: undefined,
+    openSteps: new Set(),
     question: '',
     agentId: undefined,
+    choice: undefined,
     sent: undefined,
     failure: undefined,
     commentDraft: undefined,
@@ -557,6 +639,30 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     get,
     agents,
     target,
+    settings,
+    setChoice: (id: string, choice: SideChatSettings) => {
+      if (!peek(id)?.sent)
+        patch(id, { choice })
+    },
+    toggleSteps: (id: string, turnId: string) => {
+      const openSteps = new Set(peek(id)?.openSteps)
+      if (!openSteps.delete(turnId))
+        openSteps.add(turnId)
+      patch(id, { openSteps })
+    },
+    /** Every saved step of an answer, in order. */
+    loadSteps: async (id: string, turnId: string, signal: AbortSignal): Promise<AgentChatMessage[]> => {
+      const workerId = peek(id)?.workerId
+      const messages: AgentChatMessage[] = []
+      for (let more = workerId !== undefined; more;) {
+        const page = await deps.steps(workerId!, { chatId: id, turnId, afterOrdinal: Number(messages.at(-1)?.seq ?? 0n) }, signal)
+        messages.push(...page.messages)
+        more = page.hasMore && page.messages.length > 0 && !signal.aborted
+      }
+      return messages
+    },
+    /** Whether a side chat can be about the agent. */
+    acceptsAgent: deps.agents.accepts,
     /** The agent that would answer a new question. */
     resolveAgent: (request: SideChatAgentRequest) => deps.agents.resolve(request),
     open,
@@ -599,7 +705,10 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
         patchCard(id, { wantsFocus: false })
       return wanted
     },
+    settle: (id: string, spot: SideChatSpot) => patchFloating(id, { spot }),
     move: (id: string, position: SideChatPosition) => patchFloating(id, { position }),
+    setOpacity: (id: string, opacity: number) => patchFloating(id, { opacity }),
+    resize: (id: string, position: SideChatPosition, size: SideChatSize) => patchFloating(id, { position, size }),
     /** The dialog of a card closed, so the card moves to the page. */
     leaveDialog: (id: string) => patchFloating(id, { dialog: undefined }),
     keepText: (id: string) => patch(id, { discard: undefined }),

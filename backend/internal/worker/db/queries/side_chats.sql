@@ -32,8 +32,8 @@ DELETE FROM side_chats WHERE last_asked_at < sqlc.arg(cutoff)
 RETURNING id, user_id, workspace_id;
 
 -- name: CreateSideChatTurn :exec
-INSERT INTO side_chat_turns (id, chat_id, ordinal, agent_id, agent_title, agent_provider, question, state, asked_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO side_chat_turns (id, chat_id, ordinal, agent_id, agent_title, agent_provider, options, requested_options, question, state, asked_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetSideChatTurn :one
 SELECT t.* FROM side_chat_turns AS t
@@ -57,7 +57,8 @@ SELECT CAST(COALESCE(MAX(ordinal), 0) AS INTEGER) AS ordinal FROM side_chat_turn
 -- A turn ends once. The WHERE keeps the first result.
 UPDATE side_chat_turns
 SET state = sqlc.arg(state), answer = sqlc.arg(answer), failure = sqlc.arg(failure),
-    model = sqlc.arg(model), duration_ms = sqlc.arg(duration_ms)
+    model = sqlc.arg(model), options = sqlc.arg(options), steps_truncated = sqlc.arg(steps_truncated),
+    duration_ms = sqlc.arg(duration_ms)
 WHERE id = sqlc.arg(id) AND state = sqlc.arg(running);
 
 -- name: FailRunningSideChatTurns :execrows
@@ -67,3 +68,30 @@ WHERE state = sqlc.arg(running);
 -- name: FailRunningTurnsOfSideChat :exec
 UPDATE side_chat_turns SET state = sqlc.arg(failed), failure = sqlc.arg(failure)
 WHERE chat_id = sqlc.arg(chat_id) AND state = sqlc.arg(running);
+
+-- CreateSideChatStep stores nothing for a turn that ended or that the user deleted.
+-- name: CreateSideChatStep :execrows
+INSERT INTO side_chat_steps (turn_id, ordinal, span_id, message)
+SELECT t.id, CAST(sqlc.arg(ordinal) AS INTEGER), CAST(sqlc.arg(span_id) AS TEXT), CAST(sqlc.arg(message) AS BLOB)
+FROM side_chat_turns AS t
+WHERE t.id = sqlc.arg(turn_id) AND t.state = sqlc.arg(running);
+
+-- name: DeleteSideChatStep :exec
+DELETE FROM side_chat_steps WHERE turn_id = ? AND ordinal = ?;
+
+-- name: ListSideChatSteps :many
+SELECT ordinal, message FROM side_chat_steps
+WHERE turn_id = sqlc.arg(turn_id) AND ordinal > sqlc.arg(after_ordinal)
+ORDER BY ordinal
+LIMIT sqlc.arg(page_size);
+
+-- CountSideChatSteps counts the request and the result of one tool call once.
+-- name: CountSideChatSteps :many
+SELECT s.turn_id, COUNT(DISTINCT CASE WHEN s.span_id = '' THEN '#' || s.ordinal ELSE s.span_id END) AS steps
+FROM side_chat_steps AS s
+JOIN side_chat_turns AS t ON t.id = s.turn_id
+WHERE t.chat_id = ?
+GROUP BY s.turn_id;
+
+-- name: GetLastSideChatTurnSettings :one
+SELECT agent_provider, options FROM side_chat_turns WHERE chat_id = ? ORDER BY ordinal DESC LIMIT 1;

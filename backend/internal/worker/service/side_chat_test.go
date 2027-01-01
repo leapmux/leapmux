@@ -88,8 +88,14 @@ type sideChatFixture struct {
 
 func newSideChatFixture(t *testing.T, opts ...setupOption) *sideChatFixture {
 	t.Helper()
+	return newSideChatFixtureOf(t, []v1.AgentProvider{v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}, opts...)
+}
+
+// newSideChatFixtureOf offers several providers. The agent "source" is one of Claude Code.
+func newSideChatFixtureOf(t *testing.T, providers []v1.AgentProvider, opts ...setupOption) *sideChatFixture {
+	t.Helper()
 	f := &sideChatFixture{t: t, helpers: make(chan *sideChatTestHelper, 16)}
-	registry := sideChatTestRegistry(t, func(launch context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	registry := sideChatTestRegistry(t, providers, func(launch context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
 		f.starts.Add(1)
 		helper := &sideChatTestHelper{RunningAgent: agenttest.NewRunningAgent("isolated"), launch: launch, opts: opts, sink: sink, prompt: make(chan string, 1)}
 		if f.prepare != nil {
@@ -218,6 +224,14 @@ func (f *sideChatFixture) watch(chatID string) sideChatWatch {
 	f.t.Helper()
 	writer := newTestWriter()
 	return sideChatWatch{writer: writer, done: f.watchOn(writer, chatID)}
+}
+
+// seedAgentOf stores another agent that a question can be about.
+func (f *sideChatFixture) seedAgentOf(id string, provider v1.AgentProvider) {
+	f.t.Helper()
+	_, err := f.svc.DB.ExecContext(f.t.Context(), "INSERT INTO agents(id, working_dir, agent_provider) VALUES (?, '/workspace', ?)", id, provider)
+	require.NoError(f.t, err)
+	seedSideChatAgentCreation(f.t, f.svc, id, "user-1", f.svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
 }
 
 // replay applies the frames as the app does: a snapshot replaces the chat, and a delta grows its turn.
@@ -526,7 +540,7 @@ func TestSideChatStoresNoTurnThatAnotherRequestStored(t *testing.T) {
 	// The same request passed its first look for the turn before the turn was there, and its admission after the run.
 	agentRow, err := f.svc.getAgentByID(t.Context(), "source")
 	require.NoError(t, err)
-	chat, err := f.svc.storeSideChatTurn(t.Context(), sideChatAsk{owner: "user-1", req: first, question: "question"}, agentRow, f.svc.Clock.Now())
+	chat, err := f.svc.storeSideChatTurn(t.Context(), sideChatAsk{owner: "user-1", req: first, question: "question"}, agentRow, agentRow.AgentProvider, sideChatRunSettings{}, f.svc.Clock.Now())
 	require.NoError(t, err)
 	assert.Nil(t, chat)
 	assert.Equal(t, before, f.turn("turn"))
@@ -1318,12 +1332,16 @@ func TestSideChatPublishesItsChanges(t *testing.T) {
 	f.awaitEnd("turn-2")
 }
 
-func sideChatTestRegistry(t *testing.T, start agent.StartFunc) *agent.Registry {
+func sideChatTestRegistry(t *testing.T, providers []v1.AgentProvider, start agent.StartFunc) *agent.Registry {
 	t.Helper()
-	reg, ok := testRegistry.Registration(v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	require.True(t, ok)
-	reg.Start = start
-	registry, err := agent.NewRegistry(reg)
+	var regs []agent.Registration
+	for _, provider := range providers {
+		reg, ok := testRegistry.Registration(provider)
+		require.True(t, ok)
+		reg.Start = start
+		regs = append(regs, reg)
+	}
+	registry, err := agent.NewRegistry(regs...)
 	require.NoError(t, err)
 	return registry
 }

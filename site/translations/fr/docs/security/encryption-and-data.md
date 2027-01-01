@@ -3,7 +3,7 @@ title: "Chiffrement et données"
 description: "Les données stockées sur le Hub, sur un Worker et dans le navigateur, ce que LeapMux chiffre, la protection du fichier de clés et le renouvellement des clés."
 type: docs
 weight: 4
-source_blob: 0cca0ac9b92461919b75dee64593e0386a701ac9
+source_blob: a6316671d1cdc125a9e3a5416656cc793b7c37d6
 ---
 
 Cette page répertorie les données que LeapMux stocke sur un disque, indique comment chaque élément est protégé et montre comment changer les clés d’un Hub. Pour les données qui transitent par le Hub, consultez la page [Modèle de confiance](/docs/security/trust-model/).
@@ -53,7 +53,7 @@ Deux secrets à usage unique ont un condensat sans pepper (SHA-256) : le lien d
 
 | Données | Fichier | Protection |
 | --- | --- | --- |
-| Conversations, discussions parallèles avec le texte que vous avez sélectionné, sortie des terminaux, artefacts, enregistrements des worktrees, données d’utilisation, liste des machines SSH, titres de **tous** vos espaces de travail et totalité de la mémoire partagée | `worker.db` dans le répertoire de données | Non chiffrés. Seul le compte du Worker peut lire le fichier (mode `0600`). |
+| Conversations, discussions parallèles avec le texte que vous avez sélectionné et les étapes qui ont mené à chaque réponse, sortie des terminaux, artefacts, enregistrements des worktrees, données d’utilisation, liste des machines SSH, titres de **tous** vos espaces de travail et totalité de la mémoire partagée | `worker.db` dans le répertoire de données | Non chiffrés. Seul le compte du Worker peut lire le fichier (mode `0600`). |
 | La clé du Worker et ses identifiants d’accès au Hub | `credentials.json` dans le répertoire de données | Non chiffrés, mode `0600`. Traitez ce fichier comme un mot de passe. |
 | Les mêmes secrets, tant qu’un enregistrement n’est pas terminé | `pending-registration.json` dans le répertoire d’état | Non chiffrés, mode `0600`. LeapMux supprime le fichier lorsque l’enregistrement est terminé ou lorsque le Hub refuse l’enregistrement. |
 

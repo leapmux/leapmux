@@ -10,6 +10,7 @@ import type { ToolbarPlacementTarget, ToolbarTarget } from './SelectionToolbar'
 import type { ToolbarAnchor } from './selectionToolbarPlacement'
 import type { LineRange } from '~/lib/linkFragments'
 import { createEffect, createSignal, onCleanup, onMount, untrack, useContext } from 'solid-js'
+import { boundingBox } from '~/lib/boundingBox'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import {
   escapeMarkdownProse,
@@ -80,6 +81,8 @@ export interface SelectedLineExcerpt {
   getText: () => string
   language: string
   anchorRect: () => DOMRect | null
+  /** The place of all selected lines. `anchorRect` is the last one only. */
+  linesRect?: (() => DOMRect | undefined) | undefined
   /** True when a capture-phase `mousedown` path inside the wrapper should keep the line selection alive (e.g. gutter Shift+clicks). */
   preserveOnMouseDown?: ((path: readonly EventTarget[]) => boolean) | undefined
   onClear?: (() => void) | undefined
@@ -455,11 +458,11 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         showWarnToast(result.refusal)
       return target !== undefined && commentContext?.()?.start(target) === true
     }
-    const rect = untrack(toolbarTarget)?.rects.at(-1)
+    const rects = untrack(toolbarTarget)?.rects ?? []
     return sideChatContext?.()?.start({
       anchor: target?.anchor,
       excerpt: target?.quotedHunk || excerpt,
-      rect: rect && new DOMRect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top),
+      rect: activeSource() === 'lines' ? props.selectedLineExcerpt?.linesRect?.() ?? boundingBox(rects) : boundingBox(rects),
       element: wrapperRef,
     }) === true
   }

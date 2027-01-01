@@ -15,6 +15,7 @@ import { DiffView } from '~/components/chat/diff'
 import { diffTruncationNotice } from '~/components/chat/diff/diffStyles.css'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { boundingBox } from '~/lib/boundingBox'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
@@ -101,6 +102,10 @@ export function VersionDiffView(props: {
       getText: () => staticExcerpt.text,
       language: staticExcerpt.language,
       anchorRect: () => diffGutterCell(diffRoot, staticRange.end, endSide)?.getBoundingClientRect() ?? null,
+      linesRect: () => boundingBox([
+        diffGutterCell(diffRoot, staticRange.start, staticRange.side),
+        diffGutterCell(diffRoot, staticRange.end, endSide),
+      ].flatMap(cell => cell?.getBoundingClientRect() ?? [])),
       preserveOnMouseDown: isCodeGutterEventPath,
       onClear: () => setSelectedLines(null),
     }

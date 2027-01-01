@@ -1,21 +1,21 @@
 import type { Component, JSX } from 'solid-js'
-import type { SideChatPosition } from '~/stores/sideChats.store'
-import { createEffect, createMemo, createSignal, For, on, onCleanup, untrack, useContext } from 'solid-js'
+import type { ResizeDir, ResizeRect } from '~/components/shell/ResizeHandles'
+import type { SideChatPosition, SideChatSpot } from '~/stores/sideChats.store'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { createTopLayerPopover, measurePopoverSize, setTopLayerPopover, supportsTopLayerPopover } from '~/components/common/topLayerPopover'
+import { ResizeHandles, resizeRect } from '~/components/shell/ResizeHandles'
+import { clampWindowOpacity, opacityWheelStep } from '~/components/shell/windowOpacity'
 import { useWindowPointerDrag } from '~/components/shell/windowPointerDrag'
 import { clamp } from '~/lib/clamp'
-import { calcPopoverPosition } from '~/lib/popoverPosition'
 import { readViewportRect, subscribeVisualViewport } from '~/lib/visualViewport'
 import { SideChatsContext } from '~/stores/sideChats.store'
 import { SideChatCard } from './SideChatCard'
 import * as css from './SideChatFloatingLayer.css'
+import { SIDE_CHAT_GAP_PX, SIDE_CHAT_MAX_HEIGHT_PX, SIDE_CHAT_MIN_SIZE, sideChatSpot } from './sideChatPlacement'
 
-/** The gap between a selection and its card, and between a card and the edge of the viewport. */
-const GAP_PX = 8
 const CASCADE_PX = 24
 const KEY_STEP_PX = 16
-const MAX_HEIGHT_PX = 560
 const SHEET_HEIGHT_RATIO = 0.7
 /** The expected size before the first layout of a card. */
 const FALLBACK_SIZE = { width: css.SIDE_CHAT_CARD_WIDTH, height: 220 }
@@ -37,53 +37,67 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
   const store = useContext(SideChatsContext)
   const drag = useWindowPointerDrag()
   const [element, setElement] = createSignal<HTMLDivElement>()
-  const [shown, setShown] = createSignal<SideChatPosition & { maxHeight: number }>({ left: GAP_PX, top: GAP_PX, maxHeight: MAX_HEIGHT_PX })
+  const [shown, setShown] = createSignal<SideChatPosition & { maxHeight: number, width?: number, height?: number | undefined }>({ left: SIDE_CHAT_GAP_PX, top: SIDE_CHAT_GAP_PX, maxHeight: SIDE_CHAT_MAX_HEIGHT_PX })
   const card = () => store?.get(props.chatId)?.card
   const placement = createMemo(() => {
     const current = card()?.placement
     return current?.kind === 'floating' ? current : undefined
   })
   const dialog = createMemo(() => placement()?.dialog)
+  /** The size that the user gave the card, within the viewport. A collapsed card shows only its title bar. */
+  const chosenSize = () => {
+    const size = placement()?.size
+    if (!size)
+      return undefined
+    const viewport = readViewportRect()
+    return {
+      width: Math.min(size.width, viewport.right - viewport.left - 2 * SIDE_CHAT_GAP_PX),
+      height: size.height === undefined || card()?.collapsed
+        ? undefined
+        : Math.min(size.height, viewport.bottom - viewport.top - 2 * SIDE_CHAT_GAP_PX),
+    }
+  }
 
   /** Keeps the whole card in the visible part of the page. */
-  const fit = (position: SideChatPosition): SideChatPosition => {
+  const fit = (position: SideChatPosition, height?: number): SideChatPosition => {
     const viewport = readViewportRect()
-    const size = measurePopoverSize(element(), FALLBACK_SIZE)
+    // The chosen size is not on the screen yet when the user resizes the card.
+    const measured = measurePopoverSize(element(), FALLBACK_SIZE)
+    const chosen = chosenSize()
+    const size = { width: chosen?.width ?? measured.width, height: height ?? chosen?.height ?? measured.height }
     const within = (value: number, length: number, start: number, end: number) =>
-      clamp(value, start + GAP_PX, Math.max(start + GAP_PX, end - length - GAP_PX))
+      clamp(value, start + SIDE_CHAT_GAP_PX, Math.max(start + SIDE_CHAT_GAP_PX, end - length - SIDE_CHAT_GAP_PX))
     return {
       left: within(position.left, size.width, viewport.left, viewport.right),
       top: within(position.top, size.height, viewport.top, viewport.bottom),
     }
   }
 
-  /** The place beside the selection, moved when another card is exactly there. */
-  const firstPosition = (el: HTMLElement): SideChatPosition => {
+  /** The first place of the card, moved when another card is exactly there. */
+  const firstSpot = (el: HTMLElement): SideChatSpot => {
     const viewport = readViewportRect()
     const size = measurePopoverSize(el, FALLBACK_SIZE)
-    const rect = placement()?.anchorRect
-    let position = fit(rect
-      ? calcPopoverPosition(rect, el, { placement: 'beside', offset: GAP_PX })
-      : {
-          left: (viewport.left + viewport.right - size.width) / 2,
-          top: viewport.top + (viewport.bottom - viewport.top - size.height) / 3,
-        })
+    let spot = sideChatSpot(placement()?.anchor, size, viewport)
     const others = (store?.floating() ?? [])
       .filter(other => other.id !== props.chatId)
-      .map(other => other.card?.placement.kind === 'floating' ? other.card.placement.position : undefined)
-    while (others.some(other => other?.left === position.left && other.top === position.top)) {
-      const next = fit({ left: position.left + CASCADE_PX, top: position.top + CASCADE_PX })
-      // The corner of the viewport stops the cascade.
-      if (next.left === position.left && next.top === position.top)
+      .flatMap(({ card: other }) => other?.placement.kind === 'floating' && !other.placement.position ? other.placement.spot ?? [] : [])
+    while (others.some(other => other.left === spot.left && other.top === spot.top && other.bottom === spot.bottom)) {
+      // The cascade goes away from the quoted text, and each card stays large enough to use.
+      const maxHeight = spot.maxHeight - CASCADE_PX
+      if (maxHeight < SIDE_CHAT_MIN_SIZE.height)
         break
-      position = next
+      const left = Math.min(spot.left + CASCADE_PX, viewport.right - size.width - SIDE_CHAT_GAP_PX)
+      spot = spot.bottom === undefined
+        ? { left, top: spot.top + CASCADE_PX, maxHeight }
+        : { left, bottom: spot.bottom - CASCADE_PX, maxHeight }
     }
-    return position
+    return spot
   }
 
   const place = () => untrack(() => {
     const el = element()
-    if (!el || !placement())
+    const current = placement()
+    if (!el || !current)
       return
     const viewport = readViewportRect()
     const height = viewport.bottom - viewport.top
@@ -93,19 +107,44 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
       setShown({ left: viewport.left, top: viewport.bottom - Math.min(size.height, maxHeight), maxHeight })
       return
     }
-    let position = placement()?.position
-    if (!position) {
-      position = firstPosition(el)
-      store?.move(props.chatId, position)
+    const available = height - 2 * SIDE_CHAT_GAP_PX
+    if (current.position) {
+      const size = chosenSize()
+      setShown({ ...fit(current.position), ...size, maxHeight: size?.height === undefined ? Math.min(SIDE_CHAT_MAX_HEIGHT_PX, available) : available })
+      return
     }
-    setShown({ ...fit(position), maxHeight: Math.min(MAX_HEIGHT_PX, height - 2 * GAP_PX) })
+    const spot = current.spot ?? firstSpot(el)
+    if (!current.spot)
+      store?.settle(props.chatId, spot)
+    const maxHeight = Math.min(spot.maxHeight, available)
+    const shownHeight = Math.min(measurePopoverSize(el, FALLBACK_SIZE).height, maxHeight)
+    setShown({ ...fit({ left: spot.left, top: spot.top ?? spot.bottom - shownHeight }, shownHeight), maxHeight })
   })
 
   const moveTo = (position: SideChatPosition) => store?.move(props.chatId, fit(position))
 
+  /** Resizes the card from `start`, and stops the moved edges at the viewport. */
+  const resizeFrom = (dir: ResizeDir, start: ResizeRect, dx: number, dy: number) => {
+    const viewport = readViewportRect()
+    const rect = resizeRect(dir, start, dx, dy, SIDE_CHAT_MIN_SIZE)
+    const left = Math.max(rect.left, viewport.left + SIDE_CHAT_GAP_PX)
+    const top = Math.max(rect.top, viewport.top + SIDE_CHAT_GAP_PX)
+    const right = Math.min(rect.left + rect.width, viewport.right - SIDE_CHAT_GAP_PX)
+    const bottom = Math.min(rect.top + rect.height, viewport.bottom - SIDE_CHAT_GAP_PX)
+    store?.resize(props.chatId, { left, top }, {
+      width: right - left,
+      // A side handle keeps the height free, so that the card still grows with its text.
+      height: dir === 'e' || dir === 'w' ? placement()?.size?.height : bottom - top,
+    })
+  }
+  const shownRect = (): ResizeRect => {
+    const { left, top } = shown()
+    return { left, top, ...measurePopoverSize(element(), FALLBACK_SIZE) }
+  }
+
   createTopLayerPopover({ element, visible: () => true, place })
   onCleanup(subscribeVisualViewport(place))
-  createEffect(on([() => placement()?.position, () => props.phone], place, { defer: true }))
+  createEffect(on([() => placement()?.position, () => placement()?.size, () => card()?.collapsed, () => props.phone], place, { defer: true }))
   // The top layer has no z-index, so the card that enters last is above the others.
   createEffect(on(() => card()?.order, () => {
     const el = element()
@@ -141,11 +180,45 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
       onMove: move => moveTo({ left: left + move.clientX - clientX, top: top + move.clientY - clientY }),
     })
   }
+  // A `wheel` listener of JSX is passive, and a passive listener cannot stop the page from scrolling.
+  createEffect(() => {
+    const el = element()
+    if (!el || props.phone)
+      return
+    const onWheel = (event: WheelEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (!target?.closest('[data-side-chat-header]'))
+        return
+      event.preventDefault()
+      const step = opacityWheelStep(event)
+      if (step !== 0)
+        store?.setOpacity(props.chatId, clampWindowOpacity((placement()?.opacity ?? 1) + step))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    onCleanup(() => el.removeEventListener('wheel', onWheel))
+  })
+  const onResizeStart = (dir: ResizeDir, event: PointerEvent) => {
+    if (event.button !== 0)
+      return
+    // Without this, the drag selects the text of the card.
+    event.preventDefault()
+    const start = shownRect()
+    const { clientX, clientY } = event
+    drag.start({
+      coalesce: true,
+      onMove: move => resizeFrom(dir, start, move.clientX - clientX, move.clientY - clientY),
+    })
+  }
   const onKeyDown = (event: KeyboardEvent) => {
     const step = ARROW_STEPS[event.key]
-    if (!step || props.phone || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !isOnHeader(event))
+    if (!step || props.phone || event.altKey || event.ctrlKey || event.metaKey || !isOnHeader(event))
       return
     event.preventDefault()
+    if (event.shiftKey) {
+      if (!card()?.collapsed)
+        resizeFrom(step.left === 0 ? 's' : 'e', shownRect(), step.left, step.top)
+      return
+    }
     const { left, top } = shown()
     moveTo({ left: left + step.left, top: top + step.top })
   }
@@ -159,15 +232,22 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
         popover={supportsTopLayerPopover() ? 'manual' : undefined}
         data-side-chat-card=""
         data-testid="side-chat-floating"
+        data-fixed-height={shown().height === undefined ? undefined : ''}
         style={{
           'left': `${shown().left}px`,
           'top': `${shown().top}px`,
           'max-height': `${shown().maxHeight}px`,
+          'opacity': props.phone ? undefined : placement()?.opacity,
+          'width': shown().width === undefined ? undefined : `${shown().width}px`,
+          'height': shown().height === undefined ? undefined : `${shown().height}px`,
         }}
         onPointerDown={onPointerDown}
         onKeyDown={onKeyDown}
       >
         <SideChatCard chatId={props.chatId} variant="floating" />
+        <Show when={!props.phone && !card()?.collapsed}>
+          <ResizeHandles onStart={onResizeStart} />
+        </Show>
       </div>
     </Portal>
   )

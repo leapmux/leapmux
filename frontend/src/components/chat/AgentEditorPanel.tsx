@@ -552,6 +552,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   const answerState = createControlAnswerState()
 
   const sideChats = useContext(SideChatsContext)
+  const canAskSideChat = () => props.agent !== undefined && sideChats?.acceptsAgent(props.agent) === true
   const agentTitle = () => props.tabTitle?.(props.agentId) || agentProviderLabel(props.agent?.agentProvider)
   const openSideChat = (question = '', onOpened?: () => void): boolean => {
     const workerId = props.agent?.workerId
@@ -631,7 +632,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       const command = content.trim()
       const sideCommand = /^\/btw(?=\s|$)/.test(command)
       if (sideCommand && !queueEdit.activeEditingInput() && !ctrl.activeControlRequest()) {
-        if (!sideChats || !props.agent?.supportsSideQuestion) {
+        if (!canAskSideChat()) {
           showWarnToast('Side chats are unavailable for this agent.')
           return false
         }
@@ -1050,7 +1051,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     workspaceId: props.workspaceId,
     isDraft: false,
     allowClientBuiltins: !editingInput() && !ctrl.activeControlRequest(),
-    supportsSideQuestion: props.agent?.supportsSideQuestion === true,
+    supportsSideQuestion: canAskSideChat(),
     supportsCharacterPicker: !sending() && !enqueueInFlight() && scheduleHydrated(),
     getAgentSettings: !isSubagent() && !editingInput() && !ctrl.activeControlRequest() && !disabled()
       ? agentSettings
@@ -1292,7 +1293,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         <MarkdownEditor
           surface="chat"
           completion={chatCompletion()}
-          {...(props.agent?.supportsSideQuestion && !editingInput() && !ctrl.activeControlRequest()
+          {...(canAskSideChat() && !editingInput() && !ctrl.activeControlRequest()
             ? { placeholder: 'Send a message or type /btw <question>…' }
             : {})}
           active={active()}
@@ -1644,6 +1645,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       </div>
       <Show when={preferences.showComposerStatusBar()}>
         <ComposerStatusBar
+          canAskSideChat={canAskSideChat()}
           onOpenSideChat={sideChats && props.agent?.workerId && !editingInput() && !ctrl.activeControlRequest()
             ? () => openSideChat()
             : undefined}

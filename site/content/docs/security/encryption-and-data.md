@@ -52,7 +52,7 @@ Two secrets that work only once have a digest without the pepper (SHA-256): the 
 
 | Data | File | Protection |
 | --- | --- | --- |
-| Conversations, side chats with the text that you selected, terminal output, artifacts, worktree records, usage, the list of SSH machines, the titles of **all** your workspaces, and the complete shared memory | `worker.db` in the data directory | Not encrypted. Only the account of the Worker can read the file (mode `0600`). |
+| Conversations, side chats with the text that you selected and the steps behind each answer, terminal output, artifacts, worktree records, usage, the list of SSH machines, the titles of **all** your workspaces, and the complete shared memory | `worker.db` in the data directory | Not encrypted. Only the account of the Worker can read the file (mode `0600`). |
 | The key of the Worker and its Hub credential | `credentials.json` in the data directory | Not encrypted, mode `0600`. Treat it as a password. |
 | The same secrets, while a registration is not complete | `pending-registration.json` in the state directory | Not encrypted, mode `0600`. LeapMux deletes the file when the registration is complete, or when the Hub refuses the registration. |
 

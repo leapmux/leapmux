@@ -1,6 +1,8 @@
 import { globalStyle, style } from '@vanilla-extract/css'
+import { resizeCornerSize, resizeEdgeWidth } from '~/components/shell/ResizeHandles.css'
 import { appUiSurfaceReset } from '~/styles/appUiSurface.css'
 import { frostedOverlayProperties } from '~/styles/popover.css'
+import { card, scroll, view } from './SideChatCard.css'
 
 export const SIDE_CHAT_CARD_WIDTH = 430
 
@@ -18,6 +20,8 @@ export const surface = style({
   flexDirection: 'column',
   overflow: 'hidden',
   color: 'var(--foreground)',
+  // The padding leaves room for handles that are easier to hit.
+  vars: { [resizeEdgeWidth]: '12px', [resizeCornerSize]: '17px' },
 })
 
 /** The phone layout: a sheet at the bottom edge. */
@@ -35,3 +39,7 @@ globalStyle(`${surface}:not(${sheet}) [data-side-chat-header]`, {
   touchAction: 'none',
   userSelect: 'none',
 })
+
+// The conversation fills the height that the user chose, and the question field stays at the bottom.
+for (const part of [card, view, scroll])
+  globalStyle(`${surface}[data-fixed-height] ${part}`, { flex: '1 1 auto' })

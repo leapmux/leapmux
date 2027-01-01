@@ -1,11 +1,14 @@
 import type { Component, JSX } from 'solid-js'
+import type { ResizeDir } from './ResizeHandles'
 import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import X from 'lucide-solid/icons/x'
-import { For, onCleanup, onMount } from 'solid-js'
+import { onCleanup, onMount } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { IconButton } from '~/components/common/IconButton'
 import { MIN_WINDOW_DIMENSION } from '~/stores/floatingWindow.store'
 import * as styles from './FloatingWindowContainer.css'
+import { ResizeHandles, resizeRect } from './ResizeHandles'
+import { opacityWheelStep } from './windowOpacity'
 import { useWindowPointerDrag } from './windowPointerDrag'
 
 const SNAP_THRESHOLD_PX = 15
@@ -91,19 +94,6 @@ interface FloatingWindowContainerProps {
   children: JSX.Element
 }
 
-const RESIZE_HANDLES = [
-  { dir: 'n', class: styles.resizeN },
-  { dir: 's', class: styles.resizeS },
-  { dir: 'e', class: styles.resizeE },
-  { dir: 'w', class: styles.resizeW },
-  { dir: 'ne', class: styles.resizeNE },
-  { dir: 'nw', class: styles.resizeNW },
-  { dir: 'se', class: styles.resizeSE },
-  { dir: 'sw', class: styles.resizeSW },
-] as const
-
-type ResizeDir = typeof RESIZE_HANDLES[number]['dir']
-
 export const FloatingWindowContainer: Component<FloatingWindowContainerProps> = (props) => {
   let containerRef: HTMLDivElement | undefined
   let titleBarRef: HTMLDivElement | undefined
@@ -132,11 +122,9 @@ export const FloatingWindowContainer: Component<FloatingWindowContainerProps> = 
   // single op instead of one per wheel tick.
   const handleTitleBarWheel = (e: WheelEvent) => {
     e.preventDefault()
-    if (e.deltaY === 0)
+    const delta = opacityWheelStep(e)
+    if (delta === 0)
       return
-    const delta = e.deltaY > 0
-      ? -0.05
-      : 0.05
     const changed = props.floatingWindowStore.updateOpacityDebounced(props.windowId, props.opacity + delta)
     if (changed)
       props.onGeometryChange?.()
@@ -229,45 +217,17 @@ export const FloatingWindowContainer: Component<FloatingWindowContainerProps> = 
 
     const startX = e.clientX
     const startY = e.clientY
-    const startFx = props.x
-    const startFy = props.y
-    const startFw = props.width
-    const startFh = props.height
 
     const { parentW, parentH } = captureParentSize()
 
-    const minW = MIN_WINDOW_DIMENSION
-    const minH = MIN_WINDOW_DIMENSION
+    const start = { left: props.x, top: props.y, width: props.width, height: props.height }
+    const min = { width: MIN_WINDOW_DIMENSION, height: MIN_WINDOW_DIMENSION }
 
     drag.start({
       coalesce: true,
       onMove: (me) => {
-        const dxPx = me.clientX - startX
-        const dyPx = me.clientY - startY
-        const dfx = dxPx / parentW
-        const dfy = dyPx / parentH
-
-        let newX = startFx
-        let newY = startFy
-        let newW = startFw
-        let newH = startFh
-
-        if (dir.includes('e')) {
-          newW = Math.max(startFw + dfx, minW)
-        }
-        if (dir.includes('w')) {
-          newW = Math.max(startFw - dfx, minW)
-          newX = startFx + startFw - newW
-        }
-        if (dir.includes('s')) {
-          newH = Math.max(startFh + dfy, minH)
-        }
-        if (dir.includes('n')) {
-          newH = Math.max(startFh - dfy, minH)
-          newY = startFy + startFh - newH
-        }
-
-        props.floatingWindowStore.updateDragResize(props.windowId, newX, newY, newW, newH)
+        const next = resizeRect(dir, start, (me.clientX - startX) / parentW, (me.clientY - startY) / parentH, min)
+        props.floatingWindowStore.updateDragResize(props.windowId, next.left, next.top, next.width, next.height)
       },
       onUp: endDragGesture,
     })
@@ -319,9 +279,7 @@ export const FloatingWindowContainer: Component<FloatingWindowContainerProps> = 
       </div>
 
       {/* Resize handles */}
-      <For each={RESIZE_HANDLES}>
-        {h => <div class={h.class} onPointerDown={e => handleResizeStart(h.dir, e)} />}
-      </For>
+      <ResizeHandles onStart={handleResizeStart} />
     </div>
   )
 }

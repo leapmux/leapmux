@@ -6,6 +6,7 @@ import type { TilePlacement } from './tilePlacement'
 import type { LayoutCommandOutcome, LocalTreeCache, Projection, RenderedFloatingWindow } from '~/lib/layout'
 import { createComputed, createEffect, createMemo, createSignal, mapArray, on, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
+import { clampWindowOpacity } from '~/components/shell/windowOpacity'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { getLayoutBridge, renderTreeToLocal, withLayoutBridge } from '~/lib/layout'
 import { sameKeys } from '~/lib/sameKeys'
@@ -821,7 +822,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
      * without this, a single scroll emitted one op per wheel tick.
      */
     updateOpacityDebounced(id: string, opacity: number): boolean {
-      const clamped = Math.max(0.2, Math.min(1, opacity))
+      const clamped = clampWindowOpacity(opacity)
       // Read the EFFECTIVE opacity (override if a scroll is in flight, else
       // CRDT-projected) so the same-value short-circuit is accurate mid-gesture.
       const current = opacityGestures.get(id)?.value ?? findWindow(id)?.opacity

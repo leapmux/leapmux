@@ -98,7 +98,7 @@ describe('TargetAgentPicker', () => {
         onChange={setValue}
         prefix="Ask:"
         emptyLabel="No agent"
-        disabledReason={agents().length === 0 ? 'No agent in this workspace supports side chats.' : undefined}
+        disabledReason={agents().length === 0 ? 'No agent on this Worker can answer side chats.' : undefined}
       />
     ))
     const trigger = screen.getByTestId('target-agent-picker-trigger')
@@ -111,5 +111,17 @@ describe('TargetAgentPicker', () => {
     setAgents([])
     expect(trigger).toBeDisabled()
     expect(trigger).toHaveTextContent('No agent')
+  })
+
+  it('leaves the branch to the menu for a host without the room', () => {
+    const branched = AGENTS.map(agent => ({ ...agent, branchLabel: 'feat/retry-jitter' }))
+    const [hideBranch, setHideBranch] = createSignal(false)
+    render(() => <TargetAgentPicker agents={branched} value="agent-1" onChange={() => {}} prefix="About:" emptyLabel="No agent" hideBranch={hideBranch()} />)
+    const trigger = screen.getByTestId('target-agent-picker-trigger')
+    expect(trigger).toHaveTextContent('feat/retry-jitter')
+    setHideBranch(true)
+    expect(trigger).not.toHaveTextContent('feat/retry-jitter')
+    openMenu('target-agent-picker')
+    expect(screen.getByTestId('target-agent-option-agent-1')).toHaveTextContent('feat/retry-jitter')
   })
 })

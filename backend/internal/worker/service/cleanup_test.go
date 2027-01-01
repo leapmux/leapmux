@@ -843,14 +843,18 @@ func TestCleanup_DeletesSideChats30DaysAfterTheirLastQuestion(t *testing.T) {
 		}))
 		require.NoError(t, queries.CreateSideChatTurn(ctx, gendb.CreateSideChatTurnParams{
 			ID: id, ChatID: id, Ordinal: 1, AgentID: "agent", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-			Question: "q", State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_ANSWERED, AskedAt: asked,
+			Options: "{}", RequestedOptions: "{}", Question: "q", State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_ANSWERED, AskedAt: asked,
 		}))
+	}
+	for _, id := range []string{"older", "exact", "younger"} {
+		_, err := sqlDB.ExecContext(ctx, "INSERT INTO side_chat_steps(turn_id, ordinal, message) VALUES (?, 1, X'01')", id)
+		require.NoError(t, err)
 	}
 	var reported []gendb.DeleteSideChatsBeforeRow
 	runCleanupWithSearch(ctx, sqlDB, svc.InputQueue, now, nil, nil, nil, func(row gendb.DeleteSideChatsBeforeRow) { reported = append(reported, row) })
 	assert.Equal(t, []gendb.DeleteSideChatsBeforeRow{{ID: "older", UserID: "user", WorkspaceID: "ws"}}, reported)
-	for _, table := range []string{"side_chats", "side_chat_turns"} {
-		rows, err := sqlDB.QueryContext(ctx, "SELECT id FROM "+table+" ORDER BY id")
+	for table, column := range map[string]string{"side_chats": "id", "side_chat_turns": "id", "side_chat_steps": "turn_id"} {
+		rows, err := sqlDB.QueryContext(ctx, "SELECT "+column+" FROM "+table+" ORDER BY 1")
 		require.NoError(t, err)
 		var ids []string
 		for rows.Next() {

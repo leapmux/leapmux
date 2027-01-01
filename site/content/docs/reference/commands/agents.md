@@ -1719,6 +1719,8 @@ leapmux agent reveal self
 
 Ask a read-only question in a side chat without interrupting the agent.
 
+Another provider, model, or effort can answer. The settings of the agent do not change, and the answer uses the plan or the credit of the provider that answers.
+
 The question and its answer appear in Side Chats in the app for 30 days.
 
 ```text
@@ -1728,11 +1730,17 @@ leapmux agent btw <agent> <question> [flags]
 | Flag | Description |
 |---|---|
 | `--timeout duration` | maximum time for the answer (default: 1m30s) |
+| `--provider string` | agent provider that answers (default: the provider of the agent) |
+| `--model string` | model that answers (default: the model of the agent, or the default of another provider) |
+| `--effort string` | reasoning effort of the answer |
 
 _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent btw 87a19d5f "What is this change testing?"
+
+# Let another model answer, and leave the model of the agent as it is.
+leapmux agent btw 87a19d5f "Is this lock order safe?" --provider codex --effort high
 ```
 
 ### `leapmux agent failover`

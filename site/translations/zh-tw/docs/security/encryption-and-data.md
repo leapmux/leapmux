@@ -3,7 +3,7 @@ title: "加密與資料"
 description: "LeapMux 在 Hub、Worker 與瀏覽器中儲存哪些資料、加密哪些資料、如何保護金鑰檔案，以及如何輪替金鑰。"
 type: docs
 weight: 4
-source_blob: 0cca0ac9b92461919b75dee64593e0386a701ac9
+source_blob: a6316671d1cdc125a9e3a5416656cc793b7c37d6
 ---
 
 本頁列出 LeapMux 儲存在磁碟上的資料、說明各部分的保護方式，並介紹如何變更 Hub 的金鑰。如需資料經過 Hub 傳輸時的說明，請參閱[信任模型](/docs/security/trust-model/)。
@@ -53,7 +53,7 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 
 | 資料 | 檔案 | 保護方式 |
 | --- | --- | --- |
-| 對話、側邊聊天（包括您選取的文字）、終端機輸出、artifact、worktree 記錄、用量、SSH 機器清單、您**所有**工作空間的標題，以及完整的共享記憶 | 資料目錄中的 `worker.db` | 未加密。只有 Worker 的帳號可以讀取該檔案（檔案權限為 `0600`）。 |
+| 對話、側邊聊天（包括您選取的文字與每個回答背後的步驟）、終端機輸出、artifact、worktree 記錄、用量、SSH 機器清單、您**所有**工作空間的標題，以及完整的共享記憶 | 資料目錄中的 `worker.db` | 未加密。只有 Worker 的帳號可以讀取該檔案（檔案權限為 `0600`）。 |
 | Worker 的金鑰及其 Hub 認證資訊 | 資料目錄中的 `credentials.json` | 未加密，檔案權限為 `0600`。請將其視同密碼保管。 |
 | 註冊尚未完成時的相同機密資訊 | 狀態目錄中的 `pending-registration.json` | 未加密，檔案權限為 `0600`。註冊完成時，或 Hub 拒絕註冊時，LeapMux 會刪除該檔案。 |
 

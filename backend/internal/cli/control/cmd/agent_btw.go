@@ -20,21 +20,32 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control/innerstream"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func newAgentBtwCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
-		Use:      "btw <agent> <question>",
-		Short:    "Ask a read-only question in a side chat without interrupting the agent",
-		Long:     "Ask a read-only question in a side chat without interrupting the agent.\n\nThe question and its answer appear in Side Chats in the app for 30 days.",
-		Examples: []cli.Example{{Command: `leapmux agent btw 87a19d5f "What is this change testing?"`}},
+		Use:   "btw <agent> <question>",
+		Short: "Ask a read-only question in a side chat without interrupting the agent",
+		Long:  "Ask a read-only question in a side chat without interrupting the agent.\n\nAnother provider, model, or effort can answer. The settings of the agent do not change, and the answer uses the plan or the credit of the provider that answers.\n\nThe question and its answer appear in Side Chats in the app for 30 days.",
+		Examples: []cli.Example{
+			{Command: `leapmux agent btw 87a19d5f "What is this change testing?"`},
+			{Comment: "Let another model answer, and leave the model of the agent as it is.", Command: `leapmux agent btw 87a19d5f "Is this lock order safe?" --provider codex --effort high`},
+		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Duration("timeout", 90*time.Second, "maximum time for the answer")
+			fs.String("provider", "", "agent provider that answers (default: the provider of the agent)")
+			fs.String("model", "", "model that answers (default: the model of the agent, or the default of another provider)")
+			fs.String("effort", "", "reasoning effort of the answer")
+			for _, name := range []string{"provider", "model", "effort"} {
+				cli.SetFlagGroup(fs, name, "Agent")
+			}
 			addTargetWorkspaceFlag(fs)
 		},
-		Complete: completeTargets,
-		Run:      runAgentBtw,
+		Complete:     completeTargets,
+		FlagComplete: map[string]cobra.CompletionFunc{"provider": completeProviderFlag},
+		Run:          runAgentBtw,
 	})
 }
 
@@ -42,6 +53,7 @@ type btwReply struct {
 	Text       string `json:"text"`
 	Provider   string `json:"provider"`
 	Model      string `json:"model,omitempty"`
+	Effort     string `json:"effort,omitempty"`
 	DurationMS uint64 `json:"duration_ms"`
 	SideChatID string `json:"side_chat_id"`
 }
@@ -58,6 +70,19 @@ func runAgentBtw(inv *cli.Invocation) (any, error) {
 	if timeout < 5*time.Second || timeout > 5*time.Minute {
 		return nil, cli.Usagef("--timeout must be between 5s and 5m")
 	}
+	provider, err := parseProviderFlag(stringFlag(inv, "provider"))
+	if err != nil {
+		return nil, err
+	}
+	options := map[string]string{}
+	for _, name := range []string{optionids.Model, optionids.Effort} {
+		value := strings.TrimSpace(stringFlag(inv, name))
+		if value != "" {
+			options[name] = value
+		} else if inv.Changed(name) {
+			return nil, cli.Usagef("--%s is empty", name)
+		}
+	}
 	s, setup, closeAll, err := openWaitableSession(inv, true)
 	if err != nil {
 		return nil, err
@@ -69,7 +94,7 @@ func runAgentBtw(inv *cli.Invocation) (any, error) {
 	}
 	request := &v1.AskSideChatRequest{
 		ChatId: id.Generate(), TurnId: id.Generate(),
-		AgentId: target.ID, Question: question, TimeoutSeconds: uint32((timeout + time.Second - 1) / time.Second),
+		AgentId: target.ID, Question: question, Provider: provider, Options: options, TimeoutSeconds: uint32((timeout + time.Second - 1) / time.Second),
 	}
 	var turn *v1.SideChatTurn
 	err = withWorkerChannel(setup.ctx, s.c, target.WorkerID, func(w workerCall) error {
@@ -86,14 +111,10 @@ func runAgentBtw(inv *cli.Invocation) (any, error) {
 		// The Worker ends the turn at the timeout. The extra time lets its result arrive.
 		ctx, cancel := context.WithTimeout(s.ctx, timeout+5*time.Second)
 		defer cancel()
-		write := func(delta string) error {
-			if inv.Printer.Format != cli.FormatText {
-				return nil
-			}
-			_, err := fmt.Fprint(inv.Printer.Out, termsanitize.Text(delta))
-			return err
-		}
-		turn, err = askInSideChat(ctx, w, request, write)
+		// A remark before a tool call is no part of the answer, so stdout waits for the end of the turn.
+		spinner := cli.StartSpinner(inv.Printer, "Asking")
+		defer spinner.Stop()
+		turn, err = askInSideChat(ctx, w, request, spinner.Update)
 		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
 			return cli.FromError(err).WithExitCode(cli.ExitRefused)
 		}
@@ -101,11 +122,6 @@ func runAgentBtw(inv *cli.Invocation) (any, error) {
 	})
 	if err != nil {
 		return nil, err
-	}
-	if inv.Printer.Format == cli.FormatText {
-		if _, err := fmt.Fprintln(inv.Printer.Out); err != nil {
-			return nil, err
-		}
 	}
 	switch turn.GetState() {
 	case v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_ANSWERED:
@@ -115,33 +131,48 @@ func runAgentBtw(inv *cli.Invocation) (any, error) {
 		return nil, cli.Newf(cli.CodeUnavailable, "%s", turn.GetFailure()).WithExitCode(cli.ExitFailure)
 	}
 	if inv.Printer.Format == cli.FormatText {
-		return nil, nil
+		_, err := fmt.Fprintln(inv.Printer.Out, termsanitize.Text(turn.GetAnswer()))
+		return nil, err
 	}
 	return btwReply{
-		Text: turn.GetAnswer(), Provider: enumToken(turn.GetAgentProvider()), Model: turn.GetModel(), DurationMS: turn.GetDurationMs(),
+		Text: turn.GetAnswer(), Provider: enumToken(turn.GetAgentProvider()), Model: turn.GetModel(), Effort: turn.GetOptions()[optionids.Effort], DurationMS: turn.GetDurationMs(),
 		SideChatID: request.GetChatId(),
 	}, nil
 }
 
-// askInSideChat asks, and writes the answer as it grows until the turn ends. The Worker continues an answer
+// btwActivity describes a step of the helper. The app draws the same step in full, from the format of its provider.
+func btwActivity(step *v1.AgentChatMessage) string {
+	switch {
+	case step.GetAssembledKind() == v1.AssembledMessageKind_ASSEMBLED_MESSAGE_KIND_REASONING:
+		return "Thinking"
+	case step.GetSpanType() != "":
+		return "Running " + step.GetSpanType()
+	default:
+		return ""
+	}
+}
+
+// askInSideChat asks, and reports what the helper does until the turn ends. The Worker continues an answer
 // whose reader went away, so the end of ctx stops the turn.
-func askInSideChat(ctx context.Context, w workerCall, req *v1.AskSideChatRequest, write func(string) error) (*v1.SideChatTurn, error) {
+func askInSideChat(ctx context.Context, w workerCall, req *v1.AskSideChatRequest, activity func(string)) (*v1.SideChatTurn, error) {
 	err := w.Call(ctx, rpc.WorkerAgentServiceAskSideChatProcedure, req, &v1.AskSideChatResponse{})
 	var turn *v1.SideChatTurn
 	if err == nil {
-		turn, err = watchSideChatTurn(ctx, w, req.GetChatId(), req.GetTurnId(), write)
+		turn, err = watchSideChatTurn(ctx, w, req.GetChatId(), req.GetTurnId(), activity)
 	}
-	if ctx.Err() == nil {
+	// The deadline of ctx travels with the stream, so the other end can report it before ctx ends here.
+	timedOut := errors.Is(err, context.DeadlineExceeded) || connect.CodeOf(err) == connect.CodeDeadlineExceeded
+	if ctx.Err() == nil && !timedOut {
 		return turn, err
 	}
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	// The command ends with the reason of ctx. A failed stop leaves an answer that ends at its own timeout.
 	_ = w.Call(stopCtx, rpc.WorkerAgentServiceStopSideChatProcedure, &v1.StopSideChatRequest{ChatId: req.GetChatId(), TurnId: req.GetTurnId()}, &v1.StopSideChatResponse{})
-	return nil, ctx.Err()
+	return nil, cmp.Or(ctx.Err(), err)
 }
 
-func watchSideChatTurn(ctx context.Context, w workerCall, chatID, turnID string, write func(string) error) (*v1.SideChatTurn, error) {
+func watchSideChatTurn(ctx context.Context, w workerCall, chatID, turnID string, activity func(string)) (*v1.SideChatTurn, error) {
 	payload, err := proto.Marshal(&v1.WatchSideChatRequest{ChatId: chatID})
 	if err != nil {
 		return nil, err
@@ -153,30 +184,22 @@ func watchSideChatTurn(ctx context.Context, w workerCall, chatID, turnID string,
 	results := make(chan result, 1)
 	var once sync.Once
 	finish := func(turn *v1.SideChatTurn, err error) { once.Do(func() { results <- result{turn, err} }) }
-	written := 0
-	// apply writes the text of one event, and returns the turn when it ended.
-	apply := func(event *v1.SideChatEvent) (*v1.SideChatTurn, error) {
-		if delta := event.GetTextDelta(); delta.GetTurnId() == turnID {
-			written += len(delta.GetText())
-			return nil, write(delta.GetText())
+	// apply reports the activity of one event, and returns the turn when it ended.
+	apply := func(event *v1.SideChatEvent) *v1.SideChatTurn {
+		if event.GetTextDelta().GetTurnId() == turnID {
+			activity("Answering")
+		}
+		if step := event.GetStep(); step.GetTurnId() == turnID {
+			if label := btwActivity(step.GetMessage()); label != "" {
+				activity(label)
+			}
 		}
 		for _, turn := range event.GetSnapshot().GetTurns() {
-			if turn.GetId() != turnID {
-				continue
-			}
-			// A snapshot repeats the text that the deltas brought.
-			if answer := turn.GetAnswer(); len(answer) > written {
-				rest := answer[written:]
-				written = len(answer)
-				if err := write(rest); err != nil {
-					return nil, err
-				}
-			}
-			if turn.GetState() != v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING {
-				return turn, nil
+			if turn.GetId() == turnID && turn.GetState() != v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING {
+				return turn
 			}
 		}
-		return nil, nil
+		return nil
 	}
 	callbacks := innerstream.Callbacks{
 		OnFrame: func(frame *v1.InnerStreamMessage) bool {
@@ -189,8 +212,8 @@ func watchSideChatTurn(ctx context.Context, w workerCall, chatID, turnID string,
 				finish(nil, err)
 				return false
 			}
-			if turn, err := apply(&event); turn != nil || err != nil {
-				finish(turn, err)
+			if turn := apply(&event); turn != nil {
+				finish(turn, nil)
 			}
 			return frame.GetEnd()
 		},

@@ -12,6 +12,7 @@ import { createSelectionToolbar, SelectionToolbar } from '~/components/common/Se
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { useSideChatStarter } from '~/components/sidechat/sideChatStarter'
 import { ReviewCommentAnchorSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { boundingBox } from '~/lib/boundingBox'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { fenceCode } from '~/lib/quoteUtils'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
@@ -119,13 +120,7 @@ export const TerminalSelectionToolbar: Component<{
     },
   })
   const selectionRect = () => {
-    const rects = terminalSelectionRects(terminal)
-    const [first] = rects
-    const last = rects.at(-1)
-    if (!first || !last)
-      return props.host.getBoundingClientRect()
-    const left = Math.min(...rects.map(rect => rect.left))
-    return new DOMRect(left, first.top, Math.max(...rects.map(rect => rect.right)) - left, last.bottom - first.top)
+    return boundingBox(terminalSelectionRects(terminal)) ?? props.host.getBoundingClientRect()
   }
   /** An action that worked clears the selection, and that hides the toolbar. */
   const finish = (succeeded: boolean) => {

@@ -421,6 +421,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure, leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure, func() proto.Message {
 			return &leapmuxv1.ListSideChatsRequest{}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceListSideChatStepsProcedure, leapmuxv1connect.WorkerAgentServiceListSideChatStepsProcedure, func() proto.Message {
+			return &leapmuxv1.ListSideChatStepsRequest{ChatId: "chat-1", TurnId: "turn-1"}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure, leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure, func() proto.Message {
 			return &leapmuxv1.StopSideChatRequest{ChatId: "chat-1", TurnId: "turn-1"}
 		}},

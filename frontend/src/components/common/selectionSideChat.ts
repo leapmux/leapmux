@@ -9,7 +9,7 @@ export interface SideChatSelection {
   excerpt: string
   /** Text that the user already typed for this selection. The card opens with it, unsent. */
   question?: string | undefined
-  /** The rectangle of the selection, in the viewport. */
+  /** The rectangle of everything that the user selected, in the viewport. */
   rect: DOMRect | undefined
   /** An element inside the surface, which tells whether the surface is in an open dialog. */
   element: Element

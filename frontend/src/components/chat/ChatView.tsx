@@ -375,6 +375,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   const [pendingChatComment, setPendingChatComment] = createSignal<
     SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'> | undefined
   >(undefined)
+  // The scroll container (also handed to scroll.attachListRef below). Read
+  // non-reactively by isRowNearViewport at worker-dispatch time.
+  let listEl: HTMLElement | undefined
   let messageListContentEl: HTMLDivElement | undefined
   const agentTitle = () => (props.agentId ? props.tabTitle?.(props.agentId) : undefined) || props.agentLifecycle?.providerLabel || 'Agent'
   const resolveChatCommentTarget = createChatCommentTargetResolver({
@@ -385,6 +388,20 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     workerId: () => props.agentId ? props.sourceWorkerId : undefined,
     label: agentTitle,
     origin: () => ({ agentId: props.agentId, workingDir: props.workingDir }),
+    surroundings: (anchor) => {
+      const view = listEl?.getBoundingClientRect()
+      const message = anchor?.target.case === 'chatMessage'
+        ? messageListContentEl?.querySelector(`[data-message-id="${CSS.escape(anchor.target.value.messageId)}"]`)?.getBoundingClientRect()
+        : undefined
+      if (!view || !message)
+        return { bottomLimit: view?.bottom }
+      // Only the part of the message in the view can stay visible.
+      const top = Math.max(message.top, view.top)
+      return {
+        content: new DOMRect(message.left, top, message.width, Math.max(0, Math.min(message.bottom, view.bottom) - top)),
+        bottomLimit: view.bottom,
+      }
+    },
   })
   const messageSideChat = (message: AgentChatMessage): MessageSideChat | undefined => {
     const sideChat = selectionSideChat()
@@ -580,9 +597,6 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   onCleanup(onSyntaxThemeChange(() => renderCacheStore.clear()))
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
 
-  // The scroll container (also handed to scroll.attachListRef below). Read
-  // non-reactively by isRowNearViewport at worker-dispatch time.
-  let listEl: HTMLElement | undefined
   // Reactive handle on the same element for the scroll rail (which attaches its own
   // passive listener + ResizeObserver in a createEffect keyed on it).
   const [scrollEl, setScrollEl] = createSignal<HTMLDivElement | undefined>()

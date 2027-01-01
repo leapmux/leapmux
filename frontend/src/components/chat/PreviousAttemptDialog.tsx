@@ -4,13 +4,10 @@ import { workerAgent } from '~/api/workerRpc'
 import { Dialog } from '~/components/common/Dialog'
 import { MESSAGE_PAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { MessagePageAnchor } from '~/generated/proto/leapmux/v1/agent_pb'
-import { messageSpanKey } from '~/lib/messageSpan'
-import { createChatStore } from '~/stores/chat.store'
 import { firstMessageSeq, lastMessageSeq, mergeWindow } from '~/stores/chatMessageOrder'
 import { ChatView } from './ChatView'
-import { createMessageContextResolver } from './messageContextResolver'
+import { createDetachedTranscript } from './detachedTranscript'
 import * as css from './PreviousAttemptDialog.css'
-import { readWorkerImage, readWorkerImageSize } from './readWorkerImage'
 
 interface TranscriptWindow {
   hasOlder: boolean
@@ -37,28 +34,10 @@ export function PreviousAttemptDialog(props: {
   const [failed, setFailed] = createSignal<{ anchor: MessagePageAnchor, cursorSeq?: bigint | undefined }>()
   const [chatApi, setChatApi] = createSignal<ChatScrollApi | undefined>(undefined)
   let revealApplied = false
-  const history = createChatStore()
-  const messages = () => history.getMessages(agentId)
-  const messageContext = createMessageContextResolver({
-    scopeKey: agentId,
-    messages,
-    messageVersion: () => history.getMessageVersion(agentId),
-    contentVersion: history.getMessageContentVersion,
-    spanMessage: (identity, side) => history.getSpanMessage(agentId, identity, side),
-    messageBySeq: seq => history.getLoadedMessageBySeq(agentId, seq),
-    // Related rows come from this attempt's pages. Live lookup can follow a replacement.
-    fetchSpan: async (identity) => {
-      const key = messageSpanKey(identity)
-      return messages().filter(message => messageSpanKey(message) === key)
-    },
-    fetchMessage: async seq => history.getLoadedMessageBySeq(agentId, seq),
-    fetchFileImage: (path, signal) => readWorkerImage(workerId, path, props.workingDir, signal),
-    fetchFileImageSize: (path, signal) => readWorkerImageSize(workerId, path, props.workingDir, signal),
-    subscribe: observer => history.subscribeMessages(agentId, observer),
-    subscribeWindowChanges: observer => history.subscribeWindowChanges(agentId, observer),
-    retainContentVersion: id => history.retainMessageContentVersion(agentId, id),
-    backgroundTask: () => undefined,
-    progress: () => undefined,
+  const { history, messages, messageContext } = createDetachedTranscript({
+    transcriptId: agentId,
+    workerId,
+    workingDir: () => props.workingDir,
     holdsOldest: () => transcript()?.hasOlder === false,
     holdsNewest: () => transcript()?.hasNewer === false,
   })

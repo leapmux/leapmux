@@ -3,7 +3,7 @@ title: "Cifrado y datos"
 description: "Qué datos almacena LeapMux en el Hub, en un Worker y en el navegador, cuáles cifra, cómo proteger el archivo de claves y cómo rotar las claves."
 type: docs
 weight: 4
-source_blob: 0cca0ac9b92461919b75dee64593e0386a701ac9
+source_blob: a6316671d1cdc125a9e3a5416656cc793b7c37d6
 ---
 
 Esta página enumera los datos que LeapMux almacena en disco, indica cómo se protege cada parte y muestra cómo cambiar las claves de un Hub. Para los datos en tránsito por el Hub, consulte [Modelo de confianza](/docs/security/trust-model/).
@@ -53,7 +53,7 @@ Dos secretos de un solo uso tienen un resumen criptográfico sin el pepper (SHA-
 
 | Datos | Archivo | Protección |
 | --- | --- | --- |
-| Conversaciones, chats paralelos con el texto que usted seleccionó, salida de las terminales, artefactos, datos de los worktrees, uso, la lista de máquinas SSH, los títulos de **todos** sus espacios de trabajo y la memoria compartida completa | `worker.db` en el directorio de datos | Sin cifrar. Solo la cuenta del Worker puede leer el archivo (modo `0600`). |
+| Conversaciones, chats paralelos con el texto que usted seleccionó y los pasos que llevaron a cada respuesta, salida de las terminales, artefactos, datos de los worktrees, uso, la lista de máquinas SSH, los títulos de **todos** sus espacios de trabajo y la memoria compartida completa | `worker.db` en el directorio de datos | Sin cifrar. Solo la cuenta del Worker puede leer el archivo (modo `0600`). |
 | La clave del Worker y su credencial del Hub | `credentials.json` en el directorio de datos | Sin cifrar, modo `0600`. Trátelo como una contraseña. |
 | Los mismos secretos, mientras un registro no se ha completado | `pending-registration.json` en el directorio de estado | Sin cifrar, modo `0600`. LeapMux elimina el archivo cuando se completa el registro o cuando el Hub rechaza el registro. |
 

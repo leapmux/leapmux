@@ -8112,6 +8112,20 @@ describe('chat view virtualized with stubbed deps', () => {
         subject: { case: 'anchor', value: { target: { case: 'chatMessage', value: { agentId: 'agent', agentTitle: 'Planner', messageSeq: 42n, messageId: 'm-1' } } } },
       })
     })
+
+    it('leaves the visible part of the whole message and the composer free for the card', async () => {
+      const f = selectMessage({ sourceWorkerId: 'worker' })
+      const button = await screen.findByTestId('side-chat-selection-button')
+      const list = document.querySelector<HTMLElement>('[data-chat-scroll-container]')!
+      const row = list.querySelector<HTMLElement>('[data-message-id="m-1"]')!
+      vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 800, 500))
+      // The message starts above the view and ends below it.
+      vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 800, 700))
+      fireEvent.click(button)
+      expect(f.store.floating()[0]?.card?.placement).toMatchObject({
+        anchor: { selection: { left: 10, top: 10, width: 100, height: 20 }, content: { top: 100, bottom: 600 }, bottomLimit: 600 },
+      })
+    })
   })
 
   describe('ChatView in-chat Find', () => {

@@ -118,6 +118,8 @@ export interface LauncherModelPickerProps {
   /** When true (e.g., Fork copying history), provider is fixed while model selection remains available if offered. */
   disabled?: boolean | undefined
   compact?: boolean | undefined
+  /** The trigger shows the model beside the icon of its agent, without the name of the agent. */
+  modelOnly?: boolean | undefined
   /** Optional Worker ID to scope provider headroom badges to the selected Worker. */
   workerId?: Accessor<string | undefined> | undefined
   onClose?: (() => void) | undefined
@@ -622,9 +624,13 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
         )}
       >
         <AgentProviderIcon provider={activeProvider()!} size={14} />
-        <span class={styles.triggerProvider}>{activeProviderLabel()}</span>
+        <Show when={!props.modelOnly || !activeModelLabel()}>
+          <span class={styles.triggerProvider}>{activeProviderLabel()}</span>
+        </Show>
         <Show when={activeModelLabel() && !props.compact}>
-          <span class={styles.triggerSep}>·</span>
+          <Show when={!props.modelOnly}>
+            <span class={styles.triggerSep}>·</span>
+          </Show>
           <span class={styles.triggerModel}>{activeModelLabel()}</span>
         </Show>
       </Show>

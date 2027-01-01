@@ -133,7 +133,7 @@ import { createLinkConfirm } from '~/hooks/createLinkConfirm'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { createLocalWorkerController } from '~/hooks/createLocalWorkerController'
 import { handleTerminalBell, handleTerminalNotification } from '~/hooks/terminalEvents'
-import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
+import { AvailableProvidersContext, createAvailableProvidersStore } from '~/hooks/useAvailableProviders'
 import { useChatAutoFocus } from '~/hooks/useChatAutoFocus'
 import { useHistoryEscapeGuard } from '~/hooks/useHistoryEscapeGuard'
 import { useHistoryMouseButtons } from '~/hooks/useHistoryMouseButtons'
@@ -1088,6 +1088,7 @@ export const AppShell: Component = () => {
   onCleanup(auth.onAccountEnd(draftComments.clearAll))
   onCleanup(onStorageAccountChange(draftComments.clearAll))
 
+  const providerStore = createAvailableProvidersStore()
   const sideChats = createSideChatsStore({
     workspaceId: () => workspace.activeWorkspaceId() ?? '',
     agents: createSideChatAgents({
@@ -1103,10 +1104,12 @@ export const AppShell: Component = () => {
         const key = repoKey(workerId, workingDir)
         return repoGitStore.branches.get(key)?.branch || repoGitStore.get(key)?.branch || ''
       },
+      providers: workerId => providerStore.records(workerId),
     }),
     generateId: randomUUID,
     ask: (workerId, request) => workerAgent.askSideChat(workerId, request),
     stop: (workerId, request) => workerAgent.stopSideChat(workerId, request),
+    steps: (workerId, request, signal) => workerAgent.listSideChatSteps(workerId, request, { signal }),
     watch: watchSideChat,
     notify: showInfoToast,
   })
@@ -2027,6 +2030,7 @@ export const AppShell: Component = () => {
   }
 
   const agentOps = useAgentOperations({
+    providerStore,
     creation,
     agentSessionStore,
     agentInputQueueStore,
@@ -2401,7 +2405,7 @@ export const AppShell: Component = () => {
     isWorkspaceMutatable: isWorkspaceMutatableById,
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
     supportsAdditionalDirsOnResume: (workerId, provider) =>
-      agentOps.providerStore.records(workerId)?.find(r => r.provider === provider)?.supportsAdditionalDirsOnResume === true,
+      providerStore.records(workerId)?.find(r => r.provider === provider)?.supportsAdditionalDirsOnResume === true,
     isRoleGone: roleId => isRoleGone(memoryStore, roleId),
     hasRepositoryRole: async (workerId, workingDir, roleId) => {
       const { roles } = await memoryStore.rolesOfFolder(workerId, workingDir)
@@ -3052,6 +3056,7 @@ export const AppShell: Component = () => {
       firstOnlineWorkerId: () => workerSection.workers().find(w => w.online)?.id,
       defaultProvider: id => agentOps.resolvePreferredProvider(id) ?? undefined,
       hasPendingControlRequests: id => controlStore.getRequests(id).length > 0,
+      acceptsSideChat: sideChats.acceptsAgent,
       focusedCheckout: () => {
         const key = repoGitStore.focusedKey()
         if (!key)
@@ -5473,7 +5478,7 @@ export const AppShell: Component = () => {
 
   return (
     <CheckoutPinsContext.Provider value={pins}>
-      <AvailableProvidersContext.Provider value={agentOps.providerStore}>
+      <AvailableProvidersContext.Provider value={providerStore}>
         <WorkerRegistryProvider registry={workerSection.registry}>
           <TunnelProvider store={workerSection.tunnelStore}>
             <TabTunnelProvider actions={tabTunnelActions}>

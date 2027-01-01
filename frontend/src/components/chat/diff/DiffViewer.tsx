@@ -57,6 +57,7 @@ import {
   diffReplacementNotice,
   diffTruncationNotice,
 } from './diffStyles.css'
+import { markLoneAnnotations } from './loneAnnotations'
 import { structuredHunksToFileDiffMetadata } from './pierreDiffMetadata'
 import { buildPlainDiffLayout, buildPlainDiffLayoutFromHunks, GAP_EXPAND_STEP } from './plainDiffLayout'
 
@@ -159,6 +160,7 @@ function PierreDiffBody(props: {
     paused: () => shouldPauseSyntaxHighlighting(props.context),
     selecting: () => props.context?.textSelectionActive?.() === true,
     onPostRender: (el, inst) => {
+      markLoneAnnotations(el)
       hadCommentedGutter = applyDiffCommentedGutter(el, untrack(() => props.commentedLineKeys), hadCommentedGutter)
       props.onPainted(
         inst.renderedTarget()?.cacheKey,

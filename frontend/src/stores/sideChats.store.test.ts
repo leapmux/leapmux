@@ -1,9 +1,10 @@
-import type { SideChatsFixture } from '~/test-support/sideChats'
+import type { SideChatsFixture, TestSideChatTurn } from '~/test-support/sideChats'
 import { Code } from '@connectrpc/connect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ChannelError } from '~/lib/channelError'
-import { acceptQuestion, deletedError, failQuestion, lostError, refusedError, selectionSource, sideChatDelta, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { makeMessage } from '~/test-support/messageFactory'
+import { acceptQuestion, deletedError, failQuestion, lostError, refusedError, selectionSource, sideChatAgent, sideChatDelta, sideChatsFixture, sideChatSnapshot, sideChatStep } from '~/test-support/sideChats'
 import { hasUnsentText } from './sideChats.store'
 
 /** Opens a card and asks its first question, which the Worker accepts. */
@@ -308,7 +309,7 @@ describe('createSideChatsStore', () => {
   })
 
   it('shows a card only in the workspace where it opened', () => {
-    f.store.openSaved('worker', 'saved', { kind: 'floating', anchorRect: undefined, dialog: undefined })
+    f.store.openSaved('worker', 'saved', { kind: 'floating', anchor: undefined, dialog: undefined })
     f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot('saved', selectionSource, { id: 't' }))
     expect(f.store.floating().map(item => item.id)).toEqual(['saved'])
     f.setWorkspaceId('ws-2')
@@ -319,7 +320,7 @@ describe('createSideChatsStore', () => {
   })
 
   it('orders the floating cards, and finds the cards of a file', () => {
-    const placement = { kind: 'floating' as const, anchorRect: undefined, dialog: undefined }
+    const placement = { kind: 'floating' as const, anchor: undefined, dialog: undefined }
     const low = f.store.open({ source: selectionSource, placement })
     const high = f.store.open({ source: selectionSource, placement })
     expect(f.store.floating().map(item => item.id)).toEqual([low, high])
@@ -342,5 +343,116 @@ describe('createSideChatsStore', () => {
     expect(f.store.get(id)).toBeUndefined()
     await vi.advanceTimersByTimeAsync(20_000)
     expect(f.watches).toHaveLength(1)
+  })
+
+  describe('settings', () => {
+    const codex = { provider: AgentProvider.CODEX, options: { model: 'sol', effort: 'low' } }
+    const deliver = (id: string, ...turns: TestSideChatTurn[]) =>
+      f.openWatches().find(watch => watch.chatId === id)!.handlers.onEvent(sideChatSnapshot(id, selectionSource, ...turns))
+    const lastRequest = () => f.ask.mock.lastCall![1]
+    const ask = (id: string, question: string) => {
+      f.store.setQuestion(id, question)
+      return f.store.ask(id)
+    }
+
+    it('leaves the settings of the agent to the Worker', () => {
+      const id = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+      expect(f.store.settings(id)).toEqual(sideChatAgent.settings)
+      ask(id, 'first')
+      expect(lastRequest()).not.toHaveProperty('provider')
+      expect(lastRequest()).not.toHaveProperty('options')
+    })
+
+    it('keeps the choice for a retry, and starts a follow-up with what answered last', async () => {
+      const id = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+      f.store.setChoice(id, codex)
+      ask(id, 'first')
+      expect(lastRequest()).toMatchObject(codex)
+      // The settings of a question on its way stay as they were sent.
+      f.store.setChoice(id, { provider: AgentProvider.PI, options: {} })
+      expect(f.store.settings(id)).toEqual(codex)
+      await failQuestion(f, lostError)
+      f.store.retry(id)
+      expect(f.ask.mock.calls[1]).toEqual(f.ask.mock.calls[0])
+      await acceptQuestion(f)
+      expect(f.store.get(id)!.choice).toBeUndefined()
+
+      deliver(id, { id: lastRequest().turnId, agentProvider: codex.provider, options: { ...codex.options, model: 'sol-2' } })
+      expect(f.store.settings(id)).toEqual({ provider: codex.provider, options: { model: 'sol-2', effort: 'low' } })
+      ask(id, 'second')
+      expect(lastRequest()).toMatchObject({ provider: codex.provider, options: { model: 'sol-2', effort: 'low' } })
+    })
+
+    it('takes the settings of another agent, but keeps a choice for this question', async () => {
+      const other = { ...sideChatAgent, agentId: 'other', settings: { provider: AgentProvider.CLAUDE_CODE, options: { model: 'haiku' } } }
+      f.agents.mockReturnValue([sideChatAgent, other])
+      const id = await askedChat(f)
+      deliver(id, { id: lastRequest().turnId, agentProvider: codex.provider, options: codex.options })
+      f.store.setAgent(id, 'other')
+      expect(f.store.settings(id)).toEqual(other.settings)
+      f.store.setAgent(id, 'agent')
+      expect(f.store.settings(id)).toEqual(codex)
+      const chosen = { provider: AgentProvider.CLAUDE_CODE, options: { model: 'sonnet' } }
+      f.store.setChoice(id, chosen)
+      f.store.setAgent(id, 'other')
+      expect(f.store.settings(id)).toEqual(chosen)
+    })
+
+    it('keeps the choice after a refusal', async () => {
+      const id = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+      f.store.setChoice(id, codex)
+      ask(id, 'first')
+      await failQuestion(f, refusedError)
+      expect(f.store.get(id)).toMatchObject({ question: 'first', choice: codex })
+    })
+
+    it('states the provider for an agent whose own provider cannot answer, and waits until one is known', () => {
+      f.resolve.mockReturnValue({ ...sideChatAgent, answers: false, settings: undefined })
+      const id = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+      expect(ask(id, 'first')).toBe(false)
+      expect(f.store.get(id)!.question).toBe('first')
+      f.resolve.mockReturnValue({ ...sideChatAgent, answers: false, settings: { provider: AgentProvider.CODEX, options: {} } })
+      expect(f.store.ask(id)).toBe(true)
+      expect(lastRequest()).toMatchObject({ provider: AgentProvider.CODEX, options: {} })
+    })
+  })
+
+  describe('steps', () => {
+    const step = (seq: bigint) => makeMessage({ id: `step-${seq}`, seq })
+
+    it('takes each step once, also when a new watch sends them again', async () => {
+      const id = await askedChat(f)
+      const send = (event: ReturnType<typeof sideChatStep>) => f.openWatches()[0]!.handlers.onEvent(event)
+      const shown = () => f.store.get(id)!.steps
+      send(sideChatStep('turn', step(1n)))
+      send(sideChatStep('turn', step(2n)))
+      send(sideChatStep('turn', step(1n)))
+      send(sideChatStep('turn', step(2n)))
+      send(sideChatStep('turn', step(3n)))
+      expect(shown()).toMatchObject({ turnId: 'turn', messages: [{ seq: 1n }, { seq: 2n }, { seq: 3n }] })
+      send(sideChatStep('next', step(1n)))
+      expect(shown()).toMatchObject({ turnId: 'next', messages: [{ seq: 1n }] })
+    })
+
+    it('replaces a remark by the next snapshot', async () => {
+      const id = await askedChat(f)
+      const watch = f.openWatches()[0]!.handlers
+      const { turnId } = f.ask.mock.lastCall![1]
+      const answer = () => f.store.get(id)!.chat!.turns[0]!.answer
+      watch.onEvent(sideChatSnapshot(id, selectionSource, { id: turnId, state: SideChatTurnState.RUNNING }))
+      watch.onEvent(sideChatDelta(turnId, 'Let me check.'))
+      expect(answer()).toBe('Let me check.')
+      watch.onEvent(sideChatSnapshot(id, selectionSource, { id: turnId, state: SideChatTurnState.RUNNING }))
+      watch.onEvent(sideChatDelta(turnId, 'It stops.'))
+      expect(answer()).toBe('It stops.')
+    })
+
+    it('loads every page of the saved steps', async () => {
+      const id = await askedChat(f)
+      f.steps.mockResolvedValueOnce({ messages: [step(1n), step(3n)], hasMore: true }).mockResolvedValueOnce({ messages: [step(4n)], hasMore: false })
+      const { signal } = new AbortController()
+      await expect(f.store.loadSteps(id, 'turn', signal)).resolves.toMatchObject([{ seq: 1n }, { seq: 3n }, { seq: 4n }])
+      expect(f.steps.mock.calls.map(([workerId, request]) => [workerId, request.afterOrdinal])).toEqual([['worker', 0], ['worker', 3]])
+    })
   })
 })

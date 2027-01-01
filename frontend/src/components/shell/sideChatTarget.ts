@@ -1,15 +1,36 @@
 import type { SourceAgentRankDeps } from './selectionDestination'
 import type { SelectionSource } from '~/components/common/selectionDestination'
 import type { TargetAgentChoice } from '~/components/review/TargetAgentPicker'
+import type { AvailableAgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AgentTab, Tab } from '~/stores/tab.types'
+import { pluginFor } from '~/components/chat/providers/registry'
+import { effectiveCurrent, OPTION_ID_EFFORT, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { sortAgentProvidersByName } from '~/lib/agentProviders'
+import { getMruProviders } from '~/lib/mruAgentProviders'
 import { onCheckoutOf, rankSourceAgent, withSourceAgent } from './selectionDestination'
 
-/** An agent that can answer in a side chat. */
+/** What answers a question. */
+export interface SideChatSettings {
+  provider: AgentProvider
+  /** The model and the effort, by the ID of the option. */
+  options: Readonly<Record<string, string>>
+}
+
+/** An agent that a side chat can be about. */
 export interface SideChatAgent extends TargetAgentChoice {
   workerId: string
+  /** The provider of the agent can answer. Otherwise another one on its Worker does. */
+  answers: boolean
+  /** What answers without a choice of the user. Undefined until the Worker listed its providers. */
+  settings: SideChatSettings | undefined
+}
+
+/** The option that holds the effort of a provider. */
+export function effortOptionId(provider: AgentProvider): string {
+  return pluginFor(provider)?.configuration?.effortGroupKey ?? OPTION_ID_EFFORT
 }
 
 export interface SideChatAgentRequest {
@@ -21,24 +42,51 @@ export interface SideChatAgentRequest {
   lastAgentId?: string | undefined
 }
 
+/** The part of an agent tab that says who can answer about it. */
+export type SideChatSubject = Pick<AgentTab, 'workerId' | 'agentProvider' | 'supportsSideQuestion'>
+
 export interface SideChatAgents {
+  /** Whether a side chat can be about the agent: its own provider or another one on its Worker answers. */
+  accepts: (agent: SideChatSubject) => boolean
   /** The agents that the user can choose. */
   agents: (request: SideChatAgentRequest) => SideChatAgent[]
   /** The automatic choice. It never leaves the Worker of the source, or for a follow-up the Worker of the chat. */
   resolve: (request: SideChatAgentRequest) => SideChatAgent | undefined
 }
 
-/** Chooses the agent that answers in a side chat. The agent needs no writable composer, because its transcript gets nothing. */
+/** Chooses the agent that a side chat is about. The agent needs no writable composer, because its transcript gets nothing. */
 export function createSideChatAgents(deps: SourceAgentRankDeps & {
   /** The tabs of the workspace, the most recent first. */
   mruTabs: () => readonly Tab[]
   isWorkerOnline: (workerId: string) => boolean
   isBusy: (agentId: string) => boolean
   branchLabel: (workerId: string, workingDir: string) => string
+  /** What the Worker offers. Undefined until something asked it. */
+  providers: (workerId: string) => readonly AvailableAgentProvider[] | undefined
 }): SideChatAgents {
+  const offered = (workerId: string) => deps.providers(workerId)?.filter(record => record.supportsSideQuestion)
+  const ownAnswers = (tab: SideChatSubject) => tab.supportsSideQuestion === true
+    || offered(tab.workerId ?? '')?.some(record => record.provider === tab.agentProvider) === true
+  // Before the Worker lists its providers, nobody knows that none of them can answer.
+  const accepts = (tab: SideChatSubject) =>
+    Boolean(tab.workerId) && (ownAnswers(tab) || offered(tab.workerId!)?.length !== 0)
   const answers = (tab: Tab): tab is AgentTab =>
-    tab.type === TabType.AGENT && tab.supportsSideQuestion === true
-    && Boolean(tab.workerId) && deps.isWorkerOnline(tab.workerId!)
+    tab.type === TabType.AGENT && accepts(tab) && deps.isWorkerOnline(tab.workerId!)
+  const settingsOf = (tab: AgentTab): SideChatSettings | undefined => {
+    const provider = tab.agentProvider ?? AgentProvider.UNSPECIFIED
+    if (ownAnswers(tab)) {
+      const options: Record<string, string> = {}
+      for (const id of [OPTION_ID_MODEL, effortOptionId(provider)]) {
+        const value = effectiveCurrent(tab.optionValues, optionGroup(tab.optionGroups, id))
+        if (value)
+          options[id] = value
+      }
+      return { provider, options }
+    }
+    const others = offered(tab.workerId ?? '')?.map(record => record.provider) ?? []
+    const other = getMruProviders().find(id => others.includes(id)) ?? sortAgentProvidersByName(others)[0]
+    return other === undefined ? undefined : { provider: other, options: {} }
+  }
   const tabsOn = (workerId: string | undefined) => deps.mruTabs().filter(tab => !workerId || tab.workerId === workerId)
   const describe = (tab: AgentTab): SideChatAgent => ({
     agentId: tab.id,
@@ -48,9 +96,12 @@ export function createSideChatAgents(deps: SourceAgentRankDeps & {
     branchLabel: deps.branchLabel(tab.workerId ?? '', tab.workingDir ?? ''),
     workingDir: tab.workingDir ?? '',
     isBusy: deps.isBusy(tab.id),
+    answers: ownAnswers(tab),
+    settings: settingsOf(tab),
   })
 
   return {
+    accepts,
     agents: request => tabsOn(request.chatWorkerId).filter(answers).map(describe),
     resolve: ({ source, chatWorkerId, lastAgentId }) => {
       // The source agent can be on another Worker, as for a Browser tab. This leaves it out with its checkout,

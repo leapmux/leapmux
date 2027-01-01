@@ -162,6 +162,14 @@ describe('Ask in Side Chat', () => {
     expect(onDismiss).toHaveBeenCalledOnce()
   })
 
+  it('leaves the picked element visible, and not the popover that closes', () => {
+    const { f } = renderInShell({ anchor: () => ({ x: 30, y: 40, width: 50, height: 20 }) })
+    const area = screen.getByTestId('browser-pick-side-chat').closest('body > div') as HTMLElement
+    vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 100, 800, 600))
+    fireEvent.click(screen.getByTestId('browser-pick-side-chat'))
+    expect(f.store.floating()[0]?.card?.placement).toMatchObject({ anchor: { selection: { left: 230, top: 140, width: 50, height: 20 } } })
+  })
+
   it('is absent without a store, and disabled without an agent', () => {
     renderPopover()
     expect(screen.queryByTestId('browser-pick-side-chat')).not.toBeInTheDocument()
