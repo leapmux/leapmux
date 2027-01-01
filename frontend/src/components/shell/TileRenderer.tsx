@@ -45,7 +45,7 @@ import type { BackgroundTaskItem, TabTaskScope } from '~/stores/chatBackgroundTa
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { createControlStore } from '~/stores/control.store'
-import type { DraftCommentsStore } from '~/stores/draftComments.store'
+import type { DraftCommentsStore, WorkspaceDraftComment } from '~/stores/draftComments.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
@@ -265,6 +265,8 @@ interface TileRendererOpts {
   reviewJump?: {
     active: () => ReviewJump | undefined
     onConsumed: (nonce: number) => void
+    /** Starts a jump to a comment, from the footer of a file that hides it in the shown version. */
+    onShowComment: (comment: WorkspaceDraftComment) => void
   } | undefined
   /** Pending file byte-window / line jump routed from Global Search. */
   fileSearchWindow?: {
@@ -2286,6 +2288,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       onSearchWindowConsumed={nonce => opts.fileSearchWindow?.onConsumed(nonce)}
                       onReviewJumpConsumed={nonce => opts.reviewJump?.onConsumed(nonce)}
                       onOpenDraftsDrawer={opts.chrome.onOpenDraftsDrawer}
+                      onShowDraftComment={opts.reviewJump && (comment => opts.reviewJump?.onShowComment({ workerId: ft()?.workerId ?? '', comment }))}
                       draftsDrawerOpen={opts.chrome.draftsDrawerOpen?.()}
                     />
                   </MarkdownLocalLinkProvider>

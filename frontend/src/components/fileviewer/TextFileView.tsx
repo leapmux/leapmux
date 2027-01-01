@@ -16,7 +16,6 @@ import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
-import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
@@ -304,26 +303,9 @@ export function TextFileView(props: {
 
     for (const comment of comments?.draftComments() ?? []) {
       const target = comment.anchor?.target
-      let startLine: number
-      let endLine: number
-      if (target?.case === 'fileLines') {
-        startLine = target.value.startLine
-        endLine = target.value.endLine
-      }
-      else if (target?.case === 'fileDiff') {
-        const a = target.value
-        if (a.side === ReviewCommentSide.OLD) {
-          startLine = a.oldStartLine
-          endLine = a.oldEndLine
-        }
-        else {
-          startLine = a.newStartLine || a.oldStartLine
-          endLine = a.newEndLine || a.newStartLine || a.oldEndLine || a.oldStartLine
-        }
-      }
-      else {
+      if (target?.case !== 'fileLines')
         continue
-      }
+      const { startLine, endLine } = target.value
       const anchorLine = endLine || startLine
       if (anchorLine < 1)
         continue

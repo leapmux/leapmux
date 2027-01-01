@@ -1,3 +1,4 @@
+import type { HiddenCards } from './ReviewCommentsBar'
 import type { TargetAgentOption, WorkspaceDraftComment } from '~/stores/draftComments.store'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -69,6 +70,7 @@ function renderBar(opts: {
   draftsStore?: ReturnType<typeof makeDraftsStore>
   onOpenDraftsDrawer?: () => void
   workspaceArchived?: boolean
+  hiddenCards?: readonly HiddenCards[]
 } = {}) {
   const [sinceLastReview, setSinceLastReview] = createSignal(false)
   const draftsStore = opts.draftsStore ?? makeDraftsStore()
@@ -82,6 +84,7 @@ function renderBar(opts: {
         sinceLastReview={sinceLastReview()}
         onSinceLastReviewChange={setSinceLastReview}
         onOpenDraftsDrawer={opts.onOpenDraftsDrawer}
+        hiddenCards={opts.hiddenCards}
       />
     </DraftCommentsContext.Provider>
   ))
@@ -98,6 +101,19 @@ describe('ReviewCommentsBar', () => {
     renderBar({ fake: fakeFileReview({ summary }) })
     expect(screen.getByTestId('review-summary')).toHaveTextContent(text)
     expect(screen.queryByTestId('review-send')).toBeNull()
+  })
+
+  it('counts the hidden cards of each kind, and offers Show only where something can open them', () => {
+    const onShow = vi.fn()
+    renderBar({ hiddenCards: [
+      { kind: 'comment', count: 2, where: 'in another version' },
+      { kind: 'side-chat', count: 1, where: 'past the shown part', onShow },
+    ] })
+    expect(screen.getByTestId('review-hidden-comments')).toHaveTextContent(/^2 comments in another version$/)
+    expect(screen.getByTestId('review-hidden-side-chats')).toHaveTextContent('1 side chat past the shown part')
+    fireEvent.click(screen.getByRole('button', { name: 'Show Side Chat' }))
+    expect(onShow).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('button', { name: 'Show Comment' })).not.toBeInTheDocument()
   })
 
   it('says branch changes are unavailable when loading failed with zero files', () => {

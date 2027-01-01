@@ -1,4 +1,4 @@
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import { basename, cleanPath, detectFlavor, isAbsolute, join, pathEq, relativeUnder, toPosixSeparators } from './paths'
 
 /** Something with a place in a file: a draft comment, or a side chat, which records no repository and no branch. */
@@ -270,4 +270,26 @@ export function resolveFileAnchorJump(
     workingDir: fallbackDir,
     absoluteFilePath: assembleAbsolutePath(fallbackDir, fileAnchor.filePath),
   }
+}
+
+/** The name of a git version. Older comments say `base` or nothing. */
+function refName(base: string): string {
+  return base === 'base' ? 'merge-base' : base || 'working'
+}
+
+/**
+ * Whether an anchor describes lines of the version that a viewer shows. `version` is the comparison of a diff, such
+ * as `head-vs-working`, or the name of one version. A line number means another line in another version. A comment of
+ * the command line names no comparison, and it always counts the lines of the whole branch.
+ *
+ * A quote finds its own text, so it belongs to each version.
+ */
+export function isAnchorOfVersion(anchor: ReviewCommentAnchor | undefined, version: string): boolean {
+  const target = anchor?.target
+  const isDiff = version.includes('-vs-')
+  if (target?.case === 'fileDiff')
+    return isDiff && (target.value.diffBase || 'merge-base-vs-working') === version
+  if (target?.case === 'fileLines')
+    return !isDiff && refName(target.value.diffBase) === refName(version)
+  return true
 }

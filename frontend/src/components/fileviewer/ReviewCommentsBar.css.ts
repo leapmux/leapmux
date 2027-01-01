@@ -46,7 +46,7 @@ export const draftsButton = style({
   gap: '4px',
 })
 
-export const sideChats = style({
+export const hiddenCards = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-2)',

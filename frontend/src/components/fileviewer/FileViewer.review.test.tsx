@@ -1,6 +1,7 @@
 import type { SelectionComment } from '~/components/common/selectionComment'
 import type { FileReviewJump } from '~/components/review/reviewJump'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
 import type { FileDiffBase, FileViewMode } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
@@ -165,6 +166,7 @@ async function renderViewer(init: {
   draftsStore?: ReturnType<typeof makeDraftCommentsStore>
   reviewJump?: () => FileReviewJump | undefined
   onReviewJumpConsumed?: (nonce: number) => void
+  onShowDraftComment?: (comment: ReviewDraftComment) => void
   /** The Git status of the file. The default is a file without an uncommitted change. */
   status?: () => GitFileStatusEntry | null | undefined
   /** The owner of the viewer goes back to the default base. */
@@ -194,6 +196,7 @@ async function renderViewer(init: {
       review={init.fake?.review}
       reviewJump={init.reviewJump?.()}
       onReviewJumpConsumed={init.onReviewJumpConsumed}
+      onShowDraftComment={init.onShowDraftComment}
       onFileViewModeChange={setMode}
       onFileDiffBaseChange={setDiffBase}
       onBaseGone={(ref) => {
@@ -1079,10 +1082,10 @@ describe('a comment on selected lines', () => {
     expect(lastTextComposer?.value()).toBe('Unsaved review note')
   })
 
-  it('passes fileDiff comments to Working view and renders fileLines comments in Diff view', async () => {
+  it('shows a comment only in its own version, and counts the others in the footer', async () => {
     const diffComment = reviewDraft({
-      id: 'c-diff-visible',
-      body: 'Diff comment visible in working',
+      id: 'c-diff',
+      body: 'On the diff',
       anchor: create(ReviewCommentAnchorSchema, {
         target: {
           case: 'fileDiff',
@@ -1097,8 +1100,8 @@ describe('a comment on selected lines', () => {
       }),
     })
     const linesComment = reviewDraft({
-      id: 'c-lines-visible',
-      body: 'Lines comment visible in diff',
+      id: 'c-lines',
+      body: 'On the working file',
       anchor: create(ReviewCommentAnchorSchema, {
         target: {
           case: 'fileLines',
@@ -1115,14 +1118,20 @@ describe('a comment on selected lines', () => {
       { workerId: 'one', comment: diffComment },
       { workerId: 'one', comment: linesComment },
     ])
-    const viewer = await renderViewer({ mode: 'working', draftsStore })
+    const onShowDraftComment = vi.fn()
+    const viewer = await renderViewer({ mode: 'working', diffBase: 'merge-base-vs-working', draftsStore, onShowDraftComment })
     await shown()
-    expect(lastTextDraftComments?.map(c => c.id)).toEqual(['c-diff-visible', 'c-lines-visible'])
+    const hidden = () => screen.queryByTestId('review-hidden-comments')
+    expect(lastTextDraftComments?.map(c => c.id)).toEqual(['c-lines'])
+    expect(hidden()).toHaveTextContent('1 comment in another version')
+    fireEvent.click(screen.getByRole('button', { name: 'Show Comment' }))
+    expect(onShowDraftComment).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'c-diff' }))
 
     viewer.setMode('unified-diff')
     await shown()
     await settleWorkerReplies()
-    expect(screen.getByText('Diff comment visible in working')).toBeInTheDocument()
-    expect(screen.getByText('Lines comment visible in diff')).toBeInTheDocument()
+    expect(screen.getByText('On the diff')).toBeInTheDocument()
+    expect(screen.queryByText('On the working file')).not.toBeInTheDocument()
+    expect(hidden()).toHaveTextContent('1 comment in another version')
   })
 })

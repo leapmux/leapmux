@@ -21,16 +21,23 @@ export interface ReviewCommentsBarProps {
   onSinceLastReviewChange: (shown: boolean) => void
   onOpenDraftsDrawer?: (() => void) | undefined
   draftsDrawerOpen?: boolean | undefined
-  /** The open side chats of this file that no line shows. */
-  hiddenSideChats?: readonly HiddenSideChats[] | undefined
+  /** The draft comments and the open side chats of this file that no line shows. */
+  hiddenCards?: readonly HiddenCards[] | undefined
 }
 
-export interface HiddenSideChats {
+export interface HiddenCards {
+  kind: 'comment' | 'side-chat'
   count: number
   /** Where they are, such as "in another version". */
   where: string
-  onShow: () => void
+  /** Absent where nothing can open the version, as in the preview of an archived workspace. */
+  onShow?: (() => void) | undefined
 }
+
+const HIDDEN_CARD_NOUNS = {
+  'comment': { noun: 'comment', title: 'Show Comment' },
+  'side-chat': { noun: 'side chat', title: 'Show Side Chat' },
+} as const
 
 /** Slim single-row review footer below `FileViewer`: branch review summary, Since Last Review toggle, Drafts drawer link, Target Agent Picker, and Send button. */
 export const ReviewCommentsBar: Component<ReviewCommentsBarProps> = (props) => {
@@ -79,11 +86,13 @@ export const ReviewCommentsBar: Component<ReviewCommentsBarProps> = (props) => {
           {text => <ClippedText text={text()} class={styles.summary} testId="review-summary" />}
         </Show>
         <div class={styles.controls}>
-          <For each={props.hiddenSideChats}>
+          <For each={props.hiddenCards}>
             {hidden => (
-              <span class={styles.sideChats} data-testid="review-hidden-side-chats">
-                <span>{`${pluralize(hidden.count, 'side chat')} ${hidden.where}`}</span>
-                <button type="button" class="outline small" aria-label="Show Side Chat" data-testid="review-show-side-chat" onClick={() => hidden.onShow()}>Show</button>
+              <span class={styles.hiddenCards} data-testid={`review-hidden-${hidden.kind}s`}>
+                <span>{`${pluralize(hidden.count, HIDDEN_CARD_NOUNS[hidden.kind].noun)} ${hidden.where}`}</span>
+                <Show when={hidden.onShow}>
+                  {show => <button type="button" class="outline small" aria-label={HIDDEN_CARD_NOUNS[hidden.kind].title} data-testid={`review-show-${hidden.kind}`} onClick={() => show()()}>Show</button>}
+                </Show>
               </span>
             )}
           </For>

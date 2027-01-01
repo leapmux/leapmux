@@ -4392,6 +4392,7 @@ export const AppShell: Component = () => {
         if (activeReviewJump()?.nonce === nonce)
           setActiveReviewJump(undefined)
       },
+      onShowComment: comment => jumpToDraftComment(comment),
     },
     fileSearchWindow: pendingSearchJumps.fileSearchWindow,
     artifactSearchQuery: pendingSearchJumps.artifactSearchQuery,
@@ -4739,8 +4740,9 @@ export const AppShell: Component = () => {
     }
   }
 
-  const jumpToDraftComment = ({ workerId, comment }: WorkspaceDraftComment) =>
+  function jumpToDraftComment({ workerId, comment }: WorkspaceDraftComment) {
     jumpToAnchor(workerId, comment, { kind: 'comment', id: comment.id })
+  }
 
   const searchController = createSearchController({
     searchStore,

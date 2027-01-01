@@ -2,6 +2,7 @@ import type { Component, JSX } from 'solid-js'
 import type { FileReview } from './fileReview'
 import type { FileSideChat, FileViewerComments, InlineComposerState, SideChatPlace } from './fileViewerComments'
 import type { DiffSourceMode, GitVersionRead, ReadFailure, ViewerSource } from './fileViewerSource'
+import type { HiddenCards } from './ReviewCommentsBar'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff } from './versionDiff'
 import type { FileAttachment } from '~/components/chat/attachments'
@@ -14,6 +15,7 @@ import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { SideChatSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { WorkerFileWindowResult } from '~/lib/readWorkerFile'
 import type { FileHistoryHandle, FileSubLocation } from '~/stores/navigationHistory.types'
@@ -53,7 +55,7 @@ import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
-import { matchesFileAnchor } from '~/lib/draftCommentFileAnchor'
+import { isAnchorOfVersion, matchesFileAnchor } from '~/lib/draftCommentFileAnchor'
 import { isHtmlExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
 import { randomUUID } from '~/lib/idGenerator'
@@ -228,6 +230,8 @@ interface FileViewerProps {
   reviewJump?: FileReviewJump | undefined
   onReviewJumpConsumed?: ((nonce: number) => void) | undefined
   onOpenDraftsDrawer?: (() => void) | undefined
+  /** Goes to a draft comment of this file in the version that it describes. */
+  onShowDraftComment?: ((comment: ReviewDraftComment) => void) | undefined
   draftsDrawerOpen?: boolean | undefined
   onSubLocationJump?: ((sub: FileSubLocation) => void) | undefined
   onRegisterHistoryHandle?: ((handle: FileHistoryHandle) => (() => void) | void) | undefined
@@ -1315,12 +1319,36 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     }
     return [{ ids: elsewhere, where: 'in another version' }, { ids: past, where: 'past the shown part' }]
       .filter(({ ids }) => ids.length > 0)
-      .map(({ ids, where }) => ({ count: ids.length, where, onShow: () => sideChatHost?.showSource(ids[0]!) }))
+      .map(({ ids, where }) => ({ kind: 'side-chat' as const, count: ids.length, where, onShow: () => sideChatHost?.showSource(ids[0]!) }))
+  })
+
+  /** The draft comments of the shown version. A line number of another version can mean another line here. */
+  const versionDrafts = createMemo(() => {
+    const version = currentDiffBaseString()
+    // The changes since the last review are gone after the user viewed the file. The diff of the branch then shows the
+    // comments on them, and the jump to such a comment opens it.
+    const showsOldReview = version === 'merge-base-vs-working' && props.review?.state() !== 'changed'
+    return fileDrafts().filter(({ anchor }) => isAnchorOfVersion(anchor, version)
+      || (showsOldReview && isAnchorOfVersion(anchor, 'reviewed-vs-working')))
+  })
+  const hiddenDrafts = createMemo(() => {
+    const shown = new Set(versionDrafts())
+    return fileDrafts().filter(comment => !shown.has(comment))
+  })
+  const hiddenCards = createMemo((): HiddenCards[] => {
+    const hidden = hiddenDrafts()
+    const comments: HiddenCards = {
+      kind: 'comment',
+      count: hidden.length,
+      where: 'in another version',
+      onShow: props.onShowDraftComment && (() => props.onShowDraftComment?.(hidden[0]!)),
+    }
+    return [...(hidden.length > 0 ? [comments] : []), ...hiddenSideChats()]
   })
 
   const viewerComments: FileViewerComments = {
     workerId: workerIdValue,
-    draftComments: fileDrafts,
+    draftComments: versionDrafts,
     sideChats: versionSideChats,
     reportSideChats: (view, places) => setSideChatReports((previous) => {
       const next = new Map(previous)
@@ -1494,7 +1522,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     Boolean(props.review?.change())
     || fileDrafts().length > 0
     || (draftComments?.draftCount() ?? 0) > 0
-    || hiddenSideChats().length > 0,
+    || hiddenCards().length > 0,
   )
 
   /** The working file as the view shows it, on its own or beside a git version. */
@@ -2207,7 +2235,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           onSinceLastReviewChange={setSinceReviewChosen}
           onOpenDraftsDrawer={props.onOpenDraftsDrawer}
           draftsDrawerOpen={props.draftsDrawerOpen}
-          hiddenSideChats={hiddenSideChats()}
+          hiddenCards={hiddenCards()}
         />
       </Show>
       <Show when={revisionPickerOpen()}>

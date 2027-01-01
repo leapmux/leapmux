@@ -6807,7 +6807,7 @@ describe('TileRenderer draft comment jump routing', () => {
 
     let renderer!: ReturnType<typeof createTileRenderer>
     renderRenderer(s, tileId, {
-      reviewJump: { active: activeJump, onConsumed },
+      reviewJump: { active: activeJump, onConsumed, onShowComment: vi.fn() },
       onRenderer: (r) => { renderer = r },
     })
 

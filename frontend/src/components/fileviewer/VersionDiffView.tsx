@@ -181,34 +181,15 @@ export function VersionDiffView(props: {
 
     for (const comment of comments?.draftComments() ?? []) {
       const target = comment.anchor?.target
-      if (target?.case === 'fileDiff') {
-        const a = target.value
-        const pos = diffAnchorPosition(a.side, a.oldStartLine, a.oldEndLine, a.newStartLine, a.newEndLine)
-        if (!pos)
-          continue
-        const slotName = registerSlot(pos)
-        const list = map.get(slotName) ?? []
-        list.push(comment)
-        map.set(slotName, list)
-        addLineKeys(a)
-      }
-      else if (target?.case === 'fileLines') {
-        const a = target.value
-        const line = a.endLine || a.startLine
-        if (line < 1)
-          continue
-        const side: 'deletions' | 'additions' = a.diffBase === 'merge-base' || a.diffBase === 'base'
-          ? 'deletions'
-          : 'additions'
-        const slotName = registerSlot({ side, lineNumber: line })
-        const list = map.get(slotName) ?? []
-        list.push(comment)
-        map.set(slotName, list)
-        if (a.startLine >= 1) {
-          for (let l = a.startLine; l <= Math.max(a.startLine, a.endLine); l++)
-            keys.add(`${side}:${l}`)
-        }
-      }
+      if (target?.case !== 'fileDiff')
+        continue
+      const a = target.value
+      const pos = diffAnchorPosition(a.side, a.oldStartLine, a.oldEndLine, a.newStartLine, a.newEndLine)
+      if (!pos)
+        continue
+      const slotName = registerSlot(pos)
+      map.set(slotName, [...map.get(slotName) ?? [], comment])
+      addLineKeys(a)
     }
 
     const sideChats = new Map<string, string[]>()
