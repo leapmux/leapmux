@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -994,29 +996,46 @@ func TestFailStartup_KeepCloseLeavesWorktreeAlone(t *testing.T) {
 	}
 }
 
-// TestFailStartup_UncontestedFailureStillRollsBack covers an unchanged worktree
-// used only by the failed startup. Without a close, automatic cleanup removes
-// that owned artifact. A KEEP close must preserve it. Both carry the zero
-// disposition, so closeDisposition's ok flag must distinguish them.
-func TestFailStartup_UncontestedFailureStillRollsBack(t *testing.T) {
+// TestFailStartup_RollsBackOnlyIncompleteGitMutation covers a failure without a
+// close. Automatic cleanup removes the worktree of a creation that did not
+// finish. After the creation finished, the tab is linked to the worktree, and a
+// restart needs it.
+func TestFailStartup_RollsBackOnlyIncompleteGitMutation(t *testing.T) {
 	t.Parallel()
+	for _, complete := range []bool{false, true} {
+		t.Run(fmt.Sprintf("complete=%t", complete), func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			repoDir := testutil.NewGitRepo(t)
+			branchName := fmt.Sprintf("feat/uncontested-%t", complete)
+			gm := createWorktreeForTest(t, svc, repoDir, branchName)
+			dbAgent := createAgentRowForTest(t, svc, gm.WorkingDir)
+			handle := svc.AgentStartup.begin(dbAgent.ID, func() {})
+			require.NotNil(t, handle)
+			bindAgentWorktreeStartupForTest(svc, &gm, dbAgent.ID, handle)
+			if complete {
+				svc.linkWorktreeAfterPhase0(&svc.AgentStartup.startupCore, handle, gm.WorktreeID,
+					leapmuxv1.TabType_TAB_TYPE_AGENT, dbAgent.ID, false)
+			}
 
-	svc, _, _ := setupTestService(t)
-	defer drainAllInFlight(svc)
+			callbacks := svc.agentStartupCallbacks(&dbAgent, nil, handle)
+			var labels []string
+			callbacks.broadcastStarting = func(label string) { labels = append(labels, label) }
+			svc.failStartup(gm, errors.New("failed"), callbacks)
+			svc.AgentStartup.finishEntry(handle)
 
-	repoDir := testutil.NewGitRepo(t)
-	branchName := "feat/uncontested"
-	gm := createWorktreeForTest(t, svc, repoDir, branchName)
-	require.DirExists(t, gm.Rollback.CreatedWorktree.WorktreePath)
-
-	dbAgent := createAgentRowForTest(t, svc, gm.WorkingDir)
-	// No begin(): nothing raced this startup, so it owns its own rollback.
-	bindAgentWorktreeStartupForTest(svc, &gm, dbAgent.ID, nil)
-	svc.failAgentStartup(&dbAgent, gm, context.Canceled, nil, nil)
-
-	_, statErr := os.Stat(gm.Rollback.CreatedWorktree.WorktreePath)
-	assert.True(t, os.IsNotExist(statErr), "an uncontested startup failure must roll back (stat err=%v)", statErr)
-	assert.False(t, localBranchExists(t, repoDir, branchName), "and delete the branch it created")
+			if complete {
+				assert.Empty(t, labels)
+			} else {
+				assert.Equal(t, []string{fmt.Sprintf("Rolling back worktree %q…", branchName)}, labels)
+			}
+			assert.Equal(t, complete, directoryExists(gm.Rollback.CreatedWorktree.WorktreePath))
+			assert.Equal(t, complete, localBranchExists(t, repoDir, branchName))
+			row, err := svc.Queries.GetAgentByID(t.Context(), dbAgent.ID)
+			require.NoError(t, err)
+			assert.Equal(t, "failed", row.StartupError)
+		})
+	}
 }
 
 func TestFailStartup_ArchiveRollsBackOnlyIncompleteGitMutation(t *testing.T) {

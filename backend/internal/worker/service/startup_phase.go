@@ -98,6 +98,12 @@ func (svc *Service) runStartupPhase0(ctx context.Context, plan gitModePlan, cb s
 // git-mode mutation, persist the error, mark the registry failed, and
 // broadcast STARTUP_FAILED last.
 //
+// A failure rolls back only a mutation that phase 0 did not finish. The tab
+// outlives the failure, and its restart starts the program in the directory and
+// on the branch that phase 0 made, without repeating phase 0. The close of the
+// tab asks the user about the worktree, as for every other tab. A close that
+// raced this startup carries that answer already, so it applies at any phase.
+//
 // The order of the last three steps is a contract, and
 // TestFailStartup_OrdersPersistRegistryBroadcast pins it:
 //   - The column comes before the registry. fail() wakes a caller that
@@ -121,13 +127,14 @@ func (svc *Service) runStartupPhase0(ctx context.Context, plan gitModePlan, cb s
 // decision.
 func (svc *Service) failStartup(gm gitModeResult, cause error, cb startupCallbacks) {
 	_, closeRaced := cb.closeRaced()
+	rollsBack := gm.Rollback.HasPartialMutation() && (closeRaced || !cb.pastPhase0())
 	if (cb.archived() || cb.stoppedByRunEnd() || cb.stoppedByShutdown()) && !closeRaced {
-		if gm.Rollback.HasPartialMutation() && !cb.pastPhase0() {
+		if rollsBack {
 			svc.rollbackGitMode(gm)
 		}
 		return
 	}
-	if gm.Rollback.HasPartialMutation() {
+	if rollsBack {
 		if label := rollbackLabelFromRollback(gm.Rollback); label != "" {
 			cb.setMessage(label)
 			cb.broadcastStarting(label)

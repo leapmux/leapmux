@@ -13,7 +13,7 @@ import type { ControlRequest } from '~/stores/control.store'
 import type { DraftTab, DraftTabStore } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { RepoKey } from '~/stores/repoGit'
-import type { Tab } from '~/stores/tab.types'
+import type { StartupCloseAction, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
@@ -364,12 +364,20 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
   }
 })
 
+interface TerminalViewMockProps {
+  terminals: Array<{ id: string }>
+  visible?: boolean
+  tileFocused?: boolean
+  tabEditing?: () => boolean
+  startupCloseAction?: (id: string) => StartupCloseAction | undefined
+}
+
 const terminalViewState = vi.hoisted(() => ({
-  props: undefined as { terminals: Array<{ id: string }>, visible?: boolean, tileFocused?: boolean, tabEditing?: () => boolean } | undefined,
+  props: undefined as TerminalViewMockProps | undefined,
 }))
 
 vi.mock('~/components/terminal/TerminalView', () => ({
-  TerminalView: (props: { terminals: Array<{ id: string }>, visible?: boolean, tileFocused?: boolean, tabEditing?: () => boolean }) => {
+  TerminalView: (props: TerminalViewMockProps) => {
     localLinkCaptures.terminalMounts += 1
     localLinkCaptures.terminal = useMarkdownLocalLinks()
     terminalViewState.props = props
@@ -1243,6 +1251,38 @@ describe('TileRenderer selection destinations', () => {
       },
     }))
     expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+  })
+})
+
+describe('TileRenderer failed start', () => {
+  it('closes a failed agent from its error panel unless the workspace is archived', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('failed', tileId)
+    s.metadata.patch('failed', { agentStatus: AgentStatus.STARTUP_FAILED, startupError: 'timed out' })
+    const [archived, setArchived] = createSignal(false)
+    renderRenderer(s, tileId, { isWorkspaceArchived: archived })
+
+    const error = within(await screen.findByTestId('agent-startup-error'))
+    fireEvent.click(error.getByRole('button', { name: 'Close Tab' }))
+    expect(s.handleTabClose).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'failed' }))
+
+    setArchived(true)
+    await waitFor(() => expect(error.queryByRole('button', { name: 'Close Tab' })).toBeNull())
+  })
+
+  it('gives the terminal pane a close action for a tab that can be closed', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addTerminal('failed', tileId)
+    renderRenderer(s, tileId)
+    await screen.findByTestId('terminal-view')
+    const closeAction = (id: string) => terminalViewState.props!.startupCloseAction!(id)
+
+    expect(closeAction('unknown')).toBeUndefined()
+    expect(closeAction('failed')?.disabled).toBe(false)
+    closeAction('failed')!.run()
+    expect(s.handleTabClose).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'failed' }))
   })
 })
 

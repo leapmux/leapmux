@@ -37,37 +37,26 @@ func TestAutomaticWorktreeRollback_PreservesProgressAndOtherOwners(t *testing.T)
 				configureRollbackFixtureRepository(t, filepath.Join(repo, "nested"))
 				run(t, repo, "git", "commit", "-m", "add submodule")
 			}
-			svc, dispatcher, writer := setupTestService(t)
+			svc, _, _ := setupTestService(t)
 			branch := "rollback-safety"
-			workingDir := expectedWorktreePath(t, repo, branch)
 			setup := createWorktreeSetup(branch, "")
 			if condition == "unowned existing worktree" {
-				existing := createWorktreeForTest(t, svc, repo, branch)
-				workingDir = existing.WorkingDir
-				setup = useWorktreePathSetup(workingDir)
+				setup = useWorktreePathSetup(createWorktreeForTest(t, svc, repo, branch).WorkingDir)
 			}
-			entered := make(chan terminal.Options, 1)
-			release := make(chan struct{})
-			var once sync.Once
-			releaseStartup := func() { once.Do(func() { close(release) }) }
-			svc.startTerminalFn = func(_ context.Context, options terminal.Options, _ terminal.OutputHandler, _ terminal.ExitHandler) error {
-				entered <- options
-				<-release
-				return errors.New("controlled shell startup failure")
-			}
-			t.Cleanup(func() { releaseStartup(); drainAllInFlight(svc) })
-			dispatch(dispatcher, leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, &leapmuxv1.OpenTerminalRequest{WorkingDir: repo, GitSetup: setup, Shell: testutil.TestShell()}, writer)
-			require.Empty(t, writer.errors)
-			ids := collectTerminalIDs(writer)
-			require.Len(t, ids, 1)
-			guard, cancel := context.WithCancel(testutil.WallClockContext(t))
-			defer cancel()
-			select {
-			case options := <-entered:
-				require.Equal(t, workingDir, options.WorkingDir)
-			case <-guard.Done():
-				t.Fatal("startup did not reach the post-phase-0 shell gate")
-			}
+			plan, err := svc.validateGitMode(t.Context(), repo, setup)
+			require.NoError(t, err)
+			gm, err := svc.executeGitMode(t.Context(), plan)
+			require.NoError(t, err)
+			svc.GitRepos.Stop()
+			workingDir := gm.WorkingDir
+			const terminalID = "rollback-terminal"
+			createTerminalForPath(t, svc, terminalID, workingDir)
+			// The startup stays in phase 0, the one phase whose failure rolls back.
+			entry := beginForTest(t, &svc.TerminalStartup.startupCore, terminalID)
+			gm.bindCreatedWorktreeStartup(worktreeRollbackStartup{
+				key:      newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, ""),
+				registry: &svc.TerminalStartup.startupCore, entry: entry,
+			})
 			initial := strings.TrimSpace(run(t, workingDir, "git", "rev-parse", "HEAD"))
 			row, err := svc.Queries.GetWorktreeByPath(t.Context(), workingDir)
 			require.NoError(t, err)
@@ -113,8 +102,7 @@ func TestAutomaticWorktreeRollback_PreservesProgressAndOtherOwners(t *testing.T)
 					}
 				})
 			}
-			releaseStartup()
-			waitForStartupFailure(t, svc.TerminalStartup, ids[0])
+			svc.failTerminalStartup(terminalID, gm, errors.New("controlled creation failure"), entry)
 			if condition == "unchanged" {
 				_, err = os.Stat(workingDir)
 				assert.ErrorIs(t, err, os.ErrNotExist)

@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,36 +43,73 @@ func requireForcedStartFailure[S ~int32](t *testing.T, registry *startupRegistry
 	require.Contains(t, waitForStartupFailure(t, registry, ids[0]), "forced start failure")
 }
 
-func TestOpenAgent_RollsBackCreatedWorktreeOnStartFailure(t *testing.T) {
+// A start that fails after its worktree exists keeps the worktree, so that a
+// restart finds its directory. The tab stays linked, so that its close can still
+// offer the deletion.
+func TestOpenAgent_KeepsCreatedWorktreeOnStartFailure(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
 	repoDir := initRepo(t)
 	branchName := "feature/agent-worktree"
 	worktreePath := expectedWorktreePath(t, repoDir, branchName)
+	svc, d, launchDirs := failFirstAgentLaunch(t)
+	id := openAgentExpectingStartFailure(t, svc, d, repoDir, createWorktreeSetup(branchName, ""))
 
-	svc, d, w := setupTestService(t)
-	defer drainAllInFlight(svc)
-	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
-		return nil, errors.New("forced start failure")
+	assert.Equal(t, branchName, currentBranchName(t, worktreePath))
+	tracked, err := svc.Queries.GetWorktreeByPath(t.Context(), worktreePath)
+	require.NoError(t, err)
+	links, err := svc.Queries.CountWorktreeTabs(t.Context(), tracked.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), links)
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure, &leapmuxv1.InspectLastTabCloseRequest{Tab: agentTabIdent(id)}, w)
+	review := decodeResponse(t, w, &leapmuxv1.InspectLastTabCloseResponse{})
+	assert.True(t, review.GetShouldPrompt(), "the close of the failed tab offers the deletion")
+	assert.Equal(t, worktreePath, review.GetWorktreePath())
+	assert.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
+
+	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted().GetActiveStatus())
+	assert.Equal(t, []string{worktreePath, worktreePath}, launchDirs())
+}
+
+// failFirstAgentLaunch returns a Worker whose first agent launch fails, and a
+// reader of the working directory of each launch.
+func failFirstAgentLaunch(t *testing.T) (*Service, *testServiceDispatcher, func() []string) {
+	t.Helper()
+	svc, d, _ := manualRestartFixture(t)
+	start := svc.startAgentFn
+	var mu sync.Mutex
+	var dirs []string
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		mu.Lock()
+		dirs = append(dirs, opts.WorkingDir)
+		first := len(dirs) == 1
+		mu.Unlock()
+		if first {
+			return nil, errors.New("forced start failure")
+		}
+		return start(ctx, opts, sink)
 	}
+	return svc, d, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(dirs)
+	}
+}
 
+func openAgentExpectingStartFailure(t *testing.T, svc *Service, d testRPCDispatcher, repoDir string, setup *leapmuxv1.GitSetup) string {
+	t.Helper()
+	w := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		Launch: &leapmuxv1.AgentLaunch{
-			WorkingDir: repoDir,
-			GitSetup:   createWorktreeSetup(branchName, ""),
-		},
+		Launch: &leapmuxv1.AgentLaunch{WorkingDir: repoDir, GitSetup: setup},
 	}, w)
-
 	require.Empty(t, w.errors)
-	// The directory can disappear while branch cleanup still runs.
-	// Check Git and the database only after the registry reports failure.
-	requireForcedStartFailure(t, svc.AgentStartup, collectAgentIDs(w))
-	assert.False(t, directoryExists(worktreePath))
-	assert.False(t, localBranchExists(t, repoDir, branchName))
-
-	_, err := svc.Queries.GetWorktreeByPath(ctx, worktreePath)
-	assert.ErrorIs(t, err, sql.ErrNoRows)
+	ids := collectAgentIDs(w)
+	requireForcedStartFailure(t, svc.AgentStartup, ids)
+	// The startup commits its creation after it reports the failure, and a
+	// restart needs that commit.
+	svc.AgentStartup.WaitForInFlight()
+	return ids[0]
 }
 
 func directoryExists(path string) bool {
@@ -77,68 +117,62 @@ func directoryExists(path string) bool {
 	return err == nil
 }
 
-func TestOpenAgent_RollsBackCreatedBranchOnStartFailure(t *testing.T) {
+// The checkout of a created branch stays on that branch. A rollback would leave
+// the directory on the original branch, and a restart would then run there.
+func TestOpenAgent_KeepsCreatedBranchOnStartFailure(t *testing.T) {
 	t.Parallel()
+	for _, detached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("detached=%t", detached), func(t *testing.T) {
+			t.Parallel()
+			repoDir := canonicalRepoDir(t)
+			if detached {
+				run(t, repoDir, "git", "checkout", "--detach", "HEAD")
+			}
+			const branchName = "feature/agent-branch"
+			svc, d, launchDirs := failFirstAgentLaunch(t)
+			id := openAgentExpectingStartFailure(t, svc, d, repoDir, createBranchSetup(branchName, ""))
+			assert.Equal(t, branchName, currentBranchName(t, repoDir))
 
-	repoDir := initRepo(t)
-	originalBranch := currentBranchName(t, repoDir)
-	branchName := "feature/agent-branch"
-
-	svc, d, w := setupTestService(t)
-	defer drainAllInFlight(svc)
-	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
-		return nil, errors.New("forced start failure")
+			require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted().GetActiveStatus())
+			assert.Equal(t, []string{repoDir, repoDir}, launchDirs())
+			assert.Equal(t, branchName, currentBranchName(t, repoDir), "the restarted agent works on the created branch")
+		})
 	}
-
-	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		Launch: &leapmuxv1.AgentLaunch{
-			WorkingDir: repoDir,
-			GitSetup:   createBranchSetup(branchName, ""),
-		},
-	}, w)
-
-	require.Empty(t, w.errors)
-	// Same ordering as the worktree rollback tests: wait until failStartup has
-	// finished rollbackGitMode, then assert. Polling git while rollback's
-	// checkout and branch cleanup still hold the repo races Windows mandatory locks
-	// on .git/config ("Permission denied").
-	requireForcedStartFailure(t, svc.AgentStartup, collectAgentIDs(w))
-	assert.Equal(t, originalBranch, currentBranchName(t, repoDir))
-	assert.False(t, localBranchExists(t, repoDir, branchName))
 }
 
-func TestOpenAgent_RollsBackCreatedBranchToDetachedHEADOnStartFailure(t *testing.T) {
+// A creation that fails after Git made the branch restores the original HEAD.
+func TestFailStartup_RollsBackTheBranchOfAnIncompleteCreation(t *testing.T) {
 	t.Parallel()
+	for _, detached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("detached=%t", detached), func(t *testing.T) {
+			t.Parallel()
+			repoDir := canonicalRepoDir(t)
+			if detached {
+				run(t, repoDir, "git", "checkout", "--detach", "HEAD")
+			}
+			originalBranch, originalCommit := currentBranchName(t, repoDir), run(t, repoDir, "git", "rev-parse", "HEAD")
+			const branchName = "feature/incomplete-branch"
+			svc, _, _ := setupTestService(t)
+			plan, err := svc.validateGitMode(t.Context(), repoDir, createBranchSetup(branchName, ""))
+			require.NoError(t, err)
+			gm, err := svc.executeGitMode(t.Context(), plan)
+			require.NoError(t, err)
+			require.Equal(t, branchName, currentBranchName(t, repoDir))
+			dbAgent := createAgentRowForTest(t, svc, repoDir)
+			handle := svc.AgentStartup.begin(dbAgent.ID, func() {})
+			require.NotNil(t, handle)
 
-	ctx := context.Background()
-	repoDir := initRepo(t)
-	originalCommit := strings.TrimSpace(mustGitOutput(t, ctx, repoDir, "rev-parse", "HEAD"))
-	run(t, repoDir, "git", "checkout", "--detach", "HEAD")
-	branchName := "feature/detached-rollback"
+			svc.failAgentStartup(&dbAgent, gm, errors.New("the creation failed"), nil, handle)
+			svc.AgentStartup.finishEntry(handle)
 
-	svc, d, w := setupTestService(t)
-	defer drainAllInFlight(svc)
-	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
-		return nil, errors.New("forced start failure")
+			assert.Equal(t, originalBranch, currentBranchName(t, repoDir))
+			assert.Equal(t, originalCommit, run(t, repoDir, "git", "rev-parse", "HEAD"))
+			assert.False(t, localBranchExists(t, repoDir, branchName))
+		})
 	}
-
-	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		Launch: &leapmuxv1.AgentLaunch{
-			WorkingDir: repoDir,
-			GitSetup:   createBranchSetup(branchName, ""),
-		},
-	}, w)
-
-	require.Empty(t, w.errors)
-	// See TestOpenAgent_RollsBackCreatedBranchOnStartFailure for why the
-	// wait-for-fail synchronization precedes the git asserts.
-	requireForcedStartFailure(t, svc.AgentStartup, collectAgentIDs(w))
-	assert.Equal(t, "HEAD", currentBranchName(t, repoDir))
-	assert.Equal(t, originalCommit, strings.TrimSpace(mustGitOutput(t, ctx, repoDir, "rev-parse", "HEAD")))
-	assert.False(t, localBranchExists(t, repoDir, branchName))
 }
 
-func TestOpenTerminal_RollsBackCreatedWorktreeOnStartFailure(t *testing.T) {
+func TestOpenTerminal_KeepsCreatedWorktreeOnStartFailure(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -159,21 +193,19 @@ func TestOpenTerminal_RollsBackCreatedWorktreeOnStartFailure(t *testing.T) {
 	}, w)
 
 	require.Empty(t, w.errors)
-	// See TestOpenAgent_RollsBackCreatedWorktreeOnStartFailure for why the
-	// wait-for-fail synchronization precedes the git/DB asserts.
 	requireForcedStartFailure(t, svc.TerminalStartup, collectTerminalIDs(w))
-	assert.False(t, directoryExists(worktreePath))
-	assert.False(t, localBranchExists(t, repoDir, branchName))
-
-	_, err := svc.Queries.GetWorktreeByPath(ctx, worktreePath)
-	assert.ErrorIs(t, err, sql.ErrNoRows)
+	assert.Equal(t, branchName, currentBranchName(t, worktreePath))
+	tracked, err := svc.Queries.GetWorktreeByPath(ctx, worktreePath)
+	require.NoError(t, err)
+	links, err := svc.Queries.CountWorktreeTabs(ctx, tracked.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), links)
 }
 
-func TestOpenTerminal_RollsBackCreatedBranchOnStartFailure(t *testing.T) {
+func TestOpenTerminal_KeepsCreatedBranchOnStartFailure(t *testing.T) {
 	t.Parallel()
 
 	repoDir := initRepo(t)
-	originalBranch := currentBranchName(t, repoDir)
 	branchName := "feature/terminal-branch"
 
 	svc, d, w := setupTestService(t)
@@ -189,11 +221,8 @@ func TestOpenTerminal_RollsBackCreatedBranchOnStartFailure(t *testing.T) {
 	}, w)
 
 	require.Empty(t, w.errors)
-	// See TestOpenAgent_RollsBackCreatedBranchOnStartFailure for why the
-	// wait-for-fail synchronization precedes the git asserts.
 	requireForcedStartFailure(t, svc.TerminalStartup, collectTerminalIDs(w))
-	assert.Equal(t, originalBranch, currentBranchName(t, repoDir))
-	assert.False(t, localBranchExists(t, repoDir, branchName))
+	assert.Equal(t, branchName, currentBranchName(t, repoDir))
 }
 
 // expectedWorktreePath is where the worker puts the worktree it creates for

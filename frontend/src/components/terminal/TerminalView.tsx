@@ -3,10 +3,10 @@ import type { Component } from 'solid-js'
 import type { TerminalBufferMatch } from './terminalSearch'
 import type { TerminalInstance } from '~/lib/terminal'
 import type { SentSize } from '~/lib/terminalResizer'
-import type { TerminalTab } from '~/stores/tab.types'
+import type { StartupCloseAction, TerminalTab } from '~/stores/tab.types'
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
 import { PaneFindBar } from '~/components/common/PaneFindBar'
-import { StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
+import { StartupCloseButton, StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { usePreferences } from '~/context/PreferencesContext'
 import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
@@ -64,6 +64,8 @@ interface TerminalViewProps {
   onResize: (id: string, cols: number, rows: number) => Promise<void>
   /** Called once the terminal has painted any non-whitespace content. */
   onContentReady: (id: string) => void
+  /** Closes a terminal from its startup-error panel. Undefined when the tab cannot be closed. */
+  startupCloseAction?: (id: string) => StartupCloseAction | undefined
   /**
    * Whether this client currently holds user presence for terminal PTY sizing.
    * Defaults to true when omitted (standalone/unit-test callers).
@@ -1109,7 +1111,9 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
                     <StartupErrorBody
                       title="Terminal failed to start"
                       error={terminal()?.startupError ?? ''}
-                    />
+                    >
+                      <StartupCloseButton action={props.startupCloseAction?.(id)} />
+                    </StartupErrorBody>
                   </div>
                 </Match>
               </Switch>

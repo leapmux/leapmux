@@ -1477,11 +1477,11 @@ func TestExecuteCreateWorktree_FailureIsRecoverable(t *testing.T) {
 		"a worktree add that never created the dir should not signal partial mutation")
 }
 
-// TestOpenAgent_BroadcastsRollbackLabelOnStartFailure asserts the
-// STARTING-phase broadcast sequence when phase 0 succeeds but phase 2
-// (subprocess startup) fails: the tab sees "Creating worktree …" then
-// "Rolling back worktree …" then STARTUP_FAILED with the injected error.
-func TestOpenAgent_BroadcastsRollbackLabelOnStartFailure(t *testing.T) {
+// TestOpenAgent_BroadcastsNoRollbackOnStartFailure asserts the STARTING-phase
+// broadcast sequence when phase 0 succeeds but phase 2 (subprocess startup)
+// fails: the tab sees "Creating worktree …" and then STARTUP_FAILED with the
+// injected error. No label reports a rollback, because the worktree stays.
+func TestOpenAgent_BroadcastsNoRollbackOnStartFailure(t *testing.T) {
 	t.Parallel()
 
 	svc, d, w := setupTestService(t)
@@ -1548,7 +1548,7 @@ func TestOpenAgent_BroadcastsRollbackLabelOnStartFailure(t *testing.T) {
 	<-bootstrapped
 
 	repoDir := initRepo(t)
-	branchName := "feature/rollback-label"
+	branchName := "feature/kept-worktree"
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
 		Launch: &leapmuxv1.AgentLaunch{
 			WorkingDir:    repoDir,
@@ -1575,7 +1575,7 @@ func TestOpenAgent_BroadcastsRollbackLabelOnStartFailure(t *testing.T) {
 	require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, status)
 	require.DirExists(t, expectedWorktreePath(t, repoDir, branchName))
 
-	// Wait for startup to return, including rollback and status broadcasts.
+	// Wait for startup to return, including its status broadcasts.
 	// A polling deadline makes this assertion depend on Git and filesystem
 	// speed on a loaded runner.
 	releaseStart()
@@ -1617,15 +1617,13 @@ func TestOpenAgent_BroadcastsRollbackLabelOnStartFailure(t *testing.T) {
 		}
 	}
 	require.NotEqual(t, -1, phase0Index, `expected STARTING "Creating worktree %q…" broadcast`, branchName)
-	require.NotEqual(t, -1, rollbackIndex, `expected STARTING "Rolling back worktree %q…" broadcast`, branchName)
+	assert.Equal(t, -1, rollbackIndex, "a finished worktree creation is not rolled back")
 	require.NotEqual(t, -1, failedIndex, "expected final STARTUP_FAILED broadcast")
-	assert.Less(t, phase0Index, rollbackIndex)
-	assert.Less(t, rollbackIndex, failedIndex)
+	assert.Less(t, phase0Index, failedIndex)
 	assert.Contains(t, failedError, "forced start failure")
 
-	// After rollback completes, the worktree dir and branch should be gone.
-	assert.NoDirExists(t, expectedWorktreePath(t, repoDir, branchName))
-	assert.False(t, localBranchExists(t, repoDir, branchName))
+	assert.DirExists(t, expectedWorktreePath(t, repoDir, branchName))
+	assert.True(t, localBranchExists(t, repoDir, branchName))
 }
 
 // TestExecuteGitMode_HonorsCtxCancellation verifies executeGitMode exits

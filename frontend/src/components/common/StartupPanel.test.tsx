@@ -1,6 +1,8 @@
-import { render, screen } from '@solidjs/testing-library'
-import { describe, expect, it } from 'vitest'
-import { StartupBody, StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
+import type { StartupCloseAction } from '~/stores/tab.types'
+import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
+import { describe, expect, it, vi } from 'vitest'
+import { StartupBody, StartupCloseButton, StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
 
 describe('StartupSpinner', () => {
   it('renders the label text', () => {
@@ -55,6 +57,20 @@ describe('StartupErrorBody (back-compat layered on StartupBody)', () => {
     render(() => <StartupErrorBody title="Boom" error="" />)
     const codeEl = document.querySelector('pre code')
     expect(codeEl!.textContent).toBe('Unknown error')
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('StartupCloseButton', () => {
+  it('closes the tab, waits while the tab closes, and disappears when the tab cannot be closed', () => {
+    const run = vi.fn()
+    const [action, setAction] = createSignal<StartupCloseAction | undefined>({ disabled: false, run })
+    render(() => <StartupCloseButton action={action()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Close Tab' }))
+    expect(run).toHaveBeenCalledOnce()
+    setAction({ disabled: true, run })
+    expect(screen.getByRole('button', { name: 'Close Tab' })).toBeDisabled()
+    setAction(undefined)
     expect(screen.queryByRole('button')).toBeNull()
   })
 })
