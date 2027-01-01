@@ -420,6 +420,29 @@ func TestReviewWorkerLifecycleIsFinishedWhenItReplies(t *testing.T) {
 	})
 }
 
+// A review that began before the shutdown of the Worker must not become valid during it.
+func TestReviewWorkerLifecycleRefusesAWorkerThatStopsMeanwhile(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	caller := channel.LocalAgentCaller(svc.RegisteredBy())
+	caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	svc.WorkerControl = lifecycle.WorkerControl{LaunchKind: v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP, AttemptID: fixtureInstance}
+	svc.LifecycleInventory = func(context.Context, userid.UserID, string) (*LifecycleInventory, error) {
+		svc.shuttingDown.Store(true)
+		return &LifecycleInventory{}, nil
+	}
+	w := newTestWriter()
+	svc.handleReviewWorkerLifecycle(t.Context(), caller, &v1.ReviewWorkerLifecycleRequest{Action: stopWorker, AttemptId: fixtureInstance}, w)
+	assert.Empty(t, w.responses)
+	require.Len(t, w.errors, 1)
+	assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+	assert.Equal(t, "the Worker changed during review", w.errors[0].message)
+	svc.workerLifecycle.mu.Lock()
+	defer svc.workerLifecycle.mu.Unlock()
+	assert.Nil(t, svc.workerLifecycle.pending, "the refused review is not stored")
+	assert.Nil(t, svc.workerLifecycle.cancel, "the inspection ended")
+}
+
 // replyHookWriter calls onReply after it records a reply, while the handler
 // still waits for the send to return.
 type replyHookWriter struct {
