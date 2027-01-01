@@ -58,10 +58,14 @@ func TestReadAnthropicContent(t *testing.T) {
 func TestResultFrameText(t *testing.T) {
 	t.Parallel()
 	for raw, want := range map[string]string{
-		`{"type":"result","result":"Done."}`:           "Done.",
-		`{"type":"result","is_error":true}`:            "",
-		`{"type":"result","result":{"text":"Done."}}`:  "",
-		`{"type":"assistant","result":"not a result"}`: "",
+		`{"type":"result","result":"Done."}`:                                             "Done.",
+		`{"type":"result","is_error":true}`:                                              "",
+		`{"type":"result","result":{"text":"Done."}}`:                                    "",
+		`{"type":"assistant","result":"not a result"}`:                                   "",
+		`{"type":"result","is_error":true,"errors":["first","second"]}`:                  "first\nsecond",
+		`{"type":"result","is_error":true,"result":"API Error: 529","errors":["other"]}`: "API Error: 529",
+		`{"type":"result","is_error":true,"errors":[{"message":"no text"}]}`:             "",
+		`{"type":"result","is_error":true,"errors":"no list"}`:                           "",
 		`["result"]`: "",
 		``:           "",
 	} {

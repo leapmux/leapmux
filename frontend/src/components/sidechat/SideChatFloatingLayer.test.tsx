@@ -70,6 +70,20 @@ describe('SideChatFloatingLayer', () => {
     return { el, left: Number.parseFloat(el.style.left), top: Number.parseFloat(el.style.top) }
   }
   const header = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-side-chat-header]')!
+  /** Records each card that leaves or enters the top layer from now on. */
+  const recordTopLayer = () => {
+    const calls: string[] = []
+    for (const method of ['hidePopover', 'showPopover'] as const) {
+      const original = HTMLElement.prototype[method]
+      vi.spyOn(HTMLElement.prototype, method).mockImplementation(function (this: HTMLElement) {
+        // A tooltip is a popover also.
+        if (this.dataset.testid === 'side-chat-floating')
+          calls.push(`${method} ${this.querySelector<HTMLElement>('[data-side-chat-id]')?.dataset.sideChatId}`)
+        original.call(this)
+      })
+    }
+    return calls
+  }
   const drag = (target: Element, from: [number, number], to: [number, number]) => {
     fireEvent.pointerDown(target, { button: 0, clientX: from[0], clientY: from[1] })
     fireEvent.pointerMove(document, { clientX: to[0], clientY: to[1] })
@@ -309,14 +323,7 @@ describe('SideChatFloatingLayer', () => {
     it('puts a card on top only when the user raises it', () => {
       f.store.raise(running)
       f.store.raise(other)
-      const calls: string[] = []
-      for (const method of ['hidePopover', 'showPopover'] as const) {
-        const original = HTMLElement.prototype[method]
-        vi.spyOn(HTMLElement.prototype, method).mockImplementation(function (this: HTMLElement) {
-          calls.push(`${method} ${this.querySelector<HTMLElement>('[data-side-chat-id]')?.dataset.sideChatId}`)
-          original.call(this)
-        })
-      }
+      const calls = recordTopLayer()
       grow('more')
       grow(' text')
       f.store.setQuestion(other, 'typed')
@@ -433,6 +440,18 @@ describe('SideChatFloatingLayer', () => {
     expect(el.style.maxHeight).toBe(`${Math.round(844 * 0.7)}px`)
     drag(header(el), [100, 700], [100, 300])
     expect(cardAt().top).toBe(top)
+  })
+
+  it('keeps the newest card above the others after the phone layout hid them', async () => {
+    mount()
+    const [low, middle, newest] = [open(), open(), open()]
+    setPhone(true)
+    await flush()
+    const calls = recordTopLayer()
+    setPhone(false)
+    await flush()
+    expect(f.store.floating().map(chat => chat.id)).toEqual([low, middle, newest])
+    expect(calls).toEqual([`showPopover ${low}`, `showPopover ${middle}`, `hidePopover ${newest}`, `showPopover ${newest}`])
   })
 
   it('hides the card in another workspace and keeps its place', () => {

@@ -1,6 +1,6 @@
 import type { SideChatRef } from '~/stores/tabMetadata.store'
 import { createSignal } from 'solid-js'
-import { createAccountScopedCache } from '~/components/artifacts/accountScopedCache'
+import { createAccountScopedCache } from '~/lib/accountScopedCache'
 import { lruGet, lruSet } from '~/lib/mapLru'
 
 export type SideChatsScope = 'workspace' | 'all'

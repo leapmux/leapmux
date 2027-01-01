@@ -153,13 +153,19 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
   }), undefined, { equals: shallowEqual })
   createEffect(on(layout, place, { defer: true }))
   const order = createMemo(() => card()?.order)
-  // The top layer has no z-index, so the card that enters last is above the others.
-  createEffect(on(order, () => {
+  /** Puts the card above the others. The top layer has no z-index, so the card that enters last is the highest one. */
+  const enterTopLayerAgain = () => {
     const el = element()
-    if (el) {
+    if (el?.isConnected) {
       setTopLayerPopover(el, false)
       setTopLayerPopover(el, true)
     }
+  }
+  createEffect(on(order, enterTopLayerAgain, { defer: true }))
+  // A phone shows only the newest card. The others enter the top layer after it when the wide layout comes back.
+  createEffect(on(() => props.phone, (phone) => {
+    if (!phone)
+      queueMicrotask(enterTopLayerAgain)
   }, { defer: true }))
   createEffect(() => {
     const current = dialog()

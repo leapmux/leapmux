@@ -137,7 +137,8 @@ export function SideChatSteps(props: { chatId: string, workerId: string, turn: S
   })
   createEffect(on(messages, list => history.setMessages(transcriptId, [...list], false)))
 
-  // The Worker cannot tell which messages the chat hides, so the steps that are here count better.
+  // The Worker leaves out a message without text, but not a tool call that the chat hides, so the steps that are here
+  // count better.
   const shown = createMemo(() => shownSteps(messages()))
   const count = () => (running() || saved() !== undefined ? countSideChatSteps(shown()) : props.turn.stepCount)
   let alive = true

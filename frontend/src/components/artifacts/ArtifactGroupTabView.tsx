@@ -23,6 +23,7 @@ import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerSession } from '~/components/common/viewerPosition'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
+import { useViewerWidth } from '~/hooks/useViewerWidth'
 import { getStaticShortcutContext } from '~/lib/shortcuts/keybindings'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
@@ -49,7 +50,6 @@ import { createArtifactStepping, handleArtifactStepKey } from './ArtifactSteppin
 import { ArtifactHeaderLinkButton, ArtifactTabView } from './ArtifactTabView'
 import { createBackToMessage } from './createBackToMessage'
 import { createGroupArchiveDownload } from './createGroupArchiveDownload'
-import { useViewerWidth } from './useViewerWidth'
 
 export interface ArtifactGroupMeta {
   title: string

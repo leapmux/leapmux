@@ -543,7 +543,7 @@ func (ProviderDefaults) IsInterrupt(string) bool { return false }
 // reads those rows itself.
 func (ProviderDefaults) ReplyText(MessageContent) (string, bool) { return "", false }
 
-// TurnEndText defaults to none. Most providers end a turn without a text.
+// TurnEndText defaults to none, for a provider whose turn end holds no text and no error.
 func (ProviderDefaults) TurnEndText(MessageContent) string { return "" }
 
 // SearchText defaults to no native searchable parts. Concrete providers

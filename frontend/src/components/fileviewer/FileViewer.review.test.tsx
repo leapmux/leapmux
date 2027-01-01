@@ -14,6 +14,7 @@ import { createSignal, untrack, useContext } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
 import { SelectionCommentContext } from '~/components/common/selectionComment'
+import { commentCardHighlighted } from '~/components/review/InlineCommentAnnotation.css'
 import { GitFileStatusCode, GitFileStatusEntrySchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GetGitFileMetadataResponseSchema, GitFileRef, ReadGitFileResponseSchema, ReviewCommentAnchorSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
@@ -170,6 +171,7 @@ async function renderViewer(init: {
   const [diffBase, setDiffBase] = createSignal(init.diffBase)
   const [baseRef, setBaseRef] = createSignal(init.baseRef)
   const [displayMode, setDisplayMode] = createSignal(init.displayMode)
+  const [filePath, setFilePath] = createSignal(init.filePath ?? '/repo/notes.txt')
   const renderBody = () => (
     <FileViewer
       visible={init.visible?.() ?? true}
@@ -177,7 +179,7 @@ async function renderViewer(init: {
       {...(displayMode() === undefined ? {} : { displayMode: displayMode()! })}
       onDisplayModeChange={setDisplayMode}
       workerId="one"
-      filePath={init.filePath ?? '/repo/notes.txt'}
+      filePath={filePath()}
       rootPath={init.rootPath ?? '/repo'}
       selectionCheckout={init.selectionCheckout}
       workspaceArchived={init.workspaceArchived}
@@ -212,7 +214,7 @@ async function renderViewer(init: {
       : renderBody()
   ))
   await shown()
-  return { ...view, mode, setMode, diffBase, setBaseRef, gone, text: () => composedTextContent(view.container) }
+  return { ...view, mode, setMode, diffBase, setBaseRef, setFilePath, gone, text: () => composedTextContent(view.container) }
 }
 
 /** Wait for the reads, and then for the diff of their answers. */
@@ -1102,6 +1104,7 @@ describe('the cards between the lines', () => {
   const onDiff = (line: number, diffBase = 'head-vs-working') => create(ReviewCommentAnchorSchema, {
     target: { case: 'fileDiff', value: { ...FILE, diffBase, side: ReviewCommentSide.NEW, newStartLine: line, newEndLine: line } },
   })
+  const onQuote = () => create(ReviewCommentAnchorSchema, { target: { case: 'fileQuote', value: { ...FILE, filePath: 'notes.md', quoteExact: 'two' } } })
   const makeComment = (anchor: ReviewCommentAnchor, id = 'c-1') => reviewDraft({ id, body: `Comment ${id}`, anchor })
   const storeOf = (...comments: ReviewDraftComment[]) => makeDraftCommentsStore(comments.map(comment => ({ workerId: 'one', comment })))
   const targetOf = (anchor: ReviewCommentAnchor) => ({ anchor, quotedHunk: 'two' }) as SelectionCommentTarget
@@ -1250,6 +1253,72 @@ describe('the cards between the lines', () => {
     await renderViewer({ draftsStore: storeOf(comment), reviewJump: () => commentJump(comment, 1), onReviewJumpConsumed: consumed })
     expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith(message)
     expect(consumed).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it.each<[string, 'comment' | 'sideChat', () => ReviewCommentAnchor, string]>([
+    ['comment', 'comment', () => onLines(2), 'This file does not show the comment. The comment can belong to another branch.'],
+    ['comment on a quote', 'comment', () => onQuote(), 'This file does not show the comment. The comment can belong to another branch.'],
+    ['side chat', 'sideChat', () => onLines(2), 'This file does not show the side chat.'],
+  ])('ends a jump to a %s that the file does not list, and tells the user', async (_name, kind, makeAnchor, message) => {
+    const anchor = makeAnchor()
+    const consumed = vi.fn()
+    await renderViewer({
+      ...(anchor.target.case === 'fileQuote' ? { filePath: '/repo/notes.md', displayMode: 'render' } : {}),
+      draftsStore: storeOf(),
+      reviewJump: () => ({ target: { kind, id: 'c-1', anchor }, nonce: 1 }),
+      onReviewJumpConsumed: consumed,
+    })
+    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith(message)
+    expect(consumed).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it('highlights the comment of a jump, and no other one', async () => {
+    const comment = makeComment(onLines(2))
+    await renderViewer({ draftsStore: storeOf(comment, makeComment(onLines(3), 'c-2')), reviewJump: () => commentJump(comment, 1) })
+    const highlighted = (id: string) => [...document.querySelectorAll(`[data-comment-id="${id}"]`)].map(card => card.classList.contains(commentCardHighlighted))
+    expect(highlighted('c-1')).toEqual([true])
+    expect(highlighted('c-2')).toEqual([false])
+  })
+
+  it('opens the pin of a comment on a quote for a jump to it', async () => {
+    const comment = makeComment(onQuote())
+    await renderViewer({ filePath: '/repo/notes.md', displayMode: 'source', draftsStore: storeOf(comment), reviewJump: () => commentJump(comment, 1) })
+    await shown()
+    expect(screen.getByTestId('floating-comment-popover')).toHaveTextContent('Comment c-1')
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it('ends the new comment when the viewer shows another file', async () => {
+    const viewer = await renderViewer({ tabId: 'tab-1', draftsStore: storeOf() })
+    selection()?.start(targetOf(onLines(2)))
+    await shown()
+    expect(editor()).toBeInTheDocument()
+    viewer.setFilePath('/repo/other.txt')
+    await shown()
+    expect(editor()).toBeNull()
+    expect(fileComments!.newComment!().target()).toBeUndefined()
+  })
+
+  it('ends a jump to the editor without a message when the user closes the editor on the way', async () => {
+    const viewer = await renderViewer({ mode: 'head', draftsStore: storeOf() })
+    selection()?.start(targetOf(onLines(2)))
+    await shown()
+    const release = deferred<void>()
+    const answer = read.getMockImplementation()!
+    read.mockImplementation(async (...args) => {
+      await release.promise
+      return answer(...args)
+    })
+    fireEvent.click(screen.getByTestId('review-show-unsaved-comment'))
+    await shown()
+    expect(viewer.mode()).toBe('working')
+    expect(viewer.text()).not.toContain('two')
+    fileComments!.newComment!().close()
+    release.resolve()
+    await shown()
+    expect(viewer.text()).toContain('two')
+    expect(scrolledTo).toEqual([])
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
   })
 
   it('keeps a jump while a read can still succeed', async () => {

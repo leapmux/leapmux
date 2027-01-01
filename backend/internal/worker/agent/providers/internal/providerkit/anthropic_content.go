@@ -1,6 +1,9 @@
 package providerkit
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // AnthropicContent is one reading of an Anthropic content array, the block
 // list that Claude Code, Qoder, CodeBuddy, Amp, Pi, and Oh My Pi carry in
@@ -47,11 +50,15 @@ type AnthropicMessage struct {
 }
 
 // ResultFrameText returns the text of a Claude-shaped `result` frame, which ends
-// a turn. It is "" for another frame, and for a result without a text.
+// a turn. A failed turn can hold its errors in a list instead. It is "" for another
+// frame, and for a result without a text.
 func ResultFrameText(raw []byte) string {
 	frame, ok := RawObject(raw)
 	if !ok || ObjectString(frame, "type") != "result" {
 		return ""
 	}
-	return ObjectString(frame, "result")
+	if text := ObjectString(frame, "result"); text != "" {
+		return text
+	}
+	return strings.Join(RawStrings(frame["errors"]), "\n")
 }

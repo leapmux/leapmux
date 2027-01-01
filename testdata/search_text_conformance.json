@@ -46,6 +46,18 @@
       "parts": [{ "field": "thinking", "text": "Comparing database locks." }]
     },
     {
+      "name": "claude: thinking block with only a signature yields no parts",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "thinking", "thinking": "", "signature": "c2lnbmF0dXJl" }]
+        }
+      },
+      "parts": []
+    },
+    {
       "name": "claude: native assistant reply text",
       "provider": "AGENT_PROVIDER_CLAUDE_CODE",
       "content": {

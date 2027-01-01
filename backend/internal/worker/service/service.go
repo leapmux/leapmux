@@ -1543,7 +1543,7 @@ func (svc *Service) RestoreState() {
 	} else if endedCount > 0 {
 		slog.Info("marked background tasks interrupted on boot", "count", endedCount)
 	}
-	if err := svc.failAbandonedSideChatTurns(ctx); err != nil {
+	if err := failAbandonedSideChatTurns(ctx, svc.Queries, ""); err != nil {
 		slog.Warn("end the side chat turns of the previous process failed", "error", err)
 	}
 	svc.recordAutomaticAnswersAfterRestart(ctx)

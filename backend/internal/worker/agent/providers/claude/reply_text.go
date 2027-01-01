@@ -27,7 +27,7 @@ func (claudeProvider) ReplyText(message agent.MessageContent) (string, bool) {
 	return providerkit.JoinParagraphs(blocks.Texts), true
 }
 
-// TurnEndText reads the `result` of a result frame.
+// TurnEndText reads the `result` or the errors of a result frame.
 func (claudeProvider) TurnEndText(message agent.MessageContent) string {
 	return providerkit.ResultFrameText(message.Original)
 }

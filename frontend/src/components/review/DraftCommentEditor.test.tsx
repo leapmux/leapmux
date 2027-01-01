@@ -27,6 +27,7 @@ import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSou
 import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { OPEN_DIALOG_SELECTOR } from '~/lib/textInputBehavior'
 import { createUnsavedComment } from '~/stores/unsavedComments'
+import { deferred, settle } from '~/test-support/async'
 import { DraftCommentEditor } from './DraftCommentEditor'
 
 vi.mock('~/components/common/Toast', async (importActual) => {
@@ -596,6 +597,38 @@ describe('DraftCommentEditor', () => {
     fireEvent.keyDown(prose2, { key: 'Enter', metaKey: true })
     await waitFor(() => expect(onSubmitReject).toHaveBeenCalledOnce())
     expect(prose2).toHaveTextContent('Keep me on reject')
+  })
+
+  it('takes no file and asks nothing at Escape while a save runs, and does both after the save failed', async () => {
+    const save = deferred<boolean>()
+    const comment = createUnsavedComment<true>()
+    comment.open(true, { body: 'Name this limit.' })
+    const onCancel = vi.fn()
+    const { getByTestId, queryByTestId } = render(() => (
+      <PreferencesProvider>
+        <HostedEditor mode="create" comment={comment} onSubmit={() => save.promise} onCancel={onCancel} />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getByTestId('draft-comment-editor').querySelector('[contenteditable="true"]')).toBeTruthy())
+    const addFile = () => selectFiles(getByTestId('draft-comment-file-input') as HTMLInputElement, [new File(['hello'], 'note.txt', { type: 'text/plain' })])
+    const escape = () => fireEvent.keyDown(getByTestId('draft-comment-editor-form'), { key: 'Escape' })
+    fireEvent.click(getByTestId('draft-comment-submit'))
+    expect(comment.submitting()).toBe(true)
+    addFile()
+    escape()
+    // The read of a file ends in a later task.
+    await settle()
+    await settle()
+    expect(comment.attachments()).toEqual([])
+    expect(queryByTestId('draft-comment-discard-confirm')).toBeNull()
+
+    save.reject(new Error('The Worker is offline.'))
+    await waitFor(() => expect(comment.submitting()).toBe(false))
+    addFile()
+    await waitFor(() => expect(comment.attachments().map(file => file.filename)).toEqual(['note.txt']))
+    escape()
+    expect(getByTestId('draft-comment-discard-confirm')).toBeInTheDocument()
+    expect(onCancel).not.toHaveBeenCalled()
   })
 
   it('supports @, @skill:, :, and & completion without leading /, and closes completion on Escape before cancelling', async () => {

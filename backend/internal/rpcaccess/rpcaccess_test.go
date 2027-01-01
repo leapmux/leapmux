@@ -139,17 +139,11 @@ func TestLookupKeepsAnAbsentAccessOptionAbsent(t *testing.T) {
 	assert.Nil(t, whoami.Access)
 }
 
-// A debug log must hold no entry of the memory, no title of a workspace, and no command or instruction of an
-// Automation. The calls of the memory and of the Automations come from the descriptor, so the test also covers a
-// new one.
-func TestMetadataOnlyLogging_TheMemoryTheTitlesAndTheAutomations(t *testing.T) {
+// A debug log must hold no entry of the memory, no title of a workspace, no command or instruction of an Automation, and
+// no text of a side chat. The calls of a whole feature come from the descriptor, so the test also covers a new one. A
+// private call of another feature needs an entry in the first list.
+func TestMetadataOnlyLogging_ThePrivateFeatures(t *testing.T) {
 	private := []string{
-		leapmuxv1connect.WorkerAgentServiceAskSideChatProcedure,
-		leapmuxv1connect.WorkerAgentServiceWatchSideChatProcedure,
-		leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure,
-		leapmuxv1connect.WorkerAgentServiceListSideChatStepsProcedure,
-		leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure,
-		leapmuxv1connect.WorkerAgentServiceDeleteSideChatProcedure,
 		leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure,
 		leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure,
 		leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure,
@@ -161,19 +155,21 @@ func TestMetadataOnlyLogging_TheMemoryTheTitlesAndTheAutomations(t *testing.T) {
 		_, ok := Lookup(procedure)
 		require.True(t, ok, procedure)
 	}
-	for _, service := range []string{
-		leapmuxv1connect.WorkerMemoryServiceName,
-		leapmuxv1connect.WorkerAutomationServiceName,
-		leapmuxv1connect.WorkerNotificationChannelServiceName,
-		leapmuxv1connect.WorkerSearchServiceName,
+	for _, family := range []string{
+		"/" + leapmuxv1connect.WorkerMemoryServiceName + "/",
+		"/" + leapmuxv1connect.WorkerAutomationServiceName + "/",
+		"/" + leapmuxv1connect.WorkerNotificationChannelServiceName + "/",
+		"/" + leapmuxv1connect.WorkerSearchServiceName + "/",
+		// The side chats share their service with calls that are not private.
+		"SideChat",
 	} {
 		known := len(private)
 		for _, m := range All() {
-			if strings.HasPrefix(m.Procedure, "/"+service+"/") {
+			if strings.Contains(m.Procedure, family) {
 				private = append(private, m.Procedure)
 			}
 		}
-		require.Greater(t, len(private), known, "the index found no call of %s", service)
+		require.Greater(t, len(private), known, "the index found no call of %s", family)
 	}
 	for _, procedure := range private {
 		assert.True(t, MetadataOnlyLogging(procedure), "%s would write private text into a debug log", procedure)

@@ -259,6 +259,17 @@ describe('InlineCommentAnnotation', () => {
     expect(screen.getByTestId('draft-comment-submit')).toBeEnabled()
   })
 
+  it('shows the failure of a save once, in the open editor and on the collapsed card', async () => {
+    mountCards(makeFakeStore({ editComment: vi.fn().mockRejectedValue(new Error('The Worker is offline.')) }))
+    fireEvent.click(screen.getByTestId('inline-comment-edit'))
+    fireEvent.click(screen.getByTestId('draft-comment-submit'))
+    await waitFor(() => expect(screen.getByTestId('draft-comment-error')).toHaveTextContent('The Worker is offline.'))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    fireEvent.click(screen.getByTestId('inline-comment-toggle-collapse'))
+    expect(screen.queryByTestId('draft-comment-editor')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('The Worker is offline.')
+  })
+
   it('saves the files that the user adds and keeps in an edit', async () => {
     const editComment = vi.fn().mockResolvedValue(undefined)
     mountCards(makeFakeStore({ editComment }))

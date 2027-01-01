@@ -101,3 +101,14 @@ func codexReplyItemOf(rawItem, rawParams, rawType, rawText json.RawMessage) (cod
 	}
 	return codexReplyItem{}, false
 }
+
+// TurnEndText reads the error of a failed turn.
+func (codexProvider) TurnEndText(message agent.MessageContent) string {
+	var frame struct {
+		Turn codexCompletedTurnFailureWire `json:"turn"`
+	}
+	if json.Unmarshal(message.Original, &frame) != nil {
+		return ""
+	}
+	return frame.Turn.Error.Message
+}

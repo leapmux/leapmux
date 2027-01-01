@@ -1,9 +1,12 @@
+import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import { create } from '@bufbuild/protobuf'
 import { render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { PreferencesProvider } from '~/context/PreferencesContext'
+import { ReviewCommentAnchorSchema, ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { createUnsavedComment } from '~/stores/unsavedComments'
 import { fakeDraftCommentsStore, fileViewerComments } from '~/test-support/fileReview'
 import { FileViewerCommentsContext } from './fileViewerComments'
 import { TextFileView } from './TextFileView'
@@ -132,6 +135,25 @@ describe('TextFileView draft comments', () => {
     finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('marks the line of a saved comment, and not the line of the editor of a new one', () => {
+    const anchorOn = (line: number) => create(ReviewCommentAnchorSchema, {
+      target: { case: 'fileLines', value: { filePath: 'a.txt', workingDir: '/repo', diffBase: 'working', startLine: line, endLine: line } },
+    })
+    const saved = create(ReviewDraftCommentSchema, { id: 'saved', body: 'saved', anchor: anchorOn(1) })
+    const newComment = createUnsavedComment<SelectionCommentTarget>()
+    newComment.open({ anchor: anchorOn(3), quotedHunk: 'three' })
+    const content = new TextEncoder().encode('one\ntwo\nthree\n')
+    const { container, getByTestId } = render(() => (
+      <PreferencesProvider>
+        <FileViewerCommentsContext.Provider value={fileViewerComments('working', { comments: () => [saved], newComment })}>
+          <TextFileView content={content} filePath="/repo/a.txt" totalSize={content.length} />
+        </FileViewerCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+    expect(getByTestId('inline-comment-composer')).toBeInTheDocument()
+    expect([...container.querySelectorAll('[data-commented-line]')].map(line => line.getAttribute('data-gutter-line-num'))).toEqual(['1'])
   })
 
   it('tells a line outside of the shown part from a lost one', () => {

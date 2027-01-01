@@ -2,6 +2,8 @@ package service
 
 import (
 	"bytes"
+	"cmp"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"sync"
@@ -9,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/util/validate"
@@ -90,9 +93,18 @@ type sideChatSink struct {
 	savedBytes     int
 	stepsTruncated bool
 
+	// asked means that the agent has the question. An earlier error, such as an MCP server that did not start, is not the
+	// cause of a failed answer.
+	asked bool
+	// notice is the newest error that the agent reported outside the end of its turn. Later output drops it, because the
+	// agent then continued.
+	notice string
+	// turnSeq is the order of the last turn state of the provider.
+	turnSeq uint64
+
 	end   sideChatEnd
 	final string
-	// reason is the error text of the agent after sideChatEndFailed.
+	// reason is the error text of the agent, for a turn that failed or that gave no answer.
 	reason string
 }
 
@@ -107,7 +119,8 @@ type sideChatProgress struct {
 	// epoch changes when text replaces the text before, and does not extend it.
 	epoch uint64
 	end   sideChatEnd
-	// reason is the error text of the agent. It can be empty also for a failed turn.
+	// reason is the error text of the agent. It can be empty also for a failed turn, and a turn without an answer can have
+	// one.
 	reason string
 }
 
@@ -150,6 +163,20 @@ func (s *sideChatSink) changeLocked(change func()) {
 	}
 }
 
+// expectAnswer records that the agent gets the question now.
+func (s *sideChatSink) expectAnswer() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.asked = true
+}
+
+// setNoticeLocked records the newest error of the agent. Output without an error drops it with an empty text.
+func (s *sideChatSink) setNoticeLocked(text string) {
+	if s.asked {
+		s.notice = validate.TruncateToBytes(agent.TrimJavaScriptSpace(text), maxSideChatReasonBytes)
+	}
+}
+
 // appendText receives the text of the running message.
 func (s *sideChatSink) appendText(delta string) {
 	s.mu.Lock()
@@ -157,6 +184,7 @@ func (s *sideChatSink) appendText(delta string) {
 	if s.end != sideChatEndNone || delta == "" {
 		return
 	}
+	s.setNoticeLocked("")
 	if s.toolFollows || s.lastShown {
 		s.changeLocked(func() {
 			if s.running.Len() > 0 {
@@ -255,13 +283,23 @@ func (s *sideChatSink) PersistMessage(source leapmuxv1.MessageSource, content ag
 	if fromAgent {
 		reply, _ = agent.ReplyText(s.plugin, content)
 	}
+	var failure string
+	if reply == "" && span.SpanID == "" {
+		parts := agent.SearchText(s.plugin, content, source)
+		// The app hides a message without text, such as a thought that holds only its signature, so it is no step. A tool
+		// call stays, because its row shows without text also.
+		if len(parts) == 0 {
+			return nil
+		}
+		failure = errorTextOf(parts)
+	}
 	var message *leapmuxv1.AgentChatMessage
 	if s.keepsSteps() {
 		message = s.steps.build(source, content, span)
 	}
 	s.stepWrites.Lock()
 	defer s.stepWrites.Unlock()
-	step := s.addMessage(reply, message, span)
+	step := s.addMessage(reply, failure, message, span)
 	if step == nil {
 		return nil
 	}
@@ -279,13 +317,25 @@ func (s *sideChatSink) keepsSteps() bool {
 	return s.end == sideChatEndNone && !s.stepsTruncated
 }
 
-// addMessage records a complete message, and returns the step to save. The limits leave none.
-func (s *sideChatSink) addMessage(reply string, message *leapmuxv1.AgentChatMessage, span agent.SpanInfo) *leapmuxv1.AgentChatMessage {
+// errorTextOf returns the last error of a message or a notice, and "" for one without an error.
+func errorTextOf(parts []agent.SearchPart) (text string) {
+	for _, part := range parts {
+		if part.Field == agent.SearchFieldError {
+			text = part.Text
+		}
+	}
+	return text
+}
+
+// addMessage records a complete message, and returns the step to save. The limits leave none. failure is the error that
+// the message reports, for example as Copilot does.
+func (s *sideChatSink) addMessage(reply, failure string, message *leapmuxv1.AgentChatMessage, span agent.SpanInfo) *leapmuxv1.AgentChatMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.end != sideChatEndNone {
 		return nil
 	}
+	s.setNoticeLocked(failure)
 	if s.lastRefused {
 		// Something follows the refused message now, so it counts as a missing step. This message becomes no step either,
 		// because a later step without the earlier one would mislead.
@@ -503,10 +553,11 @@ func (s *sideChatSink) PersistTurnEnd(content agent.MessageContent, _ agent.Span
 	if final == "" {
 		final = s.last
 	}
+	reason := cmp.Or(validate.TruncateToBytes(text, maxSideChatReasonBytes), s.notice)
 	switch {
 	case !failed && final == "":
 		final = text
-	case failed && agent.TrimJavaScriptSpace(final) == text:
+	case failed && agent.TrimJavaScriptSpace(final) == cmp.Or(text, s.notice):
 		// The CLI can also write its error as a message, and the error is no answer.
 		final = ""
 	}
@@ -518,11 +569,66 @@ func (s *sideChatSink) PersistTurnEnd(content agent.MessageContent, _ agent.Span
 	s.changeLocked(func() {
 		s.end, s.final = sideChatEndAnswered, final
 		if failed {
-			s.end, s.reason = sideChatEndFailed, validate.TruncateToBytes(text, maxSideChatReasonBytes)
+			s.end = sideChatEndFailed
+		}
+		if failed || final == "" {
+			s.reason = reason
 		}
 	})
 	s.signal()
 	return nil
+}
+
+// SetTurnState ends a turn that the provider clears after an error and without a turn end, as an ACP provider does for a
+// refused prompt. A cleared turn without an error ends nothing, because its answer can still come. For example, OpenCode
+// reads the state of its session again after a lost event stream, and can clear a turn that its program starts later.
+func (s *sideChatSink) SetTurnState(state agent.TurnState, seq uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if seq <= s.turnSeq {
+		return
+	}
+	s.turnSeq = seq
+	if state.Active || state.WakeupPending || s.notice == "" || s.end != sideChatEndNone {
+		return
+	}
+	final := cmp.Or(s.running.String(), s.last)
+	s.changeLocked(func() { s.end, s.final, s.reason = sideChatEndFailed, final, s.notice })
+	s.signal()
+}
+
+// PersistNotification keeps no step of a notice. Some providers report the cause of a failure only there.
+func (s *sideChatSink) PersistNotification(source leapmuxv1.MessageSource, content agent.MessageContent) (bool, error) {
+	s.noteError(errorTextOf(agent.SearchText(s.plugin, content, source)))
+	return false, nil
+}
+
+// PersistWorkerNotification does the same for a notice that LeapMux writes for the provider.
+func (s *sideChatSink) PersistWorkerNotification(content agent.MessageContent) (bool, error) {
+	var notice map[string]any
+	if json.Unmarshal(content.Original, &notice) == nil {
+		s.PersistLeapMuxNotification(notice)
+	}
+	return false, nil
+}
+
+func (s *sideChatSink) PersistLeapMuxNotification(notice map[string]any) {
+	if notice[contracts.NotificationFieldType] != contracts.NotificationTypeAgentError {
+		return
+	}
+	cause, _ := notice[contracts.NotificationFieldError].(string)
+	text, _ := notice[contracts.NotificationFieldText].(string)
+	s.noteError(cmp.Or(cause, text))
+}
+
+// noteError records the error of a notice. A notice without one changes nothing, because it is no output.
+func (s *sideChatSink) noteError(text string) {
+	if text == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setNoticeLocked(text)
 }
 
 func (s *sideChatSink) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {

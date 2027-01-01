@@ -1327,10 +1327,23 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
   }
 
+  /**
+   * Whether the file has the card of a jump. A comment of another branch is not in the list, and the app can learn the
+   * branch of the checkout after the jump started.
+   */
+  const listsTarget = ({ kind, id }: CardJump['target']) => kind === 'comment'
+    ? fileDrafts().some(comment => comment.id === id)
+    : cards().some(card => card.kind === kind && card.id === id)
+  const warnUnlisted = ({ kind }: CardJump['target']) => showWarnToast(kind === 'comment'
+    ? 'This file does not show the comment. The comment can belong to another branch.'
+    : 'This file does not show the side chat.')
+
   /** Ends a jump in the view that it asked for, or in one that cannot show the card. */
   const completeJump = (jump: CardJump) => {
     const place = placeOfCard(jump.target)
-    if (place === 'placed')
+    if (!listsTarget(jump.target))
+      warnUnlisted(jump.target)
+    else if (place === 'placed')
       scrollToCard(jump.target)
     else if (place === 'past')
       showWarnToast('The viewer does not read this part of the file.')
@@ -1476,6 +1489,8 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       props.onDisplayModeChange('render')
       return
     }
+    if (!listsTarget(jump.target))
+      warnUnlisted(jump.target)
     finishJump(jump)
   })
 

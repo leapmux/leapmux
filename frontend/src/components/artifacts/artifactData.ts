@@ -3,9 +3,9 @@ import { create, equals } from '@bufbuild/protobuf'
 import { workerArtifact } from '~/api/workerRpc'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_THUMBNAIL_BYTES } from '~/generated/contracts/artifacts'
 import { ArtifactAddressSchema, ArtifactKind, ArtifactRefSchema, ArtifactRepresentation, ArtifactRevisionSchema, ArtifactSourceSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { createAccountScopedCache } from '~/lib/accountScopedCache'
 import { createConcurrencyLimit } from '~/lib/concurrencyLimit'
 import { createBudgetedLru } from '~/lib/mapLru'
-import { createAccountScopedCache } from './accountScopedCache'
 import { hasArtifactThumbnail } from './artifactKind'
 
 export interface ArtifactBody {

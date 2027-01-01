@@ -203,6 +203,7 @@ func (svc *Service) answerSideChat(ctx context.Context, req sideChatTurnRequest,
 		// Only a snapshot carries the options, and the card already shows the planned ones.
 		svc.sideChats.turnsChanged(run.chatID)
 	}
+	run.sink.expectAnswer()
 	if _, err := process.SendInput(agent.Input{Text: prompt}); err != nil {
 		if ctx.Err() != nil {
 			return sideChatOutcomeOf(context.Cause(ctx))
@@ -225,7 +226,7 @@ func (svc *Service) answerSideChat(ctx context.Context, req sideChatTurnRequest,
 		case progress.end == sideChatEndFailed:
 			return sideChatFailure(cmp.Or(progress.reason, sideChatFailedExit))
 		case progress.end == sideChatEndAnswered:
-			return sideChatFailure(sideChatFailedEmpty)
+			return sideChatFailure(cmp.Or(progress.reason, sideChatFailedEmpty))
 		case exited:
 			// The standard error is the text of another program. It can quote the conversation.
 			slog.Warn("a side chat helper exited before the end of its turn", "turn_id", run.turnID, "provider", req.settings.provider,

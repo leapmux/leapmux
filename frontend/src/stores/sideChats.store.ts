@@ -792,8 +792,16 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     /** Closes the cards of a deleted workspace. */
     dropWorkspace: (workspaceId: string) => closeCards(card => card.workspaceId === workspaceId),
     guard,
-    /** Closes the card, after the user agreed to lose unsent text. */
-    requestClose: (id: string) => guard(id, () => close(id)),
+    /**
+     * Closes the card. The user must first agree to lose unsent text, unless the tab shows the chat and keeps the
+     * text. Returns whether the card closed at once.
+     */
+    requestClose: (id: string): boolean => {
+      if (!entry(id)?.observers)
+        return guard(id, () => close(id))
+      releaseCard(id)
+      return true
+    },
     forComposer,
     forFile,
     floating,

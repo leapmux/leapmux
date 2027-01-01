@@ -516,6 +516,35 @@ describe('createSideChatsStore', () => {
     expect(f.store.get('empty')).toBeUndefined()
   })
 
+  it('asks nothing when a card closes while the tab shows the chat, and leaves the unsent text to the tab', () => {
+    f.store.openSaved('worker', 'saved', { kind: 'floating', anchor: undefined, dialog: undefined })
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot('saved', selectionSource, { id: 't' }))
+    const release = f.store.observe('worker', 'saved')
+    f.store.setQuestion('saved', 'typed')
+    expect(f.store.requestClose('saved')).toBe(true)
+    expect(f.store.get('saved')).toMatchObject({ card: undefined, discard: undefined, question: 'typed' })
+
+    // Without the tab, the card is the only place of the text.
+    f.store.openSaved('worker', 'saved', { kind: 'floating', anchor: undefined, dialog: undefined })
+    release()
+    expect(f.store.requestClose('saved')).toBe(false)
+    expect(f.store.get('saved')!.card).toBeDefined()
+    f.store.discardText('saved')
+    expect(f.store.get('saved')).toBeUndefined()
+  })
+
+  it('ends only the draft comment that it gets, and not the one that the user started after it', () => {
+    f.store.openSaved('worker', 'saved', { kind: 'code' })
+    f.store.startCommentDraft('saved', { turnId: 't', body: 'One.' })
+    const first = f.store.get('saved')!.commentDraft!
+    f.store.startCommentDraft('saved', { turnId: 't', body: 'Two.' })
+    const second = f.store.get('saved')!.commentDraft!
+    f.store.endCommentDraft('saved', first)
+    expect(f.store.get('saved')!.commentDraft).toBe(second)
+    f.store.endCommentDraft('saved', second)
+    expect(f.store.get('saved')!.commentDraft).toBeUndefined()
+  })
+
   it('forgets everything when the account ends', async () => {
     const id = await askedChat(f)
     f.store.setQuestion(id, 'typed')

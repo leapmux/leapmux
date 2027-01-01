@@ -60,13 +60,12 @@ SET state = sqlc.arg(state), answer = sqlc.arg(answer), failure = sqlc.arg(failu
     options = sqlc.arg(options), steps_truncated = sqlc.arg(steps_truncated), duration_ms = sqlc.arg(duration_ms)
 WHERE id = sqlc.arg(id) AND state = sqlc.arg(running);
 
--- name: FailRunningSideChatTurns :execrows
+-- FailRunningSideChatTurns ends the running turns of one chat, or of every chat
+-- with an empty chat_id.
+-- name: FailRunningSideChatTurns :exec
 UPDATE side_chat_turns SET state = sqlc.arg(failed), failure = sqlc.arg(failure)
-WHERE state = sqlc.arg(running);
-
--- name: FailRunningTurnsOfSideChat :exec
-UPDATE side_chat_turns SET state = sqlc.arg(failed), failure = sqlc.arg(failure)
-WHERE chat_id = sqlc.arg(chat_id) AND state = sqlc.arg(running);
+WHERE state = sqlc.arg(running)
+  AND (CAST(sqlc.arg(chat_id) AS TEXT) = '' OR chat_id = sqlc.arg(chat_id));
 
 -- SaveSideChatStep stores a step, or the newer form of a stored one. It stores
 -- nothing for a turn that ended or that the user deleted.

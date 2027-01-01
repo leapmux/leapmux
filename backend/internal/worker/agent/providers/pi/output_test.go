@@ -626,6 +626,19 @@ func TestPiPromptRefusalKeepsAnActiveTurnsOutput(t *testing.T) {
 	assert.Contains(t, string(sink.Messages()[0].Content), "still active")
 }
 
+// The idle state releases the next input, and it ends the wait of a side chat. So the cause must come before it.
+func TestPiPromptRefusalPrecedesTheIdleState(t *testing.T) {
+	t.Parallel()
+	transcript := &agenttest.ControlSink{}
+	sink := agenttest.NewNoticeOrderSink(agent.NewProviderServices(transcript), transcript)
+	a := newPiAgentWithSink(sink)
+	a.handlePiPromptFailure(errors.New("prompt rejected"))
+	active, published := transcript.LastTurnActive()
+	assert.True(t, published)
+	assert.False(t, active)
+	assert.Equal(t, 1, sink.NoticesAtClear())
+}
+
 func TestPiPromptFailureSuppressesIntentionalStopError(t *testing.T) {
 	t.Parallel()
 

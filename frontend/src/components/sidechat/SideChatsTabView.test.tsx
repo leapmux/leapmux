@@ -13,7 +13,7 @@ import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
 import { ListSideChatsResponseSchema, SideChatSummarySchema, SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { SideChatsContext } from '~/stores/sideChats.store'
-import { deferred, flush } from '~/test-support/async'
+import { deferred, flush, settle } from '~/test-support/async'
 import { codeSource, deletedError, failQuestion, lostError, selectionSource, sideChatHost, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { reportSideChatsChanged } from './sideChatCatalog'
 import { SideChatHostContext } from './sideChatHost'
@@ -22,7 +22,7 @@ import { SideChatsTabView } from './SideChatsTabView'
 const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
 vi.mock('~/components/common/Toast', () => toast)
 const viewer = vi.hoisted(() => ({ width: 1000 }))
-vi.mock('~/components/artifacts/useViewerWidth', () => ({ useViewerWidth: () => () => viewer.width }))
+vi.mock('~/hooks/useViewerWidth', () => ({ useViewerWidth: () => () => viewer.width }))
 
 const IMAC: SideChatWorker = { workerId: 'worker', name: 'imac', online: true }
 const MINI: SideChatWorker = { workerId: 'worker-2', name: 'mini', online: true }
@@ -446,12 +446,14 @@ describe('SideChatsTabView', () => {
     // The user went somewhere else meanwhile, and stays there.
     f.store.setQuestion('a', 'Why?')
     fireEvent.click(screen.getByTestId('side-chat-ask'))
-    row('Is the test').focus()
+    const search = screen.getByTestId('side-chats-search')
+    search.focus()
     const last = f.ask.mock.calls[1]![1].turnId
     f.openWatches().find(watch => watch.chatId === 'a')!.handlers.onEvent(sideChatSnapshot('a', codeSource, { id: 'turn-a' }, { id: turnId }, { id: last, answer: 'Because.' }))
-    await waitFor(() => expect(field()).toBeTruthy())
-    await flush()
-    expect(row('Is the test')).toHaveFocus()
+    // An editor that wants the focus takes it when it is ready.
+    await waitFor(() => expect(field()).toHaveAttribute('contenteditable', 'true'))
+    await settle()
+    expect(search).toHaveFocus()
   })
 
   it('opens the chat of a target once, and gives the selected chat to the history', async () => {

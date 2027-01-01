@@ -68,3 +68,16 @@ func zcodeResolveReplyCoverage(event zcodeEventEnvelope, content agent.MessageCo
 	}
 	return resolved
 }
+
+// TurnEndText reads the error of a failed turn.
+func (zcodeProvider) TurnEndText(message agent.MessageContent) string {
+	event, ok := parseZCodeEvent(message.Original)
+	if !ok || event.Type != contracts.ZCodeEventTurnFailed {
+		return ""
+	}
+	var payload zcodeTurnFailed
+	if json.Unmarshal(event.Payload, &payload) != nil {
+		return ""
+	}
+	return payload.Error.Message
+}

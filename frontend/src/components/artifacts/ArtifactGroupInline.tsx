@@ -20,10 +20,10 @@ import { base as iconButtonBase, sizeMd as iconButtonSizeMd } from '~/components
 import { chevron, chevronExpanded, chevronPlaceholder } from '~/components/tree/sharedTree.css'
 import { MAX_ARTIFACT_GROUP_THUMBNAIL_STRIP } from '~/generated/contracts/artifacts'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { createAccountScopedCache } from '~/lib/accountScopedCache'
 import { lruSet } from '~/lib/mapLru'
 import { pluralize } from '~/lib/plural'
 import { clippedText } from '~/styles/shared.css'
-import { createAccountScopedCache } from './accountScopedCache'
 import { artifactViewAddress } from './artifactData'
 import { ArtifactExpansion } from './ArtifactExpansion'
 import {

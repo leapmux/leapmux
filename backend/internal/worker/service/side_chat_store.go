@@ -117,12 +117,8 @@ func (svc *Service) storeSideChatTurn(ctx context.Context, ask sideChatAsk, agen
 	}
 	// The admission proves that no turn of this chat runs, so a running row comes from a failed write at the
 	// end of its turn. Without this step, only a restart of the Worker would unblock the chat.
-	if err := q.FailRunningTurnsOfSideChat(ctx, db.FailRunningTurnsOfSideChatParams{
-		ChatID: chatID, Failure: sideChatFailedWorker,
-		Failed:  leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_FAILED,
-		Running: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING,
-	}); err != nil {
-		return nil, fmt.Errorf("end an abandoned turn of a side chat: %w", err)
+	if err := failAbandonedSideChatTurns(ctx, q, chatID); err != nil {
+		return nil, err
 	}
 	if err := q.CreateSideChatTurn(ctx, db.CreateSideChatTurnParams{
 		ID: ask.req.GetTurnId(), ChatID: chatID, Ordinal: last + 1,
@@ -141,14 +137,17 @@ func (svc *Service) storeSideChatTurn(ctx context.Context, ask sideChatAsk, agen
 	return &chat, nil
 }
 
-// failAbandonedSideChatTurns ends the turns whose run ended with the previous process of the Worker.
-func (svc *Service) failAbandonedSideChatTurns(ctx context.Context) error {
-	_, err := svc.Queries.FailRunningSideChatTurns(ctx, db.FailRunningSideChatTurnsParams{
-		Failure: sideChatFailedWorker,
+// failAbandonedSideChatTurns ends the running turns of one chat, or of every chat when chatID is empty. The caller knows
+// that none of them has a run.
+func failAbandonedSideChatTurns(ctx context.Context, q *db.Queries, chatID string) error {
+	if err := q.FailRunningSideChatTurns(ctx, db.FailRunningSideChatTurnsParams{
+		ChatID: chatID, Failure: sideChatFailedWorker,
 		Failed:  leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_FAILED,
 		Running: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING,
-	})
-	return err
+	}); err != nil {
+		return fmt.Errorf("end the abandoned turns of side chats: %w", err)
+	}
+	return nil
 }
 
 func sideChatSourceOf(row db.SideChat) (*leapmuxv1.SideChatSource, error) {

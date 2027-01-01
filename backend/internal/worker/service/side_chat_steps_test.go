@@ -221,6 +221,39 @@ func TestSideChatSinkSeparatesTheAnswerFromTheSteps(t *testing.T) {
 	})
 }
 
+func claudeThought(text string) agent.MessageContent {
+	return agent.MessageContent{Original: []byte(`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"` + text + `","signature":"c2lnbmF0dXJl"}]}}`)}
+}
+
+// Claude Code can send a thought that holds only its signature. The app shows nothing for it.
+func TestSideChatSinkLeavesOutMessagesWithoutText(t *testing.T) {
+	t.Parallel()
+	s := newStepSink()
+	persistStep(t, s, claudeThought(""), agent.SpanInfo{})
+	assert.Empty(t, s.saved)
+	assert.Zero(t, s.built)
+	persistStep(t, s, claudeThought("The delay comes first."), agent.SpanInfo{})
+	persistStep(t, s, claudeToolUse("call"), stepCall)
+	persistStep(t, s, claudeToolResult("call", ""), stepCall)
+	assert.Len(t, s.saved, 3, "the row of a tool call shows without text also")
+}
+
+func TestSideChatCountsNoMessageWithoutText(t *testing.T) {
+	t.Parallel()
+	f := newSideChatFixture(t)
+	f.mustAsk(firstQuestion("chat", "turn", "question"))
+	helper, _ := f.nextHelper()
+	watch := f.watch("chat")
+	persistStep(t, helper.sink, claudeThought(""), agent.SpanInfo{})
+	persistStep(t, helper.sink, claudeText(t, stepAnswer), agent.SpanInfo{})
+	helper.finish(t)
+	f.awaitEnd("turn")
+	ended := lastTurn(watch.await(t, "the end", func(c *v1.SideChat) bool { return lastTurn(c).GetState() == sideChatAnswered }))
+	assert.Equal(t, stepAnswer, ended.GetAnswer())
+	assert.Zero(t, ended.GetStepCount())
+	assert.Zero(t, f.count("side_chat_steps"))
+}
+
 func TestSideChatSinkLimitsTheSteps(t *testing.T) {
 	t.Parallel()
 	answer := func(t *testing.T, s *stepSink, truncated bool) {
@@ -274,18 +307,21 @@ func TestSideChatSinkLimitsTheSteps(t *testing.T) {
 	t.Run("4 MiB and one byte more", func(t *testing.T) {
 		t.Parallel()
 		sized := func(size int) agent.MessageContent {
-			message := &v1.AgentChatMessage{Source: v1.MessageSource_MESSAGE_SOURCE_AGENT, Seq: 1, ContentCompression: v1.ContentCompression_CONTENT_COMPRESSION_NONE}
+			message := &v1.AgentChatMessage{
+				Source: v1.MessageSource_MESSAGE_SOURCE_AGENT, Seq: 1, SpanId: stepCall.SpanID,
+				ContentCompression: v1.ContentCompression_CONTENT_COMPRESSION_NONE,
+			}
 			message.Content = make([]byte, size-proto.Size(message)-5)
 			require.Equal(t, size, proto.Size(message))
 			return agent.MessageContent{Original: message.Content}
 		}
 		s := newStepSink()
-		persistStep(t, s, sized(maxSideChatStepBytes), agent.SpanInfo{})
+		persistStep(t, s, sized(maxSideChatStepBytes), stepCall)
 		assert.Len(t, s.saved, 1)
 		answer(t, s, false)
 
 		s = newStepSink()
-		persistStep(t, s, sized(maxSideChatStepBytes+1), agent.SpanInfo{})
+		persistStep(t, s, sized(maxSideChatStepBytes+1), stepCall)
 		assert.Empty(t, s.saved)
 		answer(t, s, true)
 	})
@@ -388,6 +424,21 @@ func TestSideChatSinkTakesSupplements(t *testing.T) {
 		assert.Empty(t, none)
 		require.Len(t, s.saved, 3, "each form reaches the database")
 		assert.False(t, s.result().stepsTruncated)
+	})
+
+	t.Run("a change of the completion alone", func(t *testing.T) {
+		t.Parallel()
+		s := newStepSink()
+		use := claudeToolUse("call")
+		persistStep(t, s, use, stepCall)
+		interrupted := change(use, 0, "")
+		interrupted.Completion = agent.MessageCompletionInterrupted
+		accepted(t, s, interrupted)
+		changed, _ := s.stepsAfter(1)
+		require.Len(t, changed, 1)
+		assert.Equal(t, v1.MessageCompletion_MESSAGE_COMPLETION_INTERRUPTED, changed[0].GetCompletion())
+		interrupted.PreviousRevision, interrupted.WriteReceipt = 1, agent.NewMessageEnrichmentReceipt()
+		refused(t, s, interrupted)
 	})
 
 	t.Run("an unknown step", func(t *testing.T) {
@@ -616,6 +667,33 @@ func TestSideChatSteps(t *testing.T) {
 
 	f.delete("chat")
 	assert.Zero(t, f.count("side_chat_steps"))
+}
+
+// The app watches a chat again after a lost connection, but not after a frame that is too large.
+func TestSideChatWatchLeavesOutAStepThatNoFrameHolds(t *testing.T) {
+	t.Parallel()
+	const budget = 2000
+	f := newSideChatFixture(t)
+	f.mustAsk(firstQuestion("chat", "turn", "question"))
+	helper, _ := f.nextHelper()
+	var random strings.Builder // It does not compress below the budget.
+	for random.Len() < 5000 {
+		random.WriteString(rand.Text())
+	}
+	persistStep(t, helper.sink, claudeToolResult("call", random.String()), stepCall)
+	persistStep(t, helper.sink, claudeToolUse("next"), agent.SpanInfo{SpanID: "next", SpanType: "Read"})
+	helper.write(stepAnswer)
+
+	writer := newTestWriter()
+	watch := sideChatWatch{writer: writer, done: f.watchOn(&budgetedWatchWriter{testResponseWriter: writer, budget: budget}, "chat")}
+	watch.await(t, "the answer", func(c *v1.SideChat) bool { return lastTurn(c).GetAnswer() == stepAnswer })
+	steps := watch.stepEvents(t)
+	require.Len(t, steps, 1)
+	assert.EqualValues(t, 2, steps[0].GetSeq())
+
+	helper.finish(t)
+	f.awaitEnd("turn")
+	assert.Equal(t, 2, f.count("side_chat_steps"), "the Worker stores the large step also")
 }
 
 func TestSideChatStepPages(t *testing.T) {

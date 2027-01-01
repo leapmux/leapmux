@@ -5,8 +5,8 @@ import type { ViewerPosition } from '~/components/common/viewerPosition'
 import type { ArtifactViewMode } from '~/stores/tab.types'
 import { createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
+import { createAccountScopedCache } from '~/lib/accountScopedCache'
 import { lruGet, lruSet } from '~/lib/mapLru'
-import { createAccountScopedCache } from './accountScopedCache'
 
 type ArtifactViewKey = `id:${string}`
 

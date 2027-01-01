@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -678,12 +679,17 @@ func TestSideChatRecoversAnAbandonedTurn(t *testing.T) {
 	t.Run("a follow-up marks it as failed", func(t *testing.T) {
 		t.Parallel()
 		f := setup(t)
+		f.mustAsk(firstQuestion("other", "other-turn", "another question"))
+		other, _ := f.nextHelper()
 		f.mustAsk(followUp("chat", "turn-2", "second"))
 		helper, _ := f.nextHelper()
 		helper.answer(t, "answer")
 		assert.Equal(t, sideChatAnswered, f.awaitEnd("turn-2").State)
 		assert.Equal(t, sideChatFailed, f.turn("turn-1").State)
 		assert.Equal(t, sideChatFailedWorker, f.turn("turn-1").Failure)
+		assert.Equal(t, sideChatRunning, f.turn("other-turn").State, "the turn of another chat continues")
+		other.answer(t, "answer")
+		assert.Equal(t, sideChatAnswered, f.awaitEnd("other-turn").State)
 	})
 	t.Run("a stop ends it", func(t *testing.T) {
 		t.Parallel()
@@ -746,6 +752,12 @@ func endWithClaudeError(t *testing.T, h *sideChatTestHelper, text string) {
 	require.NoError(t, h.sink.PersistTurnEnd(agent.MessageContent{Original: raw, Completion: agent.MessageCompletionError}, agent.SpanInfo{}))
 }
 
+func reportError(sink interface{ PersistLeapMuxNotification(map[string]any) }, text string) {
+	sink.PersistLeapMuxNotification(map[string]any{
+		contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: text,
+	})
+}
+
 func TestSideChatFailures(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -777,6 +789,32 @@ func TestSideChatFailures(t *testing.T) {
 			h.write("The handler stops")
 			endWithClaudeError(t, h, "API Error: 529")
 		}, "API Error: 529", "The handler stops"},
+		// An ACP provider reports a refused prompt this way, without a turn end.
+		{"an error notice, then a cleared turn", func(_ *testing.T, h *sideChatTestHelper) {
+			h.sink.SetTurnState(agent.TurnState{Active: true}, 1)
+			h.write("The handler stops")
+			reportError(h.sink, "You are out of credits.\n")
+			h.sink.SetTurnState(agent.TurnState{}, 2)
+		}, "You are out of credits.", "The handler stops"},
+		// Pi refuses a prompt before its turn starts.
+		{"an error notice, then an idle state without a turn", func(_ *testing.T, h *sideChatTestHelper) {
+			reportError(h.sink, "No API key found for this model.")
+			h.sink.SetTurnState(agent.TurnState{}, 1)
+		}, "No API key found for this model.", ""},
+		{"an error notice, then an end without an answer", func(t *testing.T, h *sideChatTestHelper) {
+			reportError(h.sink, "rate limit exceeded")
+			h.finish(t)
+		}, "rate limit exceeded", ""},
+		{"an error notice, then a failed end without a text", func(t *testing.T, h *sideChatTestHelper) {
+			reportError(h.sink, "rate limit exceeded")
+			require.NoError(t, h.sink.PersistTurnEnd(agent.MessageContent{Completion: agent.MessageCompletionError}, agent.SpanInfo{}))
+		}, "rate limit exceeded", ""},
+		// The agent continued after the error, so the error is not the cause.
+		{"an error notice, then a tool call and an end without an answer", func(t *testing.T, h *sideChatTestHelper) {
+			reportError(h.sink, "rate limit exceeded")
+			persistStep(t, h.sink, claudeToolUse("call"), stepCall)
+			h.finish(t)
+		}, sideChatFailedEmpty, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

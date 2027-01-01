@@ -46,6 +46,7 @@ import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverl
 import { useSideChatStarter } from '~/components/sidechat/sideChatStarter'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
+import { useViewerWidth } from '~/hooks/useViewerWidth'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
@@ -90,7 +91,6 @@ import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 import { createBackToMessage } from './createBackToMessage'
 import { useArtifactBody } from './useArtifactBody'
 import { useArtifactRevisions } from './useArtifactRevisions'
-import { useViewerWidth } from './useViewerWidth'
 
 export interface ArtifactRevisionMeta {
   title: string
