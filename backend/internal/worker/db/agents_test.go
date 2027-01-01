@@ -307,3 +307,29 @@ func TestAgentRestartResumeIntent(t *testing.T) {
 		}
 	}
 }
+
+// The ids sort in the reverse order of the depths, so an order by id alone
+// returns a child before its parent.
+func TestListAgentDescendantsForResumeReturnsParentsFirst(t *testing.T) {
+	t.Parallel()
+
+	connection, q := openMigratedWorkerDB(t, "root", "other-root")
+	_, err := connection.ExecContext(t.Context(), `INSERT INTO agents (id, parent_agent_id) VALUES
+		('c-child', 'root'), ('d-child', 'root'), ('b-grandchild', 'd-child'), ('a-great-grandchild', 'b-grandchild'),
+		('other-child', 'other-root')`)
+	require.NoError(t, err)
+
+	parent := func(id string) sql.NullString { return sql.NullString{String: id, Valid: true} }
+	descendants, err := q.ListAgentDescendantsForResume(t.Context(), parent("root"))
+	require.NoError(t, err)
+	assert.Equal(t, []queries.ListAgentDescendantsForResumeRow{
+		{ID: "c-child", ParentAgentID: parent("root")},
+		{ID: "d-child", ParentAgentID: parent("root")},
+		{ID: "b-grandchild", ParentAgentID: parent("d-child")},
+		{ID: "a-great-grandchild", ParentAgentID: parent("b-grandchild")},
+	}, descendants)
+
+	descendants, err = q.ListAgentDescendantsForResume(t.Context(), parent("a-great-grandchild"))
+	require.NoError(t, err)
+	assert.Empty(t, descendants)
+}

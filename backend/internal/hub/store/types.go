@@ -55,7 +55,7 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 // literal `_` in an email (legal in the local part) matches exactly rather
 // than as a single-char wildcard -- and the match-anything `%` suffix is
 // appended here, so the whole pattern is built at this one site and the SQL
-// binds it directly (sqlc's SQLite grammar cannot parse `LIKE x || y ESCAPE`).
+// binds it directly.
 // Escaping lives here -- NOT in FoldSearchText, which the write path uses to
 // store display_name_folded unescaped.
 func SearchLikePattern(query *string) *string {

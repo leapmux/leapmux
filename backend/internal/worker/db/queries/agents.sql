@@ -441,11 +441,13 @@ INSERT INTO agents (id, parent_agent_id, spawn_span_id, provider_child_key, work
 
 -- ListAgentDescendantsForResume reads every virtual child in parent-first
 -- order. The resume transaction remaps parent ids before it inserts children.
+-- Each column has its alias inside the CTE, because sqlc ignores the names of a
+-- descendants(id, depth) list and then cannot resolve depth in the ORDER BY.
 -- name: ListAgentDescendantsForResume :many
-WITH RECURSIVE descendants(id, depth) AS (
-    SELECT a.id, 1 FROM agents AS a WHERE a.parent_agent_id = sqlc.arg(root_agent_id)
+WITH RECURSIVE descendants AS (
+    SELECT a.id AS id, 1 AS depth FROM agents AS a WHERE a.parent_agent_id = sqlc.arg(root_agent_id)
     UNION ALL
-    SELECT a.id, descendants.depth + 1 FROM agents AS a
+    SELECT a.id AS id, descendants.depth + 1 AS depth FROM agents AS a
     JOIN descendants ON a.parent_agent_id = descendants.id
 )
 SELECT a.id, a.parent_agent_id FROM agents AS a

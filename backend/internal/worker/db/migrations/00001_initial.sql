@@ -370,9 +370,11 @@ CREATE TABLE messages (
     -- this count so they never decompress the session's ordinary supplements.
     -- The count is private to Worker storage: it reaches no protobuf field.
     -- External writes require the same deterministic function to be registered.
-    notification_entry_count INTEGER GENERATED ALWAYS AS (
+    -- NOT NULL stands before GENERATED, because sqlc otherwise reads INTEGER
+    -- GENERATED ALWAYS as the type name and generates an untyped Go field.
+    notification_entry_count INTEGER NOT NULL GENERATED ALWAYS AS (
         leapmux_notification_entry_count(supplemental_content, supplemental_content_compression)
-    ) STORED NOT NULL
+    ) STORED
         CHECK (typeof(notification_entry_count) = 'integer')
         CHECK (notification_entry_count >= -1),
     -- An update that changes a message on the wire must advance its revision
@@ -726,7 +728,9 @@ CREATE TABLE agent_input_queue_attachments (
     mime_type   TEXT NOT NULL,
     data        BLOB NOT NULL,
     -- Derived from data, so no writer can supply a size that disagrees with it.
-    size        INTEGER GENERATED ALWAYS AS (length(data)) STORED NOT NULL,
+    -- NOT NULL stands before GENERATED for the reason that
+    -- messages.notification_entry_count gives.
+    size        INTEGER NOT NULL GENERATED ALWAYS AS (length(data)) STORED,
     PRIMARY KEY (item_id, position)
 );
 CREATE INDEX idx_agent_input_queue_attachment_sizes
