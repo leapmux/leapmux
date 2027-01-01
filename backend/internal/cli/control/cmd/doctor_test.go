@@ -944,6 +944,14 @@ func TestCheckLocalDaemons(t *testing.T) {
 		t.Cleanup(func() { _ = hub.Shutdown() })
 		assert.Equal(t, doctorCheck{Name: "local-daemons", Status: "ok", Detail: "running: hub"},
 			checkLocalDaemons(t.Context()))
+
+		// A daemon that does not answer in time is not a stopped one.
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		check := checkLocalDaemons(ended)
+		assert.Equal(t, "warn", check.Status)
+		assert.True(t, strings.HasPrefix(check.Detail, "Cannot read the state of hub ("), check.Detail)
+		assert.NotContains(t, check.Detail, "no local daemon running")
 	})
 	t.Run("probes nothing for an isolated CLI", func(t *testing.T) {
 		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())

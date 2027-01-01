@@ -789,15 +789,19 @@ func checkDoctorSshHosts(ctx context.Context, c control.Peer, workersRes doctorW
 }
 
 // checkLocalDaemons reports the local daemons that run in the data directory
-// of their mode, as `leapmux daemon <mode> status` selects it without flags.
+// of their mode, as `leapmux daemon <mode> status` selects it without flags. A
+// daemon that holds its lock but does not answer gives a warning, because it is
+// not a stopped one.
 func checkLocalDaemons(ctx context.Context) doctorCheck {
 	instances, err := control.LocalInstances(control.ModeSolo, control.ModeHub, control.ModeWorker, control.ModeDev)
 	if err != nil {
 		return doctorCheck{Name: "local-daemons", Status: "info", Detail: "no local instance to probe: " + err.Error()}
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	// Only a daemon that does not answer uses up this time. Without a daemon, the probe reads local files only.
+	probeCtx, cancel := context.WithTimeout(ctx, doctorCheckTimeout)
 	defer cancel()
 	up := make([]bool, len(instances))
+	probeErrs := make([]error, len(instances))
 	var wg sync.WaitGroup
 	for i, instance := range instances {
 		if instance.Err != nil {
@@ -805,28 +809,39 @@ func checkLocalDaemons(ctx context.Context) doctorCheck {
 		}
 		wg.Go(func() {
 			st, err := lifecycle.Observe(probeCtx, instance.DataDir)
-			up[i] = err == nil && st.Process.State == lifecycle.ProcessRunning
+			up[i], probeErrs[i] = err == nil && st.Process.State == lifecycle.ProcessRunning, err
 		})
 	}
 	wg.Wait()
-	var running, unselected []string
+	var running, unread, unselected []string
 	for i, instance := range instances {
 		switch {
 		case instance.Err != nil:
 			unselected = append(unselected, instance.Mode+" ("+instance.Err.Error()+")")
+		case probeErrs[i] != nil:
+			unread = append(unread, instance.Mode+" ("+probeErrs[i].Error()+")")
 		case up[i]:
 			running = append(running, instance.Mode)
 		}
 	}
-	check := doctorCheck{Name: "local-daemons", Status: "info", Detail: "no local daemon running"}
-	if len(running) > 0 {
+	check := doctorCheck{Name: "local-daemons", Status: "info"}
+	var details []string
+	switch {
+	case len(running) > 0:
 		check.Status = "ok"
-		check.Detail = "running: " + strings.Join(running, ", ")
+		details = append(details, "running: "+strings.Join(running, ", "))
+	case len(unread) == 0:
+		details = append(details, "no local daemon running")
+	}
+	if len(unread) > 0 {
+		check.Status = "warn"
+		details = append(details, "Cannot read the state of "+strings.Join(unread, ", "))
 	}
 	if len(unselected) > 0 {
 		check.Status = "warn"
-		check.Detail += ". Cannot select the data directory of " + strings.Join(unselected, ", ")
+		details = append(details, "Cannot select the data directory of "+strings.Join(unselected, ", "))
 	}
+	check.Detail = strings.Join(details, ". ")
 	return check
 }
 
