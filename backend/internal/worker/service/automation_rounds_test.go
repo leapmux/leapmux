@@ -273,10 +273,11 @@ func (f *eventsFixture) requireDue(t *testing.T, eventID, clock, why string) {
 	require.Equal(t, moment(t, clock), f.event(t, eventID).NextDueAt.UTC(), why)
 }
 
-// works waits until the agent of the newest run took its first input, and returns the run.
+// works waits until the agent of the newest run took its first input, and returns the run. The start of a run can create a
+// worktree, and its Git commands take their time on a slow machine.
 func (f *eventsFixture) works(t *testing.T) db.AutomationRun {
 	t.Helper()
-	testutil.RequireEventually(t, func() bool {
+	testutil.RequireEventuallyWallClock(t, func() bool {
 		f.quiet(t)
 		run := f.newest(t)
 		if run.Status != runWorking {

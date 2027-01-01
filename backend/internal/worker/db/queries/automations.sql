@@ -151,11 +151,9 @@ WHERE agent_id IN (
 ) AND agent_id <> ''
 LIMIT 1;
 
--- ReplaceOwnAgentOfRun gives a run another own agent, because the user reopened the tab of the closed one. It changes no row
--- for a run that works, or whose programs are open.
--- name: ReplaceOwnAgentOfRun :execrows
-UPDATE automation_runs SET agent_id = sqlc.arg(agent_id), folders = sqlc.arg(folders)
-WHERE id = sqlc.arg(id) AND agent_id <> '' AND agent_id = sqlc.arg(closed_agent_id) AND released_at IS NOT NULL;
+-- ReplaceOwnAgentOfRun gives a run another own agent.
+-- name: ReplaceOwnAgentOfRun :exec
+UPDATE automation_runs SET agent_id = sqlc.arg(agent_id), folders = sqlc.arg(folders) WHERE id = sqlc.arg(id);
 
 -- ReplaceOpenerOfAgents puts another agent in the place of a closed one in the openers of each agent. A list has an agent at
 -- most once. The path goes through the whole list for the reason of GetRunOfTab.

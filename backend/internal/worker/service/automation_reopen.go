@@ -11,7 +11,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/worker/automation/stored"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -86,7 +85,16 @@ func (tab *reopenedTab) takePlace(ctx context.Context, svc *Service, q *db.Queri
 		return &rpcStatusError{code: codes.FailedPrecondition, message: msgRunIsDeleted}
 	}
 	if tab.isOwn {
-		if err := tab.takeRun(ctx, q, agent.ID); err != nil {
+		run, err := q.GetAutomationRun(ctx, tab.runID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return errAutomationGone
+		case err != nil:
+			return fmt.Errorf("read the run of a reopened tab: %w", err)
+		case !run.ReleasedAt.Valid:
+			return errRunWorksAgain
+		}
+		if err := replaceOwnAgent(ctx, q, &run, agent); err != nil {
 			return err
 		}
 	}
@@ -96,36 +104,6 @@ func (tab *reopenedTab) takePlace(ctx context.Context, svc *Service, q *db.Queri
 		q.ReplaceOpenerOfTerminals(ctx, db.ReplaceOpenerOfTerminalsParams{ClosedAgentID: tab.closedID, AgentID: agent.ID}),
 	); err != nil {
 		return fmt.Errorf("replace a closed agent of a run as the opener: %w", err)
-	}
-	if !tab.isOwn {
-		return nil
-	}
-	// The closed agent stays a part of the run: a page of the browser and a message that it sent still refer to it.
-	if err := q.SetOpenersOfAgent(ctx, db.SetOpenersOfAgentParams{ID: tab.closedID, OpenedByAgents: channel.CallingAgents{agent}}); err != nil {
-		return fmt.Errorf("keep a closed agent in its run: %w", err)
-	}
-	return nil
-}
-
-// takeRun makes the new agent the own one of the run.
-func (tab *reopenedTab) takeRun(ctx context.Context, q *db.Queries, agentID string) error {
-	run, err := q.GetAutomationRun(ctx, tab.runID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errAutomationGone
-	}
-	if err != nil {
-		return fmt.Errorf("read the run of a reopened tab: %w", err)
-	}
-	// The ID in a folder stays, because a file in the worktree has it also (see markWorktree).
-	if i := stored.FolderOfTab(run.Folders, tab.closedID); i >= 0 {
-		run.Folders[i].IsOwn = true
-	}
-	changed, err := q.ReplaceOwnAgentOfRun(ctx, db.ReplaceOwnAgentOfRunParams{ID: run.ID, ClosedAgentID: tab.closedID, AgentID: agentID, Folders: run.Folders})
-	if err != nil {
-		return fmt.Errorf("give a run its reopened agent: %w", err)
-	}
-	if changed == 0 {
-		return errRunWorksAgain
 	}
 	return nil
 }

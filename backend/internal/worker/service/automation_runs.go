@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/automation/stored"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
@@ -156,6 +157,24 @@ func runOfTab(ctx context.Context, q *db.Queries, tabID string) (*db.AutomationR
 		return nil, fmt.Errorf("find the Automation run of a tab: %w", err)
 	}
 	return &run, nil
+}
+
+// replaceOwnAgent gives a run another own agent: the one of a reopened tab, or the one of a failover. The caller also
+// replaces the former agent as the opener of what it opened.
+func replaceOwnAgent(ctx context.Context, q *db.Queries, run *db.AutomationRun, agent channel.CallingAgent) error {
+	formerID := run.AgentID
+	// The ID in a folder stays, because a file in the worktree has it also (see markWorktree).
+	if i := stored.FolderOfTab(run.Folders, formerID); i >= 0 {
+		run.Folders[i].IsOwn = true
+	}
+	if err := q.ReplaceOwnAgentOfRun(ctx, db.ReplaceOwnAgentOfRunParams{ID: run.ID, AgentID: agent.ID, Folders: run.Folders}); err != nil {
+		return fmt.Errorf("give a run another agent: %w", err)
+	}
+	// The former agent stays a part of the run: a page of the browser and a message that it sent still refer to it.
+	if err := q.SetOpenersOfAgent(ctx, db.SetOpenersOfAgentParams{ID: formerID, OpenedByAgents: channel.CallingAgents{agent}}); err != nil {
+		return fmt.Errorf("keep the former agent in its run: %w", err)
+	}
+	return nil
 }
 
 // mayStartProgram reports whether the program of a tab may start. The tab is an agent or a terminal. It says no

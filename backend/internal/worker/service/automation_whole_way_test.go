@@ -71,7 +71,7 @@ func TestAutomation_TheWholeWay(t *testing.T) {
 
 	first := f.event(t, "disk").NextDueAt.Time
 	passesUntil(func() bool { return len(f.lines(t)) == 1 }, "the check finds the problem, and a run starts")
-	testutil.RequireEventually(t, func() bool { return len(f.texts()) == 1 }, "the agent gets the first input")
+	testutil.RequireEventuallyWallClock(t, func() bool { return len(f.texts()) == 1 }, "the agent gets the first input")
 	run := f.works(t)
 	assert.False(t, run.StartedAt.Before(first))
 	assert.Equal(t, 1, countLooks(), "the check looked once, in the folder of the Automation")

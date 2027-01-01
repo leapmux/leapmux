@@ -28,9 +28,11 @@ type agentNotes struct {
 	// a look can begin before a crash and then find the queue that the crash paused. The reason stands here before that
 	// pause, and a look reads it after the queue, so the look always knows both.
 	programEnds map[string]string
-	// strangers has each agent that belongs to no run. It never belongs to one later: the run of a tab exists before the
-	// tab. So such an agent costs one query, and not one for each output.
+	// strangers has each agent that belongs to no run. So such an agent costs one query, and not one for each output. The
+	// run of a tab exists before the tab, so only the replacement of a failover joins a run later (see joinsRun).
 	strangers map[string]struct{}
+	// joins counts the calls of joinsRun. A query that began before such a call can have an old answer.
+	joins uint64
 	// noted closes with the next note, when somebody waits for it.
 	noted chan struct{}
 }
@@ -92,13 +94,31 @@ func (n *agentNotes) take() (agents map[string]bool, runs map[string]struct{}, o
 	return agents, runs, n.reading
 }
 
-func (n *agentNotes) addStranger(agentID string) {
+// addStranger stores that an agent belongs to no run. joins is the count from before the query that found this.
+func (n *agentNotes) addStranger(agentID string, joins uint64) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.joins != joins {
+		return
+	}
 	if n.strangers == nil {
 		n.strangers = make(map[string]struct{})
 	}
 	n.strangers[agentID] = struct{}{}
+}
+
+func (n *agentNotes) joinCount() uint64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.joins
+}
+
+// joinsRun says that an agent belongs to a run from now on, although its program started before. The caller stored it.
+func (n *agentNotes) joinsRun(agentID string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.joins++
+	delete(n.strangers, agentID)
 }
 
 // setProgramEnd stores why the program of an agent is gone. An empty reason forgets it.
@@ -214,6 +234,7 @@ func (e *AutomationEngine) readNotes() {
 
 // runOfNote returns the ID of the run of an agent or a subagent, or "".
 func (e *AutomationEngine) runOfNote(agentID string) (string, error) {
+	joins := e.notes.joinCount()
 	rootID, err := e.svc.Queries.GetRootAgentID(e.ctx, agentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -226,7 +247,7 @@ func (e *AutomationEngine) runOfNote(agentID string) (string, error) {
 		return "", err
 	}
 	if run == nil {
-		e.notes.addStranger(agentID)
+		e.notes.addStranger(agentID, joins)
 		return "", nil
 	}
 	return run.ID, nil

@@ -134,7 +134,7 @@ func TestRunStart_ThreeRunsInOneMinute(t *testing.T) {
 		f.lookAt(t, id, "08:05:00")
 	}
 	f.at(t, "08:05:00")
-	testutil.RequireEventually(t, func() bool { return len(f.texts()) == 3 }, "three agents get their input")
+	testutil.RequireEventuallyWallClock(t, func() bool { return len(f.texts()) == 3 }, "three agents get their input")
 	f.quiet(t)
 	branches := map[string]bool{}
 	for _, run := range f.lines(t) {
@@ -649,7 +649,7 @@ func TestRunStart_GoesOnAfterARestart(t *testing.T) {
 				before := len(f.lines(t))
 				f.clock.jump(5 * time.Minute)
 				f.engine().startDueRounds()
-				testutil.RequireEventually(t, func() bool { return len(f.lines(t)) == before+1 && tc.reached(f, f.newest(t)) }, "the start is in the middle")
+				testutil.RequireEventuallyWallClock(t, func() bool { return len(f.lines(t)) == before+1 && tc.reached(f, f.newest(t)) }, "the start is in the middle")
 				run := f.newest(t)
 				if tc.startsOn {
 					f.shutsDownInTime(t)
@@ -809,7 +809,7 @@ func TestRunStart_AContinuedRunKeepsItsFolderAfterARestart(t *testing.T) {
 			f := newEventsFixture(t, spec, withDatabasePath(path))
 			f.refuseInput = func() error { return errors.New("not signed in") }
 			f.at(t, "09:00:00")
-			testutil.RequireEventually(t, func() bool { return f.newest(t).Status == runFailed }, "the first input failed")
+			testutil.RequireEventuallyWallClock(t, func() bool { return f.newest(t).Status == runFailed }, "the first input failed")
 			run := f.newest(t)
 			require.NoError(t, f.engine().stops.wait(testutil.DeadlineContext(t), run.ID))
 			folder := requireAgentRow(t, f.svc, run.AgentID).WorkingDir

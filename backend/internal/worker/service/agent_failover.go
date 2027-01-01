@@ -110,6 +110,14 @@ func (svc *Service) handleFailoverAgent(ctx context.Context, caller channel.Call
 			sendFailedPrecondition(sender, "an active Automation agent cannot fail over")
 			return
 		}
+		// The replacement of an opened agent starts as a part of the run. The one of the own agent joins the run later (see
+		// passRunOn).
+		if run != nil && run.AgentID != source.ID {
+			if err := svc.refuseProgramStart(ctx, caller, source.ID); err != nil {
+				sendStatusError(sender, err)
+				return
+			}
+		}
 		launch, err := svc.prepareFailoverLaunch(ctx, caller, req)
 		if err != nil {
 			sendFailedPrecondition(sender, err.Error())
@@ -609,6 +617,7 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 		browserUnlocks = append(browserUnlocks, svc.browserTabs.lock(browserRow.TabID))
 	}
 	updatedBrowsers := make(map[string]*v1.TabPayload)
+	var continued runChange
 	err = svc.InputQueue.MigrateQueueForFailover(ctx, row.OldAgentID, row.NewAgentID, func(tx *sql.Tx, transfer inputqueue.FailoverQueueTransfer) error {
 		if !svc.failoverRegistrationMatches(row) {
 			return errFailoverOwnerChanged
@@ -620,6 +629,9 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 			return err
 		}
 		if err := svc.rewriteFailoverChildAncestry(ctx, q, owner, row); err != nil {
+			return err
+		}
+		if continued, err = svc.passRunOn(ctx, q, row); err != nil {
 			return err
 		}
 		for _, candidate := range browserRows {
@@ -662,6 +674,7 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 	if err != nil {
 		return err
 	}
+	svc.finishPassingRunOn(ctx, row, continued)
 	for tabID, payload := range updatedBrowsers {
 		if p := payload.GetBrowser(); p.GetProfileId() != "" {
 			if session := svc.registeredBrowserSession(owner, tabID); session != nil {
