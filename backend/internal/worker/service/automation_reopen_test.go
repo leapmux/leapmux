@@ -440,6 +440,35 @@ func TestReopenedRun_HoldsBackNoNewRun(t *testing.T) {
 	assert.False(t, f.svc.Agents.HasAgent("reopened"), "two agents never work in one folder")
 }
 
+// The programs of a run stop after the transaction that stores its end, and a tab can join the run in between. The stop
+// leaves the start of this tab alone.
+func TestReopenedRun_WhileTheOldProgramsStop(t *testing.T) {
+	t.Parallel()
+	f := newCleanupFixture(t, scratchSpec())
+	run := f.starts(t, "r001")
+	f.hasSession(t, run.AgentID)
+	e := f.engine()
+	e.mu.Lock()
+	then, err := e.endLocked(t.Context(), &run, runEnd{status: runStopped})
+	e.mu.Unlock()
+	require.NoError(t, err)
+	f.closesAgent(t, run.AgentID)
+
+	publish := f.svc.PublishTab
+	f.svc.PublishTab = func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		for _, step := range then {
+			step()
+		}
+		assert.NoError(t, e.stops.wait(ctx, run.ID))
+		return publish(ctx, request)
+	}
+	f.reopens(t, run.AgentID, "reopened")
+	assert.Equal(t, creationCommitted, f.creationState(t, "reopened"))
+	assert.Equal(t, "reopened", f.byID(t, run.ID).AgentID)
+	assert.Equal(t, pausedByRunEnd, f.queue(t, "reopened").PauseReason)
+	assert.Empty(t, f.startsOf("reopened"))
+}
+
 // The Worker deleted the row of an agent that closed long ago. Its run still gets the reopened tab.
 func TestReopenedRun_WithoutTheRowOfItsAgent(t *testing.T) {
 	t.Parallel()

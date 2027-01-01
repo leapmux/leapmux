@@ -70,6 +70,10 @@ type runEnding struct {
 	result *runResult
 	// staysOpen: a finished run keeps its programs for closesAfterWork.
 	staysOpen bool
+	// tabs are the tabs whose programs stop: the open ones of the run in the transaction that stores the end. A tab that
+	// joins the run later is a reopened one, or the user continued the run (see refuseTabOfEndedRun). The stop must not
+	// cancel the start of such a tab.
+	tabs archiveTabSet
 	// endStop is the result of beginRunStop, once the programs may stop.
 	endStop func()
 	// paused says that this end paused the Automation.
@@ -324,6 +328,11 @@ func (e *AutomationEngine) closeRun(ctx context.Context, r *runEnding) (then []f
 		if err := r.store(ctx, tx); err != nil {
 			return err
 		}
+		tabs, err := openTabsOfRun(ctx, e.svc.Queries.WithTx(tx), r.run.ID)
+		if err != nil {
+			return fmt.Errorf("list the open tabs of the run: %w", err)
+		}
+		r.tabs = tabs
 		r.endStop = e.svc.beginRunStop(r.run.ID) // The last step, so only a commit that fails ends the stop again.
 		return nil
 	}
@@ -363,12 +372,7 @@ func (e *AutomationEngine) inputsOfRun(ctx context.Context, run *db.AutomationRu
 // continue the run meanwhile: the stop still finishes, and then endStop starts the new program.
 func (r *runEnding) closePrograms() {
 	defer r.endStop()
-	e, svc, run := r.engine, r.engine.svc, &r.run
-	tabs, err := svc.openTabsOfRun(bgCtx(), run.ID)
-	if err != nil {
-		slog.Error("find the programs of an ended Automation run failed", "run_id", run.ID, "error", err)
-		return
-	}
+	e, svc, run, tabs := r.engine, r.engine.svc, &r.run, r.tabs
 	e.holdQueues(bgCtx(), run, tabs.agents)
 	starts := cancelTabStarts(tabs, svc.AgentStartup.cancelForRunEnd, svc.TerminalStartup.cancelForRunEnd)
 	e.endTurns(tabs.agents)
@@ -392,12 +396,12 @@ func (r *runEnding) closePrograms() {
 }
 
 // openTabsOfRun lists the open agents and terminals of a run.
-func (svc *Service) openTabsOfRun(ctx context.Context, runID string) (archiveTabSet, error) {
-	agents, err := svc.Queries.ListOpenAgentIDsOfRun(ctx, runID)
+func openTabsOfRun(ctx context.Context, q *db.Queries, runID string) (archiveTabSet, error) {
+	agents, err := q.ListOpenAgentIDsOfRun(ctx, runID)
 	if err != nil {
 		return archiveTabSet{}, err
 	}
-	terminals, err := svc.Queries.ListOpenTerminalIDsOfRun(ctx, runID)
+	terminals, err := q.ListOpenTerminalIDsOfRun(ctx, runID)
 	return archiveTabSet{agents: agents, terminals: terminals}, err
 }
 

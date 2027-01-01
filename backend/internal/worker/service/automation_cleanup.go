@@ -363,7 +363,7 @@ func (e *AutomationEngine) cleanUpRun(ctx context.Context, old oldRun, cache *cl
 	if e.stops.isRunning(run.ID) {
 		return nil
 	}
-	tabs, err := e.svc.openTabsOfRun(ctx, run.ID)
+	tabs, err := openTabsOfRun(ctx, e.svc.Queries, run.ID)
 	if err != nil {
 		return fmt.Errorf("list the tabs of the run: %w", err)
 	}
