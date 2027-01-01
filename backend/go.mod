@@ -8,11 +8,11 @@ require (
 	github.com/altcha-org/altcha-lib-go/v2 v2.5.0
 	github.com/andybalholm/brotli v1.3.0
 	github.com/aymanbagabas/go-pty v0.2.3
-	github.com/cenkalti/backoff/v7 v7.0.3
-	github.com/chromedp/cdproto v0.162.1
+	github.com/cenkalti/backoff/v7 v7.1.1
+	github.com/chromedp/cdproto v0.162.7
 	github.com/cloudflare/circl v1.6.5
 	github.com/coder/quartz v0.3.1
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
 	github.com/descope/virtualwebauthn v1.0.5
@@ -24,7 +24,7 @@ require (
 	github.com/go-ole/go-ole v1.3.0
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible
 	github.com/go-sql-driver/mysql v1.11.0
-	github.com/go-viper/mapstructure/v2 v2.5.0
+	github.com/go-viper/mapstructure/v2 v2.6.0
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/uuid v1.6.0
@@ -53,7 +53,7 @@ require (
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/things-go/go-socks5 v0.1.4
 	github.com/tklauser/go-sysconf v0.4.0
-	github.com/yuin/goldmark/v2 v2.2.0
+	github.com/yuin/goldmark/v2 v2.2.1
 	go.yaml.in/yaml/v4 v4.0.0
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
 	golang.org/x/crypto v0.62.0
