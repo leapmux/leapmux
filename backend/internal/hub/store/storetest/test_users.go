@@ -306,6 +306,19 @@ func (s *Suite) testUsers(t *testing.T) {
 		page, err = st.Users().Search(ctx, store.SearchUsersParams{Query: &pct, Limit: 10})
 		require.NoError(t, err)
 		assert.Empty(t, page.Rows, "a literal %-search must not act as a wildcard dump")
+
+		// The escape character itself must match literally too.
+		require.NoError(t, st.Users().Create(ctx, store.CreateUserParams{
+			ID: id.Generate(), Username: "with-escape-user", DisplayName: `back\slash`, FirstCredentialExempt: true,
+		}))
+		require.NoError(t, st.Users().Create(ctx, store.CreateUserParams{
+			ID: id.Generate(), Username: "without-escape-user", DisplayName: "backslash", FirstCredentialExempt: true,
+		}))
+		backslash := `back\`
+		page, err = st.Users().Search(ctx, store.SearchUsersParams{Query: &backslash, Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, page.Rows, 1, "a backslash must match literally")
+		assert.Equal(t, `back\slash`, page.Rows[0].DisplayName)
 	})
 
 	t.Run("update profile", func(t *testing.T) {

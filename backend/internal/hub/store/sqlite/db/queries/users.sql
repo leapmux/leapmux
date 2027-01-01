@@ -87,10 +87,11 @@ ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(limit);
 -- backslash-escaped (so an operator's literal '%'/'_' cannot act as a
 -- wildcard), with the trailing match-anything '%' already appended. (A bare
 -- LIKE on the raw display_name would fold only ASCII on SQLite; see
--- FoldSearchText.) like(pattern, col, '\') is the LIKE operator's function
--- form with an explicit escape character: a bare `col LIKE ?` has NO escape
--- char on SQLite (unlike Postgres/MySQL, whose default is backslash), and
--- sqlc's SQLite grammar cannot parse the `LIKE ? ESCAPE '\'` clause form.
+-- FoldSearchText.) The ESCAPE clause is necessary: a bare `col LIKE ?` has NO
+-- escape char on SQLite (unlike Postgres/MySQL, whose default is backslash).
+-- char(92) is the backslash. The literal '\' is impossible here, because sqlc
+-- reads its backslash as an escape of the closing quote, and then leaves each
+-- later sqlc.narg() in the query as it is.
 -- name: SearchUsers :many
 SELECT id, username, password_hash, display_name, email, email_verified,
        pending_email, first_credential_exempt, is_admin, created_at, updated_at,
@@ -98,9 +99,9 @@ SELECT id, username, password_hash, display_name, email, email_verified,
 FROM users
 WHERE deleted_at IS NULL
   AND (sqlc.narg(query) IS NULL
-   OR like(sqlc.narg(query), username, '\')
-   OR like(sqlc.narg(query), display_name_folded, '\')
-   OR like(sqlc.narg(query), email, '\'))
+   OR username LIKE sqlc.narg(query) ESCAPE char(92)
+   OR display_name_folded LIKE sqlc.narg(query) ESCAPE char(92)
+   OR email LIKE sqlc.narg(query) ESCAPE char(92))
   AND (sqlc.narg(cursor_time) IS NULL
        OR created_at < sqlc.narg(cursor_time)
        OR (created_at = sqlc.narg(cursor_time) AND id < sqlc.narg(cursor_id)))
