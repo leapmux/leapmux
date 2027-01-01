@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -81,13 +80,8 @@ func TestReopenedRun_StartsNoProgram(t *testing.T) {
 		before func(t *testing.T, f *cleanupFixture)
 		want   leapmuxv1.AutomationRunStatus
 	}{
-		"closed while it works": {func(*testing.T, *cleanupFixture) {}, runStopped},
-		"finished with an open program": {func(t *testing.T, f *cleanupFixture) {
-			f.turn(t, f.byID(t, "r001").AgentID, false)
-			f.pass(t, 11*time.Second)
-			require.Equal(t, runFinished, f.byID(t, "r001").Status)
-			require.False(t, f.byID(t, "r001").ReleasedAt.Valid)
-		}, runFinished},
+		"closed while it works":          {func(*testing.T, *cleanupFixture) {}, runStopped},
+		"finished with an open program":  {func(t *testing.T, f *cleanupFixture) { f.finishesOpen(t, "r001") }, runFinished},
 		"finished with a closed program": {func(t *testing.T, f *cleanupFixture) { f.ends(t, "r001") }, runFinished},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -191,13 +185,8 @@ func TestReopenedHelper_FollowsItsRun(t *testing.T) {
 		before         func(t *testing.T, f *cleanupFixture)
 		starts, paused bool
 	}{
-		"the run works": {before: func(*testing.T, *cleanupFixture) {}, starts: true},
-		"the run finished with an open program": {before: func(t *testing.T, f *cleanupFixture) {
-			f.turn(t, f.byID(t, "r001").AgentID, false)
-			f.pass(t, 11*time.Second)
-			require.Equal(t, runFinished, f.byID(t, "r001").Status)
-			require.False(t, f.byID(t, "r001").ReleasedAt.Valid)
-		}},
+		"the run works":                          {before: func(*testing.T, *cleanupFixture) {}, starts: true},
+		"the run finished with an open program":  {before: func(t *testing.T, f *cleanupFixture) { f.finishesOpen(t, "r001") }},
 		"the run finished with a closed program": {before: func(t *testing.T, f *cleanupFixture) { f.ends(t, "r001") }, paused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -433,9 +422,7 @@ func TestReopenedRun_HoldsBackNoNewRun(t *testing.T) {
 	require.Empty(t, f.send(t, userCaller(), messageTo("reopened", "in", "go on")))
 	testutil.RequireEventually(t, func() bool { return slices.Contains(f.texts(), "reopened: go on") }, "the message starts the program")
 	// The user finishes here, and then the next run closes this program first.
-	f.turn(t, "reopened", false)
-	f.pass(t, 11*time.Second)
-	require.Equal(t, runFinished, f.byID(t, run.ID).Status)
+	f.finishesOpen(t, run.ID)
 	f.starts(t, "r003")
 	assert.False(t, f.svc.Agents.HasAgent("reopened"), "two agents never work in one folder")
 }

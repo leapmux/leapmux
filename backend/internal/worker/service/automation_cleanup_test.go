@@ -224,14 +224,22 @@ func (f *cleanupFixture) starts(t *testing.T, id string) db.AutomationRun {
 	}
 }
 
-// ends finishes a run and closes its programs.
-func (f *cleanupFixture) ends(t *testing.T, id string) db.AutomationRun {
+// finishesOpen finishes a run whose programs stay open. A late note, for example about the start of the program, starts
+// the wait for a quiet run again. So one step of the clock is not always enough.
+func (f *cleanupFixture) finishesOpen(t *testing.T, id string) {
 	t.Helper()
 	testutil.RequireEventually(t, func() bool {
 		f.turn(t, f.byID(t, id).AgentID, false)
 		f.pass(t, 11*time.Second)
 		return f.byID(t, id).Status == runFinished
 	}, "the run %s finishes", id)
+	require.False(t, f.byID(t, id).ReleasedAt.Valid, "the programs of the run %s are open", id)
+}
+
+// ends finishes a run and closes its programs.
+func (f *cleanupFixture) ends(t *testing.T, id string) db.AutomationRun {
+	t.Helper()
+	f.finishesOpen(t, id)
 	f.closes(t, id)
 	return f.byID(t, id)
 }

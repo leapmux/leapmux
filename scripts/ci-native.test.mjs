@@ -111,8 +111,11 @@ describe('native CI validation', () => {
     for (const arch of ['amd64', 'arm64'])
       expect(linux.strategy.matrix.include.map(entry => entry.arch)).toContain(arch)
     expect(linux.steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-linux task test-native-linux')?.if).toBe('matrix.role == \'test\' && matrix.arch == \'arm64\'')
+    // The lint has its own job, because both together reach the time limit of a job.
+    expect(linux.steps.find(step => step.run === 'task lint-native-linux')?.if).toBe('matrix.role == \'native-lint\'')
+    expect(linux.strategy.matrix.include.filter(entry => entry.role === 'native-lint').map(entry => entry.arch)).toEqual(['arm64'])
     const fullLint = commands(tasks, 'lint')
-    const armTests = commands(tasks, 'test-native-linux')
+    const armLint = commands(tasks, 'lint-native-linux')
     for (const module of ['backend', 'desktop/go']) {
       const hostLint = commands(tasks, module === 'backend'
         ? 'lint-backend'
@@ -125,7 +128,7 @@ describe('native CI validation', () => {
       const crossCommand = `node scripts/run-cross-os-vet.mjs ${module} windows linux darwin`
       expect(crossLint).toContain(crossCommand)
       expect(fullLint).toContain(crossCommand)
-      expect(armTests).toContain(crossCommand)
+      expect(armLint).toContain(crossCommand)
     }
   })
 
@@ -133,17 +136,21 @@ describe('native CI validation', () => {
     const tasks = readYaml('Taskfile.yaml').tasks
     const native = commands(tasks, 'test-native')
     const linux = commands(tasks, 'test-native-linux')
+    const lint = commands(tasks, 'lint-native-linux')
     for (const command of native) {
-      // lint-desktop already runs Clippy before the Rust tests.
+      // lint-desktop runs Clippy in the lint job.
       if (!command.includes('cargo clippy'))
         expect(linux).toContain(command)
     }
     for (const module of ['backend', 'desktop/go']) {
-      expect(linux).toContain(`cd ${module} && node ${module === 'backend'
+      expect(lint).toContain(`cd ${module} && node ${module === 'backend'
         ? '..'
         : '../..'}/scripts/run-go-tool.mjs golangci-lint run --allow-serial-runners ./...`)
     }
-    expect(linux.filter(command => command.includes('cargo clippy'))).toHaveLength(1)
+    expect(lint.filter(command => command.includes('cargo clippy'))).toHaveLength(1)
+    // Neither job repeats the work of the other one.
+    expect(linux.join('\n')).not.toMatch(/golangci-lint|go vet|run-cross-os-vet|cargo clippy/)
+    expect(lint.join('\n')).not.toMatch(/gotestsum|cargo test|bun run test/)
     expect(linux.filter(command => command.includes('bun run test'))).toEqual(['cd frontend && bun run test scripts/ tests/e2e/helpers/'])
     expect(linux).toContain(MONITOR_TEST)
     expect(linux).toContain(CI_RESULTS_TEST)

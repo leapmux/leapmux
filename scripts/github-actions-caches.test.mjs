@@ -1972,7 +1972,7 @@ describe('cache native setup', () => {
         continue
       }
       // The other saves run at the end of the job, after every validation step.
-      const lastValidation = indexOfRun(/\btask (?:test(?:-ci)?|test-native(?:-linux)?|build|check-build-cache|lint)$|node scripts\/native-cli-ci\.mjs$/)
+      const lastValidation = indexOfRun(/\btask (?:test(?:-ci)?|test-native(?:-linux)?|build|check-build-cache|lint(?:-native-linux)?)$|node scripts\/native-cli-ci\.mjs$/)
       expect(job.steps.indexOf(goSave)).toBeGreaterThan(lastValidation)
       expect(job.steps.indexOf(rustSave)).toBeGreaterThan(lastValidation)
     }

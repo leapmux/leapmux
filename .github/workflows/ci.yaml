@@ -48,6 +48,9 @@ jobs:
           - arch: arm64
             role: test
             runner_suffix: '-arm'
+          - arch: arm64
+            role: native-lint
+            runner_suffix: '-arm'
     permissions:
       contents: read
       actions: write
@@ -285,12 +288,18 @@ jobs:
           LEAPMUX_BACKEND_TEST_SHARD: store
         run: node scripts/run-test-suite.mjs store task test-backend-run
 
-      - name: Test native modules and cross-platform Go analysis
+      - name: Test native modules
         if: matrix.role == 'test' && matrix.arch == 'arm64'
-        # Keep architecture-dependent tests and Go lint/vet on arm64.
-        # Linux amd64 owns application frontend tests and portable validation,
-        # including Docker-backed storage tests.
+        # Keep architecture-dependent tests on arm64. Linux amd64 owns
+        # application frontend tests and portable validation, including
+        # Docker-backed storage tests.
         run: node scripts/run-test-suite.mjs native-linux task test-native-linux
+
+      - name: Lint native modules for every operating system
+        # Keep Go lint and vet on arm64 too. The tests and the lint together
+        # reach the time limit of one job.
+        if: matrix.role == 'native-lint'
+        run: task lint-native-linux
 
       - name: Save the Go build outputs snapshot
         # The job completed all required validation, so the trimmed build

@@ -70,6 +70,55 @@ func TestAwaitResponseReturnsAReplyThatIsReadyWhenTheTimerFires(t *testing.T) {
 	}
 }
 
+// The reader delivers each reply before the process counts as exited. So a reply that is ready wins against every end of
+// the wait.
+func TestAwaitReplyReturnsAReplyThatIsReadyWhenTheWaitEnds(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(process *Process, cancelProcess, cancelCaller context.CancelFunc){
+		"the process exits":              func(process *Process, _, _ context.CancelFunc) { process.SimulateExitForTest() },
+		"the process context ends":       func(_ *Process, cancelProcess, _ context.CancelFunc) { cancelProcess() },
+		"the context of the caller ends": func(_ *Process, _, cancelCaller context.CancelFunc) { cancelCaller() },
+		"everything ends": func(process *Process, cancelProcess, cancelCaller context.CancelFunc) {
+			process.SimulateExitForTest()
+			cancelProcess()
+			cancelCaller()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// A select chooses among ready channels at random. Exercise every choice without a sleep.
+			for range 64 {
+				processCtx, cancelProcess := context.WithCancel(t.Context())
+				callerCtx, cancelCaller := context.WithCancel(t.Context())
+				process := NewProcessFrom(ProcessConfig{Ctx: processCtx, Cancel: cancelProcess, Clock: testutil.NewQuartzMock(t)})
+				reply := make(chan string, 1)
+				reply <- "ready"
+				end(&process, cancelProcess, cancelCaller)
+				value, err := AwaitReply(&process, callerCtx, reply, "probe", 0)
+				cancelProcess()
+				cancelCaller()
+				require.NoError(t, err)
+				require.Equal(t, "ready", value)
+			}
+		})
+	}
+}
+
+// Without a reply, the exit is the cause, also when it ends both contexts.
+func TestAwaitReplyReportsTheExitWithoutAReply(t *testing.T) {
+	t.Parallel()
+	for range 64 {
+		ctx, cancel := context.WithCancel(t.Context())
+		process := NewProcessFrom(ProcessConfig{Ctx: ctx, Cancel: cancel, Clock: testutil.NewQuartzMock(t)})
+		process.SimulateExitForTest()
+		cancel()
+		value, err := AwaitReply(&process, ctx, make(chan string, 1), "probe", 0)
+		require.Empty(t, value)
+		require.EqualError(t, err, process.ProcessExitError().Error())
+		require.NotErrorIs(t, err, context.Canceled)
+	}
+}
+
 func TestCorrelatorObservesBeforeDeliveryAndClaimsTheRequestOnce(t *testing.T) {
 	t.Parallel()
 	var correlator Correlator[string]

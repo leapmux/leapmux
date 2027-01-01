@@ -24,6 +24,7 @@ const requiredChecks = Object.freeze([
   'linux (amd64, store)',
   'linux (arm64, native, -arm)',
   'linux (arm64, test, -arm)',
+  'linux (arm64, native-lint, -arm)',
   'macos (core)',
   'macos (backend)',
   'macos (slow-1-of-3)',

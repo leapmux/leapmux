@@ -1785,19 +1785,28 @@ tasks:
       - node scripts/run-bun-tests.mjs ci-results --timeout 30000 ./scripts/run-test-suite.test.mjs ./scripts/archive-test-results.test.mjs ./scripts/run-bun-tests.test.mjs ./scripts/test-results-path.test.mjs ./scripts/test-results-tar.test.mjs ./scripts/test-support/tar-reader.test.mjs
 
   test-native-linux:
-    desc: Test native modules and check Go code on the Linux runner architecture
+    desc: Test native modules on the Linux runner architecture
     cmds:
-      # Linux amd64 owns portable validation. The other Linux architecture
-      # still checks Go lint and vet for every supported operating system.
-      # test-desktop includes host Clippy, so it runs only once here.
+      # Linux amd64 owns portable validation. lint-native-linux checks the code
+      # in a job of its own, because both together reach the time limit of a
+      # CI job.
       - task: test-frontend-native
       - task: test-ci-monitor
       - task: test-ci-results
-      - task: test-backend-no-docker
-      - task: lint-backend-cross-os
-      - task: test-desktop
-      - task: lint-desktop-cross-os
+      - task: prepare-backend
+      - task: test-backend-no-docker-run
+      - task: test-desktop-run
       - task: test-cache-native
+
+  lint-native-linux:
+    desc: Lint Go and Rust code on the Linux runner architecture
+    cmds:
+      # Linux amd64 owns full lint. The other Linux architecture still checks
+      # Go lint and vet for every supported operating system, and host Clippy.
+      - task: lint-backend
+      - task: lint-backend-cross-os
+      - task: lint-desktop
+      - task: lint-desktop-cross-os
 
   test-no-docker:
     desc: Run all tests, skipping the backend tests that need Docker

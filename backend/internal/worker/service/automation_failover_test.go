@@ -68,12 +68,7 @@ func requireOneRefusal(t *testing.T, rejections []testError, code codes.Code, me
 func TestFailoverOfARun_ContinuesIt(t *testing.T) {
 	t.Parallel()
 	for name, end := range map[string]func(t *testing.T, f *cleanupFixture){
-		"finished with an open program": func(t *testing.T, f *cleanupFixture) {
-			f.turn(t, f.byID(t, "r001").AgentID, false)
-			f.pass(t, 11*time.Second)
-			require.Equal(t, runFinished, f.byID(t, "r001").Status)
-			require.False(t, f.byID(t, "r001").ReleasedAt.Valid)
-		},
+		"finished with an open program":  func(t *testing.T, f *cleanupFixture) { f.finishesOpen(t, "r001") },
 		"finished with a closed program": func(t *testing.T, f *cleanupFixture) { f.ends(t, "r001") },
 		"failed": func(t *testing.T, f *cleanupFixture) {
 			require.NoError(t, f.engine().endRun(t.Context(), "r001", endOf(runEndsNow(runFailed, "The usage limit is reached."))))
@@ -125,9 +120,7 @@ func TestFailoverOfARun_ByAnAgent(t *testing.T) {
 	f.replacesTabs()
 	seedAgentOpenedBy(t, f.svc, "ordinary")
 	run := f.starts(t, "r001")
-	f.turn(t, run.AgentID, false)
-	f.pass(t, 11*time.Second)
-	require.Equal(t, runFinished, f.byID(t, run.ID).Status)
+	f.finishesOpen(t, run.ID)
 
 	successor := f.failsOver(t, agentTabCaller("ordinary"), run.AgentID)
 	after := f.byID(t, run.ID)
@@ -154,8 +147,7 @@ func TestFailoverOfAHelper(t *testing.T) {
 			f.replacesTabs()
 			run := f.starts(t, "r001")
 			f.opens(t, agentTabCaller(run.AgentID), tabOfAgent, "helper", t.TempDir(), nil)
-			f.turn(t, run.AgentID, false)
-			f.pass(t, 11*time.Second)
+			f.finishesOpen(t, run.ID)
 			if closed {
 				f.closes(t, run.ID)
 				before := f.byID(t, run.ID)
@@ -201,8 +193,7 @@ func TestFailoverOfARun_AfterARecovery(t *testing.T) {
 			f.replacesTabs()
 			seedAgentOpenedBy(t, f.svc, "ordinary")
 			run := f.starts(t, "r001")
-			f.turn(t, run.AgentID, false)
-			f.pass(t, 11*time.Second)
+			f.finishesOpen(t, run.ID)
 			f.exec(t, `CREATE TRIGGER no_transfer BEFORE UPDATE OF response_payload ON agent_failovers WHEN OLD.response_payload IS NULL AND NEW.response_payload IS NOT NULL
 				BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`)
 			caller := userCaller()
@@ -240,12 +231,7 @@ func TestFailoverOfARun_WithANote(t *testing.T) {
 	f.turn(t, successor, true)
 	f.passInMinutes(t, 2*testRunLimit)
 	assert.Equal(t, runWorking, f.byID(t, run.ID).Status, "no time limit stops a run that the user took over")
-	// A late note about the turn can start the wait again, as in ends.
-	testutil.RequireEventually(t, func() bool {
-		f.turn(t, successor, false)
-		f.pass(t, 11*time.Second)
-		return f.byID(t, run.ID).Status == runFinished
-	}, "the run finishes")
+	f.finishesOpen(t, run.ID)
 }
 
 // The programs of the run close while the replacement starts, and an agent asked for the failover. The run stays over, so
@@ -256,8 +242,7 @@ func TestFailoverOfARun_ThatClosesMeanwhile(t *testing.T) {
 	f.replacesTabs()
 	seedAgentOpenedBy(t, f.svc, "ordinary")
 	run := f.starts(t, "r001")
-	f.turn(t, run.AgentID, false)
-	f.pass(t, 11*time.Second)
+	f.finishesOpen(t, run.ID)
 	replace := f.svc.ReplacePublishedTab
 	f.svc.ReplacePublishedTab = func(ctx context.Context, request *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error) {
 		assert.NoError(t, f.engine().stopRun(ctx, run.ID))

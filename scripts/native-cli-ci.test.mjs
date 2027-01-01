@@ -193,6 +193,7 @@ describe('native CLI per-commit verification', () => {
       { arch: 'amd64', role: 'store' },
       { arch: 'arm64', role: 'native' },
       { arch: 'arm64', role: 'test' },
+      { arch: 'arm64', role: 'native-lint' },
     ])
     for (const name of ['linux', 'macos', 'windows']) {
       const job = workflow.jobs[name]

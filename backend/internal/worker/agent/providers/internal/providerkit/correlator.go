@@ -85,7 +85,7 @@ func (e *AwaitTimeoutError) Error() string {
 func (e *AwaitTimeoutError) Unwrap() error { return ErrAwaitTimeout }
 
 // AwaitReply waits for a typed reply on the process clock and the caller's context.
-// A nonpositive timeout disables the timer. A ready reply wins against an expired timer.
+// A nonpositive timeout disables the timer. A ready reply wins against every other end of the wait.
 func AwaitReply[T any](p *Process, ctx context.Context, ch <-chan T, label string, timeout time.Duration) (T, error) {
 	var zero T
 	var deadline <-chan time.Time
@@ -94,30 +94,29 @@ func AwaitReply[T any](p *Process, ctx context.Context, ch <-chan T, label strin
 		defer timer.Stop(AwaitResponseTimerTag, label)
 		deadline = timer.C
 	}
+	var err error
 	select {
 	case raw := <-ch:
 		return raw, nil
 	case <-p.processDone:
-		return zero, p.ProcessExitError()
+		err = p.ProcessExitError()
 	case <-p.ctx.Done():
-		return zero, p.contextEndError()
+		err = p.contextEndError()
 	case <-ctx.Done():
-		select {
-		case <-p.processDone:
-			return zero, p.ProcessExitError()
-		default:
+		// An exit or the end of the process context can be the cause. Without either, contextEndError returns nil.
+		if err = p.contextEndError(); err == nil {
+			err = ctx.Err()
 		}
-		if p.ctx.Err() != nil {
-			return zero, p.contextEndError()
-		}
-		return zero, ctx.Err()
 	case <-deadline:
-		select {
-		case raw := <-ch:
-			return raw, nil
-		default:
-			return zero, &AwaitTimeoutError{Label: label}
-		}
+		err = &AwaitTimeoutError{Label: label}
+	}
+	// The select picks at random when a reply is ready too. The reader delivers each reply before processDone closes, so
+	// the exit of the process loses none.
+	select {
+	case raw := <-ch:
+		return raw, nil
+	default:
+		return zero, err
 	}
 }
 
