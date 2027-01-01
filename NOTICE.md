@@ -330,7 +330,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [keyboard-types 0.8.3 (MIT OR Apache-2.0)](#keyboard-types-083-mit-or-apache-20)
 - [libappindicator 0.10.0 (Apache-2.0 OR MIT)](#libappindicator-0100-apache-20-or-mit)
 - [libappindicator-sys 0.10.0 (Apache-2.0 OR MIT)](#libappindicator-sys-0100-apache-20-or-mit)
-- [libc 0.2.191 (MIT OR Apache-2.0)](#libc-02191-mit-or-apache-20)
+- [libc 0.2.192 (MIT OR Apache-2.0)](#libc-02192-mit-or-apache-20)
 - [libdbus-sys 0.2.7 (Apache-2.0/MIT)](#libdbus-sys-027-apache-20mit)
 - [libloading 0.9.1 (ISC)](#libloading-091-isc)
 - [libredox 0.1.25 (MIT)](#libredox-0125-mit)
@@ -509,7 +509,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [time-core 0.1.9 (MIT OR Apache-2.0)](#time-core-019-mit-or-apache-20)
 - [time-macros 0.2.32 (MIT OR Apache-2.0)](#time-macros-0232-mit-or-apache-20)
 - [tinystr 0.8.5 (Unicode-3.0)](#tinystr-085-unicode-30)
-- [tokio 1.54.2 (MIT)](#tokio-1542-mit)
+- [tokio 1.55.0 (MIT)](#tokio-1550-mit)
 - [tokio-macros 2.7.2 (MIT)](#tokio-macros-272-mit)
 - [tokio-util 0.7.20 (MIT)](#tokio-util-0720-mit)
 - [toml 1.2.3+spec-1.1.0 (MIT OR Apache-2.0)](#toml-123spec-110-mit-or-apache-20)
@@ -42273,7 +42273,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### libc 0.2.191 (MIT OR Apache-2.0)
+### libc 0.2.192 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -74193,7 +74193,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### tokio 1.54.2 (MIT)
+### tokio 1.55.0 (MIT)
 
 ```
 MIT License
