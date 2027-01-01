@@ -545,7 +545,9 @@ describe('AgentEditorPanel /btw', () => {
     expect(f.ask).toHaveBeenCalledExactlyOnceWith('worker', expect.objectContaining({ question: 'First question' }))
     const chat = f.store.forComposer('a1')!
     expect(chat.source?.subject).toMatchObject({ case: 'unanchored', value: { kind: SideChatSourceKind.BTW, label: '/btw in Claude Code' } })
-    expect(chat.source?.workerId).toBe('w1')
+    // The protocol leaves the Worker of a `/btw` source empty. The origin limits the automatic choice of the agent.
+    expect(chat.source?.workerId).toBe('')
+    expect(chat.origin).toMatchObject({ workerId: 'w1', agentId: 'a1' })
     expect(screen.getByTestId('side-chat-card')).toHaveAttribute('data-side-chat-id', chat.id)
     expect(send).not.toHaveBeenCalled()
   })
@@ -645,6 +647,27 @@ describe('AgentEditorPanel /btw', () => {
     getEditorRef('a1')?.set('Control draft')
     fireEvent.click(paste)
     expect(getEditorRef('a1')?.get()).toBe('Control draft')
+  })
+
+  it('sends /btw as the answer to a control request, and opens no side chat', async () => {
+    const controlStore = createControlStore()
+    addControlRequest(controlStore, {
+      requestId: 'btw-answer',
+      prompt: { kind: 'question', questions: [{ question: 'Choose a value', allowCustomText: true, options: [{ label: 'Alpha' }] }] },
+    })
+    const answer = vi.fn<ControlAnswerHandler>(async () => 'answered')
+    renderPanel({ supportsSideQuestion: true, controlStore, onControlAnswer: answer }, withStore)
+    await screen.findByTestId('question-option-Alpha')
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+    expect(screen.queryByTestId('composer-btw')).not.toBeInTheDocument()
+    getEditorRef('a1')?.set('/btw Is Alpha right?')
+    pressSend()
+    await waitFor(() => expect(answer).toHaveBeenCalledOnce())
+    expect(answer.mock.calls[0]?.[1]).toMatchObject({
+      kind: 'decision',
+      decision: { kind: { case: 'question', value: { answers: [{ customText: '/btw Is Alpha right?' }] } } },
+    })
+    expect(f.store.forComposer('a1')).toBeUndefined()
   })
 })
 
@@ -4829,6 +4852,7 @@ describe('agent editor panel queue edit drafts', () => {
     onSendMessage?: AgentEditorPanelProps['onSendMessage']
     supportsSideQuestion?: boolean
     sideChats?: SideChatsStore
+    onUpdateQueueItem?: AgentEditorPanelProps['onUpdateQueueItem']
   } = {}) {
     vi.useRealTimers()
     const [queue, setQueue] = createSignal(queueOwnedBy(options.owner ?? ''))
@@ -4865,6 +4889,9 @@ describe('agent editor panel queue edit drafts', () => {
               queueClientId="client-a"
               onBeginQueueEdit={onBeginQueueEdit}
               onCancelQueueEdit={onCancelQueueEdit}
+              {...(options.onUpdateQueueItem !== undefined
+                ? { onUpdateQueueItem: options.onUpdateQueueItem }
+                : {})}
             />
           </Show>
         </SideChatsContext.Provider>
@@ -4905,6 +4932,24 @@ describe('agent editor panel queue edit drafts', () => {
     await waitFor(() => expect(paste).toBeEnabled())
     fireEvent.click(paste)
     expect(getEditorRef('a1')?.get()).toBe('Side answer')
+  })
+
+  it('saves /btw as the text of a queued message, and opens no side chat during its edit', async () => {
+    const f = sideChatsFixture()
+    onTestFinished(f.dispose)
+    onTestFinished(cleanup)
+    const onUpdateQueueItem = vi.fn<NonNullable<AgentEditorPanelProps['onUpdateQueueItem']>>(async () => {})
+    renderEditablePanel({ supportsSideQuestion: true, sideChats: f.store, onUpdateQueueItem })
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    expect(screen.getByTestId('composer-btw')).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    await waitFor(() => expect(getEditorRef('a1')?.get()).toBe('full queued text'))
+    expect(screen.queryByTestId('composer-btw')).not.toBeInTheDocument()
+    await submitBtw('Review the patch')
+    await waitFor(() => expect(onUpdateQueueItem).toHaveBeenCalledOnce())
+    expect(onUpdateQueueItem.mock.calls[0]?.slice(0, 3)).toEqual(['a1', expect.objectContaining({ id: 'queued-1' }), '/btw Review the patch'])
+    expect(f.store.forComposer('a1')).toBeUndefined()
   })
 
   it('does not bring back the files of a message that was sent during a queue edit', async () => {

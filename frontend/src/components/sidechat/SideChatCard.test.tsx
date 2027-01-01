@@ -6,12 +6,25 @@ import { For } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { PreferencesProvider } from '~/context/PreferencesContext'
-import { SideChatSourceKind, SideChatSourceSchema, SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  ListAgentCommandsResponseSchema,
+  SideChatSourceKind,
+  SideChatSourceSchema,
+  SideChatTurnState,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
+import { flush } from '~/test-support/async'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
+import { openMenu } from '~/test-support/menu'
 import { acceptQuestion, codeSource, deletedError, failQuestion, lostError, refusedError, selectionSource, sideChatDelta, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { SideChatCard, SideChatView } from './SideChatCard'
 import { SideChatHostContext } from './sideChatHost'
@@ -55,6 +68,7 @@ describe('SideChatCard', () => {
   afterEach(() => {
     cleanup()
     f.dispose()
+    resetSkillSourceCacheForTests()
     setCompletionMentionsProviderForTests(undefined)
   })
 
@@ -168,6 +182,41 @@ describe('SideChatCard', () => {
     await readyEditor()
     expect(screen.queryByTestId('side-chat-source')).not.toBeInTheDocument()
     expect(screen.queryByTestId('side-chat-agent-trigger')).not.toBeInTheDocument()
+  })
+
+  it('offers Cancel beside Ask above the composer until the Worker accepted a question', async () => {
+    f.store.openComposer({ agentId: 'agent', source: btwSource })
+    const empty = f.store.forComposer('agent')!.id
+    const view = mount([empty], 'composer')
+    await readyEditor()
+    const cancel = screen.getByTestId('side-chat-cancel')
+    expect(cancel.nextElementSibling).toBe(screen.getByTestId('side-chat-ask'))
+    fireEvent.click(cancel)
+    expect(f.store.get(empty)).toBeUndefined()
+    expect(screen.queryByTestId('side-chat-card')).not.toBeInTheDocument()
+    view.unmount()
+
+    f.store.openComposer({ agentId: 'agent', source: btwSource, question: 'first' })
+    const asked = f.store.forComposer('agent')!.id
+    mount([asked], 'composer')
+    await acceptQuestion(f)
+    deliver(asked, btwSource, { id: f.ask.mock.calls[0]![1].turnId, answer: 'One.' })
+    await readyEditor()
+    expect(screen.getByTestId('side-chat-ask')).toBeInTheDocument()
+    expect(screen.queryByTestId('side-chat-cancel')).not.toBeInTheDocument()
+  })
+
+  it.each(['inline', 'composer'] as const)('keeps the buttons and their focus while the text changes in the %s card', async (variant) => {
+    const id = openCard()
+    mount([id], variant)
+    await readyEditor()
+    const cancel = screen.getByTestId('side-chat-cancel')
+    const ask = screen.getByTestId('side-chat-ask')
+    cancel.focus()
+    f.store.setQuestion(id, 'typed')
+    expect(ask).toBeEnabled()
+    expect(screen.getByTestId('side-chat-ask')).toBe(ask)
+    expect(cancel).toHaveFocus()
   })
 
   it('copies an answer without the Clipboard API, and pastes it into the chat', async () => {
@@ -374,17 +423,54 @@ describe('SideChatCard', () => {
       expect(screen.getByTestId('side-chat-turn')).toBeInTheDocument()
     })
 
+    it('leaves the key to the open agent picker', async () => {
+      const id = openCard()
+      mount([id])
+      await readyEditor()
+      openMenu('side-chat-agent')
+      expect(press().defaultPrevented).toBe(false)
+      expect(f.store.get(id)).toMatchObject({ card: { collapsed: false }, discard: undefined })
+
+      // The key reaches the menu when the focus is in it, and the card must not act on it also.
+      fireEvent.keyDown(screen.getByTestId('side-chat-agent'), { key: 'Escape' })
+      expect(screen.getByTestId('side-chat-agent-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(f.store.get(id)?.card?.collapsed).toBe(false)
+      expect(press().defaultPrevented).toBe(true)
+      expect(f.store.get(id)).toBeUndefined()
+    })
+
     it('leaves the key to an open completion list, which @, :, and & open and / does not', async () => {
       await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+      const listCommandsRpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, {
+        commands: [create(AgentCommandSchema, {
+          name: 'explain',
+          description: 'Explain this module',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.PROJECT,
+          leadingText: '/explain ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        })],
+        origin: AgentCommandOrigin.LIVE,
+        triggerPrefixes: ['/'],
+        revision: 1n,
+      }))
+      resetSkillSourceCacheForTests(listCommandsRpc)
       setCompletionMentionsProviderForTests(() => [{ kind: 'memory', id: 'mem', label: 'Architecture Notes' }])
       const id = openCard()
       mount([id])
       const editor = await readyEditor()
       const pm = pasteInto(editor, '/exp')
-      await Promise.resolve()
+      await flush()
       expect(screen.queryByRole('option')).toBeNull()
+      expect(listCommandsRpc).not.toHaveBeenCalled()
 
-      for (const [text, option] of [['x @Arch', /Architecture Notes/], ['x :sm', /:smile:/], ['x &mid', /&middot;/]] as const) {
+      for (const [text, option] of [
+        ['x @Arch', /Architecture Notes/],
+        ['x @skill:exp', /\/explain/],
+        ['x :sm', /:smile:/],
+        ['x &mid', /&middot;/],
+      ] as const) {
         pasteInto(editor, text)
         expect(await screen.findByRole('option', { name: option })).toBeInTheDocument()
         pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))

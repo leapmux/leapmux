@@ -4,7 +4,7 @@ import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createRoot, createSignal } from 'solid-js'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as platformBridge from '~/api/platformBridge'
 import { workerArtifact, workerFile } from '~/api/workerRpc'
 import { loadChartRuntime } from '~/components/charts/chartRuntime'
@@ -33,6 +33,7 @@ import * as fileDownload from '~/lib/fileDownload'
 import { _resetLocalMarkdownImageCacheForTest } from '~/lib/localMarkdownImages'
 import * as systemInfo from '~/lib/systemInfo'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { SideChatsContext } from '~/stores/sideChats.store'
 import { fakeArtifactGroupWorker } from '~/test-support/artifactGroupTree'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
@@ -40,6 +41,7 @@ import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorke
 import { animatedPng, pngBytes } from '~/test-support/imageBytes'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { flushAnimationFrame, installControllableResizeObserver } from '~/test-support/resizeObserverStub'
+import { sideChatsFixture } from '~/test-support/sideChats'
 import { clearArtifactBodyCache } from './artifactData'
 import { invalidateArtifactHistory } from './artifactHistory'
 import { parseArtifactLinkHash } from './artifactLinks'
@@ -1647,6 +1649,39 @@ describe('ArtifactTabView', () => {
     fireEvent.mouseUp(contentHeading)
     await waitFor(() => expect(screen.getByRole('button', { name: /Quote/i })).toBeDisabled())
     expect(selectionDestination).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['its agent and its folder', '/repo', { workerId: 'worker', agentId: 'producer', workingDir: '/repo' }],
+    ['its agent alone without a folder', '', { workerId: 'worker', agentId: 'producer' }],
+  ])('chooses the agent of a side chat about an artifact by %s', async (_name, workingDir, source) => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: `side-chat${workingDir}`, revisionId: 'rev-1' },
+      source: { reference: { case: 'library', value: true } },
+    })
+    const bytes = new TextEncoder().encode('# Retry design')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: { ref: address.ref, title: 'Design', kind: ArtifactKind.MARKDOWN, ordinal: 1n, workingDir, sourceSize: BigInt(bytes.length) },
+        source: address.source,
+        origin: { agentId: 'producer', messageId: 'm-1', messageSeq: 1n },
+      },
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const f = sideChatsFixture()
+    onTestFinished(f.dispose)
+    onTestFinished(cleanup)
+    render(() => (
+      <SideChatsContext.Provider value={f.store}>
+        <ArtifactTabView workerId="worker" workspaceId="workspace" address={address} visible onRevision={vi.fn()} />
+      </SideChatsContext.Provider>
+    ))
+    selectArtifactText(await screen.findByText('Retry design'))
+    fireEvent.click(await screen.findByTestId('side-chat-selection-button'))
+    expect(f.store.floating()[0]?.origin).toEqual(source)
+    expect(f.resolve).toHaveBeenLastCalledWith(expect.objectContaining({ source }))
   })
 
   it('stamps browser provenance attributes and exposes Browser back-link unless archived', async () => {

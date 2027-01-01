@@ -863,7 +863,11 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     if (props.focusedDraftCommentId && view() !== 'preview')
       setView('preview')
   })
-  const selectionSideChat = useSideChatStarter({ workerId: () => props.workerId, label: title })
+  const selectionSideChat = useSideChatStarter({
+    workerId: () => props.workerId,
+    label: title,
+    origin: () => ({ agentId: origin()?.agentId || undefined, workingDir: revision()?.workingDir || undefined }),
+  })
   const selectionComment = createMemo((): SelectionComment | undefined => {
     if (!draftComments)
       return undefined

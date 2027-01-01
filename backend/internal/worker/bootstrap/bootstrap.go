@@ -780,7 +780,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 			onSearchDeleted = svc.Search.RequestPhysicalScrub
 			onCodeRootsPruned = svc.Search.PruneMissingCodeRoots
 		}
-		return service.StartCleanupLoopWithSearch(ctx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeArtifactCaches, onSearchDeleted, onCodeRootsPruned)
+		return service.StartCleanupLoopWithSearch(ctx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeArtifactCaches, onSearchDeleted, onCodeRootsPruned, svc.SideChatExpired)
 	})
 	if svc.Search != nil {
 		loops.start("the search index", svc.Search.StartBackgroundLoop)

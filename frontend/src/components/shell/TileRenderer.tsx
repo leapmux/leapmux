@@ -2705,6 +2705,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     if (metadata.get(sideChatsTabId)?.sideChatTarget?.nonce === nonce)
                       metadata.patch(sideChatsTabId, { sideChatTarget: null })
                   }}
+                  onSelectionChange={(chat) => {
+                    const current = view.getSideChatsTab(sideChatsTabId)
+                    if (current)
+                      opts.navigationHistory?.onSubLocationChange?.(current, { kind: 'side-chats', chat }, 'visit')
+                  }}
                   onRegisterHistoryHandle={handle => sideChatsHistoryHandles.register(sideChatsTabId, handle)}
                 />
               </div>

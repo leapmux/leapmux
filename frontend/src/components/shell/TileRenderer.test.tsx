@@ -3318,6 +3318,40 @@ describe('TileRenderer history jumps', () => {
     expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith(5n, 'original-message', { recordHistory: false })
   })
 
+  it('reports each selection of the Side Chats tab to the history, and goes back to the earlier chat', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    addTestTab({ type: TabType.SIDE_CHATS, id: 'side-chats-tab', tileId, position: 'a', workerId: 'worker-1' })
+    s.selection.setActiveById(TabType.SIDE_CHATS, 'side-chats-tab')
+    const tab = s.view.getSideChatsTab('side-chats-tab')!
+    const location = (chatId: string) => ({ kind: 'side-chats' as const, chat: { workerId: 'worker-1', chatId } })
+    let renderer!: ReturnType<typeof createTileRenderer>
+    const departures: unknown[] = []
+    const onSubLocationChange = vi.fn((departing: Tab) => {
+      departures.push(renderer.captureSurfaceSubLocation(departing))
+    })
+    renderRenderer(s, tileId, {
+      onRenderer: (r) => {
+        renderer = r
+      },
+      navigationHistory: { onSubLocationChange },
+    })
+
+    // The first target adds no visit: the history entry of the tab captures the chat when the user leaves.
+    s.metadata.patch(tab.id, { sideChatTarget: { workerId: 'worker-1', chatId: 'a', nonce: 1 } })
+    expect(onSubLocationChange).not.toHaveBeenCalled()
+    expect(renderer.captureSurfaceSubLocation(tab)).toEqual(location('a'))
+    s.metadata.patch(tab.id, { sideChatTarget: { workerId: 'worker-1', chatId: 'b', nonce: 2 } })
+    expect(onSubLocationChange.mock.calls).toEqual([
+      [expect.objectContaining({ id: tab.id, type: TabType.SIDE_CHATS }), location('b'), 'visit'],
+    ])
+    expect(departures).toEqual([location('a')])
+
+    await renderer.restoreSurfaceSubLocation(tab, location('a'), new AbortController().signal)
+    expect(renderer.captureSurfaceSubLocation(tab)).toEqual(location('a'))
+    expect(onSubLocationChange).toHaveBeenCalledOnce()
+  })
+
   it('preserves a newer surface handle when an older mount unregisters and resolves undefined after disposal', async () => {
     const registry = createSurfaceHandleRegistry<{ id: string }>()
     const first = { id: 'first' }

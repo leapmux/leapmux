@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: 856e25f4cb571b434c53dad14f39b4e2fe35ce9d
+source_blob: abc0a6e004ee1738f90a90f1b004358c3a89dbd3
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -44,11 +44,11 @@ Debajo de cada respuesta encontrará estos botones:
 - **Paste into Chat** añade la respuesta al borrador de su mensaje en el composer.
 - **Add as Comment** inicia un [borrador de comentario](/docs/guides/review-a-change/) sobre el texto que seleccionó. Puede modificar el comentario antes de guardarlo. Un chat paralelo sin una selección, como el que se inicia con `/btw`, no tiene este botón.
 
-La tarjeta se cierra solo cuando usted la cierra. Para mover una tarjeta flotante, arrástrela por el título. La respuesta continúa aunque usted cierre la tarjeta, cambie de pestaña o recargue la página.
+Un clic fuera de la tarjeta no la cierra. Al recargar la página, se cierran todas las tarjetas, y un nuevo `/btw` sustituye la tarjeta que está encima del composer. Puede volver a encontrar estos chats paralelos en la pestaña **Side Chats**. Para mover una tarjeta flotante, arrástrela por el título. La respuesta continúa aunque usted cierre la tarjeta, cambie de pestaña o recargue la página.
 
 ### Volver a encontrar un chat paralelo {#find-a-side-chat-again}
 
-Seleccione **Side Chats** en el menú **+** de la barra de pestañas. La pestaña muestra los chats paralelos de este espacio de trabajo en todos los Workers en línea, empezando por el que tiene la pregunta más reciente. Para ver los chats paralelos de todos los espacios de trabajo, seleccione **All**. Seleccione un chat paralelo para leerlo, hacer una pregunta de seguimiento o eliminarlo. **Show in File**, **Show in Chat**, **Show Artifact** o **Show Terminal** lleva al lugar al que se refiere la pregunta.
+En la barra de pestañas, haga clic en la flecha situada junto a los botones para abrir pestañas nuevas y seleccione **Side Chats**. La pestaña muestra los chats paralelos de este espacio de trabajo en todos los Workers en línea, empezando por el que tiene la pregunta más reciente. Para ver los chats paralelos de todos los espacios de trabajo, seleccione **All**. Seleccione un chat paralelo para leerlo, hacer una pregunta de seguimiento o eliminarlo. **Show in File**, **Show in Chat**, **Show Artifact** o **Show Terminal** lleva al lugar al que se refiere la pregunta.
 
 {{< screenshot src="side-chats-tab" alt="La pestaña Side Chats. La lista de la izquierda muestra una pregunta con su archivo y sus líneas. La parte derecha muestra la conversación, el botón Show in File y el campo para una pregunta de seguimiento." >}}
 

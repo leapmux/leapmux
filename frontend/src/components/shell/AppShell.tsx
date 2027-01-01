@@ -98,7 +98,6 @@ import { openBtwSideChat } from '~/components/sidechat/btwSideChat'
 import { reportSideChatsChanged } from '~/components/sidechat/sideChatCatalog'
 import { SideChatFloatingLayer } from '~/components/sidechat/SideChatFloatingLayer'
 import { SideChatHostContext } from '~/components/sidechat/sideChatHost'
-import { sideChatAnchor } from '~/components/sidechat/sideChatSource'
 import { TerminalKeyBar } from '~/components/terminal/TerminalKeyBar'
 import { focusedTerminalId, focusTerminalInstance, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { ApproveWorkerDialog } from '~/components/workers/ApproveWorkerDialog'
@@ -210,7 +209,7 @@ import { createMemoryStore, provideMemory } from '~/stores/memory.store'
 import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/quakeTerminal.store'
 import { focusedRepoKeyFromTab, gitStatusProbePath, repoGitView, repoKey, repoKeyFromTab, repoKeyParts } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { reviewBaseOf, setReviewBase } from '~/stores/reviewBases'
+import { reviewBaseOf } from '~/stores/reviewBases'
 import { createReviewMarksStore, fileOfCheckout, ReviewMarksContext } from '~/stores/reviewMarks.store'
 import { searchStore } from '~/stores/search.store'
 import { createSectionStore } from '~/stores/section.store'
@@ -236,6 +235,7 @@ import { srOnly } from '~/styles/shared.css'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
 import { createAgentRestart } from './agentRestart'
 import { AgentTabHoverProvider } from './AgentTabHoverProvider'
+import { jumpToTerminal, showSideChatSource } from './anchorJumps'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
@@ -2156,7 +2156,7 @@ export const AppShell: Component = () => {
 
   const sideChatHost: SideChatHost = {
     openInTab: (workerId, chatId) => void tabOps.handleOpenSideChatsTab({ workerId, chatId }),
-    showSource: showSideChatSource,
+    showSource: chatId => showSideChatSource(chatId, { sideChats, jumpToAnchor }),
     workers: () => workerSection.workers().map(({ id }) => ({
       workerId: id,
       name: workerInfoStore.getName(id) || id,
@@ -4587,7 +4587,7 @@ export const AppShell: Component = () => {
   }
 
   /** Goes to the place of an anchor, in the version that it describes, and shows the draft comment or the side chat there. */
-  const jumpToAnchor = (workerId: string, anchored: FileAnchored, { kind, id }: Pick<ReviewJumpTarget, 'kind' | 'id'>) => {
+  function jumpToAnchor(workerId: string, anchored: FileAnchored, { kind, id }: Pick<ReviewJumpTarget, 'kind' | 'id'>) {
     const workspaceId = workspace.activeWorkspaceId() ?? ''
     const target = anchored.anchor?.target
     if (!workspaceId || !target)
@@ -4674,20 +4674,13 @@ export const AppShell: Component = () => {
     }
 
     if (target.case === 'terminal') {
-      const { terminalId } = target.value
-      // A Quake terminal has no tab of its own. Its panel shows over any tab of its folder.
-      const isQuake = quakeStore.isQuakeTerminal(terminalId)
-      const ownerId = quakeStore.badgeTabFor(terminalId)
-      const tab = isQuake
-        ? tabView.all().find(candidate => candidate.id === ownerId)
-        : tabView.getTerminalTab(terminalId)
-      if (!tab) {
-        showWarnToast(kind === 'comment' ? 'The terminal for this comment is no longer open.' : 'The terminal for this side chat is no longer open.')
-        return
-      }
-      revealTab(tab)
-      if (isQuake)
-        void quakeStore.open(tab)
+      const { terminalId, workingDir } = target.value
+      void jumpToTerminal({ workerId, terminalId, workingDir, kind }, {
+        tabView,
+        quakeStore,
+        revealTab,
+        isCurrent: () => nonce === reviewJumpNonce,
+      })
       return
     }
 
@@ -4743,27 +4736,6 @@ export const AppShell: Component = () => {
 
   const jumpToDraftComment = ({ workerId, comment }: WorkspaceDraftComment) =>
     jumpToAnchor(workerId, comment, { kind: 'comment', id: comment.id })
-
-  /** Goes to the place that a side chat is about. A chat about lines gets a card between them. */
-  function showSideChatSource(chatId: string) {
-    const conversation = sideChats.get(chatId)
-    const source = conversation?.source
-    const anchor = sideChatAnchor(source)
-    const target = anchor?.target
-    if (!source || !target)
-      return
-    // A selection in rendered text has no line, so only the other two kinds get a card in the file.
-    if (target.case === 'fileDiff' || target.case === 'fileLines') {
-      if (conversation?.card?.placement.kind !== 'code' && conversation?.workerId)
-        sideChats.openSaved(conversation.workerId, chatId, { kind: 'code' })
-      sideChats.collapse(chatId, false)
-      // A card shows only against its own base. The base menu of the checkout shows the choice.
-      if (target.value.diffBase.startsWith('merge-base'))
-        setReviewBase(repoKey(source.workerId, target.value.workingDir), source.baseRef)
-    }
-    // A side chat records no repository and no branch.
-    jumpToAnchor(source.workerId, { anchor, repoRoot: '', branchName: '' }, { kind: 'sideChat', id: chatId })
-  }
 
   const searchController = createSearchController({
     searchStore,

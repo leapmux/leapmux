@@ -24,6 +24,22 @@ export function onCheckoutOf(source: SelectionSource, checkout: SourceAgentRankD
   return tab => tab.workerId === workerId && pathEq(cleanPath(checkout(tab), flavor), normalized, flavor)
 }
 
+/** The agent of a source, and the source with each field that it lacks and that the agent knows. */
+export function withSourceAgent(tabs: readonly Tab[], source: SelectionSource | undefined): { owner: Tab | undefined, context: SelectionSource } {
+  const owner = source?.agentId
+    ? tabs.find(tab => tab.type === TabType.AGENT && tab.id === source.agentId)
+    : undefined
+  return {
+    owner,
+    context: {
+      agentId: source?.agentId,
+      workerId: source?.workerId ?? owner?.workerId,
+      gitToplevel: source?.gitToplevel ?? owner?.gitToplevel,
+      workingDir: source?.workingDir ?? owner?.workingDir,
+    },
+  }
+}
+
 /**
  * The two first ranks of an agent for a source: the agent of the source, and then a visible agent on the
  * same checkout. Each resolver adds its own ranks after them.
@@ -34,12 +50,10 @@ export function rankSourceAgent(
   accepts: (tab: Tab) => tab is AgentTab,
   deps: SourceAgentRankDeps,
 ): AgentTab | undefined {
-  const owner = source?.agentId
-    ? tabs.find(tab => tab.type === TabType.AGENT && tab.id === source.agentId)
-    : undefined
+  const { owner, context } = withSourceAgent(tabs, source)
   if (owner && accepts(owner))
     return owner
-  const sameCheckout = onCheckoutOf({ ...owner, ...source }, deps.checkout)
+  const sameCheckout = onCheckoutOf(context, deps.checkout)
   return tabs.filter(accepts).find(tab => sameCheckout(tab) && deps.visibleAgentIds().has(tab.id))
 }
 
@@ -57,14 +71,8 @@ export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
     if (deps.isArchived())
       return undefined
     const tabs = deps.mruTabs()
-    const owner = source?.agentId
-      ? tabs.find(tab => tab.type === TabType.AGENT && tab.id === source.agentId)
-      : undefined
-    const sourceContext = {
-      ...owner,
-      ...source,
-    }
-    const workerId = sourceContext.workerId
+    const { context } = withSourceAgent(tabs, source)
+    const workerId = context.workerId
     const target = rankSourceAgent(tabs, source, isWritableAgent, deps) ?? tabs.find(isWritableAgent)
     if (!target)
       return undefined
@@ -80,7 +88,7 @@ export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
           return path
         const homeDir = deps.homeDir(workerId)
         const expanded = untildify(path, homeDir)
-        const base = sourceContext.workingDir
+        const base = context.workingDir
         const absolute = base && !isAbsolute(expanded) && !expanded.startsWith('~')
           ? resolvePath(base, expanded)
           : expanded

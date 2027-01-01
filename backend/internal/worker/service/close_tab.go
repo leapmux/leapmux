@@ -67,7 +67,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 	tabType := r.GetTab().GetTabType()
 	closeScope := authscope.TabCloseScope(tabType)
 	if closeScope == leapmuxv1.Scope_SCOPE_NEVER {
-		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, USAGE or BROWSER")
+		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, USAGE, SIDE_CHATS or BROWSER")
 		return
 	}
 	// A BROWSER close removes directories named by the tab id, and the id

@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: 856e25f4cb571b434c53dad14f39b4e2fe35ce9d
+source_blob: abc0a6e004ee1738f90a90f1b004358c3a89dbd3
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -44,11 +44,11 @@ composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter`
 - **Paste into Chat** 将回答添加到 composer 中您的消息草稿。
 - **Add as Comment** 针对您选中的文本新建一条[评论草稿](/docs/guides/review-a-change/)。保存之前可以修改评论。未选中内容的侧边聊天（例如通过 `/btw` 打开的侧边聊天）没有此按钮。
 
-只有在您关闭卡片时，卡片才会关闭。拖动浮动卡片的标题即可移动该卡片。关闭卡片、切换标签页或重新加载页面后，回答仍会继续生成。
+点击卡片外部不会关闭卡片。重新加载页面会关闭所有卡片，而新的 `/btw` 会替换 composer 上方的卡片。您可以在 **Side Chats** 标签页中再次找到这些侧边聊天。拖动浮动卡片的标题即可移动该卡片。关闭卡片、切换标签页或重新加载页面后，回答仍会继续生成。
 
 ### 再次查找侧边聊天 {#find-a-side-chat-again}
 
-在标签栏的 **+** 菜单中选择 **Side Chats**。该标签页列出所有在线 Worker 上属于此工作空间的侧边聊天，最近提问的排在最前面。如需查看所有工作空间的侧边聊天，请选择 **All**。选择一个侧边聊天，即可阅读、追问或删除。点击 **Show in File**、**Show in Chat**、**Show Artifact** 或 **Show Terminal**，即可跳转到问题所针对的位置。
+在标签栏中点击新建标签页按钮旁的箭头，然后选择 **Side Chats**。该标签页列出所有在线 Worker 上属于此工作空间的侧边聊天，最近提问的排在最前面。如需查看所有工作空间的侧边聊天，请选择 **All**。选择一个侧边聊天，即可阅读、追问或删除。点击 **Show in File**、**Show in Chat**、**Show Artifact** 或 **Show Terminal**，即可跳转到问题所针对的位置。
 
 {{< screenshot src="side-chats-tab" alt="Side Chats 标签页。左侧的列表显示一个问题及其文件和行号。右侧显示对话、Show in File 按钮和用于追问的输入框。" >}}
 

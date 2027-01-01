@@ -472,16 +472,28 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
       add({ ...blank(chatId), workerId, saved: true })
   }
 
-  /** Gives a saved chat a card. */
+  /**
+   * Gives the chat of a Worker a card in the active workspace. A card in another place or another workspace moves,
+   * and a card that is between the lines of its file there already stays. A chat whose first question is still on
+   * its way does not become a saved one.
+   */
   function openSaved(workerId: string, chatId: string, placement: SideChatPlacement) {
     ensureSaved(workerId, chatId)
-    patch(chatId, { card: cardOf(placement) })
+    const card = peek(chatId)?.card
+    const isInPlace = placement.kind === 'code' && card?.placement.kind === 'code' && card.workspaceId === untrack(deps.workspaceId)
+    if (!isInPlace)
+      patch(chatId, { card: cardOf(placement) })
     ensureWatch(chatId)
   }
 
-  /** Holds a saved chat without a card. The result releases it. */
+  /**
+   * Holds a saved chat without a card. The result releases it. The ID comes from the list of the Worker, so the
+   * Worker holds the chat, also when the reply to its first question did not arrive.
+   */
   function observe(workerId: string, chatId: string): () => void {
     ensureSaved(workerId, chatId)
+    if (!peek(chatId)!.saved)
+      patch(chatId, { workerId, saved: true })
     const held = entry(chatId)!
     held.observers++
     ensureWatch(chatId)

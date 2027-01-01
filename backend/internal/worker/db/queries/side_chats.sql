@@ -27,8 +27,9 @@ UPDATE side_chats SET last_asked_at = ? WHERE id = ?;
 DELETE FROM side_chats WHERE id = ? AND user_id = ?
 RETURNING workspace_id;
 
--- name: DeleteSideChatsBefore :execresult
-DELETE FROM side_chats WHERE last_asked_at < sqlc.arg(cutoff);
+-- name: DeleteSideChatsBefore :many
+DELETE FROM side_chats WHERE last_asked_at < sqlc.arg(cutoff)
+RETURNING id, user_id, workspace_id;
 
 -- name: CreateSideChatTurn :exec
 INSERT INTO side_chat_turns (id, chat_id, ordinal, agent_id, agent_title, agent_provider, question, state, asked_at)

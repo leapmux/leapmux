@@ -78,6 +78,8 @@ export interface BrowserPickPopoverProps {
   pick: BrowserPick
   /** The Worker that runs the browser. */
   workerId: string
+  /** The working directory of the Browser tab on that Worker. It finds an agent for a side chat while no agent is bound. */
+  workingDir?: string | undefined
   /** The element's box in the page area's CSS px; null while no frame is drawn. */
   anchor: () => PaneRect | null
   /** The agent bound to the tab; `''` for none. The popover sends there until the user chooses another. */
@@ -160,7 +162,7 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
       return `${pickElementLine(props.pick)} on ${address ? `${address.host}${address.path}` : 'the page'}`
     },
     kind: SideChatSourceKind.BROWSER_ELEMENT,
-    origin: () => ({ agentId: props.boundAgentId || undefined }),
+    origin: () => ({ agentId: props.boundAgentId || undefined, workingDir: props.workingDir || undefined }),
   })
   /** The side chat takes the note along. It gets no image, because a side chat has no attachments. */
   const askInSideChat = () => {

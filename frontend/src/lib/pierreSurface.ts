@@ -20,7 +20,7 @@ import {
   File,
   FileDiff,
 } from '@pierre/diffs'
-import { createEffect, onCleanup, untrack } from 'solid-js'
+import { batch, createEffect, on, onCleanup, untrack } from 'solid-js'
 import { highlightsStatus } from './highlightsEngine'
 import { PIERRE_DIFF_UNSAFE_CSS, PIERRE_FILE_UNSAFE_CSS } from './pierreUnsafeCss'
 import { getPierreWorkerPool } from './pierreWorkerPool'
@@ -111,11 +111,16 @@ export interface PierreFileSurfaceParams<LAnnotation = undefined, Caret = undefi
   ) => void
 }
 
+/** One line of a diff, by the version that counts it. */
+export type PierreDiffLine = Pick<DiffLineAnnotation, 'side' | 'lineNumber'>
+
 export interface PierreDiffSurfaceParams<LAnnotation = undefined, Caret = undefined> {
   container: Accessor<HTMLElement | undefined>
   fileDiff: Accessor<PierreDiffMetadata | undefined>
   options: Accessor<PierreDiffSurfaceOptions<LAnnotation, Caret>>
   lineAnnotations?: Accessor<readonly DiffLineAnnotation<LAnnotation>[] | undefined>
+  /** The lines that must show. A collapsed gap that holds one opens, because Pierre draws no annotation in it. */
+  revealLines?: Accessor<readonly PierreDiffLine[] | undefined> | undefined
   paused?: Accessor<boolean>
   selecting?: Accessor<boolean>
   onPostRender?: (
@@ -482,7 +487,12 @@ export function createPierreFileSurface<LAnnotation = undefined, Caret = undefin
 export function createPierreDiffSurface<LAnnotation = undefined, Caret = undefined>(
   params: PierreDiffSurfaceParams<LAnnotation, Caret>,
 ): PierreSurfaceHandle<ManagedPierreDiff<LAnnotation, Caret>> {
-  return createPierreSurface<
+  // Each call renders again when it opens a gap, and does nothing when the line shows already.
+  const reveal = (inst: ManagedPierreDiff<LAnnotation, Caret>) => {
+    for (const { lineNumber, side } of untrack(() => params.revealLines?.()) ?? [])
+      inst.revealLine(lineNumber, side)
+  }
+  const surface = createPierreSurface<
     FileDiffMetadata,
     PierreDiffMetadata,
     PierreDiffSurfaceOptions<LAnnotation, Caret>,
@@ -503,11 +513,16 @@ export function createPierreDiffSurface<LAnnotation = undefined, Caret = undefin
       unsafeCSS: PIERRE_DIFF_UNSAFE_CSS,
       createInstance: (options, pool, requestOwnerRender) => new ManagedPierreDiff(options, pool, requestOwnerRender),
       // Always pass an array (never `undefined`) so `@pierre/diffs` clears Shadow DOM slots when transitioning to empty.
-      renderTarget: (inst, fileContainer, fileDiff, lineAnnotations, forceRender) => inst.render({
-        fileDiff,
-        fileContainer,
-        lineAnnotations: [...lineAnnotations],
-        forceRender,
+      // The batch keeps back the report of the paint until each line shows, so that no reader scrolls to a line in a gap.
+      renderTarget: (inst, fileContainer, fileDiff, lineAnnotations, forceRender) => batch(() => {
+        const rendered = inst.render({
+          fileDiff,
+          fileContainer,
+          lineAnnotations: [...lineAnnotations],
+          forceRender,
+        })
+        reveal(inst)
+        return rendered
       }),
       areAnnotationItemsEqual: areDiffLineAnnotationsEqual,
       isCacheConfirmed: (pool, fileDiff, options) => {
@@ -518,4 +533,10 @@ export function createPierreDiffSurface<LAnnotation = undefined, Caret = undefin
       },
     },
   )
+  createEffect(on(() => params.revealLines?.(), () => {
+    const inst = surface.instance()
+    if (inst)
+      reveal(inst)
+  }, { defer: true }))
+  return surface
 }

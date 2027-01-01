@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -72,6 +73,17 @@ func TestAgentBtwOverIPC_StreamsTextOrOneJSONResult(t *testing.T) {
 	require.Empty(t, worker.stopped())
 }
 
+func TestAgentBtwOverIPC_TheWatchOutlivesTheDefaultTimeout(t *testing.T) {
+	id := fullTestID("ag-2")
+	worker := &sideChatWorker{end: v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_ANSWERED}
+	startAgentWorker(t, id, worker)
+	out := runControl(t, "agent", "btw", id, "Explain the test.")
+	require.Equal(t, cli.ExitOK, out.Code, "stderr: %s", out.Stderr)
+	require.EqualValues(t, 90, worker.asked[0].GetTimeoutSeconds())
+	// The other calls of a command have a shorter budget, which would end a long answer.
+	require.Greater(t, worker.watchBudget, 90*time.Second)
+}
+
 func TestAgentBtwOverIPC_AFailedTurnExitsWithItsSentence(t *testing.T) {
 	for state, want := range map[v1.SideChatTurnState]string{
 		v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_FAILED:  "The answer took too long and was stopped.",
@@ -119,6 +131,8 @@ type sideChatWorker struct {
 	mu    sync.Mutex
 	asked []*v1.AskSideChatRequest
 	stops []*v1.StopSideChatRequest
+	// watchBudget is the time that the last watch had at its start.
+	watchBudget time.Duration
 }
 
 func (w *sideChatWorker) stopped() []*v1.StopSideChatRequest {
@@ -158,6 +172,9 @@ func (w *sideChatWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 		w.stops = append(w.stops, request)
 		writeProtoResponse(rw, &v1.StopSideChatResponse{})
 	case rpc.WorkerAgentServiceWatchSideChatProcedure:
+		if deadline, ok := ctx.Deadline(); ok {
+			w.watchBudget = time.Until(deadline)
+		}
 		turn := &v1.SideChatTurn{
 			Id: w.asked[len(w.asked)-1].GetTurnId(), State: v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING, Answer: "It ",
 			AgentProvider: v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Model: "test-model",

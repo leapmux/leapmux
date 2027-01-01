@@ -86,7 +86,7 @@ func (svc *Service) sideChatPrompt(ctx context.Context, req sideChatTurnRequest)
 			}
 		default:
 			for _, excerpt := range svc.sideChatFileExcerpts(ctx, req.owner, req.source) {
-				prompt.section(excerpt.title, excerpt.text, "This is the present content of that version.")
+				prompt.section("Lines of the file, with the lines around them", excerpt, "This is the present content of that version.")
 			}
 		}
 	}
@@ -115,7 +115,8 @@ func (b *promptBuilder) text(line string) {
 	b.WriteByte('\n')
 }
 
-// section writes nothing for an empty content.
+// section writes nothing for an empty content. The title and the notes stand outside the fence, so each of
+// them must be a constant. Text from a source, such as the path of a file, belongs in content.
 func (b *promptBuilder) section(title, content string, notes ...string) {
 	if content == "" {
 		return
@@ -209,8 +210,6 @@ func growAround(center string, before, after []string, limit int) []string {
 
 // --- Files ---
 
-type sideChatFileExcerpt struct{ title, text string }
-
 // sideChatFileVersion is one version of a file. The zero ref is the working file.
 type sideChatFileVersion struct {
 	label string
@@ -243,8 +242,9 @@ var sideChatLineVersions = map[string]sideChatFileVersion{
 }
 
 // sideChatFileExcerpts reads the lines of a file anchor with their surroundings, one excerpt for each side
-// of a diff. An unknown version, a deleted file, and lines past the end give none.
-func (svc *Service) sideChatFileExcerpts(ctx context.Context, owner userid.UserID, source *leapmuxv1.SideChatSource) []sideChatFileExcerpt {
+// of a diff. The first line of an excerpt gives the path, the version, and the line numbers. An unknown
+// version, a deleted file, and lines past the end give none.
+func (svc *Service) sideChatFileExcerpts(ctx context.Context, owner userid.UserID, source *leapmuxv1.SideChatSource) []string {
 	filePath, workingDir, ok := fileAnchorPaths(source.GetAnchor())
 	if !ok {
 		return nil
@@ -258,7 +258,7 @@ func (svc *Service) sideChatFileExcerpts(ctx context.Context, owner userid.UserI
 		return nil
 	}
 
-	var excerpts []sideChatFileExcerpt
+	var excerpts []string
 	add := func(version sideChatFileVersion, start, end int32) {
 		if start < 1 {
 			return
@@ -268,10 +268,7 @@ func (svc *Service) sideChatFileExcerpts(ctx context.Context, owner userid.UserI
 			return
 		}
 		if text := linesAround(content, int(start), int(end)); text != "" {
-			excerpts = append(excerpts, sideChatFileExcerpt{
-				title: fmt.Sprintf("Lines %d to %d of %s in %s, with the lines around them", start, end, filePath, version.label),
-				text:  text,
-			})
+			excerpts = append(excerpts, fmt.Sprintf("Lines %d to %d of %s in %s:\n%s", start, end, filePath, version.label, text))
 		}
 	}
 	switch target := source.GetAnchor().GetTarget().(type) {
@@ -357,6 +354,9 @@ func linesAround(content string, start, end int) string {
 
 // --- Messages ---
 
+// sideChatRowWithoutText marks the place of a quoted row that has no readable text.
+const sideChatRowWithoutText = "(The quoted message is here. It has no readable text: it can be a tool call or the result of one.)"
+
 // readableMessage returns the text of a message with its writer, or nothing for a row without text, such as
 // a tool call.
 func (svc *Service) readableMessage(row *db.Message, provider leapmuxv1.AgentProvider) string {
@@ -413,8 +413,9 @@ func (svc *Service) recentMessages(ctx context.Context, agentRow *db.Agent) (str
 	return newestWithin(svc.readableMessages(rows, agentRow.AgentProvider), maxSideChatRecentBytes), nil
 }
 
-// quotedMessageContext returns the quoted message with its nearest readable neighbors. It reads the agent
-// of the anchor and not its replacement, because the message belongs to that agent.
+// quotedMessageContext returns the quoted message with its nearest readable neighbors. The user can also
+// quote a row without readable text, such as the output of a tool. A marker then takes the place of the row.
+// It reads the agent of the anchor and not its replacement, because the message belongs to that agent.
 func (svc *Service) quotedMessageContext(ctx context.Context, owner userid.UserID, anchor *leapmuxv1.ChatMessageAnchor) (string, error) {
 	agentRow, err := svc.getAgentByID(ctx, anchor.GetAgentId())
 	if err == nil {
@@ -434,24 +435,35 @@ func (svc *Service) quotedMessageContext(ctx context.Context, owner userid.UserI
 	if err != nil {
 		return "", fmt.Errorf("read the quoted message: %w", err)
 	}
-	quoted := svc.readableMessage(&row, agentRow.AgentProvider)
-	if quoted == "" {
-		return "", nil
-	}
-	before, err := svc.Queries.ListMessagesByAgentIDReverse(ctx, db.ListMessagesByAgentIDReverseParams{
+	rowsBefore, err := svc.Queries.ListMessagesByAgentIDReverse(ctx, db.ListMessagesByAgentIDReverseParams{
 		AgentID: agentRow.ID, Seq: row.Seq, Limit: sideChatScannedMessages,
 	})
 	if err != nil {
 		return "", fmt.Errorf("read the messages before the quoted one: %w", err)
 	}
-	after, err := svc.Queries.ListMessagesByAgentID(ctx, db.ListMessagesByAgentIDParams{
+	rowsAfter, err := svc.Queries.ListMessagesByAgentID(ctx, db.ListMessagesByAgentIDParams{
 		AgentID: agentRow.ID, Seq: row.Seq, Limit: sideChatScannedMessages,
 	})
 	if err != nil {
 		return "", fmt.Errorf("read the messages after the quoted one: %w", err)
 	}
-	return strings.Join(growAround(quoted, svc.readableMessages(before, agentRow.AgentProvider),
-		svc.readableMessages(after, agentRow.AgentProvider), maxSideChatSurroundingsBytes), "\n"), nil
+	center := svc.readableMessage(&row, agentRow.AgentProvider)
+	before := svc.readableMessages(rowsBefore, agentRow.AgentProvider)
+	after := svc.readableMessages(rowsAfter, agentRow.AgentProvider)
+	if center == "" {
+		// The nearest message joins the marker, because the center always stays. The text then holds a message
+		// also when each neighbor alone passes the limit.
+		switch {
+		case len(before) > 0:
+			nearest := utf8Prefix(before[0], maxSideChatSurroundingsBytes-len(sideChatRowWithoutText)-1)
+			center, before = nearest+"\n"+sideChatRowWithoutText, before[1:]
+		case len(after) > 0:
+			center, after = sideChatRowWithoutText+"\n"+after[0], after[1:]
+		default:
+			return "", nil
+		}
+	}
+	return strings.Join(growAround(center, before, after, maxSideChatSurroundingsBytes), "\n"), nil
 }
 
 // earlierSideChatTurns returns the turns before the present one, the newest ones first in the limit.

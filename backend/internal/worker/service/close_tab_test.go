@@ -21,6 +21,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -1959,6 +1960,25 @@ func TestCloseTab_RefusesAMalformedTab(t *testing.T) {
 			assert.False(t, row.ClosedAt.Valid, "a refused close must not stamp closed_at")
 		})
 	}
+}
+
+// The refusal lists the tab types by hand, and the compiler does not report a
+// type that the list omits.
+func TestCloseTab_TheTypeRefusalListsEveryClosableType(t *testing.T) {
+	t.Parallel()
+	_, d, w := setupTestService(t)
+	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: "agent-1"}}, w)
+	message := requireRefused(t, w, codes.InvalidArgument)
+
+	var closable []string
+	for number, name := range leapmuxv1.TabType_name {
+		if authscope.TabCloseScope(leapmuxv1.TabType(number)) != leapmuxv1.Scope_SCOPE_NEVER {
+			closable = append(closable, strings.TrimPrefix(name, "TAB_TYPE_"))
+		}
+	}
+	_, list, found := strings.Cut(message, "must be ")
+	require.True(t, found, "message: %s", message)
+	assert.ElementsMatch(t, closable, strings.Split(strings.ReplaceAll(list, " or ", ", "), ", "))
 }
 
 // A confirmed retirement drops the exact IMAGE link even after the payload row is gone.

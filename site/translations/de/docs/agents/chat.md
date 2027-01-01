@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: 856e25f4cb571b434c53dad14f39b4e2fe35ce9d
+source_blob: abc0a6e004ee1738f90a90f1b004358c3a89dbd3
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -44,11 +44,11 @@ Unter jeder Antwort finden Sie diese Schaltflächen:
 - **Paste into Chat** fügt die Antwort in Ihren Nachrichtenentwurf im Composer ein.
 - **Add as Comment** beginnt einen [Kommentarentwurf](/docs/guides/review-a-change/) zu dem Text, den Sie markiert haben. Sie können den Kommentar ändern, bevor Sie ihn speichern. Bei einem Nebenchat ohne Auswahl, zum Beispiel einem mit `/btw` gestarteten, fehlt diese Schaltfläche.
 
-Die Karte schließt sich nur, wenn Sie sie schließen. Um eine schwebende Karte zu verschieben, ziehen Sie sie an ihrem Titel. Die Antwort läuft auch dann weiter, wenn Sie die Karte schließen, den Tab wechseln oder die Seite neu laden.
+Ein Klick außerhalb der Karte schließt die Karte nicht. Wenn Sie die Seite neu laden, schließen sich alle Karten, und ein neues `/btw` ersetzt die Karte über dem Composer. Sie finden diese Nebenchats im Tab **Side Chats** wieder. Um eine schwebende Karte zu verschieben, ziehen Sie sie an ihrem Titel. Die Antwort läuft auch dann weiter, wenn Sie die Karte schließen, den Tab wechseln oder die Seite neu laden.
 
 ### Einen Nebenchat wiederfinden {#find-a-side-chat-again}
 
-Wählen Sie im Menü **+** der Tab-Leiste **Side Chats** aus. Der Tab listet die Nebenchats dieses Workspaces von allen Workern auf, die online sind. Der Nebenchat mit der neuesten Frage steht zuerst. Um die Nebenchats aller Workspaces zu sehen, wählen Sie **All** aus. Wählen Sie einen Nebenchat aus, um ihn zu lesen, eine Folgefrage zu stellen oder ihn zu löschen. **Show in File**, **Show in Chat**, **Show Artifact** oder **Show Terminal** führt zu der Stelle, um die es in der Frage geht.
+Klicken Sie in der Tab-Leiste auf den Pfeil neben den Schaltflächen für neue Tabs und wählen Sie **Side Chats** aus. Der Tab listet die Nebenchats dieses Workspaces von allen Workern auf, die online sind. Der Nebenchat mit der neuesten Frage steht zuerst. Um die Nebenchats aller Workspaces zu sehen, wählen Sie **All** aus. Wählen Sie einen Nebenchat aus, um ihn zu lesen, eine Folgefrage zu stellen oder ihn zu löschen. **Show in File**, **Show in Chat**, **Show Artifact** oder **Show Terminal** führt zu der Stelle, um die es in der Frage geht.
 
 {{< screenshot src="side-chats-tab" alt="Der Tab Side Chats. Die Liste links zeigt eine Frage mit ihrer Datei und ihren Zeilen. Die rechte Seite zeigt die Unterhaltung, die Schaltfläche Show in File und das Feld für eine Folgefrage." >}}
 

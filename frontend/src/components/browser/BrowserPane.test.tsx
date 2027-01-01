@@ -1,4 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { ParentComponent } from 'solid-js'
 import type { BrowserAgentDirectory } from './BrowserBindMenu'
 import type { BrowserPaneProps } from './BrowserPane'
 import type { ToastAction } from '~/components/common/Toast'
@@ -7,9 +8,9 @@ import type { AgentTab, Tab } from '~/stores/tab.types'
 import type { FakeStreamChannel } from '~/test-support/channelStreamFake'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { __resetProviderRegistryForTest, registerProvider } from '~/components/chat/providers/registry'
 import { createBrowserAgentDirectory } from '~/components/shell/browserAgentDirectory'
 import { AgentActivityState, AgentInputKind, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -21,9 +22,11 @@ import { ChannelError } from '~/lib/channelError'
 import { WORKER_STREAM_RECONNECT_BACKOFF } from '~/lib/workerPrivateEvents'
 import { focusBrowserPane, getBrowserPaneForElement, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { SideChatsContext } from '~/stores/sideChats.store'
 import { deferred, flush, settle } from '~/test-support/async'
 import { installBrowserCanvasStubs } from '~/test-support/browserCanvas'
 import { fakeStreamChannel } from '~/test-support/channelStreamFake'
+import { sideChatsFixture } from '~/test-support/sideChats'
 
 type WatchBrowserChannel = FakeStreamChannel<typeof WatchBrowserRequestSchema, typeof BrowserEventSchema>
 type BrowserStateInit = Extract<MessageInitShape<typeof BrowserStateSchema>, { $typeName?: never }>
@@ -236,7 +239,7 @@ function frameEvent(seq: bigint): BrowserEvent {
   })
 }
 
-function renderPane(overrides: Partial<BrowserPaneProps> = {}) {
+function renderPane(overrides: Partial<BrowserPaneProps> = {}, wrapper?: ParentComponent) {
   const [onScreen, setOnScreen] = createSignal(overrides.onScreen ?? true)
   const [networkWorkerId, setNetworkWorkerId] = createSignal(overrides.networkWorkerId ?? overrides.workerId ?? 'w-1')
   const props: BrowserPaneProps = {
@@ -253,7 +256,7 @@ function renderPane(overrides: Partial<BrowserPaneProps> = {}) {
     onShowAgent: vi.fn(),
     ...overrides,
   }
-  const { unmount } = render(() => <BrowserPane {...props} onScreen={onScreen()} networkWorkerId={networkWorkerId()} />)
+  const { unmount } = render(() => <BrowserPane {...props} onScreen={onScreen()} networkWorkerId={networkWorkerId()} />, wrapper ? { wrapper } : undefined)
   return { setOnScreen, setNetworkWorkerId, unmount }
 }
 
@@ -320,8 +323,8 @@ function viewportActs() {
     .map(action => action.value)
 }
 
-async function openedPane(state: BrowserStateInit, overrides: Partial<BrowserPaneProps> = {}) {
-  const pane = renderPane(overrides)
+async function openedPane(state: BrowserStateInit, overrides: Partial<BrowserPaneProps> = {}, wrapper?: ParentComponent) {
+  const pane = renderPane(overrides, wrapper)
   await flush()
   await flush()
   channel.last().message(stateEvent(state))
@@ -1907,8 +1910,8 @@ describe('BrowserPane', () => {
       })
     }
 
-    async function pickedPane(overrides: Partial<BrowserPaneProps> = {}) {
-      const pane = await openedPane({ controller: BrowserController.USER }, overrides)
+    async function pickedPane(overrides: Partial<BrowserPaneProps> = {}, wrapper?: ParentComponent) {
+      const pane = await openedPane({ controller: BrowserController.USER }, overrides, wrapper)
       channel.last().message(pickEvent())
       await flush()
       return pane
@@ -1964,6 +1967,20 @@ describe('BrowserPane', () => {
       expect(screen.getByTestId('browser-pick-popover')).toHaveAttribute('data-pick-id', 'k1')
       expect(screen.getByTestId('browser-pick-element')).toHaveTextContent('button "Save changes"@e42')
       expect(screen.getByTestId('browser-pick-crop')).toHaveAttribute('src', 'blob:crop')
+    })
+
+    it.each([
+      ['its folder while no agent is bound', { boundAgentId: '', workingDir: '/repo' }, { workerId: 'w-1', workingDir: '/repo' }],
+      ['the bound agent and its folder', { boundAgentId: 'agent-1', workingDir: '/repo' }, { workerId: 'w-1', agentId: 'agent-1', workingDir: '/repo' }],
+      ['the bound agent alone without a folder', { boundAgentId: 'agent-1' }, { workerId: 'w-1', agentId: 'agent-1' }],
+    ])('chooses the agent of a side chat about an element by %s', async (_name, overrides, source) => {
+      const f = sideChatsFixture()
+      onTestFinished(f.dispose)
+      onTestFinished(cleanup)
+      await pickedPane(overrides, props => <SideChatsContext.Provider value={f.store}>{props.children}</SideChatsContext.Provider>)
+      fireEvent.click(screen.getByTestId('browser-pick-side-chat'))
+      expect(f.store.floating()[0]?.origin).toEqual(source)
+      expect(f.resolve).toHaveBeenLastCalledWith(expect.objectContaining({ source }))
     })
 
     it('replaces the open pick with a newer one', async () => {

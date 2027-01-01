@@ -1,8 +1,11 @@
+import type { FileReview } from './fileReview'
 import type { FileReviewJump } from '~/components/review/reviewJump'
 import type { SideChatHost } from '~/components/sidechat/sideChatHost'
+import type { PierreSurfaceModule } from '~/lib/pierreSurfaceLoader'
 import type { FileDiffBase, FileViewMode } from '~/stores/tab.types'
 import type { SideChatsFixture } from '~/test-support/sideChats'
 import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -14,7 +17,11 @@ import { SideChatSourceSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GitFileRef, ReadGitFileResponseSchema, ReviewCommentAnchorSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { ChannelError } from '~/lib/channelError'
+import * as pierreSurface from '~/lib/pierreSurface'
+import { _setPierreSurfaceImporterForTests, _setPierreSurfaceModuleForTests } from '~/lib/pierreSurfaceLoader'
+import { FileChangedError } from '~/lib/readWorkerFile'
 import { SideChatsContext } from '~/stores/sideChats.store'
+import { deferred } from '~/test-support/async'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeFileReview } from '~/test-support/fileReview'
 import { acceptQuestion, sideChatDelta, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
@@ -105,10 +112,24 @@ describe('side chats in a file', () => {
   })
   const open = (source: ReturnType<typeof linesSource>) => f.store.open({ source, placement: { kind: 'code' } })
 
-  async function mount(init: { mode?: FileViewMode, diffBase?: FileDiffBase, baseRef?: string } = {}) {
+  const quoteSource = () => create(SideChatSourceSchema, {
+    workerId: 'worker',
+    subject: { case: 'anchor', value: create(ReviewCommentAnchorSchema, { target: { case: 'fileQuote', value: {
+      filePath: 'notes.txt',
+      workingDir: '/repo',
+      quoteExact: 'two',
+    } } }) },
+  })
+
+  async function mount(init: { mode?: FileViewMode, diffBase?: FileDiffBase, baseRef?: string, review?: FileReview | undefined, workspaceArchived?: boolean, jumpTo?: string, selectionCheckout?: string | undefined } = {}) {
+    const jumpOf = (chatId: string, nonce: number): FileReviewJump => ({
+      target: { kind: 'sideChat', id: chatId, anchor: sideChatAnchor(f.store.get(chatId)?.source) },
+      nonce,
+    })
     const [mode, setMode] = createSignal<FileViewMode>(init.mode ?? 'working')
-    const [jump, setJump] = createSignal<FileReviewJump>()
+    const [jump, setJump] = createSignal(init.jumpTo === undefined ? undefined : jumpOf(init.jumpTo, 1))
     const [baseRef, setBaseRef] = createSignal(init.baseRef)
+    const [review, setReview] = createSignal('review' in init ? init.review : fakeFileReview().review)
     const consumed = vi.fn()
     const view = render(() => (
       <SideChatHostContext.Provider value={host}>
@@ -117,12 +138,13 @@ describe('side chats in a file', () => {
             workerId="worker"
             filePath="/repo/notes.txt"
             rootPath="/repo"
-            selectionCheckout="/repo"
+            selectionCheckout={'selectionCheckout' in init ? init.selectionCheckout : '/repo'}
             fileViewMode={mode()}
             {...(init.diffBase ? { fileDiffBase: init.diffBase } : {})}
             baseRef={baseRef()}
             gitFileStatus={null}
-            review={fakeFileReview().review}
+            review={review()}
+            workspaceArchived={init.workspaceArchived}
             reviewJump={jump()}
             onReviewJumpConsumed={consumed}
             onFileViewModeChange={setMode}
@@ -131,11 +153,8 @@ describe('side chats in a file', () => {
       </SideChatHostContext.Provider>
     ))
     await shown()
-    const jumpTo = (chatId: string) => setJump(previous => ({
-      target: { kind: 'sideChat', id: chatId, anchor: sideChatAnchor(f.store.get(chatId)?.source) },
-      nonce: (previous?.nonce ?? 0) + 1,
-    }))
-    return { ...view, setMode, setBaseRef, jumpTo, consumed }
+    const jumpTo = (chatId: string) => setJump(previous => jumpOf(chatId, (previous?.nonce ?? 0) + 1))
+    return { ...view, setMode, setBaseRef, setReview, jumpTo, consumed }
   }
   const footer = () => screen.queryByTestId('review-hidden-side-chats')
 
@@ -187,6 +206,40 @@ describe('side chats in a file', () => {
     expect(footer()).not.toBeInTheDocument()
   })
 
+  // Show in File of the Side Chats tab calls `openSaved`, and then jumps.
+  it.each([
+    ['a saved chat', true],
+    ['a chat whose first question is on its way', false],
+  ])('moves the card of %s from another workspace', async (_name, saved) => {
+    const id = open(linesSource())
+    f.store.setQuestion(id, 'Why?')
+    f.store.ask(id)
+    if (saved)
+      await acceptQuestion(f)
+    f.store.setQuestion(id, 'And then?')
+    f.setWorkspaceId('ws-2')
+    const view = await mount()
+    expect(screen.queryByTestId('card')).not.toBeInTheDocument()
+
+    f.store.openSaved('worker', id, { kind: 'code' })
+    view.jumpTo(id)
+    await shown()
+    expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+    expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+    expect(f.store.get(id)!.saved).toBe(saved)
+    expect(f.openWatches()).toHaveLength(saved ? 1 : 0)
+  })
+
+  it('leaves a card alone that is in the file of the active workspace already', async () => {
+    const id = open(linesSource())
+    f.store.takeFocus(id)
+    f.store.collapse(id, true)
+    const { card } = f.store.get(id)!
+    f.store.openSaved('worker', id, { kind: 'code' })
+    expect(f.store.get(id)!.card).toBe(card)
+  })
+
   it('tells a missing line from a line past the part that the viewer reads', async () => {
     open(linesSource({ line: 400_000 }))
     await mount()
@@ -232,6 +285,54 @@ describe('side chats in a file', () => {
     expect(toast.showWarnToast).not.toHaveBeenCalled()
   })
 
+  describe.each([
+    // The first code view of the page loads the chunk. Until then, a file shows plain rows, and a diff shows nothing.
+    ['while the highlighter loads', () => {
+      const chunk = deferred<PierreSurfaceModule>()
+      _setPierreSurfaceModuleForTests(undefined)
+      _setPierreSurfaceImporterForTests(() => chunk.promise)
+      return () => chunk.resolve(pierreSurface)
+    }],
+    ['without the highlighter', () => {
+      vi.stubGlobal('Worker', undefined)
+      return () => {}
+    }],
+  ])('%s', (_name, prepare) => {
+    afterEach(() => void vi.unstubAllGlobals())
+
+    describe.each([
+      ['lines of the working file', 'head', 'working', () => linesSource()],
+      ['lines of a git version', 'working', 'head', () => linesSource({ diffBase: 'head' })],
+      ['a diff', 'working', 'unified-diff', () => diffSource()],
+    ] as const)('scrolls to the card of a jump to %s', (_target, otherMode, mode, source) => {
+      it.each([
+        ['that changes the mode of the view', false],
+        ['that opens the file', true],
+      ])('%s', async (_jump, opensFile) => {
+        const scrolled = vi.fn()
+        vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+          scrolled(this.getAttribute('data-side-chat-id'))
+        })
+        const finishLoad = prepare()
+        const id = open(source())
+        const view = await mount(opensFile
+          ? { mode, diffBase: 'head-vs-working', jumpTo: id }
+          : { mode: otherMode, diffBase: 'head-vs-working' })
+        if (!opensFile) {
+          view.jumpTo(id)
+          view.setMode(mode)
+          await shown()
+        }
+        finishLoad()
+        await shown()
+        expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+        expect(toast.showWarnToast).not.toHaveBeenCalled()
+        expect(scrolled).toHaveBeenCalledExactlyOnceWith(id)
+        expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+      })
+    })
+  })
+
   it('says that the version is gone when a jump finds no place for the card', async () => {
     const id = open(diffSource({ diffBase: 'merge-base-vs-working', baseRef: RELEASE }))
     // Somebody deleted the base branch, so the viewer shows the default one.
@@ -240,5 +341,311 @@ describe('side chats in a file', () => {
     await shown()
     expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('This version of the file is no longer available.')
     expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it.each([
+    ['lines', () => linesSource()],
+    ['a quote', () => quoteSource()],
+  ])('says that the version is gone when a jump to %s finds a deleted working file', async (_name, source) => {
+    const gone = new ChannelError('rpc', 'no such file', { code: Code.NotFound })
+    vi.mocked(workerFile.readFile).mockRejectedValue(gone)
+    vi.mocked(workerFile.statFile).mockRejectedValue(gone)
+    const view = await mount()
+    view.jumpTo(open(source()))
+    await shown()
+    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('This version of the file is no longer available.')
+    expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it.each([
+    ['lines', 'staged', linesSource],
+    ['a diff', 'unified-diff', diffSource],
+  ] as const)('says that the version is gone when a jump to %s finds a version that git cannot read', async (_name, mode, source) => {
+    delete versions[GitFileRef.HEAD]
+    const view = await mount({ mode, diffBase: 'head-vs-working' })
+    view.jumpTo(open(source({ diffBase: mode === 'staged' ? 'staged' : 'head-vs-working' })))
+    await shown()
+    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('This version of the file is no longer available.')
+    expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  describe('when a read fails on its way to the Worker', () => {
+    const lost = new ChannelError('transport', 'The connection dropped.')
+    const scrolled = vi.fn()
+    beforeEach(() => {
+      scrolled.mockClear()
+      vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+        scrolled(this.getAttribute('data-side-chat-id'))
+      })
+    })
+    const failOnce = (mode: FileViewMode) => mode === 'working'
+      ? vi.mocked(workerFile.readFile).mockRejectedValueOnce(lost)
+      : vi.mocked(workerGit.readGitFile).mockRejectedValueOnce(lost)
+
+    it.each([
+      ['the working file', 'working', () => linesSource()],
+      ['a git version', 'head', () => linesSource({ diffBase: 'head' })],
+      ['a side of a diff', 'unified-diff', () => diffSource()],
+    ] as const)('waits for the next read of %s', async (_name, mode, source) => {
+      failOnce(mode)
+      const id = open(source())
+      const view = await mount({ mode, diffBase: 'head-vs-working' })
+      view.jumpTo(id)
+      await shown()
+      expect(screen.getByText('The connection dropped.')).toBeInTheDocument()
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+      expect(view.consumed).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(2000)
+      await shown()
+      expect(scrolled).toHaveBeenCalledWith(id)
+      expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['the Worker does not answer in time', new ChannelError('client', 'The Worker did not answer within 10 s.')],
+      ['the Hub does not open the channel again', new ConnectError('The Worker is not connected.', Code.Unavailable)],
+      ['the file changes between two pages', new FileChangedError()],
+      ['the file changes during the read', new ChannelError('rpc', 'The selected Git file changed.', { code: Code.Aborted })],
+    ])('waits for the next read also when %s', async (_name, error) => {
+      vi.mocked(workerGit.readGitFile).mockRejectedValueOnce(error)
+      const id = open(linesSource({ diffBase: 'head' }))
+      const view = await mount({ mode: 'head' })
+      view.jumpTo(id)
+      await shown()
+      expect(view.consumed).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2000)
+      await shown()
+      expect(scrolled).toHaveBeenCalledWith(id)
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+    })
+
+    it('keeps the jump while the channel to the Worker opens again', async () => {
+      vi.mocked(workerFile.readFile)
+        .mockRejectedValueOnce(lost)
+        .mockRejectedValueOnce(new ConnectError('The Worker is not connected.', Code.Unavailable))
+      const id = open(linesSource())
+      const view = await mount()
+      view.jumpTo(id)
+      await shown()
+      await vi.advanceTimersByTimeAsync(2000)
+      await shown()
+      expect(view.consumed).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2000)
+      await shown()
+      expect(scrolled).toHaveBeenCalledWith(id)
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+    })
+
+    it.each([Code.NotFound, Code.PermissionDenied])('ends the jump when the Hub refuses the Worker with code %s', async (code) => {
+      vi.mocked(workerFile.readFile).mockRejectedValue(new ConnectError('no such Worker', code))
+      const view = await mount()
+      view.jumpTo(open(linesSource()))
+      await shown()
+      expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('This version of the file is no longer available.')
+      expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    })
+
+    it.each([
+      ['the working file', 'working', () => linesSource()],
+      ['a git version', 'head', () => linesSource({ diffBase: 'head' })],
+      ['a side of a diff', 'unified-diff', () => diffSource()],
+    ] as const)('says that the version is gone when the Worker then cannot read %s', async (_name, mode, source) => {
+      failOnce(mode)
+      const view = await mount({ mode, diffBase: 'head-vs-working' })
+      view.jumpTo(open(source()))
+      await shown()
+      // The Worker answers with this code for a read error of the disk, and for a folder without a checkout.
+      const broken = new ChannelError('rpc', 'The Worker cannot read it.', { code: Code.Internal })
+      vi.mocked(workerFile.statFile).mockRejectedValue(broken)
+      vi.mocked(workerFile.readFile).mockRejectedValue(broken)
+      vi.mocked(workerGit.readGitFile).mockRejectedValue(broken)
+      await vi.advanceTimersByTimeAsync(2000)
+      await shown()
+      expect(screen.getByText('The Worker cannot read it.')).toBeInTheDocument()
+      expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('This version of the file is no longer available.')
+      expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    })
+  })
+
+  it('waits for the version of a jump while the view cannot read another one', async () => {
+    const gone = new ChannelError('rpc', 'no such file', { code: Code.NotFound })
+    vi.mocked(workerFile.readFile).mockRejectedValue(gone)
+    vi.mocked(workerFile.statFile).mockRejectedValue(gone)
+    const view = await mount()
+    const inHead = open(linesSource({ diffBase: 'head' }))
+    view.jumpTo(inHead)
+    await shown()
+    expect(view.consumed).not.toHaveBeenCalled()
+    view.setMode('head')
+    await shown()
+    expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+
+    // The index has no such file either, and a quote is always about the working file.
+    view.setMode('staged')
+    await shown()
+    view.jumpTo(open(quoteSource()))
+    await shown()
+    expect(view.consumed).toHaveBeenCalledOnce()
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+  })
+
+  describe('since the last review', () => {
+    const changed = () => fakeFileReview({ state: 'changed', viewedBlob: 'a'.repeat(40) }).review
+    const reviewed = () => open(diffSource({ diffBase: 'reviewed-vs-working' }))
+    beforeEach(() => {
+      versions[GitFileRef.REVIEWED] = 'one\nviewed\nthree\n'
+    })
+
+    it('waits until the branch of the checkout is known', async () => {
+      const id = reviewed()
+      const view = await mount({ review: undefined })
+      view.jumpTo(id)
+      await shown()
+      expect(view.consumed).not.toHaveBeenCalled()
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+      view.setReview(changed())
+      await shown()
+      expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+      expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+    })
+
+    it('says that the version is gone when the checkout is gone', async () => {
+      const gone = new ChannelError('rpc', 'file not found', { code: Code.NotFound })
+      vi.mocked(workerFile.readFile).mockRejectedValue(gone)
+      vi.mocked(workerFile.statFile).mockRejectedValue(gone)
+      // A folder without a checkout has no root, so its file tab never gets a review.
+      vi.mocked(workerGit.readGitFile).mockRejectedValue(new ChannelError('rpc', 'not a git repository', { code: Code.Internal }))
+      const view = await mount({ mode: 'unified-diff', diffBase: 'merge-base-vs-working', review: undefined, selectionCheckout: undefined })
+      view.jumpTo(reviewed())
+      await shown()
+      expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('This version of the file is no longer available.')
+      expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    })
+
+    it('waits for the review of a checkout whose chosen base branch is gone', async () => {
+      const readGitFile = vi.mocked(workerGit.readGitFile).getMockImplementation()!
+      vi.mocked(workerGit.readGitFile).mockImplementation((workerId, request, options) => request.ref === GitFileRef.MERGE_BASE
+        ? Promise.reject(new ChannelError('rpc', 'the base branch is gone', { code: Code.NotFound }))
+        : readGitFile(workerId, request, options))
+      const view = await mount({ mode: 'unified-diff', diffBase: 'merge-base-vs-working', baseRef: 'deleted', review: undefined })
+      const id = reviewed()
+      view.jumpTo(id)
+      await shown()
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+      expect(view.consumed).not.toHaveBeenCalled()
+      view.setReview(changed())
+      await shown()
+      expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+      expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    })
+
+    it('does not take a version that the view showed before for the one of the jump', async () => {
+      const view = await mount({ mode: 'staged', diffBase: 'merge-base-vs-working', review: undefined })
+      expect(screen.getByText('missing')).toBeInTheDocument()
+      const id = reviewed()
+      view.jumpTo(id)
+      await shown()
+      view.setMode('unified-diff')
+      await shown()
+      expect(view.consumed).not.toHaveBeenCalled()
+      view.setReview(changed())
+      await shown()
+      expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+      expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['the file is viewed', { review: fakeFileReview({ state: 'viewed' }).review }],
+      // An archived workspace has no review.
+      ['the workspace is archived', { review: undefined, workspaceArchived: true }],
+    ])('says that the version is gone when %s', async (_name, init) => {
+      const view = await mount(init)
+      view.jumpTo(reviewed())
+      await shown()
+      expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('This version of the file is no longer available.')
+      expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    })
+  })
+
+  describe('in a collapsed gap of a diff', () => {
+    /** A file of 400 lines that differs only in `changedLine`. */
+    const changeAt = (changedLine: number) => {
+      const lines = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`)
+      versions[GitFileRef.HEAD] = `${lines.join('\n')}\n`
+      working = `${lines.with(changedLine - 1, 'changed').join('\n')}\n`
+    }
+    /** Whether Pierre draws the row that shows the cards of a line. */
+    const drawsSlot = (container: HTMLElement, name: string) =>
+      container.querySelector('diffs-container')!.shadowRoot!.querySelector(`slot[name="${name}"]`) !== null
+
+    it.each([
+      ['before the change', 399, 'unified-diff', ReviewCommentSide.NEW, 'annotation-additions-200'],
+      ['before the change', 399, 'split-diff', ReviewCommentSide.OLD, 'annotation-deletions-200'],
+      ['after the change', 2, 'unified-diff', ReviewCommentSide.OLD, 'annotation-deletions-200'],
+      ['after the change', 2, 'split-diff', ReviewCommentSide.NEW, 'annotation-additions-200'],
+    ] as const)('shows the line of a chat %s on line %i in the %s view (side %i)', async (_name, changedLine, mode, side, slot) => {
+      changeAt(changedLine)
+      const { container } = await mount({ mode, diffBase: 'head-vs-working' })
+      expect(container.querySelector('diffs-container')!.shadowRoot!.querySelector('[data-separator]')).not.toBeNull()
+      // A chat that opens after the diff shows, as from Show in File.
+      const id = open(diffSource({ line: 200, side }))
+      await shown()
+      expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+      expect(drawsSlot(container, slot)).toBe(true)
+      expect(footer()).not.toBeInTheDocument()
+    })
+
+    it('shows the lines again after the diff changes', async () => {
+      changeAt(399)
+      open(diffSource({ line: 100 }))
+      open(diffSource({ line: 300 }))
+      const view = await mount({ mode: 'unified-diff', diffBase: 'head-vs-working' })
+      expect(drawsSlot(view.container, 'annotation-additions-100')).toBe(true)
+      expect(drawsSlot(view.container, 'annotation-additions-300')).toBe(true)
+      view.setMode('working')
+      await shown()
+      changeAt(2)
+      view.setMode('split-diff')
+      await shown()
+      expect(drawsSlot(view.container, 'annotation-additions-100')).toBe(true)
+      expect(drawsSlot(view.container, 'annotation-additions-300')).toBe(true)
+    })
+
+    it('draws the line before a jump scrolls to its card', async () => {
+      changeAt(399)
+      const scrolled = vi.fn()
+      const id = open(diffSource({ line: 200 }))
+      const view = await mount({ diffBase: 'head-vs-working' })
+      vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+        scrolled(this.getAttribute('data-side-chat-id'), drawsSlot(view.container, 'annotation-additions-200'))
+      })
+      view.jumpTo(id)
+      view.setMode('unified-diff')
+      await shown()
+      expect(scrolled).toHaveBeenCalledExactlyOnceWith(id, true)
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+      expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    })
+
+    it.each(['unified-diff', 'split-diff'] as const)('shows the line in the %s view also without the highlighter', async (mode) => {
+      vi.stubGlobal('Worker', undefined)
+      try {
+        changeAt(399)
+        const id = open(diffSource({ line: 200 }))
+        const { container } = await mount({ mode, diffBase: 'head-vs-working' })
+        expect(container.querySelector('diffs-container')).toBeNull()
+        expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+        expect(footer()).not.toBeInTheDocument()
+      }
+      finally {
+        vi.unstubAllGlobals()
+      }
+    })
   })
 })

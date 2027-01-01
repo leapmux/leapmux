@@ -31,7 +31,9 @@ export interface PlainDiffSource {
   hunks: readonly PlainDiffSourceHunk[]
   totalDeletionLines: number
   totalAdditionLines: number
+  /** The text of an old line, in a hunk or in a collapsed gap. */
   readDeletionLine: (index: number) => string
+  /** The text of a new line in a hunk. Both versions have the same text in a gap, so `readDeletionLine` gives it. */
   readAdditionLine: (index: number) => string
 }
 
@@ -365,7 +367,6 @@ function parseHunkLines(params: {
  */
 export function buildPlainDiffSourceFromHunks(
   params: StructuredHunksToFileDiffParams,
-  autoExpandThreshold: number,
 ): PlainDiffSource {
   const normalizedHunks = normalizeHunks(params.hunks)
   const orig = normalizeOriginalFile(params.originalFile)
@@ -431,17 +432,6 @@ export function buildPlainDiffSourceFromHunks(
     )
     lastHunkEnd = getHunkSideEndBoundary(hunk.additionStart, hunk.additionCount)
 
-    // Populate only auto-expanded leading/interior gap lines into the sparse lookup.
-    if (!isPartial && orig !== undefined && collapsedBefore > 0 && collapsedBefore <= autoExpandThreshold) {
-      for (let k = 0; k < collapsedBefore; k++) {
-        const origIdx = oldStartB - collapsedBefore + k
-        const addIdx = newStartB - collapsedBefore + k
-        const text = sanitizePierreLine(orig.lines[origIdx] ?? '')
-        deletionMap.set(origIdx, text)
-        additionMap.set(addIdx, text)
-      }
-    }
-
     builtHunks.push({
       collapsedBefore,
       additionStart: hunk.additionStart,
@@ -467,13 +457,6 @@ export function buildPlainDiffSourceFromHunks(
       : 0
     totalDeletionLines = lastOldEnd + trailing
     totalAdditionLines = lastNewEnd + trailing
-    if (trailing > 0 && trailing <= autoExpandThreshold) {
-      for (let k = 0; k < trailing; k++) {
-        const text = sanitizePierreLine(orig.lines[lastOldEnd + k] ?? '')
-        deletionMap.set(lastOldEnd + k, text)
-        additionMap.set(lastNewEnd + k, text)
-      }
-    }
   }
   else {
     totalDeletionLines = partialDelLen
@@ -487,7 +470,8 @@ export function buildPlainDiffSourceFromHunks(
     hunks: builtHunks,
     totalDeletionLines,
     totalAdditionLines,
-    readDeletionLine: index => deletionMap.get(index) ?? '',
+    // A line outside the hunks is in a gap. Only a diff of the whole original file has its text.
+    readDeletionLine: index => deletionMap.get(index) ?? sanitizePierreLine((isPartial ? undefined : orig?.lines[index]) ?? ''),
     readAdditionLine: index => additionMap.get(index) ?? '',
   }
 }

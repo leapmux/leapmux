@@ -776,7 +776,7 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 		scrubCalls++
 	}, func(context.Context) {
 		pruneCalls++
-	})
+	}, nil)
 	assert.Equal(t, 1, scrubCalls, "deleting an expired closed agent must trigger search physical scrub")
 	assert.Equal(t, 1, pruneCalls, "cleanup must prune missing indexed code roots")
 
@@ -797,7 +797,7 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 
 	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, func() {
 		scrubCalls++
-	}, nil)
+	}, nil, nil)
 	assert.Equal(t, 2, scrubCalls, "deleting an expired artifact family must trigger search physical scrub")
 	_, err = svc.Queries.GetArtifactFamilyOwner(ctx, gendb.GetArtifactFamilyOwnerParams{OwnerUserID: owner, ID: "fam-cleanup-exp"})
 	assert.ErrorIs(t, err, sql.ErrNoRows)
@@ -811,7 +811,7 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 
 	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, func() {
 		scrubCalls++
-	}, nil)
+	}, nil, nil)
 	assert.Equal(t, 3, scrubCalls, "deleting an expired artifact group must trigger search physical scrub")
 	var grpCount int
 	require.NoError(t, svc.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM artifact_groups WHERE id = 'grp-cleanup-exp'`).Scan(&grpCount))
@@ -823,8 +823,8 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 		VALUES ('grp-cleanup-nil', ?, 'grp-cleanup-nil', 0, '', 'Expired Nil Callback Group', 'summary', 0, ?, ?)`,
 		owner, expiredStr, expiredStr)
 	require.NoError(t, err)
-	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil)
-	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil)
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil, nil)
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil, nil)
 }
 
 func TestCleanup_DeletesSideChats30DaysAfterTheirLastQuestion(t *testing.T) {
@@ -846,7 +846,9 @@ func TestCleanup_DeletesSideChats30DaysAfterTheirLastQuestion(t *testing.T) {
 			Question: "q", State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_ANSWERED, AskedAt: asked,
 		}))
 	}
-	runCleanup(ctx, sqlDB, svc.InputQueue, now, nil)
+	var reported []gendb.DeleteSideChatsBeforeRow
+	runCleanupWithSearch(ctx, sqlDB, svc.InputQueue, now, nil, nil, nil, func(row gendb.DeleteSideChatsBeforeRow) { reported = append(reported, row) })
+	assert.Equal(t, []gendb.DeleteSideChatsBeforeRow{{ID: "older", UserID: "user", WorkspaceID: "ws"}}, reported)
 	for _, table := range []string{"side_chats", "side_chat_turns"} {
 		rows, err := sqlDB.QueryContext(ctx, "SELECT id FROM "+table+" ORDER BY id")
 		require.NoError(t, err)

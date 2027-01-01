@@ -216,6 +216,91 @@ describe('DiffView', () => {
       expect(composedTextContent(container)).toContain('3 unmodified lines')
       expect(queryAllComposed(container, '[data-expand-button]')).toHaveLength(0)
     })
+
+    describe('with lines that must show', () => {
+      /** The change adds a line, so each unchanged line after it has another number in each version. */
+      const originalFile = Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\n')
+      const hunks: StructuredPatchHunk[] = [
+        { oldStart: 100, oldLines: 1, newStart: 100, newLines: 2, lines: ['-line 100', '+LINE 100', '+added'] },
+        { oldStart: 200, oldLines: 1, newStart: 201, newLines: 1, lines: ['-line 200', '+LINE 200'] },
+      ]
+      const pierreNumbers = (container: HTMLElement) =>
+        queryAllComposed(container, '[data-column-number]').map(cell => cell.getAttribute('data-column-number'))
+      const plainNumbers = (container: HTMLElement) =>
+        [...container.querySelectorAll('[data-plain-line]')].map(cell => cell.getAttribute('data-line-num'))
+
+      it.each([
+        ['near the start of the first gap', [{ side: 'additions', lineNumber: 20 }]],
+        ['near the end of the first gap', [{ side: 'deletions', lineNumber: 90 }]],
+        ['at both ends of a gap', [{ side: 'additions', lineNumber: 20 }, { side: 'additions', lineNumber: 90 }]],
+        ['in a gap between two changes', [{ side: 'deletions', lineNumber: 130 }]],
+        ['in the gap at the end of the file', [{ side: 'additions', lineNumber: 290 }]],
+        ['in each gap', [{ side: 'deletions', lineNumber: 1 }, { side: 'additions', lineNumber: 150 }, { side: 'deletions', lineNumber: 300 }]],
+      ] as const)('opens a gap as Pierre does also in the plain rows, for a line %s', async (_name, revealLines) => {
+        for (const view of ['unified', 'split'] as const) {
+          const body = () => <DiffView filePath="example.ts" originalFile={originalFile} diff={patchDiff(hunks)} view={view} revealLines={revealLines} />
+          const pierre = render(body)
+          await settleWorkerReplies()
+          const shown = pierreNumbers(pierre.container)
+          pierre.unmount()
+          vi.stubGlobal('Worker', undefined)
+          const plain = render(body)
+          expect(plain.container.querySelector('diffs-container')).toBeNull()
+          // Pierre draws the two columns of a split view one after the other.
+          expect(plainNumbers(plain.container).sort()).toEqual(shown.sort())
+          for (const { lineNumber } of revealLines)
+            expect(shown).toContain(String(lineNumber))
+          expect(plain.container.querySelector('[data-plain-diff-separator]')).not.toBeNull()
+          plain.unmount()
+          vi.unstubAllGlobals()
+        }
+      })
+
+      it('opens a gap when a line must show later, and leaves the rows alone when the line shows already', async () => {
+        const [lines, setLines] = createSignal<readonly { side: 'additions' | 'deletions', lineNumber: number }[]>([])
+        const { container } = render(() => (
+          <DiffView filePath="example.ts" originalFile={originalFile} diff={patchDiff(hunks)} view="unified" revealLines={lines()} />
+        ))
+        await settleWorkerReplies()
+        expect(pierreNumbers(container)).not.toContain('20')
+        setLines([{ side: 'additions', lineNumber: 20 }])
+        expect(pierreNumbers(container)).toContain('20')
+        const opened = pierreNumbers(container)
+        setLines([{ side: 'additions', lineNumber: 20 }, { side: 'deletions', lineNumber: 15 }, { side: 'additions', lineNumber: 101 }])
+        expect(pierreNumbers(container)).toEqual(opened)
+        // The gap stays open, because nothing closes a gap of Pierre.
+        setLines([])
+        expect(pierreNumbers(container)).toEqual(opened)
+      })
+
+      it('opens a gap after the selection ends, and ignores a line that the diff does not have', async () => {
+        const [selecting, setSelecting] = createSignal(false)
+        const [lines, setLines] = createSignal<readonly { side: 'additions' | 'deletions', lineNumber: number }[]>([])
+        const context: MarkdownRenderContext = { textSelectionActive: selecting }
+        const { container } = render(() => (
+          <DiffView filePath="example.ts" originalFile={originalFile} diff={patchDiff(hunks)} view="unified" revealLines={lines()} context={context} />
+        ))
+        await settleWorkerReplies()
+        const before = pierreNumbers(container)
+        setSelecting(true)
+        setLines([{ side: 'additions', lineNumber: 20 }])
+        expect(pierreNumbers(container)).toEqual(before)
+        setSelecting(false)
+        const opened = pierreNumbers(container)
+        expect(opened).toContain('20')
+        setLines([{ side: 'additions', lineNumber: 9999 }])
+        expect(pierreNumbers(container)).toEqual(opened)
+      })
+
+      it('keeps the gaps of a diff without its original file', async () => {
+        const { container } = render(() => (
+          <DiffView diff={patchDiff(hunks)} view="unified" revealLines={[{ side: 'additions', lineNumber: 20 }]} />
+        ))
+        await settleWorkerReplies()
+        expect(pierreNumbers(container)).not.toContain('20')
+        expect(queryAllComposed(container, '[data-separator]').length).toBeGreaterThan(0)
+      })
+    })
   })
 
   describe('ANSI (.log) highlighting', () => {

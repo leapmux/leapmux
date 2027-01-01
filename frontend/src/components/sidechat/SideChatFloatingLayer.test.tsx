@@ -1,12 +1,19 @@
 import type { SideChatsFixture } from '~/test-support/sideChats'
+import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerAgent } from '~/api/workerRpc'
+import { PreviousAttemptDialog } from '~/components/chat/PreviousAttemptDialog'
 import { PreferencesProvider } from '~/context/PreferencesContext'
+import { ListAgentMessagesResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { dispatchHostHistoryStep } from '~/hooks/historyHostGuard'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
-import { flush } from '~/test-support/async'
+import { reportChatViewportSize } from '~/test-support/chatViewRows'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
+import { makeMessage, rawContent } from '~/test-support/messageFactory'
+import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { acceptQuestion, codeSource, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { SideChatFloatingLayer } from './SideChatFloatingLayer'
 
@@ -39,7 +46,7 @@ describe('SideChatFloatingLayer', () => {
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: height })
     window.dispatchEvent(new Event('resize'))
   }
-  const open = (anchorRect?: DOMRect, dialog?: HTMLDialogElement) => f.store.open({ source: codeSource, placement: { kind: 'floating', anchorRect, dialog } })
+  const open = (anchorRect?: DOMRect) => f.store.open({ source: codeSource, placement: { kind: 'floating', anchorRect, dialog: undefined } })
   const mount = () => render(() => (
     <PreferencesProvider>
       <DraftCommentsContext.Provider value={fakeDraftCommentsStore()}>
@@ -167,35 +174,158 @@ describe('SideChatFloatingLayer', () => {
     expect(cardAt()).toMatchObject({ left: left + 40, top: top + 40 })
   })
 
-  it('shows the card inside the dialog of its source, and moves it with its text to the page after the dialog', async () => {
-    const [dialogOpen, setDialogOpen] = createSignal(true)
-    render(() => <Show when={dialogOpen()}><dialog data-testid="dialog" open /></Show>)
-    const dialog = screen.getByTestId<HTMLDialogElement>('dialog')
+  it('lets Back and Forward navigate while a card is open, and leaves them to an open menu', () => {
     mount()
-    const id = open(undefined, dialog)
+    open()
     const card = screen.getByTestId('side-chat-floating')
-    expect(dialog).toContainElement(card)
+    // Only an open popover can count as a menu, so a closed card would prove nothing here.
+    expect(card.matches(':popover-open')).toBe(true)
+    const history = { onBack: vi.fn(), onForward: vi.fn(), onClosePreferences: vi.fn(), isPreferencesTopmost: () => false }
+    dispatchHostHistoryStep('back', undefined, history)
+    expect(history.onBack).toHaveBeenCalledOnce()
+    dispatchHostHistoryStep('forward', undefined, history)
+    expect(history.onForward).toHaveBeenCalledOnce()
 
-    f.store.setQuestion(id, 'Why?')
-    f.store.ask(id)
-    await acceptQuestion(f)
-    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(id, codeSource, { id: 'id-2', answer: 'Because.' }))
-    f.store.setQuestion(id, 'And then?')
-    f.store.setCommentDraft(id, { turnId: 'id-2', body: 'A comment', attachments: [] })
-    await flush()
+    const menu = document.createElement('div')
+    menu.setAttribute('popover', 'manual')
+    card.append(menu)
+    menu.showPopover()
+    dispatchHostHistoryStep('back', undefined, history)
+    expect(history.onBack).toHaveBeenCalledOnce()
+  })
 
-    // The card acts on Escape, so the dialog must not.
-    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-    within(card).getByText('Side Chat').dispatchEvent(escape)
-    expect(escape.defaultPrevented).toBe(true)
-    expect(f.store.get(id)?.card?.collapsed).toBe(true)
-    f.store.collapse(id, false)
+  describe('with a source in the dialog of a previous attempt', () => {
+    const ANSWER = 'Retry with jitter.'
 
-    setDialogOpen(false)
-    dialog.dispatchEvent(new Event('close'))
-    await flush()
-    expect(screen.getByTestId('side-chat-floating')).toBe(card)
-    expect(document.body).toContainElement(card)
-    expect(f.store.get(id)).toMatchObject({ question: 'And then?', commentDraft: { body: 'A comment' } })
+    beforeEach(() => {
+      installControllableResizeObserver()
+      vi.spyOn(workerAgent, 'listAgentMessages').mockResolvedValue(create(ListAgentMessagesResponseSchema, {
+        messages: [makeMessage({
+          id: 'message-1',
+          seq: 1n,
+          content: rawContent({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: ANSWER }] } }),
+        })],
+      }))
+    })
+
+    /** Shows the dialog beside the layer, as the app shell does. */
+    async function mountDialog() {
+      const [dialogOpen, setDialogOpen] = createSignal(true)
+      const view = render(() => (
+        <PreferencesProvider>
+          <DraftCommentsContext.Provider value={fakeDraftCommentsStore()}>
+            <SideChatsContext.Provider value={f.store}>
+              <Show when={dialogOpen()}>
+                <PreviousAttemptDialog agentId="source" agentTitle="Planner" workerId="worker" onClose={() => setDialogOpen(false)} />
+              </Show>
+              <SideChatFloatingLayer phone={false} />
+            </SideChatsContext.Provider>
+          </DraftCommentsContext.Provider>
+        </PreferencesProvider>
+      ))
+      await screen.findByTestId('previous-attempt-transcript')
+      await reportChatViewportSize(view)
+      return screen.getByTestId<HTMLDialogElement>('previous-attempt-dialog')
+    }
+
+    /** Selects the whole answer of the agent and ends the press, which opens the toolbar of the transcript. */
+    function selectAnswer() {
+      const text = screen.getByText(ANSWER)
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      range.getClientRects = () => [new DOMRect(300, 200, 100, 20)] as unknown as DOMRectList
+      const getSelection = vi.spyOn(window, 'getSelection').mockReturnValue({
+        isCollapsed: false,
+        rangeCount: 1,
+        anchorNode: text.firstChild,
+        focusNode: text.firstChild,
+        toString: () => ANSWER,
+        getRangeAt: () => range,
+        removeAllRanges: () => {},
+      } as unknown as Selection)
+      fireEvent.mouseUp(text)
+      return () => getSelection.mockRestore()
+    }
+
+    async function typeInto(testId: string, text: string) {
+      await waitFor(() => expect(screen.getByTestId(testId).querySelector('[contenteditable="true"]')).toBeTruthy())
+      const field = screen.getByTestId(testId).querySelector<HTMLElement>('.ProseMirror')!
+      field.focus()
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(paste, 'clipboardData', {
+        value: { getData: (mime: string) => mime === 'text/plain' ? text : '', items: [], files: [], types: ['text/plain'] },
+      })
+      field.dispatchEvent(paste)
+      await waitFor(() => expect(field).toHaveTextContent(text))
+      return field
+    }
+
+    /** Types a question. A new editor takes text a moment before the card can read it, and **Ask** shows when it can. */
+    async function typeQuestion(card: HTMLElement, text: string) {
+      const field = await typeInto('side-chat-editor', text)
+      await waitFor(() => expect(within(card).getByTestId('side-chat-ask')).toBeEnabled())
+      return field
+    }
+
+    /**
+     * Presses Escape as a browser does: a key that no handler prevented becomes a close request of the modal
+     * dialog. The test DOM never sends that request by itself.
+     */
+    function pressEscape(target: HTMLElement, dialog: HTMLDialogElement) {
+      if (target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+        dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+    }
+
+    it('takes the input in the dialog, keeps the dialog at Escape, and keeps both texts when the dialog closes', async () => {
+      const dialog = await mountDialog()
+      const restoreSelection = selectAnswer()
+      fireEvent.click(await within(dialog).findByTestId('side-chat-selection-button'))
+      restoreSelection()
+      const card = screen.getByTestId('side-chat-floating')
+      // Everything outside a modal dialog is inert, so the card must be inside it to take the input.
+      expect(dialog).toContainElement(card)
+      const chat = f.store.floating()[0]!
+      expect(chat.source).toMatchObject({
+        workerId: 'worker',
+        excerpt: ANSWER,
+        subject: { case: 'anchor', value: { target: { case: 'chatMessage', value: { agentId: 'source', agentTitle: 'Planner', messageId: 'message-1' } } } },
+      })
+
+      await typeQuestion(card, 'Why?')
+      fireEvent.click(within(card).getByTestId('side-chat-ask'))
+      expect(f.ask.mock.calls[0]![1].question).toBe('Why?')
+      await acceptQuestion(f)
+      const { turnId } = f.ask.mock.calls[0]![1]
+      f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(chat.id, chat.source!, { id: turnId, question: 'Why?', answer: 'Because.' }))
+
+      pressEscape(await typeQuestion(card, 'And then?'), dialog)
+      expect(f.store.get(chat.id)?.card?.collapsed).toBe(true)
+      expect(within(card).queryByTestId('side-chat-editor')).not.toBeInTheDocument()
+      expect(dialog).not.toHaveAttribute('data-closing')
+      fireEvent.click(within(card).getByTestId('side-chat-collapse'))
+      await waitFor(() => expect(within(card).getByTestId('side-chat-editor')).toHaveTextContent('And then?'))
+
+      fireEvent.click(within(card).getByTestId('side-chat-comment'))
+      const comment = await typeInto('draft-comment-editor', 'Add a limit.')
+      pressEscape(comment, dialog)
+      expect(within(card).getByTestId('draft-comment-discard-confirm')).toBeInTheDocument()
+      pressEscape(comment, dialog)
+      expect(within(card).queryByTestId('draft-comment-discard-confirm')).not.toBeInTheDocument()
+      expect(dialog).not.toHaveAttribute('data-closing')
+      expect(dialog).toHaveAttribute('open')
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+      await waitFor(() => expect(dialog).not.toBeInTheDocument())
+      await waitFor(() => expect(card).toBeInTheDocument())
+      expect(screen.getByTestId('side-chat-floating')).toBe(card)
+      expect(card.matches(':popover-open')).toBe(true)
+      const commentEditor = within(card).getByTestId('draft-comment-editor')
+      expect(commentEditor).toHaveTextContent('Because.')
+      expect(commentEditor).toHaveTextContent('Add a limit.')
+      // The comment replaces the question field. The follow-up shows again after the comment goes away.
+      fireEvent.click(within(card).getByTestId('draft-comment-cancel'))
+      fireEvent.click(within(card).getByTestId('draft-comment-discard'))
+      await waitFor(() => expect(within(card).getByTestId('side-chat-editor')).toHaveTextContent('And then?'))
+    })
   })
 })

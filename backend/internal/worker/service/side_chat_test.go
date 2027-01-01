@@ -35,6 +35,8 @@ const (
 // sideChatTestHelper is the helper process of one turn. The test decides when it answers and exits.
 type sideChatTestHelper struct {
 	*agenttest.RunningAgent
+	// launch is the context of the process. The end of the run cancels it.
+	launch context.Context
 	opts   agent.Options
 	sink   agent.ProviderServices
 	prompt chan string
@@ -87,9 +89,9 @@ type sideChatFixture struct {
 func newSideChatFixture(t *testing.T, opts ...setupOption) *sideChatFixture {
 	t.Helper()
 	f := &sideChatFixture{t: t, helpers: make(chan *sideChatTestHelper, 16)}
-	registry := sideChatTestRegistry(t, func(_ context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	registry := sideChatTestRegistry(t, func(launch context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
 		f.starts.Add(1)
-		helper := &sideChatTestHelper{RunningAgent: agenttest.NewRunningAgent("isolated"), opts: opts, sink: sink, prompt: make(chan string, 1)}
+		helper := &sideChatTestHelper{RunningAgent: agenttest.NewRunningAgent("isolated"), launch: launch, opts: opts, sink: sink, prompt: make(chan string, 1)}
 		if f.prepare != nil {
 			if err := f.prepare(helper); err != nil {
 				return nil, err
@@ -512,6 +514,44 @@ func TestSideChatRepeatsNoQuestion(t *testing.T) {
 	assert.Equal(t, 1, f.count("side_chat_turns"))
 }
 
+func TestSideChatStoresNoTurnThatAnotherRequestStored(t *testing.T) {
+	t.Parallel()
+	f := newSideChatFixture(t)
+	first := firstQuestion("chat", "turn", "question")
+	f.mustAsk(first)
+	helper, _ := f.nextHelper()
+	helper.answer(t, "answer")
+	before := f.awaitEnd("turn")
+
+	// The same request passed its first look for the turn before the turn was there, and its admission after the run.
+	agentRow, err := f.svc.getAgentByID(t.Context(), "source")
+	require.NoError(t, err)
+	chat, err := f.svc.storeSideChatTurn(t.Context(), sideChatAsk{owner: "user-1", req: first, question: "question"}, agentRow, f.svc.Clock.Now())
+	require.NoError(t, err)
+	assert.Nil(t, chat)
+	assert.Equal(t, before, f.turn("turn"))
+	assert.Equal(t, 1, f.count("side_chat_turns"))
+}
+
+func TestSideChatFollowUpRenewsTheRetention(t *testing.T) {
+	t.Parallel()
+	f := newSideChatFixture(t)
+	f.mustAsk(firstQuestion("chat", "turn-1", "first"))
+	helper, _ := f.nextHelper()
+	helper.answer(t, "answer")
+	f.awaitEnd("turn-1")
+	_, err := f.svc.DB.ExecContext(t.Context(), `UPDATE side_chats SET last_asked_at = '2026-01-01T00:00:00.000Z'`)
+	require.NoError(t, err)
+
+	f.mustAsk(followUp("chat", "turn-2", "second"))
+	helper, _ = f.nextHelper()
+	helper.answer(t, "answer")
+	asked := f.awaitEnd("turn-2").AskedAt
+	chat, err := f.svc.Queries.GetSideChat(t.Context(), db.GetSideChatParams{ID: "chat", UserID: "user-1"})
+	require.NoError(t, err)
+	assert.Equal(t, asked, chat.LastAskedAt)
+}
+
 func TestSideChatAnswersUnavailableUntilTheTurnIsStored(t *testing.T) {
 	t.Parallel()
 	f := newSideChatFixture(t)
@@ -666,19 +706,20 @@ func TestSideChatSurvivesAPanicOfTheProvider(t *testing.T) {
 func TestSideChatFailures(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		end  func(*testing.T, *sideChatTestHelper)
-		want string
+		name   string
+		end    func(*testing.T, *sideChatTestHelper)
+		want   string
+		answer string
 	}{
 		{"overflow in the stream", func(_ *testing.T, h *sideChatTestHelper) {
 			h.write("start")
 			h.write(strings.Repeat("x", maxSideChatAnswerBytes))
-		}, sideChatFailedOverflow},
-		{"exit", func(_ *testing.T, h *sideChatTestHelper) { h.write("partial"); h.Stop() }, sideChatFailedExit},
-		{"an empty answer", func(t *testing.T, h *sideChatTestHelper) { h.finish(t) }, sideChatFailedEmpty},
+		}, sideChatFailedOverflow, "start"},
+		{"exit", func(_ *testing.T, h *sideChatTestHelper) { h.write("partial"); h.Stop() }, sideChatFailedExit, "partial"},
+		{"an empty answer", func(t *testing.T, h *sideChatTestHelper) { h.finish(t) }, sideChatFailedEmpty, ""},
 		{"an error of the agent", func(t *testing.T, h *sideChatTestHelper) {
 			require.NoError(t, h.sink.PersistTurnEnd(agent.MessageContent{Completion: agent.MessageCompletionError}, agent.SpanInfo{}))
-		}, sideChatFailedEmpty},
+		}, sideChatFailedEmpty, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -689,6 +730,7 @@ func TestSideChatFailures(t *testing.T) {
 			turn := f.awaitEnd("turn")
 			assert.Equal(t, sideChatFailed, turn.State)
 			assert.Equal(t, tc.want, turn.Failure)
+			assert.Equal(t, tc.answer, turn.Answer)
 			eventuallyTrue(t, "the exit of the helper", helper.IsStopped)
 		})
 	}
@@ -793,18 +835,35 @@ func TestSideChatHidesTheChatsOfAnotherUser(t *testing.T) {
 	f.awaitEnd("turn")
 
 	f.svc.SetRegisteredBy(userid.MustNew("user-2"))
-	caller := channel.NewCaller(userid.MustNew("user-2"), mustScopes("agent:read agent:write file:read").Close())
-	caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	seedAgent(t, f.svc, "source-2")
+	seedSideChatAgentCreation(t, f.svc, "source-2", "user-2", f.svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
+	f.caller = channel.NewCaller(userid.MustNew("user-2"), mustScopes("agent:read agent:write file:read worker:read").Close())
+	f.caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	nextChange := f.watchChanges(f.caller)
 
-	watch := f.callAs(caller, rpc.WorkerAgentServiceWatchSideChatProcedure, &v1.WatchSideChatRequest{ChatId: "chat"})
+	watch := f.callAs(f.caller, rpc.WorkerAgentServiceWatchSideChatProcedure, &v1.WatchSideChatRequest{ChatId: "chat"})
 	frames := watch.streamsSnapshot()
 	require.Len(t, frames, 1)
 	assert.EqualValues(t, codes.NotFound, frames[0].GetError().GetCode())
-	list := decodeResponse(t, f.callAs(caller, rpc.WorkerAgentServiceListSideChatsProcedure, &v1.ListSideChatsRequest{}), &v1.ListSideChatsResponse{})
-	assert.Empty(t, list.GetChats())
-	requireOK(t, f.callAs(caller, rpc.WorkerAgentServiceStopSideChatProcedure, &v1.StopSideChatRequest{ChatId: "chat", TurnId: "turn"}))
-	requireOK(t, f.callAs(caller, rpc.WorkerAgentServiceDeleteSideChatProcedure, &v1.DeleteSideChatRequest{ChatId: "chat"}))
+	assert.Empty(t, f.list(&v1.ListSideChatsRequest{}).GetChats())
+	ask := followUp("chat", "turn-2", "question")
+	ask.AgentId = "source-2"
+	f.refused(ask, codes.NotFound, "side chat not found")
+	assert.Equal(t, 1, f.count("side_chat_turns"))
+	f.stop("chat", "turn")
+	f.delete("chat")
 	assert.Equal(t, 1, f.count("side_chats"))
+
+	// The same user and agent can ask in a new chat. Its event is the first one, so the refused question and
+	// the delete published nothing.
+	own := firstQuestion("chat-2", "turn-3", "question")
+	own.AgentId = "source-2"
+	f.mustAsk(own)
+	assert.True(t, proto.Equal(&v1.SideChatChanged{ChatId: "chat-2", WorkspaceId: "ws-1"}, nextChange()))
+	helper, _ = f.nextHelper()
+	assert.EqualValues(t, 2, f.starts.Load(), "the refused question started no helper")
+	helper.answer(t, "answer")
+	assert.True(t, proto.Equal(&v1.SideChatChanged{ChatId: "chat-2", WorkspaceId: "ws-1"}, nextChange()))
 }
 
 func TestSideChatLimits(t *testing.T) {
@@ -843,12 +902,19 @@ func TestSideChatSurvivesItsCaller(t *testing.T) {
 	f := newSideChatFixture(t)
 	lifetime, disconnect := context.WithCancel(t.Context())
 	f.caller.ChannelLifetime = channel.NewChannelLifetime(lifetime)
-	f.mustAsk(firstQuestion("chat", "turn", "question"))
+	// A channel gives its context to each handler, so the disconnect ends the context of the ask also.
+	payload, err := proto.Marshal(firstQuestion("chat", "turn", "question"))
+	require.NoError(t, err)
+	asked := newTestWriter()
+	dispatchTestRequest(f.d, lifetime, f.caller, &v1.InnerRpcRequest{Method: rpc.WorkerAgentServiceAskSideChatProcedure, Payload: payload}, asked)
+	requireOK(t, asked)
 	helper, _ := f.nextHelper()
 	watch := f.watch("chat")
 	watch.await(t, "the first snapshot", func(c *v1.SideChat) bool { return len(c.GetTurns()) == 1 })
 	disconnect()
 	awaitSignal(t, watch.done, "the watch did not end with its channel")
+	// The state alone cannot prove it, because a complete answer wins against a stop at the same time.
+	require.NoError(t, helper.launch.Err(), "the disconnect stopped the run")
 	helper.answer(t, "answer")
 	turn := f.awaitEnd("turn")
 	assert.Equal(t, sideChatAnswered, turn.State)
@@ -875,17 +941,81 @@ func TestSideChatDeleteDuringAnAnswer(t *testing.T) {
 	f.delete("chat")
 }
 
-// blockedSideChatWriter never accepts a frame.
+func TestSideChatCleanupTellsTheOpenPages(t *testing.T) {
+	t.Parallel()
+	f := newSideChatFixture(t)
+	f.seedChat("expired", "ws-1", "2026-11-01T00:00:00.000Z", "", "question", "answer")
+	f.seedChat("recent", "ws-1", "2026-12-20T00:00:00.000Z", "", "question", "answer")
+	// A Worker can hold the side chats of a previous owner. Their events must not reach the present one.
+	f.seedChat("foreign", "ws-2", "2026-11-01T00:00:00.000Z", "", "question", "answer")
+	_, err := f.svc.DB.ExecContext(t.Context(), "UPDATE side_chats SET user_id = 'user-2' WHERE id = 'foreign'")
+	require.NoError(t, err)
+	nextChange := f.watchChanges(directOwnerCaller(t, "agent:read worker:read"))
+	expired, recent := f.watch("expired"), f.watch("recent")
+	for _, watch := range []sideChatWatch{expired, recent} {
+		watch.await(t, "the first snapshot", func(c *v1.SideChat) bool { return len(c.GetTurns()) == 2 })
+	}
+
+	runCleanupWithSearch(t.Context(), f.svc.DB, f.svc.InputQueue, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), nil, nil, nil, f.svc.SideChatExpired)
+
+	endedWithNotFound := func(watch sideChatWatch) {
+		t.Helper()
+		awaitSignal(t, watch.done, "the watch of a deleted chat did not end")
+		frames := watch.writer.streamsSnapshot()
+		require.Len(t, frames, 2, "the first snapshot and the end")
+		assert.EqualValues(t, codes.NotFound, frames[1].GetError().GetCode())
+	}
+	endedWithNotFound(expired)
+	assert.True(t, proto.Equal(&v1.SideChatChanged{ChatId: "expired", WorkspaceId: "ws-1", Deleted: true}, nextChange()))
+	assert.Equal(t, 1, f.count("side_chats"))
+
+	// The event of the recent chat is the next one, so the cleanup published nothing else to this user.
+	f.delete("recent")
+	assert.True(t, proto.Equal(&v1.SideChatChanged{ChatId: "recent", WorkspaceId: "ws-1", Deleted: true}, nextChange()))
+	endedWithNotFound(recent)
+}
+
+// blockedSideChatWriter accepts no frame until release closes. A nil release never does.
 type blockedSideChatWriter struct {
 	*testResponseWriter
 	reached chan struct{}
+	release chan struct{}
 	once    sync.Once
 }
 
-func (w *blockedSideChatWriter) SendStream(ctx context.Context, _ *v1.InnerStreamMessage) error {
+func (w *blockedSideChatWriter) SendStream(ctx context.Context, frame *v1.InnerStreamMessage) error {
 	w.once.Do(func() { close(w.reached) })
-	<-ctx.Done()
-	return ctx.Err()
+	select {
+	case <-w.release:
+		return w.testResponseWriter.SendStream(ctx, frame)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestSideChatKeepsThePartialAnswerOfAnExitedHelper(t *testing.T) {
+	t.Parallel()
+	f := newSideChatFixture(t)
+	f.mustAsk(firstQuestion("chat", "turn", "question"))
+	helper, _ := f.nextHelper()
+	helper.write("first part, ")
+	held := &blockedSideChatWriter{testResponseWriter: newTestWriter(), reached: make(chan struct{}), release: make(chan struct{})}
+	watch := sideChatWatch{writer: held.testResponseWriter, done: f.watchOn(held, "chat")}
+	awaitSignal(t, held.reached, "the watch sent nothing")
+	helper.write("second part")
+	helper.Stop()
+
+	// The run does not wait for the watch.
+	stored := f.awaitEnd("turn")
+	assert.Equal(t, sideChatFailed, stored.State)
+	assert.Equal(t, sideChatFailedExit, stored.Failure)
+	assert.Equal(t, "first part, second part", stored.Answer)
+
+	close(held.release)
+	shown := lastTurn(watch.await(t, "the last snapshot", func(c *v1.SideChat) bool { return lastTurn(c).GetState() != sideChatRunning }))
+	assert.Equal(t, sideChatFailed, shown.GetState())
+	assert.Equal(t, sideChatFailedExit, shown.GetFailure())
+	assert.Equal(t, "first part, second part", shown.GetAnswer())
 }
 
 func TestSideChatWatch(t *testing.T) {
@@ -969,6 +1099,43 @@ func TestFitSideChatSnapshot(t *testing.T) {
 	unlimited := event()
 	fitSideChatSnapshot(unlimited, 0)
 	assert.Equal(t, []string{long, "short", long, long}, answers(unlimited))
+}
+
+func TestSideChatWatchFitsTheBudgetOfItsWriter(t *testing.T) {
+	t.Parallel()
+	f := newSideChatFixture(t)
+	long := strings.Repeat("x", 4000)
+	f.seedChat("chat", "ws-1", "2026-12-01T00:00:00.000Z", "", "question", long)
+	_, err := f.svc.DB.ExecContext(t.Context(), `INSERT INTO side_chat_turns(id, chat_id, ordinal, agent_id, agent_provider, question, answer, state, asked_at)
+		SELECT 'third', chat_id, 3, agent_id, agent_provider, question, answer, state, asked_at FROM side_chat_turns WHERE ordinal = 2`)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		budget int
+		want   []string
+	}{
+		{5000, []string{sideChatAnswerTooLarge, sideChatAnswerTooLarge, long}},
+		{0, []string{long, long, long}},
+	} {
+		t.Run(fmt.Sprintf("budget %d", tc.budget), func(t *testing.T) {
+			writer := newTestWriter()
+			done := f.watchOn(&budgetedWatchWriter{testResponseWriter: writer, budget: tc.budget}, "chat")
+			eventuallyTrue(t, "the first frame", func() bool { return len(writer.streamsSnapshot()) > 0 })
+			frame := writer.streamsSnapshot()[0]
+			require.Nil(t, frame.GetError())
+			if tc.budget > 0 {
+				assert.LessOrEqual(t, len(frame.GetPayload()), tc.budget)
+			}
+			chat, _ := replaySideChat(t, writer)
+			var answers []string
+			for _, turn := range chat.GetTurns() {
+				answers = append(answers, turn.GetAnswer())
+			}
+			assert.Equal(t, tc.want, answers)
+			writer.deliverStreamRequest(nil, true)
+			awaitSignal(t, done, "the watch ignored its cancel")
+		})
+	}
 }
 
 func TestValidPrefix(t *testing.T) {
@@ -1097,9 +1264,12 @@ func TestSideChatListShowsEachSourceWithoutItsQuotes(t *testing.T) {
 	}
 }
 
-func TestSideChatPublishesItsChanges(t *testing.T) {
-	t.Parallel()
-	f := newSideChatFixture(t)
+// watchChanges subscribes caller to the private events of the Worker. The function that it returns waits for
+// the next SideChatChanged event. The event arrives on another goroutine after the reply of its call, so an
+// empty channel does not show that a call published nothing. The events keep their order, so a later known
+// event shows it.
+func (f *sideChatFixture) watchChanges(caller channel.Caller) (next func() *v1.SideChatChanged) {
+	f.t.Helper()
 	booted, signals := make(chan struct{}), make(chan *v1.SideChatChanged, 16)
 	writer := &syncBroadcastInspectWriter{testResponseWriter: newTestWriter(), onStream: func(frame *v1.InnerStreamMessage) {
 		var event v1.WorkerPrivateEvent
@@ -1114,25 +1284,25 @@ func TestSideChatPublishesItsChanges(t *testing.T) {
 		}
 	}}
 	payload, err := proto.Marshal(&v1.WatchWorkerPrivateEventsRequest{})
-	require.NoError(t, err)
+	require.NoError(f.t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	caller := directOwnerCaller(t, "agent:read worker:read")
 	go func() {
 		defer close(done)
 		f.d.DispatchWith(ctx, caller, &v1.InnerRpcRequest{Method: rpc.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, Payload: payload}, writer)
 	}()
-	t.Cleanup(func() { cancel(); <-done })
-	testutil.Receive(t, booted, "the bootstrap")
-	next := func() *v1.SideChatChanged {
-		select {
-		case signal := <-signals:
-			return signal
-		case <-testutil.WallClockContext(t).Done():
-			t.Fatal("no SideChatChanged event")
-			return nil
-		}
+	f.t.Cleanup(func() { cancel(); <-done })
+	testutil.Receive(f.t, booted, "the bootstrap")
+	return func() *v1.SideChatChanged {
+		f.t.Helper()
+		return testutil.Receive(f.t, signals, "a SideChatChanged event")
 	}
+}
+
+func TestSideChatPublishesItsChanges(t *testing.T) {
+	t.Parallel()
+	f := newSideChatFixture(t)
+	next := f.watchChanges(directOwnerCaller(t, "agent:read worker:read"))
 	f.mustAsk(firstQuestion("chat", "turn", "question"))
 	assert.True(t, proto.Equal(&v1.SideChatChanged{ChatId: "chat", WorkspaceId: "ws-1"}, next()))
 	helper, _ := f.nextHelper()
@@ -1141,7 +1311,11 @@ func TestSideChatPublishesItsChanges(t *testing.T) {
 	f.delete("chat")
 	assert.True(t, proto.Equal(&v1.SideChatChanged{ChatId: "chat", WorkspaceId: "ws-1", Deleted: true}, next()))
 	f.delete("chat")
-	assert.Empty(t, signals, "the delete of an absent chat publishes nothing")
+	f.mustAsk(firstQuestion("chat-2", "turn-2", "question"))
+	assert.True(t, proto.Equal(&v1.SideChatChanged{ChatId: "chat-2", WorkspaceId: "ws-1"}, next()), "the delete of an absent chat publishes nothing")
+	helper, _ = f.nextHelper()
+	helper.answer(t, "answer")
+	f.awaitEnd("turn-2")
 }
 
 func sideChatTestRegistry(t *testing.T, start agent.StartFunc) *agent.Registry {

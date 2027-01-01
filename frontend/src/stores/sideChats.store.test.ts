@@ -109,8 +109,36 @@ describe('createSideChatsStore', () => {
     expect(f.store.get(id)!.sent).toBeUndefined()
     await acceptQuestion(f)
     expect(f.store.get(id)!.sent).toBeUndefined()
-    await failQuestion(f, lostError)
-    expect(f.store.get(id)!.sent).toBeUndefined()
+  })
+
+  it.each([
+    ['before the snapshot that holds the turn', true],
+    ['after the snapshot that holds the turn', false],
+  ])('needs no retry when the reply is lost %s', async (_name, lostFirst) => {
+    const id = await askedChat(f)
+    const watch = f.openWatches()[0]!
+    const first = { id: f.ask.mock.calls[0]![1].turnId, question: 'first' }
+    watch.handlers.onEvent(sideChatSnapshot(id, selectionSource, first))
+    f.store.setQuestion(id, 'second')
+    f.store.ask(id)
+    const second = { id: f.ask.mock.calls[1]![1].turnId, question: 'second' }
+    const showTurn = () => watch.handlers.onEvent(sideChatSnapshot(id, selectionSource, first, second))
+
+    if (lostFirst) {
+      await failQuestion(f, lostError)
+      expect(f.store.get(id)!.sent!.state).toBe('unknown')
+      showTurn()
+    }
+    else {
+      showTurn()
+      expect(f.store.get(id)!.sent).toBeUndefined()
+      await failQuestion(f, lostError)
+    }
+
+    expect(f.store.get(id)).toMatchObject({ question: '', sent: undefined, failure: undefined })
+    expect(f.store.get(id)!.chat!.turns.map(turn => turn.question)).toEqual(['first', 'second'])
+    f.store.retry(id)
+    expect(f.ask).toHaveBeenCalledTimes(2)
   })
 
   it('repeats a failed turn without the unsent text', async () => {
@@ -255,6 +283,28 @@ describe('createSideChatsStore', () => {
     expect(hasUnsentText(f.store.get('saved')!)).toBe(true)
     f.store.observe('worker', 'saved')
     expect(f.openWatches()).toHaveLength(1)
+  })
+
+  it('watches a chat that the tab shows after the reply to its first question was lost', async () => {
+    const id = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+    f.store.setQuestion(id, 'first')
+    f.store.ask(id)
+    const { turnId } = f.ask.mock.calls[0]![1]
+    await failQuestion(f, lostError)
+    expect(f.store.get(id)).toMatchObject({ saved: false, sent: { state: 'unknown' } })
+
+    // The list of the Worker has the chat, so the Worker accepted the question.
+    f.store.observe('worker', id)
+    expect(f.store.get(id)).toMatchObject({ saved: true, workerId: 'worker' })
+    expect(f.openWatches().map(({ workerId, chatId }) => ({ workerId, chatId }))).toEqual([{ workerId: 'worker', chatId: id }])
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(id, selectionSource, { id: turnId, question: 'first', answer: 'One.' }))
+    expect(f.store.get(id)).toMatchObject({ sent: undefined, chat: { turns: [{ id: turnId, answer: 'One.' }] } })
+
+    // The Worker holds the chat, so the next question does not create it again, also after the card closed.
+    f.store.close(id)
+    f.store.setQuestion(id, 'second')
+    expect(f.store.ask(id)).toBe(true)
+    expect(f.ask.mock.calls[1]![1].create).toBeUndefined()
   })
 
   it('shows a card only in the workspace where it opened', () => {

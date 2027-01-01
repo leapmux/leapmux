@@ -23,6 +23,9 @@ export const header = style({
 
 export const title = style({ margin: 0, fontSize: 'var(--text-6)', fontWeight: 600, marginInlineEnd: 'auto' })
 
+/** On a narrow tab, the title gets a line of its own above the search and the scope. */
+export const titleNarrow = style({ flexBasis: '100%' })
+
 export const search = style({
   height: '28px',
   minWidth: '8rem',
@@ -34,6 +37,8 @@ export const search = style({
   color: 'var(--foreground)',
   fontSize: 'var(--text-8)',
 })
+
+export const searchNarrow = style({ flex: '1 1 0' })
 
 /** The list and the detail. A narrow tab shows one of them over the whole area. */
 export const panes = style({

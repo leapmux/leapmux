@@ -1,7 +1,7 @@
 import type { Component, JSX } from 'solid-js'
 import type { FileReview } from './fileReview'
 import type { FileSideChat, FileViewerComments, InlineComposerState, SideChatPlace } from './fileViewerComments'
-import type { DiffSourceMode, GitVersionRead, ViewerSource } from './fileViewerSource'
+import type { DiffSourceMode, GitVersionRead, ReadFailure, ViewerSource } from './fileViewerSource'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff } from './versionDiff'
 import type { FileAttachment } from '~/components/chat/attachments'
@@ -482,6 +482,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     totalSize,
     viewMode,
     error,
+    workingFailure,
     loading,
     gitModeContent,
     showAnyway,
@@ -790,13 +791,19 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     ? !loading() && !error() && !shouldShowUnsupported() && (totalSize() > 0 || isTruncated())
     : gitVersionTruncated()
 
-  /** The reason that the read of a ref or diff mode failed, or undefined. */
-  const gitReadFailure = (): string | undefined => {
+  /** Why the version that the view shows cannot be read, or undefined when it loads or shows. */
+  const shownReadFailure = (): ReadFailure | undefined => {
+    if (isWorkingMode())
+      return workingFailure() ?? undefined
     const loaded = gitModeContent()
     return loaded?.kind === 'failed'
-      ? loaded.message
+      ? loaded
       : undefined
   }
+  /** The reason that the read of a ref or diff mode failed, or undefined. */
+  const gitReadFailure = (): string | undefined => isWorkingMode()
+    ? undefined
+    : shownReadFailure()?.message
 
   const showToolbar = () => fileViewModeValue() !== undefined
   const showFileActions = () => isWorkingMode()
@@ -1376,6 +1383,9 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     finishReviewJump(jump)
   }
 
+  /** Whether the viewer could not read the version, and the next read can succeed. */
+  const isReadRepeated = () => shownReadFailure()?.transient === true
+
   // Handle imperative jumps to a comment or to a side chat, restoring
   // the matching sub-view/ref mode and waiting for readiness before scrolling.
   createEffect(() => {
@@ -1387,22 +1397,27 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       finishReviewJump(jump)
       return
     }
-    // A version that nobody can read has no card to wait for.
-    if (jump.target.kind === 'sideChat' && !isWorkingMode() && gitReadFailure() !== undefined) {
-      completeReviewJump(jump, true)
-      return
-    }
-    // The mode of the jump can arrive after the jump. A side chat shows only in its own version, so it waits.
-    if (jump.target.kind === 'sideChat' && (target.case === 'fileDiff' || target.case === 'fileLines')
-      && target.value.diffBase !== 'reviewed-vs-working' && !sinceReviewChosen() && currentDiffBaseString() !== target.value.diffBase) {
-      return
+    const isSideChat = jump.target.kind === 'sideChat'
+    if (isSideChat && !sinceReviewChosen()) {
+      // The mode of the jump can arrive after the jump. A side chat shows only in its own version, so it waits.
+      // A jump to a quote always shows the working file.
+      const ownBase = target.case === 'fileDiff' || target.case === 'fileLines' ? target.value.diffBase : 'working'
+      if (ownBase !== 'reviewed-vs-working' && currentDiffBaseString() !== ownBase)
+        return
     }
     if (target.case === 'fileDiff') {
       if (target.value.diffBase === 'reviewed-vs-working') {
         const rev = props.review
+        // The branch of the checkout can load after the jump. An archived workspace has no review, and neither has a
+        // folder that is no checkout now. Git then cannot read the diff of the branch, which the jump opens first.
+        // A known checkout always gets its review, also when its chosen base branch is gone.
+        const isCheckoutGone = props.selectionCheckout === undefined
+          && currentDiffBaseString() === 'merge-base-vs-working' && shownReadFailure()?.transient === false
+        if (isSideChat && !rev && !props.workspaceArchived && !isCheckoutGone)
+          return
         if (rev && !rev.marksSettled())
           return
-        if (jump.target.kind === 'sideChat' && rev?.state() !== 'changed') {
+        if (isSideChat && rev?.state() !== 'changed') {
           completeReviewJump(jump, true)
           return
         }
@@ -1427,8 +1442,8 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         setSinceReviewChosen(false)
         return
       }
-      // A file without a diff, such as a binary one, never shows a diff.
-      const withoutDiff = jump.target.kind === 'sideChat' && !diffLoading() && viewerDiff().status === 'none'
+      // A file without a diff, such as a binary one or one that nobody can read, never shows a diff.
+      const withoutDiff = isSideChat && !diffLoading() && viewerDiff().status === 'none' && !isReadRepeated()
       if (!withoutDiff && (!shownDiff() || gitModePending() || !diffReadiness.measurable()))
         return
       completeReviewJump(jump, true)
@@ -1441,8 +1456,12 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       }
       const isRefReady = refVersion()?.version !== undefined && !gitModePending()
       const isWorkingReady = isWorkingMode() && !loading() && content() !== null
-      if (!isWorkingReady && !isRefReady)
+      if (!isWorkingReady && !isRefReady) {
+        // A version that nobody can read has no card to wait for.
+        if (isSideChat && versionSettled() && !isReadRepeated())
+          completeReviewJump(jump, true)
         return
+      }
 
       if (target.case === 'fileLines') {
         if (isHtmlExt(ext()) && presentation() === 'preview') {

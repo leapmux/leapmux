@@ -1,5 +1,6 @@
 import type { FileDiffMetadata } from '@pierre/diffs'
 import type { PlainDiffSource, StructuredHunksToFileDiffParams } from './pierreDiffMetadata'
+import type { PierreDiffLine } from '~/lib/pierreSurface'
 import { stripAnsiPrefix } from '~/lib/ansiControls'
 import {
   formatPierrePlainLine,
@@ -59,6 +60,35 @@ export type PlainDiffLayout
 export interface PlainDiffLayoutOptions {
   /** Truncate lines at `PIERRE_TOKENIZE_MAX_LINE_LENGTH` (default `true`). Set `false` when Pierre is permanently unavailable. */
   cutLongLines?: boolean
+  /** The lines that must show. A collapsed gap that holds one opens, as `FileDiff.revealLine` of Pierre opens it. */
+  revealLines?: readonly PierreDiffLine[] | undefined
+}
+
+/** How many more lines of a collapsed gap show after each step that opens it. */
+export const GAP_EXPAND_STEP = 10
+
+/**
+ * How many lines of a collapsed gap of `count` lines show at its start and at its end, so that the line at each of
+ * `offsets` shows. The gap opens from its closer end, and from its start only when it ends the file.
+ */
+function openedGapEnds(count: number, offsets: readonly number[], endsFile: boolean): { fromStart: number, fromEnd: number } {
+  if (count <= PIERRE_COLLAPSED_CONTEXT_THRESHOLD)
+    return { fromStart: count, fromEnd: 0 }
+  let fromStart = 0
+  let fromEnd = 0
+  for (const offset of offsets) {
+    if (offset < fromStart || offset >= count - fromEnd)
+      continue
+    const startDistance = offset - fromStart + 1
+    const endDistance = count - fromEnd - offset
+    if (endsFile || startDistance <= endDistance)
+      fromStart += startDistance + GAP_EXPAND_STEP
+    else
+      fromEnd += endDistance + GAP_EXPAND_STEP
+  }
+  return fromStart + fromEnd >= count
+    ? { fromStart: count, fromEnd: 0 }
+    : { fromStart, fromEnd }
 }
 
 function stripTrailingLf(raw: string): string {
@@ -127,8 +157,8 @@ function projectDiffToPlainLayout(
       unifiedItems.push(sep)
   }
 
-  const pushContextRow = (delIndex: number, delNum: number, addIndex: number, addNum: number): void => {
-    const after = makeLineSlot(source.readAdditionLine(addIndex), addNum, 'context')
+  const pushContextRow = (raw: string, delNum: number, addNum: number): void => {
+    const after = makeLineSlot(raw, addNum, 'context')
     const alternateLineNumber = String(delNum)
     if (isSplit) {
       splitItems.push({
@@ -159,24 +189,32 @@ function projectDiffToPlainLayout(
     count: number,
     delStartIndex: number,
     delStartNum: number,
-    addStartIndex: number,
     addStartNum: number,
     edge: { first: boolean, last: boolean },
   ): void => {
     if (count <= 0)
       return
-    if (!source.isPartial && count <= PIERRE_COLLAPSED_CONTEXT_THRESHOLD) {
-      for (let k = 0; k < count; k++)
-        pushContextRow(delStartIndex + k, delStartNum + k, addStartIndex + k, addStartNum + k)
+    const offsets = (options?.revealLines ?? [])
+      .map(({ side, lineNumber }) => lineNumber - (side === 'deletions' ? delStartNum : addStartNum))
+      .filter(offset => offset >= 0 && offset < count)
+    // Nobody knows the lines of a gap in a partial diff.
+    const { fromStart, fromEnd } = source.isPartial
+      ? { fromStart: 0, fromEnd: 0 }
+      : openedGapEnds(count, offsets, edge.last)
+    const pushRows = (from: number, until: number) => {
+      for (let k = from; k < until; k++)
+        pushContextRow(source.readDeletionLine(delStartIndex + k), delStartNum + k, addStartNum + k)
     }
-    else {
-      pushSeparator(count, edge.first, edge.last)
-      nextUnifiedIndex += count
+    pushRows(0, fromStart)
+    const collapsed = count - fromStart - fromEnd
+    if (collapsed > 0) {
+      pushSeparator(collapsed, edge.first, edge.last)
+      nextUnifiedIndex += collapsed
     }
+    pushRows(count - fromEnd, count)
   }
 
   let endDelIndex = 0
-  let endAddIndex = 0
   let endDelNum = 1
   let endAddNum = 1
 
@@ -197,7 +235,6 @@ function projectDiffToPlainLayout(
       hunk.collapsedBefore,
       delIndex - hunk.collapsedBefore,
       delNum - hunk.collapsedBefore,
-      addIndex - hunk.collapsedBefore,
       addNum - hunk.collapsedBefore,
       { first: hunkIndex === 0, last: false },
     )
@@ -208,7 +245,7 @@ function projectDiffToPlainLayout(
 
       if (block.type === 'context') {
         for (let i = 0; i < block.lines; i++)
-          pushContextRow(delIndex + i, delNum + i, addIndex + i, addNum + i)
+          pushContextRow(source.readAdditionLine(addIndex + i), delNum + i, addNum + i)
         delIndex += block.lines
         addIndex += block.lines
         delNum += block.lines
@@ -298,7 +335,6 @@ function projectDiffToPlainLayout(
     }
 
     endDelIndex = delIndex
-    endAddIndex = addIndex
     endDelNum = delNum
     endAddNum = addNum
   }
@@ -314,7 +350,7 @@ function projectDiffToPlainLayout(
     const trailing = addRemaining > 0 && delRemaining > 0 && addRemaining === delRemaining
       ? addRemaining
       : 0
-    pushCollapsedGap(trailing, endDelIndex, endDelNum, endAddIndex, endAddNum, { first: false, last: true })
+    pushCollapsedGap(trailing, endDelIndex, endDelNum, endAddNum, { first: false, last: true })
   }
 
   return isSplit
@@ -360,7 +396,7 @@ export function buildPlainDiffLayoutFromHunks(
   options?: PlainDiffLayoutOptions,
 ): PlainDiffLayout {
   return projectDiffToPlainLayout(
-    buildPlainDiffSourceFromHunks(params, PIERRE_COLLAPSED_CONTEXT_THRESHOLD),
+    buildPlainDiffSourceFromHunks(params),
     view,
     options,
   )

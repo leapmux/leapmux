@@ -13,7 +13,7 @@ export function PaneSplitter(props: {
   'min': number
   'max': number
   'onWidthChange': (width: number) => void
-  /** The user chose a width. A drag reports it once, at its end. */
+  /** The user changed the width. A drag reports the last width once, at its end. */
   'onCommit': (width: number) => void
 }): JSX.Element {
   const drag = useWindowPointerDrag()
@@ -23,15 +23,22 @@ export function PaneSplitter(props: {
     const startX = event.clientX
     const startWidth = props.width
     let latest = startWidth
+    let changed = false
     drag.start({
       onMove: (move) => {
         const next = clamp(startWidth + move.clientX - startX, props.min, props.max)
         if (next !== latest) {
           latest = next
+          changed = true
           props.onWidthChange(next)
         }
       },
-      onUp: () => props.onCommit(latest),
+      onUp: () => {
+        // `width` can be less than the saved width, because a narrow tab limits it. A drag that
+        // changed nothing must not replace the saved width with the limited one.
+        if (changed)
+          props.onCommit(latest)
+      },
       coalesce: true,
     })
   }

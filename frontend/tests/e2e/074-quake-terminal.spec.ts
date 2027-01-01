@@ -692,6 +692,8 @@ test.describe('Quake-mode terminal', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
     await expect(visibleOnly(agentTabs(page))).toHaveCount(2)
+    // The position keys need the final order of the tabs. It groups them by folder, which the Worker reports later.
+    await expect(visibleOnly(page.getByTestId('tab-tree-directory-group'))).toHaveCount(2)
 
     await page.keyboard.press('Alt+Digit1')
     await toggleQuake(page)

@@ -51,6 +51,11 @@ export interface SideChatsTabViewProps {
   /** The chat that the button of a card asked for. A new `nonce` asks again. */
   target?: (SideChatRef & { nonce: number }) | null | undefined
   onTargetConsumed?: ((nonce: number) => void) | undefined
+  /**
+   * The user selected another chat, or none. It runs before the selection changes. It does not run for a restore
+   * from the history, or for a `target` of a tab that shows no chat.
+   */
+  onSelectionChange?: ((next: SideChatRef | undefined) => void) | undefined
   onRegisterHistoryHandle?: ((handle: SideChatsHistoryHandle) => (() => void) | void) | undefined
 }
 
@@ -85,8 +90,8 @@ export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
     return ref && store?.get(ref.chatId)
   })
 
-  /** Selects a chat after the user agreed to lose the unsent text of the one before. */
-  const select = (next: SideChatRef | undefined) => {
+  /** Calls `apply` to show another chat, after the user agreed to lose the unsent text of the one before. */
+  const replaceSelection = (next: SideChatRef | undefined, apply: () => void) => {
     const current = untrack(selected)
     if (sameSideChat(current, next))
       return
@@ -94,13 +99,19 @@ export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
     // The text of a chat with a card stays in that card, so only a chat of this tab alone can lose it.
     if (current && held && !held.card && hasUnsentText(held)) {
       store!.guard(current.chatId, () => {
-        state.setSelected(next)
+        apply()
         store!.remove(current.chatId)
       })
       return
     }
-    state.setSelected(next)
+    apply()
   }
+  const select = (next: SideChatRef | undefined) => replaceSelection(next, () => {
+    // The history captures the chat that the user leaves, so it must run before the selection changes.
+    untrack(() => props.onSelectionChange)?.(next)
+    state.setSelected(next)
+  })
+  const selectUnreported = (next: SideChatRef | undefined) => replaceSelection(next, () => state.setSelected(next))
   const open = (ref: SideChatRef) => {
     select(ref)
     if (narrow())
@@ -125,22 +136,26 @@ export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
     })
   }))
 
-  createEffect(on(() => props.target?.nonce, (nonce) => {
-    const target = untrack(() => props.target)
-    if (nonce === undefined || !target)
-      return
-    select({ workerId: target.workerId, chatId: target.chatId })
-    props.onTargetConsumed?.(nonce)
-  }))
-
+  // This must come before the effect for the target: the history then captures the tab before the target applies.
   onMount(() => {
     const release = props.onRegisterHistoryHandle?.({
       capture: () => ({ kind: 'side-chats', chat: untrack(selected) }),
-      restore: ({ chat }) => select(chat),
+      restore: ({ chat }) => selectUnreported(chat),
     })
     if (release)
       onCleanup(release)
   })
+
+  createEffect(on(() => props.target?.nonce, (nonce) => {
+    const target = untrack(() => props.target)
+    if (nonce === undefined || !target)
+      return
+    // Back must not stop at the tab without a chat, because the user asked for this one. The history entry of the
+    // tab captures the chat when the user leaves.
+    const show = untrack(selected) ? select : selectUnreported
+    show({ workerId: target.workerId, chatId: target.chatId })
+    props.onTargetConsumed?.(nonce)
+  }))
 
   // One row takes part in the Tab order, and the arrow keys move the focus between the rows.
   const [focusedKey, setFocusedKey] = createSignal<string>()
@@ -256,10 +271,11 @@ export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
     <section ref={root} class={css.root} aria-label="Side Chats" data-testid="side-chats-tab">
       <Show when={!narrow() || !selected()}>
         <header class={css.header}>
-          <h2 class={css.title}>Side Chats</h2>
+          <h2 class={css.title} classList={{ [css.titleNarrow]: narrow() }}>Side Chats</h2>
           <input
             type="search"
             class={css.search}
+            classList={{ [css.searchNarrow]: narrow() }}
             aria-label="Search side chats"
             placeholder="Search side chats…"
             value={state.query()}

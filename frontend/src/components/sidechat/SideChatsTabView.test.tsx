@@ -13,7 +13,7 @@ import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
 import { ListSideChatsResponseSchema, SideChatSummarySchema, SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { SideChatsContext } from '~/stores/sideChats.store'
 import { flush } from '~/test-support/async'
-import { codeSource, deletedError, selectionSource, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { codeSource, deletedError, failQuestion, lostError, selectionSource, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { reportSideChatsChanged } from './sideChatCatalog'
 import { SideChatHostContext } from './sideChatHost'
 import { SideChatsTabView } from './SideChatsTabView'
@@ -37,6 +37,8 @@ describe('SideChatsTabView', () => {
   const [target, setTarget] = createSignal<(SideChatRef & { nonce: number }) | null>(null)
   const showSource = vi.fn()
   const consumed = vi.fn()
+  /** Each selection that the view reported, and the chat that the history captured during the report. */
+  let reported: { departing: string | undefined, next: string | undefined }[]
   const list = vi.spyOn(workerAgent, 'listSideChats')
   const remove = vi.spyOn(workerAgent, 'deleteSideChat')
 
@@ -57,6 +59,7 @@ describe('SideChatsTabView', () => {
     setWorkers([IMAC, MINI, NAS])
     setTarget(null)
     handle = undefined
+    reported = []
     vi.clearAllMocks()
     saved = {
       'worker': [chat('a', 'Can this overflow?', 4000), chat('b', 'Is the test wrong?', 2000, { source: selectionSource })],
@@ -89,6 +92,7 @@ describe('SideChatsTabView', () => {
               workspaceId="ws-1"
               target={target()}
               onTargetConsumed={consumed}
+              onSelectionChange={next => reported.push({ departing: handle!.capture().chat?.chatId, next: next?.chatId })}
               onRegisterHistoryHandle={(next) => { handle = next }}
             />
           </SideChatsContext.Provider>
@@ -203,6 +207,22 @@ describe('SideChatsTabView', () => {
     expect(screen.queryByTestId('side-chats-show-source')).not.toBeInTheDocument()
   })
 
+  it('shows the answer to a first question whose reply was lost, without Retry', async () => {
+    const id = f.store.open({ source: codeSource, placement: { kind: 'floating', anchorRect: undefined, dialog: undefined } })
+    f.store.setQuestion(id, 'Lost reply?')
+    f.store.ask(id)
+    await failQuestion(f, lostError)
+    saved.worker = [chat(id, 'Lost reply?', 5000, { lastTurnState: SideChatTurnState.RUNNING })]
+    await mount()
+    fireEvent.click(row('Lost reply?'))
+    f.openWatches().find(watch => watch.chatId === id)!.handlers.onEvent(
+      sideChatSnapshot(id, codeSource, { id: f.ask.mock.calls[0]![1].turnId, question: 'Lost reply?', answer: 'Here it is.' }),
+    )
+    await waitFor(() => expect(screen.getByTestId('side-chat-answer')).toHaveTextContent('Here it is.'))
+    expect(screen.queryByTestId('side-chat-retry')).not.toBeInTheDocument()
+    expect(f.ask).toHaveBeenCalledOnce()
+  })
+
   it('asks before another chat replaces one with unsent text', async () => {
     await mount()
     fireEvent.click(row('Can this'))
@@ -287,6 +307,71 @@ describe('SideChatsTabView', () => {
     expect(row('Can this')).toHaveAttribute('aria-current', 'true')
     handle!.restore({ kind: 'side-chats' })
     expect(row('Can this')).not.toHaveAttribute('aria-current')
+  })
+
+  it('reports each selection before it changes, so that the history captures the earlier chat', async () => {
+    await mount()
+    fireEvent.click(row('Can this'))
+    expect(reported).toEqual([{ departing: undefined, next: 'a' }])
+    fireEvent.click(row('Which handler?'))
+    expect(reported.slice(1)).toEqual([{ departing: 'a', next: 'c' }])
+    fireEvent.click(row('Which handler?'))
+    expect(reported).toHaveLength(2)
+    setTarget({ workerId: 'worker', chatId: 'b', nonce: 1 })
+    expect(reported.slice(2)).toEqual([{ departing: 'c', next: 'b' }])
+  })
+
+  it('does not report the target of a tab without a chat, which the user never saw empty', async () => {
+    setTarget({ workerId: 'worker', chatId: 'a', nonce: 1 })
+    await mount()
+    expect(row('Can this')).toHaveAttribute('aria-current', 'true')
+    expect(handle!.capture()).toEqual({ kind: 'side-chats', chat: { workerId: 'worker', chatId: 'a' } })
+    expect(reported).toEqual([])
+    setTarget({ workerId: 'worker-2', chatId: 'c', nonce: 2 })
+    expect(reported).toEqual([{ departing: 'a', next: 'c' }])
+  })
+
+  it('does not report a selection that the history restores', async () => {
+    await mount()
+    fireEvent.click(row('Can this'))
+    fireEvent.click(row('Which handler?'))
+    answer('c')
+    f.store.setQuestion('c', 'Not sent')
+    reported = []
+    const restore = () => handle!.restore({ kind: 'side-chats', chat: { workerId: 'worker', chatId: 'a' } })
+    restore()
+    expect(row('Which handler?')).toHaveAttribute('aria-current', 'true')
+    fireEvent.click(screen.getByTestId('side-chat-discard'))
+    expect(row('Can this')).toHaveAttribute('aria-current', 'true')
+    fireEvent.click(row('Is the test'))
+    reported = []
+    restore()
+    expect(row('Can this')).toHaveAttribute('aria-current', 'true')
+    expect(reported).toEqual([])
+  })
+
+  it('reports a selection that replaces unsent text only after the user discards the text', async () => {
+    await mount()
+    fireEvent.click(row('Can this'))
+    answer('a')
+    f.store.setQuestion('a', 'Not sent')
+    reported = []
+    fireEvent.click(row('Which handler?'))
+    fireEvent.click(screen.getByTestId('side-chat-keep-text'))
+    expect(reported).toEqual([])
+    fireEvent.click(row('Which handler?'))
+    fireEvent.click(screen.getByTestId('side-chat-discard'))
+    expect(reported).toEqual([{ departing: 'a', next: 'c' }])
+  })
+
+  it('gives the title of a narrow tab its own row, above the search and the scope', async () => {
+    const classes = () => [screen.getByRole('heading', { name: 'Side Chats' }), screen.getByTestId('side-chats-search')].map(item => item.className)
+    await mount()
+    expect(classes()).toEqual([expect.not.stringContaining('titleNarrow'), expect.not.stringContaining('searchNarrow')])
+    cleanup()
+    viewer.width = 400
+    await mount()
+    expect(classes()).toEqual([expect.stringContaining('titleNarrow'), expect.stringContaining('searchNarrow')])
   })
 
   it('shows one pane at a time in a narrow tab, and keeps the list mounted', async () => {

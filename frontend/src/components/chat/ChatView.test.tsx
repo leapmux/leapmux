@@ -8046,11 +8046,13 @@ describe('chat view virtualized with stubbed deps', () => {
       const f = sideChatsFixture()
       onTestFinished(f.dispose)
       onTestFinished(cleanup)
+      // The Worker finds the message by its sequence, so the sequence differs from each default.
+      const message = { ...makeMessage('assistant', 'Retry with jitter.', 'm-1'), seq: 42n }
       render(() => (
         <PreferencesProvider>
           <DraftCommentsContext.Provider value={fakeDraftCommentsStore()}>
             <SideChatsContext.Provider value={f.store}>
-              <ChatView messages={[makeMessage('assistant', 'Retry with jitter.', 'm-1')]} agentId="agent" tabTitle={() => 'Planner'} {...props} />
+              <ChatView messages={[message]} agentId="agent" tabTitle={() => 'Planner'} {...props} />
             </SideChatsContext.Provider>
           </DraftCommentsContext.Provider>
         </PreferencesProvider>
@@ -8096,7 +8098,7 @@ describe('chat view virtualized with stubbed deps', () => {
       expect(f.store.floating()[0]?.source).toMatchObject({
         workerId: 'worker',
         excerpt: 'Retry with jitter. Then stop.',
-        subject: { case: 'anchor', value: { target: { case: 'chatMessage', value: { agentId: 'agent', messageId: 'm-1' } } } },
+        subject: { case: 'anchor', value: { target: { case: 'chatMessage', value: { agentId: 'agent', agentTitle: 'Planner', messageSeq: 42n, messageId: 'm-1' } } } },
       })
     })
 
@@ -8107,7 +8109,7 @@ describe('chat view virtualized with stubbed deps', () => {
       expect(chat?.source).toMatchObject({
         workerId: 'worker',
         excerpt: 'Retry with jitter.',
-        subject: { case: 'anchor', value: { target: { case: 'chatMessage', value: { agentId: 'agent', agentTitle: 'Planner', messageId: 'm-1' } } } },
+        subject: { case: 'anchor', value: { target: { case: 'chatMessage', value: { agentId: 'agent', agentTitle: 'Planner', messageSeq: 42n, messageId: 'm-1' } } } },
       })
     })
   })

@@ -38,8 +38,8 @@ export const TerminalSelectionToolbar: Component<{
   const resolveDestination = useContext(ContextSelectionComposer)
   const draftComments = useContext(DraftCommentsContext)
   const terminal = untrack(() => props.terminal)
-  // The text of the selection event. A program can draw over the selected rows, and then the terminal holds
-  // another text at the same place.
+  // The text from the time of the selection. A program can draw over the selected rows, and then the terminal
+  // holds another text at the same place.
   const [text, setText] = createSignal('')
   const [pendingComment, setPendingComment] = createSignal<{ target: SelectionCommentTarget, rect: DOMRect | undefined }>()
 
@@ -78,12 +78,23 @@ export const TerminalSelectionToolbar: Component<{
     terminal.onRender(() => toolbar.scheduleReposition()),
     terminal.onResize(() => toolbar.scheduleReposition()),
   ]
-  // A press starts another selection, or ends this one. xterm tells which one only at the end of the press.
+  // A primary press starts another selection, or ends this one, and only the end of the press tells which one.
+  // `onSelectionChange` cannot tell it: xterm compares the range with the last one that it reported, which
+  // `clearSelection` does not reset, so it reports nothing when a drag selects the same cells again. Any other
+  // button keeps the selection, and with it the toolbar.
   const host = untrack(() => props.host)
-  const onPress = () => toolbar.hide()
+  const page = host.ownerDocument
+  const onPress = (event: MouseEvent) => {
+    if (event.button !== 0)
+      return
+    toolbar.hide()
+    // The press can end outside the terminal.
+    page.addEventListener('mouseup', onSelection, { capture: true, once: true })
+  }
   host.addEventListener('mousedown', onPress, true)
   onCleanup(() => {
     host.removeEventListener('mousedown', onPress, true)
+    page.removeEventListener('mouseup', onSelection, true)
     for (const listener of listeners)
       listener.dispose()
   })

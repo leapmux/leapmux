@@ -369,6 +369,70 @@ describe('createQuakeTerminalStore', () => {
     dispose()
   })
 
+  describe('findTabOfTerminal', () => {
+    it('answers for a panel that this client opened without a call', async () => {
+      const { store, dispose } = setup()
+      await store.open(AGENT)
+      vi.clearAllMocks()
+
+      expect((await store.findTabOfTerminal('quake-1', REPO_KEY))?.id).toBe('a1')
+      expect(listTerminals).not.toHaveBeenCalled()
+      dispose()
+    })
+
+    // After a reload, or on a second device, the shell runs and this client
+    // holds no entry for it.
+    it('finds a running shell whose panel this client never opened', async () => {
+      const { store, dispose } = setup()
+      listTerminals.mockResolvedValue({ terminals: [{ terminalId: 'quake-9', quake: true, cols: 80, rows: 25, screen: new Uint8Array() }], verdicts: [] })
+
+      const tab = await store.findTabOfTerminal('quake-9', REPO_KEY)
+
+      expect(tab?.id).toBe('a1')
+      expect(listTerminals).toHaveBeenCalledExactlyOnceWith('w1', { tabIds: [], quakeWorkingDirs: ['/repo'] })
+      expect(openTerminal).not.toHaveBeenCalled()
+      // The panel then adopts that shell, and starts no other one.
+      await store.open(tab!)
+      expect(store.entryFor(KEY)?.terminalId).toBe('quake-9')
+      expect(openTerminal).not.toHaveBeenCalled()
+      dispose()
+    })
+
+    it.each([
+      ['no shell', []],
+      ['another shell, which replaced the one that exited', [{ terminalId: 'quake-10', quake: true }]],
+      ['a terminal with this ID that is no quake terminal', [{ terminalId: 'quake-9', quake: false }]],
+    ])('finds nothing when the directory has %s', async (_name, terminals) => {
+      const { store, dispose } = setup()
+      listTerminals.mockResolvedValue({ terminals, verdicts: [] })
+
+      expect(await store.findTabOfTerminal('quake-9', REPO_KEY)).toBeUndefined()
+      dispose()
+    })
+
+    it('finds nothing without a tab in the directory, before and during the call', async () => {
+      const { store, tabs, dispose } = setup()
+      listTerminals.mockImplementation(async () => {
+        tabs.live = []
+        return { terminals: [{ terminalId: 'quake-9', quake: true }], verdicts: [] }
+      })
+
+      expect(await store.findTabOfTerminal('quake-9', REPO_KEY)).toBeUndefined()
+      expect(listTerminals).toHaveBeenCalledOnce()
+      expect(await store.findTabOfTerminal('quake-9', REPO_KEY)).toBeUndefined()
+      expect(listTerminals).toHaveBeenCalledOnce()
+      dispose()
+    })
+
+    it('does not report a shell as closed when the worker does not answer', async () => {
+      const { store, dispose } = setup()
+      listTerminals.mockRejectedValue(new Error('offline'))
+
+      await expect(store.findTabOfTerminal('quake-9', REPO_KEY)).rejects.toThrow('offline')
+      dispose()
+    })
+  })
+
   /**
    * An archived workspace opens no terminal, and the panel must not be the one
    * surface that does.

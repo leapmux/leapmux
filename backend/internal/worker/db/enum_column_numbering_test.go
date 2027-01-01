@@ -1314,10 +1314,14 @@ func TestTabLocationsPayloadFilterMatchesProtoOrdinals(t *testing.T) {
 		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'group-tab', ?, '/repo', X'')",
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP)
 	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(),
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'side-chats-tab', ?, '/repo', X'')",
+		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS)
+	require.NoError(t, err)
 
 	var nonGitCount int
 	require.NoError(t, store.QueryRowContext(t.Context(),
-		"SELECT COUNT(*) FROM tab_locations WHERE tab_id IN ('img-tab', 'art-tab', 'lib-tab', 'usage-tab', 'group-tab')").Scan(&nonGitCount))
+		"SELECT COUNT(*) FROM tab_locations WHERE tab_id IN ('img-tab', 'art-tab', 'lib-tab', 'usage-tab', 'group-tab', 'side-chats-tab')").Scan(&nonGitCount))
 	assert.Equal(t, 0, nonGitCount)
 
 	var browserCount int

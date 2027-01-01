@@ -1121,6 +1121,32 @@ describe('palette skill execution policy and target resolution', () => {
     expect(showInfoToast).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    ['an active agent with a control request', 'active-agent', true, 'message'],
+    ['an agent whose tab has no composer yet, with a control request', 'mru-agent', true, undefined],
+    ['a composer that holds an answer', 'active-agent', false, 'control'],
+    ['a composer that holds a queued message', 'mru-agent', false, 'queue-edit'],
+  ] as const)('refuses /btw for %s, and says why', (_name, kind, hasRequest, mode) => {
+    const openSideChat = vi.fn()
+    const revealTab = vi.fn()
+    const sendAgentInput = vi.fn(async () => {})
+    const showInfoToast = vi.fn()
+    runPaletteSkillWith(btwSkill!, { ...activeTarget, kind }, {
+      getEditorRef: () => mode && { get: () => '', set: vi.fn(), focus: vi.fn(), insert: vi.fn(), composerMode: () => mode, writable: () => true },
+      hasPendingControlRequests: () => hasRequest,
+      getAgentTab: () => agent('a1', 'Primary'),
+      revealTab,
+      openSideChat,
+      sendAgentInput,
+      showInfoToast,
+      showWarnToast: vi.fn(),
+    })
+    expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Side chats are available while composing a normal message.')
+    expect(openSideChat).not.toHaveBeenCalled()
+    expect(revealTab).not.toHaveBeenCalled()
+    expect(sendAgentInput).not.toHaveBeenCalled()
+  })
+
   it('opens a side chat for /btw without calling sendAgentInput and catches sendAgentInput rejections with a warning toast', async () => {
     const openSideChat = vi.fn()
     const sendAgentInput = vi.fn(async () => {})

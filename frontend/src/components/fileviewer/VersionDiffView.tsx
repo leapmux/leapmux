@@ -8,8 +8,9 @@ import type { SelectionDestination } from '~/components/common/selectionDestinat
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { FileDiffAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { PierreDiffLine } from '~/lib/pierreSurface'
 import { getLineAnnotationName } from '@pierre/diffs'
-import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, useContext } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, useContext } from 'solid-js'
 import { DiffView } from '~/components/chat/diff'
 import { diffTruncationNotice } from '~/components/chat/diff/diffStyles.css'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
@@ -135,7 +136,20 @@ export function VersionDiffView(props: {
     const place = pos ? placeOfLine(pos) : 'missing'
     return [chat.id, place === 'placed' && props.shown.diff.hunks.length === 0 ? 'missing' : place]
   })))
-  createEffect(() => comments?.reportSideChats?.(overlayKey, sideChatPlaces()))
+  // A computation, because the jump of the viewer reads the places in an effect, and the effects of a parent run first.
+  createComputed(() => comments?.reportSideChats?.(overlayKey, sideChatPlaces()))
+  /**
+   * The lines that a side chat needs. `placeOfLine` counts a line in a collapsed gap as shown, so the gap must open.
+   * The comments do not open theirs, because their list also holds the comments of other versions, whose line numbers
+   * mean nothing here. The same lines keep their list, because a new one builds the plain rows again.
+   */
+  const revealLines = createMemo(() => (comments?.sideChats?.() ?? []).flatMap((chat): PierreDiffLine[] => {
+    const pos = sideChatPosition(chat)
+    return pos && sideChatPlaces().get(chat.id) === 'placed' ? [pos] : []
+  }), [], {
+    equals: (a, b) => a.length === b.length
+      && a.every((line, index) => line.side === b[index]?.side && line.lineNumber === b[index]?.lineNumber),
+  })
 
   const diffDraftsBySlot = createMemo(() => {
     const map = new Map<string, ReviewDraftComment[]>()
@@ -304,6 +318,7 @@ export function VersionDiffView(props: {
               onSelectionEnd: range => setSelectedLines(range),
             }}
             lineAnnotations={diffDraftsBySlot().annotations}
+            revealLines={revealLines()}
             renderAnnotationSlot={diffDraftsBySlot().annotations.length > 0 ? renderAnnotationSlot : undefined}
             commentedLineKeys={diffDraftsBySlot().keys}
           />

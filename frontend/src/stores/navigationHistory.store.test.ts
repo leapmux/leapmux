@@ -367,6 +367,23 @@ describe('createNavigationHistoryStore', () => {
     expect(isSameSubLocation({ kind: 'side-chats' }, { kind: 'side-chats' })).toBe(true)
   })
 
+  it('goes back and forward between two side chats of one tab', () => {
+    const store = createNavigationHistoryStore()
+    const sideChats = tabTarget('side-chats', TabType.SIDE_CHATS)
+    const chat = (chatId: string) => ({ kind: 'side-chats' as const, chat: { workerId: 'w-1', chatId } })
+    store.arrive({ target: tabTarget('agent'), cause: 'visit' })
+    store.arrive({ target: sideChats, subLocation: chat('a'), cause: 'visit' })
+    store.arrive({ target: sideChats, subLocation: chat('b'), cause: 'visit' })
+
+    const back = store.beginStep({ direction: -1 }, alwaysReachable)!
+    expect(back.entry).toMatchObject({ target: sideChats, subLocation: chat('a') })
+    store.commitStep(back.epoch)
+    expect(store.currentEntry()?.subLocation).toEqual(chat('a'))
+
+    const forward = store.beginStep({ direction: 1 }, alwaysReachable)!
+    expect(forward.entry).toMatchObject({ target: sideChats, subLocation: chat('b') })
+  })
+
   it('tracks requested and committed cursors separately and ignores stale traversal epochs', () => {
     const store = createNavigationHistoryStore()
     store.arrive({ target: tabTarget('a'), cause: 'visit' })

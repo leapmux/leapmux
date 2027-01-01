@@ -59,6 +59,8 @@ function activity(row: AffectedTab) {
     return row.live ? 'Browser · Open' : 'Browser · Saved'
   if (row.type === TabType.ARTIFACT_GROUP)
     return 'Artifact group · Saved'
+  if (row.type === TabType.SIDE_CHATS)
+    return 'Side chats · Saved'
   const kind = TabType[row.type]!.toLowerCase()
   return `${kind.slice(0, 1).toUpperCase()}${kind.slice(1)} · Saved`
 }

@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: 856e25f4cb571b434c53dad14f39b4e2fe35ce9d
+source_blob: abc0a6e004ee1738f90a90f1b004358c3a89dbd3
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -44,11 +44,11 @@ Sous chaque réponse, vous trouvez ces boutons :
 - **Paste into Chat** ajoute la réponse à votre brouillon de message dans le composer.
 - **Add as Comment** commence un [brouillon de commentaire](/docs/guides/review-a-change/) sur le texte que vous avez sélectionné. Vous pouvez modifier le commentaire avant de l’enregistrer. Une discussion parallèle sans sélection, comme celle que vous ouvrez avec `/btw`, ne comporte pas ce bouton.
 
-La carte ne se ferme que lorsque vous la fermez. Pour déplacer une carte flottante, faites glisser son titre. La réponse continue même si vous fermez la carte, changez d’onglet ou rechargez la page.
+Un clic en dehors de la carte ne la ferme pas. Recharger la page ferme toutes les cartes, et un nouveau `/btw` remplace la carte au-dessus du composer. Vous retrouvez ces discussions parallèles dans l’onglet **Side Chats**. Pour déplacer une carte flottante, faites glisser son titre. La réponse continue même si vous fermez la carte, changez d’onglet ou rechargez la page.
 
 ### Retrouver une discussion parallèle {#find-a-side-chat-again}
 
-Choisissez **Side Chats** dans le menu **+** de la barre d’onglets. L’onglet répertorie les discussions parallèles de cet espace de travail provenant de tous les Workers en ligne, en commençant par celle dont la question est la plus récente. Pour voir les discussions parallèles de tous les espaces de travail, choisissez **All**. Sélectionnez une discussion parallèle pour la lire, poser une question complémentaire ou la supprimer. **Show in File**, **Show in Chat**, **Show Artifact** ou **Show Terminal** mène à l’endroit sur lequel porte la question.
+Dans la barre d’onglets, cliquez sur la flèche à côté des boutons de nouvel onglet, puis choisissez **Side Chats**. L’onglet répertorie les discussions parallèles de cet espace de travail provenant de tous les Workers en ligne, en commençant par celle dont la question est la plus récente. Pour voir les discussions parallèles de tous les espaces de travail, choisissez **All**. Sélectionnez une discussion parallèle pour la lire, poser une question complémentaire ou la supprimer. **Show in File**, **Show in Chat**, **Show Artifact** ou **Show Terminal** mène à l’endroit sur lequel porte la question.
 
 {{< screenshot src="side-chats-tab" alt="L’onglet Side Chats. À gauche, la liste affiche une question avec son fichier et ses lignes. À droite figurent la conversation, le bouton Show in File et le champ pour une question complémentaire." >}}
 

@@ -1,4 +1,4 @@
-import type { InlineDiffComposerState } from './fileViewerComments'
+import type { FileSideChat, InlineDiffComposerState } from './fileViewerComments'
 import type { ShownVersionDiff } from './versionDiff'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import { create } from '@bufbuild/protobuf'
@@ -411,5 +411,62 @@ describe('VersionDiffView', () => {
 
     view.unmount()
     expect(clearOverlayAnchors).toHaveBeenCalledOnce()
+  })
+
+  describe('the plain rows without the highlighter', () => {
+    const diffAnchor = (line: number) => create(ReviewCommentAnchorSchema, {
+      target: { case: 'fileDiff', value: { filePath: 'example.ts', workingDir: '/repo', diffBase: 'head-vs-working', side: ReviewCommentSide.NEW, newStartLine: line, newEndLine: line } },
+    })
+    const comment = (id: string) => create(ReviewDraftCommentSchema, { id, workspaceId: 'ws-1', body: id, anchor: diffAnchor(99) })
+    const originalFile = `${Array.from({ length: 100 }, (_, index) => `line ${index + 1}`).join('\n')}\n`
+    const shownAt = (line: number): ShownVersionDiff => ({
+      diff: computedPatchDiff({
+        kind: 'hunks',
+        hunks: [{ oldStart: line, oldLines: 1, newStart: line, newLines: 1, lines: [`-line ${line}`, '+changed'] }],
+      }),
+      originalFile,
+      stopsAtCut: false,
+    })
+    const mountPlain = () => {
+      vi.stubGlobal('Worker', undefined)
+      const [drafts, setDrafts] = createSignal<ReviewDraftComment[]>([comment('c-1')])
+      const [sideChats, setSideChats] = createSignal<FileSideChat[]>([])
+      const [shown, setShown] = createSignal(shownAt(99))
+      const { container } = render(() => (
+        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: drafts, sideChats }}>
+          <VersionDiffView shown={shown()} view="unified" filePath="example.ts" readLimit={1024} readiness={createRenderReadinessScope()} />
+        </FileViewerCommentsContext.Provider>
+      ))
+      const row = (line: number) => container.querySelector(`[data-plain-line][data-line-num="${line}"]`)
+      return { row, setDrafts, setSideChats, setShown }
+    }
+
+    it.each([
+      ['no side chat', []],
+      ['a side chat in a gap', [{ id: 'chat', anchor: diffAnchor(20) }]],
+    ])('keeps the rows when a comment or a side chat arrives, with %s', (_name, chats) => {
+      const { row, setDrafts, setSideChats } = mountPlain()
+      setSideChats(chats)
+      const first = row(99)
+      expect(first).toBeInTheDocument()
+      setDrafts(drafts => [...drafts, comment('c-2')])
+      expect(row(99)).toBe(first)
+      // This chat is about a line that shows already, with the same line twice.
+      setSideChats([...chats, { id: 'chat-2', anchor: diffAnchor(99) }])
+      const second = row(99)
+      setSideChats([...chats, { id: 'chat-2', anchor: diffAnchor(99) }])
+      expect(row(99)).toBe(second)
+      expect(row(99)).toBeInTheDocument()
+    })
+
+    it('shows the line of a side chat also after the diff changes', () => {
+      const { row, setSideChats, setShown } = mountPlain()
+      expect(row(20)).toBeNull()
+      setSideChats([{ id: 'chat', anchor: diffAnchor(20) }])
+      expect(row(20)).toBeInTheDocument()
+      setShown(shownAt(50))
+      expect(row(50)).toBeInTheDocument()
+      expect(row(20)).toBeInTheDocument()
+    })
   })
 })

@@ -1,14 +1,12 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { capturePhase2, captureSideChatInlineMedia, captureSideChatsTabMedia } from '../../scripts/site-media/phase2'
-import { codexTest } from './codex-fixtures'
 import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
 import { chooseInNewTabMenu, openBrowserPageViaUI, pickPageElement } from './helpers/browserTabs'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { clearGoal, expandGoalsAndTodosSection, expectGoalStatus, openGoalMenu, submitGoal } from './helpers/goalsAndTodos'
-import { sendNativeAnswer } from './helpers/nativeConversation'
 import { sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
+import { askSideChat, expectSideChatAnswers, floatingSideChat } from './helpers/sideChats'
 import { typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import { pickPageUrl } from './helpers/testPages'
 import { selectLines, selectText } from './helpers/textSelection'
@@ -20,25 +18,6 @@ test.use({ deviceScaleFactor: 2 })
 
 /** The card of a side chat on screen. One file can hold its card twice, in the plain and in the highlighted body. */
 const card = (page: Page) => visibleOnly(page.getByTestId('side-chat-card'))
-const goalMenuItem = (page: Page) => visibleOnly(page.getByTestId('goal-reference-side-chat'))
-const floatingCard = (page: Page) => page.getByTestId('side-chat-floating')
-
-/** Types a question into the editor of a side chat and asks it. */
-async function ask(chat: Locator, question: string): Promise<void> {
-  const editor = visibleOnly(chat.getByTestId('side-chat-editor')).locator('[contenteditable="true"]')
-  await expect(editor).toBeVisible()
-  await editor.click()
-  await editor.fill(question)
-  await chat.getByTestId('side-chat-ask').click()
-}
-
-async function expectAnswers(chat: Locator, answers: readonly string[]): Promise<void> {
-  const shown = visibleOnly(chat.getByTestId('side-chat-answer'))
-  await expect(shown).toHaveCount(answers.length)
-  for (const [index, answer] of answers.entries())
-    await expect(shown.nth(index)).toContainText(answer)
-  await expect(visibleOnly(chat.getByTestId('side-chat-turn-meta'))).toHaveCount(answers.length)
-}
 
 /** Selects the word `text` of the active terminal by a double click, as a user does. */
 async function selectTerminalWord(page: Page, text: string): Promise<void> {
@@ -90,12 +69,12 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   await capturePhase2(card(page), 'side-chat-compose')
   // The recent messages of the agent carry the marker of this scenario, so the questions need none.
   await modelScript.queue({ text: 'No. `min(attempt, 10)` limits the shift.' })
-  await ask(card(page), 'Can this overflow for a large attempt?')
-  await expectAnswers(card(page), ['No. min(attempt, 10) limits the shift.'])
+  await askSideChat(card(page), 'Can this overflow for a large attempt?')
+  await expectSideChatAnswers(card(page), ['No. min(attempt, 10) limits the shift.'])
   await modelScript.queue({ text: 'The function never sees a negative attempt.' })
-  await ask(card(page), 'And a negative attempt?')
+  await askSideChat(card(page), 'And a negative attempt?')
   const twoAnswers = ['limits the shift.', 'never sees a negative attempt.']
-  await expectAnswers(card(page), twoAnswers)
+  await expectSideChatAnswers(card(page), twoAnswers)
   await captureSideChatInlineMedia(page, visibleOnly(page.getByTestId('file-viewer-content')))
   await capturePhase2(viewer, 'side-chat-inline')
   expect(await transcript(), 'a side chat never reaches the transcript').toEqual(transcriptBefore)
@@ -106,7 +85,7 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   const hidden = visibleOnly(page.getByTestId('review-hidden-side-chats'))
   await expect(hidden).toContainText('1 side chat in another version')
   await hidden.getByRole('button').click()
-  await expectAnswers(card(page), twoAnswers)
+  await expectSideChatAnswers(card(page), twoAnswers)
   await expect(card(page)).toBeInViewport()
 
   // 3. The tab keeps the chat over a reload, which closes the card.
@@ -119,18 +98,18 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   await expect(row).toContainText('src/backoff.go, lines 4-5')
   await row.click()
   const detail = tab.getByTestId('side-chats-detail')
-  await expectAnswers(detail, twoAnswers)
+  await expectSideChatAnswers(detail, twoAnswers)
   await modelScript.queue({ text: 'The unit is milliseconds.' })
-  await ask(detail, 'What is the unit?')
+  await askSideChat(detail, 'What is the unit?')
   const threeAnswers = [...twoAnswers, 'The unit is milliseconds.']
-  await expectAnswers(detail, threeAnswers)
+  await expectSideChatAnswers(detail, threeAnswers)
   await expect(detail.getByText('The unit is milliseconds.'), 'the newest answer stays in view').toBeInViewport()
   await captureSideChatsTabMedia(page, tab)
   await capturePhase2(tab, 'side-chats-tab')
 
   // 4. Back in the file, the same chat has all three turns.
   await detail.getByTestId('side-chats-show-source').click()
-  await expectAnswers(card(page), threeAnswers)
+  await expectSideChatAnswers(card(page), threeAnswers)
   await expect(card(page)).toBeInViewport()
 
   // 5. A deletion in the tab also closes the card.
@@ -165,13 +144,13 @@ test('asks about a chat selection, an artifact, and a terminal, and sends a comm
   /** Asks in the floating card about the present selection, and closes the card. */
   const askAbout = async (source: RegExp, excerpt: string, answer: string) => {
     await page.getByTestId('side-chat-selection-button').click()
-    const chat = floatingCard(page)
+    const chat = floatingSideChat(page)
     await expect(chat).toBeInViewport({ ratio: 1 })
     await expect(chat.getByTestId('side-chat-source')).toHaveText(source)
     await expect(chat.getByTestId('side-chat-source')).toContainText(excerpt)
     await modelScript.queue({ text: answer })
-    await ask(chat, modelScript.prompt(`Explain ${excerpt}.`))
-    await expectAnswers(chat, [answer])
+    await askSideChat(chat, modelScript.prompt(`Explain ${excerpt}.`))
+    await expectSideChatAnswers(chat, [answer])
     return chat
   }
 
@@ -240,11 +219,11 @@ test('asks from the message menu, a picked Browser element, and the Quake termin
   await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
   await tabById(page, agentId).click()
   await sendScriptedTurn(page, modelScript, { prompt: 'Name the retry policy.', answer: 'The retry policy is full jitter.' })
-  const chat = floatingCard(page)
+  const chat = floatingSideChat(page)
   const askAndClose = async (question: string, answer: string) => {
     await modelScript.queue({ text: answer })
-    await ask(chat, modelScript.prompt(question))
-    await expectAnswers(chat, [answer])
+    await askSideChat(chat, modelScript.prompt(question))
+    await expectSideChatAnswers(chat, [answer])
     await chat.getByTestId('side-chat-close').click()
     await expect(chat).toHaveCount(0)
   }
@@ -283,33 +262,6 @@ test('asks from the message menu, a picked Browser element, and the Quake termin
   await expect(tab.getByTestId('side-chats-row').nth(2)).toContainText('Planner, message #')
 })
 
-codexTest('asks from the menu of a session goal', async ({ native }) => {
-  const { page, modelScript } = native
-  await sendNativeAnswer(native, 'Reply with the single word: ready', 'ready')
-  // Codex starts turns of its own for a goal, so the gate holds the first one until the side chat has its answer.
-  const gate = 'side-chat-goal'
-  await modelScript.fallback({ text: 'The build is green.', gate })
-  try {
-    await expandGoalsAndTodosSection(page)
-    await submitGoal(page, modelScript.prompt('Keep the build green.'))
-    await expectGoalStatus(page, 'active')
-    await modelScript.waitForGate(gate)
-
-    await openGoalMenu(page)
-    await goalMenuItem(page).click()
-    const chat = floatingCard(page)
-    await expect(chat.getByTestId('side-chat-source')).toContainText('Goal of ')
-    await expect(chat.getByTestId('side-chat-source')).toContainText('Keep the build green.')
-    await modelScript.queue({ text: 'The build decides whether the goal is done.' })
-    await ask(chat, modelScript.prompt('What ends this goal?'))
-    await expectAnswers(chat, ['The build decides whether the goal is done.'])
-    await clearGoal(page)
-  }
-  finally {
-    await modelScript.releaseGateIfHeld(gate)
-  }
-})
-
 test('shows a sheet and one pane at a time on a phone', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
   const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
@@ -319,7 +271,7 @@ test('shows a sheet and one pane at a time on a phone', async ({ page, authentic
   await sendScriptedTurn(page, modelScript, { prompt: 'Name the retry policy.', answer: 'The retry policy is full jitter.' })
   await selectText(page, assistantBubbles(page).filter({ hasText: 'full jitter' }).first(), 'full jitter')
   await page.getByTestId('side-chat-selection-button').click()
-  const chat = floatingCard(page)
+  const chat = floatingSideChat(page)
   await expect(chat).toBeVisible()
 
   await page.setViewportSize({ width: 390, height: 844 })
@@ -328,15 +280,15 @@ test('shows a sheet and one pane at a time on a phone', async ({ page, authentic
     return box && { left: Math.round(box.x), width: Math.round(box.width), bottom: Math.round(box.y + box.height), low: box.height <= 844 * 0.7 }
   }).toEqual({ left: 0, width: 390, bottom: 844, low: true })
   await modelScript.queue({ text: 'It spreads the load of the clients.' })
-  await ask(chat, modelScript.prompt('Why full jitter?'))
-  await expectAnswers(chat, ['It spreads the load of the clients.'])
+  await askSideChat(chat, modelScript.prompt('Why full jitter?'))
+  await expectSideChatAnswers(chat, ['It spreads the load of the clients.'])
   await capturePhase2(page.locator('body'), 'side-chat-phone-sheet')
 
   await chat.getByTestId('side-chat-open-tab').click()
   const tab = visibleOnly(page.getByTestId('side-chats-tab'))
   await chat.getByTestId('side-chat-close').click()
   await expect(chat).toHaveCount(0)
-  await expectAnswers(tab.getByTestId('side-chats-detail'), ['It spreads the load of the clients.'])
+  await expectSideChatAnswers(tab.getByTestId('side-chats-detail'), ['It spreads the load of the clients.'])
   await expect(tab.getByTestId('side-chats-list')).toHaveCSS('visibility', 'hidden')
   await capturePhase2(page.locator('body'), 'side-chats-tab-phone-detail')
   await tab.getByTestId('side-chats-back').click()

@@ -165,7 +165,7 @@ export const composer = style({
   minWidth: 0,
 })
 
-/** The pane above the composer puts the button beside the editor. */
+/** The pane above the composer puts the buttons beside the editor. */
 export const composerRow = style({ flexDirection: 'row', alignItems: 'flex-end' })
 
 export const editor = style({ flex: '1 1 auto', minWidth: 0 })

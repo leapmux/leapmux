@@ -19,7 +19,6 @@ export function openBtwSideChat(store: SideChatsStore, agent: BtwAgent, question
     agentId: agent.agentId,
     source: create(SideChatSourceSchema, {
       subject: { case: 'unanchored', value: { kind: SideChatSourceKind.BTW, label: `/btw in ${agent.agentTitle}` } },
-      workerId: agent.workerId,
     }),
     origin: { workerId: agent.workerId, agentId: agent.agentId, workingDir: agent.workingDir },
     question,

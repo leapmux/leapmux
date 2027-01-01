@@ -160,10 +160,13 @@ describe('WorkerLifecycleDialog', () => {
     expect(id).toBeVisible()
   })
 
-  it('describes a saved artifact group in words', () => {
-    mount(Kind.FOREGROUND, 'restart', 'review', undefined, true, TabType.ARTIFACT_GROUP)
+  it.each([
+    [TabType.ARTIFACT_GROUP, 'Artifact group · Saved'],
+    [TabType.SIDE_CHATS, 'Side chats · Saved'],
+  ])('describes the saved tab type %i as "%s"', (tabType, text) => {
+    mount(Kind.FOREGROUND, 'restart', 'review', undefined, true, tabType)
     screen.getByText('View Affected Tabs').click()
-    expect(screen.getByText('Artifact group · Saved')).toBeInTheDocument()
+    expect(screen.getByText(text)).toBeInTheDocument()
   })
 
   it('discloses active work and restores focus to Cancel without tab exclusions', async () => {

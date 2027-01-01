@@ -1,3 +1,4 @@
+import type { SelectionSource } from '~/components/common/selectionDestination'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import { describe, expect, it } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -47,6 +48,38 @@ describe('createSideChatAgents', () => {
     expect(resolve(remote, elsewhere, hidden)).toBe('hidden')
     expect(resolve(remote, elsewhere)).toBe('elsewhere')
     expect(resolve(remote)).toBeUndefined()
+  })
+
+  it('finds the checkout of a source agent that cannot answer', () => {
+    const silent = agent('silent', { supportsSideQuestion: false })
+    const resolve = (...tabs: Tab[]) => agents(tabs, { visible: ['visible', 'elsewhere'] })
+      .resolve({ source: { workerId: 'worker', agentId: 'silent' } })
+      ?.agentId
+    expect(resolve(elsewhere, hidden, visible, silent)).toBe('visible')
+    expect(resolve(elsewhere, hidden, silent)).toBe('hidden')
+    expect(resolve(elsewhere, silent)).toBe('elsewhere')
+    expect(resolve(silent)).toBeUndefined()
+    // A surface that does not know its folder passes it as undefined, and the agent still supplies its own.
+    expect(agents([elsewhere, hidden, silent]).resolve({ source: { workerId: 'worker', agentId: 'silent', gitToplevel: undefined } })?.agentId).toBe('hidden')
+  })
+
+  it('never chooses the source agent on another Worker, and takes no checkout from it', () => {
+    const resolve = (source: SelectionSource, ...tabs: Tab[]) => agents(tabs, { visible: ['visible', 'remote', 'elsewhere'] })
+      .resolve({ source })
+      ?.agentId
+    const bound = { workerId: 'worker', agentId: 'remote' }
+    expect(resolve(bound, remote)).toBeUndefined()
+    expect(resolve(bound, remote, visible)).toBe('visible')
+    // The same path on another Worker is another checkout, so the folder of the source decides.
+    expect(resolve(bound, remote, elsewhere, visible)).toBe('elsewhere')
+    expect(resolve({ ...bound, gitToplevel: '/repo' }, remote, elsewhere, visible)).toBe('visible')
+  })
+
+  it('keeps a follow-up on the Worker of the chat, also when the source is on another one', () => {
+    const resolve = (source: SelectionSource) => agents([visible, remote]).resolve({ source, chatWorkerId: 'other' })?.agentId
+    expect(resolve({ workerId: 'worker', agentId: 'remote' })).toBe('remote')
+    expect(resolve({ workerId: 'worker', agentId: 'visible' })).toBeUndefined()
+    expect(resolve({})).toBe('remote')
   })
 
   it('offers an agent of another Worker for the first question, but not for a follow-up', () => {

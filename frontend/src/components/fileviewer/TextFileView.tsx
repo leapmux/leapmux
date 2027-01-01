@@ -10,7 +10,7 @@ import type { ViewerPositionController } from '~/components/common/viewerPositio
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import { getLineAnnotationName } from '@pierre/diffs'
-import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, useContext } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, useContext } from 'solid-js'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
@@ -284,7 +284,8 @@ export function TextFileView(props: {
     }
     return places
   })
-  createEffect(() => comments?.reportSideChats?.(overlayKey, sideChatPlaces()))
+  // A computation, because the jump of the viewer reads the places in an effect, and the effects of a parent run first.
+  createComputed(() => comments?.reportSideChats?.(overlayKey, sideChatPlaces()))
 
   const lineDraftsBySlot = createMemo(() => {
     const map = new Map<string, ReviewDraftComment[]>()

@@ -47,11 +47,11 @@ Below each answer, you find these buttons:
 - **Paste into Chat** adds the answer to your draft message in the composer.
 - **Add as Comment** starts a [draft comment](/docs/guides/review-a-change/) on the text that you selected. You can change the comment before you save it. A side chat without a selection, such as one from `/btw`, does not have this button.
 
-The card closes only when you close it. Drag its title to move a card that floats. The answer continues when you close the card, switch tabs, or reload the page.
+A click outside the card does not close it. A reload of the page closes every card, and a new `/btw` replaces the card above the composer. You find these side chats again in the **Side Chats** tab. To move a card that floats, drag its title. The answer continues when you close the card, switch tabs, or reload the page.
 
 ### Find a side chat again
 
-Choose **Side Chats** in the **+** menu of the tab bar. The tab lists the side chats of this workspace from all online Workers, with the newest question first. To see the side chats of every workspace, choose **All**. Select a side chat to read it, to ask a follow-up, or to delete it. **Show in File**, **Show in Chat**, **Show Artifact**, or **Show Terminal** goes to the place that the question is about.
+Click the arrow beside the buttons for a new tab in the tab bar, and choose **Side Chats**. The tab lists the side chats of this workspace from all online Workers, with the newest question first. To see the side chats of every workspace, choose **All**. Select a side chat to read it, to ask a follow-up, or to delete it. **Show in File**, **Show in Chat**, **Show Artifact**, or **Show Terminal** goes to the place that the question is about.
 
 {{< screenshot src="side-chats-tab" alt="The Side Chats tab. The list on the left shows one question with its file and lines. The right side shows the conversation, the Show in File button, and the field for a follow-up." >}}
 

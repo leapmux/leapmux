@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"log/slog"
 	"time"
 
@@ -36,16 +37,17 @@ const (
 // that deleted the content of an artifact, and can be nil. The returned channel
 // closes after the loop stops.
 func StartCleanupLoop(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted func()) <-chan struct{} {
-	return StartCleanupLoopWithSearch(ctx, database, inputs, clock, onSnapshotsDeleted, nil, nil)
+	return StartCleanupLoopWithSearch(ctx, database, inputs, clock, onSnapshotsDeleted, nil, nil, nil)
 }
 
 // StartCleanupLoopWithSearch runs the periodic retention cleanup, invokes
 // onSearchDeleted after any pass that deletes closed agents, expired artifact
 // families, or expired artifact groups so search.db physically scrubs removed tokens,
-// and invokes onCodeRootsPruned to drop indexed code roots removed from disk.
-func StartCleanupLoopWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted, onSearchDeleted func(), onCodeRootsPruned func(context.Context)) <-chan struct{} {
+// invokes onCodeRootsPruned to drop indexed code roots removed from disk,
+// and invokes onSideChatDeleted for each side chat that the retention deleted.
+func StartCleanupLoopWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted, onSearchDeleted func(), onCodeRootsPruned func(context.Context), onSideChatDeleted func(db.DeleteSideChatsBeforeRow)) <-chan struct{} {
 	return periodic.Start(ctx, periodic.Schedule{Interval: cleanupInterval, Jitter: cleanupJitter}, func(ctx context.Context) {
-		runCleanupWithSearch(ctx, database, inputs, clock.Now(), onSnapshotsDeleted, onSearchDeleted, onCodeRootsPruned)
+		runCleanupWithSearch(ctx, database, inputs, clock.Now(), onSnapshotsDeleted, onSearchDeleted, onCodeRootsPruned, onSideChatDeleted)
 	})
 }
 
@@ -98,10 +100,10 @@ func (svc *Service) SweepOrphanedAgentState() {
 }
 
 func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted func()) {
-	runCleanupWithSearch(ctx, database, inputs, now, onSnapshotsDeleted, nil, nil)
+	runCleanupWithSearch(ctx, database, inputs, now, onSnapshotsDeleted, nil, nil, nil)
 }
 
-func runCleanupWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted, onSearchDeleted func(), onCodeRootsPruned func(context.Context)) {
+func runCleanupWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted, onSearchDeleted func(), onCodeRootsPruned func(context.Context), onSideChatDeleted func(db.DeleteSideChatsBeforeRow)) {
 	// Bound as a SQLiteNullTime: the sweeps compare closed_at/deleted_at as raw
 	// strings, so the cutoff must be byte-exact against the stored bytes.
 	// SQLiteNullTime.Value() emits the canonical strftime layout; a raw time.Time
@@ -140,7 +142,13 @@ func runCleanupWithSearch(ctx context.Context, database *sql.DB, inputs *inputqu
 		return queries.DeleteMemoryIncorporationsBefore(ctx, sqltime.NewSQLiteTime(now.Add(-memoryIncorporationRetention)))
 	})
 	cleanupStep(ctx, "side chats", func() (sql.Result, error) {
-		return queries.DeleteSideChatsBefore(ctx, sqltime.NewSQLiteTime(now.Add(-sideChatRetention)))
+		deleted, err := queries.DeleteSideChatsBefore(ctx, sqltime.NewSQLiteTime(now.Add(-sideChatRetention)))
+		if onSideChatDeleted != nil {
+			for _, row := range deleted {
+				onSideChatDeleted(row)
+			}
+		}
+		return driver.RowsAffected(len(deleted)), err
 	})
 	// The queue computes its own cutoff, from the clock that stamped each
 	// removal, with its own retention.

@@ -337,16 +337,29 @@ export const SideChatView: Component<{
       />
     </Show>
   )
-  const askButton = (current: SideChatConversation) => (
-    <button
-      type="button"
-      class="small"
-      disabled={!current.question.trim() || !target() || current.deleted}
-      data-testid="side-chat-ask"
-      onClick={ask}
-    >
-      Ask
-    </button>
+  // It takes the accessor, because a value would build new buttons, without the focus, for each typed character.
+  const askActions = (current: () => SideChatConversation) => (
+    <div class={css.footerActions}>
+      <Show when={!current().saved}>
+        <button
+          type="button"
+          class="outline small"
+          data-testid="side-chat-cancel"
+          onClick={() => store?.requestClose(props.chatId)}
+        >
+          Cancel
+        </button>
+      </Show>
+      <button
+        type="button"
+        class="small"
+        disabled={!current().question.trim() || !target() || current().deleted}
+        data-testid="side-chat-ask"
+        onClick={ask}
+      >
+        Ask
+      </button>
+    </div>
   )
 
   return (
@@ -435,25 +448,10 @@ export const SideChatView: Component<{
                   shouldFocus={() => props.shouldFocus?.() === true || (turnCount() > 0 && root?.contains(document.activeElement) === true)}
                   onAsk={ask}
                 />
-                <Show
-                  when={props.variant !== 'composer'}
-                  fallback={askButton(current())}
-                >
+                <Show when={props.variant !== 'composer'} fallback={askActions(current)}>
                   <div class={css.footer}>
                     {picker()}
-                    <div class={css.footerActions}>
-                      <Show when={!current().saved}>
-                        <button
-                          type="button"
-                          class="outline small"
-                          data-testid="side-chat-cancel"
-                          onClick={() => store?.requestClose(props.chatId)}
-                        >
-                          Cancel
-                        </button>
-                      </Show>
-                      {askButton(current())}
-                    </div>
+                    {askActions(current)}
                   </div>
                 </Show>
               </div>

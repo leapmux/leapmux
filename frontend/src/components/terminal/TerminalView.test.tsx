@@ -2,6 +2,7 @@
 import type { TerminalInstance } from '~/lib/terminal'
 import type { TerminalTab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { Terminal } from '@xterm/xterm'
 import { batch, createSignal, untrack } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -66,6 +67,7 @@ const {
   addTerminalInstanceReadyListener,
   focusedTerminalId,
   getTerminalInstance,
+  openTerminalFind,
   disposeTerminalInstance,
   setTerminalScreenSink,
   writeToTerminalInstance,
@@ -2943,5 +2945,49 @@ describe('TerminalView mobile key bar modifiers', () => {
       setTileFocused(true)
     })
     expect(deactivated).toEqual(['term-batch-A'])
+  })
+})
+
+describe('TerminalView selection toolbar', () => {
+  beforeEach(resetTerminalViewMocks)
+
+  it('hides the toolbar while Find is open, also over the match that Find selects, and while the terminal is off screen', async () => {
+    // A mock would report no selection, so the terminal is real.
+    const terminal = new Terminal({ cols: 40, rows: 6, allowProposedApi: true })
+    mockCreateTerminalInstance.mockReturnValue({ ...makeMockTerminalInstance(), terminal, resizer: createTerminalResizer(terminal), dispose: () => terminal.dispose() })
+    const [visible, setVisible] = createSignal(true)
+    const id = 'term-selection-toolbar'
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[{ id, type: TabType.TERMINAL, workspaceId: 'ws-1', workerId: 'worker', screen: new Uint8Array() }]}
+          activeTerminalId={id}
+          visible={visible()}
+          tileFocused
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    onTestFinished(() => disposeTerminalInstance(id))
+    await new Promise<void>(resolve => terminal.write('FAIL TestBackoff\r\nok', resolve))
+    const toolbar = () => screen.queryByTestId('quote-selection-popover')
+
+    terminal.select(0, 0, 4)
+    expect(toolbar()).toBeInTheDocument()
+
+    expect(openTerminalFind(id, 'Backoff')).toBe(true)
+    expect(toolbar()).not.toBeInTheDocument()
+    await waitFor(() => expect(terminal.getSelection()).toBe('Backoff'))
+    expect(toolbar()).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('terminal-find-close'))
+    expect(toolbar()).toBeInTheDocument()
+
+    setVisible(false)
+    expect(toolbar()).not.toBeInTheDocument()
+    setVisible(true)
+    expect(toolbar()).toBeInTheDocument()
   })
 })

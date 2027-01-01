@@ -1,0 +1,152 @@
+import type { Tab } from '~/stores/tab.types'
+import type { SideChatsFixture } from '~/test-support/sideChats'
+import { create } from '@bufbuild/protobuf'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SideChatSourceSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ReviewCommentAnchorSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { repoKey } from '~/stores/repoGit'
+import { reviewBaseOf } from '~/stores/reviewBases'
+import { deferred } from '~/test-support/async'
+import { acceptQuestion, codeSource, selectionSource, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { jumpToTerminal, showSideChatSource } from './anchorJumps'
+
+const toast = vi.hoisted(() => ({ showWarnToast: vi.fn(), showWarnToastWithLoggedCause: vi.fn() }))
+vi.mock('~/components/common/Toast', () => toast)
+
+afterEach(() => vi.clearAllMocks())
+
+describe('showSideChatSource', () => {
+  let f: SideChatsFixture
+  const jumpToAnchor = vi.fn()
+  beforeEach(() => {
+    f = sideChatsFixture()
+  })
+  afterEach(() => f.dispose())
+  const cardsInFile = () => f.store.forFile('worker', () => true).map(chat => chat.id)
+  const show = (id: string) => showSideChatSource(id, { sideChats: f.store, jumpToAnchor })
+  const openInFile = () => f.store.open({ source: codeSource, placement: { kind: 'code' } })
+
+  it.each([
+    ['a saved chat', true],
+    ['a chat whose first question has no answer of the Worker yet', false],
+  ])('moves the card of %s from another workspace to the active one', async (_name, saved) => {
+    const id = openInFile()
+    f.store.setQuestion(id, 'Why?')
+    f.store.ask(id)
+    if (saved)
+      await acceptQuestion(f)
+    f.store.collapse(id, true)
+    f.setWorkspaceId('ws-2')
+    expect(cardsInFile()).toEqual([])
+
+    show(id)
+    expect(cardsInFile()).toEqual([id])
+    expect(f.store.get(id)).toMatchObject({ saved, card: { workspaceId: 'ws-2', collapsed: false } })
+    expect(jumpToAnchor).toHaveBeenCalledExactlyOnceWith(
+      'worker',
+      { anchor: codeSource.subject.value, repoRoot: '', branchName: '' },
+      { kind: 'sideChat', id },
+    )
+  })
+
+  it('gives a card to a chat that only the tab shows, after its source arrived', () => {
+    f.store.observe('worker', 'saved')
+    show('saved')
+    expect(jumpToAnchor).not.toHaveBeenCalled()
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot('saved', codeSource, { id: 'turn' }))
+    show('saved')
+    expect(cardsInFile()).toEqual(['saved'])
+    expect(jumpToAnchor).toHaveBeenCalledOnce()
+  })
+
+  it('expands the card that is in the file already, also before the first question', () => {
+    const id = openInFile()
+    f.store.takeFocus(id)
+    f.store.collapse(id, true)
+    const { card } = f.store.get(id)!
+    show(id)
+    expect(f.store.get(id)).toMatchObject({ workerId: undefined, saved: false, card: { ...card, collapsed: false } })
+  })
+
+  it('chooses the base that the chat compares with', () => {
+    const source = create(SideChatSourceSchema, {
+      workerId: 'worker',
+      baseRef: 'refs/heads/release',
+      subject: { case: 'anchor', value: create(ReviewCommentAnchorSchema, { target: { case: 'fileDiff', value: { filePath: 'a.go', workingDir: '/repo', diffBase: 'merge-base-vs-working', newStartLine: 1, newEndLine: 1 } } }) },
+    })
+    show(f.store.open({ source, placement: { kind: 'code' } }))
+    expect(reviewBaseOf(repoKey('worker', '/repo'))).toBe('refs/heads/release')
+  })
+
+  it('does nothing for a chat about a selection without an anchor', () => {
+    show(f.store.open({ source: selectionSource, placement: { kind: 'floating', anchorRect: undefined, dialog: undefined } }))
+    expect(jumpToAnchor).not.toHaveBeenCalled()
+  })
+})
+
+describe('jumpToTerminal', () => {
+  const agentTab: Tab = { type: TabType.AGENT, id: 'a1', workspaceId: 'ws', workerId: 'worker', workingDir: '/repo' }
+  const terminalTab: Tab = { type: TabType.TERMINAL, id: 't1', workspaceId: 'ws', workerId: 'worker', workingDir: '/repo' }
+  const setup = (findTabOfTerminal: (terminalId: string, key: { workerId: string, workingDir: string }) => Promise<Tab | undefined>) => ({
+    tabView: { getById: (type: TabType, id: string) => type === TabType.TERMINAL && id === 't1' ? terminalTab : undefined },
+    quakeStore: { findTabOfTerminal: vi.fn(findTabOfTerminal), open: vi.fn(async () => {}) },
+    revealTab: vi.fn(),
+    isCurrent: vi.fn(() => true),
+  })
+  const quake = { workerId: 'worker', terminalId: 'quake-1', workingDir: '/repo', kind: 'comment' as const }
+
+  it('selects a terminal tab at once, and asks nobody', () => {
+    const deps = setup(async () => undefined)
+    void jumpToTerminal({ ...quake, terminalId: 't1' }, deps)
+    expect(deps.revealTab).toHaveBeenCalledExactlyOnceWith(terminalTab)
+    expect(deps.quakeStore.findTabOfTerminal).not.toHaveBeenCalled()
+    expect(deps.quakeStore.open).not.toHaveBeenCalled()
+  })
+
+  it('opens the Quake panel over a tab of its folder', async () => {
+    const deps = setup(async () => agentTab)
+    await jumpToTerminal(quake, deps)
+    expect(deps.quakeStore.findTabOfTerminal).toHaveBeenCalledExactlyOnceWith('quake-1', { workerId: 'worker', workingDir: '/repo' })
+    expect(deps.revealTab).toHaveBeenCalledExactlyOnceWith(agentTab)
+    expect(deps.quakeStore.open).toHaveBeenCalledExactlyOnceWith(agentTab)
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['comment', 'The terminal for this comment is no longer open.'],
+    ['sideChat', 'The terminal for this side chat is no longer open.'],
+  ] as const)('says that the terminal of a %s is closed', async (kind, message) => {
+    const deps = setup(async () => undefined)
+    await jumpToTerminal({ ...quake, kind }, deps)
+    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith(message)
+    expect(deps.revealTab).not.toHaveBeenCalled()
+  })
+
+  it('does not say that a terminal is closed when the Worker does not answer', async () => {
+    const offline = new Error('offline')
+    const deps = setup(async () => {
+      throw offline
+    })
+    await jumpToTerminal(quake, deps)
+    expect(toast.showWarnToastWithLoggedCause).toHaveBeenCalledExactlyOnceWith('Could not find out whether the terminal is still open. Try again.', offline)
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['finds the tab', (reply: ReturnType<typeof deferred<Tab | undefined>>) => reply.resolve(agentTab)],
+    ['finds nothing', (reply: ReturnType<typeof deferred<Tab | undefined>>) => reply.resolve(undefined)],
+    ['fails', (reply: ReturnType<typeof deferred<Tab | undefined>>) => reply.reject(new Error('offline'))],
+  ])('stays quiet after another jump when the Worker %s', async (_name, answer) => {
+    const reply = deferred<Tab | undefined>()
+    const deps = setup(() => reply.promise)
+    const done = jumpToTerminal(quake, deps)
+    deps.isCurrent.mockReturnValue(false)
+    answer(reply)
+    await done
+    expect(deps.revealTab).not.toHaveBeenCalled()
+    expect(deps.quakeStore.open).not.toHaveBeenCalled()
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+    expect(toast.showWarnToastWithLoggedCause).not.toHaveBeenCalled()
+  })
+})

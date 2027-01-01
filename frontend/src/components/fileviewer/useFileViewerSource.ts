@@ -1,12 +1,11 @@
 import type { Accessor } from 'solid-js'
-import type { GitModeLoad, ViewerSource, WorkingSnapshot } from './fileViewerSource'
+import type { GitModeLoad, ReadFailure, ViewerSource, WorkingSnapshot } from './fileViewerSource'
 import { batch, createComputed, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { showWarnToast } from '~/components/common/Toast'
-import { formatErrorMessage } from '~/lib/errors'
 import { isHtmlExt, isImageExt, isLikelyBinaryExt } from '~/lib/fileType'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { extname } from '~/lib/paths'
-import { authoritative, BaseBranchGoneError, checkWorkingSnapshot, hasShortWorkingPrefix, loadGitMode, readWorkingSnapshot, statWorkingFile } from './fileViewerSource'
+import { authoritative, BaseBranchGoneError, checkWorkingSnapshot, hasShortWorkingPrefix, loadGitMode, readFailure, readWorkingSnapshot, statWorkingFile } from './fileViewerSource'
 
 const WORKING_HTML_CHECK_INTERVAL_MS = 1000
 const VIEWER_CHECK_INTERVAL_MS = 2000
@@ -20,7 +19,8 @@ export function useFileViewerSource(options: {
 }) {
   const [working, setWorking] = createSignal<WorkingSnapshot>()
   const [git, setGit] = createSignal<GitModeLoad>()
-  const [error, setError] = createSignal<string | null>(null)
+  const [failure, setFailure] = createSignal<ReadFailure | null>(null)
+  const error = createMemo(() => failure()?.message ?? null)
   // A new click can retry a failed request before the next scheduled check.
   const [hex, setHex] = createSignal(false, {
     equals: (previous, next) => !previous && !next,
@@ -41,7 +41,7 @@ export function useFileViewerSource(options: {
     if (old?.workerId !== next.workerId || old.filePath !== next.filePath) {
       setWorking(undefined)
       setHex(false)
-      setError(null)
+      setFailure(null)
     }
   }))
 
@@ -115,7 +115,7 @@ export function useFileViewerSource(options: {
           const card = next.mode === 'binary' || (next.mode === 'image' && next.totalSize > BigInt(MAX_FILE_IMAGE_BYTES))
           batch(() => {
             setWorking(next)
-            setError(null)
+            setFailure(null)
             if (!card || next.totalSize === 0n)
               setHex(false)
           })
@@ -148,7 +148,7 @@ export function useFileViewerSource(options: {
             options.beforeReplacement()
             batch(() => {
               setWorking(undefined)
-              setError(formatErrorMessage(err, 'Failed to load file'))
+              setFailure(readFailure(err, 'Failed to load file'))
             })
           }
           else if (warnOnFailure) {
@@ -156,18 +156,18 @@ export function useFileViewerSource(options: {
             showWarnToast('Failed to load preview', err)
           }
         }
-        else if (!git() || changed || authoritative(err)) {
+        else {
+          const failed = readFailure(err, 'Failed to read the file from git')
           const current = gitModeContent()
-          if (current?.kind === 'ref')
-            current.version?.filePreview?.retire()
-          if (authoritative(err) || !waitForTransfer()) {
-            options.beforeReplacement()
-            setGit({
-              content: {
-                kind: 'failed',
-                message: formatErrorMessage(err, 'Failed to read the file from git'),
-              },
-            })
+          // What the Worker says about the file replaces an earlier failure on the way to it.
+          const replacesTransient = current?.kind === 'failed' && current.transient && !failed.transient
+          if (!git() || changed || replacesTransient || authoritative(err)) {
+            if (current?.kind === 'ref')
+              current.version?.filePreview?.retire()
+            if (authoritative(err) || !waitForTransfer()) {
+              options.beforeReplacement()
+              setGit({ content: { kind: 'failed', ...failed } })
+            }
           }
         }
       }
@@ -203,6 +203,8 @@ export function useFileViewerSource(options: {
     viewMode,
     totalSize,
     error,
+    /** Why the working file cannot be read, as `error` says. */
+    workingFailure: failure,
     gitModeContent,
     showAnyway,
     loadingAnyway,

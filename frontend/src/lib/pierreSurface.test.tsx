@@ -1,7 +1,8 @@
-import type { PierreDiffMetadata, PierreFileContents } from './pierreSurface'
+import type { PierreDiffLine, PierreDiffMetadata, PierreFileContents } from './pierreSurface'
 import { DIFFS_TAG_NAME } from '@pierre/diffs'
-import { createRoot, createSignal } from 'solid-js'
+import { createEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { structuredHunksToFileDiffMetadata } from '~/components/chat/diff/pierreDiffMetadata'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
 import {
   holdWorkerReplies,
@@ -314,6 +315,48 @@ describe('pierreSurface', () => {
     expect(cleanUpSpy).toHaveBeenCalledOnce()
     expect(onPostRender).toHaveBeenCalledTimes(callsBeforeDispose)
     expect(onPostRender.mock.calls.some(([, , phase]) => phase === 'unmount')).toBe(false)
+  })
+
+  it('reports a paint only after each line that must show is drawn', async () => {
+    const host = createHost()
+    const lines = Array.from({ length: 60 }, (_, index) => `const l${index + 1} = ${index + 1}\n`)
+    const diff = structuredHunksToFileDiffMetadata({
+      hunks: [{ oldStart: 60, oldLines: 1, newStart: 60, newLines: 1, lines: ['-const l60 = 60', '+const l60 = 0'] }],
+      truncated: false,
+      filePath: 'example.ts',
+      originalFile: lines.join(''),
+      resolvedLang: 'typescript',
+    })
+    const isDrawn = (line: number) => queryComposed(host, `[data-column-number="${line}"]`) !== null
+    let revealLines: PierreDiffLine[] = []
+    const [paints, setPaints] = createSignal(0)
+    const drawnAtPaint: boolean[] = []
+    let handle!: ReturnType<typeof createPierreDiffSurface>
+    const dispose = createRoot((d) => {
+      handle = createPierreDiffSurface({
+        container: () => host,
+        fileDiff: () => diff,
+        options: () => ({ disableFileHeader: true, diffStyle: 'unified', hunkSeparators: 'line-info', expansionLineCount: 10 }),
+        revealLines: () => revealLines,
+        onPostRender: () => setPaints(count => count + 1),
+      })
+      createEffect(() => {
+        if (paints() > 0)
+          drawnAtPaint.push(isDrawn(5))
+      })
+      return d
+    })
+    await settleWorkerReplies()
+    expect(isDrawn(5)).toBe(false)
+
+    // Pierre renders outside an effect also, such as after a change of the theme.
+    drawnAtPaint.length = 0
+    revealLines = [{ side: 'additions', lineNumber: 5 }]
+    handle.instance()!.onThemeChange()
+    expect(isDrawn(5)).toBe(true)
+    expect(isDrawn(40)).toBe(false)
+    expect(drawnAtPaint).toEqual([true])
+    dispose()
   })
 
   it('ignores onPostRender unmount callbacks during container swaps and callbacks after disposal', async () => {

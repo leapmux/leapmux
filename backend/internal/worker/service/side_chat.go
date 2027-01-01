@@ -442,11 +442,24 @@ func (svc *Service) handleDeleteSideChat(ctx context.Context, caller channel.Cal
 		return
 	}
 	if err == nil {
-		if run := svc.sideChats.running(req.GetChatId()); run != nil {
-			run.cancel(errSideChatDeleted)
-		}
-		svc.sideChats.turnsChanged(req.GetChatId())
-		svc.PrivateEvents.PublishSideChatChanged(caller.UserID, req.GetChatId(), workspaceID, true)
+		svc.sideChatDeleted(caller.UserID, req.GetChatId(), workspaceID)
 	}
 	sendProtoResponse(sender, &leapmuxv1.DeleteSideChatResponse{})
+}
+
+// sideChatDeleted ends the run and the watches of a chat whose rows are gone, and tells the apps of its owner.
+func (svc *Service) sideChatDeleted(owner userid.UserID, chatID, workspaceID string) {
+	if run := svc.sideChats.running(chatID); run != nil {
+		run.cancel(errSideChatDeleted)
+	}
+	svc.sideChats.turnsChanged(chatID)
+	svc.PrivateEvents.PublishSideChatChanged(owner, chatID, workspaceID, true)
+}
+
+// SideChatExpired handles a chat that the retention cleanup deleted. The chat can belong to a previous owner
+// of the Worker, so the event goes to the user of the row.
+func (svc *Service) SideChatExpired(row db.DeleteSideChatsBeforeRow) {
+	// The schema refuses an empty user ID, and the event bus drops an event without an owner.
+	owner, _ := userid.New(row.UserID)
+	svc.sideChatDeleted(owner, row.ID, row.WorkspaceID)
 }

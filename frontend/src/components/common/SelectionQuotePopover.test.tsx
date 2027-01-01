@@ -1606,6 +1606,59 @@ describe('selection quote popover', () => {
       expect(start.mock.calls[0]![0]).toMatchObject({ anchor: undefined, excerpt: 'a\nb' })
     })
 
+    it('starts without an anchor and without a toast for a text selection over two diff hunks', () => {
+      showWarnToast.mockReset()
+      const startComment = vi.fn(() => true)
+      const start = vi.fn((_selection: SideChatSelection) => true)
+      render(() => (
+        <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start: startComment })}>
+          <SelectionSideChatContext.Provider value={() => ({ agentTitle: () => 'Planner', disabledReason: () => undefined, start })}>
+            <SelectionQuotePopover
+              resolveCommentTarget={createFileDiffCommentTargetResolver(() => ({ filePath: 'file.ts', workingDir: '/repo', diffBase: 'head-vs-working' }))}
+            >
+              <pre data-diff data-file-path="file.ts">
+                <code>
+                  {/* The index counts the lines between the hunks, as in both diff views. */}
+                  <div data-line="10" data-line-index="9,9" data-line-type="change-addition">first()</div>
+                  <div data-separator>99 unmodified lines</div>
+                  <div data-line="109" data-line-index="109,109" data-line-type="change-deletion">second()</div>
+                </code>
+              </pre>
+            </SelectionQuotePopover>
+          </SelectionSideChatContext.Provider>
+        </SelectionCommentContext.Provider>
+      ))
+      const range = document.createRange()
+      range.setStart(screen.getByText('first()').firstChild!, 0)
+      range.setEnd(screen.getByText('second()').firstChild!, 'second()'.length)
+      range.getClientRects = () => [new DOMRect(40, 200, 80, 20), new DOMRect(40, 240, 90, 20)] as unknown as DOMRectList
+      const removeAllRanges = vi.fn()
+      mockSelection({
+        isCollapsed: false,
+        anchorNode: range.startContainer,
+        focusNode: range.endContainer,
+        toString: () => range.toString(),
+        getRangeAt: () => range,
+        removeAllRanges,
+      })
+      fireEvent.mouseUp(screen.getByText('second()'))
+
+      fireEvent.click(screen.getByTestId('comment-selection-button'))
+      expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Select lines within a single diff hunk to comment.')
+      expect(startComment).not.toHaveBeenCalled()
+      expect(removeAllRanges).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByTestId('side-chat-selection-button'))
+      expect(showWarnToast).toHaveBeenCalledOnce()
+      expect(start).toHaveBeenCalledOnce()
+      expect(start.mock.calls[0]![0]).toMatchObject({
+        anchor: undefined,
+        excerpt: '+first()\n\n-second()',
+        rect: { left: 40, top: 240, width: 90, height: 20 },
+      })
+      expect(removeAllRanges).toHaveBeenCalledOnce()
+    })
+
     it('keeps the selection when nothing started', () => {
       const lines = excerpt()
       const { button } = renderWithSideChat({ start: () => false }, lines)
