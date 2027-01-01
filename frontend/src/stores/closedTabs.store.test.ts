@@ -1,5 +1,5 @@
 import type { DraftTab } from './draftTabs.store'
-import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab, UsageTab } from './tab.types'
+import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, SideChatsTab, Tab, TerminalTab, UsageTab } from './tab.types'
 import { create } from '@bufbuild/protobuf'
 import { unwrap } from 'solid-js/store'
 import { describe, expect, it } from 'vitest'
@@ -539,6 +539,39 @@ describe('closedTabItemFromTab', () => {
       workspaceId: 'ws-1',
       closedAt: 1700000000000,
       label: 'Usage',
+      items: [item!],
+    })
+    const serialized = serializeClosedTabs(store)
+    const restored = deserializeClosedTabs(serialized)
+    expect(restored['ws-1']).toHaveLength(1)
+    expect(restored['ws-1']?.[0]?.items).toEqual([item])
+  })
+
+  it('persists and restores closed Side Chats tabs across reload', () => {
+    const sideChatsTab: SideChatsTab = {
+      type: TabType.SIDE_CHATS,
+      id: 'side-chats-1',
+      workspaceId: 'ws-1',
+      workerId: 'w-1',
+      workingDir: '/repo',
+      tileId: 'tile-side-chats',
+    }
+    const item = closedTabItemFromTab(sideChatsTab)
+    expect(item).toEqual({
+      kind: 'sideChats',
+      originalTabId: 'side-chats-1',
+      label: 'Side Chats',
+      workerId: 'w-1',
+      workingDir: '/repo',
+      tileId: 'tile-side-chats',
+    })
+
+    const store = createClosedTabStore()
+    store.push({
+      id: 'entry-side-chats',
+      workspaceId: 'ws-1',
+      closedAt: 1700000000000,
+      label: 'Side Chats',
       items: [item!],
     })
     const serialized = serializeClosedTabs(store)

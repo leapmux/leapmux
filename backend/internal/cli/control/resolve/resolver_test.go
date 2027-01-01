@@ -374,6 +374,7 @@ func TestTabTypeWireNameRoundTripsEveryKind(t *testing.T) {
 		{leapmuxv1.TabType_TAB_TYPE_ARTIFACT, "artifact"},
 		{leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, "artifacts"},
 		{leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, "artifact-group"},
+		{leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS, "side-chats"},
 	}
 	for _, k := range kinds {
 		assert.Equal(t, k.wire, resolve.TabTypeWireName(k.enum))

@@ -1,12 +1,13 @@
 import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
+import type { FileSideChat, SideChatPlace } from './fileViewerComments'
 import type { ShownVersionDiff } from './versionDiff'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadinessScope } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { FileDiffAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import { getLineAnnotationName } from '@pierre/diffs'
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, useContext } from 'solid-js'
 import { DiffView } from '~/components/chat/diff'
@@ -69,6 +70,7 @@ export function VersionDiffView(props: {
   const draftCommentsStore = useContext(DraftCommentsContext)
   const overlayKey = `version-diff:${createUniqueId()}`
   onCleanup(() => draftCommentsStore?.clearOverlayAnchors(overlayKey))
+  onCleanup(() => comments?.reportSideChats?.(overlayKey, undefined))
   const readLimitNote = () => `It reads only the first ${formatBytes(props.readLimit)} of each version.`
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
   const context: MarkdownRenderContext = {
@@ -102,6 +104,39 @@ export function VersionDiffView(props: {
       onClear: () => setSelectedLines(null),
     }
   })
+  const shownLines = createMemo(() => {
+    const lines = { deletions: new Set<number>(), additions: new Set<number>() }
+    for (const row of rows()) {
+      if (row.oldLine !== undefined)
+        lines.deletions.add(row.oldLine)
+      if (row.newLine !== undefined)
+        lines.additions.add(row.newLine)
+    }
+    const last = (numbers: Set<number>) => {
+      let max = 0
+      for (const line of numbers)
+        max = Math.max(max, line)
+      return max
+    }
+    return { ...lines, last: { deletions: last(lines.deletions), additions: last(lines.additions) } }
+  })
+  const placeOfLine = (pos: DiffLineAnnotation): SideChatPlace => {
+    const lines = shownLines()
+    if (lines[pos.side].has(pos.lineNumber))
+      return 'placed'
+    return props.shown.stopsAtCut && pos.lineNumber > lines.last[pos.side] ? 'past' : 'missing'
+  }
+  const sideChatPosition = ({ anchor: { target } }: FileSideChat) => target.case === 'fileDiff'
+    ? diffAnchorPosition(target.value.side, target.value.oldStartLine, target.value.oldEndLine, target.value.newStartLine, target.value.newEndLine)
+    : undefined
+  /** Where each side chat about this diff shows. A diff without hunks draws no line. */
+  const sideChatPlaces = createMemo(() => new Map((comments?.sideChats?.() ?? []).map((chat): [string, SideChatPlace] => {
+    const pos = sideChatPosition(chat)
+    const place = pos ? placeOfLine(pos) : 'missing'
+    return [chat.id, place === 'placed' && props.shown.diff.hunks.length === 0 ? 'missing' : place]
+  })))
+  createEffect(() => comments?.reportSideChats?.(overlayKey, sideChatPlaces()))
+
   const diffDraftsBySlot = createMemo(() => {
     const map = new Map<string, ReviewDraftComment[]>()
     const keys = new Set<string>()
@@ -117,6 +152,14 @@ export function VersionDiffView(props: {
       return slotName
     }
 
+    /** Marks the lines of an anchor on both sides. */
+    const addLineKeys = (a: Pick<FileDiffAnchor, 'oldStartLine' | 'oldEndLine' | 'newStartLine' | 'newEndLine'>) => {
+      for (let l = a.oldStartLine; l >= 1 && l <= Math.max(a.oldStartLine, a.oldEndLine); l++)
+        keys.add(`deletions:${l}`)
+      for (let l = a.newStartLine; l >= 1 && l <= Math.max(a.newStartLine, a.newEndLine); l++)
+        keys.add(`additions:${l}`)
+    }
+
     for (const comment of comments?.draftComments() ?? []) {
       const target = comment.anchor?.target
       if (target?.case === 'fileDiff') {
@@ -128,14 +171,7 @@ export function VersionDiffView(props: {
         const list = map.get(slotName) ?? []
         list.push(comment)
         map.set(slotName, list)
-        if (a.oldStartLine >= 1) {
-          for (let l = a.oldStartLine; l <= Math.max(a.oldStartLine, a.oldEndLine); l++)
-            keys.add(`deletions:${l}`)
-        }
-        if (a.newStartLine >= 1) {
-          for (let l = a.newStartLine; l <= Math.max(a.newStartLine, a.newEndLine); l++)
-            keys.add(`additions:${l}`)
-        }
+        addLineKeys(a)
       }
       else if (target?.case === 'fileLines') {
         const a = target.value
@@ -156,6 +192,17 @@ export function VersionDiffView(props: {
       }
     }
 
+    const sideChats = new Map<string, string[]>()
+    for (const chat of comments?.sideChats?.() ?? []) {
+      const pos = sideChatPosition(chat)
+      const { target } = chat.anchor
+      if (!pos || target.case !== 'fileDiff' || sideChatPlaces().get(chat.id) !== 'placed')
+        continue
+      const slotName = registerSlot(pos)
+      sideChats.set(slotName, [...sideChats.get(slotName) ?? [], chat.id])
+      addLineKeys(target.value)
+    }
+
     let composerSlot: string | undefined
     const composer = comments?.activeDiffComposer?.()
     if (composer) {
@@ -171,32 +218,14 @@ export function VersionDiffView(props: {
         composerSlot = registerSlot(pos)
     }
 
-    return { map, keys, annotations, composerSlot }
+    return { map, sideChats, keys, annotations, composerSlot }
   })
 
   createEffect(() => {
     if (!draftCommentsStore)
       return
     const activeBase = comments?.activeDiffBase?.()
-    const currentRows = rows()
     const hasHunks = props.shown.diff.hunks.length > 0
-    const oldLinesPresent = new Set<number>()
-    const newLinesPresent = new Set<number>()
-    let maxOldLine = 0
-    let maxNewLine = 0
-    for (const row of currentRows) {
-      if (row.oldLine !== undefined) {
-        oldLinesPresent.add(row.oldLine)
-        if (row.oldLine > maxOldLine)
-          maxOldLine = row.oldLine
-      }
-      if (row.newLine !== undefined) {
-        newLinesPresent.add(row.newLine)
-        if (row.newLine > maxNewLine)
-          maxNewLine = row.newLine
-      }
-    }
-
     const states = new Map<string, boolean>()
     for (const comment of comments?.draftComments() ?? []) {
       const target = comment.anchor?.target
@@ -215,15 +244,9 @@ export function VersionDiffView(props: {
           states.set(comment.id, true)
         continue
       }
-      const present = pos.side === 'deletions'
-        ? oldLinesPresent.has(pos.lineNumber)
-        : newLinesPresent.has(pos.lineNumber)
-      if (!present && props.shown.stopsAtCut) {
-        const limit = pos.side === 'deletions' ? maxOldLine : maxNewLine
-        if (pos.lineNumber > limit)
-          continue
-      }
-      states.set(comment.id, !present)
+      const place = placeOfLine(pos)
+      if (place !== 'past')
+        states.set(comment.id, place === 'missing')
     }
     draftCommentsStore.reportOverlayAnchors(overlayKey, states)
   })
@@ -232,6 +255,7 @@ export function VersionDiffView(props: {
     slotName,
     workerId: () => comments?.workerId(),
     comments: () => diffDraftsBySlot().map.get(slotName) ?? [],
+    sideChatIds: () => diffDraftsBySlot().sideChats.get(slotName) ?? [],
     highlightedCommentId: () => comments?.highlightedCommentId?.(),
     disabled: () => comments?.disabled?.(),
     activeComposer: () => comments?.activeDiffComposer?.(),

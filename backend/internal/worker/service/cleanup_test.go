@@ -826,3 +826,38 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil)
 	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil)
 }
+
+func TestCleanup_DeletesSideChats30DaysAfterTheirLastQuestion(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	sqlDB, queries := svc.DB, svc.Queries
+	ctx := t.Context()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	for id, age := range map[string]time.Duration{
+		"older": sideChatRetention + time.Second, "exact": sideChatRetention, "younger": sideChatRetention - time.Second,
+	} {
+		asked := sqltime.NewSQLiteTime(now.Add(-age))
+		// The retention starts at the last question, so the age of the chat does not count.
+		require.NoError(t, queries.CreateSideChat(ctx, gendb.CreateSideChatParams{
+			ID: id, UserID: "user", WorkspaceID: "ws", Source: []byte{1}, CreatedAt: sqltime.NewSQLiteTime(now.Add(-90 * 24 * time.Hour)), LastAskedAt: asked,
+		}))
+		require.NoError(t, queries.CreateSideChatTurn(ctx, gendb.CreateSideChatTurnParams{
+			ID: id, ChatID: id, Ordinal: 1, AgentID: "agent", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Question: "q", State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_ANSWERED, AskedAt: asked,
+		}))
+	}
+	runCleanup(ctx, sqlDB, svc.InputQueue, now, nil)
+	for _, table := range []string{"side_chats", "side_chat_turns"} {
+		rows, err := sqlDB.QueryContext(ctx, "SELECT id FROM "+table+" ORDER BY id")
+		require.NoError(t, err)
+		var ids []string
+		for rows.Next() {
+			var id string
+			require.NoError(t, rows.Scan(&id))
+			ids = append(ids, id)
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+		assert.Equal(t, []string{"exact", "younger"}, ids, table)
+	}
+}

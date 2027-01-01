@@ -3,7 +3,7 @@ title: "Revisar un cambio y enviar comentarios"
 description: "Lea qué cambió un agente en una rama, comente líneas concretas, envíe los comentarios en un solo mensaje, confirme y envíe los cambios, y abra un pull request."
 type: docs
 weight: 2
-source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
+source_blob: 9512c5809034fe05c888f48aa9e6c1bc73f7eee9
 ---
 
 Esta guía muestra cómo revisar el trabajo de un agente igual que el de un compañero: leer el diff, comentar líneas, comprobar la corrección y enviar el resultado al repositorio remoto.
@@ -25,7 +25,9 @@ Esta guía muestra cómo revisar el trabajo de un agente igual que el de un comp
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   El comentario es un borrador. El agente todavía no lo recibe. También puede seleccionar texto en Markdown renderizado, en una vista previa de HTML, en un artefacto o en un mensaje del chat para añadir un borrador de comentario allí.
+   El comentario es un borrador. El agente todavía no lo recibe. También puede seleccionar texto en Markdown renderizado, en una vista previa de HTML, en un artefacto, en un mensaje del chat o en una terminal para añadir un borrador de comentario allí.
+
+   Cuando no entienda las líneas, haga clic en **Ask in Side Chat…** en lugar de **Comment**. **Add as Comment**, debajo de la respuesta, inicia un comentario con el texto de la respuesta. Consulte [Preguntar en un chat paralelo](/docs/agents/chat/#ask-in-a-side-chat).
 5. Cuando haya leído el archivo completo, marque la casilla **Mark Viewed**, encima del diff. A partir de ese momento, la lista muestra cuántos archivos ha visto.
 6. Repita los pasos 3 a 5 para los demás archivos.
 7. Abra **Drafts** en la barra de título o debajo de un archivo para consultar, editar o saltar a sus borradores desde cualquier pestaña, elija el destinatario en el menú **Target Agent** y haga clic en el botón de envío (como **Send 3 Comments**). El agente recibe un solo mensaje con todos los comentarios, cada uno con su ubicación, su fragmento citado y sus archivos adjuntos. Los lotes grandes se dividen automáticamente en partes ordenadas.

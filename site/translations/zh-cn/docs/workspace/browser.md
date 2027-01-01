@@ -3,7 +3,7 @@ title: "浏览器标签页"
 description: "在智能体旁边打开实时网页，自己操作或观看智能体操作，针对页面上的元素提问，并在智能体需要时登录。"
 type: docs
 weight: 10
-source_blob: 4d8bc028c09072327184ded419204e63af3933bc
+source_blob: e01f7279a2898f607813f0e10d1f92082273d31c
 ---
 
 **浏览器标签页**在智能体旁边显示实时网页。您和智能体共用该页面：一方控制，另一方观看。浏览器在智能体所在的机器上运行，因此 `localhost` 指的就是那台机器。即使在远程机器上，也无需隧道即可打开智能体的开发服务器。
@@ -68,6 +68,8 @@ source_blob: 4d8bc028c09072327184ded419204e63af3933bc
 {{< screenshot src="browser-pick-popover" alt="所选取的 Save 按钮上方显示的 Element 框。其中有按钮的角色和名称、源文件和行号、按钮图片、说明、To 菜单，以及 Send 按钮。" caption="该框显示元素、其源代码行和图片。智能体会收到这些内容以及您的说明。" >}}
 
 智能体还会收到页面地址、元素的样式和 HTML，以及最近的错误。只有在智能体支持图片时，它才会收到图片。
+
+如果要就该元素提问，而不向智能体发送消息，请点击框顶部的 **Ask in Side Chat…**。该框会关闭，您的说明会成为问题。[侧边聊天](/docs/agents/chat/#ask-in-a-side-chat)不会收到图片。
 
 只有页面的开发构建才能显示源代码行，某些框架还需要插件。请参阅[何时显示源代码行](/docs/guides/fix-a-page-element/#when-the-source-line-appears)。
 

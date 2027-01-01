@@ -1,4 +1,5 @@
 import type { SelectionComment } from '~/components/common/selectionComment'
+import type { FileReviewJump } from '~/components/review/reviewJump'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
 import type { FileDiffBase, FileViewMode } from '~/stores/tab.types'
@@ -17,7 +18,7 @@ import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { deferred } from '~/test-support/async'
 import { hoverForTooltip } from '~/test-support/clipStub'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { fakeDraftCommentsStore, fakeFileReview, reviewDraft } from '~/test-support/fileReview'
+import { commentJump, fakeDraftCommentsStore, fakeFileReview, reviewDraft } from '~/test-support/fileReview'
 import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { FileViewer } from './FileViewer'
 import { FileViewerCommentsContext } from './fileViewerComments'
@@ -162,8 +163,8 @@ async function renderViewer(init: {
   workspaceArchived?: boolean
   fake?: ReturnType<typeof fakeFileReview>
   draftsStore?: ReturnType<typeof makeDraftCommentsStore>
-  draftCommentJump?: () => { comment: ReturnType<typeof reviewDraft>, nonce: number } | undefined
-  onDraftCommentJumpConsumed?: (nonce: number) => void
+  reviewJump?: () => FileReviewJump | undefined
+  onReviewJumpConsumed?: (nonce: number) => void
   /** The Git status of the file. The default is a file without an uncommitted change. */
   status?: () => GitFileStatusEntry | null | undefined
   /** The owner of the viewer goes back to the default base. */
@@ -191,8 +192,8 @@ async function renderViewer(init: {
         ? init.status()
         : null}
       review={init.fake?.review}
-      draftCommentJump={init.draftCommentJump?.()}
-      onDraftCommentJumpConsumed={init.onDraftCommentJumpConsumed}
+      reviewJump={init.reviewJump?.()}
+      onReviewJumpConsumed={init.onReviewJumpConsumed}
       onFileViewModeChange={setMode}
       onFileDiffBaseChange={setDiffBase}
       onBaseGone={(ref) => {
@@ -683,14 +684,14 @@ describe('a comment on selected lines', () => {
         },
       },
     })
-    const [jump] = createSignal({ comment: jumpComment, nonce: 1 })
+    const [jump] = createSignal(commentJump(jumpComment, 1))
     const viewer = await renderViewer({
       mode: 'unified-diff',
       diffBase: 'head-vs-working',
       fake,
       draftsStore: makeDraftCommentsStore([{ workerId: 'one', comment: jumpComment }]),
-      draftCommentJump: jump,
-      onDraftCommentJumpConsumed: consumed,
+      reviewJump: jump,
+      onReviewJumpConsumed: consumed,
     })
 
     // While marksSettled() is false, jump waits without falling back or consuming.
@@ -734,14 +735,14 @@ describe('a comment on selected lines', () => {
         },
       },
     })
-    const [jump, setJump] = createSignal({ comment: jumpComment, nonce: 1 })
+    const [jump, setJump] = createSignal(commentJump(jumpComment, 1))
     await renderViewer({
       mode: 'unified-diff',
       diffBase: 'merge-base-vs-working',
       fake,
       draftsStore: makeDraftCommentsStore([{ workerId: 'one', comment: jumpComment }]),
-      draftCommentJump: jump,
-      onDraftCommentJumpConsumed: consumed,
+      reviewJump: jump,
+      onReviewJumpConsumed: consumed,
     })
 
     // While MERGE_BASE is still in flight, the jump waits and emits the fallback toast once.
@@ -762,7 +763,7 @@ describe('a comment on selected lines', () => {
     )
 
     // A later jump with a new nonce still emits the fallback toast once.
-    setJump({ comment: jumpComment, nonce: 2 })
+    setJump(commentJump(jumpComment, 2))
     await shown()
     expect(consumed).toHaveBeenCalledTimes(2)
     expect(consumed).toHaveBeenLastCalledWith(2)
@@ -796,14 +797,14 @@ describe('a comment on selected lines', () => {
         },
       },
     })
-    const [jump] = createSignal({ comment: jumpComment, nonce: 1 })
+    const [jump] = createSignal(commentJump(jumpComment, 1))
     const viewer = await renderViewer({
       mode: 'unified-diff',
       diffBase: 'head-vs-working',
       fake,
       draftsStore: makeDraftCommentsStore([{ workerId: 'one', comment: jumpComment }]),
-      draftCommentJump: jump,
-      onDraftCommentJumpConsumed: consumed,
+      reviewJump: jump,
+      onReviewJumpConsumed: consumed,
     })
 
     fake.setMarksSettled(true)
@@ -913,14 +914,14 @@ describe('a comment on selected lines', () => {
         },
       },
     })
-    const [jump] = createSignal({ comment: jumpComment, nonce: 2 })
+    const [jump] = createSignal(commentJump(jumpComment, 2))
     const viewer = await renderViewer({
       mode: 'unified-diff',
       diffBase: 'merge-base-vs-working',
       fake,
       draftsStore: makeDraftCommentsStore([{ workerId: 'one', comment: jumpComment }]),
-      draftCommentJump: jump,
-      onDraftCommentJumpConsumed: consumed,
+      reviewJump: jump,
+      onReviewJumpConsumed: consumed,
     })
 
     expect(consumed).not.toHaveBeenCalled()
@@ -967,7 +968,7 @@ describe('a comment on selected lines', () => {
         },
       },
     })
-    const [jump, setJump] = createSignal<{ comment: typeof mergeBaseComment, nonce: number } | undefined>(undefined)
+    const [jump, setJump] = createSignal<FileReviewJump | undefined>(undefined)
     const viewer = await renderViewer({
       mode: 'unified-diff',
       diffBase: 'merge-base-vs-working',
@@ -976,8 +977,8 @@ describe('a comment on selected lines', () => {
         { workerId: 'one', comment: mergeBaseComment },
         { workerId: 'one', comment: fileLinesComment },
       ]),
-      draftCommentJump: jump,
-      onDraftCommentJumpConsumed: consumed,
+      reviewJump: jump,
+      onReviewJumpConsumed: consumed,
     })
 
     // Enter Since Last Review mode first.
@@ -986,7 +987,7 @@ describe('a comment on selected lines', () => {
     expect(viewer.text()).toContain('reviewed')
 
     // Jump to a merge-base-vs-working comment on the same file -> must leave Since Last Review and show merge-base diff.
-    setJump({ comment: mergeBaseComment, nonce: 10 })
+    setJump(commentJump(mergeBaseComment, 10))
     await shown()
     expect(viewer.text()).toContain('base')
     expect(viewer.text()).not.toMatch(/\breviewed\b/)
@@ -996,7 +997,7 @@ describe('a comment on selected lines', () => {
     fireEvent.click(screen.getByTestId('review-since-last'))
     await shown()
     expect(viewer.text()).toContain('reviewed')
-    setJump({ comment: fileLinesComment, nonce: 11 })
+    setJump(commentJump(fileLinesComment, 11))
     viewer.setMode('working')
     await shown()
     expect(consumed).toHaveBeenCalledWith(11)

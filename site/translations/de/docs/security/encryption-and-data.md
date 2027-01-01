@@ -3,7 +3,7 @@ title: "Verschlüsselung und Daten"
 description: "Welche Daten LeapMux auf Hub, Worker und im Browser speichert, was davon verschlüsselt ist und wie Sie die Schlüsseldatei schützen und die Schlüssel rotieren."
 type: docs
 weight: 4
-source_blob: fdce946509838703157214bf0f68522c36732ebd
+source_blob: 0cca0ac9b92461919b75dee64593e0386a701ac9
 ---
 
 Diese Seite führt die Daten auf, die LeapMux auf einem Datenträger speichert, beschreibt den Schutz jedes Teils und zeigt, wie Sie die Schlüssel eines Hubs wechseln. Zu Daten auf ihrem Weg durch den Hub siehe [Vertrauensmodell](/docs/security/trust-model/).
@@ -53,11 +53,13 @@ Zwei Secrets, die nur einmal funktionieren, haben einen Digest ohne Pepper (SHA-
 
 | Daten | Datei | Schutz |
 | --- | --- | --- |
-| Unterhaltungen, Terminalausgabe, Artefakte, Worktree-Einträge, Nutzungsdaten, die Liste der SSH-Rechner, die Titel **aller** Ihrer Workspaces und das vollständige gemeinsame Gedächtnis | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
+| Unterhaltungen, Nebenchats mit dem von Ihnen markierten Text, Terminalausgabe, Artefakte, Worktree-Einträge, Nutzungsdaten, die Liste der SSH-Rechner, die Titel **aller** Ihrer Workspaces und das vollständige gemeinsame Gedächtnis | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
 | Der Schlüssel des Workers und seine Hub-Zugangsdaten | `credentials.json` im Datenverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. Behandeln Sie die Datei wie ein Passwort. |
 | Dieselben Secrets, solange eine Registrierung nicht abgeschlossen ist | `pending-registration.json` im Statusverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. LeapMux löscht die Datei, wenn die Registrierung abgeschlossen ist oder wenn der Hub die Registrierung ablehnt. |
 
-Unterhaltungen und Terminalausgaben können Quellcode und Passwörter enthalten. Aktivieren Sie auf jedem Worker die Festplattenverschlüsselung des Betriebssystems. Jeder Worker speichert außerdem die Titel und das gemeinsame Gedächtnis Ihres gesamten Kontos, wie der Abschnitt [Wo LeapMux das Gedächtnis und die Titel speichert](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles) beschreibt.
+Der Worker löscht einen Nebenchat 30 Tage nach dessen letzter Frage.
+
+Unterhaltungen, Nebenchats und Terminalausgaben können Quellcode und Passwörter enthalten. Aktivieren Sie auf jedem Worker die Festplattenverschlüsselung des Betriebssystems. Jeder Worker speichert außerdem die Titel und das gemeinsame Gedächtnis Ihres gesamten Kontos, wie der Abschnitt [Wo LeapMux das Gedächtnis und die Titel speichert](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles) beschreibt.
 
 Ein Rechner, auf dem LeapMux einen Worker über SSH gestartet hat, speichert dieselben Dateien unter `~/.local/share/leapmux/ssh-worker/`. Die Liste der SSH-Rechner enthält Adressen, Optionen und die Pfade von Schlüsseldateien. Sie enthält nie einen privaten Schlüssel, eine Passphrase oder ein Passwort.
 

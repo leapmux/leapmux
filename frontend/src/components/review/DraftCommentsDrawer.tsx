@@ -10,6 +10,7 @@ import MessageSquare from 'lucide-solid/icons/message-square'
 import Pencil from 'lucide-solid/icons/pencil'
 import Pin from 'lucide-solid/icons/pin'
 import PinOff from 'lucide-solid/icons/pin-off'
+import Terminal from 'lucide-solid/icons/terminal'
 import Trash from 'lucide-solid/icons/trash'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import X from 'lucide-solid/icons/x'
@@ -20,6 +21,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { fileAnchorGroupScope } from '~/lib/draftCommentFileAnchor'
@@ -33,13 +35,21 @@ import {
 } from './draftCommentActions'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './DraftCommentsDrawer.css'
+import { draftTargetPickerProps } from './draftTargetAgent'
 import {
   formatCommentRangeLabel,
   InlineCommentAttachments,
 } from './InlineCommentAnnotation'
 import { TargetAgentPicker } from './TargetAgentPicker'
 
-export type DraftSourceCategory = 'all' | 'files' | 'artifacts' | 'chat'
+export type DraftSourceCategory = 'all' | 'files' | 'artifacts' | 'chat' | 'terminal'
+
+/** The filters as pills, or undefined when the drawer has more kinds of comments than a pill group holds. */
+function pillsOf(options: readonly PillOptionSpec<DraftSourceCategory>[]): PillOptions<DraftSourceCategory> | undefined {
+  return isPillOptions(options) ? options : undefined
+}
+
+const GROUP_ICONS = { files: FileCode, artifacts: FileText, chat: MessageSquare, terminal: Terminal } as const
 
 function categoryOf(entry: WorkspaceDraftComment): Exclude<DraftSourceCategory, 'all'> {
   const target = entry.comment.anchor?.target
@@ -47,6 +57,8 @@ function categoryOf(entry: WorkspaceDraftComment): Exclude<DraftSourceCategory, 
     return 'artifacts'
   if (target?.case === 'chatMessage')
     return 'chat'
+  if (target?.case === 'terminal')
+    return 'terminal'
   return 'files'
 }
 
@@ -63,6 +75,8 @@ function kindBadgeLabel(entry: WorkspaceDraftComment): string {
       return 'Artifact'
     case 'chatMessage':
       return 'Chat'
+    case 'terminal':
+      return 'Terminal'
     default:
       return 'Comment'
   }
@@ -96,6 +110,12 @@ function groupInfoOf(entry: WorkspaceDraftComment): {
         key: `chat:${entry.workerId}:${target.value.agentId}`,
         title: target.value.agentTitle || target.value.agentId,
         category: 'chat',
+      }
+    case 'terminal':
+      return {
+        key: `terminal:${entry.workerId}:${target.value.terminalId}`,
+        title: target.value.terminalTitle,
+        category: 'terminal',
       }
     default:
       return { key: `other:${entry.workerId}`, title: 'Comments', category: 'files' }
@@ -150,19 +170,10 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
 
   const categoryCounts = createMemo(() => {
     const list = allDrafts()
-    let files = 0
-    let artifacts = 0
-    let chat = 0
-    for (const entry of list) {
-      const cat = categoryOf(entry)
-      if (cat === 'files')
-        files++
-      else if (cat === 'artifacts')
-        artifacts++
-      else
-        chat++
-    }
-    return { all: list.length, files, artifacts, chat }
+    const counts = { all: list.length, files: 0, artifacts: 0, chat: 0, terminal: 0 }
+    for (const entry of list)
+      counts[categoryOf(entry)]++
+    return counts
   })
 
   // Reset active filter to 'all' if the filtered category becomes empty while open.
@@ -175,7 +186,7 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
       setCategory('all')
   })
 
-  const filterOptions = createMemo<PillOptions<DraftSourceCategory> | undefined>(() => {
+  const filterOptions = createMemo<PillOptionSpec<DraftSourceCategory>[] | undefined>(() => {
     if (!props.open)
       return undefined
     const counts = categoryCounts()
@@ -188,7 +199,9 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
       opts.push({ key: 'artifacts', label: `Artifacts (${counts.artifacts})` })
     if (counts.chat > 0)
       opts.push({ key: 'chat', label: `Chat (${counts.chat})` })
-    return opts.length > 1 && isPillOptions(opts) ? opts : undefined
+    if (counts.terminal > 0)
+      opts.push({ key: 'terminal', label: `Terminal (${counts.terminal})` })
+    return opts.length > 1 ? opts : undefined
   })
 
   const filteredDrafts = createMemo(() => {
@@ -365,15 +378,34 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
             </div>
           </div>
           <Show when={filterOptions()}>
-            {opts => (
-              <PillGroup
-                label="Filter Draft Comments"
-                options={opts()}
-                selectedKey={category()}
-                onSelect={setCategory}
-                small
-                subtle
-              />
+            {options => (
+              <Show
+                when={pillsOf(options())}
+                fallback={(
+                  <SelectMenu
+                    variant="field"
+                    ariaLabel="Filter Draft Comments"
+                    value={category()}
+                    options={options().map(({ key, label }) => ({ value: key, label }))}
+                    filter={false}
+                    emptyLabel="No filters"
+                    triggerTestId="draft-drawer-filter-trigger"
+                    data-testid="draft-drawer-filter-menu"
+                    onChange={value => setCategory(value as DraftSourceCategory)}
+                  />
+                )}
+              >
+                {pills => (
+                  <PillGroup
+                    label="Filter Draft Comments"
+                    options={pills()}
+                    selectedKey={category()}
+                    onSelect={setCategory}
+                    small
+                    subtle
+                  />
+                )}
+              </Show>
             )}
           </Show>
         </header>
@@ -384,7 +416,7 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
             fallback={(
               <div class={styles.emptyState} data-testid="draft-comments-drawer-empty">
                 <p>No draft comments in this workspace yet.</p>
-                <p>Select code, prose, an artifact, or a chat message and choose Comment to add one.</p>
+                <p>Select code, prose, an artifact, a chat message, or terminal output and choose Comment to add one.</p>
               </div>
             )}
           >
@@ -393,11 +425,7 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
                 <section class={styles.groupSection} data-testid="draft-comments-group">
                   <div class={styles.groupHeading}>
                     <Icon
-                      icon={group.category === 'files'
-                        ? FileCode
-                        : group.category === 'artifacts'
-                          ? FileText
-                          : MessageSquare}
+                      icon={GROUP_ICONS[group.category]}
                       size="xs"
                     />
                     <ClippedText text={group.title} />
@@ -539,7 +567,7 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
           </Show>
           <div class={styles.footerControls}>
             <TargetAgentPicker
-              drafts={category() === 'all' ? undefined : filteredDrafts()}
+              {...draftTargetPickerProps(draftComments, () => undefined, () => category() === 'all' ? undefined : filteredDrafts())}
               disabled={props.workspaceArchived || draftComments?.sending()}
               testId="draft-drawer-target-agent"
             />

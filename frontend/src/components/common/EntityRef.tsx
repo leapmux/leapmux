@@ -11,7 +11,7 @@ import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { WorkingTreeIcon } from '~/components/common/WorkingTree'
 import { useIsMultiWorker } from '~/context/WorkerRegistryContext'
 import { createStableContext } from '~/lib/createStableContext'
-import { isArtifactsTab, isUsageTab } from '~/stores/tab.types'
+import { isArtifactsTab, isSideChatsTab, isUsageTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './EntityRef.css'
 
@@ -302,8 +302,8 @@ export const TabRefIcons: Component<TabRefIconsProps> = (props) => {
   const workerSize = (): IconSizeName => props.workerIconSize ?? size()
   const resolvedWorkerId = () => {
     const tab = props.tab
-    // Usage and the Artifacts Library span Workers. Their host only stores the tab.
-    if (isUsageTab(tab) || isArtifactsTab(tab))
+    // Usage, Side Chats, and the Artifacts Library span Workers. Their host only stores the tab.
+    if (isUsageTab(tab) || isSideChatsTab(tab) || isArtifactsTab(tab))
       return undefined
     return props.workerId ?? tab.workerId
   }

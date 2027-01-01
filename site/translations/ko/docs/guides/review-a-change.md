@@ -3,7 +3,7 @@ title: "변경 사항을 검토하고 의견 보내기"
 description: "에이전트가 브랜치에서 바꾼 내용을 읽고, 특정 줄에 의견을 달고, 모든 의견을 메시지 하나로 보낸 다음, 커밋하고, 푸시하고, 풀 리퀘스트를 만듭니다."
 type: docs
 weight: 2
-source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
+source_blob: 9512c5809034fe05c888f48aa9e6c1bc73f7eee9
 ---
 
 이 가이드에서는 동료의 작업을 검토하듯이 에이전트의 작업을 검토하는 방법을 설명합니다. diff를 읽고, 줄에 의견을 달고, 수정된 내용을 확인한 다음, 결과를 푸시합니다.
@@ -25,7 +25,9 @@ source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   이 의견은 초안이며, 아직 에이전트에 전달되지 않습니다. 렌더링된 Markdown, HTML 미리 보기, 아티팩트, 채팅 메시지의 텍스트를 선택해 의견 초안을 남길 수도 있습니다.
+   이 의견은 초안이며, 아직 에이전트에 전달되지 않습니다. 렌더링된 Markdown, HTML 미리 보기, 아티팩트, 채팅 메시지, 터미널의 텍스트를 선택해 의견 초안을 남길 수도 있습니다.
+
+   줄의 내용이 이해되지 않으면 **Comment** 대신 **Ask in Side Chat…**\ 을 클릭하세요. 답변 아래의 **Add as Comment**를 클릭하면 답변의 텍스트로 의견을 쓰기 시작합니다. [사이드 채팅에서 질문하기](/docs/agents/chat/#ask-in-a-side-chat)를 참고하세요.
 5. 파일을 끝까지 읽은 뒤에는 diff 위의 **Mark Viewed**를 켜세요. 그러면 지금까지 확인한 파일의 개수가 목록에 표시됩니다.
 6. 다른 파일에도 3~5단계를 반복하세요.
 7. 제목 표시줄이나 파일 아래에서 **Drafts**를 열어 어느 탭에서나 초안을 확인, 편집하거나 해당 위치로 이동하고, **Target Agent** 메뉴에서 받을 에이전트를 선택한 다음 **Send 3 Comments** 같은 전송 버튼을 클릭하세요. 에이전트는 모든 의견이 담긴 메시지 하나를 받으며, 각 의견에는 위치, 인용한 부분, 첨부 파일이 함께 들어 있습니다. 크기가 큰 묶음은 자동으로 순서대로 나누어 전송됩니다.

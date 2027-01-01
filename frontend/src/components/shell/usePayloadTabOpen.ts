@@ -11,7 +11,7 @@ import type { FileNavigationRequest, FileNavigationTarget } from '~/lib/linkFrag
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { ArtifactGroupTab, ArtifactTab, ArtifactViewMode, FileOpenSource, FileTab, Tab, UsageViewMode } from '~/stores/tab.types'
-import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
+import type { SideChatRef, TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { create } from '@bufbuild/protobuf'
@@ -25,7 +25,7 @@ import { onStorageAccountChange } from '~/lib/browserStorage'
 import { readCheckoutRoots } from '~/lib/checkoutDiscovery'
 import { getLayoutBridge } from '~/lib/layout'
 import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
-import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
+import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload, sideChatsTabPayload, usageTabPayload } from '~/lib/tabPayload'
 import { emitSetTabPresentation } from '~/stores/tabOps'
 import { encodeArtifactViewMode, encodeFileDiffBase, encodeFileViewMode, initialFileModes, showsSameFileContent } from '~/stores/tabPresentation'
 import { readFileCheckoutRoot } from './fileTabCheckout'
@@ -162,6 +162,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
   let fileNavNonce = 0
   let usageModeNonce = 0
+  let sideChatNonce = 0
   let groupLeafNonce = 0
   const pendingRevisionSwitches = new Map<string, PendingRevisionSwitch>()
   const pendingArtifactCreates = new Set<PendingArtifactCreate>()
@@ -302,7 +303,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
     const key = JSON.stringify([
       workspaceId,
-      open.payload.kind?.case === 'artifactLibrary' || open.payload.kind?.case === 'usage'
+      open.payload.kind?.case === 'artifactLibrary' || open.payload.kind?.case === 'usage' || open.payload.kind?.case === 'sideChats'
         ? ''
         : open.workerId,
       open.parentTabId,
@@ -948,6 +949,37 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     })
   }
 
+  /** Focuses the Side Chats tab of the active workspace, or opens one. `target` selects one chat in it. */
+  const handleOpenSideChatsTab = (target?: SideChatRef): Promise<boolean> => {
+    const workspaceId = getActiveWorkspaceId() ?? ''
+    if (!workspaceId)
+      return Promise.resolve(false)
+    const targetPatch: Partial<TabMetadata> | undefined = target !== undefined
+      ? { sideChatTarget: { workerId: target.workerId, chatId: target.chatId, nonce: ++sideChatNonce } }
+      : undefined
+    const existing = view.forWorkspace(workspaceId).find(t => t.type === TabType.SIDE_CHATS)
+    if (existing) {
+      focusExistingTab(existing, targetPatch)
+      return Promise.resolve(true)
+    }
+    if (isWorkspaceArchived?.(workspaceId))
+      return Promise.resolve(false)
+    // The tab lists the chats of every online Worker, so its host only stores the tab, as for Usage.
+    const hostWorkerId = selectUsageHostWorker(workspaceId)
+    if (!hostWorkerId)
+      return Promise.resolve(false)
+    const targetTileId = layoutStore.focusedTileId() ?? ''
+    return persistPayloadTab({
+      key: 'side-chats',
+      workerId: hostWorkerId,
+      workspaceId,
+      payload: sideChatsTabPayload(),
+      label: 'Cannot open Side Chats',
+      ...(targetPatch ? { metadataPatch: targetPatch } : {}),
+      ...(targetTileId ? { origin: { workspaceId, tileId: targetTileId } } : {}),
+    })
+  }
+
   function selectOpenFile(
     tab: FileTab,
     nextTarget?: FileNavigationTarget,
@@ -1270,6 +1302,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     handleArtifactGroupOpen,
     handleOpenArtifactsLibrary,
     handleOpenUsageTab,
+    handleOpenSideChatsTab,
     handleFileOpen,
     handleChatImageOpen,
   }

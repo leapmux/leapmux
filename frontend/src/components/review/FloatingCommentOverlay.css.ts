@@ -106,6 +106,8 @@ export const popoverQuote = style({
   overflowWrap: 'anywhere',
 })
 
+export const popoverQuoteCode = style({ fontFamily: 'var(--font-mono)', fontStyle: 'normal' })
+
 export const popoverError = style({
   margin: 0,
   color: 'var(--danger-text)',

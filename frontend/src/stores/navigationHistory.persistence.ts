@@ -227,6 +227,12 @@ function sanitizeSubLocation(raw: unknown): TabSubLocation | undefined {
       const sub: UsageSubLocation = { kind: 'usage', mode: raw.mode as UsageViewMode }
       return sub
     }
+    case 'side-chats': {
+      const chat = raw.chat
+      return isRecord(chat) && isNonEmptyString(chat.workerId) && isNonEmptyString(chat.chatId)
+        ? { kind: 'side-chats', chat: { workerId: chat.workerId, chatId: chat.chatId } }
+        : { kind: 'side-chats' }
+    }
     default:
       return undefined
   }

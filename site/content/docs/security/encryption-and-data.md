@@ -52,11 +52,13 @@ Two secrets that work only once have a digest without the pepper (SHA-256): the 
 
 | Data | File | Protection |
 | --- | --- | --- |
-| Conversations, terminal output, artifacts, worktree records, usage, the list of SSH machines, the titles of **all** your workspaces, and the complete shared memory | `worker.db` in the data directory | Not encrypted. Only the account of the Worker can read the file (mode `0600`). |
+| Conversations, side chats with the text that you selected, terminal output, artifacts, worktree records, usage, the list of SSH machines, the titles of **all** your workspaces, and the complete shared memory | `worker.db` in the data directory | Not encrypted. Only the account of the Worker can read the file (mode `0600`). |
 | The key of the Worker and its Hub credential | `credentials.json` in the data directory | Not encrypted, mode `0600`. Treat it as a password. |
 | The same secrets, while a registration is not complete | `pending-registration.json` in the state directory | Not encrypted, mode `0600`. LeapMux deletes the file when the registration is complete, or when the Hub refuses the registration. |
 
-Conversations and terminal output can contain source code and passwords. Turn on the disk encryption of the operating system on every Worker. Every Worker also holds the titles and the shared memory of your whole account, as [Where LeapMux keeps the memory and the titles](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles) describes.
+The Worker deletes a side chat 30 days after its last question.
+
+Conversations, side chats, and terminal output can contain source code and passwords. Turn on the disk encryption of the operating system on every Worker. Every Worker also holds the titles and the shared memory of your whole account, as [Where LeapMux keeps the memory and the titles](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles) describes.
 
 A machine on which LeapMux started a Worker over SSH stores the same files below `~/.local/share/leapmux/ssh-worker/`. The list of SSH machines holds addresses, options, and the paths of key files. It never holds a private key, a passphrase, or a password.
 

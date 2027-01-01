@@ -333,24 +333,29 @@ describe('InlineCommentAnnotation', () => {
       join(frontendRoot, 'src', 'components', 'chat', 'syntaxTokenColors.css.ts'),
       'utf8',
     )
-    const inlineCssSource = readFileSync(
-      join(frontendRoot, 'src', 'components', 'review', 'InlineCommentAnnotation.css.ts'),
+    const resetSource = readFileSync(
+      join(frontendRoot, 'src', 'styles', 'appUiSurface.css.ts'),
       'utf8',
     )
+    // Both kinds of cards between the lines of a file take the one reset.
+    for (const path of ['review/InlineCommentAnnotation.css.ts', 'sidechat/SideChatCard.css.ts']) {
+      const cssSource = readFileSync(join(frontendRoot, 'src', 'components', path), 'utf8')
+      expect(cssSource, path).toContain('...appUiSurfaceReset')
+    }
     const globalCssSource = readFileSync(
       join(frontendRoot, 'src', 'styles', 'global.css.ts'),
       'utf8',
     )
 
-    // Every CSS variable repointed by `codeSurfaceTheme` must be restored on `InlineCommentAnnotation`
+    // Every CSS variable repointed by `codeSurfaceTheme` must be restored by `appUiSurfaceReset`
     // so inline cards never inherit `--code-card` or mix opposite-polarity syntax tokens with app UI chrome.
     const codeSurfaceVars = [...codeSurfaceSource.matchAll(/'(--[a-z-]+)':/g)].map(m => m[1]!)
     expect(codeSurfaceVars).toContain('--card')
     for (const token of codeSurfaceVars)
-      expect(inlineCssSource, `InlineCommentAnnotation.css.ts must restore ${token}`).toContain(`'${token}':`)
+      expect(resetSource, `appUiSurface.css.ts must restore ${token}`).toContain(`'${token}':`)
 
-    // Every `--ui-*` token read by `InlineCommentAnnotation.css.ts` must be published by `global.css.ts`.
-    const uiTokensRead = [...new Set([...inlineCssSource.matchAll(/var\((--ui-[a-z-]+)\)/g)].map(m => m[1]!))]
+    // Every `--ui-*` token read by `appUiSurface.css.ts` must be published by `global.css.ts`.
+    const uiTokensRead = [...new Set([...resetSource.matchAll(/var\((--ui-[a-z-]+)\)/g)].map(m => m[1]!))]
     expect(uiTokensRead.length).toBeGreaterThanOrEqual(10)
     for (const token of uiTokensRead)
       expect(globalCssSource, `global.css.ts must publish ${token}`).toContain(`'${token}':`)

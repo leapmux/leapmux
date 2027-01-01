@@ -7,6 +7,42 @@ import { cleanPath, detectFlavor, isAbsolute, pathEq, relativizePath, resolvePat
 import { getEditorRef, insertIntoAgentEditor } from '~/stores/editorRef.store'
 import { isSteerableAgentTab } from '~/stores/tab.helpers'
 
+/** What the ranks of an agent for a source read. */
+export interface SourceAgentRankDeps {
+  visibleAgentIds: () => ReadonlySet<string>
+  checkout: (source: SelectionSource) => string
+}
+
+/** Whether `tab` is on the Worker and the checkout of `source`. */
+export function onCheckoutOf(source: SelectionSource, checkout: SourceAgentRankDeps['checkout']): (tab: Tab) => boolean {
+  const workerId = source.workerId
+  const path = workerId ? checkout(source) : ''
+  if (!path)
+    return () => false
+  const flavor = detectFlavor(path)
+  const normalized = cleanPath(path, flavor)
+  return tab => tab.workerId === workerId && pathEq(cleanPath(checkout(tab), flavor), normalized, flavor)
+}
+
+/**
+ * The two first ranks of an agent for a source: the agent of the source, and then a visible agent on the
+ * same checkout. Each resolver adds its own ranks after them.
+ */
+export function rankSourceAgent(
+  tabs: readonly Tab[],
+  source: SelectionSource | undefined,
+  accepts: (tab: Tab) => tab is AgentTab,
+  deps: SourceAgentRankDeps,
+): AgentTab | undefined {
+  const owner = source?.agentId
+    ? tabs.find(tab => tab.type === TabType.AGENT && tab.id === source.agentId)
+    : undefined
+  if (owner && accepts(owner))
+    return owner
+  const sameCheckout = onCheckoutOf({ ...owner, ...source }, deps.checkout)
+  return tabs.filter(accepts).find(tab => sameCheckout(tab) && deps.visibleAgentIds().has(tab.id))
+}
+
 export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
   isArchived: () => boolean
   acceptsComposerText: (agentId: string) => boolean
@@ -29,23 +65,8 @@ export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
       ...source,
     }
     const workerId = sourceContext.workerId
-    const checkout = workerId
-      ? deps.checkout(sourceContext)
-      : ''
-    const visibleAgentIds = checkout
-      ? deps.visibleAgentIds()
-      : undefined
-    const flavor = detectFlavor(checkout)
-    const normalizedCheckout = cleanPath(checkout, flavor)
-    const target = (owner && isWritableAgent(owner)
-      ? owner
-      : undefined) ?? tabs.find(tab =>
-      visibleAgentIds?.has(tab.id)
-      && tab.workerId === workerId
-      && isWritableAgent(tab)
-      && pathEq(cleanPath(deps.checkout(tab), flavor), normalizedCheckout, flavor),
-    ) ?? tabs.find(isWritableAgent)
-    if (!target || target.type !== TabType.AGENT)
+    const target = rankSourceAgent(tabs, source, isWritableAgent, deps) ?? tabs.find(isWritableAgent)
+    if (!target)
       return undefined
 
     const title = target.title?.trim() || agentProviderLabel(target.agentProvider)

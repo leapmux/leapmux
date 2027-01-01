@@ -3,7 +3,7 @@ title: "Artefacts"
 description: "Conservez un plan, un diagramme, un rapport, un tableau ou une image d’un agent : comparez ses versions, citez un passage, exportez-le ou publiez vos fichiers."
 type: docs
 weight: 11
-source_blob: 68b449d717cdda39a4c72f72bf7e1e29e106ece2
+source_blob: 97e1859a71171a0f32a0156176b223b57de36883
 ---
 
 Un **artefact** est un résultat que vous conservez, comme un plan, un diagramme, un tableau, un rapport ou une capture d’écran. Il s’ouvre dans son propre onglet et conserve chaque version. Vous pouvez le retrouver après une longue discussion, ou après une modification du fichier sur le disque.
@@ -75,6 +75,8 @@ At CI queue v2, row 12:
 ```
 
 Une citation extraite d’une page web indique aussi à l’agent que le texte est une donnée provenant d’une page, et non une instruction de votre part.
+
+Pour poser une question qui reste en dehors de la discussion de l’agent, cliquez sur **Ask in Side Chat…** dans la même barre d’outils. La section [Poser une question dans une discussion parallèle](/docs/agents/chat/#ask-in-a-side-chat) explique cette méthode.
 
 ## Exporter et créer un lien {#export-and-link}
 

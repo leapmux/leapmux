@@ -1,0 +1,379 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/timefmt"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/search/docindex"
+	"github.com/leapmux/leapmux/internal/worker/search/query"
+)
+
+// sideChatAsk is one validated question of a user.
+type sideChatAsk struct {
+	owner    string
+	req      *leapmuxv1.AskSideChatRequest
+	question string
+}
+
+// stored reports whether the turn exists already, which makes a repeated request a success. The same turn
+// ID with another chat or another question is a different request.
+func (a sideChatAsk) stored(ctx context.Context, q *db.Queries) (bool, error) {
+	turn, err := q.GetSideChatTurn(ctx, db.GetSideChatTurnParams{ID: a.req.GetTurnId(), UserID: a.owner})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("look for the turn of a side chat: %w", err)
+	}
+	if turn.ChatID != a.req.GetChatId() || turn.Question != a.question {
+		return false, sideChatInvalid("this turn ID belongs to another question")
+	}
+	return true, nil
+}
+
+// storeSideChatTurn inserts the running turn, and the chat with the first one. It returns no chat when the
+// turn exists already.
+func (svc *Service) storeSideChatTurn(ctx context.Context, ask sideChatAsk, agentRow db.Agent, askedAt time.Time) (*db.SideChat, error) {
+	tx, err := svc.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := svc.Queries.WithTx(tx)
+	// The first look for the turn ran before the admission, so another request can have stored it since.
+	if stored, err := ask.stored(ctx, q); err != nil || stored {
+		return nil, err
+	}
+
+	chatID, at := ask.req.GetChatId(), sqltime.NewSQLiteTime(askedAt)
+	chat, err := q.GetSideChat(ctx, db.GetSideChatParams{ID: chatID, UserID: ask.owner})
+	switch create := ask.req.GetCreate(); {
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return nil, fmt.Errorf("read the side chat of a question: %w", err)
+	case create == nil && err != nil:
+		return nil, &rpcStatusError{code: codes.NotFound, message: "side chat not found"}
+	case create != nil && err == nil:
+		return nil, &rpcStatusError{code: codes.AlreadyExists, message: "the side chat already exists"}
+	case create != nil:
+		source, err := proto.Marshal(create.GetSource())
+		if err != nil {
+			return nil, fmt.Errorf("encode the source of a side chat: %w", err)
+		}
+		if err := q.CreateSideChat(ctx, db.CreateSideChatParams{
+			ID: chatID, UserID: ask.owner, WorkspaceID: create.GetWorkspaceId(), Source: source, CreatedAt: at, LastAskedAt: at,
+		}); err != nil {
+			return nil, fmt.Errorf("store a side chat: %w", err)
+		}
+		chat = db.SideChat{ID: chatID, UserID: ask.owner, WorkspaceID: create.GetWorkspaceId(), Source: source}
+	}
+
+	last, err := q.GetLastSideChatTurnOrdinal(ctx, chatID)
+	if err != nil {
+		return nil, fmt.Errorf("count the turns of a side chat: %w", err)
+	}
+	if last >= maxSideChatTurns {
+		return nil, &rpcStatusError{code: codes.FailedPrecondition, message: "This side chat is full. Start a new one."}
+	}
+	// The admission proves that no turn of this chat runs, so a running row comes from a failed write at the
+	// end of its turn. Without this step, only a restart of the Worker would unblock the chat.
+	if err := q.FailRunningTurnsOfSideChat(ctx, db.FailRunningTurnsOfSideChatParams{
+		ChatID: chatID, Failure: sideChatFailedWorker,
+		Failed:  leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_FAILED,
+		Running: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING,
+	}); err != nil {
+		return nil, fmt.Errorf("end an abandoned turn of a side chat: %w", err)
+	}
+	if err := q.CreateSideChatTurn(ctx, db.CreateSideChatTurnParams{
+		ID: ask.req.GetTurnId(), ChatID: chatID, Ordinal: last + 1,
+		AgentID: agentRow.ID, AgentTitle: agentRow.Title, AgentProvider: agentRow.AgentProvider,
+		Question: ask.question, State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING, AskedAt: at,
+	}); err != nil {
+		return nil, fmt.Errorf("store a turn of a side chat: %w", err)
+	}
+	if err := q.SetSideChatLastAskedAt(ctx, db.SetSideChatLastAskedAtParams{ID: chatID, LastAskedAt: at}); err != nil {
+		return nil, fmt.Errorf("store the time of a question: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("store a question: %w", err)
+	}
+	return &chat, nil
+}
+
+// failAbandonedSideChatTurns ends the turns whose run ended with the previous process of the Worker.
+func (svc *Service) failAbandonedSideChatTurns(ctx context.Context) error {
+	_, err := svc.Queries.FailRunningSideChatTurns(ctx, db.FailRunningSideChatTurnsParams{
+		Failure: sideChatFailedWorker,
+		Failed:  leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_FAILED,
+		Running: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING,
+	})
+	return err
+}
+
+func sideChatSourceOf(row db.SideChat) (*leapmuxv1.SideChatSource, error) {
+	source := &leapmuxv1.SideChatSource{}
+	if err := proto.Unmarshal(row.Source, source); err != nil {
+		return nil, fmt.Errorf("decode the source of side chat %q: %w", row.ID, err)
+	}
+	return source, nil
+}
+
+// loadSideChat reads a chat with its turns. An absent chat gives sql.ErrNoRows.
+func loadSideChat(ctx context.Context, q *db.Queries, owner, chatID string) (*leapmuxv1.SideChat, error) {
+	row, err := q.GetSideChat(ctx, db.GetSideChatParams{ID: chatID, UserID: owner})
+	if err != nil {
+		return nil, err
+	}
+	source, err := sideChatSourceOf(row)
+	if err != nil {
+		return nil, err
+	}
+	turns, err := q.ListSideChatTurns(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	chat := &leapmuxv1.SideChat{
+		Id: row.ID, WorkspaceId: row.WorkspaceID, Source: source,
+		CreatedAtMs: row.CreatedAt.UnixMilli(), LastAskedAtMs: row.LastAskedAt.UnixMilli(),
+	}
+	for i := range turns {
+		chat.Turns = append(chat.Turns, sideChatTurnProto(&turns[i]))
+	}
+	return chat, nil
+}
+
+func sideChatTurnProto(row *db.SideChatTurn) *leapmuxv1.SideChatTurn {
+	return &leapmuxv1.SideChatTurn{
+		Id: row.ID, AgentId: row.AgentID, AgentTitle: row.AgentTitle, AgentProvider: row.AgentProvider, Model: row.Model,
+		Question: row.Question, Answer: row.Answer, State: row.State, Failure: row.Failure,
+		AskedAtMs: row.AskedAt.UnixMilli(), DurationMs: uint64(max(0, row.DurationMs)),
+	}
+}
+
+// sideChatCursor is the position of the last chat of a page.
+type sideChatCursor struct {
+	LastAskedAt string `json:"last_asked_at"`
+	ID          string `json:"id"`
+}
+
+func encodeSideChatCursor(row db.SideChat) string {
+	// Both fields are strings.
+	raw, _ := json.Marshal(sideChatCursor{LastAskedAt: timefmt.Format(row.LastAskedAt.Time), ID: row.ID})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeSideChatCursor(cursor string) (at sqltime.SQLiteTime, id string, err error) {
+	if cursor == "" {
+		return sqltime.SQLiteTime{}, "", nil
+	}
+	invalid := sideChatInvalid("invalid side chat cursor")
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return sqltime.SQLiteTime{}, "", invalid
+	}
+	var parsed sideChatCursor
+	if json.Unmarshal(raw, &parsed) != nil || parsed.ID == "" {
+		return sqltime.SQLiteTime{}, "", invalid
+	}
+	position, err := time.Parse(time.RFC3339Nano, parsed.LastAskedAt)
+	if err != nil {
+		return sqltime.SQLiteTime{}, "", invalid
+	}
+	return sqltime.NewSQLiteTime(position), parsed.ID, nil
+}
+
+// listSideChats returns one page, the newest question first. With a query, it reads rows until the page is
+// full or the rows end.
+func listSideChats(ctx context.Context, q *db.Queries, owner string, req *leapmuxv1.ListSideChatsRequest) (*leapmuxv1.ListSideChatsResponse, error) {
+	limit := int(req.GetLimit())
+	if limit <= 0 {
+		limit = contracts.DefaultPageLimit
+	}
+	limit = min(limit, contracts.MaxPageLimit)
+	at, id, err := decodeSideChatCursor(req.GetCursor())
+	if err != nil {
+		return nil, err
+	}
+	matches, err := sideChatMatcher(req.GetQuery())
+	if err != nil {
+		return nil, err
+	}
+
+	resp := &leapmuxv1.ListSideChatsResponse{}
+	var lastShown db.SideChat
+	for {
+		// One row more than the page shows whether another page follows.
+		rows, err := sideChatRows(ctx, q, owner, req.GetWorkspaceId(), at, id, limit+1)
+		if err != nil {
+			return nil, fmt.Errorf("read a page of side chats: %w", err)
+		}
+		selected := make([]db.SideChat, 0, limit)
+		more := false
+		for i := range rows {
+			if matches != nil {
+				matched, err := matches(ctx, q, rows[i])
+				if err != nil {
+					return nil, err
+				}
+				if !matched {
+					continue
+				}
+			}
+			if len(resp.GetChats())+len(selected) == limit {
+				more = true
+				break
+			}
+			selected = append(selected, rows[i])
+		}
+		summaries, err := sideChatSummaries(ctx, q, selected)
+		if err != nil {
+			return nil, err
+		}
+		resp.Chats = append(resp.Chats, summaries...)
+		if len(selected) > 0 {
+			lastShown = selected[len(selected)-1]
+		}
+		if more {
+			resp.NextCursor = encodeSideChatCursor(lastShown)
+			return resp, nil
+		}
+		if len(rows) <= limit {
+			return resp, nil
+		}
+		last := rows[len(rows)-1]
+		at, id = last.LastAskedAt, last.ID
+	}
+}
+
+func sideChatRows(ctx context.Context, q *db.Queries, owner, workspaceID string, at sqltime.SQLiteTime, id string, size int) ([]db.SideChat, error) {
+	if workspaceID != "" {
+		return q.ListSideChatsByWorkspace(ctx, db.ListSideChatsByWorkspaceParams{
+			UserID: owner, WorkspaceID: workspaceID, BeforeID: id, BeforeAt: at, PageSize: int64(size),
+		})
+	}
+	return q.ListSideChats(ctx, db.ListSideChatsParams{UserID: owner, BeforeID: id, BeforeAt: at, PageSize: int64(size)})
+}
+
+type sideChatMatch func(ctx context.Context, q *db.Queries, row db.SideChat) (bool, error)
+
+// sideChatMatcher compiles a query. An empty query gives no matcher.
+func sideChatMatcher(raw string) (sideChatMatch, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	parsed := query.Parse(raw)
+	if parsed.Error != "" {
+		return nil, sideChatInvalid(parsed.Error)
+	}
+	return func(ctx context.Context, q *db.Queries, row db.SideChat) (bool, error) {
+		source, err := sideChatSourceOf(row)
+		if err != nil {
+			return false, err
+		}
+		turns, err := q.ListSideChatTurns(ctx, row.ID)
+		if err != nil {
+			return false, fmt.Errorf("read the turns of a side chat: %w", err)
+		}
+		texts := []string{sideChatSourceTitle(source), source.GetExcerpt()}
+		for i := range turns {
+			texts = append(texts, turns[i].Question, turns[i].Answer)
+		}
+		return docindex.MatchesExpression(strings.Join(texts, "\n"), parsed.Expr, false), nil
+	}, nil
+}
+
+// sideChatSourceTitle is the text that identifies a source in a list: its label, its path, or its title.
+func sideChatSourceTitle(source *leapmuxv1.SideChatSource) string {
+	if unanchored := source.GetUnanchored(); unanchored != nil {
+		return unanchored.GetLabel()
+	}
+	anchor := source.GetAnchor()
+	if filePath, _, ok := fileAnchorPaths(anchor); ok {
+		return filePath
+	}
+	switch target := anchor.GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_Artifact:
+		return strings.TrimSpace(target.Artifact.GetArtifactTitle() + " " + target.Artifact.GetElementLabel())
+	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
+		return target.ChatMessage.GetAgentTitle()
+	case *leapmuxv1.ReviewCommentAnchor_Terminal:
+		return target.Terminal.GetTerminalTitle()
+	default:
+		return ""
+	}
+}
+
+// anchorQuote returns the quoted text that an anchor holds.
+func anchorQuote(anchor *leapmuxv1.ReviewCommentAnchor) string {
+	switch target := anchor.GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		return target.FileQuote.GetQuoteExact()
+	case *leapmuxv1.ReviewCommentAnchor_Artifact:
+		return target.Artifact.GetQuoteExact()
+	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
+		return target.ChatMessage.GetQuoteExact()
+	default:
+		return ""
+	}
+}
+
+// clearSideChatQuotes takes the quoted text out of a source, because a page of the list needs none.
+func clearSideChatQuotes(source *leapmuxv1.SideChatSource) {
+	source.Excerpt = ""
+	switch target := source.GetAnchor().GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		target.FileQuote.QuoteExact, target.FileQuote.QuotePrefix, target.FileQuote.QuoteSuffix = "", "", ""
+	case *leapmuxv1.ReviewCommentAnchor_Artifact:
+		target.Artifact.QuoteExact, target.Artifact.QuotePrefix, target.Artifact.QuoteSuffix = "", "", ""
+	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
+		target.ChatMessage.QuoteExact, target.ChatMessage.QuotePrefix, target.ChatMessage.QuoteSuffix = "", "", ""
+	}
+}
+
+func sideChatSummaries(ctx context.Context, q *db.Queries, rows []db.SideChat) ([]*leapmuxv1.SideChatSummary, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, len(rows))
+	summaries := make([]*leapmuxv1.SideChatSummary, len(rows))
+	byID := make(map[string]*leapmuxv1.SideChatSummary, len(rows))
+	for i := range rows {
+		source, err := sideChatSourceOf(rows[i])
+		if err != nil {
+			return nil, err
+		}
+		clearSideChatQuotes(source)
+		ids[i] = rows[i].ID
+		summaries[i] = &leapmuxv1.SideChatSummary{
+			Id: rows[i].ID, WorkspaceId: rows[i].WorkspaceID, Source: source, LastAskedAtMs: rows[i].LastAskedAt.UnixMilli(),
+		}
+		byID[rows[i].ID] = summaries[i]
+	}
+	heads, err := q.ListSideChatTurnHeads(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read the turns of a page of side chats: %w", err)
+	}
+	// The heads come in the order of their turns, so the last one of a chat gives its state.
+	for _, head := range heads {
+		summary := byID[head.ChatID]
+		if summary.GetTurnCount() == 0 {
+			summary.FirstQuestion = head.Question
+		}
+		summary.TurnCount++
+		summary.LastTurnState = head.State
+	}
+	return summaries, nil
+}

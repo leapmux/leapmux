@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 77e500fe005979cffe5ae28f3ea00e374b21d50b
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -263,6 +263,10 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 ### Shared memory（共有メモリ） {#shared-memory}
 
 プロバイダーを問わず、自分のすべてのエージェントが読み取る情報と指示です。1件の情報を、エントリーといいます。共有メモリ全体が、自分の各マシンに保存されます。「[共有メモリとロール](/docs/workspace/shared-memory/)」を参照してください。
+
+### Side chat（サイドチャット） {#side-chat}
+
+会話に残さずにエージェントにする質問と、その回答、追加の質問です。「[サイドチャットで質問する](/docs/agents/chat/#ask-in-a-side-chat)」を参照してください。
 
 ### Snapshot（スナップショット） {#snapshot}
 

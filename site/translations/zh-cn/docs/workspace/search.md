@@ -3,7 +3,7 @@ title: "搜索"
 description: "在所有机器上搜索聊天、代码、artifact、共享记忆、审查评论草稿和自动化，或在任意已打开的标签页中查找文本。"
 type: docs
 weight: 15
-source_blob: aff4816d176226e7cb51bc1a0d0c97b7a65f4e97
+source_blob: f0273b73a899f176cd786451ada28114e2d50f3b
 ---
 
 LeapMux 会在每个 Worker 上为您索引聊天、artifact 和工作空间代码，并在每个 Worker 上直接搜索共享记忆、审查评论草稿和自动化。本页介绍如何打开全局搜索、将搜索面板停靠在 tile 旁、在单个标签页中查找文本、编写查询筛选条件，以及管理本地索引。
@@ -19,7 +19,7 @@ LeapMux 会在每个 Worker 上为您索引聊天、artifact 和工作空间代�
 
 **Global Search** 默认以 **This workspace** 为搜索范围。将范围切换按钮改为 **Everywhere**，即可跨所有工作空间和在线 Worker 进行搜索。
 
-- 使用分类标签页（**All**、**Chats**、**Files**、**Artifacts**、**Memory**、**Reviews**、**Automations**）只查看某一类结果。**Chats** 包含已打开标签页早期发生故障转移时的尝试记录（标注为 **Earlier attempt**），**Reviews** 会匹配文件、差异、引用内容、artifact、聊天和附件文件名中的评论草稿。
+- 使用分类标签页（**All**、**Chats**、**Files**、**Artifacts**、**Memory**、**Reviews**、**Automations**）只查看某一类结果。**Chats** 包含已打开标签页早期发生故障转移时的尝试记录（标注为 **Earlier attempt**），**Reviews** 会匹配文件、差异、引用内容、artifact、聊天、终端和附件文件名中的评论草稿。
 - 使用范围切换按钮旁的菜单按 Worker 筛选，或在 **Best match** 与 **Newest** 排序之间切换。
 - 使用 `↑` 和 `↓` 浏览结果，并在预览窗格中查看详情。
 - 按 `Enter` 打开选中的结果。按 `⌘Enter` / `Ctrl+Enter`，或点击 **Dock Search**，即可将结果移至 tile 旁的停靠面板中。

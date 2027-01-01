@@ -1921,7 +1921,7 @@ async function main(runDir: string): Promise<void> {
       await captureDevtoolsViews(recordedClips)
     if (plan.groups.has('phase2')) {
       // The native scenario already creates the live turns and failover state these pages show.
-      const code = await runCommand(process.execPath, ['run', 'test:e2e', 'tests/e2e/phase2-btw-failover-overview.spec.ts', '--workers=1'], {
+      const code = await runCommand(process.execPath, ['run', 'test:e2e', 'tests/e2e/phase2-btw-failover-overview.spec.ts', 'tests/e2e/side-chats.spec.ts', '--workers=1'], {
         cwd: join(ROOT, 'frontend'),
         env: {
           ...process.env,

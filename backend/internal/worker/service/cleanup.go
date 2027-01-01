@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	cleanupInterval   = 1 * time.Hour
-	cleanupRetention  = 7 * 24 * time.Hour
+	cleanupInterval  = 1 * time.Hour
+	cleanupRetention = 7 * 24 * time.Hour
+	// sideChatRetention starts at the last question of a side chat.
+	sideChatRetention = 30 * 24 * time.Hour
 	cleanupJitter     = 5 * time.Minute
 	cleanupBatchDelay = 50 * time.Millisecond
 )
@@ -136,6 +138,9 @@ func runCleanupWithSearch(ctx context.Context, database *sql.DB, inputs *inputqu
 	})
 	cleanupStep(ctx, "tasks for AGENTS.md", func() (sql.Result, error) {
 		return queries.DeleteMemoryIncorporationsBefore(ctx, sqltime.NewSQLiteTime(now.Add(-memoryIncorporationRetention)))
+	})
+	cleanupStep(ctx, "side chats", func() (sql.Result, error) {
+		return queries.DeleteSideChatsBefore(ctx, sqltime.NewSQLiteTime(now.Add(-sideChatRetention)))
 	})
 	// The queue computes its own cutoff, from the clock that stamped each
 	// removal, with its own retention.

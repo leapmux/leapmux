@@ -325,6 +325,17 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// side_chats and side_chat_turns bind the time of the question.
+	require.NoError(t, queries.CreateSideChat(ctx, gendb.CreateSideChatParams{
+		ID: "chat", UserID: "user", WorkspaceID: "ws", Source: []byte{1},
+		CreatedAt: sqltime.NewSQLiteTime(now), LastAskedAt: sqltime.NewSQLiteTime(now),
+	}))
+	require.NoError(t, queries.SetSideChatLastAskedAt(ctx, gendb.SetSideChatLastAskedAtParams{ID: "chat", LastAskedAt: sqltime.NewSQLiteTime(now)}))
+	require.NoError(t, queries.CreateSideChatTurn(ctx, gendb.CreateSideChatTurnParams{
+		ID: "turn", ChatID: "chat", Ordinal: 1, AgentID: "agent-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Question: "question", State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING, AskedAt: sqltime.NewSQLiteTime(now),
+	}))
+
 	require.NoError(t, queries.AddMemoryIncorporation(ctx, gendb.AddMemoryIncorporationParams{
 		TaskID: "task", OwnerUserID: "user", EntryID: "entry", CreatedAt: sqltime.NewSQLiteTime(now),
 	}))

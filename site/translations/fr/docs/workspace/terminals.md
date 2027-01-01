@@ -3,7 +3,7 @@ title: "Terminaux"
 description: "Ouvrez un shell dans un onglet, affichez le terminal Quake au-dessus de vos onglets d’un seul raccourci, relancez un shell et choisissez les shells proposés."
 type: docs
 weight: 9
-source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
+source_blob: e3b6a331358bf4500adbf24e4254b2610c02035a
 ---
 
 Un onglet de terminal exécute un shell sur la même machine que vos agents. Cette page explique comment en ouvrir un, comment afficher un shell au-dessus de vos onglets d’un seul raccourci, et ce qui se passe lorsqu’un shell se termine.
@@ -59,6 +59,14 @@ Vous pouvez définir la position, la taille et la vitesse du panneau dans **Pref
 - **Faire défiler :** utilisez la molette de la souris, ou appuyez sur `⌥PageUp` et `⌥PageDown` / `Alt+PageUp` et `Alt+PageDown`. Un terminal conserve les 1 000 dernières lignes.
 - **Renommer l’onglet :** double-cliquez sur son nom. Lorsqu’un programme définit un titre de fenêtre, seule l’infobulle de l’onglet l’affiche.
 - **Police et couleurs :** définissez la taille du texte et l’arrière-plan dans **Preferences → Terminal**, et le thème de couleurs dans **Preferences → Appearance**.
+
+Lorsque vous sélectionnez du texte avec une souris, une petite barre d’outils s’ouvre à côté de la sélection :
+
+- **Quote** et **Paste into Chat** ajoutent le texte à votre brouillon de message destiné à un agent, sous forme de bloc de code.
+- **Comment** permet d’écrire un [brouillon de commentaire](/docs/guides/review-a-change/) sur le texte. Envoyez-le avec vos autres commentaires.
+- **Ask in Side Chat…** permet de poser une question sur le texte dans une [discussion parallèle](/docs/agents/chat/#ask-in-a-side-chat).
+
+La barre d’outils nécessite une souris, car un terminal n’accepte pas de sélection au doigt. Certains programmes, comme `vim`, peuvent capturer eux-mêmes les actions de la souris. Sous Windows et Linux, maintenez la touche `Shift` enfoncée pour sélectionner du texte dans un tel programme. Sous macOS, vous ne pouvez pas sélectionner de texte pendant que le programme capture les actions de la souris.
 
 {{< screenshot src="terminal-pane" alt="Onglet de terminal avec la sortie en couleurs de git status et de go test" caption="Un onglet de terminal à côté du diff d’un fichier." >}}
 

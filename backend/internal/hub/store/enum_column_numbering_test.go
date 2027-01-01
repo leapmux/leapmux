@@ -121,9 +121,9 @@ func enumRangeColumns(t *testing.T) []enumRangeColumn {
 		},
 		{
 			column:       "layout_tabs.tab_type",
-			lastOrdinal:  int32(leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP),
+			lastOrdinal:  int32(leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabType_name),
-			checks:       []string{"CHECK (tab_type BETWEEN 1 AND 9)"},
+			checks:       []string{"CHECK (tab_type BETWEEN 1 AND 10)"},
 		},
 		{
 			column:       "layout_tabs.display_mode",

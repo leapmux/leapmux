@@ -3,7 +3,7 @@ title: "审查更改并发送评论"
 description: "查看智能体在分支上所做的更改，对单行代码发表评论，用一条消息发送所有评论，然后提交、推送并创建拉取请求。"
 type: docs
 weight: 2
-source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
+source_blob: 9512c5809034fe05c888f48aa9e6c1bc73f7eee9
 ---
 
 本指南介绍如何像审查同事的工作一样审查智能体的工作：查看差异，对代码行发表评论，检查修改，并推送结果。
@@ -25,7 +25,9 @@ source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   此时，评论只是草稿，智能体尚未收到。您也可以在渲染后的 Markdown、HTML 预览、artifact 或聊天消息中选中文本，在那里添加评论草稿。
+   此时，评论只是草稿，智能体尚未收到。您也可以在渲染后的 Markdown、HTML 预览、artifact、聊天消息或终端中选中文本，在那里添加评论草稿。
+
+   如果不理解这些行的内容，请点击 **Ask in Side Chat…**，而不是 **Comment**。回答下方的 **Add as Comment** 会新建一条评论，并填入回答的文本。请参阅[在侧边聊天中提问](/docs/agents/chat/#ask-in-a-side-chat)。
 5. 读完整个文件后，开启差异上方的 **Mark Viewed**。列表随后会显示您已查看的文件数量。
 6. 对其他文件重复第 3 步至第 5 步。
 7. 在标题栏或文件下方打开 **Drafts**，即可从任意标签页查看、编辑草稿或跳转到对应位置；在 **Target Agent** 菜单中选择接收者，再点击发送按钮（例如 **Send 3 Comments**）。智能体会收到一条包含所有评论的消息，每条评论都附有位置、引用片段和附件。较大的批次会自动按顺序拆分为多个部分发送。

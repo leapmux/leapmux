@@ -135,6 +135,8 @@ export function domainBadgeLabel(hit: SearchHit): string {
             return 'Artifact review'
           case 'chatMessage':
             return 'Chat review'
+          case 'terminal':
+            return 'Terminal review'
           case undefined:
             break
         }

@@ -124,7 +124,7 @@ func seedFailoverSelectorChain(t *testing.T) (*Service, *testServiceDispatcher) 
 		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 			ID: id, WorkingDir: t.TempDir(), AgentProvider: v1.AgentProvider_AGENT_PROVIDER_CODEX,
 		}))
-		seedSideQuestionCreation(t, svc, id, svc.RegisteredBy().String(), svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
+		seedSideChatAgentCreation(t, svc, id, svc.RegisteredBy().String(), svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
 	}
 	for i, source := range attempts[:len(attempts)-1] {
 		_, err := svc.Queries.SetAgentAttemptSuccessor(ctx, db.SetAgentAttemptSuccessorParams{SourceID: source, SuccessorID: attempts[i+1]})
@@ -193,7 +193,7 @@ func TestHistoricalAttemptRefusesOrdinaryClosedAgent(t *testing.T) {
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "closed-ordinary", WorkingDir: t.TempDir(), AgentProvider: v1.AgentProvider_AGENT_PROVIDER_CODEX,
 	}))
-	seedSideQuestionCreation(t, svc, "closed-ordinary", svc.RegisteredBy().String(), svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
+	seedSideChatAgentCreation(t, svc, "closed-ordinary", svc.RegisteredBy().String(), svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
 	seedLandmark(t, svc, "closed-ordinary", "secret-message", v1.LandmarkKind_LANDMARK_KIND_TURN_END)
 
 	// Before the agent closes, an exact-attempt read (HistoricalAttempt: true)

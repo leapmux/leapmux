@@ -16,23 +16,14 @@ import { bashToolCall, editToolCall, readToolCall, writeToolCall } from './helpe
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { focusActiveTerminal } from './helpers/terminal'
+import { selectLines, selectText } from './helpers/textSelection'
 import { assistantBubbles, chatScrollContainer, chatScrollTop, clickBranchMenuItem, clickContextMenuItem, clickWorkspaceMenuItem, composerEditor, focusComposer, loginViaToken, messageBubbles, openAppAs, openSettingsAt, openWorkspace, openWorkspaceRowMenu, pickMenuOption, platformModifier, reopenWorkspace, selectedTabRow, sendMessage, sidebarSectionHeader, tabById, treeRow, visibleOnly, waitForAgentIdle, waitForControlBanner, workspaceMenuItem, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo, git } from './helpers/worktree'
 
 /** Select lines of the file on screen by a drag down the line numbers, and write a review comment on them. */
 async function commentOnLines(page: Page, from: number, to: number, text: string, files?: Array<{ name: string, mimeType: string, buffer: Buffer }>): Promise<void> {
-  const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
-  const box = async (line: number) => {
-    const number = viewer.locator(`[data-column-number="${line}"]`).filter({ visible: true }).first()
-    await expect(number).toBeVisible()
-    return (await number.boundingBox())!
-  }
-  const [start, end] = [await box(from), await box(to)]
-  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 10 })
-  await page.mouse.up()
+  await selectLines(page, from, to)
   await page.getByTestId('comment-selection-button').click()
   const form = page.locator('[data-testid="inline-comment-composer"]:visible [data-testid="draft-comment-editor-form"]')
   await expect(form).toBeVisible()
@@ -1029,28 +1020,7 @@ test('draws the same border on each side of an alert, a toast, and the active ta
 
 /** Select `text` inside `container` and save a draft comment through the floating comment popover. */
 async function selectTextAndComment(page: Page, container: Locator, text: string, body: string): Promise<void> {
-  await expect(container).toBeVisible()
-  await settleFrames(page)
-  const box = (await container.boundingBox())!
-  await page.mouse.up()
-  await container.evaluate((el, target) => {
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    let node = walker.nextNode()
-    while (node) {
-      const idx = (node.textContent ?? '').indexOf(target)
-      if (idx >= 0) {
-        const range = document.createRange()
-        range.setStart(node, idx)
-        range.setEnd(node, idx + target.length)
-        const sel = window.getSelection()!
-        sel.removeAllRanges()
-        sel.addRange(range)
-        break
-      }
-      node = walker.nextNode()
-    }
-  }, text)
-  await container.dispatchEvent('mouseup', { clientX: box.x + Math.min(20, box.width / 2), clientY: box.y + box.height / 2 })
+  await selectText(page, container, text)
   await page.getByTestId('comment-selection-button').click()
   const form = page.locator('[data-testid="floating-comment-popover"] [data-testid="draft-comment-editor-form"]')
   await expect(form).toBeVisible()

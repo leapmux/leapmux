@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
+source_blob: 856e25f4cb571b434c53dad14f39b4e2fe35ce9d
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -26,15 +26,44 @@ Der Composer ist das Nachrichtenfeld unter dem Chat. Geben Sie Ihre Nachricht ei
 
 Sie können auch eine Nachricht senden, während der Agent arbeitet. Die Seite [Nachrichten einreihen, planen und zum Nachsteuern nutzen](/docs/agents/input-queue/) erklärt, wann der Agent sie liest.
 
-## Eine Nebenfrage stellen {#ask-a-side-question}
+## In einem Nebenchat fragen {#ask-in-a-side-chat}
 
-Geben Sie `/btw <question>` in den Composer ein und senden Sie die Frage, oder klicken Sie unter dem Composer auf **/btw**. Die Antwort erscheint Stück für Stück in einem Bereich über dem Composer, während der Agent seinen Durchgang fortsetzt. Klicken Sie auf **Copy**, um die Antwort zu kopieren, auf **Insert into Draft**, um sie in den aktuellen Entwurf einzufügen, oder auf **Dismiss**, um den Bereich zu schließen.
+Ein Nebenchat beantwortet eine Frage, ohne die Unterhaltung zu verändern. Der Agent setzt seinen Durchgang fort, und Ihre Frage und die Antwort gelangen weder in seinen Chatverlauf noch in seine Eingabewarteschlange.
 
-Der Worker startet eine separate Hilfssitzung mit reinem Lesezugriff. Frage und Antwort gelangen weder in den Chatverlauf noch in die Eingabewarteschlange. Jeder unterstützte Agent läuft mit den strengsten verfügbaren Einstellungen für reinen Lesezugriff, Plan-Modus, Ask-Modus oder nicht dauerhafte Sitzungen, und der Worker lehnt jede Genehmigungsanfrage aus der Hilfssitzung ab. Nebenfragen funktionieren mit allen unterstützten Agents – einschließlich Claude Code mit OAuth oder API-Schlüsseln – außer Hermes. Hermes ist ausgeschlossen, da er sich mit einem gemeinsamen Daemon-Gateway statt mit einer isolierten Hilfssitzung verbindet.
+1. Markieren Sie etwas, das Sie nicht verstehen: Text in einem Chat, Zeilen einer Datei oder eines Diffs, einen Teil eines Artefakts oder die Ausgabe in einem Terminal.
+2. Klicken Sie in der kleinen Symbolleiste, die erscheint, auf **Ask in Side Chat…**. Neben der Auswahl öffnet sich eine Karte. In einer Datei oder einem Diff öffnet sich die Karte unter den markierten Zeilen.
+3. Schreiben Sie Ihre Frage und klicken Sie auf **Ask**. Unter der Antwort können Sie eine Folgefrage stellen.
 
-{{< screenshot src="side-question" alt="Der Bereich für die Nebenfrage über dem Composer mit der gestreamten Antwort und den Schaltflächen Copy, Insert into Draft und Dismiss." >}}
+Um ohne Auswahl eine Frage zur Arbeit eines Agents zu stellen, geben Sie `/btw <question>` in seinen Composer ein und senden Sie die Frage, oder klicken Sie unter dem Composer auf **/btw**. Die Karte öffnet sich dann über dem Composer. Auch das Menü einer Nachricht, das Menü des Ziels einer Sitzung und das Popover eines [ausgewählten Seitenelements](/docs/workspace/browser/#ask-about-an-element) enthalten **Ask in Side Chat…**.
 
-Der Besitzer des Workers kann auch `leapmux agent btw <agent> "<question>"` ausführen.
+{{< screenshot src="side-chat" alt="Ein Nebenchat über dem Composer eines Agents. Er zeigt die Frage, die Antwort und die Schaltflächen zum Kopieren der Antwort und zum Einfügen in den Chat, während der Agent arbeitet." >}}
+
+Unter jeder Antwort finden Sie diese Schaltflächen:
+
+- **Copy** kopiert die Antwort in Ihre Zwischenablage.
+- **Paste into Chat** fügt die Antwort in Ihren Nachrichtenentwurf im Composer ein.
+- **Add as Comment** beginnt einen [Kommentarentwurf](/docs/guides/review-a-change/) zu dem Text, den Sie markiert haben. Sie können den Kommentar ändern, bevor Sie ihn speichern. Bei einem Nebenchat ohne Auswahl, zum Beispiel einem mit `/btw` gestarteten, fehlt diese Schaltfläche.
+
+Die Karte schließt sich nur, wenn Sie sie schließen. Um eine schwebende Karte zu verschieben, ziehen Sie sie an ihrem Titel. Die Antwort läuft auch dann weiter, wenn Sie die Karte schließen, den Tab wechseln oder die Seite neu laden.
+
+### Einen Nebenchat wiederfinden {#find-a-side-chat-again}
+
+Wählen Sie im Menü **+** der Tab-Leiste **Side Chats** aus. Der Tab listet die Nebenchats dieses Workspaces von allen Workern auf, die online sind. Der Nebenchat mit der neuesten Frage steht zuerst. Um die Nebenchats aller Workspaces zu sehen, wählen Sie **All** aus. Wählen Sie einen Nebenchat aus, um ihn zu lesen, eine Folgefrage zu stellen oder ihn zu löschen. **Show in File**, **Show in Chat**, **Show Artifact** oder **Show Terminal** führt zu der Stelle, um die es in der Frage geht.
+
+{{< screenshot src="side-chats-tab" alt="Der Tab Side Chats. Die Liste links zeigt eine Frage mit ihrer Datei und ihren Zeilen. Die rechte Seite zeigt die Unterhaltung, die Schaltfläche Show in File und das Feld für eine Folgefrage." >}}
+
+Der Worker bewahrt einen Nebenchat nach dessen letzter Frage 30 Tage lang auf und löscht ihn dann. Eine geöffnete Karte in einer Datei gehört zu einer bestimmten Version der Datei. Wenn Sie eine andere Version ansehen, zeigt die Leiste unter der Datei **1 side chat in another version**. Klicken Sie dort auf **Show**, um zurückzukehren.
+
+### Wer antwortet {#who-answers}
+
+**Ask:** in der Karte zeigt den Agent, der antwortet. Über einem Composer antwortet immer der Agent dieses Composers. LeapMux startet für jede Frage eine separate Sitzung des Agents mit reinem Lesezugriff. Die Sitzung erhält die letzten Nachrichten des Agents. Wenn Sie Text markiert haben, erhält sie auch diesen Text und die Zeilen darum herum. Die Sitzung verwendet die strengste Einstellung für reinen Lesezugriff, die der Agent hat, und der Worker lehnt jede Genehmigungsanfrage der Sitzung ab.
+
+- Unter **Ask:** können Sie einen anderen Agent auswählen. Eine Folgefrage kann nur ein Agent auf dem Worker beantworten, der den Nebenchat speichert.
+- Ein Agent auf einem anderen Worker als dem der Datei erhält den markierten Text, aber nicht die Zeilen darum herum.
+- Hermes kann nicht antworten, weil er in einem gemeinsamen Gateway läuft und nicht in einer eigenen Sitzung.
+- Ein Nebenchat kann höchstens 50 Fragen enthalten, und ein Worker beantwortet höchstens vier Fragen gleichzeitig.
+
+Auf der Befehlszeile kann der Besitzer des Workers `leapmux agent btw <agent> "<question>"` ausführen.
 
 ## Dateien anhängen {#attach-files}
 

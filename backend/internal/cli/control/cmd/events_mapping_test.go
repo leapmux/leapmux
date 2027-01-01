@@ -257,6 +257,9 @@ func TestEventMapping_EveryWorkerPrivateEventHasADecision(t *testing.T) {
 				tabID:   directAgent,
 				tabType: "agent",
 			},
+			"side_chat_changed": {
+				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_SideChatChanged{SideChatChanged: &leapmuxv1.SideChatChanged{ChatId: "chat-1"}}},
+			},
 			"review_changed": {
 				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{ReviewChanged: &leapmuxv1.ReviewChanged{RepoRoot: "/repo", Branch: "feat"}}},
 			},

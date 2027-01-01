@@ -3,7 +3,7 @@ title: "終端機"
 description: "在分頁中開啟 shell、使用單一快速鍵在分頁上方顯示 Quake 終端機、重新啟動已結束的 shell，以及選擇 LeapMux 提供的 shell。"
 type: docs
 weight: 9
-source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
+source_blob: e3b6a331358bf4500adbf24e4254b2610c02035a
 ---
 
 終端機分頁會在與代理程式相同的機器上執行 shell。本頁說明如何開啟終端機、如何使用單一快速鍵在分頁上方顯示 shell，以及 shell 結束時會發生什麼情況。
@@ -59,6 +59,14 @@ Quake 終端機是位於面板中的 shell，該面板會滑出並覆蓋在分�
 - **捲動：**\ 使用滑鼠滾輪，或按 `⌥PageUp` 與 `⌥PageDown` / `Alt+PageUp` 與 `Alt+PageDown`。終端機會保留最後 1,000 行。
 - **重新命名分頁：**\ 按兩下分頁的名稱。程式設定視窗標題時，只有分頁的工具提示會顯示該標題。
 - **字型與色彩：**\ 在 **Preferences → Terminal** 中設定文字大小與背景，並在 **Preferences → Appearance** 中設定色彩佈景主題。
+
+使用滑鼠選取文字時，選取內容旁會開啟小型工具列：
+
+- **Quote** 與 **Paste into Chat** 會將文字以程式碼區塊的形式加入您要傳送給代理程式的訊息草稿。
+- **Comment** 會針對該文字撰寫[評論草稿](/docs/guides/review-a-change/)。您可以將這則評論與其他評論一起傳送。
+- **Ask in Side Chat…** 會在[側邊聊天](/docs/agents/chat/#ask-in-a-side-chat)中針對該文字提問。
+
+此工具列需要使用滑鼠，因為終端機不支援以手指選取文字。有些程式（例如 `vim`）可以自行讀取滑鼠操作。在 Windows 與 Linux 上，按住 `Shift` 即可在這類程式中選取文字。在 macOS 上，程式讀取滑鼠操作時，無法選取文字。
 
 {{< screenshot src="terminal-pane" alt="以彩色顯示 git status 與 go test 輸出的終端機分頁" caption="檔案差異旁邊的終端機分頁" >}}
 

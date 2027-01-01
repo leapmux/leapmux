@@ -22,6 +22,7 @@ Tabs sit in tiles. A tile is a rectangular area of the window with its own tab b
 | Artifact Group | [A folder of related artifacts](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [All your artifacts](/docs/workspace/artifacts/) |
 | Usage | [Tokens, costs, and limits](/docs/agents/usage/). A workspace has at most one. |
+| Side Chats | [Your questions beside the conversations of your agents](/docs/agents/chat/#find-a-side-chat-again). A workspace has at most one. |
 
 ## Switch between tabs
 
@@ -68,7 +69,7 @@ You can also open the [command palette](/docs/preferences/keyboard-shortcuts/#fi
 ### What history restores
 
 - **Workspaces, tabs, and drafts:** Stepping back or forward switches workspaces, opens drafts, and focuses the tab you visited. When the target tab is already visible in another split tile, LeapMux focuses that tile and shows a brief highlight ring around it.
-- **Locations inside tabs:** History restores your place inside a tab, including chat scroll positions and jumps, file locations (paths, selected lines, diffs, and scroll positions), artifact group files, and usage views. To return only to where you started jumping inside the current chat, use **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
+- **Locations inside tabs:** History restores your place inside a tab, including chat scroll positions and jumps, file locations (paths, selected lines, diffs, and scroll positions), artifact group files, usage views, and the selected side chat. To return only to where you started jumping inside the current chat, use **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
 - **Browser tabs:** While a [browser tab](/docs/workspace/browser/) has focus, stepping back or forward moves through that web page’s own history first. Once the page reaches the start or end of its history, the next step continues through your LeapMux history.
 
 ### Local to each window

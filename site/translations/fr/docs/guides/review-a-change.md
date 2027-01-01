@@ -3,7 +3,7 @@ title: "Relire une modification et envoyer des commentaires"
 description: "Lisez ce qu’un agent a modifié sur une branche, commentez des lignes, envoyez le tout en un message, puis créez un commit, poussez et ouvrez une pull request."
 type: docs
 weight: 2
-source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
+source_blob: 9512c5809034fe05c888f48aa9e6c1bc73f7eee9
 ---
 
 Ce guide montre comment relire le travail d’un agent comme celui d’un collègue : lire le diff, commenter des lignes, vérifier la correction et pousser le résultat.
@@ -25,7 +25,9 @@ Ce guide montre comment relire le travail d’un agent comme celui d’un collè
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   Le commentaire est un brouillon. L’agent ne le reçoit pas encore. Vous pouvez aussi sélectionner du texte dans du Markdown mis en forme, un aperçu HTML, un artefact ou un message de discussion pour y ajouter un brouillon de commentaire.
+   Le commentaire est un brouillon. L’agent ne le reçoit pas encore. Vous pouvez aussi sélectionner du texte dans du Markdown mis en forme, un aperçu HTML, un artefact, un message de discussion ou un terminal pour y ajouter un brouillon de commentaire.
+
+   Si vous ne comprenez pas les lignes, cliquez sur **Ask in Side Chat…** au lieu de **Comment**. **Add as Comment**, sous la réponse, commence un commentaire avec le texte de la réponse. Consultez la section [Poser une question dans une discussion parallèle](/docs/agents/chat/#ask-in-a-side-chat).
 5. Après avoir lu tout le fichier, cochez **Mark Viewed** au-dessus du diff. La liste indique alors combien de fichiers vous avez vus.
 6. Répétez les étapes 3 à 5 pour les autres fichiers.
 7. Ouvrez **Drafts** dans la barre de titre ou sous un fichier pour consulter ou modifier vos brouillons, ou y accéder directement depuis n’importe quel onglet, choisissez le destinataire dans le menu **Target Agent**, puis cliquez sur le bouton d’envoi (par exemple **Send 3 Comments**). L’agent reçoit un seul message contenant tous les commentaires, chacun accompagné de son emplacement, de son extrait cité et de ses pièces jointes. Les lots volumineux sont découpés automatiquement en parties ordonnées.

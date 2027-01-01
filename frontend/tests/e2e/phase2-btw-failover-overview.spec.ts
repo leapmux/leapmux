@@ -2,7 +2,7 @@ import type { CLIConfigDir } from './helpers/cli'
 import type { AgentWorkspace } from './helpers/workspace'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { captureFailoverMedia, captureOverviewMedia, capturePhase2, captureSideQuestionMedia } from '../../scripts/site-media/phase2'
+import { captureFailoverMedia, captureOverviewMedia, capturePhase2, captureSideChatMedia } from '../../scripts/site-media/phase2'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
@@ -16,8 +16,8 @@ import { authenticatedAgentWorkspace } from './helpers/workspace'
 
 test.use({ deviceScaleFactor: 2 })
 
-const sideQuestionTest = test.extend<{ sideQuestionWorkspace: AgentWorkspace }>({
-  sideQuestionWorkspace: authenticatedAgentWorkspace({ provider: AgentProvider.CLAUDE_CODE, prefix: 'side-question' }),
+const sideChatTest = test.extend<{ sideChatWorkspace: AgentWorkspace }>({
+  sideChatWorkspace: authenticatedAgentWorkspace({ provider: AgentProvider.CLAUDE_CODE, prefix: 'side-chat' }),
 })
 
 const failoverTest = test.extend<{ failoverWorkspace: AgentWorkspace }>({
@@ -34,12 +34,12 @@ async function transcript(cli: CLIConfigDir, agentId: string) {
   return response.messages
 }
 
-sideQuestionTest('answers side questions without changing the live transcript or waiting for the running turn', async ({ page, modelScript, sideQuestionWorkspace, leapmuxServer }) => {
+sideChatTest('answers /btw without changing the live transcript or waiting for the running turn', async ({ page, modelScript, sideChatWorkspace, leapmuxServer }) => {
   const { id } = await currentNativeAgent({ page, leapmuxServer })
-  expect(await activeWorkspaceId(page)).toBe(sideQuestionWorkspace.workspaceId)
+  expect(await activeWorkspaceId(page)).toBe(sideChatWorkspace.workspaceId)
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   const gate = 'phase2-hold-main-turn'
-  const cliGate = 'phase2-hold-side-question-completion'
+  const cliGate = 'phase2-hold-side-chat-completion'
   const firstText = 'The live agent owns the queue.'
   const mainPrompt = modelScript.prompt('Continue the existing turn when released.')
   const uiQuestion = 'What does the invoice retry test cover?'
@@ -59,20 +59,24 @@ sideQuestionTest('answers side questions without changing the live transcript or
     const before = await transcript(cli, id)
     expect(before.length).toBeGreaterThan(0)
     await sendMessage(page, `/btw ${uiQuestion}`)
-    const answer = page.getByTestId('side-question-answer')
+    const card = page.getByTestId('side-chat-card')
+    const answer = card.getByTestId('side-chat-answer')
     await expect(answer.locator('p')).toHaveText(['It covers a concurrent call to retryInvoice().', 'The invoice ID stays the same.'])
     await expect(answer.locator('code')).toHaveText('retryInvoice()')
-    await expect(page.getByTestId('side-question-popover').getByRole('status')).toContainText('Answered by')
+    await expect(card.getByTestId('side-chat-question')).toHaveText(uiQuestion)
+    await expect(card.getByTestId('side-chat-turn-meta')).toContainText('s')
+    await expect(card.getByTestId('side-chat-copy')).toBeVisible()
     expect(await transcript(cli, id)).toEqual(before)
     const panel = page.getByTestId('agent-editor-panel')
-    await capturePhase2(panel, 'composer-and-side-question')
-    await captureSideQuestionMedia(page, panel)
-    await page.getByTestId('side-question-popover').getByRole('button', { name: 'Dismiss' }).click()
+    await capturePhase2(panel, 'composer-and-side-chat')
+    await captureSideChatMedia(page, panel)
+    await card.getByTestId('side-chat-close').click()
+    await expect(card).toHaveCount(0)
 
     const command = spawnCLILive(cli, ['agent', 'btw', id, cliQuestion])
     try {
       await modelScript.waitForGate(cliGate)
-      await expect.poll(command.stdout, { message: 'The side question writes stdout while the final model chunk is held.' }).toBe(firstText)
+      await expect.poll(command.stdout, { message: 'The command writes stdout while the final model chunk is held.' }).toBe(firstText)
       expect(command.child.exitCode).toBeNull()
       expect(command.child.signalCode).toBeNull()
       await modelScript.releaseGate(cliGate)
@@ -92,11 +96,31 @@ sideQuestionTest('answers side questions without changing the live transcript or
   await expect(assistantBubbles(page).filter({ hasText: 'The main turn finished.' })).toHaveCount(1)
 })
 
-sideQuestionTest('closes Overview with Escape while an empty composer has a permission prompt', async ({ page, modelScript, sideQuestionWorkspace }) => {
-  expect(await activeWorkspaceId(page)).toBe(sideQuestionWorkspace.workspaceId)
+sideChatTest('keeps the answer of /btw after a switch to another tab and back', async ({ page, modelScript, sideChatWorkspace, leapmuxServer }) => {
+  const { id } = await currentNativeAgent({ page, leapmuxServer })
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const other = await runCLI(cli, ['agent', 'open', '--workspace', sideChatWorkspace.workspaceId, '--provider', 'claude', '--dir', sideChatWorkspace.workingDir, '--title', 'Other agent']) as { id: string }
+  await expect(tabById(page, other.id)).toBeVisible()
+  await tabById(page, id).click()
+  const gate = 'side-chat-answer'
+  await modelScript.queue({ text: 'The retry keeps the invoice ID.', gate })
+  await sendMessage(page, `/btw ${modelScript.prompt('What does the retry keep?')}`)
+  await modelScript.waitForGate(gate)
+  try {
+    await tabById(page, other.id).click()
+    await tabById(page, id).click()
+  }
+  finally {
+    await modelScript.releaseGateIfHeld(gate)
+  }
+  await expect(page.getByTestId('side-chat-answer')).toContainText('The retry keeps the invoice ID.')
+})
+
+sideChatTest('closes Overview with Escape while an empty composer has a permission prompt', async ({ page, modelScript, sideChatWorkspace }) => {
+  expect(await activeWorkspaceId(page)).toBe(sideChatWorkspace.workspaceId)
   await chooseSettingsOption(page, 'permissionMode-default')
   await waitForSettingsIdle(page)
-  const probe = quotePosixShellArgument(join(sideQuestionWorkspace.workingDir, 'overview-probe.txt'))
+  const probe = quotePosixShellArgument(join(sideChatWorkspace.workingDir, 'overview-probe.txt'))
   await modelScript.queue({ toolCalls: [bashToolCall(AgentProvider.CLAUDE_CODE, 'phase2-overview-permission', `printf OVERVIEW_PERMISSION > ${probe}`)] }, {
     text: 'The permission probe ended.',
   })

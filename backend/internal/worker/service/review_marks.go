@@ -194,8 +194,8 @@ func (svc *Service) handleMarkFileReviewed(ctx context.Context, caller channel.C
 
 // reviewedBlobSpec returns the object that the user marked as viewed, or "" when the file has
 // no mark, or when the user marked its deletion.
-func (svc *Service) reviewedBlobSpec(ctx context.Context, caller channel.Caller, root, relative string) (string, error) {
-	owner, ok := userid.OwnerFilter(caller.UserID)
+func (svc *Service) reviewedBlobSpec(ctx context.Context, userID userid.UserID, root, relative string) (string, error) {
+	owner, ok := userid.OwnerFilter(userID)
 	if !ok {
 		return "", nil
 	}
@@ -238,6 +238,9 @@ type reviewAnchorColumns struct {
 	chatAgentTitle       string
 	chatMessageSeq       int64
 	chatMessageID        string
+	terminalID           string
+	terminalTitle        string
+	terminalLineCount    int64
 }
 
 func reviewAnchorColumnsOf(anchor *leapmuxv1.ReviewCommentAnchor) reviewAnchorColumns {
@@ -303,6 +306,15 @@ func reviewAnchorColumnsOf(anchor *leapmuxv1.ReviewCommentAnchor) reviewAnchorCo
 			quoteExact:     a.GetQuoteExact(),
 			quotePrefix:    a.GetQuotePrefix(),
 			quoteSuffix:    a.GetQuoteSuffix(),
+		}
+	case *leapmuxv1.ReviewCommentAnchor_Terminal:
+		a := target.Terminal
+		return reviewAnchorColumns{
+			anchorKind:        leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_TERMINAL,
+			workingDir:        a.GetWorkingDir(),
+			terminalID:        a.GetTerminalId(),
+			terminalTitle:     a.GetTerminalTitle(),
+			terminalLineCount: int64(a.GetLineCount()),
 		}
 	default:
 		return reviewAnchorColumns{}
@@ -386,6 +398,17 @@ func reviewAnchorProto(row db.ReviewDraftComment) *leapmuxv1.ReviewCommentAnchor
 				},
 			},
 		}
+	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_TERMINAL:
+		return &leapmuxv1.ReviewCommentAnchor{
+			Target: &leapmuxv1.ReviewCommentAnchor_Terminal{
+				Terminal: &leapmuxv1.TerminalAnchor{
+					TerminalId:    row.TerminalID,
+					TerminalTitle: row.TerminalTitle,
+					WorkingDir:    row.WorkingDir,
+					LineCount:     int32(row.TerminalLineCount),
+				},
+			},
+		}
 	default:
 		return nil
 	}
@@ -449,9 +472,6 @@ func containsNull(values ...string) bool {
 }
 
 func validateFileAnchorPaths(filePath, workingDir, repoRoot, homeDir string) *reviewStatusError {
-	if filePath == "" {
-		return &reviewStatusError{code: codes.InvalidArgument, message: "comment file_path is required"}
-	}
 	var resolvedDir string
 	if workingDir != "" {
 		var err error
@@ -522,7 +542,44 @@ func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment, repoRoot, homeD
 		return err
 	}
 
-	switch target := comment.GetAnchor().GetTarget().(type) {
+	if err := invalidAnchorStructure(comment.GetAnchor(), comment.GetQuotedHunk()); err != nil {
+		return err
+	}
+	return invalidAnchorPaths(comment.GetAnchor(), repoRoot, homeDir)
+}
+
+// invalidAnchorPaths refuses a file anchor whose path leaves its checkout or its working
+// directory. Only the Worker that holds the file can check it, because another Worker can have
+// another path syntax.
+func invalidAnchorPaths(anchor *leapmuxv1.ReviewCommentAnchor, repoRoot, homeDir string) *reviewStatusError {
+	filePath, workingDir, ok := fileAnchorPaths(anchor)
+	if !ok {
+		return nil
+	}
+	return validateFileAnchorPaths(filePath, workingDir, repoRoot, homeDir)
+}
+
+// fileAnchorPaths gives the paths of a file anchor. ok is false for every other anchor.
+func fileAnchorPaths(anchor *leapmuxv1.ReviewCommentAnchor) (filePath, workingDir string, ok bool) {
+	switch target := anchor.GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
+		return target.FileDiff.GetFilePath(), target.FileDiff.GetWorkingDir(), true
+	case *leapmuxv1.ReviewCommentAnchor_FileLines:
+		return target.FileLines.GetFilePath(), target.FileLines.GetWorkingDir(), true
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		return target.FileQuote.GetFilePath(), target.FileQuote.GetWorkingDir(), true
+	default:
+		return "", "", false
+	}
+}
+
+// invalidAnchorStructure checks the required fields, the line ranges, and the text of an anchor.
+// It reads no path. excerpt is the quoted text beside the anchor, which a terminal anchor requires.
+func invalidAnchorStructure(anchor *leapmuxv1.ReviewCommentAnchor, excerpt string) *reviewStatusError {
+	if filePath, _, ok := fileAnchorPaths(anchor); ok && filePath == "" {
+		return &reviewStatusError{code: codes.InvalidArgument, message: "comment file_path is required"}
+	}
+	switch target := anchor.GetTarget().(type) {
 	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
 		a := target.FileDiff
 		if a == nil {
@@ -530,9 +587,6 @@ func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment, repoRoot, homeD
 		}
 		if containsNull(a.GetFilePath(), a.GetWorkingDir(), a.GetDiffBase()) {
 			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
-		}
-		if err := validateFileAnchorPaths(a.GetFilePath(), a.GetWorkingDir(), repoRoot, homeDir); err != nil {
-			return err
 		}
 		switch a.GetSide() {
 		case leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_OLD:
@@ -558,9 +612,6 @@ func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment, repoRoot, homeD
 		if containsNull(a.GetFilePath(), a.GetWorkingDir(), a.GetDiffBase()) {
 			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
 		}
-		if err := validateFileAnchorPaths(a.GetFilePath(), a.GetWorkingDir(), repoRoot, homeDir); err != nil {
-			return err
-		}
 		if a.GetStartLine() < 1 || a.GetEndLine() < a.GetStartLine() {
 			return &reviewStatusError{code: codes.InvalidArgument, message: "the lines of a comment start at 1, and the last one is not before the first one"}
 		}
@@ -571,9 +622,6 @@ func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment, repoRoot, homeD
 		}
 		if containsNull(a.GetFilePath(), a.GetWorkingDir(), a.GetQuoteExact(), a.GetQuotePrefix(), a.GetQuoteSuffix()) {
 			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
-		}
-		if err := validateFileAnchorPaths(a.GetFilePath(), a.GetWorkingDir(), repoRoot, homeDir); err != nil {
-			return err
 		}
 		if a.GetQuoteExact() == "" {
 			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_quote.quote_exact is required"}
@@ -603,6 +651,21 @@ func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment, repoRoot, homeD
 		}
 		if a.GetAgentId() == "" || a.GetAgentTitle() == "" || a.GetMessageSeq() < 1 {
 			return &reviewStatusError{code: codes.InvalidArgument, message: "chat_message anchor requires agent_id, agent_title, and message_seq >= 1"}
+		}
+	case *leapmuxv1.ReviewCommentAnchor_Terminal:
+		a := target.Terminal
+		if a == nil {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.terminal is required"}
+		}
+		if containsNull(a.GetTerminalId(), a.GetTerminalTitle(), a.GetWorkingDir()) {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+		}
+		if a.GetTerminalId() == "" || a.GetTerminalTitle() == "" || a.GetLineCount() < 1 {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "terminal anchor requires terminal_id, terminal_title, and line_count >= 1"}
+		}
+		// The output scrolls away, so the anchor alone cannot show what the user selected.
+		if excerpt == "" {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "a terminal anchor requires the selected text"}
 		}
 	default:
 		return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor is required"}
@@ -984,6 +1047,9 @@ func (svc *Service) saveNewReviewDraftComment(ctx context.Context, owner userid.
 		ChatAgentTitle:       cols.chatAgentTitle,
 		ChatMessageSeq:       cols.chatMessageSeq,
 		ChatMessageID:        cols.chatMessageID,
+		TerminalID:           cols.terminalID,
+		TerminalTitle:        cols.terminalTitle,
+		TerminalLineCount:    cols.terminalLineCount,
 		QuotedHunk:           comment.GetQuotedHunk(),
 		Body:                 comment.GetBody(),
 		CreatedAt:            sqltime.NewSQLiteTime(svc.Clock.Now()),
@@ -1162,6 +1228,9 @@ func (svc *Service) updateExistingReviewDraftComment(ctx context.Context, owner 
 			ChatAgentTitle:       cols.chatAgentTitle,
 			ChatMessageSeq:       cols.chatMessageSeq,
 			ChatMessageID:        cols.chatMessageID,
+			TerminalID:           cols.terminalID,
+			TerminalTitle:        cols.terminalTitle,
+			TerminalLineCount:    cols.terminalLineCount,
 			QuotedHunk:           comment.GetQuotedHunk(),
 			Body:                 comment.GetBody(),
 			ID:                   existing.ID,

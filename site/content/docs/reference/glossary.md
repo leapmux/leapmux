@@ -263,6 +263,10 @@ For your account, a session is the sign-in of one browser or of LeapMux Desktop 
 
 The facts and the instructions that all your agents read, whatever their vendor. One fact is an entry. Each of your machines holds the complete memory. See [Shared Memory and Roles](/docs/workspace/shared-memory/).
 
+### Side chat
+
+A question to an agent that stays out of its conversation, with the answer and the follow-ups. See [Ask in a side chat](/docs/agents/chat/#ask-in-a-side-chat).
+
 ### Snapshot
 
 A saved state at one moment. For worktrees, it is the combined result of several branches that you want to test: see [Verify Parallel Work Before You Merge](/docs/guides/verify-parallel-work/). For a browser tab, it is the text description of the page that an agent reads: see [Let an Agent Use the Browser](/docs/cli/agent-browser/).

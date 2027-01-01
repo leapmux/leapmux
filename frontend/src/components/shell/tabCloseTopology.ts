@@ -238,13 +238,14 @@ export function buildWorktreeTabReview(
 /**
  * Whether a tab type participates in Git worktree/checkout inspection and
  * live-process busy confirmation on close. Viewer-only tabs (`ARTIFACT`,
- * `ARTIFACT_GROUP`, `ARTIFACTS`, `IMAGE`, `USAGE`) never own a worktree or running process.
+ * `ARTIFACT_GROUP`, `ARTIFACTS`, `IMAGE`, `USAGE`, `SIDE_CHATS`) never own a worktree or running process.
  */
 export function tabParticipatesInCheckoutClose(type: TabType): boolean {
   return !isArtifactViewerTabType(type)
     && type !== TabType.ARTIFACTS
     && type !== TabType.IMAGE
     && type !== TabType.USAGE
+    && type !== TabType.SIDE_CHATS
 }
 
 /**

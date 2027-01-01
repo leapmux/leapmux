@@ -429,15 +429,16 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
           : {}),
       }
     }
-    case 'usage': {
+    case 'usage':
+    case 'sideChats': {
       const originalTabId = optionalNonEmptyString(raw.originalTabId)
       const workerId = optionalNonEmptyString(raw.workerId)
       if (!originalTabId || !workerId)
         return undefined
-      const label = optionalNonEmptyString(raw.label) ?? 'Usage'
+      const label = optionalNonEmptyString(raw.label) ?? (raw.kind === 'usage' ? 'Usage' : 'Side Chats')
       const tileId = optionalNonEmptyString(raw.tileId)
       return {
-        kind: 'usage',
+        kind: raw.kind,
         originalTabId,
         label,
         workerId,

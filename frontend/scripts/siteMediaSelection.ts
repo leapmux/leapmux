@@ -192,7 +192,9 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'usage-quick-popover',
   ],
   'phase2': [
-    'side-question',
+    'side-chat',
+    'side-chat-inline',
+    'side-chats-tab',
     'agent-failover',
     'workspace-overview',
   ],

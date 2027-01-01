@@ -3,7 +3,7 @@ title: "Búsqueda"
 description: "Busque en chats, código, artefactos, memoria compartida, borradores de comentarios de revisión y automatizaciones en sus máquinas, o texto en una pestaña."
 type: docs
 weight: 15
-source_blob: aff4816d176226e7cb51bc1a0d0c97b7a65f4e97
+source_blob: f0273b73a899f176cd786451ada28114e2d50f3b
 ---
 
 LeapMux indexa sus chats, los artefactos y el código de sus espacios de trabajo en cada Worker, y busca directamente en la memoria compartida, los borradores de comentarios de revisión y las automatizaciones en cada Worker. Esta página explica cómo abrir la búsqueda global, acoplar el panel de búsqueda junto a sus tiles, buscar texto dentro de una pestaña, escribir filtros de consulta y gestionar los índices locales.
@@ -19,7 +19,7 @@ También puede abrir **Global Search** de otras dos formas:
 
 **Global Search** empieza en el ámbito **This workspace**. Cambie el selector de ámbito a **Everywhere** para buscar en todos los espacios de trabajo y Workers en línea.
 
-- Use las pestañas de categoría (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**) para centrarse en un solo tipo de resultado. **Chats** incluye los intentos anteriores de conmutación por error de pestañas abiertas, etiquetados como **Earlier attempt**, y **Reviews** busca coincidencias en borradores de comentarios de archivos, diffs, citas, artefactos, chats y nombres de archivos adjuntos.
+- Use las pestañas de categoría (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**) para centrarse en un solo tipo de resultado. **Chats** incluye los intentos anteriores de conmutación por error de pestañas abiertas, etiquetados como **Earlier attempt**, y **Reviews** busca coincidencias en borradores de comentarios de archivos, diffs, citas, artefactos, chats, terminales y nombres de archivos adjuntos.
 - Filtre por Worker o alterne entre **Best match** y **Newest** con los menús situados junto al selector de ámbito.
 - Use `↑` y `↓` para recorrer los resultados e inspeccionar el panel de vista previa.
 - Presione `Enter` para abrir el resultado seleccionado. Presione `⌘Enter` / `Ctrl+Enter` o haga clic en **Dock Search** para mover los resultados a un panel acoplado junto a sus tiles.

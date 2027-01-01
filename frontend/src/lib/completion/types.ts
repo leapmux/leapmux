@@ -19,7 +19,7 @@ export interface CompletionTargetContext {
   workspaceId?: string | undefined
   /** Only composers with a character picker can offer its local slash actions. */
   supportsCharacterPicker?: boolean | undefined
-  /** True when the live target agent supports read-only `/btw` side questions. */
+  /** True when the live target agent can answer `/btw` in a side chat. */
   supportsSideQuestion?: boolean | undefined
   /**
    * True on normal message mode of a live agent (false in drafts, queue edits,

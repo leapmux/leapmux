@@ -3,7 +3,7 @@ title: "分頁"
 description: "切換、重新命名、關閉、重新開啟與移動工作空間的分頁，以及找回消失的分頁。"
 type: docs
 weight: 3
-source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
+source_blob: f5f2510f606cd4302e0f79fd894752736f583784
 ---
 
 一個分頁包含一個代理程式、一個終端機、一個網頁或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
@@ -23,6 +23,7 @@ source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
 | Artifact Group（artifact 群組） | [存放相關 artifact 的資料夾](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
 | 用量 | [Token、費用與限額](/docs/agents/usage/)。一個工作空間最多有一個此類型的分頁。 |
+| Side Chats（側邊聊天） | [您在代理程式對話之外提出的問題](/docs/agents/chat/#find-a-side-chat-again)。一個工作空間最多有一個此類型的分頁。 |
 
 ## 在分頁之間切換 {#switch-between-tabs}
 
@@ -69,7 +70,7 @@ LeapMux 會記錄您在各工作空間、分頁與分頁內檢視中造訪過的
 ### 歷程記錄會還原的內容 {#what-history-restores}
 
 - **工作空間、分頁與草稿：**\ 返回或前進時，LeapMux 會切換工作空間、開啟草稿，並將焦點移至您曾造訪的分頁。如果目標分頁已經顯示在另一個分割的 tile 中，LeapMux 會將焦點移至該 tile，並在其周圍短暫顯示醒目外框。
-- **分頁內的位置：**\ 歷程記錄會還原您在分頁內的位置，包括聊天的捲動位置與跳移位置、檔案位置（路徑、選取的行、差異與捲動位置）、artifact 群組中的檔案，以及用量檢視。若只想回到目前聊天中開始跳移之前的位置，請使用 **Go Back in Chat**（`⌥⌘B` / `Ctrl+Alt+B`）。
+- **分頁內的位置：**\ 歷程記錄會還原您在分頁內的位置，包括聊天的捲動位置與跳移位置、檔案位置（路徑、選取的行、差異與捲動位置）、artifact 群組中的檔案、用量檢視，以及選取的側邊聊天。若只想回到目前聊天中開始跳移之前的位置，請使用 **Go Back in Chat**（`⌥⌘B` / `Ctrl+Alt+B`）。
 - **瀏覽器分頁：**\ 當[瀏覽器分頁](/docs/workspace/browser/)取得焦點時，返回或前進會先在該網頁自身的歷程記錄中移動。當網頁到達歷程記錄的起點或終點時，下一步就會繼續沿著 LeapMux 的歷程記錄移動。
 
 ### 僅保留於各視窗本機 {#local-to-each-window}

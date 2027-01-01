@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 77e500fe005979cffe5ae28f3ea00e374b21d50b
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -263,6 +263,10 @@ LeapMux 建立的新資料夾，供您在儲存庫之外進行實驗。關閉分
 ### Shared memory（共享記憶） {#shared-memory}
 
 您的所有代理程式都會讀取的事實與指示，不論代理程式來自哪家廠商。一個條目就是一項事實。您的每台機器都會保存完整的共享記憶。請參閱[共享記憶與角色](/docs/workspace/shared-memory/)。
+
+### Side chat（側邊聊天） {#side-chat}
+
+向代理程式提出、但不會進入其對話的問題，以及相關的回答與追問。請參閱[在側邊聊天中提問](/docs/agents/chat/#ask-in-a-side-chat)。
 
 ### Snapshot（快照） {#snapshot}
 

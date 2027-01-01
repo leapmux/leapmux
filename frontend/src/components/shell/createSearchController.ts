@@ -24,6 +24,8 @@ import {
 export interface SearchPreviousAttemptTarget {
   readonly agentId: string
   readonly workerId: string
+  /** The title of the agent that the user sees now. An attempt has no title of its own. */
+  readonly agentTitle?: string | undefined
   readonly workingDir?: string | undefined
   readonly targetSeq: bigint
   readonly targetMessageId?: string | undefined
@@ -197,17 +199,20 @@ export function createSearchController(deps: SearchControllerDeps) {
           deps.navigationHistory?.captureDeparting()
           void (async () => {
             let workingDir: string | undefined
+            let agentTitle: string | undefined
             if (chatTarget.liveAgentId) {
               const liveTab = await resolveTabForSearch(chatTarget.liveAgentId)
               if (liveTab) {
                 deps.navigationHistory?.captureDeparting()
                 runWithNavigationCause(cause, () => deps.revealTab(liveTab))
                 workingDir = liveTab.workingDir
+                agentTitle = liveTab.title
               }
             }
             setPreviousAttempt({
               agentId: chatTarget.agentId,
               workerId: hit.workerId,
+              agentTitle,
               workingDir,
               targetSeq: chatTarget.seq,
               targetMessageId: chatTarget.messageId,
@@ -229,6 +234,7 @@ export function createSearchController(deps: SearchControllerDeps) {
             setPreviousAttempt({
               agentId: chatTarget.agentId,
               workerId: hit.workerId,
+              agentTitle: resolved.title,
               workingDir: resolved.workingDir,
               targetSeq: chatTarget.seq,
               targetMessageId: chatTarget.messageId,

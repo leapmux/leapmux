@@ -1717,7 +1717,9 @@ leapmux agent reveal self
 
 ### `leapmux agent btw`
 
-Ask a read-only side question without interrupting the agent.
+Ask a read-only question in a side chat without interrupting the agent.
+
+The question and its answer appear in Side Chats in the app for 30 days.
 
 ```text
 leapmux agent btw <agent> <question> [flags]
@@ -1725,7 +1727,7 @@ leapmux agent btw <agent> <question> [flags]
 
 | Flag | Description |
 |---|---|
-| `--timeout duration` | maximum time for the side question (default: 1m30s) |
+| `--timeout duration` | maximum time for the answer (default: 1m30s) |
 
 _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 

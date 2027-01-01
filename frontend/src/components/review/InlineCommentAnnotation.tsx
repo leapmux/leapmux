@@ -16,6 +16,7 @@ import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { showWarnToast } from '~/components/common/Toast'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatBytes } from '~/lib/formatBytes'
+import { pluralize } from '~/lib/plural'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { downloadDraftAttachment, previewDraftAttachment } from './draftCommentActions'
 import { DraftCommentEditor } from './DraftCommentEditor'
@@ -85,6 +86,8 @@ export function formatAnchorRangeLabel(anchor: ReviewCommentAnchor | undefined):
       return formatArtifactLabel(target.value.artifactOrdinal, target.value.elementLabel)
     case 'chatMessage':
       return formatChatMessageLabel(target.value.messageSeq)
+    case 'terminal':
+      return pluralize(target.value.lineCount, 'line')
     default:
       return 'Comment'
   }
@@ -97,6 +100,10 @@ export function formatCommentRangeLabel(comment: ReviewDraftComment): string {
 
 /** Human-readable compact location badge for a new-comment selection target. */
 export function formatTargetRangeLabel(target: SelectionCommentTarget): string {
+  const { case: kind, value } = target.anchor.target
+  // A terminal has no heading of its own around the editor, as a file or a transcript has.
+  if (kind === 'terminal')
+    return `Terminal ${value.terminalTitle}, ${formatAnchorRangeLabel(target.anchor)}`
   return formatAnchorRangeLabel(target.anchor)
 }
 

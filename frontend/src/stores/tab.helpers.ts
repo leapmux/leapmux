@@ -811,6 +811,7 @@ export function tabTypeDisplayLabel(type: TabType): string | undefined {
     case TabType.ARTIFACT_GROUP: return 'Artifact Group'
     case TabType.ARTIFACTS: return 'Artifacts Library'
     case TabType.USAGE: return 'Usage'
+    case TabType.SIDE_CHATS: return 'Side Chats'
     default: return undefined
   }
 }
@@ -829,7 +830,7 @@ export function tabDisplayLabel(tab: Tab): string {
   if (tab.type === TabType.FILE && tab.filePath && basename(tab.filePath))
     return basename(tab.filePath)
   const fallback = tabTypeDisplayLabel(tab.type) ?? ''
-  if (tab.type === TabType.ARTIFACTS || tab.type === TabType.USAGE)
+  if (tab.type === TabType.ARTIFACTS || tab.type === TabType.USAGE || tab.type === TabType.SIDE_CHATS)
     return fallback
   if (isBrowserTab(tab))
     return browserUrlHost(tab.url) || tab.cachedTitle || fallback

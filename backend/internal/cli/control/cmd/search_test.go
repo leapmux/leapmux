@@ -294,7 +294,18 @@ func TestUnifiedSearch_Rev5_HistoricalAttemptAndFiveAnchorReviews(t *testing.T) 
 							},
 						},
 					},
-				}, &leapmuxv1.SearchStreamEnd{Complete: true, TotalEstimated: 3})
+					{
+						Domain: leapmuxv1.SearchDomain_SEARCH_DOMAIN_REVIEW, HitId: "review:c-term", WorkerId: "worker-A", Title: "Build",
+						Subtitle: "Terminal selection", TimestampMs: 1_700_000_000_000,
+						Snippet: []*leapmuxv1.SearchTextSegment{{Text: "needle terminal", Matched: true}},
+						Target: &leapmuxv1.SearchHit_Review{Review: &leapmuxv1.ReviewHitTarget{
+							CommentId: "c-term",
+							Anchor: &leapmuxv1.ReviewCommentAnchor{Target: &leapmuxv1.ReviewCommentAnchor_Terminal{
+								Terminal: &leapmuxv1.TerminalAnchor{TerminalId: "term-1", TerminalTitle: "Build", LineCount: 1},
+							}},
+						}},
+					},
+				}, &leapmuxv1.SearchStreamEnd{Complete: true, TotalEstimated: 4})
 			default:
 				sendMockSearchStream(w, nil, &leapmuxv1.SearchStreamEnd{Complete: true})
 			}
@@ -325,7 +336,7 @@ func TestUnifiedSearch_Rev5_HistoricalAttemptAndFiveAnchorReviews(t *testing.T) 
 	revOut := runControl(t, "search", "needle", "--type", "review", "--workspace", "ws-42").Data(t)
 	assert.Equal(t, "ws-42", sawWorkspaceID)
 	revHits := revOut["hits"].([]any)
-	require.Len(t, revHits, 3)
+	require.Len(t, revHits, 4)
 
 	byID := make(map[string]map[string]any, len(revHits))
 	for _, raw := range revHits {
@@ -339,6 +350,8 @@ func TestUnifiedSearch_Rev5_HistoricalAttemptAndFiveAnchorReviews(t *testing.T) 
 	assert.Equal(t, "review:artifact:art-7:c-art", byID["review:c-art"]["locator"])
 	assert.Equal(t, "chat_message", byID["review:c-chat"]["anchor_kind"])
 	assert.Equal(t, "review:chat:ag-9:12:c-chat", byID["review:c-chat"]["locator"])
+	assert.Equal(t, "terminal", byID["review:c-term"]["anchor_kind"])
+	assert.Equal(t, "review:terminal:term-1:c-term", byID["review:c-term"]["locator"])
 
 	revText := runControlText(t, "search", "needle", "--type", "review", "--workspace", "ws-42")
 	require.Equal(t, 0, revText.Code)
@@ -635,6 +648,16 @@ func TestUnifiedSearch_VC6_ShowAllLocatorsAndCodeContext(t *testing.T) {
 								},
 							},
 						},
+						{
+							Id:          "c-term-7",
+							WorkspaceId: "ws-1",
+							Body:        "Why does it stop?",
+							Anchor: &leapmuxv1.ReviewCommentAnchor{
+								Target: &leapmuxv1.ReviewCommentAnchor_Terminal{
+									Terminal: &leapmuxv1.TerminalAnchor{TerminalId: "term-7", TerminalTitle: "Build", LineCount: 1},
+								},
+							},
+						},
 					},
 				})
 			case leapmuxv1connect.WorkerAutomationServiceGetAutomationProcedure:
@@ -704,6 +727,10 @@ func TestUnifiedSearch_VC6_ShowAllLocatorsAndCodeContext(t *testing.T) {
 	revArt := runControl(t, "search", "show", "review:artifact:art-7:c-art-7").Data(t)
 	require.Len(t, revArt["comments"].([]any), 1)
 	assert.Equal(t, "c-art-7", revArt["comments"].([]any)[0].(map[string]any)["id"])
+
+	revTerm := runControl(t, "search", "show", "review:terminal:term-7:c-term-7").Data(t)
+	require.Len(t, revTerm["comments"].([]any), 1)
+	assert.Equal(t, "c-term-7", revTerm["comments"].([]any)[0].(map[string]any)["id"])
 
 	// 7. automation:<id>
 	autoData := runControl(t, "search", "show", "automation:auto-42").Data(t)

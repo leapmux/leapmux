@@ -315,6 +315,20 @@ export interface UsageMeta {
   usageModeTarget?: UsageModeRequest | null | undefined
 }
 
+/** One saved side chat. Its ID is unique only on its Worker. */
+export interface SideChatRef {
+  workerId: string
+  chatId: string
+}
+
+export interface SideChatsMeta {
+  /**
+   * The side chat that the Side Chats tab must select, with a monotonic nonce (`null` clears).
+   * The tab reads it directly from the metadata, as the Usage tab reads `usageModeTarget`.
+   */
+  sideChatTarget?: (SideChatRef & { nonce: number }) | null | undefined
+}
+
 export interface ArtifactGroupLeafTarget {
   selection: ArtifactGroupLeafSelection
   /** Distinguishes two requests for the same artifact, such as two clicks on one thumbnail. */
@@ -326,7 +340,7 @@ export interface ArtifactGroupLeafTarget {
  * `patch` accepts, so a caller may still write any field -- see `SharedMeta`
  * for why that laxity is deliberate rather than an oversight.
  */
-export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta & UsageMeta & {
+export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta & UsageMeta & SideChatsMeta & {
   artifactAddress?: ArtifactAddress | undefined
   artifactGroupAddress?: ArtifactGroupAddress | undefined
   /**
@@ -383,6 +397,7 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
       assignDefined(shared, 'workingDir', payload.workingDir || undefined)
       return shared
     case 'usage':
+    case 'sideChats':
       assignDefined(shared, 'workingDir', payload.workingDir || undefined)
       return shared
     case 'file':

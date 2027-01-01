@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
+source_blob: 856e25f4cb571b434c53dad14f39b4e2fe35ce9d
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -26,15 +26,44 @@ Le composer est la zone de saisie des messages, située sous la discussion. Sais
 
 Vous pouvez aussi envoyer un message pendant que l’agent travaille. La page [File d’attente, envois planifiés et réorientation](/docs/agents/input-queue/) explique à quel moment l’agent le lit.
 
-## Poser une question en parallèle {#ask-a-side-question}
+## Poser une question dans une discussion parallèle {#ask-in-a-side-chat}
 
-Saisissez `/btw <question>` dans le composer et envoyez la question, ou cliquez sur **/btw** sous le composer. La réponse s’affiche au fur et à mesure dans un panneau au-dessus du composer, pendant que l’agent poursuit son tour. Cliquez sur **Copy** pour copier la réponse, sur **Insert into Draft** pour l’ajouter au brouillon en cours ou sur **Dismiss** pour fermer le panneau.
+Une discussion parallèle répond à une question sans modifier la conversation. L’agent poursuit son tour, et votre question et la réponse restent en dehors de l’historique de sa discussion et de sa file d’attente des messages.
 
-Le Worker démarre une session auxiliaire distincte en lecture seule. La question et la réponse restent en dehors de l’historique de la discussion et de la file d’attente des messages. Chaque agent pris en charge s’exécute avec ses paramètres les plus stricts disponibles en lecture seule, en mode Plan, en mode Ask ou sans persistance, et le Worker refuse toute demande d’approbation émanant de la session auxiliaire. Les questions en parallèle fonctionnent avec tous les agents pris en charge — y compris Claude Code avec OAuth ou des clés API — à l’exception de Hermes. Hermes est exclu parce qu’il se connecte à une passerelle daemon partagée plutôt qu’à une session auxiliaire isolée.
+1. Sélectionnez ce que vous ne comprenez pas : du texte dans une discussion, des lignes d’un fichier ou d’un diff, une partie d’un artefact ou la sortie d’un terminal.
+2. Cliquez sur **Ask in Side Chat…** dans la petite barre d’outils qui apparaît. Une carte s’ouvre à côté de la sélection. Dans un fichier ou un diff, la carte s’ouvre sous les lignes sélectionnées.
+3. Écrivez votre question et cliquez sur **Ask**. Sous la réponse, vous pouvez poser une question complémentaire.
 
-{{< screenshot src="side-question" alt="Panneau de question en parallèle au-dessus du composer, avec une réponse affichée au fur et à mesure et les boutons Copy, Insert into Draft et Dismiss." >}}
+Pour poser une question sur le travail d’un agent sans rien sélectionner, saisissez `/btw <question>` dans son composer et envoyez la question, ou cliquez sur **/btw** sous le composer. La carte s’ouvre alors au-dessus du composer. Le menu d’un message, le menu de l’objectif d’une session et la zone d’un [élément de page sélectionné](/docs/workspace/browser/#ask-about-an-element) proposent aussi **Ask in Side Chat…**.
 
-Le propriétaire du Worker peut aussi exécuter `leapmux agent btw <agent> "<question>"`.
+{{< screenshot src="side-chat" alt="Une discussion parallèle au-dessus du composer d’un agent. Elle affiche la question, la réponse et les boutons pour copier la réponse et la coller dans la discussion, pendant que l’agent travaille." >}}
+
+Sous chaque réponse, vous trouvez ces boutons :
+
+- **Copy** place la réponse dans votre presse-papiers.
+- **Paste into Chat** ajoute la réponse à votre brouillon de message dans le composer.
+- **Add as Comment** commence un [brouillon de commentaire](/docs/guides/review-a-change/) sur le texte que vous avez sélectionné. Vous pouvez modifier le commentaire avant de l’enregistrer. Une discussion parallèle sans sélection, comme celle que vous ouvrez avec `/btw`, ne comporte pas ce bouton.
+
+La carte ne se ferme que lorsque vous la fermez. Pour déplacer une carte flottante, faites glisser son titre. La réponse continue même si vous fermez la carte, changez d’onglet ou rechargez la page.
+
+### Retrouver une discussion parallèle {#find-a-side-chat-again}
+
+Choisissez **Side Chats** dans le menu **+** de la barre d’onglets. L’onglet répertorie les discussions parallèles de cet espace de travail provenant de tous les Workers en ligne, en commençant par celle dont la question est la plus récente. Pour voir les discussions parallèles de tous les espaces de travail, choisissez **All**. Sélectionnez une discussion parallèle pour la lire, poser une question complémentaire ou la supprimer. **Show in File**, **Show in Chat**, **Show Artifact** ou **Show Terminal** mène à l’endroit sur lequel porte la question.
+
+{{< screenshot src="side-chats-tab" alt="L’onglet Side Chats. À gauche, la liste affiche une question avec son fichier et ses lignes. À droite figurent la conversation, le bouton Show in File et le champ pour une question complémentaire." >}}
+
+Le Worker conserve une discussion parallèle pendant 30 jours après sa dernière question, puis la supprime. Une carte ouverte dans un fichier est liée à une seule version du fichier. Lorsque vous consultez une autre version, la barre sous le fichier affiche **1 side chat in another version**. Cliquez sur **Show** dans cette barre pour revenir à la version de la carte.
+
+### Qui répond {#who-answers}
+
+Dans la carte, **Ask:** indique l’agent qui répond. Au-dessus d’un composer, c’est toujours l’agent de ce composer qui répond. Pour chaque question, LeapMux démarre une session distincte de l’agent, en lecture seule. La session reçoit les messages récents de l’agent. Si vous avez sélectionné du texte, elle reçoit aussi ce texte et les lignes qui l’entourent. Elle utilise le paramètre de lecture seule le plus strict dont l’agent dispose, et le Worker refuse toutes les demandes d’approbation de cette session.
+
+- Vous pouvez choisir un autre agent dans **Ask:**. Seul un agent situé sur le Worker qui conserve la discussion parallèle peut répondre à une question complémentaire.
+- Un agent situé sur un autre Worker que celui du fichier reçoit le texte sélectionné, mais pas les lignes qui l’entourent.
+- Hermes ne peut pas répondre, car il s’exécute dans une passerelle partagée et non dans une session qui lui est propre.
+- Une discussion parallèle peut contenir au maximum 50 questions, et un Worker répond à quatre questions au maximum en même temps.
+
+En ligne de commande, le propriétaire du Worker peut exécuter `leapmux agent btw <agent> "<question>"`.
 
 ## Joindre des fichiers {#attach-files}
 

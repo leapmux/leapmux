@@ -131,6 +131,8 @@ export const KEY_MRU_AGENT_PROVIDERS = 'mru-agent-providers'
 export const KEY_MRU_LAUNCHER_MODELS = 'mru-launcher-models'
 /** The width of the tree pane in an artifact group tab, in pixels. */
 export const KEY_ARTIFACT_GROUP_TREE_WIDTH = 'artifact-group-tree-width'
+/** The width of the list in a Side Chats tab, in pixels. */
+export const KEY_SIDE_CHATS_LIST_WIDTH = 'side-chats-list-width'
 /** The base branch that the user chose for a review, by checkout. See `~/stores/reviewBases`. */
 export const KEY_REVIEW_BASES = 'review-bases'
 export const KEY_KEY_PINS = 'key-pins'
@@ -453,6 +455,13 @@ export const LOCAL_KEY_SPECS = {
   // `sync`: read while an artifact group tab mounts, so that the tree pane opens at
   // its width and does not move the gallery after the first paint.
   [KEY_ARTIFACT_GROUP_TREE_WIDTH]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: YEAR_MS,
+    access: 'sync',
+  },
+  // `sync`: read while the tab mounts, for the same reason.
+  [KEY_SIDE_CHATS_LIST_WIDTH]: {
     match: 'exact',
     scope: 'account',
     ttlMs: YEAR_MS,

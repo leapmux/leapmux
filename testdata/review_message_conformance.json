@@ -406,6 +406,51 @@
       "name": "formats artifacts, chat messages, attachments, and groups by anchor kind",
       "comments": [
         {
+          "id": "term-3",
+          "workspace_id": "ws-1",
+          "anchor": {
+            "terminal": {
+              "terminal_id": "term-term-3",
+              "terminal_title": "Tests",
+              "working_dir": "/repo",
+              "line_count": 1
+            }
+          },
+          "quoted_hunk": "FAIL: TestRetry",
+          "body": "Fix this test.",
+          "created_at_ms": 7
+        },
+        {
+          "id": "term-2",
+          "workspace_id": "ws-1",
+          "anchor": {
+            "terminal": {
+              "terminal_id": "term-term-2",
+              "terminal_title": "Build",
+              "working_dir": "/repo",
+              "line_count": 3
+            }
+          },
+          "quoted_hunk": "make: *** [all]\n\nError 1",
+          "body": "Why does the build stop?",
+          "created_at_ms": 6
+        },
+        {
+          "id": "term-1",
+          "workspace_id": "ws-1",
+          "anchor": {
+            "terminal": {
+              "terminal_id": "term-term-1",
+              "terminal_title": "Build",
+              "working_dir": "/repo",
+              "line_count": 1
+            }
+          },
+          "quoted_hunk": "warning: unused",
+          "body": "Remove it.",
+          "created_at_ms": 5
+        },
+        {
           "id": "chat-1",
           "workspace_id": "ws-1",
           "anchor": {
@@ -484,12 +529,12 @@
           "created_at_ms": 4
         }
       ],
-      "message": "Review comments:\n\n@api.go, line 7\n\n> return nil\n\nReturn the sentinel error.\n\nAt Architecture v1\n\nAdd the queue consumer box.\n\nAt Design Spec v2, Section 3: Auth\n\n> Session cookie lasts 30 days\n\nShorten this to 7 days.\n\nAttachments: mockup.png, notes.txt\n\nFrom Planner (message #12)\n\n> Skip the retry loop\n\nWe still need bounded retries on 503.",
+      "message": "Review comments:\n\n@api.go, line 7\n\n> return nil\n\nReturn the sentinel error.\n\nAt Architecture v1\n\nAdd the queue consumer box.\n\nAt Design Spec v2, Section 3: Auth\n\n> Session cookie lasts 30 days\n\nShorten this to 7 days.\n\nAttachments: mockup.png, notes.txt\n\nFrom Planner (message #12)\n\n> Skip the retry loop\n\nWe still need bounded retries on 503.\n\nFrom terminal Build (1 line)\n\n> warning: unused\n\nRemove it.\n\nFrom terminal Build (3 lines)\n\n> make: *** [all]\n> \n> Error 1\n\nWhy does the build stop?\n\nFrom terminal Tests (1 line)\n\n> FAIL: TestRetry\n\nFix this test.",
       "input_ids_agent_id": "agent-conformance",
       "input_ids": [
-        "16b4ef016db7c1373d83879ac894d0565c07ad90f8764de5",
-        "3d3e7a0da1d65e83fb3d8f84f81a6edab5177656c1c25ca9",
-        "217f20ad33de1df9b1841c41021367009b79dda2778d5498"
+        "0766287ae8f95f224568543ac35ef9d66665ce34e9111ca0",
+        "adf456f62b45a195518e55a4ab2568a94ecf977a84fdd9ac",
+        "c96b504e91e211e7fae2f8e2eaf24f638fb900448ac6b4ea"
       ]
     },
     {

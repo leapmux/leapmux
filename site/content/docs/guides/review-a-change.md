@@ -28,7 +28,9 @@ Choose Branch in the Files section, and write a comment on lines of several file
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   The comment is a draft. The agent does not get it yet. You can also select text in rendered Markdown, an HTML preview, an artifact, or a chat message to add a draft comment there.
+   The comment is a draft. The agent does not get it yet. You can also select text in rendered Markdown, an HTML preview, an artifact, a chat message, or a terminal to add a draft comment there.
+
+   When you do not understand the lines, click **Ask in Side Chat…** in place of **Comment**. **Add as Comment** below the answer starts a comment with the text of the answer. See [Ask in a side chat](/docs/agents/chat/#ask-in-a-side-chat).
 5. After you read the whole file, turn on **Mark Viewed** above the diff. The list then shows how many files you viewed.
 6. Repeat steps 3 to 5 for the other files.
 7. Open **Drafts** in the title bar or below a file to inspect, edit, or jump to your drafts from any tab, choose the recipient in the **Target Agent** menu, and click the send button (such as **Send 3 Comments**). The agent gets one message with every comment, each with its location, quoted excerpt, and attachments. Large batches split automatically into ordered parts.

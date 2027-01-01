@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
+source_blob: 856e25f4cb571b434c53dad14f39b4e2fe35ce9d
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -26,15 +26,44 @@ composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter`
 
 智能体工作时，也可以发送消息。[消息排队、定时发送与引导智能体](/docs/agents/input-queue/)说明了智能体何时会读取这类消息。
 
-## 通过只读会话提问 {#ask-a-side-question}
+## 在侧边聊天中提问 {#ask-in-a-side-chat}
 
-在 composer 中输入 `/btw <question>` 并发送，也可以点击 composer 下方的 **/btw**。如果智能体正在工作，当前轮次会继续。回答会在 composer 上方的面板中逐步显示。点击 **Copy** 可以复制回答，点击 **Insert into Draft** 可以将回答添加到当前草稿，点击 **Dismiss** 可以关闭面板。
+侧边聊天可以回答问题，而不会更改对话。智能体会继续当前轮次，您的问题和回答都不会进入它的对话记录或输入队列。
 
-Worker 会启动一个单独的只读辅助会话，问题和回答都不会进入对话记录或输入队列。每个受支持的智能体都会以可用的最严格只读、Plan、Ask 或非持久化设置运行，Worker 会拒绝辅助会话发出的所有审批请求。除 Hermes 外，所有受支持的智能体（包括使用 OAuth 或 API 密钥的 Claude Code）都支持此功能。Hermes 不支持此功能，因为 Hermes 连接到共享的守护进程网关，而不是隔离的辅助会话。
+1. 选中您不理解的内容：聊天中的文本、文件或差异中的行、artifact 的一部分，或终端中的输出。
+2. 在出现的小工具栏中点击 **Ask in Side Chat…**。选中内容旁边会打开一张卡片。在文件或差异中，卡片会在所选行的下方打开。
+3. 输入问题，然后点击 **Ask**。可以在回答下方继续追问。
 
-{{< screenshot src="side-question" alt="composer 上方的提问面板，显示逐步传回的回答，以及 Copy、Insert into Draft 和 Dismiss 按钮。" >}}
+如果不选中任何内容，直接就智能体的工作提问，请在该智能体的 composer 中输入 `/btw <question>` 并发送，或点击 composer 下方的 **/btw**。此时，卡片会在 composer 上方打开。消息的菜单、会话目标的菜单，以及[选取的页面元素](/docs/workspace/browser/#ask-about-an-element)的框中也有 **Ask in Side Chat…**。
 
-Worker 的所有者也可以运行 `leapmux agent btw <agent> "<question>"`。
+{{< screenshot src="side-chat" alt="智能体正在工作，其 composer 上方有一个侧边聊天，显示问题、回答，以及用于复制回答和将回答粘贴到聊天中的按钮。" >}}
+
+每个回答的下方都有以下按钮：
+
+- **Copy** 将回答复制到剪贴板。
+- **Paste into Chat** 将回答添加到 composer 中您的消息草稿。
+- **Add as Comment** 针对您选中的文本新建一条[评论草稿](/docs/guides/review-a-change/)。保存之前可以修改评论。未选中内容的侧边聊天（例如通过 `/btw` 打开的侧边聊天）没有此按钮。
+
+只有在您关闭卡片时，卡片才会关闭。拖动浮动卡片的标题即可移动该卡片。关闭卡片、切换标签页或重新加载页面后，回答仍会继续生成。
+
+### 再次查找侧边聊天 {#find-a-side-chat-again}
+
+在标签栏的 **+** 菜单中选择 **Side Chats**。该标签页列出所有在线 Worker 上属于此工作空间的侧边聊天，最近提问的排在最前面。如需查看所有工作空间的侧边聊天，请选择 **All**。选择一个侧边聊天，即可阅读、追问或删除。点击 **Show in File**、**Show in Chat**、**Show Artifact** 或 **Show Terminal**，即可跳转到问题所针对的位置。
+
+{{< screenshot src="side-chats-tab" alt="Side Chats 标签页。左侧的列表显示一个问题及其文件和行号。右侧显示对话、Show in File 按钮和用于追问的输入框。" >}}
+
+Worker 会在最后一次提问后将侧边聊天保留 30 天，然后将其删除。文件中打开的卡片属于该文件的某一个版本。查看其他版本时，文件下方的栏会显示 **1 side chat in another version**。点击其中的 **Show** 即可返回原来的版本。
+
+### 由谁回答 {#who-answers}
+
+卡片中的 **Ask:** 显示负责回答的智能体。在 composer 上方的卡片中，始终由该 composer 所属的智能体回答。LeapMux 会为每个问题单独启动该智能体的一个只读会话。该会话会获得该智能体最近的消息。如果您选中了文本，该会话还会获得选中的文本及其前后的行。该会话使用该智能体支持的最严格的只读设置，并且 Worker 会拒绝该会话发出的所有审批请求。
+
+- 可以在 **Ask:** 中选择其他智能体。只有保存该侧边聊天的 Worker 上的智能体才能回答追问。
+- 如果智能体与文件不在同一个 Worker 上，它会获得选中的文本，但不会获得其前后的行。
+- Hermes 无法回答，因为它在共享的网关中运行，而不是在自己的会话中运行。
+- 一个侧边聊天最多可以有 50 个问题，一个 Worker 最多同时回答 4 个问题。
+
+在命令行中，Worker 的所有者可以运行 `leapmux agent btw <agent> "<question>"`。
 
 ## 附加文件 {#attach-files}
 

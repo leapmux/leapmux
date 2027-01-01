@@ -3,7 +3,7 @@ title: "搜尋"
 description: "在所有機器上搜尋聊天、程式碼、artifact、共享記憶、審查評論草稿與自動化，或在任何已開啟的分頁中尋找文字。"
 type: docs
 weight: 15
-source_blob: aff4816d176226e7cb51bc1a0d0c97b7a65f4e97
+source_blob: f0273b73a899f176cd786451ada28114e2d50f3b
 ---
 
 LeapMux 會在每個 Worker 上為您的聊天、artifact 與工作空間程式碼建立索引，並在每個 Worker 上直接搜尋共享記憶、審查評論草稿與自動化。本頁說明如何開啟全域搜尋、將搜尋面板停靠在 tile 旁、在單一分頁中尋找文字、撰寫查詢篩選條件，以及管理本機索引。
@@ -19,7 +19,7 @@ LeapMux 會在每個 Worker 上為您的聊天、artifact 與工作空間程式�
 
 **Global Search** 預設的搜尋範圍為 **This workspace**。將範圍切換器改為 **Everywhere**，即可跨所有工作空間與在線上的 Worker 進行搜尋。
 
-- 使用分類分頁（**All**、**Chats**、**Files**、**Artifacts**、**Memory**、**Reviews**、**Automations**），只顯示單一類型的結果。**Chats** 包含已開啟分頁先前容錯移轉的嘗試記錄（標示為 **Earlier attempt**），**Reviews** 則會比對檔案、差異、引用內容、artifact、聊天與附件檔案名稱中的評論草稿。
+- 使用分類分頁（**All**、**Chats**、**Files**、**Artifacts**、**Memory**、**Reviews**、**Automations**），只顯示單一類型的結果。**Chats** 包含已開啟分頁先前容錯移轉的嘗試記錄（標示為 **Earlier attempt**），**Reviews** 則會比對檔案、差異、引用內容、artifact、聊天、終端機與附件檔案名稱中的評論草稿。
 - 透過範圍切換器旁的選單，依 Worker 篩選結果，或在 **Best match** 與 **Newest** 排序之間切換。
 - 使用 `↑` 與 `↓` 在結果之間移動，並在預覽窗格中查看內容。
 - 按 `Enter` 開啟選取的結果。按 `⌘Enter` / `Ctrl+Enter`，或按一下 **Dock Search**，即可將結果移至 tile 旁的停靠面板中。

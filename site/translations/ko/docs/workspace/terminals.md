@@ -3,7 +3,7 @@ title: "터미널"
 description: "탭에서 셸을 열고, 키 하나로 탭 위에 Quake 터미널을 표시하고, 종료된 셸을 다시 시작하고, LeapMux가 제공할 셸을 선택하는 방법을 설명합니다."
 type: docs
 weight: 9
-source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
+source_blob: e3b6a331358bf4500adbf24e4254b2610c02035a
 ---
 
 터미널 탭은 에이전트와 같은 컴퓨터에서 셸을 실행합니다. 이 페이지에서는 터미널을 여는 방법, 키 하나로 탭 위에 셸을 표시하는 방법, 셸이 종료되면 일어나는 일을 설명합니다.
@@ -59,6 +59,14 @@ Quake 터미널은 탭 위로 미끄러져 나오는 패널에 표시되는 셸�
 - **스크롤:** 마우스 휠을 사용하거나, `⌥PageUp`과 `⌥PageDown` / `Alt+PageUp`과 `Alt+PageDown`을 누르세요. 터미널은 마지막 1,000줄을 보관합니다.
 - **탭 이름 바꾸기:** 이름을 두 번 클릭하세요. 프로그램이 창 제목을 설정하면, 그 제목은 탭의 툴팁에만 표시됩니다.
 - **글꼴과 색:** 텍스트 크기와 배경은 **Preferences → Terminal**에서, 색상 테마는 **Preferences → Appearance**에서 설정하세요.
+
+마우스로 텍스트를 선택하면 선택한 부분 옆에 작은 도구 모음이 열립니다.
+
+- **Quote**와 **Paste into Chat**은 에이전트에 보낼 메시지 초안에 텍스트를 코드 블록으로 추가합니다.
+- **Comment**는 텍스트에 대한 [의견 초안](/docs/guides/review-a-change/)을 씁니다. 다른 의견과 함께 보내세요.
+- **Ask in Side Chat…**\ 은 [사이드 채팅](/docs/agents/chat/#ask-in-a-side-chat)에서 텍스트에 관해 질문합니다.
+
+터미널에서는 손가락으로 텍스트를 선택할 수 없으므로, 이 도구 모음을 사용하려면 마우스가 필요합니다. `vim` 같은 일부 프로그램은 마우스 입력을 직접 처리할 수 있습니다. Windows와 Linux에서 이런 프로그램의 텍스트를 선택하려면 `Shift`를 누른 채 선택하세요. macOS에서는 프로그램이 마우스 입력을 처리하는 동안 텍스트를 선택할 수 없습니다.
 
 {{< screenshot src="terminal-pane" alt="git status와 go test의 출력이 색으로 표시된 터미널 탭" caption="파일의 diff 옆에 있는 터미널 탭." >}}
 

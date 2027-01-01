@@ -16,6 +16,7 @@ import {
   isImageMimeType,
 } from '~/components/chat/attachments'
 import { AttachmentStrip } from '~/components/chat/AttachmentStrip'
+import { createEditorBinding } from '~/components/chat/markdownEditor/editorBinding'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Icon } from '~/components/common/Icon'
@@ -119,6 +120,11 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
       data: new Uint8Array(),
       size: Number(att.sizeBytes),
     }))
+
+  const binding = createEditorBinding({
+    value: () => props.value,
+    onChange: setText,
+  })
 
   const liveMarkdown = () => readEditorMarkdown?.() ?? currentText()
 
@@ -244,12 +250,8 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
         disabled={props.disabled || isBusy()}
         {...(props.autoFocus === false ? { suppressAutoFocus: () => true } : {})}
         ariaLabel={props.ariaLabel ?? (props.mode === 'edit' ? 'Edit draft comment' : 'Write draft comment')}
-        onMarkdownChange={setText}
-        onDocChange={() => {
-          const live = readEditorMarkdown?.()
-          if (live !== undefined)
-            setText(live)
-        }}
+        onMarkdownChange={binding.onMarkdownChange}
+        onDocChange={binding.onDocChange}
         onSend={markdown => handleSubmit(markdown)}
         attachments={{
           onPaste: (files) => {
@@ -261,7 +263,11 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
           },
         }}
         imperative={{
-          readRef: (read) => { readEditorMarkdown = read },
+          contentRef: binding.contentRef,
+          readRef: (read) => {
+            readEditorMarkdown = read
+            binding.readRef(read)
+          },
           focusRef: (focus) => { focusEditor = focus },
         }}
       />

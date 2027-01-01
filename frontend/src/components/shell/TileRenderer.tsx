@@ -27,11 +27,11 @@ import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLo
 import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import type { StoredReadPosition } from '~/components/chat/timeline/readPosition'
+import type { ReviewJump } from '~/components/review/reviewJump'
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactAddressSchema, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { ImperativeRef } from '~/lib/imperativeRef'
@@ -52,6 +52,7 @@ import type { LayoutOwner } from '~/stores/layoutOwner'
 import type {
   ArtifactGroupHistoryHandle,
   FileHistoryHandle,
+  SideChatsHistoryHandle,
   TabSubLocation,
   UsageHistoryHandle,
 } from '~/stores/navigationHistory.types'
@@ -96,6 +97,8 @@ import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createFileReview } from '~/components/fileviewer/fileReview'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
+import { commentJumpToAgent, commentJumpToArtifact, reviewJumpToFile } from '~/components/review/reviewJump'
+import { SideChatsTabView } from '~/components/sidechat/SideChatsTabView'
 import { focusedTerminalId, openTerminalFind, pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
 import { UsageTabView } from '~/components/usage/UsageTabView'
 import { bindBranchActions, focusedBranchAction } from '~/components/workspace/branchActions'
@@ -244,6 +247,7 @@ interface TileRendererOpts {
      * context, as the Agent and Terminal launchers do.
      */
     openBrowser: (target?: NewTabTarget) => void
+    openSideChats?: () => void
     onReopenClosedTab?: () => void
     canReopenClosedTab?: () => boolean
     /** Online Workers to check for an available browser host. */
@@ -257,9 +261,9 @@ interface TileRendererOpts {
     onOpenDraftsDrawer?: (() => void) | undefined
     draftsDrawerOpen?: (() => boolean) | undefined
   }
-  /** Active jump-to-comment intent routed from the workspace Review Drawer. */
-  draftCommentJump?: {
-    active: () => { workerId: string, resolvedFilePath?: string | undefined, comment: ReviewDraftComment, nonce: number } | undefined
+  /** Active jump to a draft comment or to a side chat, routed from the workspace Review Drawer or from the side chat. */
+  reviewJump?: {
+    active: () => ReviewJump | undefined
     onConsumed: (nonce: number) => void
   } | undefined
   /** Pending file byte-window / line jump routed from Global Search. */
@@ -567,6 +571,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const fileHistoryHandles = createSurfaceHandleRegistry<FileHistoryHandle>()
   const artifactGroupHistoryHandles = createSurfaceHandleRegistry<ArtifactGroupHistoryHandle>()
   const usageHistoryHandles = createSurfaceHandleRegistry<UsageHistoryHandle>()
+  const sideChatsHistoryHandles = createSurfaceHandleRegistry<SideChatsHistoryHandle>()
   const paneFindHandlers = new Map<string, (initialQuery?: string) => void>()
   const registerPaneFindHandler = (tabId: string, openFind: (initialQuery?: string) => void): (() => void) => {
     paneFindHandlers.set(tabId, openFind)
@@ -580,6 +585,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     fileHistoryHandles.dispose()
     artifactGroupHistoryHandles.dispose()
     usageHistoryHandles.dispose()
+    sideChatsHistoryHandles.dispose()
   })
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
   const displayedItemForTile = (tileId: string) => resolveDisplayedTileItem(tileId, { selection, drafts, view })
@@ -1141,6 +1147,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activateTile(tileId)
         openBrowser()
       },
+      ...(opts.newTab.openSideChats
+        ? {
+            onOpenSideChats: () => {
+              activateTile(tileId)
+              opts.newTab.openSideChats?.()
+            },
+          }
+        : {}),
       ...(opts.newTab.onReopenClosedTab
         ? {
             onReopenClosedTab: opts.newTab.onReopenClosedTab,
@@ -1282,6 +1296,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           startupCloseAction={id => startupCloseAction(props.terminals.find(tab => tab.id === id))}
           presenceActive={opts.terminalPresence?.active() ?? true}
           presenceEpoch={opts.terminalPresence?.epoch() ?? 0}
+          workspaceArchived={isActiveWorkspaceArchived()}
         />
       </div>
     )
@@ -1537,6 +1552,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const terminal: string[] = []
       const browser: string[] = []
       const usage: string[] = []
+      const sideChats: string[] = []
       for (const key of mountedPaneKeys()) {
         const t = untrack(() => view.get(key))
         if (!t)
@@ -1559,6 +1575,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           browser.push(t.id)
         else if (t.type === TabType.USAGE)
           usage.push(t.id)
+        else if (t.type === TabType.SIDE_CHATS)
+          sideChats.push(t.id)
       }
       return {
         agent,
@@ -1570,6 +1588,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         terminal,
         browser,
         usage,
+        sideChats,
       }
     })
     // The panes below key their `<For>`s on TAB IDs, not on the `Tab` objects.
@@ -1593,6 +1612,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const tileArtifactsTabIds = createMemo(() => tabsByType().artifacts, undefined, { equals: sameStringArray })
     const tileBrowserTabIds = createMemo(() => tabsByType().browser, undefined, { equals: sameStringArray })
     const tileUsageTabIds = createMemo(() => tabsByType().usage, undefined, { equals: sameStringArray })
+    const tileSideChatsTabIds = createMemo(() => tabsByType().sideChats, undefined, { equals: sameStringArray })
     const tileTerminalTabIds = createMemo(() => tabsByType().terminal, undefined, { equals: sameStringArray })
     const tileTerminals = createMemo<TerminalTab[]>(() => {
       const ids = tileTerminalTabIds()
@@ -1701,9 +1721,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
                */
               const goalSurface = createMemo<GoalSurface | undefined>(() => {
                 const rootId = bgRootFor(agentId)
+                const root = view.getAgentTab(rootId)
                 const surface: GoalSurface = {
                   agentId: rootId,
-                  ...(pluginFor(view.getAgentTab(rootId)?.agentProvider)?.session?.goalStatusUnconfirmed
+                  agentTitle: root && tabDisplayLabel(root),
+                  workerId: root?.workerId,
+                  ...(pluginFor(root?.agentProvider)?.session?.goalStatusUnconfirmed
                     ? { statusUnconfirmed: true as const }
                     : {}),
                   // `current` is optional without undefined; the goal store
@@ -1938,6 +1961,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       <ChatView
                         agentId={agentId}
                         artifactWorkerId={agent()?.workerId}
+                        sourceWorkerId={agent()?.workerId}
                         artifactWorkspaceId={agent()?.workspaceId}
                         artifactWorkspaceArchived={workspaceArchived()}
                         onOpenArtifact={(address, mode) => {
@@ -1968,17 +1992,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         messages={chatStore.getMessages(agentId)}
                         messageVersion={chatStore.getMessageVersion(agentId)}
                         tabActive={isPaneOnScreen(TabType.AGENT, agentId)}
-                        focusedDraftCommentId={(() => {
-                          const jump = opts.draftCommentJump?.active()
-                          const target = jump?.comment.anchor?.target
-                          return target?.case === 'chatMessage' && target.value.agentId === agentId
-                            ? jump!.comment.id
-                            : undefined
-                        })()}
+                        focusedDraftCommentId={commentJumpToAgent(opts.reviewJump?.active(), agentId)}
                         onFocusedDraftCommentHandled={() => {
-                          const jump = opts.draftCommentJump?.active()
+                          const jump = opts.reviewJump?.active()
                           if (jump)
-                            opts.draftCommentJump?.onConsumed(jump.nonce)
+                            opts.reviewJump?.onConsumed(jump.nonce)
                         }}
                         workingDir={agent()?.workingDir}
                         homeDir={workerInfoStore.getHomeDir(agent()?.workerId ?? '')}
@@ -2249,17 +2267,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         else
                           emitSetTabPresentation(TabType.FILE, fileTabId, { fileDiffBase: base })
                       }}
-                      draftCommentJump={(() => {
-                        const jump = opts.draftCommentJump?.active()
-                        if (!jump || jump.workerId !== (ft()?.workerId ?? ''))
-                          return undefined
-                        if (jump.resolvedFilePath && !sameResolvedFilePath(jump.resolvedFilePath, filePath()))
-                          return undefined
-                        const target = jump.comment.anchor?.target
-                        if (target?.case !== 'fileDiff' && target?.case !== 'fileLines' && target?.case !== 'fileQuote')
-                          return undefined
-                        return { comment: jump.comment, nonce: jump.nonce }
-                      })()}
+                      reviewJump={reviewJumpToFile(opts.reviewJump?.active(), ft()?.workerId ?? '', filePath())}
                       searchWindowRequest={(() => {
                         const req = opts.fileSearchWindow?.active()
                         if (!req || req.workerId !== (ft()?.workerId ?? ''))
@@ -2275,7 +2283,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         }
                       })()}
                       onSearchWindowConsumed={nonce => opts.fileSearchWindow?.onConsumed(nonce)}
-                      onDraftCommentJumpConsumed={nonce => opts.draftCommentJump?.onConsumed(nonce)}
+                      onReviewJumpConsumed={nonce => opts.reviewJump?.onConsumed(nonce)}
                       onOpenDraftsDrawer={opts.chrome.onOpenDraftsDrawer}
                       draftsDrawerOpen={opts.chrome.draftsDrawerOpen?.()}
                     />
@@ -2400,20 +2408,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
                             }}
                             {...host.viewer}
                             closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
-                            focusedDraftCommentId={(() => {
-                              const jump = opts.draftCommentJump?.active()
-                              const target = jump?.comment.anchor?.target
-                              return target?.case === 'artifact'
-                                && jump?.workerId === (artifact()?.workerId ?? '')
-                                && target.value.artifactId === address().ref?.artifactId
-                                && target.value.artifactRevisionId === address().ref?.revisionId
-                                ? jump.comment.id
-                                : undefined
-                            })()}
+                            focusedDraftCommentId={commentJumpToArtifact(opts.reviewJump?.active(), artifact()?.workerId ?? '', address().ref)}
                             onFocusedDraftCommentHandled={() => {
-                              const jump = opts.draftCommentJump?.active()
+                              const jump = opts.reviewJump?.active()
                               if (jump)
-                                opts.draftCommentJump?.onConsumed(jump.nonce)
+                                opts.reviewJump?.onConsumed(jump.nonce)
                             }}
                             searchQuery={matchedArtifactSearch()?.query}
                             searchMatchedInSource={matchedArtifactSearch()?.matchedInSource}
@@ -2688,6 +2687,28 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 </div>
               )
             }}
+          </For>
+
+          <For each={tileSideChatsTabIds()}>
+            {sideChatsTabId => (
+              <div
+                role="tabpanel"
+                id={`panel-${sideChatsTabId}`}
+                class={styles.tilePane}
+                classList={{ [styles.tilePaneHidden]: !(tab()?.type === TabType.SIDE_CHATS && tab()?.id === sideChatsTabId) }}
+              >
+                <SideChatsTabView
+                  tabId={sideChatsTabId}
+                  workspaceId={workspaceId}
+                  target={metadata.get(sideChatsTabId)?.sideChatTarget}
+                  onTargetConsumed={(nonce) => {
+                    if (metadata.get(sideChatsTabId)?.sideChatTarget?.nonce === nonce)
+                      metadata.patch(sideChatsTabId, { sideChatTarget: null })
+                  }}
+                  onRegisterHistoryHandle={handle => sideChatsHistoryHandles.register(sideChatsTabId, handle)}
+                />
+              </div>
+            )}
           </For>
         </div>
         <For each={inactiveDrafts()}>
@@ -3163,6 +3184,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
         return artifactGroupHistoryHandles.get(tab.id)?.capture()
       case TabType.USAGE:
         return usageHistoryHandles.get(tab.id)?.capture()
+      case TabType.SIDE_CHATS:
+        return sideChatsHistoryHandles.get(tab.id)?.capture()
       default:
         return undefined
     }
@@ -3200,6 +3223,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
       case 'usage':
         if (tab.type === TabType.USAGE) {
           const handle = await usageHistoryHandles.waitFor(tab.id, signal)
+          if (handle && !signal.aborted)
+            handle.restore(subLocation)
+        }
+        return
+      case 'side-chats':
+        if (tab.type === TabType.SIDE_CHATS) {
+          const handle = await sideChatsHistoryHandles.waitFor(tab.id, signal)
           if (handle && !signal.aborted)
             handle.restore(subLocation)
         }

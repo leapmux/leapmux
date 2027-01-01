@@ -1272,6 +1272,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     const onTabAttention = vi.fn()
     const onGitRepo = vi.fn()
     const onReviewChanged = vi.fn()
+    const onSideChatChanged = vi.fn()
     const onAgentInputQueueRevision = vi.fn()
     const onArtifactHistoryChanged = vi.fn()
     const onQuakePanelCommand = vi.fn()
@@ -1292,6 +1293,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       onTabAttention,
       onGitRepo,
       onReviewChanged,
+      onSideChatChanged,
       onAgentInputQueueRevision,
       onArtifactHistoryChanged,
       onQuakePanelCommand,
@@ -1390,6 +1392,12 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       value: { repoRoot: '/repo', branch: 'feat' },
     }, { rev: 17n, ackedClientSeq: 3n }))
 
+    s.emitMessage(stateUpdateEvent({
+      case: 'sideChatChanged',
+      value: { chatId: 'chat-1', workspaceId: 'ws-1', deleted: true },
+    }, { rev: 18n, ackedClientSeq: 3n }))
+
+    expect(onSideChatChanged).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: 'chat-1', deleted: true }), { rev: 18n, ackedClientSeq: 3n })
     expect(onReviewChanged).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ repoRoot: '/repo', branch: 'feat' }), { rev: 17n, ackedClientSeq: 3n })
     expect(onWorkerIdentity).toHaveBeenCalledWith(expect.objectContaining({ name: 'Build Box' }), { rev: 1n, ackedClientSeq: 0n })
     expect(onAgentState).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', title: 'Agent 1', settleSeq: 3n }), { rev: 2n, ackedClientSeq: 1n })
@@ -1419,7 +1427,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     expect(onAgentTurnEnd).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a2' }), { rev: 14n, ackedClientSeq: 3n })
     expect(onAgentInputReplyChanged).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a2' }), { rev: 15n, ackedClientSeq: 3n })
     expect(onTerminalSignal).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 't2', isQuake: false }), { rev: 16n, ackedClientSeq: 3n })
-    expect(onEventMeta).toHaveBeenCalledTimes(20)
+    expect(onEventMeta).toHaveBeenCalledTimes(21)
     stop()
   })
 

@@ -345,6 +345,19 @@ function childrenToMarkdown(parent: Node): string {
 const MARKDOWN_INLINE_SYNTAX = /[\\`*_[\]~<>&|]/g
 const MARKDOWN_BLOCK_SYNTAX = /^( {0,3})(#{1,6}(?=\s|$)|[-+=](?=\s|$)|(?:-{2,}|={2,})(?=[ \t]*$)|\d{1,9}[.)](?=\s|$))/gm
 
+/** The longest start of a text that has at most `limit` UTF-8 bytes and splits no character. */
+export function cutToUtf8Bytes(text: string, limit: number): { text: string, cut: boolean } {
+  // A code unit has at least one byte, so a longer text needs no more than this part of it.
+  const bytes = new TextEncoder().encode(text.length > limit ? text.slice(0, limit + 1) : text)
+  if (bytes.length <= limit)
+    return { text, cut: false }
+  let end = limit
+  // A byte of the form 10xxxxxx continues a character.
+  while (end > 0 && (bytes[end]! & 0xC0) === 0x80)
+    end--
+  return { text: new TextDecoder().decode(bytes.subarray(0, end)), cut: true }
+}
+
 export function escapeMarkdownProse(text: string): string {
   return text.replace(MARKDOWN_INLINE_SYNTAX, match => `\\${match}`)
     .replace(MARKDOWN_BLOCK_SYNTAX, (_match, indent: string, marker: string) =>

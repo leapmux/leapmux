@@ -1,6 +1,6 @@
 import type { Component, JSX } from 'solid-js'
 import type { FileReview } from './fileReview'
-import type { FileViewerComments, InlineComposerState } from './fileViewerComments'
+import type { FileSideChat, FileViewerComments, InlineComposerState, SideChatPlace } from './fileViewerComments'
 import type { DiffSourceMode, GitVersionRead, ViewerSource } from './fileViewerSource'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff } from './versionDiff'
@@ -9,10 +9,11 @@ import type { ComputedDiff } from '~/components/chat/diff/diffCompute'
 import type { SelectionComment, SelectionCommentTarget, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import type { AgentSelectionDestination } from '~/components/common/selectionDestination'
 import type { ScrollOffset, ViewerPosition } from '~/components/common/viewerPosition'
+import type { FileReviewJump } from '~/components/review/reviewJump'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
+import type { SideChatSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { WorkerFileWindowResult } from '~/lib/readWorkerFile'
 import type { FileHistoryHandle, FileSubLocation } from '~/stores/navigationHistory.types'
@@ -35,11 +36,14 @@ import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { createFileSaveActions } from '~/components/common/fileSaveActions'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
-import { SelectionCommentContext } from '~/components/common/selectionComment'
+import { SelectionActionsProvider } from '~/components/common/SelectionActionsProvider'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
+import { SideChatHostContext } from '~/components/sidechat/sideChatHost'
+import { sideChatAnchor } from '~/components/sidechat/sideChatSource'
+import { useSideChatStarter } from '~/components/sidechat/sideChatStarter'
 import { usePreferences } from '~/context/PreferencesContext'
 import { ARTIFACT_KIND_BY_EXTENSION } from '~/generated/contracts/artifact-kinds'
 import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
@@ -49,6 +53,7 @@ import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
+import { matchesFileAnchor } from '~/lib/draftCommentFileAnchor'
 import { isHtmlExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
 import { randomUUID } from '~/lib/idGenerator'
@@ -58,6 +63,7 @@ import { basename, detectFlavor, extname, parentDirectory, relativeUnder, toPosi
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
 import { readWorkerFileWindow, splitNumberedLines } from '~/lib/readWorkerFile'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { SideChatsContext } from '~/stores/sideChats.store'
 import { DiffModeToolbar } from './DiffModeToolbar'
 import { FileFindBar } from './FileFindBar'
 import * as styles from './FileViewer.css'
@@ -215,9 +221,9 @@ interface FileViewerProps {
   workspaceArchived?: boolean | undefined
   onOpenArtifact?: ((address: ArtifactAddress) => void) | undefined
   onOpenInOfflineBrowserTab?: ((bytes: Uint8Array) => void) | undefined
-  /** Imperative jump to a specific draft comment in this file (from the Review Drawer). */
-  draftCommentJump?: { comment: ReviewDraftComment, nonce: number } | undefined
-  onDraftCommentJumpConsumed?: ((nonce: number) => void) | undefined
+  /** Imperative jump to a draft comment (from the Review Drawer) or to a side chat in this file. */
+  reviewJump?: FileReviewJump | undefined
+  onReviewJumpConsumed?: ((nonce: number) => void) | undefined
   onOpenDraftsDrawer?: (() => void) | undefined
   draftsDrawerOpen?: boolean | undefined
   onSubLocationJump?: ((sub: FileSubLocation) => void) | undefined
@@ -1250,9 +1256,76 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     }
   })
 
+  const sideChats = useContext(SideChatsContext)
+  const sideChatHost = useContext(SideChatHostContext)
+  const selectionSideChat = useSideChatStarter({
+    workerId: workerIdValue,
+    label: filePathValue,
+    origin: () => ({
+      workingDir: parentDirectory(filePathValue(), flavor()),
+      gitToplevel: props.selectionCheckout,
+    }),
+    baseRef,
+    inline: true,
+  })
+  /** The side chats with a card in this file, in any version of it. An answer that grows changes none of these fields. */
+  const fileSideChats = createMemo(() => {
+    const path = filePathValue()
+    const checkoutRoot = props.selectionCheckout ?? props.rootPath
+    const matches = (source: SideChatSource) =>
+      matchesFileAnchor({ anchor: sideChatAnchor(source), repoRoot: '', branchName: '' }, path, { checkoutRoot })
+    return (sideChats?.forFile(workerIdValue(), matches) ?? []).flatMap(({ id, source }): (FileSideChat & { baseRef: string })[] => {
+      const anchor = sideChatAnchor(source)
+      return source && anchor ? [{ id, anchor, baseRef: source.baseRef }] : []
+    })
+  }, [], {
+    equals: (a, b) => a.length === b.length && a.every((chat, index) => chat.id === b[index]?.id && chat.anchor === b[index]?.anchor),
+  })
+  const versionSideChats = createMemo(() => fileSideChats().filter(({ anchor: { target }, baseRef: chatBase }) =>
+    (target.case === 'fileDiff' || target.case === 'fileLines')
+    && target.value.diffBase === currentDiffBaseString() && chatBase === baseRef()))
+  const [sideChatReports, setSideChatReports] = createSignal<ReadonlyMap<string, ReadonlyMap<string, SideChatPlace>>>(new Map())
+  const sideChatPlace = (id: string): SideChatPlace | undefined => {
+    for (const places of sideChatReports().values()) {
+      const place = places.get(id)
+      if (place)
+        return place
+    }
+    return undefined
+  }
+  /** Whether the view shows its version, or the reason that it cannot. Until then, nobody knows the place of a card. */
+  const versionSettled = () => isWorkingMode()
+    ? !loading()
+    : gitReadFailure() !== undefined || !gitModePending()
+  /** Why each side chat without a card between the lines has none. */
+  const hiddenSideChats = createMemo(() => {
+    const inVersion = new Set(versionSideChats().map(chat => chat.id))
+    const elsewhere: string[] = []
+    const past: string[] = []
+    for (const { id } of fileSideChats()) {
+      const place = inVersion.has(id) ? sideChatPlace(id) : 'missing'
+      if (place === 'past')
+        past.push(id)
+      else if (place === 'missing' || (place === undefined && versionSettled()))
+        elsewhere.push(id)
+    }
+    return [{ ids: elsewhere, where: 'in another version' }, { ids: past, where: 'past the shown part' }]
+      .filter(({ ids }) => ids.length > 0)
+      .map(({ ids, where }) => ({ count: ids.length, where, onShow: () => sideChatHost?.showSource(ids[0]!) }))
+  })
+
   const viewerComments: FileViewerComments = {
     workerId: workerIdValue,
     draftComments: fileDrafts,
+    sideChats: versionSideChats,
+    reportSideChats: (view, places) => setSideChatReports((previous) => {
+      const next = new Map(previous)
+      if (places)
+        next.set(view, places)
+      else
+        next.delete(view)
+      return next
+    }),
     activeDiffBase: currentDiffBaseString,
     fileAnchorMeta,
     activeLinesComposer,
@@ -1267,36 +1340,61 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
 
   const [lastConsumedJumpNonce, setLastConsumedJumpNonce] = createSignal(0)
   let lastFallbackToastNonce: number | undefined
-  const pendingDraftCommentJump = createMemo(() => {
-    const jump = props.draftCommentJump
+  const pendingReviewJump = createMemo(() => {
+    const jump = props.reviewJump
     return jump && jump.nonce > lastConsumedJumpNonce()
       ? jump
       : undefined
   })
 
-  const completeCommentJump = (
-    jump: NonNullable<FileViewerProps['draftCommentJump']>,
-    scrollCard: boolean,
-  ) => {
-    setHighlightedCommentId(jump.comment.id)
-    if (scrollCard) {
-      const card = contentRef?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(jump.comment.id)}"]`)
-      card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-    }
+  const finishReviewJump = (jump: FileReviewJump) => {
     setLastConsumedJumpNonce(jump.nonce)
-    props.onDraftCommentJumpConsumed?.(jump.nonce)
+    props.onReviewJumpConsumed?.(jump.nonce)
+  }
+  const scrollToCard = (attribute: string, id: string) => {
+    const cards = [...contentRef?.querySelectorAll<HTMLElement>(`[${attribute}="${CSS.escape(id)}"]`) ?? []]
+    // The plain and the highlighted body of a file can both hold the card, and only one of them shows.
+    const card = cards.find(el => el.getClientRects().length > 0) ?? cards[0]
+    card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
   }
 
-  // Handle imperative jump-to-comment intents from the Review Drawer, restoring
+  /** Ends a jump in the view that it asked for. */
+  const completeReviewJump = (jump: FileReviewJump, scrollCard: boolean) => {
+    const { kind, id } = jump.target
+    if (kind === 'comment') {
+      setHighlightedCommentId(id)
+      if (scrollCard)
+        scrollToCard('data-comment-id', id)
+    }
+    else if (scrollCard) {
+      const place = versionSideChats().some(chat => chat.id === id) ? sideChatPlace(id) : 'missing'
+      if (place === 'placed')
+        scrollToCard('data-side-chat-id', id)
+      else
+        showWarnToast(place === 'past' ? 'The viewer does not read this part of the file.' : 'This version of the file is no longer available.')
+    }
+    finishReviewJump(jump)
+  }
+
+  // Handle imperative jumps to a comment or to a side chat, restoring
   // the matching sub-view/ref mode and waiting for readiness before scrolling.
   createEffect(() => {
-    const jump = pendingDraftCommentJump()
+    const jump = pendingReviewJump()
     if (!jump)
       return
-    const target = jump.comment.anchor?.target
+    const target = jump.target.anchor?.target
     if (!target) {
-      setLastConsumedJumpNonce(jump.nonce)
-      props.onDraftCommentJumpConsumed?.(jump.nonce)
+      finishReviewJump(jump)
+      return
+    }
+    // A version that nobody can read has no card to wait for.
+    if (jump.target.kind === 'sideChat' && !isWorkingMode() && gitReadFailure() !== undefined) {
+      completeReviewJump(jump, true)
+      return
+    }
+    // The mode of the jump can arrive after the jump. A side chat shows only in its own version, so it waits.
+    if (jump.target.kind === 'sideChat' && (target.case === 'fileDiff' || target.case === 'fileLines')
+      && target.value.diffBase !== 'reviewed-vs-working' && !sinceReviewChosen() && currentDiffBaseString() !== target.value.diffBase) {
       return
     }
     if (target.case === 'fileDiff') {
@@ -1304,6 +1402,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         const rev = props.review
         if (rev && !rev.marksSettled())
           return
+        if (jump.target.kind === 'sideChat' && rev?.state() !== 'changed') {
+          completeReviewJump(jump, true)
+          return
+        }
         if (rev?.state() === 'changed') {
           if (!sinceReviewChosen()) {
             setSinceReviewChosen(true)
@@ -1325,9 +1427,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         setSinceReviewChosen(false)
         return
       }
-      if (!shownDiff() || gitModePending() || !diffReadiness.measurable())
+      // A file without a diff, such as a binary one, never shows a diff.
+      const withoutDiff = jump.target.kind === 'sideChat' && !diffLoading() && viewerDiff().status === 'none'
+      if (!withoutDiff && (!shownDiff() || gitModePending() || !diffReadiness.measurable()))
         return
-      completeCommentJump(jump, true)
+      completeReviewJump(jump, true)
       return
     }
     if (target.case === 'fileLines' || target.case === 'fileQuote') {
@@ -1351,7 +1455,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         }
         if (!viewerReadiness.measurable())
           return
-        completeCommentJump(jump, true)
+        completeReviewJump(jump, true)
         return
       }
 
@@ -1364,7 +1468,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         props.onDisplayModeChange('render')
         return
       }
-      completeCommentJump(jump, false)
+      completeReviewJump(jump, false)
     }
   })
 
@@ -1372,7 +1476,8 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const showReviewFooter = createMemo(() =>
     Boolean(props.review?.change())
     || fileDrafts().length > 0
-    || (draftComments?.draftCount() ?? 0) > 0,
+    || (draftComments?.draftCount() ?? 0) > 0
+    || hiddenSideChats().length > 0,
   )
 
   /** The working file as the view shows it, on its own or beside a git version. */
@@ -1447,7 +1552,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     visible: contentVisible,
     measurable: () => diffReadiness.measurable() && viewerReadiness.measurable()
       && (presentation() !== 'preview' || !!staticRegion()),
-    navigating: () => (isWorkingMode() && !!pendingNavigationTarget()) || !!pendingDraftCommentJump(),
+    navigating: () => (isWorkingMode() && !!pendingNavigationTarget()) || !!pendingReviewJump(),
     resolvePanes: root => ({
       preview: root.querySelector<HTMLElement>(`.${previewRegion}`),
     }),
@@ -1742,7 +1847,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           </div>
         </Show>
       </ViewerHeader>
-      <SelectionCommentContext.Provider value={selectionComment}>
+      <SelectionActionsProvider comment={selectionComment} sideChat={selectionSideChat}>
         <FileViewerCommentsContext.Provider value={viewerComments}>
           <div class={styles.body}>
             <Show when={isWorkingMode() ? fileWindow() : null}>
@@ -2074,7 +2179,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
             </Show>
           </div>
         </FileViewerCommentsContext.Provider>
-      </SelectionCommentContext.Provider>
+      </SelectionActionsProvider>
       <Show when={showReviewFooter()}>
         <ReviewCommentsBar
           review={props.review}
@@ -2085,6 +2190,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           onSinceLastReviewChange={setSinceReviewChosen}
           onOpenDraftsDrawer={props.onOpenDraftsDrawer}
           draftsDrawerOpen={props.draftsDrawerOpen}
+          hiddenSideChats={hiddenSideChats()}
         />
       </Show>
       <Show when={revisionPickerOpen()}>

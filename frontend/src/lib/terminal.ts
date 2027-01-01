@@ -704,10 +704,9 @@ export function createTerminalInstance(
     const selection = terminal.getSelection()
     if (selection.length === 0)
       return
-    // Silent on failure, unlike every other copy in the app: this fires on each
-    // change of the selection, so one drag across the screen would raise a
-    // toast per update. The user pressed no Copy button here, and the buttons
-    // that they do press still report what went wrong.
+    // Silent on failure, unlike every other copy in the app. xterm fires this at
+    // the end of a drag, and not for each step of it. The user pressed no Copy
+    // button here, and the buttons that they do press still report what went wrong.
     void copyTextToClipboard(selection, { announceFailure: false })
   })
 

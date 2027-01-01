@@ -147,6 +147,8 @@ export function isSameSubLocation(a: TabSubLocation | undefined, b: TabSubLocati
     }
     case 'usage':
       return b.kind === 'usage' && a.mode === b.mode
+    case 'side-chats':
+      return b.kind === 'side-chats' && a.chat?.workerId === b.chat?.workerId && a.chat?.chatId === b.chat?.chatId
   }
 }
 

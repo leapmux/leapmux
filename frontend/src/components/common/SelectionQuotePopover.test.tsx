@@ -1,5 +1,6 @@
-import type { SelectionComment, SelectionCommentInput, SelectionCommentTarget } from './selectionComment'
+import type { SelectionComment, SelectionCommentInput, SelectionCommentResult } from './selectionComment'
 import type { SelectedLineExcerpt } from './SelectionQuotePopover'
+import type { SelectionSideChat, SideChatSelection } from './selectionSideChat'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -12,13 +13,14 @@ import {
 } from '~/components/fileviewer/fileCommentTargets'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { deferred, flush } from '~/test-support/async'
-import { stubRect } from '~/test-support/clipStub'
+import { hoverForTooltip, stubRect } from '~/test-support/clipStub'
 import { pointerEvent } from '~/test-support/pointer'
 import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
 import { createMockVisualViewport } from '~/test-support/visualViewportStub'
 import { SelectionCommentContext } from './selectionComment'
 import { selectElement } from './selectionIntent'
 import { SelectionQuotePopover } from './SelectionQuotePopover'
+import { SelectionSideChatContext } from './selectionSideChat'
 import { PLATFORM_MENU_BAND_PX } from './selectionToolbarPlacement'
 
 // `~/lib/clipboard` announces a failed write itself. Mocked here so the copy
@@ -1539,6 +1541,95 @@ describe('selection quote popover', () => {
     })
   })
 
+  describe('the Ask in Side Chat action', () => {
+    const excerpt = (init: Partial<SelectedLineExcerpt> = {}): SelectedLineExcerpt => ({
+      lines: { startLine: 3, endLine: 4 },
+      getText: () => 'a\nb',
+      language: 'ts',
+      anchorRect: () => new DOMRect(40, 200, 300, 20),
+      onClear: vi.fn(),
+      ...init,
+    })
+
+    function renderWithSideChat(
+      sideChat: Partial<SelectionSideChat> | undefined,
+      lines: SelectedLineExcerpt,
+      comment: SelectionComment = { disabledReason: () => undefined, start: vi.fn(() => true) },
+    ) {
+      const start = vi.fn((_selection: SideChatSelection) => true)
+      const value = sideChat && { agentTitle: () => 'Planner', disabledReason: () => undefined, start, ...sideChat }
+      render(() => (
+        <SelectionCommentContext.Provider value={() => comment}>
+          <SelectionSideChatContext.Provider value={() => value}>
+            <SelectionQuotePopover
+              selectedLineExcerpt={lines}
+              resolveCommentTarget={createFileDiffCommentTargetResolver(() => ({ filePath: 'sample.ts', workingDir: '/repo', diffBase: 'head-vs-working' }))}
+            >
+              <p>text</p>
+            </SelectionQuotePopover>
+          </SelectionSideChatContext.Provider>
+        </SelectionCommentContext.Provider>
+      ))
+      return { start, button: screen.queryByTestId('side-chat-selection-button') }
+    }
+
+    it('starts with the anchor that Comment uses, and then clears the selection', () => {
+      const lines = excerpt({ isDiff: true, newLines: { startLine: 3, endLine: 4 } })
+      const { start, button } = renderWithSideChat({}, lines)
+      expect(button).toHaveAccessibleName('Ask in Side Chat…')
+      vi.useFakeTimers()
+      try {
+        expect(hoverForTooltip(button!)).toHaveTextContent('Ask in Side Chat → Planner')
+      }
+      finally {
+        vi.useRealTimers()
+      }
+      fireEvent.click(button!)
+      expect(start).toHaveBeenCalledOnce()
+      expect(start.mock.calls[0]![0]).toMatchObject({
+        anchor: { target: { case: 'fileDiff', value: { filePath: 'sample.ts', newStartLine: 3, newEndLine: 4 } } },
+        excerpt: 'a\nb',
+        rect: { left: 40, top: 200, width: 300, height: 20 },
+      })
+      expect(lines.onClear).toHaveBeenCalledOnce()
+    })
+
+    it('starts without an anchor and without a toast for lines that no anchor describes', () => {
+      showWarnToast.mockReset()
+      const lines = excerpt({ isDiff: true, patch: true, lines: undefined, oldLines: { startLine: 1, endLine: 2 } })
+      const { start, button } = renderWithSideChat({}, lines)
+      fireEvent.click(screen.getByTestId('comment-selection-button'))
+      expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Select lines to comment on them.')
+      expect(lines.onClear).not.toHaveBeenCalled()
+      fireEvent.click(button!)
+      expect(showWarnToast).toHaveBeenCalledOnce()
+      expect(start.mock.calls[0]![0]).toMatchObject({ anchor: undefined, excerpt: 'a\nb' })
+    })
+
+    it('keeps the selection when nothing started', () => {
+      const lines = excerpt()
+      const { button } = renderWithSideChat({ start: () => false }, lines)
+      fireEvent.click(button!)
+      expect(lines.onClear).not.toHaveBeenCalled()
+      expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+    })
+
+    it.each([
+      'No agent in this workspace supports side chats.',
+      'Unarchive this workspace to ask.',
+    ])('is disabled with its reason: %s', (reason) => {
+      const { start, button } = renderWithSideChat({ disabledReason: () => reason }, excerpt())
+      expect(button).toBeDisabled()
+      expect(button).toHaveAccessibleDescription(reason)
+      fireEvent.click(button!)
+      expect(start).not.toHaveBeenCalled()
+    })
+
+    it('is absent where the app has no side chats', () => {
+      expect(renderWithSideChat(undefined, excerpt()).button).toBeNull()
+    })
+  })
+
   describe('the Comment action', () => {
     const excerpt = (init: Partial<SelectedLineExcerpt> = {}): SelectedLineExcerpt => ({
       lines: { startLine: 3, endLine: 4 },
@@ -1552,7 +1643,7 @@ describe('selection quote popover', () => {
     function renderWithComment(
       comment: SelectionComment | undefined,
       selectedLineExcerpt: SelectedLineExcerpt,
-      resolveCommentTarget: (input: SelectionCommentInput) => SelectionCommentTarget | undefined = createFileDiffCommentTargetResolver(() => ({
+      resolveCommentTarget: (input: SelectionCommentInput) => SelectionCommentResult = createFileDiffCommentTargetResolver(() => ({
         filePath: 'sample.ts',
         workingDir: '/repo',
         diffBase: 'merge-base-vs-working',
@@ -2183,6 +2274,7 @@ describe('selection quote popover', () => {
 
     it('warns when commenting on a pending chat row without messageSeq and scopes artifact quote context to data-artifact-revision', () => {
       const start = vi.fn(() => true)
+      const startSideChat = vi.fn((_selection: SideChatSelection) => true)
       showWarnToast.mockReset()
       vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
         frame(0)
@@ -2199,11 +2291,13 @@ describe('selection quote popover', () => {
         })
         const chatRender = render(() => (
           <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start })}>
-            <SelectionQuotePopover resolveCommentTarget={resolveChat}>
-              <div data-chat-row-id="row-pending" data-testid="pending-chat-row">
-                <p data-testid="pending-chat-text">Streaming reply chunk</p>
-              </div>
-            </SelectionQuotePopover>
+            <SelectionSideChatContext.Provider value={() => ({ agentTitle: () => 'Planner', disabledReason: () => undefined, start: startSideChat })}>
+              <SelectionQuotePopover resolveCommentTarget={resolveChat}>
+                <div data-chat-row-id="row-pending" data-testid="pending-chat-row">
+                  <p data-testid="pending-chat-text">Streaming reply chunk</p>
+                </div>
+              </SelectionQuotePopover>
+            </SelectionSideChatContext.Provider>
           </SelectionCommentContext.Provider>
         ))
         const pendingText = chatRender.container.querySelector('[data-testid="pending-chat-text"]')!.firstChild as Text
@@ -2223,6 +2317,10 @@ describe('selection quote popover', () => {
         fireEvent.click(screen.getByTestId('comment-selection-button'))
         expect(start).not.toHaveBeenCalled()
         expect(showWarnToast).toHaveBeenCalledWith('Wait for this message to finish before commenting on it.')
+        // A question needs no anchor, so it can start on a running message.
+        fireEvent.click(screen.getByTestId('side-chat-selection-button'))
+        expect(showWarnToast).toHaveBeenCalledOnce()
+        expect(startSideChat.mock.calls[0]![0]).toMatchObject({ anchor: undefined, excerpt: 'Streaming' })
         chatRender.unmount()
 
         // Artifact quote prefix/suffix extraction stays inside ShadowRoot-traversed [data-artifact-revision] scope and excludes outer chat chrome.

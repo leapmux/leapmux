@@ -1,5 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { FileReview } from '~/components/fileviewer/fileReview'
+import type { FileReviewJump } from '~/components/review/reviewJump'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import type { FileReviewState, ReviewSummary } from '~/stores/reviewMarks.store'
@@ -32,6 +33,11 @@ export function reviewDraft(init: MessageInitShape<typeof ReviewDraftCommentSche
     revision: 1n,
     ...init,
   })
+}
+
+/** The jump of the Draft Comments drawer to a comment. */
+export function commentJump(comment: ReviewDraftComment, nonce: number): FileReviewJump {
+  return { target: { kind: 'comment', id: comment.id, anchor: comment.anchor }, nonce }
 }
 
 /** The mark review of a modified file `notes.txt`, whose answers a test sets. */

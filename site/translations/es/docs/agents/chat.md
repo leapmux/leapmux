@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
+source_blob: 856e25f4cb571b434c53dad14f39b4e2fe35ce9d
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -26,15 +26,44 @@ El composer es el campo de mensaje situado debajo del chat. Escriba su mensaje y
 
 También puede enviar un mensaje mientras el agente trabaja. La página [Poner en cola y programar mensajes, y reorientar al agente](/docs/agents/input-queue/) explica cuándo lo lee el agente.
 
-## Hacer una pregunta en paralelo {#ask-a-side-question}
+## Preguntar en un chat paralelo {#ask-in-a-side-chat}
 
-Escriba `/btw <question>` en el composer y envíe la pregunta, o haga clic en **/btw** debajo del composer. La respuesta aparece a medida que llega en un panel encima del composer, mientras el agente continúa el turno. Haga clic en **Copy** para copiar la respuesta, en **Insert into Draft** para añadirla al borrador actual o en **Dismiss** para cerrar el panel.
+Un chat paralelo responde a una pregunta sin modificar la conversación. El agente continúa el turno, y tanto la pregunta como la respuesta quedan fuera del historial y de la cola de entrada del agente.
 
-El Worker inicia una sesión auxiliar aparte de solo lectura. La pregunta y la respuesta quedan fuera del historial del agente y de la cola de entrada. Cada agente compatible se ejecuta con sus ajustes más estrictos disponibles de solo lectura, modo Plan, modo Ask o sesión no persistente, y el Worker rechaza cualquier solicitud de aprobación procedente de la sesión auxiliar. Las preguntas en paralelo funcionan con todos los agentes compatibles —incluido Claude Code con OAuth o claves de API— excepto Hermes. Hermes queda excluido porque se conecta a un gateway de daemon compartido en lugar de a una sesión auxiliar aislada.
+1. Seleccione algo que no entienda: texto de un chat, líneas de un archivo o de un diff, una parte de un artefacto o la salida de una terminal.
+2. Haga clic en **Ask in Side Chat…** en la pequeña barra de herramientas que aparece. Se abre una tarjeta junto a la selección. En un archivo o en un diff, la tarjeta se abre debajo de las líneas seleccionadas.
+3. Escriba su pregunta y haga clic en **Ask**. Debajo de la respuesta, puede hacer una pregunta de seguimiento.
 
-{{< screenshot src="side-question" alt="El panel de preguntas en paralelo encima del composer, con una respuesta transmitida en tiempo real y los botones Copy, Insert into Draft y Dismiss." >}}
+Para preguntar sobre el trabajo de un agente sin seleccionar nada, escriba `/btw <question>` en el composer de ese agente y envíe la pregunta, o haga clic en **/btw** debajo del composer. En ese caso, la tarjeta se abre encima del composer. El menú de un mensaje, el menú del objetivo de una sesión y el cuadro de un [elemento seleccionado de una página](/docs/workspace/browser/#ask-about-an-element) también tienen la opción **Ask in Side Chat…**.
 
-El propietario del Worker también puede ejecutar `leapmux agent btw <agent> "<question>"`.
+{{< screenshot src="side-chat" alt="Un chat paralelo encima del composer de un agente. Muestra la pregunta, la respuesta y los botones para copiar la respuesta y para pegarla en el chat, mientras el agente trabaja." >}}
+
+Debajo de cada respuesta encontrará estos botones:
+
+- **Copy** copia la respuesta en su portapapeles.
+- **Paste into Chat** añade la respuesta al borrador de su mensaje en el composer.
+- **Add as Comment** inicia un [borrador de comentario](/docs/guides/review-a-change/) sobre el texto que seleccionó. Puede modificar el comentario antes de guardarlo. Un chat paralelo sin una selección, como el que se inicia con `/btw`, no tiene este botón.
+
+La tarjeta se cierra solo cuando usted la cierra. Para mover una tarjeta flotante, arrástrela por el título. La respuesta continúa aunque usted cierre la tarjeta, cambie de pestaña o recargue la página.
+
+### Volver a encontrar un chat paralelo {#find-a-side-chat-again}
+
+Seleccione **Side Chats** en el menú **+** de la barra de pestañas. La pestaña muestra los chats paralelos de este espacio de trabajo en todos los Workers en línea, empezando por el que tiene la pregunta más reciente. Para ver los chats paralelos de todos los espacios de trabajo, seleccione **All**. Seleccione un chat paralelo para leerlo, hacer una pregunta de seguimiento o eliminarlo. **Show in File**, **Show in Chat**, **Show Artifact** o **Show Terminal** lleva al lugar al que se refiere la pregunta.
+
+{{< screenshot src="side-chats-tab" alt="La pestaña Side Chats. La lista de la izquierda muestra una pregunta con su archivo y sus líneas. La parte derecha muestra la conversación, el botón Show in File y el campo para una pregunta de seguimiento." >}}
+
+El Worker conserva un chat paralelo durante 30 días después de la última pregunta y luego lo elimina. Una tarjeta abierta en un archivo pertenece a una sola versión del archivo. Cuando usted consulta otra versión, la barra situada debajo del archivo muestra **1 side chat in another version**. Haga clic en **Show** en esa barra para volver.
+
+### Quién responde {#who-answers}
+
+**Ask:**, en la tarjeta, muestra el agente que responde. Encima de un composer, responde siempre el agente de ese composer. Para cada pregunta, LeapMux inicia una sesión aparte y de solo lectura del agente. La sesión recibe los mensajes recientes del agente. Si usted seleccionó texto, también recibe ese texto y las líneas que lo rodean. La sesión usa el ajuste de solo lectura más estricto que tiene el agente, y el Worker rechaza todas las solicitudes de aprobación de la sesión.
+
+- Puede elegir otro agente en **Ask:**. Solo un agente del Worker que guarda el chat paralelo puede responder a una pregunta de seguimiento.
+- Un agente de un Worker distinto del que contiene el archivo recibe el texto seleccionado, pero no las líneas que lo rodean.
+- Hermes no puede responder, porque se ejecuta en un gateway compartido y no en una sesión propia.
+- Un chat paralelo puede tener como máximo 50 preguntas, y un Worker responde como máximo a cuatro preguntas al mismo tiempo.
+
+En la línea de comandos, el propietario del Worker puede ejecutar `leapmux agent btw <agent> "<question>"`.
 
 ## Adjuntar archivos {#attach-files}
 

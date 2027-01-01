@@ -1,6 +1,5 @@
-import type { SelectionCommentInput, SelectionCommentTargetOf } from '~/components/common/selectionComment'
+import type { SelectionCommentInput, SelectionCommentResult, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import { create } from '@bufbuild/protobuf'
-import { showWarnToast } from '~/components/common/Toast'
 import { ReviewCommentAnchorSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { extractMarkdownSourceLines, extractQuoteContextFromRanges } from '~/lib/quoteUtils'
 
@@ -12,7 +11,7 @@ export interface FileCommentAnchorMeta {
 
 /** Surface-owned comment target resolver for `VersionDiffView` (`fileDiff` anchors). */
 export function createFileDiffCommentTargetResolver(meta: () => FileCommentAnchorMeta) {
-  return (input: SelectionCommentInput): SelectionCommentTargetOf<'fileDiff'> | undefined => {
+  return (input: SelectionCommentInput): SelectionCommentResult<SelectionCommentTargetOf<'fileDiff'>> => {
     const info = meta()
     if (input.kind === 'lines') {
       const lineExcerpt = input.lineExcerpt
@@ -28,8 +27,7 @@ export function createFileDiffCommentTargetResolver(meta: () => FileCommentAncho
         || (side === ReviewCommentSide.NEW && !newLines)
         || (side === ReviewCommentSide.BOTH && (!oldLines || !newLines))
       ) {
-        showWarnToast('Select lines to comment on them.')
-        return undefined
+        return { refusal: 'Select lines to comment on them.' }
       }
       const anchor = create(ReviewCommentAnchorSchema, {
         target: {
@@ -54,14 +52,12 @@ export function createFileDiffCommentTargetResolver(meta: () => FileCommentAncho
     if (input.kind !== 'text')
       return undefined
     if (input.excerpt.some(part => part.source?.isDiff) && input.excerpt.length > 1) {
-      showWarnToast('Select lines within a single diff hunk to comment.')
-      return undefined
+      return { refusal: 'Select lines within a single diff hunk to comment.' }
     }
     const part = input.excerpt.length === 1 ? input.excerpt[0] : undefined
     const src = part?.source
     if (!part || !src || (!src.isDiff && !src.lines)) {
-      showWarnToast('Select lines to comment on them.')
-      return undefined
+      return { refusal: 'Select lines to comment on them.' }
     }
     const side = src.patch
       ? ReviewCommentSide.BOTH
@@ -75,8 +71,7 @@ export function createFileDiffCommentTargetResolver(meta: () => FileCommentAncho
       || (side === ReviewCommentSide.NEW && !newLines)
       || (side === ReviewCommentSide.BOTH && (!oldLines || !newLines))
     ) {
-      showWarnToast('Select lines to comment on them.')
-      return undefined
+      return { refusal: 'Select lines to comment on them.' }
     }
     const anchor = create(ReviewCommentAnchorSchema, {
       target: {
@@ -102,13 +97,12 @@ export function createFileDiffCommentTargetResolver(meta: () => FileCommentAncho
 
 /** Surface-owned comment target resolver for `TextFileView` (`fileLines` anchors). */
 export function createFileLinesCommentTargetResolver(meta: () => FileCommentAnchorMeta) {
-  return (input: SelectionCommentInput): SelectionCommentTargetOf<'fileLines'> | undefined => {
+  return (input: SelectionCommentInput): SelectionCommentResult<SelectionCommentTargetOf<'fileLines'>> => {
     const info = meta()
     if (input.kind === 'lines') {
       const lines = input.lineExcerpt.lines
       if (!lines) {
-        showWarnToast('Select lines to comment on them.')
-        return undefined
+        return { refusal: 'Select lines to comment on them.' }
       }
       const anchor = create(ReviewCommentAnchorSchema, {
         target: {
@@ -132,8 +126,7 @@ export function createFileLinesCommentTargetResolver(meta: () => FileCommentAnch
     const part = input.excerpt.length === 1 ? input.excerpt[0] : undefined
     const lines = part?.source?.lines
     if (!part || !lines) {
-      showWarnToast('Select lines to comment on them.')
-      return undefined
+      return { refusal: 'Select lines to comment on them.' }
     }
     const anchor = create(ReviewCommentAnchorSchema, {
       target: {

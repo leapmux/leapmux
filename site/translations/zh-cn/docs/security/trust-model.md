@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 能看到和不能看到的内容，为什么加密无法在 Hub 被攻陷时保护您，以及智能体、标签页和 SSH 机器可以访问的内容。"
 type: docs
 weight: 1
-source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
+source_blob: 31185b06c1d7cc06ae58e2cbf39d7c9bc301caf6
 ---
 
 本页说明 Hub 能看到哪些内容、加密无法防范哪些风险，以及智能体可以访问哪些内容。Hub 是位于应用与您的机器之间的服务器。LeapMux 主页将其称为中继服务器。
@@ -60,7 +60,7 @@ flowchart LR
 - **恶意的 Hub 可以冒用您的身份执行操作，**\ 因此可以读取、更改和删除所有这些内容。某些手段不会留下痕迹：伪造时间、伪造已删除工作空间的列表、让旧文本重新出现，以及提供不完整的副本。
 - **它可以向您的机器提供伪造的密钥，**\ 并声称该密钥属于一台它们从未见过的机器，然后读取它们发送给那台机器的内容。它还能以您的名义注册自己的机器，这台机器随后会收到所有内容。应用无法提示您某个密钥是伪造的。如需检查新机器，请将该机器上 `leapmux daemon worker status` 输出的 `Key SHA-256` 行，与另一台机器上 `leapmux daemon worker cross-worker-pins list` 的输出进行比较。
 - **您移除的机器**会保留已有的副本，但不会再收到后续更改。
-- **每台机器都保存所有内容。**\ LeapMux 只将聊天存储在其智能体所在的机器上，但会将标题和共享记忆存储在您的所有机器上。即使某台机器[拒绝您的其他 Worker 发来的命令](/docs/self-hosting/managing-workers/#refuse-your-other-workers)，这一点也不会改变。
+- **每台机器都保存所有内容。**\ LeapMux 只将聊天存储在其智能体所在的机器上，只将[侧边聊天](/docs/agents/chat/#find-a-side-chat-again)及您选中的文本存储在回答其第一个问题的智能体所在的机器上。但是，它会将标题和共享记忆存储在您的所有机器上。即使某台机器[拒绝您的其他 Worker 发来的命令](/docs/self-hosting/managing-workers/#refuse-your-other-workers)，这一点也不会改变。
 
 ### Worker 上的本地搜索索引 {#local-search-indexes-on-a-worker}
 

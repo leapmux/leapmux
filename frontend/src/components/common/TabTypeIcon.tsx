@@ -9,6 +9,7 @@ import Folder from 'lucide-solid/icons/folder'
 import Globe from 'lucide-solid/icons/globe'
 import ImageIcon from 'lucide-solid/icons/image'
 import Library from 'lucide-solid/icons/library'
+import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
 import Terminal from 'lucide-solid/icons/terminal'
 import { Match, Show, Switch } from 'solid-js'
 import { AgentProviderIcon } from '~/components/common/AgentProviderIcon'
@@ -126,6 +127,9 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
         </Match>
         <Match when={props.tab.type === TabType.USAGE}>
           <Icon icon={BarChart3} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.SIDE_CHATS}>
+          <Icon icon={MessageCircleQuestionMark} size={tokenSize()} {...classProps()} />
         </Match>
         <Match when={props.tab.type === TabType.TERMINAL}>
           <span

@@ -93,7 +93,7 @@ function cacheKeyForTarget(target: CompletionTargetContext): string | null {
 export function buildLeapMuxBtwCommand(): AgentCommand {
   return create(AgentCommandSchema, {
     name: 'btw',
-    description: 'Ask a read-only side question without interrupting the current turn',
+    description: 'Ask in a read-only side chat without interrupting the current turn',
     argumentHint: '[question]',
     kind: AgentCommandKind.COMMAND,
     source: AgentCommandSource.LEAPMUX,

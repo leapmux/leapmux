@@ -13,13 +13,18 @@ import { PreviousAttemptDialog } from './PreviousAttemptDialog'
 import './providers/commandcode/plugin'
 
 const revealSearchMatchMock = vi.hoisted(() => vi.fn())
+const chatProps = vi.hoisted(() => ({ current: undefined as { sourceWorkerId?: string, artifactWorkerId?: string, tabTitle?: (id: string) => string | undefined } | undefined }))
 
 vi.mock('./ChatView', () => ({
   ChatView: (props: {
     messages: AgentChatMessage[]
     messageContext?: MessageContextResolver
     onScrollApiReady?: (api: { revealSearchMatch: (...args: unknown[]) => void }) => void
+    sourceWorkerId?: string
+    artifactWorkerId?: string
+    tabTitle?: (id: string) => string | undefined
   }) => {
+    chatProps.current = props
     onMount(() => {
       props.onScrollApiReady?.({ revealSearchMatch: revealSearchMatchMock })
     })
@@ -134,4 +139,15 @@ it('loads around targetSeq, preserves the cursor on initial retry, and reveals t
     ['worker', 'source', true, MessagePageAnchor.BEFORE, 43n],
   ])
   expect(revealSearchMatchMock).toHaveBeenCalledWith(42n, 'Target message', 'part-1', 'retryDelay', 'tool_output')
+})
+
+it('lets the user ask about the attempt, but not comment on it', async () => {
+  vi.spyOn(workerAgent, 'listAgentMessages').mockResolvedValue(create(ListAgentMessagesResponseSchema, { messages: [makeMessage({ id: 'Only message', seq: 1n })] }))
+  render(() => <PreviousAttemptDialog agentId="source" agentTitle="Planner" workerId="worker" onClose={() => {}} />)
+  await screen.findByText('Only message')
+  expect(chatProps.current?.sourceWorkerId).toBe('worker')
+  expect(chatProps.current?.tabTitle?.('source')).toBe('Planner')
+  expect(chatProps.current?.tabTitle?.('another')).toBeUndefined()
+  // A comment needs this Worker ID, and the drawer could not jump to an attempt that no tab shows.
+  expect(chatProps.current?.artifactWorkerId).toBeUndefined()
 })

@@ -95,6 +95,10 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 			unlock()
 			sendInvalidArgument(sender, "usage tab cancellation does not remove a worktree")
 			return true
+		case leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+			unlock()
+			sendInvalidArgument(sender, "side chats tab cancellation does not remove a worktree")
+			return true
 		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 			leapmuxv1.TabType_TAB_TYPE_AGENT,
 			leapmuxv1.TabType_TAB_TYPE_TERMINAL,

@@ -66,8 +66,8 @@ function browser(overrides: Partial<Extract<Tab, { type: TabType.BROWSER }>> = {
 
 describe('tabTypeDisplayLabel', () => {
   it('keeps the type independent of the title and leaves unknown types unclassified', () => {
-    expect([TabType.AGENT, TabType.TERMINAL, TabType.FILE, TabType.IMAGE, TabType.BROWSER, TabType.ARTIFACT, TabType.ARTIFACT_GROUP, TabType.ARTIFACTS, TabType.USAGE, TabType.UNSPECIFIED].map(tabTypeDisplayLabel))
-      .toEqual(['Agent', 'Terminal', 'File', 'Image', 'Browser', 'Artifact', 'Artifact Group', 'Artifacts Library', 'Usage', undefined])
+    expect([TabType.AGENT, TabType.TERMINAL, TabType.FILE, TabType.IMAGE, TabType.BROWSER, TabType.ARTIFACT, TabType.ARTIFACT_GROUP, TabType.ARTIFACTS, TabType.USAGE, TabType.SIDE_CHATS, TabType.UNSPECIFIED].map(tabTypeDisplayLabel))
+      .toEqual(['Agent', 'Terminal', 'File', 'Image', 'Browser', 'Artifact', 'Artifact Group', 'Artifacts Library', 'Usage', 'Side Chats', undefined])
   })
 })
 

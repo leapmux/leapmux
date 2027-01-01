@@ -327,7 +327,7 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 			wt.agents = append(wt.agents, t.GetTab().GetTabId())
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			wt.terminals = append(wt.terminals, t.GetTab().GetTabId())
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 			wt.viewers = append(wt.viewers, t.GetTab())
 		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 			// The Worker reports nothing for a tab of an unknown type.
@@ -527,6 +527,9 @@ func viewerTabTitle(kind leapmuxv1.TabType, described describedTabPayload) (stri
 	}
 	if kind == leapmuxv1.TabType_TAB_TYPE_USAGE && payload.GetUsage() != nil {
 		return "Usage", true
+	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS && payload.GetSideChats() != nil {
+		return "Side Chats", true
 	}
 	if browserPayload := payload.GetBrowser(); kind == leapmuxv1.TabType_TAB_TYPE_BROWSER && browserPayload != nil {
 		if title := strings.TrimSpace(browserPayload.GetTitle()); title != "" {

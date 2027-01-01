@@ -97,8 +97,12 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		func(ctx context.Context, caller channel.Caller, req *leapmuxv1.FailoverAgentRequest, sender channel.ResponseWriter) {
 			svc.handleFailoverAgent(ctx, caller, req, failoverRule, sender)
 		})
-	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, dispatchTracked,
-		"only the connected Worker owner can start a side question", svc.handleAskSideQuestion)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceAskSideChatProcedure, dispatchTracked, sideChatOwnerRefusal, svc.handleAskSideChat)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure, dispatchTracked, sideChatOwnerRefusal, svc.handleStopSideChat)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceDeleteSideChatProcedure, dispatchTracked, sideChatOwnerRefusal, svc.handleDeleteSideChat)
+	// These two write nothing, and Shutdown must not wait for an open watch.
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceWatchSideChatProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleWatchSideChat)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleListSideChats)
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceReconcileAgentMessagesProcedure, svc.reconcileAgentMessages)
 	registerAgentInputQueueHandlers(d, svc)
 	registerAgentSearchHandlers(d, svc)
@@ -5648,7 +5652,7 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 // tabTypeReadScope returns the scope that governs the facts a tab of this kind
 // carries, and whether a scope applies.
 //
-// Every real TabType has an explicit scope: AGENT and IMAGE use agent:read,
+// Every real TabType has an explicit scope: AGENT, IMAGE, USAGE, and SIDE_CHATS use agent:read,
 // ARTIFACT, ARTIFACT_GROUP, and ARTIFACTS use artifact:read, TERMINAL uses terminal:read,
 // BROWSER uses browser:read, and FILE uses file:read. TAB_TYPE_UNSPECIFIED
 // returns (_, false) and callerReadsTabType fails closed on it.
@@ -5658,7 +5662,7 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 // silently let the next payload-backed kind slip past per-kind access checks.
 func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 	switch tabType {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_USAGE:
+	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 		return leapmuxv1.Scope_SCOPE_AGENT_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		return leapmuxv1.Scope_SCOPE_ARTIFACT_READ, true

@@ -45,3 +45,10 @@ export const draftsButton = style({
   alignItems: 'center',
   gap: '4px',
 })
+
+export const sideChats = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  color: 'var(--muted-foreground)',
+})

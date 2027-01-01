@@ -67,6 +67,9 @@ export interface GoalProgress {
 export interface GoalSurface {
   /** The agent that owns the goal, including when a child transcript displays it. */
   agentId?: string
+  /** The title of that agent and its Worker, for a side chat about the goal. */
+  agentTitle?: string | undefined
+  workerId?: string | undefined
   /** Keep the objective visible without an unconfirmed status or detail. */
   statusUnconfirmed?: true
   /** The stored goal, or undefined when the agent has none. */

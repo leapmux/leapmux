@@ -46,6 +46,7 @@ export interface UseShortcutsProps {
   onToggleOverview?: () => void
   onReopenClosedTab?: () => void | Promise<boolean>
   onOpenUsageTab?: () => void | Promise<boolean>
+  onOpenSideChatsTab?: () => void | Promise<boolean>
   openAgentDraft: (target: NewTabTarget) => void
   openTerminalDraft: (target: NewTabTarget) => void
   openBrowserDraft: (target: NewTabTarget) => void
@@ -253,6 +254,9 @@ export function useShortcuts(props: UseShortcutsProps): void {
   cmd('app.newScratchTerminal', 'New Scratch Terminal', () => startWorkspace({ mode: 'terminal', scratch: true }), 'App')
   cmd('app.openUsage', 'Open Usage', () => {
     void props.onOpenUsageTab?.()
+  }, 'App')
+  cmd('app.openSideChats', 'Open Side Chats', () => {
+    void props.onOpenSideChatsTab?.()
   }, 'App')
   cmd('app.refreshNewTab', 'Refresh New Tab', () => {
     const draft = activeDraftIncludingImplicit()

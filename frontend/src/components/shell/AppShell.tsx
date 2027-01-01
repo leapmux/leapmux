@@ -14,7 +14,9 @@ import type { AnyArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { EditorFocusRequest } from '~/components/chat/markdownEditor/MarkdownEditor'
 import type { SelectionDestination, SelectionSource } from '~/components/common/selectionDestination'
+import type { ReviewJump, ReviewJumpTarget } from '~/components/review/reviewJump'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
+import type { SideChatHost } from '~/components/sidechat/sideChatHost'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { BranchReviewRequest } from '~/components/tree/FilesSection'
 import type { AttentionItem, AttentionQueueActions, TabAttentionItem } from '~/components/workspace/attentionQueue'
@@ -26,7 +28,6 @@ import type { WorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder
 import type { BranchRef, PendingReason } from '~/components/workspace/workspaceTabTree.model'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
@@ -35,6 +36,7 @@ import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { CatalogFallbackReceipt } from '~/hooks/useWorkspaceConnection'
 import type { AgentSettingsSnapshot } from '~/lib/completion/agentSettings'
 import type { CompletionMentionEntity } from '~/lib/completion/sources/mentionSource'
+import type { FileAnchored } from '~/lib/draftCommentFileAnchor'
 import type { LayoutState } from '~/lib/layout'
 import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import type { UntrustedLinkHandler } from '~/lib/untrustedLinks'
@@ -52,7 +54,7 @@ import { createStore, reconcile } from 'solid-js/store'
 import { workspaceClient } from '~/api/clients'
 import { isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
-import { channelManager, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
+import { channelManager, watchSideChat, workerAgent, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
 import { createOpenArtifactTabsIndex, createWorkspaceArtifactsPresence, createWorkspaceArtifactWorkers, libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
 import { artifactGroupLinkAddress, artifactLinkAddress, clearArtifactContinuation, isArtifactGroupLink, isArtifactLinkHash, parseAnyArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
@@ -92,6 +94,11 @@ import { DockedSearchPanel } from '~/components/search/DockedSearchPanel'
 import { GlobalSearchDialog } from '~/components/search/GlobalSearchDialog'
 import { DevtoolsInvitation } from '~/components/shell/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
+import { openBtwSideChat } from '~/components/sidechat/btwSideChat'
+import { reportSideChatsChanged } from '~/components/sidechat/sideChatCatalog'
+import { SideChatFloatingLayer } from '~/components/sidechat/SideChatFloatingLayer'
+import { SideChatHostContext } from '~/components/sidechat/sideChatHost'
+import { sideChatAnchor } from '~/components/sidechat/sideChatSource'
 import { TerminalKeyBar } from '~/components/terminal/TerminalKeyBar'
 import { focusedTerminalId, focusTerminalInstance, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { ApproveWorkerDialog } from '~/components/workers/ApproveWorkerDialog'
@@ -117,6 +124,7 @@ import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
+import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -150,6 +158,7 @@ import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
 import { resolveFileAnchorJump } from '~/lib/draftCommentFileAnchor'
 import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
 import { hubOrigin } from '~/lib/hubSite'
+import { randomUUID } from '~/lib/idGenerator'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { readWorkerKeyPin } from '~/lib/keyPinStore'
 import { canNotifyOnTabCompletion, canParentTab, getLayoutBridge, ordinaryTabRecord, tabParentEligibility, tabWorkspaces } from '~/lib/layout'
@@ -193,7 +202,7 @@ import { startOverviewVisit } from '~/stores/digest.store'
 import { createDraftCommentsStore, DraftCommentsContext } from '~/stores/draftComments.store'
 import { createDraftTabsPersistence, useDraftBeforeUnloadGuard } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
-import { getEditorRef, openAgentSideQuestion, prependToAgentEditor } from '~/stores/editorRef.store'
+import { getEditorRef, prependToAgentEditor } from '~/stores/editorRef.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { endFocusRequest, endFocusRequestOfOtherTab, keepsFocusElsewhere, requestPromptFocus } from '~/stores/focusRequest.store'
 import { createLayoutStore, getAllTileIds, useLayoutFocusSweep } from '~/stores/layout.store'
@@ -201,10 +210,11 @@ import { createMemoryStore, provideMemory } from '~/stores/memory.store'
 import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/quakeTerminal.store'
 import { focusedRepoKeyFromTab, gitStatusProbePath, repoGitView, repoKey, repoKeyFromTab, repoKeyParts } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { reviewBaseOf } from '~/stores/reviewBases'
+import { reviewBaseOf, setReviewBase } from '~/stores/reviewBases'
 import { createReviewMarksStore, fileOfCheckout, ReviewMarksContext } from '~/stores/reviewMarks.store'
 import { searchStore } from '~/stores/search.store'
 import { createSectionStore } from '~/stores/section.store'
+import { createSideChatsStore, SideChatsContext } from '~/stores/sideChats.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { agentTabToInfo, isTabReadyForGitStatus, isTabWorking, optionValuesFromGroups, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isAgentTab, tabScratchId } from '~/stores/tab.types'
@@ -260,6 +270,7 @@ import { SectionDragProvider } from './SectionDragContext'
 import { createShellMentionActivator } from './shellMentionActivation'
 import { bootstrapWatchdogKey, isShellReady } from './shellReady'
 import { createLeftSidebarElement, createRightSidebarElement } from './SidebarElements'
+import { createSideChatAgents } from './sideChatTarget'
 import { createTabBusyProbe } from './tabBusyProbe'
 import { tabDestinations } from './tabDestinations'
 import { TabDragProvider } from './TabDragContext'
@@ -1077,6 +1088,31 @@ export const AppShell: Component = () => {
   onCleanup(auth.onAccountEnd(draftComments.clearAll))
   onCleanup(onStorageAccountChange(draftComments.clearAll))
 
+  const sideChats = createSideChatsStore({
+    workspaceId: () => workspace.activeWorkspaceId() ?? '',
+    agents: createSideChatAgents({
+      mruTabs: () => tabView.mruOrder(workspace.activeWorkspaceId() ?? ''),
+      visibleAgentIds,
+      checkout: source => tabGitToplevelForKey(source, repoGitStore),
+      isWorkerOnline: workerId => onlineWorkerIds().has(workerId),
+      isBusy: (agentId) => {
+        const activity = agentActivityStore.publishedState(agentId)
+        return activity === AgentActivityState.WORKING || activity === AgentActivityState.WAITING_FOR_USER
+      },
+      branchLabel: (workerId, workingDir) => {
+        const key = repoKey(workerId, workingDir)
+        return repoGitStore.branches.get(key)?.branch || repoGitStore.get(key)?.branch || ''
+      },
+    }),
+    generateId: randomUUID,
+    ask: (workerId, request) => workerAgent.askSideChat(workerId, request),
+    stop: (workerId, request) => workerAgent.stopSideChat(workerId, request),
+    watch: watchSideChat,
+    notify: showInfoToast,
+  })
+  onCleanup(auth.onAccountEnd(sideChats.clearAll))
+  onCleanup(onStorageAccountChange(sideChats.clearAll))
+
   // One WatchWorkerPrivateEvents subscription per online Worker (plus any
   // Worker with placed tabs, pins, SSH gateways, or pending close waiters).
   // Drives workerOnline, workerInfoStore, Option 1b tabMetadata levels,
@@ -1101,6 +1137,7 @@ export const AppShell: Component = () => {
     repoGit: repoGitStore,
     reviewMarks,
     draftComments,
+    onSideChatsChanged: reportSideChatsChanged,
     agentActivityStore,
     controlStore,
     sshGatewayWorkerIds,
@@ -2116,6 +2153,18 @@ export const AppShell: Component = () => {
         navHistoryRef?.recordSubLocationJump(tab, sub)
     },
   })
+
+  const sideChatHost: SideChatHost = {
+    openInTab: (workerId, chatId) => void tabOps.handleOpenSideChatsTab({ workerId, chatId }),
+    showSource: showSideChatSource,
+    workers: () => workerSection.workers().map(({ id }) => ({
+      workerId: id,
+      name: workerInfoStore.getName(id) || id,
+      online: onlineWorkerIds().has(id),
+    })),
+    isWorkspaceArchived,
+    isActiveWorkspaceArchived,
+  }
   closeExitedTerminalTab = tab => tabOps.handleTabClose(tab)
   openMemoryFile = (workerId, path, workingDir) => void tabOps.handleFileOpen(path, undefined, { workerId, workingDir })
 
@@ -2751,9 +2800,12 @@ export const AppShell: Component = () => {
     if (!rootId)
       return undefined
     const current = chatStore.goal.get(rootId)
+    const root = tabView.getAgentTab(rootId)
     const surface: GoalSurface = {
       agentId: rootId,
-      ...(pluginFor(tabView.getAgentTab(rootId)?.agentProvider)?.session?.goalStatusUnconfirmed
+      agentTitle: root && tabDisplayLabel(root),
+      workerId: root?.workerId,
+      ...(pluginFor(root?.agentProvider)?.session?.goalStatusUnconfirmed
         ? { statusUnconfirmed: true as const }
         : {}),
       ...(current !== undefined
@@ -3084,7 +3136,11 @@ export const AppShell: Component = () => {
       hasPendingControlRequests: agentId => controlStore.getRequests(agentId).length > 0,
       getAgentTab: id => tabView.getAgentTab(id),
       revealTab,
-      openAgentSideQuestion,
+      openSideChat: (agentId) => {
+        const tab = tabView.getAgentTab(agentId)
+        if (tab?.workerId)
+          openBtwSideChat(sideChats, { agentId, agentTitle: tabDisplayLabel(tab), workerId: tab.workerId, workingDir: tab.workingDir })
+      },
       sendAgentInput,
       showInfoToast,
       showWarnToast,
@@ -4256,13 +4312,8 @@ export const AppShell: Component = () => {
       setDesktopDraftsOpen(false)
   })
 
-  let draftJumpNonce = 0
-  const [activeDraftCommentJump, setActiveDraftCommentJump] = createSignal<{
-    workerId: string
-    resolvedFilePath?: string | undefined
-    comment: ReviewDraftComment
-    nonce: number
-  } | undefined>(undefined)
+  let reviewJumpNonce = 0
+  const [activeReviewJump, setActiveReviewJump] = createSignal<ReviewJump | undefined>(undefined)
 
   const pendingSearchJumps = createPendingSearchJumps({ onAccountEnd: auth.onAccountEnd })
 
@@ -4319,6 +4370,7 @@ export const AppShell: Component = () => {
       openTerminalDraft,
       launcher,
       openBrowser: target => tabOps.requestBrowserOpen(target),
+      openSideChats: () => void tabOps.handleOpenSideChatsTab(),
       onReopenClosedTab: () => { void closedTabReopen.reopenLast() },
       canReopenClosedTab: () => closedTabReopen.canReopen(),
       onlineWorkerIds: () => workerSection.workers().filter(w => w.online).map(w => w.id),
@@ -4329,11 +4381,11 @@ export const AppShell: Component = () => {
       onOpenDraftsDrawer: openDraftsDrawer,
       draftsDrawerOpen,
     },
-    draftCommentJump: {
-      active: activeDraftCommentJump,
+    reviewJump: {
+      active: activeReviewJump,
       onConsumed: (nonce) => {
-        if (activeDraftCommentJump()?.nonce === nonce)
-          setActiveDraftCommentJump(undefined)
+        if (activeReviewJump()?.nonce === nonce)
+          setActiveReviewJump(undefined)
       },
     },
     fileSearchWindow: pendingSearchJumps.fileSearchWindow,
@@ -4529,20 +4581,19 @@ export const AppShell: Component = () => {
   const resolveArtifactTargetTileId = (wsId: string): string =>
     layoutStore.focusedTileId() ?? layoutStore.tileOrderFor(wsId)[0] ?? ''
 
-  const consumeDraftCommentJump = (nonce: number) => {
-    if (activeDraftCommentJump()?.nonce === nonce)
-      setActiveDraftCommentJump(undefined)
+  const consumeReviewJump = (nonce: number) => {
+    if (activeReviewJump()?.nonce === nonce)
+      setActiveReviewJump(undefined)
   }
 
-  const jumpToDraftComment = (entry: WorkspaceDraftComment) => {
+  /** Goes to the place of an anchor, in the version that it describes, and shows the draft comment or the side chat there. */
+  const jumpToAnchor = (workerId: string, anchored: FileAnchored, { kind, id }: Pick<ReviewJumpTarget, 'kind' | 'id'>) => {
     const workspaceId = workspace.activeWorkspaceId() ?? ''
-    if (!workspaceId)
+    const target = anchored.anchor?.target
+    if (!workspaceId || !target)
       return
-    const { workerId, comment } = entry
-    const target = comment.anchor?.target
-    if (!target)
-      return
-    const nonce = ++draftJumpNonce
+    const jumpTarget: ReviewJumpTarget = { kind, id, anchor: anchored.anchor }
+    const nonce = ++reviewJumpNonce
 
     if (target.case === 'fileDiff' || target.case === 'fileLines' || target.case === 'fileQuote') {
       const openCheckouts = tabView.forWorkspace(workspaceId)
@@ -4558,14 +4609,14 @@ export const AppShell: Component = () => {
         })
         .filter((c): c is NonNullable<typeof c> => c !== undefined)
 
-      const resolved = resolveFileAnchorJump(comment, openCheckouts)
+      const resolved = resolveFileAnchorJump(anchored, openCheckouts)
       if (!resolved.ok) {
-        showWarnToast('Cannot open comment', { message: resolved.reason })
+        showWarnToast(kind === 'comment' ? 'Cannot open comment' : 'Cannot open the file', { message: resolved.reason })
         return
       }
       const { workingDir, absoluteFilePath: absPath } = resolved
       navHistoryRef?.captureDeparting()
-      setActiveDraftCommentJump({ workerId, resolvedFilePath: absPath, comment, nonce })
+      setActiveReviewJump({ workerId, resolvedFilePath: absPath, target: jumpTarget, nonce })
 
       if (target.case === 'fileDiff') {
         const rawBase = target.value.diffBase
@@ -4609,7 +4660,8 @@ export const AppShell: Component = () => {
 
     if (target.case === 'artifact') {
       navHistoryRef?.captureDeparting()
-      setActiveDraftCommentJump({ workerId, comment, nonce })
+      if (kind === 'comment')
+        setActiveReviewJump({ workerId, target: jumpTarget, nonce })
       const tileId = layoutStore.focusedTileId() ?? ''
       const address = libraryArtifactAddress(target.value.artifactId, target.value.artifactRevisionId)
       void tabOps.handleArtifactOpen(address, {
@@ -4621,11 +4673,35 @@ export const AppShell: Component = () => {
       return
     }
 
+    if (target.case === 'terminal') {
+      const { terminalId } = target.value
+      // A Quake terminal has no tab of its own. Its panel shows over any tab of its folder.
+      const isQuake = quakeStore.isQuakeTerminal(terminalId)
+      const ownerId = quakeStore.badgeTabFor(terminalId)
+      const tab = isQuake
+        ? tabView.all().find(candidate => candidate.id === ownerId)
+        : tabView.getTerminalTab(terminalId)
+      if (!tab) {
+        showWarnToast(kind === 'comment' ? 'The terminal for this comment is no longer open.' : 'The terminal for this side chat is no longer open.')
+        return
+      }
+      revealTab(tab)
+      if (isQuake)
+        void quakeStore.open(tab)
+      return
+    }
+
     if (target.case === 'chatMessage') {
       const agentId = target.value.agentId
-      const agentTab = tabView.forWorkspace(workspaceId).find(t => t.type === TabType.AGENT && t.id === agentId)
-      if (!agentTab) {
-        showWarnToast('The agent tab for this comment is no longer open.')
+      const agentTab = tabView.getAgentTab(agentId)
+      // The Side Chats tab also lists the chats of other workspaces.
+      if (agentTab && kind === 'sideChat' && agentTab.workspaceId !== workspaceId) {
+        revealTab(agentTab)
+        void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId, workerId)
+        return
+      }
+      if (agentTab?.workspaceId !== workspaceId) {
+        showWarnToast(kind === 'comment' ? 'The agent tab for this comment is no longer open.' : 'The agent tab for this side chat is no longer open.')
         return
       }
       const wasSameTab = activeTab()?.type === TabType.AGENT && activeTab()?.id === agentTab.id
@@ -4649,19 +4725,44 @@ export const AppShell: Component = () => {
           tabOps.handleTabSelect(agentTab)
         arrivalVisitId = navHistoryRef?.currentVisitId()
       }
-      setActiveDraftCommentJump({ workerId, comment, nonce })
+      if (kind === 'comment')
+        setActiveReviewJump({ workerId, target: jumpTarget, nonce })
       void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId, workerId, { recordHistory: false }).then((outcome) => {
         if (outcome === 'found') {
           if (wasSameTab)
             navHistoryRef?.recordSubLocationJump(agentTab, messageSub, 'visit', { skipDepartingCapture: true })
         }
         else {
-          consumeDraftCommentJump(nonce)
+          consumeReviewJump(nonce)
           if (!wasSameTab && arrivalVisitId && navHistoryRef?.currentVisitId() === arrivalVisitId)
             navHistoryRef.captureDeparting()
         }
       })
     }
+  }
+
+  const jumpToDraftComment = ({ workerId, comment }: WorkspaceDraftComment) =>
+    jumpToAnchor(workerId, comment, { kind: 'comment', id: comment.id })
+
+  /** Goes to the place that a side chat is about. A chat about lines gets a card between them. */
+  function showSideChatSource(chatId: string) {
+    const conversation = sideChats.get(chatId)
+    const source = conversation?.source
+    const anchor = sideChatAnchor(source)
+    const target = anchor?.target
+    if (!source || !target)
+      return
+    // A selection in rendered text has no line, so only the other two kinds get a card in the file.
+    if (target.case === 'fileDiff' || target.case === 'fileLines') {
+      if (conversation?.card?.placement.kind !== 'code' && conversation?.workerId)
+        sideChats.openSaved(conversation.workerId, chatId, { kind: 'code' })
+      sideChats.collapse(chatId, false)
+      // A card shows only against its own base. The base menu of the checkout shows the choice.
+      if (target.value.diffBase.startsWith('merge-base'))
+        setReviewBase(repoKey(source.workerId, target.value.workingDir), source.baseRef)
+    }
+    // A side chat records no repository and no branch.
+    jumpToAnchor(source.workerId, { anchor, repoRoot: '', branchName: '' }, { kind: 'sideChat', id: chatId })
   }
 
   const searchController = createSearchController({
@@ -4720,6 +4821,7 @@ export const AppShell: Component = () => {
     launcher,
     onReopenClosedTab: () => closedTabReopen.reopenLast(),
     onOpenUsageTab: () => tabOps.handleOpenUsageTab(),
+    onOpenSideChatsTab: () => tabOps.handleOpenSideChatsTab(),
     startWorkspace: workspaceCreation.startWorkspace,
     hasActiveWorkspace: () => activeWorkspace() !== null,
     toggleFloatingTab: handleToggleFloatingTab,
@@ -5129,6 +5231,7 @@ export const AppShell: Component = () => {
   const QuakeTerminalPanelSlot = () => (
     <QuakeTerminalPanel
       quakeStore={quakeStore}
+      workspaceArchived={isActiveWorkspaceArchived()}
       view={tabView}
       metadata={tabMetadata}
       activeQuakeKeyId={activeQuakeKeyId}
@@ -5383,6 +5486,7 @@ export const AppShell: Component = () => {
                   <DesktopShellLayer />
                   <DraftCommentsDrawerSlot open={desktopDraftsOpen()} />
                 </Show>
+                <SideChatFloatingLayer phone={isMobileLayout()} />
               </ContextSelectionComposer.Provider>
             </div>
             <Show when={softKeyboardUp() && (!isMobileLayout() || mobileOverlay() === 'none')}>
@@ -5434,142 +5538,147 @@ export const AppShell: Component = () => {
         */}
                 <ReviewMarksContext.Provider value={reviewMarks}>
                   <DraftCommentsContext.Provider value={draftComments}>
-                    <FloatingCommentOverlayContext.Provider value={FloatingCommentOverlay}>
-                      <div class={styles.bootShellHost}>
-                        <div
-                          class={styles.bootShellContent}
-                          data-ready={shellChromeVisible()
-                            ? ''
-                            : undefined}
-                          aria-hidden={shellChromeVisible()
-                            ? undefined
-                            : true}
-                        >
-                          <AgentTabHoverProvider repoGitStore={repoGitStore} sessionInfo={agentSessionStore.getInfo}>
-                            <WorkspaceShellLayer />
-                          </AgentTabHoverProvider>
-                        </div>
+                    <SideChatsContext.Provider value={sideChats}>
+                      <SideChatHostContext.Provider value={sideChatHost}>
+                        <FloatingCommentOverlayContext.Provider value={FloatingCommentOverlay}>
+                          <div class={styles.bootShellHost}>
+                            <div
+                              class={styles.bootShellContent}
+                              data-ready={shellChromeVisible()
+                                ? ''
+                                : undefined}
+                              aria-hidden={shellChromeVisible()
+                                ? undefined
+                                : true}
+                            >
+                              <AgentTabHoverProvider repoGitStore={repoGitStore} sessionInfo={agentSessionStore.getInfo}>
+                                <WorkspaceShellLayer />
+                              </AgentTabHoverProvider>
+                            </div>
 
-                        {/*
-            Dialogs sit outside the visibility-hidden shell chrome so a CLI path
-            prompt (or any other dialog) that opens during the boot hold stays
-            visible and usable on top of the splash.
-          */}
-                        <Show when={artifactLinkFailure()}>
-                          <Dialog title="Cannot open the artifact link" onClose={dismissArtifactLink}>
-                            <section>
-                              <p>Check that the workspace and its Worker are available, then try again.</p>
-                            </section>
-                            <footer class={actionsFooter}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setArtifactLinkFailure(false)
-                                  if (workspaceStore.state.error !== null)
-                                    void loadWorkspaces()
-                                  if (sectionStore.state.error !== null)
-                                    void loadSections()
-                                  if (workerSection.registry.error() !== null)
-                                    void workerSection.refetchWorkers()
-                                  setArtifactLinkAttempt(attempt => attempt + 1)
-                                }}
+                            {/*
+                Dialogs sit outside the visibility-hidden shell chrome so a CLI path
+                prompt (or any other dialog) that opens during the boot hold stays
+                visible and usable on top of the splash.
+              */}
+                            <Show when={artifactLinkFailure()}>
+                              <Dialog title="Cannot open the artifact link" onClose={dismissArtifactLink}>
+                                <section>
+                                  <p>Check that the workspace and its Worker are available, then try again.</p>
+                                </section>
+                                <footer class={actionsFooter}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setArtifactLinkFailure(false)
+                                      if (workspaceStore.state.error !== null)
+                                        void loadWorkspaces()
+                                      if (sectionStore.state.error !== null)
+                                        void loadSections()
+                                      if (workerSection.registry.error() !== null)
+                                        void workerSection.refetchWorkers()
+                                      setArtifactLinkAttempt(attempt => attempt + 1)
+                                    }}
+                                  >
+                                    Retry
+                                  </button>
+                                </footer>
+                              </Dialog>
+                            </Show>
+                            <tileRenderer.RecoveryDialog />
+                            <tileRenderer.StartupPromptDialog />
+                            <GlobalSearchDialog
+                              open={searchStore.dialogOpen()}
+                              mode="dialog"
+                              store={searchStore}
+                              workers={searchController.workerOptions()}
+                              onOpenHit={searchController.handleOpenHit}
+                              onClose={() => searchStore.closeDialog()}
+                            />
+                            <GlobalSearchDialog
+                              open={searchStore.mobileOpen()}
+                              mode="mobile"
+                              store={searchStore}
+                              workers={searchController.workerOptions()}
+                              onOpenHit={searchController.handleOpenHit}
+                              onClose={() => searchStore.closeMobile()}
+                            />
+                            <Show when={searchController.previousAttempt()} keyed>
+                              {target => (
+                                <PreviousAttemptDialog
+                                  agentId={target.agentId}
+                                  workerId={target.workerId}
+                                  agentTitle={target.agentTitle}
+                                  workingDir={target.workingDir}
+                                  targetSeq={target.targetSeq}
+                                  targetMessageId={target.targetMessageId}
+                                  targetPartId={target.targetPartId}
+                                  targetPartField={target.targetPartField}
+                                  highlightQuery={target.highlightQuery}
+                                  onClose={() => searchController.clearPreviousAttempt()}
+                                />
+                              )}
+                            </Show>
+
+                            <AppShellDialogs
+                              isViewerWorkerOnline={id => workerOnline.isOnline(id) && isWorkerKnownOnline(workerSection.workers(), id)}
+                              creation={creation}
+                              dialogs={dialogs}
+                              onChildFileOpened={filesDrawer.afterOpen}
+                              // The dialog states a refusal in its own slot, in the provider's words, so this
+                              // path lets the rejection through rather than reporting it here.
+                              onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
+                              busyProbe={busyProbe}
+                              onUncertainDeletion={recoverBranchDeletion}
+                              onBranchChanged={(repo, newBranch) => handleBranchChanged(
+                                { repoGitStore, pins },
+                                repo,
+                                newBranch,
+                              )}
+                              activeWorkspace={activeWorkspace}
+                              isWorkspaceMutatable={isWorkspaceMutatableById}
+                              getCurrentTabContext={getCurrentTabContext}
+                              automationStart={getAutomationStart}
+                              tabOps={tabOps}
+                              layoutStore={layoutStore}
+                              repoGitStore={repoGitStore}
+                              tabView={tabView}
+                              onMoveTabParent={moveTabInSidebar}
+                              messageContext={tileRenderer.messageContext}
+                              onRevealArtifactOrigin={handleSidebarRevealArtifactOrigin}
+                              onActivateLocalLink={handleActivateLocalLink}
+                              reviewJump={activeReviewJump()}
+                              onReviewJumpConsumed={consumeReviewJump}
+                              onSearchEverything={q => searchController.openGlobalSearch(q)}
+                            />
+
+                            <workerSection.Dialogs />
+                            <Show when={workerApprovalCode()} keyed>
+                              {code => (
+                                <ApproveWorkerDialog
+                                  code={code}
+                                  workers={workerSection.listedWorkers()}
+                                  onClose={() => setSearchParams({ registerWorker: undefined }, { replace: true })}
+                                />
+                              )}
+                            </Show>
+                            <WorkerLifecycleDialog controller={workerLifecycle} />
+
+                            <Show when={bootSplashMounted()}>
+                              <div
+                                class={styles.bootSplashOverlay}
+                                data-exiting={shellReady()
+                                  ? ''
+                                  : undefined}
+                                aria-hidden={shellReady() || undefined}
                               >
-                                Retry
-                              </button>
-                            </footer>
-                          </Dialog>
-                        </Show>
-                        <tileRenderer.RecoveryDialog />
-                        <tileRenderer.StartupPromptDialog />
-                        <GlobalSearchDialog
-                          open={searchStore.dialogOpen()}
-                          mode="dialog"
-                          store={searchStore}
-                          workers={searchController.workerOptions()}
-                          onOpenHit={searchController.handleOpenHit}
-                          onClose={() => searchStore.closeDialog()}
-                        />
-                        <GlobalSearchDialog
-                          open={searchStore.mobileOpen()}
-                          mode="mobile"
-                          store={searchStore}
-                          workers={searchController.workerOptions()}
-                          onOpenHit={searchController.handleOpenHit}
-                          onClose={() => searchStore.closeMobile()}
-                        />
-                        <Show when={searchController.previousAttempt()} keyed>
-                          {target => (
-                            <PreviousAttemptDialog
-                              agentId={target.agentId}
-                              workerId={target.workerId}
-                              workingDir={target.workingDir}
-                              targetSeq={target.targetSeq}
-                              targetMessageId={target.targetMessageId}
-                              targetPartId={target.targetPartId}
-                              targetPartField={target.targetPartField}
-                              highlightQuery={target.highlightQuery}
-                              onClose={() => searchController.clearPreviousAttempt()}
-                            />
-                          )}
-                        </Show>
-
-                        <AppShellDialogs
-                          isViewerWorkerOnline={id => workerOnline.isOnline(id) && isWorkerKnownOnline(workerSection.workers(), id)}
-                          creation={creation}
-                          dialogs={dialogs}
-                          onChildFileOpened={filesDrawer.afterOpen}
-                          // The dialog states a refusal in its own slot, in the provider's words, so this
-                          // path lets the rejection through rather than reporting it here.
-                          onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
-                          busyProbe={busyProbe}
-                          onUncertainDeletion={recoverBranchDeletion}
-                          onBranchChanged={(repo, newBranch) => handleBranchChanged(
-                            { repoGitStore, pins },
-                            repo,
-                            newBranch,
-                          )}
-                          activeWorkspace={activeWorkspace}
-                          isWorkspaceMutatable={isWorkspaceMutatableById}
-                          getCurrentTabContext={getCurrentTabContext}
-                          automationStart={getAutomationStart}
-                          tabOps={tabOps}
-                          layoutStore={layoutStore}
-                          repoGitStore={repoGitStore}
-                          tabView={tabView}
-                          onMoveTabParent={moveTabInSidebar}
-                          messageContext={tileRenderer.messageContext}
-                          onRevealArtifactOrigin={handleSidebarRevealArtifactOrigin}
-                          onActivateLocalLink={handleActivateLocalLink}
-                          draftCommentJump={activeDraftCommentJump()}
-                          onDraftCommentJumpConsumed={consumeDraftCommentJump}
-                          onSearchEverything={q => searchController.openGlobalSearch(q)}
-                        />
-
-                        <workerSection.Dialogs />
-                        <Show when={workerApprovalCode()} keyed>
-                          {code => (
-                            <ApproveWorkerDialog
-                              code={code}
-                              workers={workerSection.listedWorkers()}
-                              onClose={() => setSearchParams({ registerWorker: undefined }, { replace: true })}
-                            />
-                          )}
-                        </Show>
-                        <WorkerLifecycleDialog controller={workerLifecycle} />
-
-                        <Show when={bootSplashMounted()}>
-                          <div
-                            class={styles.bootSplashOverlay}
-                            data-exiting={shellReady()
-                              ? ''
-                              : undefined}
-                            aria-hidden={shellReady() || undefined}
-                          >
-                            <BootSplash />
+                                <BootSplash />
+                              </div>
+                            </Show>
                           </div>
-                        </Show>
-                      </div>
-                    </FloatingCommentOverlayContext.Provider>
+                        </FloatingCommentOverlayContext.Provider>
+                      </SideChatHostContext.Provider>
+                    </SideChatsContext.Provider>
                   </DraftCommentsContext.Provider>
                 </ReviewMarksContext.Provider>
               </UntrustedLinkConfirmProvider>

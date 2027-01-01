@@ -3,7 +3,7 @@ title: "Terminals"
 description: "Öffnen Sie eine Shell in einem Tab, blenden Sie das Quake-Terminal per Tastenkürzel ein, starten Sie beendete Shells neu und bestimmen Sie die Shell-Auswahl."
 type: docs
 weight: 9
-source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
+source_blob: e3b6a331358bf4500adbf24e4254b2610c02035a
 ---
 
 In einem Terminal-Tab läuft eine Shell auf demselben Rechner wie Ihre Agents. Diese Seite zeigt, wie Sie ein Terminal öffnen, wie Sie eine Shell mit einem Tastenkürzel über Ihren Tabs anzeigen und was geschieht, wenn eine Shell endet.
@@ -59,6 +59,14 @@ Die Position, die Größe und die Geschwindigkeit des Panels können Sie unter *
 - **Scrollen:** Verwenden Sie das Mausrad oder drücken Sie `⌥PageUp` und `⌥PageDown` / `Alt+PageUp` und `Alt+PageDown`. Ein Terminal behält die letzten 1.000 Zeilen.
 - **Den Tab umbenennen:** Doppelklicken Sie auf seinen Namen. Wenn ein Programm einen Fenstertitel setzt, zeigt ihn nur der Tooltip des Tabs.
 - **Schrift und Farben:** Legen Sie die Größe des Textes und den Hintergrund unter **Preferences → Terminal** fest und das Farbschema unter **Preferences → Appearance**.
+
+Wenn Sie Text mit der Maus markieren, öffnet sich neben der Auswahl eine kleine Symbolleiste:
+
+- **Quote** und **Paste into Chat** fügen den Text als Codeblock in Ihren Nachrichtenentwurf für einen Agent ein.
+- **Comment** schreibt einen [Kommentarentwurf](/docs/guides/review-a-change/) zum Text. Senden Sie ihn zusammen mit Ihren anderen Kommentaren.
+- **Ask in Side Chat…** stellt eine Frage zum Text in einem [Nebenchat](/docs/agents/chat/#ask-in-a-side-chat).
+
+Die Symbolleiste erfordert eine Maus, weil Sie in einem Terminal mit dem Finger keinen Text markieren können. Einige Programme, zum Beispiel `vim`, können die Maus selbst auslesen. Halten Sie unter Windows und Linux `Shift` gedrückt, um in einem solchen Programm Text zu markieren. Unter macOS können Sie keinen Text markieren, während das Programm die Maus ausliest.
 
 {{< screenshot src="terminal-pane" alt="Terminal-Tab mit der farbigen Ausgabe von git status und go test" caption="Ein Terminal-Tab steht neben dem Diff einer Datei." >}}
 

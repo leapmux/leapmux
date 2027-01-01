@@ -362,4 +362,37 @@ describe('DraftCommentsDrawer', () => {
     expect(screen.getByText('README.md · repo-a · feat-1')).toBeInTheDocument()
     expect(screen.getByText('README.md · repo-b · feat-2')).toBeInTheDocument()
   })
+
+  it('groups and filters the comments on terminals', async () => {
+    const terminal: WorkspaceDraftComment = {
+      workerId: 'w-1',
+      comment: create(ReviewDraftCommentSchema, {
+        id: 'c-terminal',
+        workspaceId: 'ws-1',
+        body: 'Pass a fixed random source',
+        quotedHunk: 'FAIL: TestCalculateBackoff',
+        anchor: { target: { case: 'terminal', value: { terminalId: 't-1', terminalTitle: 'zsh', workingDir: '/repo', lineCount: 2 } } },
+      }),
+    }
+    // Without an artifact comment, the filters fit a pill group.
+    const { store, setList } = makeFakeStore({ drafts: [...makeThreeDrafts().filter(({ comment }) => comment.id !== 'c-art'), terminal] })
+    render(() => (
+      <PreferencesProvider>
+        <DraftCommentsContext.Provider value={store}>
+          <DraftCommentsDrawer open workspaceId="ws-1" onClose={() => {}} onJump={() => {}} />
+        </DraftCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+    fireEvent.click(screen.getByRole('radio', { name: 'Terminal (1)' }))
+    const group = screen.getByTestId('draft-comments-group')
+    expect(group).toHaveTextContent('zsh')
+    expect(group).toHaveTextContent('2 lines')
+    await waitFor(() => expect(group).toHaveTextContent('Pass a fixed random source'))
+
+    // Five filters do not fit a pill group, and a menu keeps the choice.
+    setList([...makeThreeDrafts(), terminal])
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    expect(screen.getByTestId('draft-drawer-filter-trigger')).toHaveTextContent('Terminal (1)')
+    expect(screen.getAllByTestId('draft-comments-group')).toHaveLength(1)
+  })
 })

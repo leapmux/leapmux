@@ -3,7 +3,7 @@ title: "Terminales"
 description: "Abra un shell en una pestaña, muestre la terminal Quake sobre las pestañas con una tecla, reinicie un shell terminado y elija los shells que ofrece LeapMux."
 type: docs
 weight: 9
-source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
+source_blob: e3b6a331358bf4500adbf24e4254b2610c02035a
 ---
 
 Una pestaña de terminal ejecuta un shell en la misma máquina que sus agentes. Esta página muestra cómo abrir una, cómo mostrar un shell sobre sus pestañas con una sola tecla y qué ocurre cuando un shell termina.
@@ -59,6 +59,14 @@ Puede definir la posición, el tamaño y la velocidad del panel en **Preferences
 - **Desplazarse:** Use la rueda de desplazamiento, o presione `⌥PageUp` y `⌥PageDown` / `Alt+PageUp` y `Alt+PageDown`. Una terminal conserva las últimas 1000 líneas.
 - **Cambiar el nombre de la pestaña:** Haga doble clic en su nombre. Cuando un programa define un título de ventana, lo muestra solo la descripción emergente de la pestaña.
 - **Fuente y colores:** Defina el tamaño del texto y el fondo en **Preferences → Terminal**, y el tema de color en **Preferences → Appearance**.
+
+Cuando selecciona texto con un ratón, se abre una pequeña barra de herramientas junto a la selección:
+
+- **Quote** y **Paste into Chat** añaden el texto al borrador de su mensaje para un agente, como bloque de código.
+- **Comment** crea un [borrador de comentario](/docs/guides/review-a-change/) sobre el texto. Envíelo junto con sus demás comentarios.
+- **Ask in Side Chat…** hace una pregunta sobre el texto en un [chat paralelo](/docs/agents/chat/#ask-in-a-side-chat).
+
+La barra de herramientas requiere un ratón, porque una terminal no permite seleccionar texto con el dedo. Algunos programas, como `vim`, pueden capturar las acciones del ratón. En Windows y Linux, mantenga presionada la tecla `Shift` para seleccionar texto en un programa de este tipo. En macOS, no se puede seleccionar texto mientras el programa captura las acciones del ratón.
 
 {{< screenshot src="terminal-pane" alt="Pestaña de terminal con la salida en color de git status y de go test" caption="Una pestaña de terminal junto al diff de un archivo." >}}
 

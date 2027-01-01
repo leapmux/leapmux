@@ -364,6 +364,7 @@ message WorkerStateUpdate {
     BrowserProfilesChanged browser_profiles_changed = 26;
     NotificationChannelsChanged notification_channels_changed = 27;
     AgentCommandsRevisionLevel agent_commands_revision = 28;
+    SideChatChanged side_chat_changed = 29;
   }
 }
 
@@ -592,6 +593,15 @@ message ReviewChanged {
   string workspace_id = 3; // Set for workspace-scoped draft comment changes.
 }
 
+// SideChatChanged says that a side chat got a turn, that a turn ended, or that
+// the chat was deleted. It carries no content, so the client reads the chat
+// again. A bootstrap does not replay it.
+message SideChatChanged {
+  string chat_id = 1;
+  string workspace_id = 2;
+  bool deleted = 3;
+}
+
 message AgentInputQueueRevisionLevel {
   string agent_id = 1;
   uint64 revision = 2;
@@ -690,12 +700,17 @@ message TabPayload {
     BrowserTabPayload         browser          = 6;
     UsageTabPayload           usage            = 7;
     ArtifactGroupAddress      artifact_group   = 8;
+    SideChatsTabPayload side_chats = 9;
   }
 }
 
 // UsageTabPayload marks a multi-Worker Usage explorer tab.
 // It does not participate in git worktree ref-counting.
 message UsageTabPayload {}
+
+// SideChatsTabPayload marks the tab that lists the side chats of each online Worker.
+// It does not participate in git worktree ref-counting.
+message SideChatsTabPayload {}
 
 // ArtifactLibraryTabPayload marks a workspace Artifacts Library manager tab.
 // It reuses TabPayload.working_dir for optional workspace context without

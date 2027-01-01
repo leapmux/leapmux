@@ -27,6 +27,7 @@ INSERT INTO review_draft_comments (
     artifact_id, artifact_revision_id, artifact_ordinal, artifact_title,
     artifact_element_id, artifact_element_label,
     chat_agent_id, chat_agent_title, chat_message_seq, chat_message_id,
+    terminal_id, terminal_title, terminal_line_count,
     quoted_hunk, body, created_at
 ) VALUES (
     ?, ?, ?, ?, ?,
@@ -36,6 +37,7 @@ INSERT INTO review_draft_comments (
     ?, ?, ?, ?,
     ?, ?,
     ?, ?, ?, ?,
+    ?, ?, ?,
     ?, ?, ?
 )
 RETURNING *;
@@ -69,6 +71,9 @@ SET anchor_kind = sqlc.arg(anchor_kind),
     chat_agent_title = sqlc.arg(chat_agent_title),
     chat_message_seq = sqlc.arg(chat_message_seq),
     chat_message_id = sqlc.arg(chat_message_id),
+    terminal_id = sqlc.arg(terminal_id),
+    terminal_title = sqlc.arg(terminal_title),
+    terminal_line_count = sqlc.arg(terminal_line_count),
     quoted_hunk = sqlc.arg(quoted_hunk),
     body = sqlc.arg(body),
     revision = revision + 1

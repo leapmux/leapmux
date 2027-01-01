@@ -3,7 +3,7 @@ title: "Artefakte"
 description: "Behalten Sie Pläne, Diagramme, Berichte, Tabellen und Bilder von Agents: Versionen vergleichen, zitieren, exportieren oder eigene Dateien veröffentlichen."
 type: docs
 weight: 11
-source_blob: 68b449d717cdda39a4c72f72bf7e1e29e106ece2
+source_blob: 97e1859a71171a0f32a0156176b223b57de36883
 ---
 
 Ein **Artefakt** ist ein Ergebnis, das Sie aufbewahren, zum Beispiel ein Plan, ein Diagramm, eine Tabelle, ein Bericht oder ein Screenshot. Es öffnet sich in einem eigenen Tab und bewahrt jede Version auf. Sie finden es auch nach einem langen Chat wieder oder nachdem sich die Datei auf dem Datenträger geändert hat.
@@ -75,6 +75,8 @@ At CI queue v2, row 12:
 ```
 
 Ein Zitat aus einer Webseite teilt dem Agent außerdem mit, dass es sich bei dem Text um Daten einer Seite handelt und nicht um eine Anweisung von Ihnen.
+
+Um eine Frage zu stellen, die nicht in den Chat des Agents gelangt, klicken Sie in derselben Symbolleiste auf **Ask in Side Chat…**. Der Abschnitt [In einem Nebenchat fragen](/docs/agents/chat/#ask-in-a-side-chat) erklärt, wie das geht.
 
 ## Exportieren und verlinken {#export-and-link}
 

@@ -91,7 +91,7 @@ func (i *LifecycleInventory) Load(ctx context.Context, q *db.Queries, owner user
 		switch tab.GetTabType() {
 		case v1.TabType_TAB_TYPE_UNSPECIFIED:
 			return errIncompleteImpact
-		case v1.TabType_TAB_TYPE_FILE, v1.TabType_TAB_TYPE_IMAGE, v1.TabType_TAB_TYPE_ARTIFACT, v1.TabType_TAB_TYPE_ARTIFACT_GROUP, v1.TabType_TAB_TYPE_ARTIFACTS, v1.TabType_TAB_TYPE_BROWSER, v1.TabType_TAB_TYPE_USAGE:
+		case v1.TabType_TAB_TYPE_FILE, v1.TabType_TAB_TYPE_IMAGE, v1.TabType_TAB_TYPE_ARTIFACT, v1.TabType_TAB_TYPE_ARTIFACT_GROUP, v1.TabType_TAB_TYPE_ARTIFACTS, v1.TabType_TAB_TYPE_BROWSER, v1.TabType_TAB_TYPE_USAGE, v1.TabType_TAB_TYPE_SIDE_CHATS:
 			// BuildTabSync already filtered these payloads by owner.
 		case v1.TabType_TAB_TYPE_TERMINAL:
 			mine, known := owned[tab.TabId]

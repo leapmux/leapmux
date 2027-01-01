@@ -6,7 +6,7 @@ import type { ChatRowItem } from './chatRowItem'
 import type { ChatScrollRail } from './ChatScrollRail'
 import type { ChatScrollApi, ChatTimelineProps } from './ChatView'
 import type { RowContentReadiness } from './createRowMeasurer'
-import type { MessageBubbleHost } from './MessageBubble'
+import type { MessageBubbleHost, MessageSideChat } from './MessageBubble'
 import type { MessageContextSources } from './messageContextResolver'
 import type { UseChatScrollOptions } from './useChatScroll'
 import type { ChatVirtualizerRange, UseChatVirtualizerResult } from './useChatVirtualizer'
@@ -14,9 +14,9 @@ import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { Landmark } from '~/stores/chatLandmarks'
 import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { batch, createEffect, createRenderEffect, createRoot, createSignal, For } from 'solid-js'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
 import { COPILOT_EVENT, COPILOT_TOOL } from '~/generated/contracts/copilot-protocol'
 import { AgentChatMessageSchema, AgentProvider, AgentStatus, BackgroundTaskRole, ContentCompression, LandmarkKind, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -24,15 +24,18 @@ import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { KEY_BROWSER_PREFS, localStorageSet, localStorageStore, PREFIX_CHAT_ROW_HEIGHTS } from '~/lib/browserStorage'
 import { fnv1a32Hex } from '~/lib/stringDigest'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { SideChatsContext } from '~/stores/sideChats.store'
 import { deferred } from '~/test-support/async'
 import { measureHiddenCopies, reportChatListSize, reportChatViewportSize } from '~/test-support/chatViewRows'
 import { copilotFrame, copilotToolComplete, copilotToolStart } from '~/test-support/copilotFixtures'
 import { stubDocumentFonts } from '~/test-support/documentFonts'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { testMessageContext, testTranscriptContext } from '~/test-support/messageContext'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { flushAnimationFrame, installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { composedTextContent, queryAllComposed, queryComposed, queryRemovedDiffLines } from '~/test-support/shadowDomQueries'
+import { sideChatsFixture } from '~/test-support/sideChats'
 import { CHAT_FONT_LOAD_LIMIT_MS } from './chatFonts'
 import { ROW_ALIGN_OFFSET_PX } from './chatLayoutShift'
 import { pendingRowId } from './chatPendingRows'
@@ -122,6 +125,8 @@ const virtualizerState = vi.hoisted(() => ({
 const bubbleHostState = vi.hoisted(() => ({
   byId: new Map<string, MessageBubbleHost>(),
   premeasureById: new Map<string, MessageBubbleHost>(),
+  /** What each row of the list can ask a side chat about. */
+  sideChatById: new Map<string, () => MessageSideChat | undefined>(),
 }))
 
 /**
@@ -248,6 +253,10 @@ vi.mock('./MessageBubble', async () => {
         ? bubbleHostState.premeasureById
         : bubbleHostState.byId
       hosts.set(message.id, host)
+    }
+    if (!premeasureMode) {
+      // oxlint-disable-next-line solid/reactivity -- a test reads the prop later, outside of a render
+      bubbleHostState.sideChatById.set(message.id, () => props.sideChat)
     }
     return (
       <div
@@ -8029,6 +8038,77 @@ describe('chat view virtualized with stubbed deps', () => {
       const rows = container.querySelectorAll('[data-span-columns]')
       expect(rows.length).toBeGreaterThan(0)
       rows.forEach(row => expect(row.getAttribute('data-span-columns')).toBe('2'))
+    })
+  })
+
+  describe('actions on a selection', () => {
+    function selectMessage(props: { artifactWorkerId?: string, sourceWorkerId?: string }) {
+      const f = sideChatsFixture()
+      onTestFinished(f.dispose)
+      onTestFinished(cleanup)
+      render(() => (
+        <PreferencesProvider>
+          <DraftCommentsContext.Provider value={fakeDraftCommentsStore()}>
+            <SideChatsContext.Provider value={f.store}>
+              <ChatView messages={[makeMessage('assistant', 'Retry with jitter.', 'm-1')]} agentId="agent" tabTitle={() => 'Planner'} {...props} />
+            </SideChatsContext.Provider>
+          </DraftCommentsContext.Provider>
+        </PreferencesProvider>
+      ))
+      admitRows()
+      // The stub of a bubble has no text of its message.
+      const element = screen.getByTestId('mock-message-bubble')
+      element.textContent = 'Retry with jitter.'
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      range.getBoundingClientRect = () => new DOMRect(10, 10, 100, 20)
+      range.getClientRects = () => [new DOMRect(10, 10, 100, 20)] as unknown as DOMRectList
+      const getSelection = vi.spyOn(window, 'getSelection').mockReturnValue({
+        isCollapsed: false,
+        rangeCount: 1,
+        anchorNode: element.firstChild,
+        focusNode: element.firstChild,
+        toString: () => 'Retry with jitter.',
+        getRangeAt: () => range,
+        removeAllRanges: () => {},
+      } as unknown as Selection)
+      onTestFinished(() => getSelection.mockRestore())
+      fireEvent(document, new Event('selectionchange'))
+      fireEvent.mouseUp(element)
+      return f
+    }
+
+    it('offers Comment only when a Worker can store the comment', async () => {
+      selectMessage({ artifactWorkerId: 'worker', sourceWorkerId: 'worker' })
+      expect(await screen.findByTestId('comment-selection-button')).toBeEnabled()
+      cleanup()
+      // The dialog of a previous attempt has no `artifactWorkerId`.
+      selectMessage({ sourceWorkerId: 'worker' })
+      expect(await screen.findByTestId('side-chat-selection-button')).toBeEnabled()
+      expect(screen.queryByTestId('comment-selection-button')).not.toBeInTheDocument()
+    })
+
+    it('asks about a whole message from its menu', () => {
+      const f = selectMessage({ sourceWorkerId: 'worker' })
+      const sideChat = () => bubbleHostState.sideChatById.get('m-1')?.()
+      expect(sideChat()?.agentTitle).toBe('Planner')
+      sideChat()!.ask('Retry with jitter. Then stop.', document.body)
+      expect(f.store.floating()[0]?.source).toMatchObject({
+        workerId: 'worker',
+        excerpt: 'Retry with jitter. Then stop.',
+        subject: { case: 'anchor', value: { target: { case: 'chatMessage', value: { agentId: 'agent', messageId: 'm-1' } } } },
+      })
+    })
+
+    it('asks about a message of the agent on its Worker', async () => {
+      const f = selectMessage({ sourceWorkerId: 'worker' })
+      fireEvent.click(await screen.findByTestId('side-chat-selection-button'))
+      const [chat] = f.store.floating()
+      expect(chat?.source).toMatchObject({
+        workerId: 'worker',
+        excerpt: 'Retry with jitter.',
+        subject: { case: 'anchor', value: { target: { case: 'chatMessage', value: { agentId: 'agent', agentTitle: 'Planner', messageId: 'm-1' } } } },
+      })
     })
   })
 

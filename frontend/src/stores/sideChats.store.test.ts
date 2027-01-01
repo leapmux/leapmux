@@ -1,0 +1,296 @@
+import type { SideChatsFixture } from '~/test-support/sideChats'
+import { Code } from '@connectrpc/connect'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ChannelError } from '~/lib/channelError'
+import { acceptQuestion, deletedError, failQuestion, lostError, refusedError, selectionSource, sideChatDelta, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { hasUnsentText } from './sideChats.store'
+
+/** Opens a card and asks its first question, which the Worker accepts. */
+async function askedChat(f: SideChatsFixture) {
+  const id = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+  f.store.setQuestion(id, 'first')
+  f.store.ask(id)
+  await acceptQuestion(f)
+  return id
+}
+
+describe('createSideChatsStore', () => {
+  let f: SideChatsFixture
+  beforeEach(() => {
+    vi.useFakeTimers()
+    f = sideChatsFixture()
+  })
+  afterEach(() => {
+    f.dispose()
+    vi.useRealTimers()
+  })
+
+  it('shows the question until a snapshot holds its turn', async () => {
+    const id = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+    f.store.setQuestion(id, '  first  ')
+    expect(f.store.ask(id)).toBe(true)
+    expect(f.ask).toHaveBeenCalledWith('worker', expect.objectContaining({
+      chatId: id,
+      question: 'first',
+      agentId: 'agent',
+      create: { workspaceId: 'ws-1', source: selectionSource },
+    }))
+    expect(f.store.get(id)).toMatchObject({ question: '', sent: { state: 'inFlight' } })
+    expect(f.watches).toHaveLength(0)
+
+    await acceptQuestion(f)
+    expect(f.store.get(id)!.sent).toMatchObject({ state: 'accepted', request: { question: 'first' } })
+    expect(f.openWatches()).toHaveLength(1)
+
+    const { turnId } = f.store.get(id)!.sent!.request
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(id, selectionSource, { id: turnId, state: SideChatTurnState.RUNNING }))
+    expect(f.store.get(id)!.sent).toBeUndefined()
+    f.openWatches()[0]!.handlers.onEvent(sideChatDelta(turnId, 'one '))
+    f.openWatches()[0]!.handlers.onEvent(sideChatDelta(turnId, 'two'))
+    expect(f.store.get(id)!.chat!.turns[0]!.answer).toBe('one two')
+  })
+
+  it('sends the same request again after a lost reply, and asks once', async () => {
+    const id = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+    f.store.setQuestion(id, 'first')
+    f.store.ask(id)
+    await failQuestion(f, lostError)
+    expect(f.store.get(id)!.sent!.state).toBe('unknown')
+    expect(f.watches).toHaveLength(0)
+    // The question and the agent stay as they were sent.
+    f.store.setQuestion(id, 'changed')
+    f.store.setAgent(id, 'other')
+    expect(f.store.get(id)).toMatchObject({ question: '', agentId: undefined })
+    expect(f.store.ask(id)).toBe(false)
+
+    f.store.retry(id)
+    expect(f.ask).toHaveBeenCalledTimes(2)
+    expect(f.ask.mock.calls[1]).toEqual(f.ask.mock.calls[0])
+    await acceptQuestion(f)
+    expect(f.store.get(id)!.sent!.state).toBe('accepted')
+  })
+
+  it('puts a refused first question back, and lets another Worker answer the next one', async () => {
+    const id = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+    f.store.setQuestion(id, 'first')
+    f.store.ask(id)
+    const firstTurn = f.ask.mock.calls[0]![1].turnId
+    await failQuestion(f, refusedError)
+    expect(f.store.get(id)).toMatchObject({ question: 'first', sent: undefined, failure: refusedError.message, workerId: undefined })
+    expect(f.watches).toHaveLength(0)
+
+    f.store.setAgent(id, 'other')
+    f.store.ask(id)
+    expect(f.ask.mock.calls[1]![0]).toBe('worker-2')
+    expect(f.ask.mock.calls[1]![1].turnId).not.toBe(firstTurn)
+    expect(f.store.get(id)!.failure).toBeUndefined()
+  })
+
+  it('reads a NotFound of a question as a refusal, and not as a deletion', async () => {
+    const id = await askedChat(f)
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(id, selectionSource, { id: f.ask.mock.calls[0]![1].turnId }))
+    f.store.setQuestion(id, 'second')
+    f.store.ask(id)
+    await failQuestion(f, new ChannelError('rpc', 'agent not found', { code: Code.NotFound }))
+    expect(f.store.get(id)).toMatchObject({ question: 'second', failure: 'agent not found', deleted: false, workerId: 'worker' })
+    expect(f.store.get(id)!.card).toBeDefined()
+  })
+
+  it('accepts a snapshot that arrives before the reply', async () => {
+    const id = await askedChat(f)
+    const watch = f.openWatches()[0]!
+    watch.handlers.onEvent(sideChatSnapshot(id, selectionSource, { id: f.ask.mock.calls[0]![1].turnId }))
+    f.store.setQuestion(id, 'second')
+    f.store.ask(id)
+    const second = f.ask.mock.calls[1]![1]
+    expect(second.create).toBeUndefined()
+    watch.handlers.onEvent(sideChatSnapshot(id, selectionSource, { id: f.ask.mock.calls[0]![1].turnId }, { id: second.turnId, state: SideChatTurnState.RUNNING }))
+    expect(f.store.get(id)!.sent).toBeUndefined()
+    await acceptQuestion(f)
+    expect(f.store.get(id)!.sent).toBeUndefined()
+    await failQuestion(f, lostError)
+    expect(f.store.get(id)!.sent).toBeUndefined()
+  })
+
+  it('repeats a failed turn without the unsent text', async () => {
+    const id = await askedChat(f)
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(id, selectionSource, { id: f.ask.mock.calls[0]![1].turnId, question: 'first', state: SideChatTurnState.FAILED }))
+    const failed = f.store.get(id)!.chat!.turns[0]!
+    f.store.setQuestion(id, 'typed')
+    expect(f.store.askAgain(id, failed.id)).toBe(true)
+    expect(f.ask.mock.calls[1]![1]).toMatchObject({ question: 'first' })
+    expect(f.ask.mock.calls[1]![1].turnId).not.toBe(failed.id)
+    await failQuestion(f, refusedError)
+    expect(f.store.get(id)).toMatchObject({ question: 'typed', sent: undefined, failure: refusedError.message })
+  })
+
+  it('asks nothing while a turn runs, without text, and without an agent', async () => {
+    const id = await askedChat(f)
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(id, selectionSource, { id: f.ask.mock.calls[0]![1].turnId, state: SideChatTurnState.RUNNING }))
+    f.store.setQuestion(id, 'second')
+    expect(f.store.ask(id)).toBe(false)
+    await f.store.stop(id)
+    expect(f.stop).toHaveBeenCalledWith('worker', { chatId: id, turnId: f.ask.mock.calls[0]![1].turnId })
+
+    const other = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+    expect(f.store.ask(other)).toBe(false)
+    f.resolve.mockReturnValue(undefined)
+    f.store.setQuestion(other, 'no agent')
+    expect(f.store.ask(other)).toBe(false)
+    expect(f.store.get(other)!.question).toBe('no agent')
+  })
+
+  it('reconnects, and takes the whole answer from the next snapshot', async () => {
+    const id = await askedChat(f)
+    const { turnId } = f.ask.mock.calls[0]![1]
+    const first = f.openWatches()[0]!
+    first.handlers.onEvent(sideChatSnapshot(id, selectionSource, { id: turnId, state: SideChatTurnState.RUNNING, answer: 'par' }))
+    first.handlers.onEnd(lostError)
+    first.closed = true
+    await vi.advanceTimersByTimeAsync(400)
+    expect(f.openWatches()).toHaveLength(1)
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(id, selectionSource, { id: turnId, answer: 'partial and complete' }))
+    // An event of the old stream changes nothing.
+    first.handlers.onEvent(sideChatDelta(turnId, ' twice'))
+    expect(f.store.get(id)!.chat!.turns[0]!.answer).toBe('partial and complete')
+  })
+
+  it('ends the watch and keeps the answer running when the card closes', async () => {
+    const id = await askedChat(f)
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(id, selectionSource, { id: f.ask.mock.calls[0]![1].turnId, state: SideChatTurnState.RUNNING }))
+    f.store.close(id)
+    expect(f.store.get(id)).toBeUndefined()
+    expect(f.openWatches()).toHaveLength(0)
+    expect(f.stop).not.toHaveBeenCalled()
+  })
+
+  it('closes without a question when the Worker accepted the text', async () => {
+    const id = await askedChat(f)
+    expect(hasUnsentText(f.store.get(id)!)).toBe(false)
+    expect(f.store.guard(id, () => f.store.close(id))).toBe(true)
+    expect(f.store.get(id)).toBeUndefined()
+  })
+
+  it('keeps the unsent text until the user discards it', () => {
+    const id = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+    f.store.setQuestion(id, 'typed')
+    expect(f.store.guard(id, () => f.store.close(id))).toBe(false)
+    expect(f.store.get(id)).toMatchObject({ question: 'typed', discard: expect.any(Function) })
+    f.store.keepText(id)
+    expect(f.store.get(id)!.discard).toBeUndefined()
+    f.store.guard(id, () => f.store.close(id))
+    f.store.discardText(id)
+    expect(f.store.get(id)).toBeUndefined()
+  })
+
+  it('closes the card of a deleted chat with a toast, and keeps one with unsent text', async () => {
+    const plain = await askedChat(f)
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(plain, selectionSource, { id: f.ask.mock.calls[0]![1].turnId }))
+    f.openWatches()[0]!.handlers.onEnd(deletedError)
+    expect(f.store.get(plain)).toBeUndefined()
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith('This side chat was deleted.')
+
+    const typed = await askedChat(f)
+    const watch = f.openWatches().find(item => item.chatId === typed)!
+    watch.handlers.onEvent(sideChatSnapshot(typed, selectionSource, { id: f.ask.mock.calls[1]![1].turnId }))
+    f.store.setQuestion(typed, 'typed')
+    f.store.ask(typed)
+    await failQuestion(f, lostError)
+    watch.handlers.onEnd(deletedError)
+    expect(f.store.get(typed)).toMatchObject({ deleted: true, question: 'typed', sent: undefined })
+    expect(f.store.get(typed)!.card).toBeDefined()
+    expect(f.notify).toHaveBeenCalledOnce()
+    expect(f.store.ask(typed)).toBe(false)
+  })
+
+  it('replaces the chat above the composer, and asks first when its text is unsent', () => {
+    expect(f.store.openComposer({ agentId: 'agent', source: selectionSource })).toBe(true)
+    const first = f.store.forComposer('agent')!.id
+    f.store.setQuestion(first, 'typed')
+    const onOpened = vi.fn()
+    expect(f.store.openComposer({ agentId: 'agent', source: selectionSource, question: 'next', onOpened })).toBe(false)
+    expect(f.store.forComposer('agent')!.id).toBe(first)
+    expect(onOpened).not.toHaveBeenCalled()
+    f.store.discardText(first)
+    expect(onOpened).toHaveBeenCalledOnce()
+    expect(f.store.get(first)).toBeUndefined()
+    expect(f.store.forComposer('agent')!.sent!.request.question).toBe('next')
+    expect(f.store.forComposer('other')).toBeUndefined()
+  })
+
+  it('watches a chat while the tab or a card shows it', async () => {
+    const release = f.store.observe('worker', 'saved')
+    expect(f.openWatches()).toHaveLength(1)
+    expect(f.store.get('saved')!.source).toBeUndefined()
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot('saved', selectionSource, { id: 't', state: SideChatTurnState.RUNNING }))
+    expect(f.store.get('saved')).toMatchObject({ source: { excerpt: 'selected' }, workspaceId: 'ws-saved' })
+
+    f.store.openSaved('worker', 'saved', { kind: 'code' })
+    expect(f.openWatches()).toHaveLength(1)
+    f.store.close('saved')
+    f.openWatches()[0]!.handlers.onEvent(sideChatDelta('t', 'more'))
+    expect(f.store.get('saved')!.chat!.turns[0]!.answer).toBe('more')
+
+    release()
+    release()
+    expect(f.openWatches()).toHaveLength(0)
+    expect(f.store.get('saved')).toBeUndefined()
+  })
+
+  it.each([
+    ['typed text', async (f: SideChatsFixture) => f.store.setQuestion('saved', 'typed')],
+    ['a question without an answer', async (f: SideChatsFixture) => {
+      f.store.setQuestion('saved', 'typed')
+      f.store.ask('saved')
+      await failQuestion(f, lostError)
+    }],
+    ['an open comment', async (f: SideChatsFixture) => f.store.setCommentDraft('saved', { turnId: 't', body: 'typed', attachments: [] })],
+  ])('keeps %s after the tab released the chat', async (_name, write) => {
+    const release = f.store.observe('worker', 'saved')
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot('saved', selectionSource, { id: 't' }))
+    await write(f)
+    release()
+    expect(f.openWatches()).toHaveLength(0)
+    expect(hasUnsentText(f.store.get('saved')!)).toBe(true)
+    f.store.observe('worker', 'saved')
+    expect(f.openWatches()).toHaveLength(1)
+  })
+
+  it('shows a card only in the workspace where it opened', () => {
+    f.store.openSaved('worker', 'saved', { kind: 'floating', anchorRect: undefined, dialog: undefined })
+    f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot('saved', selectionSource, { id: 't' }))
+    expect(f.store.floating().map(item => item.id)).toEqual(['saved'])
+    f.setWorkspaceId('ws-2')
+    expect(f.store.floating()).toEqual([])
+    expect(f.store.get('saved')).toBeDefined()
+    f.setWorkspaceId('ws-1')
+    expect(f.store.floating()).toHaveLength(1)
+  })
+
+  it('orders the floating cards, and finds the cards of a file', () => {
+    const placement = { kind: 'floating' as const, anchorRect: undefined, dialog: undefined }
+    const low = f.store.open({ source: selectionSource, placement })
+    const high = f.store.open({ source: selectionSource, placement })
+    expect(f.store.floating().map(item => item.id)).toEqual([low, high])
+    f.store.raise(low)
+    expect(f.store.floating().map(item => item.id)).toEqual([high, low])
+    f.store.move(low, { left: 4, top: 5 })
+    expect(f.store.get(low)!.card!.placement).toMatchObject({ position: { left: 4, top: 5 } })
+
+    const inFile = f.store.open({ source: selectionSource, placement: { kind: 'code' } })
+    expect(f.store.forFile('worker', () => true).map(item => item.id)).toEqual([inFile])
+    expect(f.store.forFile('worker', () => false)).toEqual([])
+    expect(f.store.forFile('worker-2', () => true)).toEqual([])
+  })
+
+  it('forgets everything when the account ends', async () => {
+    const id = await askedChat(f)
+    f.store.setQuestion(id, 'typed')
+    f.openWatches()[0]!.handlers.onEnd(lostError)
+    f.store.clearAll()
+    expect(f.store.get(id)).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(f.watches).toHaveLength(1)
+  })
+})

@@ -3,7 +3,7 @@ title: "终端"
 description: "在标签页中打开 shell，一键在标签页上方显示 Quake 终端，重新启动已结束的 shell，并选择 LeapMux 提供的 shell。"
 type: docs
 weight: 9
-source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
+source_blob: e3b6a331358bf4500adbf24e4254b2610c02035a
 ---
 
 终端标签页在智能体所在的机器上运行 shell。本页介绍如何打开终端、如何一键在标签页上方显示 shell，以及 shell 结束时会发生什么。
@@ -59,6 +59,14 @@ Quake 终端是位于面板中的 shell，该面板会滑出并覆盖在标签�
 - **滚动：**\ 使用鼠标滚轮，或按 `⌥PageUp` 和 `⌥PageDown` / `Alt+PageUp` 和 `Alt+PageDown`。终端保留最近的 1,000 行。
 - **重命名标签页：**\ 双击其名称。当程序设置窗口标题时，只有标签页的工具提示会显示该标题。
 - **字体和颜色：**\ 在 **Preferences → Terminal** 中设置文本大小和背景，在 **Preferences → Appearance** 中设置颜色主题。
+
+用鼠标选中文本时，选中内容旁边会打开一个小工具栏：
+
+- **Quote** 和 **Paste into Chat** 将文本以代码块的形式添加到您要发给智能体的消息草稿中。
+- **Comment** 针对该文本编写[评论草稿](/docs/guides/review-a-change/)。可以将它与其他评论一起发送。
+- **Ask in Side Chat…** 在[侧边聊天](/docs/agents/chat/#ask-in-a-side-chat)中就该文本提问。
+
+该工具栏需要使用鼠标，因为终端不支持用手指选择文本。某些程序（例如 `vim`）可以自行读取鼠标操作。在 Windows 和 Linux 上，按住 `Shift` 即可在此类程序中选择文本。在 macOS 上，程序读取鼠标操作时无法选择文本。
 
 {{< screenshot src="terminal-pane" alt="终端标签页，以彩色显示 git status 和 go test 的输出" caption="文件差异旁边的终端标签页。" >}}
 

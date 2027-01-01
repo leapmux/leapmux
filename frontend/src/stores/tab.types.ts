@@ -358,6 +358,11 @@ export interface UsageTab extends BaseTab {
   type: TabType.USAGE
 }
 
+/** The list of the saved side chats of every online Worker. */
+export interface SideChatsTab extends BaseTab {
+  type: TabType.SIDE_CHATS
+}
+
 /**
  * BROWSER tab. One browser session that its Worker runs: a Chromium browser
  * context with one or more pages. The live page reaches the pane through the
@@ -385,7 +390,7 @@ export interface BrowserTab extends BaseTab {
  * Discriminated union of every tab kind. Narrow with `switch (tab.type)`
  * or the per-kind guards below.
  */
-export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactGroupTab | ArtifactsTab | BrowserTab | UsageTab
+export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactGroupTab | ArtifactsTab | BrowserTab | UsageTab | SideChatsTab
 
 export function isAgentTab(t: Tab): t is AgentTab {
   return t.type === TabType.AGENT
@@ -421,6 +426,11 @@ export function isBrowserTab(t: Tab): t is BrowserTab {
 export function isUsageTab(t: Tab): t is UsageTab {
   return t.type === TabType.USAGE
 }
+
+export function isSideChatsTab(t: Tab): t is SideChatsTab {
+  return t.type === TabType.SIDE_CHATS
+}
+
 /** The tab kinds that show saved artifacts. The Hub confirms their close before the Worker releases what they show. */
 export type ArtifactViewerTabType = TabType.ARTIFACT | TabType.ARTIFACT_GROUP
 
@@ -456,7 +466,7 @@ export function isArtifactViewerTab(t: Tab): t is ArtifactTab | ArtifactGroupTab
  * releases its saved reference. The UI blocks tab closes in archived workspaces.
  */
 export function isPayloadBackedTabType(type: TabType): boolean {
-  return type === TabType.FILE || type === TabType.IMAGE || isArtifactViewerTabType(type) || type === TabType.ARTIFACTS || type === TabType.BROWSER || type === TabType.USAGE
+  return type === TabType.FILE || type === TabType.IMAGE || isArtifactViewerTabType(type) || type === TabType.ARTIFACTS || type === TabType.BROWSER || type === TabType.USAGE || type === TabType.SIDE_CHATS
 }
 
 export interface AgentRestartAction {

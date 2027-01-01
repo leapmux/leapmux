@@ -12,7 +12,21 @@ import "leapmux/v1/git.proto";
 // an E2EE channel.
 service WorkerAgentService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
-  rpc AskSideQuestion(AskSideQuestionRequest) returns (stream AskSideQuestionChunk) {
+  rpc AskSideChat(AskSideChatRequest) returns (AskSideChatResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  // Sends a snapshot first, then the changes of the running turn, and a new
+  // snapshot when a turn starts or ends. Ending the watch never stops a turn.
+  rpc WatchSideChat(WatchSideChatRequest) returns (stream SideChatEvent) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc ListSideChats(ListSideChatsRequest) returns (ListSideChatsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc StopSideChat(StopSideChatRequest) returns (StopSideChatResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  rpc DeleteSideChat(DeleteSideChatRequest) returns (DeleteSideChatResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
   rpc FailoverAgent(FailoverAgentRequest) returns (FailoverAgentResponse) {
@@ -2206,25 +2220,128 @@ message LaunchDefaults {
   LaunchDefault opened_by_agents = 2;
   LaunchDefault new_automations = 3;
 }
-message AskSideQuestionRequest {
-  string agent_id = 1;
-  string question = 2;
-  uint32 timeout_seconds = 3; // Optional; default 90, max 300.
+enum SideChatSourceKind {
+  SIDE_CHAT_SOURCE_KIND_UNSPECIFIED = 0;
+  SIDE_CHAT_SOURCE_KIND_BTW = 1;
+  SIDE_CHAT_SOURCE_KIND_GOAL = 2;
+  SIDE_CHAT_SOURCE_KIND_BROWSER_ELEMENT = 3;
+  SIDE_CHAT_SOURCE_KIND_SELECTION = 4; // A selection that no anchor can describe.
 }
 
-message AskSideQuestionChunk {
-  oneof payload {
-    string text_delta = 1;
-    AskSideQuestionDone done = 2;
+message SideChatUnanchoredSource {
+  SideChatSourceKind kind = 1;
+  string label = 2; // E.g. "/btw in Retry jitter" or "Goal of Retry jitter".
+}
+
+message SideChatSource {
+  oneof subject {
+    ReviewCommentAnchor anchor = 1;
+    SideChatUnanchoredSource unanchored = 2;
+  }
+  string worker_id = 3;           // The Worker of the source. Empty for /btw.
+  string excerpt = 4;             // The quoted text, at most 65536 bytes.
+  bool excerpt_truncated = 5;     // The client cut the text at the limit.
+  string base_ref = 6;            // The base branch of the file viewer, for a merge base. Empty: the default base.
+}
+
+enum SideChatTurnState {
+  SIDE_CHAT_TURN_STATE_UNSPECIFIED = 0;
+  SIDE_CHAT_TURN_STATE_RUNNING = 1;
+  SIDE_CHAT_TURN_STATE_ANSWERED = 2;
+  SIDE_CHAT_TURN_STATE_FAILED = 3;
+  SIDE_CHAT_TURN_STATE_STOPPED = 4;
+}
+
+message SideChatTurn {
+  string id = 1;
+  string agent_id = 2;
+  string agent_title = 3;
+  AgentProvider agent_provider = 4;
+  string model = 5;
+  string question = 6;
+  string answer = 7; // The partial text while the turn runs, and after a failure or a stop.
+  SideChatTurnState state = 8;
+  string failure = 9; // A sentence for the user. Set only with FAILED.
+  int64 asked_at_ms = 10;
+  uint64 duration_ms = 11; // 0 while the turn runs.
+}
+
+message SideChat {
+  string id = 1;
+  string workspace_id = 2;
+  SideChatSource source = 3;
+  repeated SideChatTurn turns = 4; // Oldest first.
+  int64 created_at_ms = 5;
+  int64 last_asked_at_ms = 6;
+}
+
+message SideChatCreation {
+  string workspace_id = 1;
+  SideChatSource source = 2;
+}
+
+message AskSideChatRequest {
+  string chat_id = 1;           // The client generates it.
+  string turn_id = 2;           // The client generates it. The idempotency key.
+  string agent_id = 3;          // The agent whose settings the helper uses.
+  string question = 4;          // 1 to 16384 bytes.
+  uint32 timeout_seconds = 5;   // Optional; default 90, max 300.
+  SideChatCreation create = 6;  // Set for the first question only.
+}
+
+// The turn exists. WatchSideChat delivers its state.
+message AskSideChatResponse {}
+
+message WatchSideChatRequest {
+  string chat_id = 1;
+}
+
+message SideChatEvent {
+  oneof event {
+    SideChat snapshot = 1;
+    SideChatTextDelta text_delta = 2;
   }
 }
 
-message AskSideQuestionDone {
-  string full_text = 1;
-  AgentProvider provider = 2;
-  string model = 3;
-  uint64 duration_ms = 4;
+message SideChatTextDelta {
+  string turn_id = 1;
+  string text = 2;
 }
+
+message SideChatSummary {
+  string id = 1;
+  string workspace_id = 2;
+  SideChatSource source = 3;     // Without the excerpt and the quote fields of the anchor.
+  string first_question = 4;
+  int64 last_asked_at_ms = 5;
+  uint32 turn_count = 6;
+  SideChatTurnState last_turn_state = 7;
+}
+
+message ListSideChatsRequest {
+  string workspace_id = 1; // Empty lists every workspace.
+  string query = 2;
+  int32 limit = 3;         // See contracts/pagination.json.
+  string cursor = 4;
+}
+
+message ListSideChatsResponse {
+  repeated SideChatSummary chats = 1; // Newest question first.
+  string next_cursor = 2;
+}
+
+message StopSideChatRequest {
+  string chat_id = 1;
+  string turn_id = 2;
+}
+
+message StopSideChatResponse {}
+
+message DeleteSideChatRequest {
+  string chat_id = 1;
+}
+
+message DeleteSideChatResponse {}
 
 message FailoverAgentRequest {
   string agent_id = 1;

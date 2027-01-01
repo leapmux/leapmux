@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 77e500fe005979cffe5ae28f3ea00e374b21d50b
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -263,6 +263,10 @@ LeapMux 新建的文件夹，用于在仓库之外进行试验。关闭标签页
 ### Shared memory（共享记忆） {#shared-memory}
 
 您的所有智能体都会读取的事实和指令，无论智能体来自哪个厂商。一个事实就是一个条目。您的每台机器都保存完整的共享记忆。请参阅[共享记忆与角色](/docs/workspace/shared-memory/)。
+
+### Side chat（侧边聊天） {#side-chat}
+
+向智能体提出的、不会进入其对话的问题，以及相应的回答和追问。请参阅[在侧边聊天中提问](/docs/agents/chat/#ask-in-a-side-chat)。
 
 ### Snapshot（快照） {#snapshot}
 

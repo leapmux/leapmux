@@ -537,6 +537,12 @@ func showReviewLocator(s *session, loc, rest string, workers []string) (any, err
 		if idx := strings.LastIndexByte(after, ':'); idx > 0 {
 			commentID = after[idx+1:]
 		}
+	case strings.HasPrefix(rest, "terminal:"):
+		// review:terminal:<terminal_id>:<comment_id>
+		after := strings.TrimPrefix(rest, "terminal:")
+		if idx := strings.LastIndexByte(after, ':'); idx > 0 {
+			commentID = after[idx+1:]
+		}
 	case strings.Contains(rest, ":"):
 		// review:<repo_root>:<file_path>[:<line>]
 		rem := rest

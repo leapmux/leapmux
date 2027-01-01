@@ -3,7 +3,7 @@ title: "與代理程式聊天"
 description: "向程式開發代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
 type: docs
 weight: 2
-source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
+source_blob: 856e25f4cb571b434c53dad14f39b4e2fe35ce9d
 ---
 
 本頁說明如何向代理程式傳送訊息與檔案、如何停止代理程式、如何檢視其工作內容，以及如何變更其設定。
@@ -26,15 +26,44 @@ composer 是聊天下方的訊息輸入框。輸入訊息，然後按 `⌘Enter`
 
 您也可以在代理程式工作時傳送訊息。如需代理程式何時讀取該訊息的說明，請參閱[訊息排隊、排程傳送與引導代理程式](/docs/agents/input-queue/)。
 
-## 透過唯讀工作階段提問 {#ask-a-side-question}
+## 在側邊聊天中提問 {#ask-in-a-side-chat}
 
-在 composer 中輸入 `/btw <question>` 並傳送，也可以按一下 composer 下方的 **/btw**。如果代理程式正在工作，目前的回合會繼續。回答會在 composer 上方的面板中逐步顯示。按一下 **Copy** 可以複製回答，按一下 **Insert into Draft** 可以將回答加入目前的草稿，按一下 **Dismiss** 可以關閉面板。
+側邊聊天可以回答問題，而不會變更對話。代理程式會繼續目前的回合，您的問題與回答都不會進入代理程式的對話記錄或輸入佇列。
 
-Worker 會另外啟動一個唯讀輔助工作階段，問題與回答都不會進入對話記錄或輸入佇列。每個支援的代理程式都會以可用的最嚴格唯讀、Plan、Ask 或非持續性設定執行，且 Worker 會拒絕輔助工作階段發出的所有核准要求。除了 Hermes 以外，所有支援的代理程式（包括使用 OAuth 或 API 金鑰的 Claude Code）皆支援此功能。Hermes 不支援此功能，因為 Hermes 連線至共用的 daemon 閘道，而非隔離的輔助工作階段。
+1. 選取您不了解的內容：聊天中的文字、檔案或差異中的行、artifact 的一部分，或終端機中的輸出。
+2. 在隨即出現的小型工具列中，按一下 **Ask in Side Chat…**。選取內容旁會開啟一張卡片。在檔案或差異中，卡片會在選取的行下方開啟。
+3. 輸入問題，然後按一下 **Ask**。您可以在回答下方繼續追問。
 
-{{< screenshot src="side-question" alt="composer 上方的提問面板，顯示逐步傳回的回答，以及 Copy、Insert into Draft 與 Dismiss 按鈕。" >}}
+若要不選取任何內容，直接針對代理程式的工作提問，請在該代理程式的 composer 中輸入 `/btw <question>` 並傳送，或按一下 composer 下方的 **/btw**。此時，卡片會在 composer 上方開啟。訊息的選單、工作階段目標的選單，以及[所選頁面元素](/docs/workspace/browser/#ask-about-an-element)的方塊也提供 **Ask in Side Chat…**。
 
-Worker 的擁有者也可以執行 `leapmux agent btw <agent> "<question>"`。
+{{< screenshot src="side-chat" alt="代理程式正在工作，其 composer 上方有一個側邊聊天，顯示問題、回答，以及用來複製回答與將回答貼到聊天中的按鈕。" >}}
+
+每個回答下方都有下列按鈕：
+
+- **Copy** 會將回答複製到剪貼簿。
+- **Paste into Chat** 會將回答加入 composer 中您的訊息草稿。
+- **Add as Comment** 會針對您選取的文字建立[評論草稿](/docs/guides/review-a-change/)。您可以在儲存前修改評論。未選取內容的側邊聊天（例如透過 `/btw` 開啟的側邊聊天）沒有此按鈕。
+
+只有在您關閉卡片時，卡片才會關閉。若要移動浮動的卡片，請拖曳卡片的標題。關閉卡片、切換分頁或重新載入頁面後，回答仍會繼續產生。
+
+### 再次找到側邊聊天 {#find-a-side-chat-again}
+
+在分頁列的 **+** 選單中選取 **Side Chats**。此分頁會列出所有線上 Worker 中屬於此工作空間的側邊聊天，最近提問的排在最前面。若要查看所有工作空間的側邊聊天，請選取 **All**。選取其中一個側邊聊天，即可閱讀、追問或刪除。按一下 **Show in File**、**Show in Chat**、**Show Artifact** 或 **Show Terminal**，即可前往問題所針對的位置。
+
+{{< screenshot src="side-chats-tab" alt="Side Chats 分頁。左側的清單顯示一個問題及其檔案與行號。右側顯示對話、Show in File 按鈕，以及用來追問的輸入欄位。" >}}
+
+Worker 會在最後一次提問後將側邊聊天保留 30 天，然後刪除。檔案中開啟的卡片屬於該檔案的其中一個版本。當您查看其他版本時，檔案下方的列會顯示 **1 side chat in another version**。按一下該處的 **Show**，即可返回原本的版本。
+
+### 由誰回答 {#who-answers}
+
+卡片中的 **Ask:** 會顯示負責回答的代理程式。在 composer 上方的卡片中，一律由該 composer 所屬的代理程式回答。LeapMux 會為每個問題另外啟動該代理程式的唯讀工作階段。該工作階段會取得該代理程式最近的訊息。如果您選取了文字，該工作階段也會取得選取的文字及其前後的行。該工作階段會使用代理程式支援的最嚴格唯讀設定，且 Worker 會拒絕該工作階段發出的所有核准要求。
+
+- 您可以在 **Ask:** 中選取其他代理程式。只有保存該側邊聊天的 Worker 上的代理程式，才能回答追問。
+- 如果代理程式與檔案位於不同的 Worker 上，代理程式會取得選取的文字，但不會取得其前後的行。
+- Hermes 無法回答，因為 Hermes 在共用的閘道中執行，而不是在自己的工作階段中執行。
+- 一個側邊聊天最多可以有 50 個問題，一個 Worker 最多同時回答 4 個問題。
+
+在命令列中，Worker 的擁有者可以執行 `leapmux agent btw <agent> "<question>"`。
 
 ## 附加檔案 {#attach-files}
 

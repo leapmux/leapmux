@@ -1,0 +1,110 @@
+package service
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+)
+
+func TestSideQuerySinkOriginalFallbackAndTranscriptScope(t *testing.T) {
+	t.Parallel()
+	sink := newSideQuerySink(nil, nil)
+
+	// Non-streamed result text in content.Original populates answer; is_error fails turn.
+	require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{
+		Original:   []byte(`{"type":"result","result":"fallback answer"}`),
+		Completion: agent.MessageCompletionComplete,
+	}, agent.SpanInfo{}))
+	progress := sink.progress()
+	assert.Equal(t, sideQueryProgress{text: "fallback answer", settled: true}, progress)
+
+	errSink := newSideQuerySink(nil, nil)
+	require.NoError(t, errSink.PersistTurnEnd(agent.MessageContent{
+		Original:   []byte(`{"type":"result","is_error":true,"result":"boom"}`),
+		Completion: agent.MessageCompletionComplete,
+	}, agent.SpanInfo{}))
+	assert.Equal(t, sideQueryProgress{settled: true, failed: true}, errSink.progress())
+
+	// TranscriptScopeFor preserves captured writer and WriteReceipt, and supports Historical/Goal facets.
+	outer := agent.NewProbeProviderServices()
+	receipt := agent.NewTranscriptWriteReceipt()
+	captured := agent.CaptureTranscript(outer, agent.MessageContent{Original: []byte("orig")}, agent.SpanInfo{})
+	scope, err := sink.TranscriptScopeFor(captured)
+	require.NoError(t, err)
+	nested, err := scope.CaptureTranscript(agent.MessageContent{Original: []byte("child"), WriteReceipt: receipt}, agent.SpanInfo{})
+	require.NoError(t, err)
+	assert.Equal(t, outer, nested.TranscriptWriter())
+	assert.Same(t, receipt, nested.FrozenContent().WriteReceipt)
+
+	histScope, err := sink.HistoricalTranscriptScopeFor(captured)
+	require.NoError(t, err)
+	require.NotNil(t, histScope)
+	goalWriter, err := sink.GoalWriterFor(captured)
+	require.NoError(t, err)
+	require.NoError(t, goalWriter.ClearGoal())
+}
+
+// Some providers send the answer as a message and stream no text.
+func TestSideQuerySinkTakesTheAnswerFromTheLastMessage(t *testing.T) {
+	t.Parallel()
+	plugin := testRegistry.Plugin(v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	message := func(text string) agent.MessageContent {
+		return agent.MessageContent{Original: []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"` + text + `"}]}}`)}
+	}
+	end := agent.MessageContent{Completion: agent.MessageCompletionComplete}
+	sent := func(t *testing.T, sink *sideQuerySink, source v1.MessageSource, text string) {
+		t.Helper()
+		require.NoError(t, sink.PersistMessage(source, message(text), agent.SpanInfo{}))
+	}
+	const fromAgent, fromUser = v1.MessageSource_MESSAGE_SOURCE_AGENT, v1.MessageSource_MESSAGE_SOURCE_USER
+
+	t.Run("without deltas", func(t *testing.T) {
+		t.Parallel()
+		sink := newSideQuerySink(plugin, nil)
+		sent(t, sink, fromAgent, "I look at the file.")
+		sent(t, sink, fromAgent, "It waits for the jitter.")
+		sent(t, sink, fromUser, "not an answer")
+		require.NoError(t, sink.PersistTurnEndUnpublished(end, agent.SpanInfo{}))
+		assert.Equal(t, sideQueryProgress{text: "It waits for the jitter.", settled: true}, sink.progress())
+		sent(t, sink, fromAgent, "too late")
+		assert.Equal(t, "It waits for the jitter.", sink.progress().text)
+	})
+
+	t.Run("the deltas win", func(t *testing.T) {
+		t.Parallel()
+		sink := newSideQuerySink(plugin, nil)
+		sink.appendText("streamed")
+		sent(t, sink, fromAgent, "message")
+		require.NoError(t, sink.PersistTurnEnd(end, agent.SpanInfo{}))
+		assert.Equal(t, "streamed", sink.progress().text)
+	})
+}
+
+func TestSideChatSinkReportsOverflowAsFailure(t *testing.T) {
+	t.Parallel()
+	complete := agent.MessageContent{Completion: agent.MessageCompletionComplete}
+	overflow := strings.Repeat("x", maxSideChatAnswerBytes+1)
+
+	t.Run("in the final frame", func(t *testing.T) {
+		t.Parallel()
+		sink := newSideQuerySink(nil, nil)
+		final := complete
+		final.Original = []byte(`{"type":"result","result":"` + overflow + `"}`)
+		require.NoError(t, sink.PersistTurnEnd(final, agent.SpanInfo{}))
+		assert.Equal(t, sideQueryProgress{settled: true, failed: true, overflow: true}, sink.progress(), "an answer over the limit must not look like an empty answer")
+	})
+
+	t.Run("in the stream", func(t *testing.T) {
+		t.Parallel()
+		sink := newSideQuerySink(nil, nil)
+		sink.appendText("The start of the answer. ")
+		sink.appendText(overflow)
+		require.NoError(t, sink.PersistTurnEnd(complete, agent.SpanInfo{}))
+		assert.Equal(t, sideQueryProgress{text: "The start of the answer. ", settled: true, failed: true, overflow: true}, sink.progress(), "a cut answer must not look complete")
+	})
+}

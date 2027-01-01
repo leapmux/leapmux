@@ -3,7 +3,7 @@ title: "Suche"
 description: "Durchsuchen Sie Chats, Code, Artefakte, Gedächtnis, Kommentarentwürfe und Automatisierungen auf Ihren Rechnern oder suchen Sie Text in geöffneten Tabs."
 type: docs
 weight: 15
-source_blob: aff4816d176226e7cb51bc1a0d0c97b7a65f4e97
+source_blob: f0273b73a899f176cd786451ada28114e2d50f3b
 ---
 
 LeapMux indiziert Ihre Chats, Ihre Artefakte und Ihren Workspace-Code auf jedem Worker und durchsucht das gemeinsame Gedächtnis, Kommentarentwürfe und Automatisierungen direkt auf jedem Worker. Diese Seite erklärt, wie Sie die globale Suche öffnen, das Such-Panel neben Ihren Kacheln andocken, Text in einem einzelnen Tab suchen, Suchfilter schreiben und die lokalen Indizes verwalten.
@@ -19,7 +19,7 @@ Sie können **Global Search** auch auf zwei anderen Wegen öffnen:
 
 **Global Search** startet im Bereich **This workspace**. Wechseln Sie die Bereichsauswahl auf **Everywhere**, um alle Workspaces und alle Worker, die online sind, zu durchsuchen.
 
-- Verwenden Sie die Bereichs-Tabs (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**), um sich auf eine Ergebnisart zu konzentrieren. **Chats** umfasst auch frühere Failover-Versuche geöffneter Tabs mit der Kennzeichnung **Earlier attempt**, und **Reviews** findet Kommentarentwürfe in Dateien, Diffs, Zitaten, Artefakten, Chats sowie Dateinamen von Anhängen.
+- Verwenden Sie die Bereichs-Tabs (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**), um sich auf eine Ergebnisart zu konzentrieren. **Chats** umfasst auch frühere Failover-Versuche geöffneter Tabs mit der Kennzeichnung **Earlier attempt**, und **Reviews** findet Kommentarentwürfe in Dateien, Diffs, Zitaten, Artefakten, Chats, Terminals sowie Dateinamen von Anhängen.
 - Filtern Sie über die Menüs neben der Bereichsauswahl nach Worker oder wechseln Sie zwischen **Best match** und **Newest**.
 - Bewegen Sie sich mit `↑` und `↓` durch die Ergebnisse und prüfen Sie den Vorschaubereich.
 - Drücken Sie `Enter`, um den ausgewählten Treffer zu öffnen. Drücken Sie `⌘Enter` / `Ctrl+Enter` oder klicken Sie auf **Dock Search**, um die Ergebnisse in ein angedocktes Panel neben Ihren Kacheln zu verschieben.

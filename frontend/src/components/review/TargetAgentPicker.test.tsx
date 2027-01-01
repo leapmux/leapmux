@@ -6,6 +6,7 @@ import { AgentActivityState, AgentProvider } from '~/generated/proto/leapmux/v1/
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { openMenu } from '~/test-support/menu'
+import { draftTargetPickerProps } from './draftTargetAgent'
 import { TargetAgentPicker } from './TargetAgentPicker'
 
 const AGENTS: TargetAgentOption[] = [
@@ -50,7 +51,7 @@ describe('TargetAgentPicker', () => {
     const { store, selectedId } = makeStore(AGENTS)
     render(() => (
       <DraftCommentsContext.Provider value={store}>
-        <TargetAgentPicker />
+        <TargetAgentPicker {...draftTargetPickerProps(store, () => undefined, () => undefined)} />
       </DraftCommentsContext.Provider>
     ))
 
@@ -69,7 +70,7 @@ describe('TargetAgentPicker', () => {
     const { store } = makeStore(AGENTS, ['Codex does not support PDF attachments.'])
     render(() => (
       <DraftCommentsContext.Provider value={store}>
-        <TargetAgentPicker />
+        <TargetAgentPicker {...draftTargetPickerProps(store, () => undefined, () => undefined)} />
       </DraftCommentsContext.Provider>
     ))
     expect(screen.getByTestId('target-agent-attachment-warning')).toBeInTheDocument()
@@ -79,11 +80,36 @@ describe('TargetAgentPicker', () => {
     const { store } = makeStore([])
     render(() => (
       <DraftCommentsContext.Provider value={store}>
-        <TargetAgentPicker />
+        <TargetAgentPicker {...draftTargetPickerProps(store, () => undefined, () => undefined)} />
       </DraftCommentsContext.Provider>
     ))
     const trigger = screen.getByTestId('target-agent-picker-trigger')
     expect(trigger).toBeDisabled()
     expect(trigger).toHaveTextContent('No writable agents')
+  })
+
+  it('shows what its host passes, without a draft comments store', () => {
+    const [value, setValue] = createSignal<string | undefined>('agent-2')
+    const [agents, setAgents] = createSignal(AGENTS)
+    render(() => (
+      <TargetAgentPicker
+        agents={agents()}
+        value={value()}
+        onChange={setValue}
+        prefix="Ask:"
+        emptyLabel="No agent"
+        disabledReason={agents().length === 0 ? 'No agent in this workspace supports side chats.' : undefined}
+      />
+    ))
+    const trigger = screen.getByTestId('target-agent-picker-trigger')
+    expect(trigger).toHaveTextContent('Ask:')
+    expect(trigger).toHaveTextContent('Codex')
+    expect(screen.queryByTestId('target-agent-attachment-warning')).not.toBeInTheDocument()
+    openMenu('target-agent-picker')
+    fireEvent.click(screen.getByTestId('target-agent-option-agent-1'))
+    expect(trigger).toHaveTextContent('Claude')
+    setAgents([])
+    expect(trigger).toBeDisabled()
+    expect(trigger).toHaveTextContent('No agent')
   })
 })

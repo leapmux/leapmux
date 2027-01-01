@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 77e500fe005979cffe5ae28f3ea00e374b21d50b
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -263,6 +263,10 @@ En su cuenta, una sesión es el inicio de sesión de un navegador, o el de LeapM
 ### Shared memory (memoria compartida) {#shared-memory}
 
 Los datos y las instrucciones que leen todos sus agentes, sea cual sea su proveedor. Cada dato es una entrada. Cada una de sus máquinas contiene la memoria completa. Consulte [Memoria compartida y roles](/docs/workspace/shared-memory/).
+
+### Side chat (chat paralelo) {#side-chat}
+
+Una pregunta a un agente que queda fuera de la conversación de ese agente, con la respuesta y las preguntas de seguimiento. Consulte [Preguntar en un chat paralelo](/docs/agents/chat/#ask-in-a-side-chat).
 
 ### Snapshot (instantánea) {#snapshot}
 

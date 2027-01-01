@@ -18,7 +18,7 @@ You can also open **Global Search** in two other ways:
 
 **Global Search** starts in the **This workspace** scope. Switch the scope pill to **Everywhere** to search across all workspaces and online Workers.
 
-- Use the domain tabs (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**) to focus on one kind of result. **Chats** includes earlier failover attempts of open tabs labeled **Earlier attempt**, and **Reviews** matches draft comments across files, diffs, quotes, artifacts, chats, and attachment filenames.
+- Use the domain tabs (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**) to focus on one kind of result. **Chats** includes earlier failover attempts of open tabs labeled **Earlier attempt**, and **Reviews** matches draft comments across files, diffs, quotes, artifacts, chats, terminals, and attachment filenames.
 - Filter by Worker or switch between **Best match** and **Newest** with the menus beside the scope pill.
 - Use `↑` and `↓` to move through results and inspect the preview pane.
 - Press `Enter` to open the selected hit. Press `⌘Enter` / `Ctrl+Enter` or click **Dock Search** to move the results into a docked panel beside your tiles.

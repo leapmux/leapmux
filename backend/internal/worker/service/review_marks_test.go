@@ -1830,3 +1830,52 @@ func TestSaveReviewDraftCommentHelpers_RejectUnmintedOwner(t *testing.T) {
 	}, w)
 	assert.Equal(t, int32(codes.PermissionDenied), f.refusal(w).code)
 }
+
+func TestReviewDraftComments_TerminalAnchor(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	save := func(comment *leapmuxv1.ReviewDraftComment) *testResponseWriter {
+		return f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{Comment: comment})
+	}
+	comment := func(edit func(*leapmuxv1.ReviewDraftComment, *leapmuxv1.TerminalAnchor)) *leapmuxv1.ReviewDraftComment {
+		anchor := &leapmuxv1.TerminalAnchor{TerminalId: "term-1", TerminalTitle: "Build", WorkingDir: "/gone", LineCount: 2}
+		draft := &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-1", Body: "Why does this fail?", QuotedHunk: "FAIL\nexit 1",
+			Anchor: &leapmuxv1.ReviewCommentAnchor{Target: &leapmuxv1.ReviewCommentAnchor_Terminal{Terminal: anchor}},
+		}
+		if edit != nil {
+			edit(draft, anchor)
+		}
+		return draft
+	}
+
+	saved := decodeResponse(t, save(comment(nil)), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+	assert.True(t, proto.Equal(comment(nil).GetAnchor(), saved.GetAnchor()), "the Worker never resolves working_dir")
+	edited := comment(func(draft *leapmuxv1.ReviewDraftComment, anchor *leapmuxv1.TerminalAnchor) {
+		draft.Id = saved.GetId()
+		draft.Body = "Changed."
+		anchor.TerminalTitle = "Tests"
+		anchor.LineCount = 1
+	})
+	decodeResponse(t, save(edited), &leapmuxv1.SaveReviewDraftCommentResponse{})
+	listed := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, &leapmuxv1.ListReviewDraftCommentsRequest{WorkspaceId: "ws-1"}), &leapmuxv1.ListReviewDraftCommentsResponse{}).GetComments()
+	require.Len(t, listed, 1)
+	assert.Equal(t, "Changed.", listed[0].GetBody())
+	assert.Equal(t, "FAIL\nexit 1", listed[0].GetQuotedHunk())
+	assert.True(t, proto.Equal(edited.GetAnchor(), listed[0].GetAnchor()))
+
+	for name, edit := range map[string]func(*leapmuxv1.ReviewDraftComment, *leapmuxv1.TerminalAnchor){
+		"no workspace":       func(d *leapmuxv1.ReviewDraftComment, _ *leapmuxv1.TerminalAnchor) { d.WorkspaceId = "" },
+		"no selected text":   func(d *leapmuxv1.ReviewDraftComment, _ *leapmuxv1.TerminalAnchor) { d.QuotedHunk = "" },
+		"no ID":              func(_ *leapmuxv1.ReviewDraftComment, a *leapmuxv1.TerminalAnchor) { a.TerminalId = "" },
+		"no title":           func(_ *leapmuxv1.ReviewDraftComment, a *leapmuxv1.TerminalAnchor) { a.TerminalTitle = "" },
+		"no lines":           func(_ *leapmuxv1.ReviewDraftComment, a *leapmuxv1.TerminalAnchor) { a.LineCount = 0 },
+		"negative lines":     func(_ *leapmuxv1.ReviewDraftComment, a *leapmuxv1.TerminalAnchor) { a.LineCount = -1 },
+		"NUL in the ID":      func(_ *leapmuxv1.ReviewDraftComment, a *leapmuxv1.TerminalAnchor) { a.TerminalId = "a\x00" },
+		"NUL in the title":   func(_ *leapmuxv1.ReviewDraftComment, a *leapmuxv1.TerminalAnchor) { a.TerminalTitle = "a\x00" },
+		"NUL in the folder":  func(_ *leapmuxv1.ReviewDraftComment, a *leapmuxv1.TerminalAnchor) { a.WorkingDir = "a\x00" },
+		"NUL in the excerpt": func(d *leapmuxv1.ReviewDraftComment, _ *leapmuxv1.TerminalAnchor) { d.QuotedHunk = "a\x00" },
+	} {
+		assert.Equal(t, codeInvalidArgument, f.refusal(save(comment(edit))).code, name)
+	}
+}

@@ -1010,6 +1010,15 @@ message ChatMessageAnchor {
   string quote_suffix = 7;
 }
 
+// TerminalAnchor has no quote fields, because the output of a terminal scrolls
+// away. The selected text is in ReviewDraftComment.quoted_hunk.
+message TerminalAnchor {
+  string terminal_id = 1;
+  string terminal_title = 2;
+  string working_dir = 3; // Display context. Never used to read a file.
+  int32 line_count = 4; // Lines of the selected text, >= 1.
+}
+
 message ReviewCommentAnchor {
   oneof target {
     FileDiffAnchor file_diff = 1;
@@ -1017,6 +1026,7 @@ message ReviewCommentAnchor {
     FileQuoteAnchor file_quote = 3;
     ArtifactAnchor artifact = 4;
     ChatMessageAnchor chat_message = 5;
+    TerminalAnchor terminal = 6;
   }
 }
 

@@ -1,11 +1,12 @@
 import type { Component } from 'solid-js'
 import type { FileReview } from './fileReview'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
-import { createMemo, Show, useContext } from 'solid-js'
+import { createMemo, For, Show, useContext } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { getDraftSendDisabledReason, sendDraftsWithToast } from '~/components/review/draftCommentActions'
+import { draftTargetPickerProps } from '~/components/review/draftTargetAgent'
 import { TargetAgentPicker } from '~/components/review/TargetAgentPicker'
 import { pluralize } from '~/lib/plural'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
@@ -20,6 +21,15 @@ export interface ReviewCommentsBarProps {
   onSinceLastReviewChange: (shown: boolean) => void
   onOpenDraftsDrawer?: (() => void) | undefined
   draftsDrawerOpen?: boolean | undefined
+  /** The open side chats of this file that no line shows. */
+  hiddenSideChats?: readonly HiddenSideChats[] | undefined
+}
+
+export interface HiddenSideChats {
+  count: number
+  /** Where they are, such as "in another version". */
+  where: string
+  onShow: () => void
 }
 
 /** Slim single-row review footer below `FileViewer`: branch review summary, Since Last Review toggle, Drafts drawer link, Target Agent Picker, and Send button. */
@@ -69,6 +79,14 @@ export const ReviewCommentsBar: Component<ReviewCommentsBarProps> = (props) => {
           {text => <ClippedText text={text()} class={styles.summary} testId="review-summary" />}
         </Show>
         <div class={styles.controls}>
+          <For each={props.hiddenSideChats}>
+            {hidden => (
+              <span class={styles.sideChats} data-testid="review-hidden-side-chats">
+                <span>{`${pluralize(hidden.count, 'side chat')} ${hidden.where}`}</span>
+                <button type="button" class="outline small" aria-label="Show Side Chat" data-testid="review-show-side-chat" onClick={() => hidden.onShow()}>Show</button>
+              </span>
+            )}
+          </For>
           <Show when={props.review?.state() === 'changed'}>
             <Tooltip text={props.review!.disabledReason() ?? 'Show what changed since you viewed this file.'}>
               <button
@@ -99,7 +117,7 @@ export const ReviewCommentsBar: Component<ReviewCommentsBarProps> = (props) => {
           </Show>
           <Show when={draftCount() > 0}>
             <TargetAgentPicker
-              source={source()}
+              {...draftTargetPickerProps(draftComments, source, () => undefined)}
               disabled={props.workspaceArchived || draftComments?.sending()}
               testId="review-target-agent"
             />

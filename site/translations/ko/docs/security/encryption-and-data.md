@@ -3,7 +3,7 @@ title: "암호화와 데이터"
 description: "LeapMux가 Hub, Worker, 브라우저에 저장하는 데이터, 그중 암호화하는 것, 키 파일을 보호하는 방법, 키를 교체하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: fdce946509838703157214bf0f68522c36732ebd
+source_blob: 0cca0ac9b92461919b75dee64593e0386a701ac9
 ---
 
 이 페이지에서는 LeapMux가 디스크에 저장하는 데이터의 목록과 각 데이터를 보호하는 방법, 그리고 Hub의 키를 바꾸는 방법을 설명합니다. Hub를 거쳐 전송되는 데이터에 대해서는 [신뢰 모델](/docs/security/trust-model/)을 참고하세요.
@@ -53,11 +53,13 @@ Hub는 비밀번호를 Argon2id로 해시한 다음 그 해시를 암호화합�
 
 | 데이터 | 파일 | 보호 |
 | --- | --- | --- |
-| 대화, 터미널 출력, 아티팩트, 워크트리 기록, 사용량, SSH 컴퓨터 목록, **모든** 워크스페이스의 제목, 공유 메모리 전체 | 데이터 디렉터리의 `worker.db` | 암호화하지 않습니다. Worker의 계정만 파일을 읽을 수 있습니다(모드 `0600`). |
+| 대화, 사이드 채팅(선택한 텍스트 포함), 터미널 출력, 아티팩트, 워크트리 기록, 사용량, SSH 컴퓨터 목록, **모든** 워크스페이스의 제목, 공유 메모리 전체 | 데이터 디렉터리의 `worker.db` | 암호화하지 않습니다. Worker의 계정만 파일을 읽을 수 있습니다(모드 `0600`). |
 | Worker의 키와 Hub 자격 증명 | 데이터 디렉터리의 `credentials.json` | 암호화하지 않으며, 모드는 `0600`입니다. 비밀번호처럼 다루세요. |
 | 위와 같은 시크릿(등록이 완료되지 않은 동안) | 상태 디렉터리의 `pending-registration.json` | 암호화하지 않으며, 모드는 `0600`입니다. 등록이 완료되거나 Hub가 등록을 거부하면 LeapMux가 파일을 삭제합니다. |
 
-대화와 터미널 출력에는 소스 코드와 비밀번호가 들어 있을 수 있습니다. 모든 Worker에서 운영체제의 디스크 암호화를 켜세요. [메모리와 제목이 저장되는 위치](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)에서 설명하듯이, 모든 Worker에는 계정 전체의 제목과 공유 메모리도 저장됩니다.
+Worker는 마지막 질문 후 30일이 지나면 사이드 채팅을 삭제합니다.
+
+대화, 사이드 채팅, 터미널 출력에는 소스 코드와 비밀번호가 들어 있을 수 있습니다. 모든 Worker에서 운영체제의 디스크 암호화를 켜세요. [메모리와 제목이 저장되는 위치](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)에서 설명하듯이, 모든 Worker에는 계정 전체의 제목과 공유 메모리도 저장됩니다.
 
 LeapMux가 SSH로 연결해 Worker를 시작한 컴퓨터는 같은 파일을 `~/.local/share/leapmux/ssh-worker/` 아래에 저장합니다. SSH 컴퓨터 목록에는 주소, 옵션, 키 파일의 경로가 있습니다. 이 목록에는 개인 키, 암호 문구(passphrase), 비밀번호가 전혀 저장되지 않습니다.
 

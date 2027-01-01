@@ -1072,6 +1072,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
           {open => (
             <BrowserPickPopover
               pick={open.pick}
+              workerId={props.workerId}
               anchor={() => pickAnchor(open.pick.box)}
               boundAgentId={props.boundAgentId}
               directory={props.agents}

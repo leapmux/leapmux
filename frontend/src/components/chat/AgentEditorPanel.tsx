@@ -9,6 +9,7 @@ import type { EditorInsert } from './markdownEditor/editorRefHandlers'
 import type { EditorFocusRequest, MarkdownEditorAttachments } from './markdownEditor/MarkdownEditor'
 import type { ProviderSettingChangeHandler } from './providerSettings'
 import type { BeginQueueEdit } from './queueEditSession'
+import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { WorkingTreeInfo } from '~/components/common/WorkingTree'
 import type { BranchMenuActions } from '~/components/workspace/branchActions'
 import type { AgentInfo, AgentInputProcessRecovery, AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -27,15 +28,18 @@ import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import SendHorizontal from 'lucide-solid/icons/send-horizontal'
 import Square from 'lucide-solid/icons/square'
-import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { dismissPopoversInSubtree } from '~/components/common/dismissPopovers'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
+import { openBtwSideChat } from '~/components/sidechat/btwSideChat'
+import { SideChatCard } from '~/components/sidechat/SideChatCard'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentActivityState, AgentInputQueuePauseReason, AgentInputState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
@@ -50,6 +54,7 @@ import { validRecovery } from '~/models/agentInputRecovery'
 import { registerEditorRef } from '~/stores/editorRef.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
 import { repoGitView } from '~/stores/repoGit'
+import { SideChatsContext } from '~/stores/sideChats.store'
 import { optionValuesFromGroups } from '~/stores/tab.helpers'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { hideInNarrowComposer } from '~/styles/shared.css'
@@ -86,7 +91,6 @@ import {
   optionGroup,
   selectedModelContextWindow,
 } from './settingsGroups'
-import { askSideQuestion, SideQuestionPopover } from './SideQuestionPopover'
 import { TurnRetryOfferBanner } from './TurnRetryOfferBanner'
 import { useChatAttachments } from './useChatAttachments'
 import { useEditorMinHeight } from './useEditorMinHeight'
@@ -287,10 +291,8 @@ const AgentInputQueuePauseButton: Component<{
 }
 
 export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
-  const [sideQuestion, setSideQuestion] = createSignal<{ question: string }>()
   const [previousAttempt, setPreviousAttempt] = createSignal<{ agentId: string, workerId: string }>()
   createEffect(on(() => [props.agentId, props.active] as const, () => {
-    setSideQuestion(undefined)
     setPreviousAttempt(undefined)
   }, { defer: true }))
 
@@ -549,6 +551,20 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   // it; `controlResponseHandling` saves and restores it per request instance.
   const answerState = createControlAnswerState()
 
+  const sideChats = useContext(SideChatsContext)
+  const agentTitle = () => props.tabTitle?.(props.agentId) || agentProviderLabel(props.agent?.agentProvider)
+  const openSideChat = (question = '', onOpened?: () => void): boolean => {
+    const workerId = props.agent?.workerId
+    if (!sideChats || !workerId)
+      return false
+    return openBtwSideChat(sideChats, {
+      agentId: props.agentId,
+      agentTitle: agentTitle(),
+      workerId,
+      workingDir: props.agent?.workingDir,
+    }, question, onOpened)
+  }
+
   // Editor content ref for programmatic get/set of editor markdown.
   let editorContentRef: EditorContentRef | undefined
   let editorFocusFn: (() => void) | undefined
@@ -615,16 +631,24 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       const command = content.trim()
       const sideCommand = /^\/btw(?=\s|$)/.test(command)
       if (sideCommand && !queueEdit.activeEditingInput() && !ctrl.activeControlRequest()) {
-        if (!props.agent?.supportsSideQuestion) {
-          showWarnToast('Read-only side questions are unavailable for this agent.')
+        if (!sideChats || !props.agent?.supportsSideQuestion) {
+          showWarnToast('Side chats are unavailable for this agent.')
           return false
         }
         if (fileAttachments?.length || hasPendingAttachmentReads(untrack(queueEdit.attachmentDraftKey))) {
-          showWarnToast('Remove the attachments before asking a side question.')
+          showWarnToast('Remove the attachments before asking in a side chat.')
           return false
         }
-        setSideQuestion({ question: command.slice('/btw'.length).trim() })
-        return true
+        // The command leaves the composer only when the side chat is open. With unsent text in the chat before,
+        // that is after the user agreed to discard it.
+        let sending = true
+        const clearLater = () => {
+          if (!sending && editorContentRef?.get().trim() === command)
+            editorContentRef.set('')
+        }
+        const opened = openSideChat(command.slice('/btw'.length).trim(), clearLater)
+        sending = false
+        return opened
       }
       if (!scheduleHydrated())
         return false
@@ -709,6 +733,17 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   const canInsertSideAnswer = () => active()
     && !ctrl.activeControlRequest() && !editingInput()
     && activeDraftKey() === props.agentId && documentDraftKey() === props.agentId
+  /** An answer goes only into the message draft of this agent, and never into an answer or a queued message. */
+  const sideAnswerDestination = (): SelectionDestination | undefined => canInsertSideAnswer()
+    ? {
+        title: agentTitle(),
+        formatSourcePath: path => path,
+        insert: (text) => {
+          const draft = editorContentRef?.get()
+          return editorContentRef?.set(draft ? `${draft}\n\n${text}` : text) !== false
+        },
+      }
+    : undefined
   const drainPendingQueueEdit = (key: string | null) => {
     if (!key)
       return
@@ -983,10 +1018,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           ? 'queue-edit'
           : 'message'),
       openCharacterPicker: mode => openPicker?.(mode),
-      openSideQuestion: (question = '') => {
-        if (props.agent?.supportsSideQuestion && !editingInput() && !ctrl.activeControlRequest())
-          setSideQuestion({ question })
-      },
       writable: () => !disabled()
         && ctrl.editorPurpose() !== 'none'
         && (!ctrl.activeControlRequest() || (answerState.ready() && !answerState.responsePending())),
@@ -1182,39 +1213,11 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           recoveryRequired={recoveryRequired()}
           onFailover={props.onFailover}
         />
-        <Show when={props.agent?.workerId}>
-          {workerId => (
-            <Show when={sideQuestion()} keyed>
-              {request => (
-                <SideQuestionPopover
-                  initialQuestion={request.question}
-                  ask={askSideQuestion(workerId(), props.agentId)}
-                  canInsert={canInsertSideAnswer()}
-                  completion={{
-                    triggers: ['mention', 'emoji', 'character'],
-                    getTarget: () => ({
-                      workerId: props.agent?.workerId,
-                      agentId: props.agentId,
-                      workingDir: props.agent?.workingDir,
-                      additionalDirs: props.agent?.additionalDirs,
-                      provider: props.agent?.agentProvider,
-                      workspaceId: props.workspaceId,
-                      isDraft: false,
-                      allowClientBuiltins: false,
-                    }),
-                    active: () => active(),
-                    placement: 'above',
-                  }}
-                  onInsert={(text) => {
-                    if (!canInsertSideAnswer())
-                      return
-                    const draft = editorContentRef?.get()
-                    editorContentRef?.set(draft ? `${draft}\n\n${text}` : text)
-                  }}
-                  onDismiss={() => setSideQuestion(undefined)}
-                />
-              )}
-            </Show>
+        <Show when={sideChats?.forComposer(props.agentId)?.id} keyed>
+          {chatId => (
+            <ContextSelectionComposer.Provider value={sideAnswerDestination}>
+              <SideChatCard chatId={chatId} variant="composer" />
+            </ContextSelectionComposer.Provider>
           )}
         </Show>
         <TurnRetryOfferBanner
@@ -1641,8 +1644,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       </div>
       <Show when={preferences.showComposerStatusBar()}>
         <ComposerStatusBar
-          onAskSideQuestion={props.agent?.workerId && !editingInput() && !ctrl.activeControlRequest()
-            ? () => setSideQuestion({ question: '' })
+          onOpenSideChat={sideChats && props.agent?.workerId && !editingInput() && !ctrl.activeControlRequest()
+            ? () => openSideChat()
             : undefined}
           workingTree={workingTree()}
           optionValues={currentOptionValues()}
@@ -1674,6 +1677,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           <PreviousAttemptDialog
             agentId={attempt.agentId}
             workerId={attempt.workerId}
+            agentTitle={props.tabTitle?.(props.agentId)}
             workingDir={props.agent?.workingDir}
             onClose={() => setPreviousAttempt(undefined)}
           />

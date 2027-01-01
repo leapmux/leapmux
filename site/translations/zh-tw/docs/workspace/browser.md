@@ -3,7 +3,7 @@ title: "瀏覽器分頁"
 description: "在代理程式旁邊開啟實際運作的網頁，自行使用或觀看代理程式操作，針對頁面上的元素提問，並在代理程式需要時登入。"
 type: docs
 weight: 10
-source_blob: 4d8bc028c09072327184ded419204e63af3933bc
+source_blob: e01f7279a2898f607813f0e10d1f92082273d31c
 ---
 
 **瀏覽器分頁**會在代理程式旁邊顯示實際運作的網頁。您與代理程式共用該頁面：一方控制，另一方觀看。瀏覽器在代理程式所在的機器上執行，因此 `localhost` 就是該機器。代理程式的開發伺服器不需要通道即可開啟，在遠端機器上也一樣。
@@ -68,6 +68,8 @@ source_blob: 4d8bc028c09072327184ded419204e63af3933bc
 {{< screenshot src="browser-pick-popover" alt="已選取的 Save 按鈕上方的 Element 方塊，顯示按鈕的角色與名稱、原始檔與行號、按鈕的圖片、備註、To 選單與 Send 按鈕。" caption="方塊會顯示元素、原始碼位置與圖片。代理程式會收到這些內容與您的備註。" >}}
 
 代理程式也會收到頁面的位址、元素的樣式與 HTML，以及最近的錯誤。只有在代理程式接受圖片時，才會收到圖片。
+
+若要詢問該元素的相關問題，而不傳送訊息給代理程式，請按一下方塊頂端的 **Ask in Side Chat…**。方塊會關閉，您的備註則會成為問題。[側邊聊天](/docs/agents/chat/#ask-in-a-side-chat)不會收到圖片。
 
 若要顯示原始碼位置，頁面必須是開發組建，且部分框架需要外掛程式。請參閱[何時會顯示原始碼位置](/docs/guides/fix-a-page-element/#when-the-source-line-appears)。
 

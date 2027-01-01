@@ -35,7 +35,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PaneFindBar } from '~/components/common/PaneFindBar'
 import { PillGroup } from '~/components/common/PillGroup'
-import { SelectionCommentContext } from '~/components/common/selectionComment'
+import { SelectionActionsProvider } from '~/components/common/SelectionActionsProvider'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -43,6 +43,7 @@ import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
+import { useSideChatStarter } from '~/components/sidechat/sideChatStarter'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { copyTextToClipboard } from '~/lib/clipboard'
@@ -862,6 +863,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     if (props.focusedDraftCommentId && view() !== 'preview')
       setView('preview')
   })
+  const selectionSideChat = useSideChatStarter({ workerId: () => props.workerId, label: title })
   const selectionComment = createMemo((): SelectionComment | undefined => {
     if (!draftComments)
       return undefined
@@ -891,7 +893,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   }
 
   return (
-    <SelectionCommentContext.Provider value={selectionComment}>
+    <SelectionActionsProvider comment={selectionComment} sideChat={selectionSideChat}>
       <SelectionQuotePopover
         class={artifactReader}
         destination={quoteDestination()}
@@ -1206,7 +1208,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
           </div>
         </section>
       </SelectionQuotePopover>
-    </SelectionCommentContext.Provider>
+    </SelectionActionsProvider>
   )
 }
 

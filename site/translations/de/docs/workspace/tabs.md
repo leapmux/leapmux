@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
+source_blob: f5f2510f606cd4302e0f79fd894752736f583784
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -23,6 +23,7 @@ Tabs liegen in Kacheln. Eine Kachel ist ein rechteckiger Bereich des Fensters mi
 | Artifact Group (Artefakt-Gruppe) | [Ein Ordner mit zusammengehörigen Artefakten](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [Alle Ihre Artefakte](/docs/workspace/artifacts/) |
 | Usage (Nutzung) | [Tokens, Kosten und Limits](/docs/agents/usage/). Ein Workspace hat höchstens einen solchen Tab. |
+| Side Chats (Nebenchats) | [Ihre Fragen neben den Unterhaltungen Ihrer Agents](/docs/agents/chat/#find-a-side-chat-again). Ein Workspace hat höchstens einen solchen Tab. |
 
 ## Zwischen Tabs wechseln {#switch-between-tabs}
 
@@ -69,7 +70,7 @@ Sie können auch die [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find
 ### Was der Verlauf wiederherstellt {#what-history-restores}
 
 - **Workspaces, Tabs und Entwürfe:** Beim Vor- und Zurückgehen wechselt LeapMux zwischen Workspaces, öffnet Entwürfe und fokussiert den besuchten Tab. Wenn der Ziel-Tab bereits in einer anderen geteilten Kachel sichtbar ist, fokussiert LeapMux diese Kachel und hebt sie kurz mit einem Rahmen hervor.
-- **Positionen in Tabs:** Der Verlauf stellt Ihre Position innerhalb eines Tabs wieder her, einschließlich Scrollpositionen und Sprüngen im Chat, Positionen in Dateien (Pfade, ausgewählte Zeilen, Diffs und Scrollpositionen), Dateien in Artefakt-Gruppen sowie Nutzungsansichten. Um nur zu der Stelle zurückzukehren, an der Sie im aktuellen Chat zu springen begonnen haben, verwenden Sie **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
+- **Positionen in Tabs:** Der Verlauf stellt Ihre Position innerhalb eines Tabs wieder her, einschließlich Scrollpositionen und Sprüngen im Chat, Positionen in Dateien (Pfade, ausgewählte Zeilen, Diffs und Scrollpositionen), Dateien in Artefakt-Gruppen, Nutzungsansichten sowie des ausgewählten Nebenchats. Um nur zu der Stelle zurückzukehren, an der Sie im aktuellen Chat zu springen begonnen haben, verwenden Sie **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
 - **Browser-Tabs:** Solange ein [Browser-Tab](/docs/workspace/browser/) den Fokus hat, gehen Sie zuerst im eigenen Verlauf dieser Webseite zurück oder vor. Sobald die Seite den Anfang oder das Ende ihres Verlaufs erreicht, führt der nächste Schritt im LeapMux-Verlauf weiter.
 
 ### Lokal für jedes Fenster {#local-to-each-window}

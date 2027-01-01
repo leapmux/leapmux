@@ -140,6 +140,28 @@ func resolveGitBlobOID(ctx context.Context, repoRoot, spec string) (string, erro
 	return strings.TrimSpace(oid), nil
 }
 
+// gitFileSpec gives the object of a file at ref. It is empty for a reviewed version that does not exist.
+// An unknown ref is an error, because a fallback to HEAD would hide an enum value that this code does not
+// know yet.
+func (svc *Service) gitFileSpec(ctx context.Context, userID userid.UserID, repoRoot, relative string, ref leapmuxv1.GitFileRef, baseRef string) (string, error) {
+	switch ref {
+	case leapmuxv1.GitFileRef_GIT_FILE_REF_HEAD:
+		return "HEAD:" + relative, nil
+	case leapmuxv1.GitFileRef_GIT_FILE_REF_STAGED:
+		return ":0:" + relative, nil
+	case leapmuxv1.GitFileRef_GIT_FILE_REF_MERGE_BASE:
+		base, err := resolveMergeBase(ctx, repoRoot, baseRef)
+		if err != nil {
+			return "", err
+		}
+		return base.oid + ":" + relative, nil
+	case leapmuxv1.GitFileRef_GIT_FILE_REF_REVIEWED:
+		return svc.reviewedBlobSpec(ctx, userID, repoRoot, relative)
+	default:
+		return "", &rpcStatusError{code: codes.InvalidArgument, message: "ref is required"}
+	}
+}
+
 // readGitBlobRange reads the requested portion and the size of the blob that
 // spec identifies. It returns errGitBlobNotFound when spec gives no blob.
 //
@@ -499,33 +521,13 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
-		// Determine the object that git reads. Unspecified / unknown values
-		// reject explicitly — falling back to HEAD would mask a future
-		// enum addition that callers haven't been taught about yet.
-		var spec string
-		switch r.GetRef() {
-		case leapmuxv1.GitFileRef_GIT_FILE_REF_HEAD:
-			spec = "HEAD:" + relPath
-		case leapmuxv1.GitFileRef_GIT_FILE_REF_STAGED:
-			spec = ":0:" + relPath
-		case leapmuxv1.GitFileRef_GIT_FILE_REF_MERGE_BASE:
-			base, err := resolveMergeBase(ctx, repoRoot, r.GetBaseRef())
-			if err != nil {
-				sendStatusError(sender, err)
-				return
-			}
-			spec = base.oid + ":" + relPath
-		case leapmuxv1.GitFileRef_GIT_FILE_REF_REVIEWED:
-			if spec, err = svc.reviewedBlobSpec(ctx, caller, repoRoot, relPath); err != nil {
-				sendInternalError(sender, err.Error())
-				return
-			}
-			if spec == "" {
-				sendProtoResponse(sender, &leapmuxv1.ReadGitFileResponse{Path: absPath})
-				return
-			}
-		default:
-			sendInvalidArgument(sender, "ref is required")
+		spec, err := svc.gitFileSpec(ctx, caller.UserID, repoRoot, relPath, r.GetRef(), r.GetBaseRef())
+		if err != nil {
+			sendStatusError(sender, err)
+			return
+		}
+		if spec == "" {
+			sendProtoResponse(sender, &leapmuxv1.ReadGitFileResponse{Path: absPath})
 			return
 		}
 
@@ -2480,7 +2482,7 @@ func (svc *Service) readTabWorkingDir(ctx context.Context, tabType leapmuxv1.Tab
 			return "", fmt.Errorf("resolve tab payload working dir: %w", err)
 		}
 		return payload.GetWorkingDir(), nil
-	case leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_USAGE:
+	case leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 		return "", errNoTabWorkingDir
 	default:
 		return "", errors.New("unsupported tab type")

@@ -20,6 +20,8 @@ interface TranscriptWindow {
 export function PreviousAttemptDialog(props: {
   agentId: string
   workerId: string
+  /** The title of the agent of this attempt, for the source of a side chat. */
+  agentTitle?: string | undefined
   workingDir?: string | undefined
   targetSeq?: bigint | undefined
   targetMessageId?: string | undefined
@@ -168,6 +170,8 @@ export function PreviousAttemptDialog(props: {
                 messages={messages()}
                 messageContext={messageContext}
                 workingDir={props.workingDir}
+                sourceWorkerId={workerId}
+                tabTitle={id => id === agentId ? props.agentTitle : undefined}
                 onScrollApiReady={(api) => { setChatApi(api) }}
                 pagination={{
                   get hasOlderMessages() { return window().hasOlder && failed() === undefined },

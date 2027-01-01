@@ -29,15 +29,44 @@ The composer is the message box below the chat. Type your message, and press `�
 
 You can also send a message while the agent works. [Queue, Schedule, and Steer Messages](/docs/agents/input-queue/) explains when the agent reads it.
 
-## Ask a side question
+## Ask in a side chat
 
-Type `/btw <question>` in the composer and send it, or click **/btw** below the composer. The answer streams in a panel above the composer while the agent continues its turn. Click **Copy** to copy the answer, **Insert into Draft** to add it to the current draft, or **Dismiss** to close the panel.
+A side chat answers a question without a change to the conversation. The agent continues its turn, and your question and the answer stay out of its chat history and its input queue.
 
-The Worker starts a separate read-only helper session. It keeps the question and answer out of the chat history and input queue. Each supported agent runs with its strongest available read-only, plan, ask, or non-persistent settings, and the Worker denies any approval prompt from the helper session. Side questions work with all supported agents — including Claude Code with OAuth or API keys — except Hermes. Hermes is excluded because it connects to a shared daemon gateway rather than an isolated helper session.
+1. Select something that you do not understand: text in a chat, lines of a file or a diff, a part of an artifact, or output in a terminal.
+2. Click **Ask in Side Chat…** in the small toolbar that appears. A card opens beside the selection. In a file or a diff, the card opens below the selected lines.
+3. Write your question, and click **Ask**. Below the answer, you can ask a follow-up.
 
-{{< screenshot src="side-question" alt="The side question panel above the composer, with a streamed answer and the Copy, Insert into Draft, and Dismiss buttons." >}}
+To ask about the work of an agent without a selection, type `/btw <question>` in its composer and send it, or click **/btw** below the composer. The card then opens above the composer. The menu of a message, the menu of a session goal, and the box of a [picked page element](/docs/workspace/browser/#ask-about-an-element) also have **Ask in Side Chat…**.
 
-The Worker owner can also run `leapmux agent btw <agent> "<question>"`.
+{{< screenshot src="side-chat" alt="A side chat above the composer of an agent. It shows the question, the answer, and the buttons to copy the answer and to paste it into the chat, while the agent works." >}}
+
+Below each answer, you find these buttons:
+
+- **Copy** puts the answer on your clipboard.
+- **Paste into Chat** adds the answer to your draft message in the composer.
+- **Add as Comment** starts a [draft comment](/docs/guides/review-a-change/) on the text that you selected. You can change the comment before you save it. A side chat without a selection, such as one from `/btw`, does not have this button.
+
+The card closes only when you close it. Drag its title to move a card that floats. The answer continues when you close the card, switch tabs, or reload the page.
+
+### Find a side chat again
+
+Choose **Side Chats** in the **+** menu of the tab bar. The tab lists the side chats of this workspace from all online Workers, with the newest question first. To see the side chats of every workspace, choose **All**. Select a side chat to read it, to ask a follow-up, or to delete it. **Show in File**, **Show in Chat**, **Show Artifact**, or **Show Terminal** goes to the place that the question is about.
+
+{{< screenshot src="side-chats-tab" alt="The Side Chats tab. The list on the left shows one question with its file and lines. The right side shows the conversation, the Show in File button, and the field for a follow-up." >}}
+
+The Worker keeps a side chat for 30 days after its last question, and then deletes it. An open card in a file belongs to one version of the file. When you look at another version, the bar below the file shows **1 side chat in another version**. Click **Show** there to go back.
+
+### Who answers
+
+**Ask:** in the card shows the agent that answers. Above a composer, the agent of that composer always answers. LeapMux starts a separate, read-only session of the agent for each question. The session gets the recent messages of the agent. When you selected text, it also gets the text and the lines around it. It uses the strongest read-only setting that the agent has, and the Worker denies every approval prompt of it.
+
+- You can choose another agent in **Ask:**. Only an agent on the Worker that keeps the side chat can answer a follow-up.
+- An agent on another Worker than the file gets the selected text, but not the lines around it.
+- Hermes cannot answer, because it runs in a shared gateway and not in a session of its own.
+- One side chat can have at most 50 questions, and one Worker answers at most four questions at the same time.
+
+On the command line, the Worker owner can run `leapmux agent btw <agent> "<question>"`.
 
 ## Attach files
 

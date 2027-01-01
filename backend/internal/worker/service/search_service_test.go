@@ -329,6 +329,12 @@ func TestSearchService_Rev5_FiveAnchorReviewsAndAttachments(t *testing.T) {
 		VALUES ('att-1', 'c-art', 0, 'architecture-diagram.png', 'image/png', X'89504E47', 4)`)
 	require.NoError(t, err)
 
+	_, err = svc.DB.ExecContext(ctx, `
+		INSERT INTO review_draft_comments (
+			id, user_id, workspace_id, anchor_kind, terminal_id, terminal_title, terminal_line_count, quoted_hunk, body, created_at
+		) VALUES ('c-term', ?, 'ws-3', 6, 'term-1', 'Integration Build', 2, 'connection refused', 'start the database', ?)`, owner, now)
+	require.NoError(t, err)
+
 	runSearch := func(q, ws string) []*leapmuxv1.SearchHit {
 		w := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerSearchServiceSearchReviewsProcedure, &leapmuxv1.SearchReviewsRequest{
@@ -359,6 +365,15 @@ func TestSearchService_Rev5_FiveAnchorReviewsAndAttachments(t *testing.T) {
 	require.NotNil(t, chatHits[0].GetReview().GetAnchor().GetChatMessage())
 	assert.Equal(t, int64(7), chatHits[0].GetReview().GetAnchor().GetChatMessage().GetMessageSeq())
 
+	// Match by the title and by the selected text of a TERMINAL anchor.
+	for _, q := range []string{"Integration Build", "connection refused"} {
+		termHits := runSearch(q, "ws-3")
+		require.Len(t, termHits, 1, q)
+		assert.Equal(t, "Integration Build", termHits[0].GetTitle())
+		assert.Equal(t, "Terminal selection", termHits[0].GetSubtitle())
+		assert.Equal(t, "term-1", termHits[0].GetReview().GetAnchor().GetTerminal().GetTerminalId())
+	}
+
 	// Empty query with workspace filter returns all 4 ws-1 anchors (FILE_DIFF, FILE_LINES, FILE_QUOTE, ARTIFACT).
 	allWS1 := runSearch("", "ws-1")
 	assert.Len(t, allWS1, 4)
@@ -378,12 +393,12 @@ func TestSearchService_Rev5_FailoverPredecessorDefaultSearchAndExactIncludeClose
 		ID: "ag-old", WorkspaceID: "ws-old", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		WorkingDir: dataDir, Title: "Original Attempt", Options: "{}",
 	}))
-	seedSideQuestionCreation(t, svc, "ag-old", svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+	seedSideChatAgentCreation(t, svc, "ag-old", svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	require.NoError(t, svc.Queries.CreateAgent(ctx, gendb.CreateAgentParams{
 		ID: "ag-live", WorkspaceID: "ws-live", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 		WorkingDir: dataDir, Title: "Live Successor", Options: "{}",
 	}))
-	seedSideQuestionCreation(t, svc, "ag-live", svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+	seedSideChatAgentCreation(t, svc, "ag-live", svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	_, err := svc.DB.ExecContext(ctx, `
 		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
 		VALUES ('m-old-1', 'ag-old', 1, 's-old', ?, ?, 1, '2026-01-01T12:00:00.000Z')`,

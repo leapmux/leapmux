@@ -399,6 +399,24 @@ describe('SearchExperience and DockedSearchPanel', () => {
                       }),
                     },
                   }),
+                  create(SearchHitSchema, {
+                    domain: SearchDomain.REVIEW,
+                    hitId: 'review:c-term',
+                    workerId: 'w1',
+                    title: 'Terminal zsh',
+                    timestampMs: 1_400n,
+                    snippet: [create(SearchTextSegmentSchema, { text: 'predecessor needle output', matched: true })],
+                    target: {
+                      case: 'review',
+                      value: create(ReviewHitTargetSchema, {
+                        commentId: 'c-term',
+                        workspaceId: 'ws-1',
+                        anchor: create(ReviewCommentAnchorSchema, {
+                          target: { case: 'terminal', value: { terminalId: 't-1', terminalTitle: 'zsh', workingDir: '/repo', lineCount: 2 } },
+                        }),
+                      }),
+                    },
+                  }),
                 ],
               }),
             },
@@ -440,6 +458,11 @@ describe('SearchExperience and DockedSearchPanel', () => {
     fireEvent.click(reviewRow)
     expect(getByTestId('search-preview-review-anchor').textContent).toContain('Architecture Plan')
     expect(getByTestId('search-preview-review-attachments').textContent).toContain('diagram.png')
+
+    const terminalRow = rows.find(r => r.getAttribute('data-hit-id') === 'review:c-term')!
+    expect(terminalRow.textContent).toContain('Terminal review')
+    fireEvent.click(terminalRow)
+    expect(getByTestId('search-preview-review-anchor').textContent).toContain('Terminal zsh · 2 lines')
   })
 
   it('supports ArrowUp/ArrowDown, $mod+Enter docking, Aa/ab/.* toggles, all 7 domain tabs, 2-option scope PillGroup, and Previous/Next stepping', async () => {

@@ -62,7 +62,7 @@ export interface ComposerStatusBarProps {
    * truthiness memo below absorbs everything except an actual appear/disappear.
    */
   infoTrigger?: () => JSX.Element
-  onAskSideQuestion?: (() => void) | undefined
+  onOpenSideChat?: (() => void) | undefined
 }
 
 /** A group is present and offers at least one option. */
@@ -146,10 +146,10 @@ export function ComposerStatusBar(props: ComposerStatusBarProps): JSX.Element {
         </Show>
       </div>
       <div class={styles.statusBarRight}>
-        <Show when={props.onAskSideQuestion}>
-          <Tooltip text={props.agent?.supportsSideQuestion ? 'Ask a read-only side question' : 'Read-only side questions are unavailable for this agent.'}>
+        <Show when={props.onOpenSideChat}>
+          <Tooltip text={props.agent?.supportsSideQuestion ? 'Ask in a read-only side chat' : 'Side chats are unavailable for this agent.'}>
             <span>
-              <button type="button" class={styles.axisChip} data-testid="composer-btw" disabled={!props.agent?.supportsSideQuestion} onClick={() => props.onAskSideQuestion?.()}>/btw</button>
+              <button type="button" class={styles.axisChip} data-testid="composer-btw" disabled={!props.agent?.supportsSideQuestion} onClick={() => props.onOpenSideChat?.()}>/btw</button>
             </span>
           </Tooltip>
         </Show>

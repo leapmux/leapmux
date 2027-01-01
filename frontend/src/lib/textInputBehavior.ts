@@ -127,13 +127,15 @@ export const OPEN_DIALOG_SELECTOR = '[role="dialog"]:not([aria-hidden="true"]), 
 
 /**
  * The popovers that show beside the work and take no key from it: a tooltip, a
- * toast, and the toolbar of a selection. The `popover` attribute cannot tell
+ * toast, the toolbar of a selection, and a floating side chat. The selector must
+ * match the element with the `popover` attribute, and not a child of it. The `popover` attribute cannot tell
  * them from a menu, because a menu that a long press opens is `manual` too.
  */
 const PASSIVE_POPOVER_SELECTORS = [
   '[role="tooltip"]',
   '.toast-container',
   '[data-selection-toolbar]',
+  '[data-side-chat-card]',
 ]
 
 const OPEN_MENU_POPOVER_SELECTOR = `:popover-open${PASSIVE_POPOVER_SELECTORS.map(s => `:not(${s})`).join('')}`

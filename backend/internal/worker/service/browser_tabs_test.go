@@ -2239,7 +2239,7 @@ func TestBrowserBindingRefusesAnAgentWithReservedTeardown(t *testing.T) {
 	ctx := t.Context()
 	const agentID = "closing-agent"
 	seedAgent(t, svc, agentID)
-	seedSideQuestionCreation(t, svc, agentID, svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+	seedSideChatAgentCreation(t, svc, agentID, svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	existing := newTestWriter()
 	dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
 		registerBrowserRequest("existing-browser", browserTabPayload("", "", "")), existing)
@@ -2272,7 +2272,7 @@ func TestBrowserAssociationRechecksTeardownAtItsWrite(t *testing.T) {
 			ctx := testutil.DeadlineContext(t)
 			const agentID, tabID = "closing-agent", "browser-tab"
 			seedAgent(t, svc, agentID)
-			seedSideQuestionCreation(t, svc, agentID, svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+			seedSideChatAgentCreation(t, svc, agentID, svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
 			if operation == "bind" {
 				writer := newTestWriter()
 				dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,

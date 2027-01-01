@@ -104,6 +104,9 @@ function makeMockTerminalInstance(): TerminalInstance {
       dispose: () => {},
     })),
     onTitleChange: vi.fn(),
+    onSelectionChange: vi.fn(() => ({ dispose: () => {} })),
+    onRender: vi.fn(() => ({ dispose: () => {} })),
+    onResize: vi.fn(() => ({ dispose: () => {} })),
     onBell: vi.fn((cb: () => void) => {
       bellHandler = cb
     }),

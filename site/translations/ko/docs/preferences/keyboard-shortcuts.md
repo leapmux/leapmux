@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
+source_blob: b4b0a016048bc130f4b65166046f182a8a030bc3
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -117,6 +117,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | New Scratch Agent | Unbound | Unbound | [스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)가 선택된 상태로 런처를 엽니다. |
 | New Scratch Terminal | Unbound | Unbound | 같은 방식으로 터미널용 런처를 엽니다. |
 | New Automation… | Unbound | Unbound | 새 [자동화](/docs/automations/)를 만드는 양식을 엽니다. |
+| Open Side Chats | Unbound | Unbound | 내 [사이드 채팅](/docs/agents/chat/#find-a-side-chat-again) 목록을 엽니다. |
 | Open Memory | Unbound | Unbound | [공유 메모리](/docs/workspace/shared-memory/)를 엽니다. |
 | 메뉴, 검색, 대화 상자 닫기 | `Esc` | `Esc` | 한 번에 하나씩 닫습니다. 이 키는 바꿀 수 없습니다. |
 

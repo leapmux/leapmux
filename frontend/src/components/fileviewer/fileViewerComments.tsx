@@ -2,10 +2,11 @@ import type { Accessor, JSX } from 'solid-js'
 import type { FileCommentAnchorMeta } from './fileCommentTargets'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget, SelectionCommentTargetOf } from '~/components/common/selectionComment'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
-import { createMemo, Show, useContext } from 'solid-js'
+import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import { createMemo, For, Show, useContext } from 'solid-js'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { InlineCommentSlotGroup, InlineNewCommentCard } from '~/components/review/InlineCommentAnnotation'
+import { SideChatCard } from '~/components/sidechat/SideChatCard'
 import { createStableContext } from '~/lib/createStableContext'
 
 /**
@@ -30,10 +31,29 @@ export interface InlineComposerState<T extends SelectionCommentTarget = Selectio
 export type InlineDiffComposerState = InlineComposerState<SelectionCommentTargetOf<'fileDiff'>>
 export type InlineLinesComposerState = InlineComposerState<SelectionCommentTargetOf<'fileLines'>>
 
+/** An open side chat about lines of this file. */
+export interface FileSideChat {
+  readonly id: string
+  readonly anchor: ReviewCommentAnchor
+}
+
+/**
+ * Where a view put the card of a side chat.
+ *
+ * - `placed`: between the lines.
+ * - `missing`: this version has no such line.
+ * - `past`: the line is past the part that the viewer reads.
+ */
+export type SideChatPlace = 'placed' | 'missing' | 'past'
+
 /** Reactive draft-comment state provided once by `FileViewer` and consumed by leaf views. */
 export interface FileViewerComments {
   readonly workerId: Accessor<string | undefined>
   readonly draftComments: Accessor<readonly ReviewDraftComment[]>
+  /** The open side chats about the version that the view shows. */
+  readonly sideChats?: Accessor<readonly FileSideChat[]>
+  /** A mounted view tells where it put each of `sideChats`. An undefined map withdraws the answer. */
+  readonly reportSideChats?: ((view: string, places: ReadonlyMap<string, SideChatPlace> | undefined) => void) | undefined
   readonly activeDiffBase?: Accessor<string | undefined>
   readonly fileAnchorMeta?: Accessor<FileCommentAnchorMeta>
   readonly activeLinesComposer?: Accessor<InlineLinesComposerState | undefined>
@@ -48,11 +68,12 @@ export interface FileViewerComments {
 
 export const FileViewerCommentsContext = createStableContext<FileViewerComments | undefined>('fileviewer/comments')
 
-/** Renders one Pierre inline annotation slot containing saved comments and an optional new-comment composer. */
+/** Renders one Pierre inline annotation slot: the saved comments, the side chats, and an optional new-comment composer. */
 export function renderInlineAnnotationSlot<T extends SelectionCommentTarget>(opts: {
   slotName: string
   workerId: Accessor<string | undefined>
   comments: Accessor<readonly ReviewDraftComment[]>
+  sideChatIds: Accessor<readonly string[]>
   highlightedCommentId: Accessor<string | undefined>
   disabled: Accessor<boolean | undefined>
   activeComposer: Accessor<InlineComposerState<T> | undefined>
@@ -65,22 +86,25 @@ export function renderInlineAnnotationSlot<T extends SelectionCommentTarget>(opt
       highlightedCommentId={opts.highlightedCommentId()}
       disabled={opts.disabled()}
       composer={(
-        <Show when={opts.composerSlot() === opts.slotName ? opts.activeComposer() : undefined}>
-          {active => (
-            <InlineNewCommentCard
-              workerId={opts.workerId()}
-              target={active().target}
-              value={active().value()}
-              onChange={active().onChange}
-              attachments={active().attachments()}
-              onAttachmentsChange={active().onAttachmentsChange}
-              submitting={active().submitting()}
-              error={active().error()}
-              onSubmit={active().onSubmit}
-              onCancel={active().onCancel}
-            />
-          )}
-        </Show>
+        <>
+          <For each={opts.sideChatIds()}>{id => <SideChatCard chatId={id} variant="inline" />}</For>
+          <Show when={opts.composerSlot() === opts.slotName ? opts.activeComposer() : undefined}>
+            {active => (
+              <InlineNewCommentCard
+                workerId={opts.workerId()}
+                target={active().target}
+                value={active().value()}
+                onChange={active().onChange}
+                attachments={active().attachments()}
+                onAttachmentsChange={active().onAttachmentsChange}
+                submitting={active().submitting()}
+                error={active().error()}
+                onSubmit={active().onSubmit}
+                onCancel={active().onCancel}
+              />
+            )}
+          </Show>
+        </>
       )}
     />
   )

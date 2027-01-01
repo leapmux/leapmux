@@ -1,11 +1,13 @@
 import type { GoalAction, GoalSurface, SessionGoal } from '~/stores/chatGoal'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render } from '@solidjs/testing-library'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
-import { AgentGoalSchema, AgentGoalStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentGoalSchema, AgentGoalStatus, SideChatSourceKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { protoGoalToStore } from '~/stores/chatGoal'
+import { SideChatsContext } from '~/stores/sideChats.store'
 import { dangerMenuItem } from '~/styles/shared.css'
+import { sideChatsFixture } from '~/test-support/sideChats'
 import { GoalActionsMenu } from './GoalActionsMenu'
 
 function goal(over: Partial<SessionGoal> = {}): SessionGoal {
@@ -203,5 +205,26 @@ describe('unknown goal controls', () => {
     fireEvent.click(getByTestId('goal-action-clear'))
     expect(onAction).toHaveBeenCalledExactlyOnceWith('clear')
     expect(current.status).toBe('unknown')
+  })
+
+  it('asks about the goal in a side chat with the title of its agent', () => {
+    const f = sideChatsFixture()
+    onTestFinished(f.dispose)
+    const { getByTestId } = render(() => (
+      <ContextSelectionComposer.Provider value={() => undefined}>
+        <SideChatsContext.Provider value={f.store}>
+          <GoalActionsMenu goal={surface({ agentId: 'owner', agentTitle: 'Planner', workerId: 'worker' })} />
+        </SideChatsContext.Provider>
+      </ContextSelectionComposer.Provider>
+    ))
+    fireEvent.click(getByTestId('goal-actions-trigger'))
+    fireEvent.click(getByTestId('goal-reference-side-chat'))
+    const [chat] = f.store.floating()
+    expect(chat?.source).toMatchObject({
+      workerId: 'worker',
+      excerpt: 'every test passes',
+      subject: { case: 'unanchored', value: { kind: SideChatSourceKind.GOAL, label: 'Goal of Planner' } },
+    })
+    expect(f.resolve).toHaveBeenCalledWith(expect.objectContaining({ source: { workerId: 'worker', agentId: 'owner' } }))
   })
 })

@@ -682,7 +682,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		ID: agentID, WorkingDir: t.TempDir(), Title: "before",
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
-	seedSideQuestionCreation(t, svc, agentID, testTabOwner.String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+	seedSideChatAgentCreation(t, svc, agentID, testTabOwner.String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	require.NoError(t, svc.Queries.UpsertTerminal(ctx, db.UpsertTerminalParams{
 		ID: terminalID, WorkingDir: t.TempDir(), Title: "before",
 		Shell: testutil.TestShell(), Cols: 80, Rows: 24, Screen: []byte{},
@@ -709,7 +709,10 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		req    proto.Message
 	}{
 		{leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure, &leapmuxv1.FailoverAgentRequest{AgentId: agentID, RequestId: "failover-archived", TargetProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}},
-		{leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, &leapmuxv1.AskSideQuestionRequest{AgentId: agentID, Question: "what changed?"}},
+		{leapmuxv1connect.WorkerAgentServiceAskSideChatProcedure, &leapmuxv1.AskSideChatRequest{
+			ChatId: "chat-1", TurnId: "turn-1", AgentId: agentID, Question: "what changed?",
+			Create: &leapmuxv1.SideChatCreation{WorkspaceId: "ws-1", Source: btwSource()},
+		}},
 		{leapmuxv1connect.WorkerAgentServiceRenameAgentProcedure, &leapmuxv1.RenameAgentRequest{AgentId: agentID, Title: "after"}},
 		{leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)}},
 		{leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure, &leapmuxv1.RestartAgentRequest{AgentId: agentID}},
@@ -760,7 +763,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	for _, tc := range refused {
 		t.Run(tc.method, func(t *testing.T) {
 			w := newTestWriter()
-			if tc.method == leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure {
+			if tc.method == leapmuxv1connect.WorkerAgentServiceAskSideChatProcedure {
 				dispatchWithCaller(dispatcher, liveDirectOwner, tc.method, tc.req, w)
 			} else {
 				dispatch(dispatcher, tc.method, tc.req, w)
@@ -825,6 +828,8 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	// the agent/terminal guards.
 	unguarded := map[string]string{
 		leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:                            "creates a tab, so it addresses no archived one",
+		leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure:                         "only ends the answer of a side chat, which is no part of the workspace",
+		leapmuxv1connect.WorkerAgentServiceDeleteSideChatProcedure:                       "only removes a side chat, which is no part of the workspace",
 		leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure:         "refreshes Worker-wide provider option catalogs, not a tab or workspace",
 		leapmuxv1connect.WorkerAgentServiceDiagnoseAgentProviderProcedure:                "diagnoses Worker-wide agent installation and startup, not a tab or workspace",
 		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:                      "creates a tab, so it addresses no archived one",

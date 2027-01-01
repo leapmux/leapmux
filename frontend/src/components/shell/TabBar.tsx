@@ -14,6 +14,7 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import GitFork from 'lucide-solid/icons/git-fork'
 import Menu from 'lucide-solid/icons/menu'
+import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import PanelRight from 'lucide-solid/icons/panel-right'
 import Plus from 'lucide-solid/icons/plus'
@@ -88,6 +89,7 @@ interface TabBarNewTabProps {
   onNewAgentAdvanced?: () => void
   onNewTerminalAdvanced?: () => void
   onNewBrowser?: () => void
+  onOpenSideChats?: () => void
   onReopenClosedTab?: () => void
   canReopenClosedTab?: boolean
   /** The browser part of the target Worker's system info; see `NewTabMenuItems`. */
@@ -745,6 +747,21 @@ export const TabBar: Component<TabBarProps> = (props) => {
         onNewBrowser={() => props.newTab.onNewBrowser?.()}
         browserInfo={props.newTab.browserInfo}
       />
+      <Show when={props.newTab.onOpenSideChats}>
+        <hr />
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="menu-open-side-chats"
+          onClick={() => props.newTab.onOpenSideChats?.()}
+        >
+          <Icon icon={MessageCircleQuestionMark} size="sm" />
+          <DropdownMenuItemContent
+            label="Side Chats"
+            {...optionalProp('detail', getPrimaryShortcutHintText('app.openSideChats'))}
+          />
+        </button>
+      </Show>
       <Show when={props.newTab.onReopenClosedTab}>
         <hr />
         <button

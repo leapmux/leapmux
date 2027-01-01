@@ -1,6 +1,7 @@
 import type { LineAnnotation } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
+import type { SideChatPlace } from './fileViewerComments'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
@@ -102,6 +103,7 @@ export function TextFileView(props: {
   const draftCommentsStore = useContext(DraftCommentsContext)
   const overlayKey = `text-file:${createUniqueId()}`
   onCleanup(() => draftCommentsStore?.clearOverlayAnchors(overlayKey))
+  onCleanup(() => comments?.reportSideChats?.(overlayKey, undefined))
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
   const readContext: MarkdownRenderContext = { textSelectionActive }
   const decodedLines = createMemo((): NumberedFileLine[] => {
@@ -262,6 +264,28 @@ export function TextFileView(props: {
     props.onNavigationConsumed?.(target.nonce)
   })
 
+  /** Where each side chat about this version shows. */
+  const sideChatPlaces = createMemo(() => {
+    const places = new Map<string, SideChatPlace>()
+    const { lines: displayedLines, limited } = limitTextLinesForDisplay(lines())
+    const numbers = new Set<number>()
+    for (const line of displayedLines) {
+      if (line.num !== null)
+        numbers.add(line.num)
+    }
+    for (const { id, anchor } of comments?.sideChats?.() ?? []) {
+      // A selection in rendered Markdown or HTML has no line.
+      if (anchor.target.case !== 'fileLines')
+        continue
+      const { startLine, endLine } = anchor.target.value
+      places.set(id, numbers.has(endLine || startLine)
+        ? 'placed'
+        : props.isTruncated || limited ? 'past' : 'missing')
+    }
+    return places
+  })
+  createEffect(() => comments?.reportSideChats?.(overlayKey, sideChatPlaces()))
+
   const lineDraftsBySlot = createMemo(() => {
     const map = new Map<string, ReviewDraftComment[]>()
     const commented = new Set<number>()
@@ -312,6 +336,17 @@ export function TextFileView(props: {
       }
     }
 
+    const sideChats = new Map<string, string[]>()
+    for (const { id, anchor } of comments?.sideChats?.() ?? []) {
+      if (anchor.target.case !== 'fileLines' || sideChatPlaces().get(id) !== 'placed')
+        continue
+      const { startLine, endLine } = anchor.target.value
+      const slotName = registerSlot(endLine || startLine)
+      sideChats.set(slotName, [...sideChats.get(slotName) ?? [], id])
+      for (let l = startLine; l <= Math.max(startLine, endLine); l++)
+        commented.add(l)
+    }
+
     let composerSlot: string | undefined
     const composer = comments?.activeLinesComposer?.()
     if (composer) {
@@ -321,7 +356,7 @@ export function TextFileView(props: {
         composerSlot = registerSlot(lineNum)
     }
 
-    return { map, commented, annotations, composerSlot }
+    return { map, sideChats, commented, annotations, composerSlot }
   })
 
   createEffect(() => {
@@ -358,6 +393,7 @@ export function TextFileView(props: {
     slotName,
     workerId: () => comments?.workerId(),
     comments: () => lineDraftsBySlot().map.get(slotName) ?? [],
+    sideChatIds: () => lineDraftsBySlot().sideChats.get(slotName) ?? [],
     highlightedCommentId: () => comments?.highlightedCommentId?.(),
     disabled: () => comments?.disabled?.(),
     activeComposer: () => comments?.activeLinesComposer?.(),

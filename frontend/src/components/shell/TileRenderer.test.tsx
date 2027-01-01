@@ -65,6 +65,7 @@ import { fakeArtifactGroupWorker, fakeGroupId } from '~/test-support/artifactGro
 import { deferred, settle } from '~/test-support/async'
 import { reportChatViewportSize } from '~/test-support/chatViewRows'
 import { testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
+import { commentJump } from '~/test-support/fileReview'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { makeMessage, rawContent, wrapContent } from '~/test-support/messageFactory'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -502,7 +503,7 @@ interface RenderRendererOptions {
   openInSystemBrowser?: NonNullable<Parameters<typeof createTileRenderer>[0]['openInSystemBrowser']>
   onDirectInput?: NonNullable<Parameters<typeof createTileRenderer>[0]['onDirectInput']>
   storageAccount?: () => StorageAccount | null
-  draftCommentJump?: Parameters<typeof createTileRenderer>[0]['draftCommentJump']
+  reviewJump?: Parameters<typeof createTileRenderer>[0]['reviewJump']
   navigationHistory?: Parameters<typeof createTileRenderer>[0]['navigationHistory']
   fileSearchWindow?: Parameters<typeof createTileRenderer>[0]['fileSearchWindow']
   artifactSearchQuery?: Parameters<typeof createTileRenderer>[0]['artifactSearchQuery']
@@ -665,8 +666,8 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         isMobileLayout: options.isMobileLayout ?? (() => false),
         mobileOverlay: options.mobileOverlay ?? createMobileOverlayState(),
       },
-      ...(options.draftCommentJump
-        ? { draftCommentJump: options.draftCommentJump }
+      ...(options.reviewJump
+        ? { reviewJump: options.reviewJump }
         : {}),
       ...(options.fileSearchWindow
         ? { fileSearchWindow: options.fileSearchWindow }
@@ -6734,7 +6735,7 @@ describe('TileRenderer warm workspace isolation', () => {
 })
 
 describe('TileRenderer draft comment jump routing', () => {
-  it('routes file, artifact, and chat draftCommentJump intents only to matching panes and consumes them', async () => {
+  it('routes file, artifact, and chat reviewJump intents only to matching panes and consumes them', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
     s.addFile('file-a', tileId)
@@ -6754,7 +6755,7 @@ describe('TileRenderer draft comment jump routing', () => {
       hydrated: true,
     })
 
-    type ActiveJump = ReturnType<NonNullable<Parameters<typeof createTileRenderer>[0]['draftCommentJump']>['active']>
+    type ActiveJump = ReturnType<NonNullable<Parameters<typeof createTileRenderer>[0]['reviewJump']>['active']>
     const [activeJump, setActiveJump] = createSignal<ActiveJump>(undefined)
     const onConsumed = vi.fn((nonce: number) => {
       setActiveJump(prev => (prev?.nonce === nonce ? undefined : prev))
@@ -6772,14 +6773,14 @@ describe('TileRenderer draft comment jump routing', () => {
 
     let renderer!: ReturnType<typeof createTileRenderer>
     renderRenderer(s, tileId, {
-      draftCommentJump: { active: activeJump, onConsumed },
+      reviewJump: { active: activeJump, onConsumed },
       onRenderer: (r) => { renderer = r },
     })
 
     // 1. File anchors (fileDiff, fileLines, fileQuote) route only when workerId and resolvedFilePath match.
     s.selection.setActiveById(TabType.FILE, 'file-a')
     await screen.findByTestId('file-viewer')
-    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    expect(fileViewerState.props?.reviewJump).toBeUndefined()
 
     const fileDiffComment = create(ReviewDraftCommentSchema, {
       id: 'c-file-diff',
@@ -6802,17 +6803,17 @@ describe('TileRenderer draft comment jump routing', () => {
       },
     })
     // Mismatched workerId is ignored.
-    setActiveJump({ workerId: 'other-worker', resolvedFilePath: '/repo/file-a.ts', comment: fileDiffComment, nonce: 1 })
-    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    setActiveJump({ workerId: 'other-worker', resolvedFilePath: '/repo/file-a.ts', ...commentJump(fileDiffComment, 1) })
+    expect(fileViewerState.props?.reviewJump).toBeUndefined()
     // Mismatched file path is ignored.
-    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/other.ts', comment: fileDiffComment, nonce: 2 })
-    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/other.ts', ...commentJump(fileDiffComment, 2) })
+    expect(fileViewerState.props?.reviewJump).toBeUndefined()
     // Matching fileDiff routes and consumes.
-    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', comment: fileDiffComment, nonce: 3 })
-    expect(fileViewerState.props?.draftCommentJump).toEqual({ comment: fileDiffComment, nonce: 3 })
-    fileViewerState.props!.onDraftCommentJumpConsumed!(3)
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', ...commentJump(fileDiffComment, 3) })
+    expect(fileViewerState.props?.reviewJump).toEqual(commentJump(fileDiffComment, 3))
+    fileViewerState.props!.onReviewJumpConsumed!(3)
     expect(onConsumed).toHaveBeenCalledWith(3)
-    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    expect(fileViewerState.props?.reviewJump).toBeUndefined()
 
     // fileLines and fileQuote also route to FileViewer.
     const fileLinesComment = create(ReviewDraftCommentSchema, {
@@ -6826,8 +6827,8 @@ describe('TileRenderer draft comment jump routing', () => {
         },
       },
     })
-    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', comment: fileLinesComment, nonce: 4 })
-    expect(fileViewerState.props?.draftCommentJump).toEqual({ comment: fileLinesComment, nonce: 4 })
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', ...commentJump(fileLinesComment, 4) })
+    expect(fileViewerState.props?.reviewJump).toEqual(commentJump(fileLinesComment, 4))
 
     const fileQuoteComment = create(ReviewDraftCommentSchema, {
       id: 'c-file-quote',
@@ -6840,15 +6841,15 @@ describe('TileRenderer draft comment jump routing', () => {
         },
       },
     })
-    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', comment: fileQuoteComment, nonce: 5 })
-    expect(fileViewerState.props?.draftCommentJump).toEqual({ comment: fileQuoteComment, nonce: 5 })
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', ...commentJump(fileQuoteComment, 5) })
+    expect(fileViewerState.props?.reviewJump).toEqual(commentJump(fileQuoteComment, 5))
 
     // 2. Artifact anchor routes only when workerId, artifactId, and revisionId match.
     s.selection.setActiveById(TabType.ARTIFACT, 'art-tab-1')
     await screen.findByTestId('artifact-reader')
     expect(artifactViewState.props?.focusedDraftCommentId).toBeUndefined()
     // File anchor does not route into ArtifactTabView.
-    expect(fileViewerState.props?.draftCommentJump?.nonce).toBe(5)
+    expect(fileViewerState.props?.reviewJump?.nonce).toBe(5)
 
     const artifactComment = create(ReviewDraftCommentSchema, {
       id: 'c-art',
@@ -6870,7 +6871,7 @@ describe('TileRenderer draft comment jump routing', () => {
     // Mismatched revision is ignored.
     setActiveJump({
       workerId: 'worker-1',
-      comment: create(ReviewDraftCommentSchema, {
+      ...commentJump(create(ReviewDraftCommentSchema, {
         id: 'c-art-rev2',
         workspaceId: s.workspaceId,
         body: 'Check table row',
@@ -6886,18 +6887,17 @@ describe('TileRenderer draft comment jump routing', () => {
             },
           },
         },
-      }),
-      nonce: 6,
+      }), 6),
     })
     expect(artifactViewState.props?.focusedDraftCommentId).toBeUndefined()
-    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    expect(fileViewerState.props?.reviewJump).toBeUndefined()
 
     // Mismatched worker is ignored.
-    setActiveJump({ workerId: 'other-worker', comment: artifactComment, nonce: 7 })
+    setActiveJump({ workerId: 'other-worker', ...commentJump(artifactComment, 7) })
     expect(artifactViewState.props?.focusedDraftCommentId).toBeUndefined()
 
     // Matching artifact routes and consumes.
-    setActiveJump({ workerId: 'worker-1', comment: artifactComment, nonce: 8 })
+    setActiveJump({ workerId: 'worker-1', ...commentJump(artifactComment, 8) })
     expect(artifactViewState.props?.focusedDraftCommentId).toBe('c-art')
     artifactViewState.props!.onFocusedDraftCommentHandled!()
     expect(onConsumed).toHaveBeenCalledWith(8)
@@ -6919,7 +6919,7 @@ describe('TileRenderer draft comment jump routing', () => {
         },
       },
     })
-    setActiveJump({ workerId: 'worker-1', comment: otherChatComment, nonce: 9 })
+    setActiveJump({ workerId: 'worker-1', ...commentJump(otherChatComment, 9) })
     expect(chatViewState.props?.focusedDraftCommentId).toBeUndefined()
 
     const chatComment = create(ReviewDraftCommentSchema, {
@@ -6933,7 +6933,7 @@ describe('TileRenderer draft comment jump routing', () => {
         },
       },
     })
-    setActiveJump({ workerId: 'worker-1', comment: chatComment, nonce: 10 })
+    setActiveJump({ workerId: 'worker-1', ...commentJump(chatComment, 10) })
     expect(chatViewState.props?.focusedDraftCommentId).toBe('c-chat-a')
     chatViewState.props!.onFocusedDraftCommentHandled!()
     expect(onConsumed).toHaveBeenCalledWith(10)

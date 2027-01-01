@@ -269,6 +269,14 @@ export interface MessageBubbleHost {
   requestRowDrawn?: ((identity: MessageSpanIdentity) => boolean) | undefined
 }
 
+/** Starts a side chat about one message. */
+export interface MessageSideChat {
+  /** The agent that answers, for the tooltip. */
+  agentTitle: string | undefined
+  /** `element` is inside the message, and its rectangle places the card. */
+  ask: (text: string, element: Element) => void
+}
+
 interface MessageBubbleProps {
   message: AgentChatMessage
   /**
@@ -284,6 +292,8 @@ interface MessageBubbleProps {
   workingDir?: string | undefined
   homeDir?: string | undefined
   selectionDestination?: SelectionDestination | undefined
+  /** Asks about the whole message. Absent when no agent can answer, and for a message without a sequence. */
+  sideChat?: MessageSideChat | undefined
   /** Lifted state and lookups owned by the parent ChatView. */
   host?: MessageBubbleHost
   /** Hidden premeasurement pass: keep layout structure, skip interactive/expensive chrome. */
@@ -903,6 +913,16 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
         ? {
             onReply: () => insert(true),
             onPaste: () => insert(false),
+          }
+        : {}),
+      ...(quotableText() && props.sideChat && !props.premeasureMode
+        ? {
+            onAskSideChat: () => {
+              const text = quotableText()
+              if (text && contentRef)
+                props.sideChat?.ask(text, contentRef)
+            },
+            sideChatAgentTitle: props.sideChat.agentTitle,
           }
         : {}),
       ...(proseText()

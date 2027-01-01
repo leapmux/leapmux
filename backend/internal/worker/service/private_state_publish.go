@@ -911,6 +911,9 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 	case *leapmuxv1.WorkerStateUpdate_ReviewChanged:
 		// The review is the work of the user, so it wakes no agent.
 		return caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ) && len(caller.Agents) == 0
+	case *leapmuxv1.WorkerStateUpdate_SideChatChanged:
+		// A side chat belongs to the user, so it wakes no agent.
+		return caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ) && len(caller.Agents) == 0
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRegistered:
 		tabType, err := tabPayloadType(v.TabPayloadRegistered.GetPayload())
 		if err != nil {

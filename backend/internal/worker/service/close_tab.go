@@ -189,13 +189,15 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 			sendFailedPrecondition(sender, "the tab type does not match its stored payload")
 			return
 		}
-		if tabType == leapmuxv1.TabType_TAB_TYPE_IMAGE || tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS || tabType == leapmuxv1.TabType_TAB_TYPE_USAGE {
+		if tabType == leapmuxv1.TabType_TAB_TYPE_IMAGE || tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS || tabType == leapmuxv1.TabType_TAB_TYPE_USAGE || tabType == leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS {
 			if action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED && action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP {
 				switch tabType {
 				case leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 					sendInvalidArgument(sender, "artifacts tab close does not remove a worktree")
 				case leapmuxv1.TabType_TAB_TYPE_USAGE:
 					sendInvalidArgument(sender, "usage tab close does not remove a worktree")
+				case leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+					sendInvalidArgument(sender, "side chats tab close does not remove a worktree")
 				default:
 					sendInvalidArgument(sender, "image tab close does not remove a worktree")
 				}
@@ -954,6 +956,8 @@ func dbCloseFailureMessage(tabType leapmuxv1.TabType) string {
 		return "Failed to close browser tab"
 	case leapmuxv1.TabType_TAB_TYPE_USAGE:
 		return "Failed to close usage tab"
+	case leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+		return "Failed to close side chats tab"
 	default:
 		return "Failed to close tab"
 	}

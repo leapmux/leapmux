@@ -79,6 +79,7 @@ function isViewerPlaceTab(tab: Tab): boolean {
     || tab.type === TabType.IMAGE
     || tab.type === TabType.ARTIFACTS
     || tab.type === TabType.USAGE
+    || tab.type === TabType.SIDE_CHATS
 }
 
 export function isKnownViewer(tab: Tab): boolean {

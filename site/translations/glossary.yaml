@@ -233,6 +233,16 @@ terms:
     pt-br: "chat"
     fr: "discussion"
     de: "Chat"
+  - en: side chat
+    means: "A question to an agent beside its conversation, with the answer and the follow-ups. The labels **Side Chat** and **Side Chats** of the app stay in English."
+    ko: "사이드 채팅"
+    ja: "サイドチャット"
+    zh-cn: "侧边聊天"
+    zh-tw: "側邊聊天"
+    es: "chat paralelo"
+    pt-br: "chat paralelo"
+    fr: "discussion parallèle"
+    de: "Nebenchat"
   - en: turn
     means: "The work of an agent from your message to its last reply."
     ko: "턴"
