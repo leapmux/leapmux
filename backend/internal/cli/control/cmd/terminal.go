@@ -171,19 +171,26 @@ func newTerminalCommand() *cobra.Command {
 			Long: `Start a new shell in a terminal whose shell exited. The tab keeps its place.
 
 A terminal whose shell still runs needs --replace. It stops that shell, which
-ends every program that runs in it, and starts a new one in the same tab.`,
+ends every program that runs in it, and starts a new one in the same tab.
+
+--shell starts another shell, for example when the first one cannot start. The
+terminal keeps it for later restarts. "terminal shells --worker <worker>" lists
+the shells of a Worker.`,
 			Examples: []cli.Example{
 				{Command: "leapmux terminal restart 4cbb3f34"},
 				{Comment: "Stop the running shell, and start a command in a new one.", Command: "leapmux terminal restart 4cbb3f34 --replace --command 'npm run dev'"},
+				{Comment: "Start another shell when the first one cannot start.", Command: "leapmux terminal restart 4cbb3f34 --shell /bin/bash"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.Bool("replace", false, "stop the running shell before starting a new one in the same tab")
 				fs.String("command", "", "run this command in the new shell after its startup files, or read it from stdin with -")
+				fs.String("shell", "", "shell to start, also for later restarts (default: the shell that the terminal has)")
 				fs.Bool(allowSelfFlag, false, "replace this tab's shell even though it ends this command's own process")
 				addTargetWorkspaceFlag(fs)
 			},
-			Complete: completeTargets,
-			Run:      runTerminalRestart,
+			Complete:     completeTargets,
+			FlagComplete: map[string]cobra.CompletionFunc{"shell": completeTerminalShellFlag},
+			Run:          runTerminalRestart,
 		}),
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "shells",
@@ -473,6 +480,7 @@ func runTerminalRestart(inv *cli.Invocation) (any, error) {
 		}
 		req = &leapmuxv1.RestartTerminalRequest{
 			TerminalId: got.ID, Cols: info.GetCols(), Rows: info.GetRows(), InitialCommand: command,
+			Shell: stringFlag(inv, "shell"),
 		}
 		if replace {
 			req.ReplaceShellInstanceId = info.GetShellInstanceId()

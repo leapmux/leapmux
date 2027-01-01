@@ -359,6 +359,8 @@ Start a new shell in a terminal whose shell exited. The tab keeps its place.
 
 A terminal whose shell still runs needs `--replace`. It stops that shell, which ends every program that runs in it, and starts a new one in the same tab.
 
+`--shell` starts another shell, for example when the first one cannot start. The terminal keeps it for later restarts. `terminal shells --worker <worker>` lists the shells of a Worker.
+
 _Mutates state._
 
 ```text
@@ -369,6 +371,7 @@ leapmux terminal restart <terminal> [flags]
 |---|---|
 | `--replace` | stop the running shell before starting a new one in the same tab |
 | `--command string` | run this command in the new shell after its startup files, or read it from stdin with - |
+| `--shell string` | shell to start, also for later restarts (default: the shell that the terminal has) |
 | `--allow-self` | replace this tab's shell even though it ends this command's own process |
 
 _Common: `<terminal>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
@@ -378,6 +381,9 @@ leapmux terminal restart 4cbb3f34
 
 # Stop the running shell, and start a command in a new one.
 leapmux terminal restart 4cbb3f34 --replace --command 'npm run dev'
+
+# Start another shell when the first one cannot start.
+leapmux terminal restart 4cbb3f34 --shell /bin/bash
 ```
 
 ### `leapmux terminal shells`
