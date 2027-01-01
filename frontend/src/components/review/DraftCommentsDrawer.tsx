@@ -1,8 +1,6 @@
-import type { Component } from 'solid-js'
-import type { FileAttachment } from '~/components/chat/attachments'
+import type { Component, JSX } from 'solid-js'
 import type { PillOptions, PillOptionSpec } from '~/components/common/pillOptions'
-import type { ReviewDraftAttachment } from '~/generated/proto/leapmux/v1/git_pb'
-import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
+import type { TargetAgentOption, WorkspaceDraftComment } from '~/stores/draftComments.store'
 import ArrowUpRight from 'lucide-solid/icons/arrow-up-right'
 import FileCode from 'lucide-solid/icons/file-code'
 import FileText from 'lucide-solid/icons/file-text'
@@ -22,12 +20,12 @@ import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
 import { SelectMenu } from '~/components/common/SelectMenu'
-import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { fileAnchorGroupScope } from '~/lib/draftCommentFileAnchor'
 import { pluralize } from '~/lib/plural'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { useCommentEdit } from './commentEdit'
 import {
   getDraftSendDisabledReason,
   previewDraftAttachment,
@@ -122,6 +120,128 @@ function groupInfoOf(entry: WorkspaceDraftComment): {
   }
 }
 
+/** One comment in the drawer. */
+function DraftCard(props: {
+  entry: WorkspaceDraftComment
+  workspaceId: string
+  workspaceArchived: boolean | undefined
+  /** The comment can no longer be at its place. */
+  moved: boolean
+  /** The agent that gets the comments. */
+  target: TargetAgentOption | undefined
+  onJump: () => void
+}): JSX.Element {
+  const draftComments = useContext(DraftCommentsContext)
+  const edit = useCommentEdit(() => props.entry.workerId, () => props.entry.comment)
+  const editing = () => edit.editing()
+  const busy = () => edit.form().submitting()
+  return (
+    <article
+      class={styles.card}
+      data-testid="draft-drawer-card"
+      data-comment-id={props.entry.comment.id}
+    >
+      <div class={styles.cardHeader}>
+        <button
+          type="button"
+          class={styles.cardLocationButton}
+          data-testid="draft-drawer-location"
+          onClick={() => props.onJump()}
+        >
+          <ClippedText text={formatCommentRangeLabel(props.entry.comment)} />
+        </button>
+        <div class={styles.cardBadges}>
+          <span class="badge compact" data-variant="secondary">
+            {kindBadgeLabel(props.entry)}
+          </span>
+          <Show when={props.moved}>
+            <span class="badge compact" data-variant="warning" data-testid="draft-drawer-anchor-moved">
+              Anchor moved
+            </span>
+          </Show>
+        </div>
+        <div class={styles.cardActions}>
+          <IconButton
+            icon={ArrowUpRight}
+            size="sm"
+            title="Jump to Location"
+            aria-label="Jump to Location"
+            data-testid="draft-drawer-jump"
+            onClick={() => props.onJump()}
+          />
+          <Show when={!props.workspaceArchived && !editing()}>
+            <IconButton
+              icon={Pencil}
+              size="sm"
+              title="Edit Comment"
+              aria-label="Edit Comment"
+              data-testid="draft-drawer-edit"
+              state={busy() ? IconButtonState.Disabled : IconButtonState.Enabled}
+              onClick={() => edit.start()}
+            />
+          </Show>
+          <Show when={!props.workspaceArchived}>
+            <IconButton
+              icon={Trash}
+              size="sm"
+              title="Delete Comment"
+              aria-label="Delete Comment"
+              data-testid="draft-drawer-delete"
+              state={busy() || draftComments?.sending() ? IconButtonState.Disabled : IconButtonState.Enabled}
+              onClick={() => void edit.remove()}
+            />
+          </Show>
+        </div>
+      </div>
+
+      <Show when={props.entry.comment.quotedHunk && !editing()}>
+        <pre class={styles.quoteExcerpt}>{props.entry.comment.quotedHunk}</pre>
+      </Show>
+
+      {/* An open editor shows the error itself. */}
+      <Show when={!editing() && edit.form().error()}>
+        {message => <p class={styles.errorText} role="alert">{message()}</p>}
+      </Show>
+
+      <Show
+        when={editing() && edit.form()}
+        keyed
+        fallback={(
+          <>
+            <div class={styles.cardBody} data-testid="draft-drawer-card-body">
+              <MarkdownText text={props.entry.comment.body} />
+            </div>
+            <InlineCommentAttachments
+              workerId={props.entry.workerId}
+              commentId={props.entry.comment.id}
+              attachments={props.entry.comment.attachments}
+            />
+          </>
+        )}
+      >
+        {unsaved => (
+          <DraftCommentEditor
+            mode="edit"
+            comment={unsaved}
+            initialMarkdown={props.entry.comment.body}
+            existingAttachments={props.entry.comment.attachments}
+            autoFocus={edit.takesFocus()}
+            completionTarget={() => ({
+              workerId: props.entry.workerId,
+              workspaceId: props.workspaceId,
+              agentId: props.target?.agentId,
+              workingDir: props.target?.workingDir,
+            })}
+            onPreviewExistingAttachment={att => previewDraftAttachment(draftComments, props.entry.workerId, props.entry.comment.id, att)}
+            onCancel={unsaved.close}
+            onSubmit={edit.save}
+          />
+        )}
+      </Show>
+    </article>
+  )
+}
+
 export interface DraftCommentsDrawerProps {
   open: boolean
   workspaceId: string
@@ -137,27 +257,20 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
   const draftComments = useContext(DraftCommentsContext)
   const [pinned, setPinned] = createSignal(false)
   const [category, setCategory] = createSignal<DraftSourceCategory>('all')
-  const [editingId, setEditingId] = createSignal<string | undefined>(undefined)
-  const [busyId, setBusyId] = createSignal<string | undefined>(undefined)
-  const [editError, setEditError] = createSignal<string | undefined>(undefined)
 
-  // Switching workspaces closes an unpinned drawer and resets inline edit state.
+  // Switching workspaces closes an unpinned drawer.
   createEffect(on(() => props.workspaceId, () => {
-    setEditingId(undefined)
-    setEditError(undefined)
     setCategory('all')
     if (props.open && !pinned())
       props.onClose()
   }, { defer: true }))
 
-  // Dismiss on Escape when unpinned and no nested editor/input consumed it.
+  // Dismiss on Escape when unpinned and no nested editor/input consumed it. An open edit keeps its text.
   createEffect(() => {
     if (!props.open || pinned())
       return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || isEscapeBlockedByFocus(event))
-        return
-      if (editingId() !== undefined)
         return
       event.preventDefault()
       props.onClose()
@@ -213,17 +326,6 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
     return allDrafts().filter(entry => categoryOf(entry) === active)
   })
 
-  // Clear inline edit state if the edited comment leaves the visible filtered list.
-  createEffect(() => {
-    if (!props.open)
-      return
-    const id = editingId()
-    if (id !== undefined && !filteredDrafts().some(entry => entry.comment.id === id)) {
-      setEditingId(undefined)
-      setEditError(undefined)
-    }
-  })
-
   const groupedDrafts = createMemo(() => {
     if (!props.open)
       return []
@@ -256,6 +358,10 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
         : g
     ))
   })
+  // The lists go by key and by ID, because each change of a draft builds new groups and entries. A card with an open
+  // editor must stay, or the editor loses the focus.
+  const groupKeys = createMemo(() => groupedDrafts().map(group => group.key))
+  const groupsByKey = createMemo(() => new Map(groupedDrafts().map(group => [group.key, group])))
 
   const resolvedTarget = createMemo(() => (props.open ? draftComments?.resolvedTargetAgent() : undefined))
   const offlineWorkers = createMemo(() => (props.open ? (draftComments?.offlineDraftWorkers() ?? []) : []))
@@ -279,26 +385,6 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
     })
   })
 
-  const handleDelete = async (entry: WorkspaceDraftComment) => {
-    if (!draftComments || busyId())
-      return
-    setBusyId(entry.comment.id)
-    try {
-      await draftComments.deleteComment(entry.workerId, entry.comment.id)
-      if (editingId() === entry.comment.id)
-        setEditingId(undefined)
-    }
-    catch (err) {
-      showWarnToast('Cannot delete the comment', err)
-    }
-    finally {
-      setBusyId(undefined)
-    }
-  }
-
-  const handlePreviewExisting = (entry: WorkspaceDraftComment, att: ReviewDraftAttachment) =>
-    previewDraftAttachment(draftComments, entry.workerId, entry.comment.id, att)
-
   const handleJump = (entry: WorkspaceDraftComment) => {
     props.onJump(entry)
     if (props.mobile || !pinned())
@@ -315,28 +401,6 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
     const count = await sendDraftsWithToast(draftComments, target, ids)
     if (count !== undefined && !pinned())
       props.onClose()
-  }
-
-  const handleEditSubmit = async (
-    entry: WorkspaceDraftComment,
-    result: { body: string, newAttachments: readonly FileAttachment[], keepAttachmentIds: string[] },
-  ): Promise<boolean> => {
-    if (!draftComments)
-      return false
-    setBusyId(entry.comment.id)
-    setEditError(undefined)
-    try {
-      await draftComments.editComment(entry.workerId, entry.comment, result)
-      setEditingId(undefined)
-      return true
-    }
-    catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Failed to save comment.')
-      return false
-    }
-    finally {
-      setBusyId(undefined)
-    }
   }
 
   return (
@@ -420,129 +484,37 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
               </div>
             )}
           >
-            <For each={groupedDrafts()}>
-              {group => (
-                <section class={styles.groupSection} data-testid="draft-comments-group">
-                  <div class={styles.groupHeading}>
-                    <Icon
-                      icon={GROUP_ICONS[group.category]}
-                      size="xs"
-                    />
-                    <ClippedText text={group.title} />
-                  </div>
-                  <For each={group.items}>
-                    {(entry) => {
-                      const isEditing = () => editingId() === entry.comment.id
-                      const moved = () => props.isAnchorMoved?.(entry) === true
-                      return (
-                        <article
-                          class={styles.card}
-                          data-testid="draft-drawer-card"
-                          data-comment-id={entry.comment.id}
-                        >
-                          <div class={styles.cardHeader}>
-                            <button
-                              type="button"
-                              class={styles.cardLocationButton}
-                              data-testid="draft-drawer-location"
-                              onClick={() => handleJump(entry)}
-                            >
-                              <ClippedText text={formatCommentRangeLabel(entry.comment)} />
-                            </button>
-                            <div class={styles.cardBadges}>
-                              <span class="badge compact" data-variant="secondary">
-                                {kindBadgeLabel(entry)}
-                              </span>
-                              <Show when={moved()}>
-                                <span class="badge compact" data-variant="warning" data-testid="draft-drawer-anchor-moved">
-                                  Anchor moved
-                                </span>
-                              </Show>
-                            </div>
-                            <div class={styles.cardActions}>
-                              <IconButton
-                                icon={ArrowUpRight}
-                                size="sm"
-                                title="Jump to Location"
-                                aria-label="Jump to Location"
-                                data-testid="draft-drawer-jump"
-                                onClick={() => handleJump(entry)}
+            <For each={groupKeys()}>
+              {key => (
+                <Show when={groupsByKey().get(key)}>
+                  {group => (
+                    <section class={styles.groupSection} data-testid="draft-comments-group">
+                      <div class={styles.groupHeading}>
+                        <Icon
+                          icon={GROUP_ICONS[group().category]}
+                          size="xs"
+                        />
+                        <ClippedText text={group().title} />
+                      </div>
+                      <For each={group().items.map(({ comment }) => comment.id)}>
+                        {id => (
+                          <Show when={group().items.find(({ comment }) => comment.id === id)}>
+                            {entry => (
+                              <DraftCard
+                                entry={entry()}
+                                workspaceId={props.workspaceId}
+                                workspaceArchived={props.workspaceArchived}
+                                moved={props.isAnchorMoved?.(entry()) === true}
+                                target={resolvedTarget()}
+                                onJump={() => handleJump(entry())}
                               />
-                              <Show when={!props.workspaceArchived && !isEditing()}>
-                                <IconButton
-                                  icon={Pencil}
-                                  size="sm"
-                                  title="Edit Comment"
-                                  aria-label="Edit Comment"
-                                  data-testid="draft-drawer-edit"
-                                  state={busyId() === entry.comment.id ? IconButtonState.Disabled : IconButtonState.Enabled}
-                                  onClick={() => {
-                                    setEditError(undefined)
-                                    setEditingId(entry.comment.id)
-                                  }}
-                                />
-                              </Show>
-                              <Show when={!props.workspaceArchived}>
-                                <IconButton
-                                  icon={Trash}
-                                  size="sm"
-                                  title="Delete Comment"
-                                  aria-label="Delete Comment"
-                                  data-testid="draft-drawer-delete"
-                                  state={busyId() === entry.comment.id || draftComments?.sending() ? IconButtonState.Disabled : IconButtonState.Enabled}
-                                  onClick={() => void handleDelete(entry)}
-                                />
-                              </Show>
-                            </div>
-                          </div>
-
-                          <Show when={entry.comment.quotedHunk && !isEditing()}>
-                            <pre class={styles.quoteExcerpt}>{entry.comment.quotedHunk}</pre>
-                          </Show>
-
-                          <Show when={isEditing() && editError()}>
-                            {msg => <p class={styles.errorText} role="alert">{msg()}</p>}
-                          </Show>
-
-                          <Show
-                            when={isEditing()}
-                            fallback={(
-                              <>
-                                <div class={styles.cardBody} data-testid="draft-drawer-card-body">
-                                  <MarkdownText text={entry.comment.body} />
-                                </div>
-                                <InlineCommentAttachments
-                                  workerId={entry.workerId}
-                                  commentId={entry.comment.id}
-                                  attachments={entry.comment.attachments}
-                                />
-                              </>
                             )}
-                          >
-                            <DraftCommentEditor
-                              mode="edit"
-                              initialMarkdown={entry.comment.body}
-                              existingAttachments={entry.comment.attachments}
-                              submitting={busyId() === entry.comment.id}
-                              completionTarget={() => ({
-                                workerId: entry.workerId,
-                                workspaceId: props.workspaceId,
-                                agentId: resolvedTarget()?.agentId,
-                                workingDir: resolvedTarget()?.workingDir,
-                              })}
-                              onPreviewExistingAttachment={att => handlePreviewExisting(entry, att)}
-                              onCancel={() => {
-                                setEditingId(undefined)
-                                setEditError(undefined)
-                              }}
-                              onSubmit={result => handleEditSubmit(entry, result)}
-                            />
                           </Show>
-                        </article>
-                      )
-                    }}
-                  </For>
-                </section>
+                        )}
+                      </For>
+                    </section>
+                  )}
+                </Show>
               )}
             </For>
           </Show>

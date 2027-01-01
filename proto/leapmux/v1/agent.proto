@@ -2243,7 +2243,7 @@ message SideChatSource {
     SideChatUnanchoredSource unanchored = 2;
   }
   string worker_id = 3;           // The Worker of the source. Empty for /btw.
-  string excerpt = 4;             // The quoted text, at most 65536 bytes.
+  string excerpt = 4;             // The quoted text, at most excerptMaxBytes of contracts/side-chat.json.
   bool excerpt_truncated = 5;     // The client cut the text at the limit.
   string base_ref = 6;            // The base branch of the file viewer, for a merge base. Empty: the default base.
 }
@@ -2261,11 +2261,13 @@ message SideChatTurn {
   string agent_id = 2;
   string agent_title = 3;
   AgentProvider agent_provider = 4;
-  string model = 5;
+  string working_dir = 5; // The directory of the agent. A side chat can outlive its agent.
   string question = 6;
-  string answer = 7; // The partial text while the turn runs, and after a failure or a stop.
+  // Empty in a snapshot while the turn runs, because the text follows as deltas. After a failure or a stop, the
+  // partial text.
+  string answer = 7;
   SideChatTurnState state = 8;
-  string failure = 9; // A sentence for the user. Set only with FAILED.
+  string failure = 9; // A sentence for the user, or the error of the agent. Set only with FAILED.
   int64 asked_at_ms = 10;
   uint64 duration_ms = 11; // 0 while the turn runs.
   // What the helper did before the answer. A tool call and its result count once.
@@ -2296,7 +2298,9 @@ message AskSideChatRequest {
   uint32 timeout_seconds = 5;   // Optional; default 90, max 300.
   SideChatCreation create = 6;  // Set for the first question only.
   AgentProvider provider = 7;   // Unspecified: the provider of the agent.
-  // Model and effort. Empty: those of the agent, or the launch defaults of another provider.
+  // Model and effort. Every provider accepts the key "effort". When the same agent and provider answered the last
+  // turn, the options change those of that turn. In every other case, and when this is empty, the base is the options
+  // of the agent, or the launch defaults of another provider.
   map<string, string> options = 8;
 }
 
@@ -2315,10 +2319,12 @@ message SideChatEvent {
   }
 }
 
-// A new step of the running turn.
+// A new step of the running turn, or a newer form of an earlier step.
 message SideChatStep {
   string turn_id = 1;
-  AgentChatMessage message = 2; // Its seq is the position among the steps of the turn.
+  // Its seq is the position among the steps of the turn. A newer form has the same seq and a higher
+  // supplemental_revision.
+  AgentChatMessage message = 2;
 }
 
 message ListSideChatStepsRequest {
@@ -2335,6 +2341,8 @@ message ListSideChatStepsResponse {
 message SideChatTextDelta {
   string turn_id = 1;
   string text = 2;
+  // The text takes the place of the partial answer. Without it, the text extends the answer.
+  bool replace = 3;
 }
 
 message SideChatSummary {

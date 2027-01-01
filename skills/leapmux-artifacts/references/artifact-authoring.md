@@ -52,7 +52,7 @@ leapmux artifact group publish notes.md screenshots --title 'Release notes' --ex
 - **Skipped entries:** `.git`, and every entry that `--exclude` matches.
 - **Refused entries:** an empty file, a symbolic link that leaves the directory, and a symbolic link to a directory.
 
-`--artifact <id>` moves an artifact that exists into the group, with all its versions. It keeps its file name, or takes the path after `=`. Use it with or without paths, and also with `group revise`:
+`--artifact <id>` moves an artifact that exists into the group, with all its versions. It takes the path after `=`. Without a path, it keeps its file name, or uses its title when it has no file name. When the group already has that name, the artifact gets a number, such as `screenshot-2.png`. Use `--artifact` with or without paths, and also with `group revise`:
 
 ```sh
 leapmux artifact group publish --title 'Login redesign' --artifact "$PLAN_ID" --artifact "$MOCKUP_ID=mockups/login-after.html" --json

@@ -1,5 +1,5 @@
 import type { PierreDiffLine, PierreDiffMetadata, PierreFileContents } from './pierreSurface'
-import { DIFFS_TAG_NAME } from '@pierre/diffs'
+import { DIFFS_TAG_NAME, FileDiff } from '@pierre/diffs'
 import { createEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { structuredHunksToFileDiffMetadata } from '~/components/chat/diff/pierreDiffMetadata'
@@ -356,6 +356,44 @@ describe('pierreSurface', () => {
     expect(isDrawn(5)).toBe(true)
     expect(isDrawn(40)).toBe(false)
     expect(drawnAtPaint).toEqual([true])
+    dispose()
+  })
+
+  it('opens all collapsed gaps with one more render', () => {
+    const host = createHost()
+    const lines = Array.from({ length: 400 }, (_, index) => `const l${index + 1} = ${index + 1}`)
+    const changed = [100, 200, 300]
+    const diff = structuredHunksToFileDiffMetadata({
+      hunks: changed.map(line => ({ oldStart: line, oldLines: 1, newStart: line, newLines: 1, lines: [`-${lines[line - 1]}`, `+const l${line} = 0`] })),
+      truncated: false,
+      filePath: 'example.ts',
+      originalFile: `${lines.join('\n')}\n`,
+      resolvedLang: 'typescript',
+    })
+    const shown = [50, 150, 250, 350]
+    const renders = vi.spyOn(FileDiff.prototype, 'render')
+    const [revealLines, setRevealLines] = createSignal<PierreDiffLine[]>(shown.slice(0, 3).map(lineNumber => ({ side: 'additions', lineNumber })))
+    const isDrawn = (line: number) => queryComposed(host, `[data-column-number="${line}"]`) !== null
+    const dispose = createRoot((d) => {
+      createPierreDiffSurface({
+        container: () => host,
+        fileDiff: () => diff,
+        options: () => ({ disableFileHeader: true, diffStyle: 'unified', hunkSeparators: 'line-info', expansionLineCount: 10 }),
+        revealLines,
+      })
+      return d
+    })
+    expect(shown.map(isDrawn)).toEqual([true, true, true, false])
+    expect(renders).toHaveBeenCalledTimes(2)
+
+    // Lines that show already need no render, and a new one needs one.
+    renders.mockClear()
+    setRevealLines(lines => [...lines])
+    expect(renders).not.toHaveBeenCalled()
+    setRevealLines(lines => [...lines, { side: 'deletions', lineNumber: 350 }])
+    expect(renders).toHaveBeenCalledOnce()
+    expect(isDrawn(350)).toBe(true)
+    renders.mockRestore()
     dispose()
   })
 

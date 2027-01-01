@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
+import type { ServerInfo } from './fixtures'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { capturePhase2, captureSideChatInlineMedia, captureSideChatsTabMedia } from '../../scripts/site-media/phase2'
@@ -23,6 +24,9 @@ test.use({ deviceScaleFactor: 2 })
 /** The card of a side chat on screen. One file can hold its card twice, in the plain and in the highlighted body. */
 const card = (page: Page) => visibleOnly(page.getByTestId('side-chat-card'))
 
+/** The field of the next question. */
+const sideChatField = (host: Locator) => host.getByTestId('side-chat-editor').locator('[contenteditable="true"]')
+
 /** Selects the word `text` of the active terminal by a double click, as a user does. */
 async function selectTerminalWord(page: Page, text: string): Promise<void> {
   await waitForTerminalText(page, text)
@@ -35,6 +39,14 @@ async function selectTerminalWord(page: Page, text: string): Promise<void> {
   await expect(page.getByTestId('side-chat-selection-button')).toBeVisible()
 }
 
+/** Opens an agent, waits until it runs, and selects its tab. Returns its ID. */
+async function openAgentTab(page: Page, server: ServerInfo, workspaceId: string, repo: string, title: string): Promise<string> {
+  const agentId = await openAgentViaAPI(server, workspaceId, repo, { title })
+  await waitForAgentStartupViaAPI(server.hubUrl, server.adminToken, server.workerId, workspaceId)
+  await tabById(page, agentId).click()
+  return agentId
+}
+
 async function openSideChatsTab(page: Page): Promise<Locator> {
   await chooseInNewTabMenu(page, 'menu-open-side-chats')
   const tab = visibleOnly(page.getByTestId('side-chats-tab'))
@@ -43,7 +55,7 @@ async function openSideChatsTab(page: Page): Promise<Locator> {
 }
 
 test('keeps one conversation between the lines of a diff, in the tab, and after a reload', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
-  const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+  const { dataDir } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   const repo = createGitRepo(dataDir, 'side-chat-diff')
@@ -51,9 +63,7 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   commitFile(repo, 'src/backoff.go', before, 'Add the backoff')
   git(repo, ['checkout', '-b', 'feat/retry-jitter'])
   commitFile(repo, 'src/backoff.go', before.replace('\tdelay := base << min(attempt, 10)\n\treturn delay\n', '\tceiling := min(base<<min(attempt, 10), limit)\n\treturn rand.N(ceiling + 1)\n'), 'Use full jitter')
-  const agentId = await openAgentViaAPI(leapmuxServer, workspaceId, repo, { title: 'Retry jitter' })
-  await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
-  await tabById(page, agentId).click()
+  const agentId = await openAgentTab(page, leapmuxServer, workspaceId, repo, 'Retry jitter')
   await sendScriptedTurn(page, modelScript)
   const transcript = () => runCLI(cli, ['agent', 'messages', agentId, '--raw'])
   const transcriptBefore = await transcript()
@@ -150,6 +160,7 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   const threeAnswers = [...twoAnswers, 'The unit is milliseconds.']
   await expectSideChatAnswers(detail, threeAnswers)
   await expect(detail.getByText('The unit is milliseconds.'), 'the newest answer stays in view').toBeInViewport()
+  await expect(sideChatField(detail), 'the user can type the next question at once').toBeFocused()
   await captureSideChatsTabMedia(page, tab)
   await capturePhase2(tab, 'side-chats-tab')
 
@@ -166,6 +177,7 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   await page.getByTestId('side-chats-delete-confirm').click()
   await expect(row).toHaveCount(0)
   await expect(tab.getByTestId('side-chats-empty')).toBeVisible()
+  await expect(tab.getByTestId('side-chats-search'), 'the keyboard stays in the list after the deletion').toBeFocused()
   await visibleOnly(page.getByRole('tab', { name: /backoff\.go/ })).first().click()
   await expect(viewer).toBeVisible()
   await expect(card(page)).toHaveCount(0)
@@ -173,13 +185,12 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
 })
 
 test('asks about a chat selection, an artifact, and a terminal, and sends a comment on terminal output', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
-  const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+  const { workerId, dataDir } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   const repo = createGitRepo(dataDir, 'side-chat-surfaces')
-  const agentId = await openAgentViaAPI(leapmuxServer, workspaceId, repo, { title: 'Retry jitter' })
+  const agentId = await openAgentTab(page, leapmuxServer, workspaceId, repo, 'Retry jitter')
   const { id: terminalId } = await runCLI(cli, ['terminal', 'open', '--workspace', workspaceId, '--worker', workerId, '--dir', repo, '--title', 'Build Shell']) as { id: string }
-  await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
   await tabById(page, agentId).click()
   await sendScriptedMarkdownTurn(page, modelScript, {
     prompt: 'Summarize the retry strategy.',
@@ -286,13 +297,11 @@ test('asks about a chat selection, an artifact, and a terminal, and sends a comm
 })
 
 test('asks from the message menu, a picked Browser element, and the Quake terminal', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript, testPages }) => {
-  const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+  const { dataDir } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   const repo = createGitRepo(dataDir, 'side-chat-menus')
-  const agentId = await openAgentViaAPI(leapmuxServer, workspaceId, repo, { title: 'Planner' })
-  await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
-  await tabById(page, agentId).click()
+  await openAgentTab(page, leapmuxServer, workspaceId, repo, 'Planner')
   await sendScriptedTurn(page, modelScript, { prompt: 'Name the retry policy.', answer: 'The retry policy is full jitter.' })
   const chat = floatingSideChat(page)
   const askAndClose = async (question: string, answer: string) => {
@@ -338,13 +347,11 @@ test('asks from the message menu, a picked Browser element, and the Quake termin
 })
 
 test('shows the steps behind an answer, and answers with another provider, model, and effort', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
-  const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+  const { dataDir } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
   const repo = createGitRepo(dataDir, 'side-chat-steps')
   commitFile(repo, 'src/backoff.go', 'package retry\n\nconst limit = 10\n', 'Add the limit')
-  const agentId = await openAgentViaAPI(leapmuxServer, workspaceId, repo, { title: 'Retry jitter' })
-  await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
-  await tabById(page, agentId).click()
+  const agentId = await openAgentTab(page, leapmuxServer, workspaceId, repo, 'Retry jitter')
   await sendScriptedTurn(page, modelScript, { prompt: 'Name the retry policy.', answer: 'The retry policy is full jitter.' })
   await selectText(page, assistantBubbles(page).filter({ hasText: 'full jitter' }).first(), 'full jitter')
   await page.getByTestId('side-chat-selection-button').click()
@@ -413,11 +420,9 @@ test('shows the steps behind an answer, and answers with another provider, model
 })
 
 test('shows a sheet and one pane at a time on a phone', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
-  const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+  const { dataDir } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
-  const agentId = await openAgentViaAPI(leapmuxServer, workspaceId, createGitRepo(dataDir, 'side-chat-phone'), { title: 'Retry jitter' })
-  await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
-  await tabById(page, agentId).click()
+  await openAgentTab(page, leapmuxServer, workspaceId, createGitRepo(dataDir, 'side-chat-phone'), 'Retry jitter')
   await sendScriptedTurn(page, modelScript, { prompt: 'Name the retry policy.', answer: 'The retry policy is full jitter.' })
   await selectText(page, assistantBubbles(page).filter({ hasText: 'full jitter' }).first(), 'full jitter')
   await page.getByTestId('side-chat-selection-button').click()
@@ -434,11 +439,14 @@ test('shows a sheet and one pane at a time on a phone', async ({ page, authentic
   await expectSideChatAnswers(chat, ['It spreads the load of the clients.'])
   await capturePhase2(page.locator('body'), 'side-chat-phone-sheet')
 
+  // The sheet would cover the tab, so it goes away, and the tab shows the unsent text.
+  await sideChatField(chat).fill('And with two clients?')
   await chat.getByTestId('side-chat-open-tab').click()
   const tab = visibleOnly(page.getByTestId('side-chats-tab'))
-  await chat.getByTestId('side-chat-close').click()
   await expect(chat).toHaveCount(0)
   await expectSideChatAnswers(tab.getByTestId('side-chats-detail'), ['It spreads the load of the clients.'])
+  await expect(sideChatField(tab)).toHaveText('And with two clients?')
+  await sideChatField(tab).fill('')
   await expect(tab.getByTestId('side-chats-list')).toHaveCSS('visibility', 'hidden')
   await capturePhase2(page.locator('body'), 'side-chats-tab-phone-detail')
   await tab.getByTestId('side-chats-back').click()

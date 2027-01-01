@@ -3,7 +3,7 @@ title: "Glossário"
 description: "O significado dos termos do LeapMux e da documentação, de agent a worktree. Cada verbete tem uma definição curta e um link para a página que o explica."
 type: docs
 weight: 6
-source_blob: 58f62f5c9c2ad35d354e36c54bba678fba6e2e56
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 Esta página define os termos usados no LeapMux e na documentação. Cada verbete contém um link para a página com os detalhes.
@@ -300,7 +300,7 @@ Um auxiliar que um agente inicia por conta própria para uma parte do trabalho d
 
 ### Tab (aba) {#tab}
 
-Um item em um tile, de um destes nove tipos: agente, terminal, navegador, arquivo, imagem, artefato, grupo de artefatos, Artifacts Library (biblioteca de artefatos) ou Usage (uso). Consulte [Abas](/docs/workspace/tabs/).
+Um item em um tile, de um destes dez tipos: agente, terminal, navegador, arquivo, imagem, artefato, grupo de artefatos, Artifacts Library (biblioteca de artefatos), Usage (uso) ou Side Chats (chats paralelos). Consulte [Abas](/docs/workspace/tabs/).
 
 ### Tile {#tile}
 

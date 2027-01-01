@@ -17,15 +17,17 @@ function bind(initial: string | undefined, documentText = initial ?? '') {
     binding.onDocChange()
     return true
   })
+  // Each reader exports the whole document, which costs more for a longer text.
+  const exports = vi.fn(() => text)
   const mount = () => {
-    binding.readRef(() => text)
-    binding.contentRef(() => text.trim(), set)
+    binding.readRef(exports)
+    binding.contentRef(() => exports().trim(), set)
   }
   const type = (next: string) => {
     text = next
     binding.onDocChange()
   }
-  return { binding, mount, type, set, setValue, onChange, text: () => text }
+  return { binding, mount, type, set, setValue, onChange, exports, text: () => text }
 }
 
 describe('createEditorBinding', () => {
@@ -71,5 +73,13 @@ describe('createEditorBinding', () => {
     f.type('Line\n\n')
     expect(f.onChange).toHaveBeenLastCalledWith('Line\n\n')
     expect(f.set).not.toHaveBeenCalled()
+  })
+
+  it('exports the document once for a change', () => {
+    const f = bind('')
+    f.mount()
+    f.exports.mockClear()
+    f.type('Why?')
+    expect(f.exports).toHaveBeenCalledOnce()
   })
 })

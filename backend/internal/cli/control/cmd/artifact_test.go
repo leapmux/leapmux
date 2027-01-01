@@ -82,7 +82,7 @@ func TestArtifactCLIPublishSuggestsAGroup(t *testing.T) {
 		hint   string
 	}{
 		"the first artifact": {nil, ""},
-		"a third artifact":   {[]string{"a1", "a2"}, `this tab published 3 artifacts one by one. When they belong together, move them into one artifact group: leapmux artifact group publish --title "<title>" --artifact a1 --artifact a2 --artifact a3`},
+		"a third artifact":   {[]string{"a1", "a2"}, `hint: the 3 newest artifacts that this tab published outside a group are still separate. When they belong together, move them into one artifact group: leapmux artifact group publish --title "<title>" --artifact a1 --artifact a2 --artifact a3`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			startRPCIPC(t, &rpcHub{}, &rpcDispatcher{answer: view(tc.others...)})

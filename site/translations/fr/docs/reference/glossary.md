@@ -3,7 +3,7 @@ title: "Glossaire"
 description: "La signification des termes de LeapMux et de sa documentation, d’agent à worktree. Chaque entrée contient une courte définition et un lien vers la page dédiée."
 type: docs
 weight: 6
-source_blob: 58f62f5c9c2ad35d354e36c54bba678fba6e2e56
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 Cette page définit les termes employés dans LeapMux et dans sa documentation. Chaque entrée renvoie à la page qui donne les détails.
@@ -300,7 +300,7 @@ Un assistant qu’un agent démarre de lui-même pour une partie de son travail.
 
 ### Tab (onglet) {#tab}
 
-Un élément d’une tuile, qui appartient à l’un des neuf types suivants : Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library ou Usage. Consultez la page [Onglets](/docs/workspace/tabs/).
+Un élément d’une tuile, qui appartient à l’un des dix types suivants : Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, Usage ou Side Chats. Consultez la page [Onglets](/docs/workspace/tabs/).
 
 ### Tile (tuile) {#tile}
 

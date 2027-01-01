@@ -1,14 +1,16 @@
+import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createRoot, createSignal } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { ReviewCommentAnchorSchema, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
 import { createDraftCommentsStore, DraftCommentsContext } from '~/stores/draftComments.store'
-import { useUnsavedComment } from '~/stores/unsavedComments'
+import { createUnsavedComment, useUnsavedComment } from '~/stores/unsavedComments'
+import { deferred } from '~/test-support/async'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { pasteEvent } from '~/test-support/pasteEvent'
@@ -95,47 +97,101 @@ describe('FloatingCommentOverlay', () => {
     expect(screen.queryByTestId('floating-comment-popover')).toBeNull()
   })
 
-  it('keeps the text of a new comment when the layout builds the overlay again', async () => {
-    const store = makeFakeStore()
-    const target = { anchor: makeQuoteComment().anchor!, quotedHunk: 'target phrase' }
-    const Host = () => {
-      const unsaved = useUnsavedComment<SelectionCommentTarget>(store.unsavedComments, () => 'chat:agent')
+  describe('a new comment when the layout builds the overlay again', () => {
+    const target = { anchor: makeQuoteComment().anchor!, quotedHunk: 'target phrase' } as SelectionCommentTarget
+    const onSave = vi.fn<(body: string, attachments: readonly FileAttachment[]) => Promise<boolean>>()
+    const mount = (store: DraftCommentsStore) => render(() => {
+      const unsaved = useUnsavedComment<SelectionCommentTarget>(store.unsavedComments, () => ({ kind: 'new', tabId: 'agent' }))
       return (
         <PreferencesProvider>
           <DraftCommentsContext.Provider value={store}>
-            <button type="button" onClick={() => unsaved().setTarget(target)}>Comment</button>
+            <button type="button" onClick={() => unsaved().open(target)}>Comment</button>
             <FloatingCommentOverlay
               container={() => undefined}
               workerId={() => 'w-1'}
               comments={() => []}
               pendingTarget={() => unsaved().target()}
               pendingDraft={unsaved()}
-              onCancelPending={() => unsaved().close()}
+              onSavePending={onSave}
             />
           </DraftCommentsContext.Provider>
         </PreferencesProvider>
       )
-    }
-    const field = async () => {
-      await waitFor(() => expect(screen.getByTestId('draft-comment-editor').querySelector('[contenteditable="true"]')).toBeTruthy())
-      return screen.getByTestId('draft-comment-editor').querySelector<HTMLElement>('.ProseMirror')!
-    }
-    const first = render(() => <Host />)
-    fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
-    const editor = await field()
-    editor.dispatchEvent(pasteEvent({ data: { 'text/plain': 'Name this limit.' } }))
-    // A new editor takes text a moment before it can report it.
-    const unsaved = store.unsavedComments.acquire('chat:agent')
-    await waitFor(() => expect(unsaved.body()).toBe('Name this limit.'))
-    first.unmount()
+    })
+    const field = () => waitFor(() => {
+      const found = screen.getByTestId('draft-comment-editor').querySelector<HTMLElement>('[contenteditable="true"]')
+      expect(found).toBeTruthy()
+      return found!
+    })
+    const unsavedOf = (store: DraftCommentsStore) => store.unsavedComments.acquire<SelectionCommentTarget>({ kind: 'new', tabId: 'agent' })
+    beforeEach(() => void onSave.mockReset())
 
-    render(() => <Host />)
-    expect(await field()).toHaveTextContent('Name this limit.')
-    fireEvent.click(screen.getByTestId('draft-comment-cancel'))
-    fireEvent.click(screen.getByTestId('draft-comment-discard'))
-    expect(screen.queryByTestId('floating-comment-popover')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
-    expect(await field()).toHaveTextContent('')
+    it('keeps its text', async () => {
+      const store = makeFakeStore()
+      const first = mount(store)
+      fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+      const editor = await field()
+      editor.dispatchEvent(pasteEvent({ data: { 'text/plain': 'Name this limit.' } }))
+      // A new editor takes text a moment before it can report it.
+      await waitFor(() => expect(unsavedOf(store).body()).toBe('Name this limit.'))
+      first.unmount()
+
+      mount(store)
+      expect(await field()).toHaveTextContent('Name this limit.')
+      fireEvent.click(screen.getByTestId('draft-comment-cancel'))
+      fireEvent.click(screen.getByTestId('draft-comment-discard'))
+      expect(screen.queryByTestId('floating-comment-popover')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+      expect(await field()).toHaveTextContent('')
+    })
+
+    it('closes with Escape, asks first when it has text, and leaves the key to a menu', async () => {
+      // The editor is in a popover of its own, which must not count as an open menu.
+      mount(makeFakeStore())
+      const comment = () => fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+      const press = (editor: HTMLElement) => fireEvent.keyDown(editor, { key: 'Escape' })
+      comment()
+      const empty = await field()
+      expect(screen.getByTestId('floating-comment-popover').matches(':popover-open')).toBe(true)
+      press(empty)
+      expect(screen.queryByTestId('floating-comment-popover')).toBeNull()
+
+      comment()
+      const editor = await field()
+      editor.dispatchEvent(pasteEvent({ data: { 'text/plain': 'Name this limit.' } }))
+      await waitFor(() => expect(screen.getByTestId('draft-comment-submit')).toBeEnabled())
+      const menu = document.body.appendChild(document.createElement('div'))
+      menu.setAttribute('popover', 'manual')
+      menu.showPopover()
+      press(editor)
+      expect(screen.queryByTestId('draft-comment-discard-confirm')).toBeNull()
+      menu.remove()
+      press(editor)
+      expect(screen.getByTestId('draft-comment-discard-confirm')).toBeInTheDocument()
+    })
+
+    it('keeps its save, and shows the failure', async () => {
+      const save = deferred<boolean>()
+      onSave.mockReturnValueOnce(save.promise)
+      const store = makeFakeStore()
+      unsavedOf(store).open(target, { body: 'Name this limit.' })
+      const first = mount(store)
+      fireEvent.click(screen.getByTestId('draft-comment-submit'))
+      expect(onSave).toHaveBeenCalledExactlyOnceWith('Name this limit.', [])
+      first.unmount()
+
+      mount(store)
+      expect(screen.getByTestId('draft-comment-submit')).toBeDisabled()
+      fireEvent.click(screen.getByTestId('draft-comment-submit'))
+      expect(onSave).toHaveBeenCalledOnce()
+      save.reject(new Error('The Worker is offline.'))
+      expect(await screen.findByRole('alert')).toHaveTextContent('The Worker is offline.')
+
+      onSave.mockResolvedValueOnce(true)
+      fireEvent.click(screen.getByTestId('draft-comment-submit'))
+      await waitFor(() => expect(screen.queryByTestId('floating-comment-popover')).not.toBeInTheDocument())
+      expect(onSave).toHaveBeenCalledTimes(2)
+    })
   })
 
   it('opens the popover automatically for pendingTarget and focusedCommentId', () => {
@@ -641,9 +697,9 @@ describe('FloatingCommentOverlay', () => {
       { kind: 'memory', id: 'mem_float', label: 'Overlay Guide' },
     ])
     const store = makeFakeStore()
-    const onCancelPending = vi.fn()
     const onSavePending = vi.fn(async () => true)
-    const pendingTarget = {
+    const newComment = createUnsavedComment<SelectionCommentTarget>()
+    newComment.open({
       anchor: create(ReviewCommentAnchorSchema, {
         target: {
           case: 'fileQuote',
@@ -657,7 +713,7 @@ describe('FloatingCommentOverlay', () => {
         },
       }),
       quotedHunk: 'target phrase',
-    }
+    } as SelectionCommentTarget)
 
     render(() => {
       const [container, setContainer] = createSignal<HTMLDivElement | undefined>(undefined)
@@ -670,9 +726,9 @@ describe('FloatingCommentOverlay', () => {
                 container={container}
                 workerId={() => 'w-1'}
                 comments={() => [makeQuoteComment()]}
-                pendingTarget={() => pendingTarget}
+                pendingTarget={newComment.target}
+                pendingDraft={newComment}
                 onSavePending={onSavePending}
-                onCancelPending={onCancelPending}
               />
             </div>
           </DraftCommentsContext.Provider>
@@ -706,12 +762,11 @@ describe('FloatingCommentOverlay', () => {
     fireEvent.mouseDown(option)
     fireEvent.click(option)
 
-    expect(onCancelPending).not.toHaveBeenCalled()
+    expect(newComment.target()).toBeDefined()
     expect(screen.getByTestId('floating-comment-popover')).toBeInTheDocument()
     await waitFor(() => expect(pm.textContent).toContain('Overlay Guide'))
 
     // Also verify edit mode on an open pin (where capture-phase document mousedown outside-click guard is active).
-    onCancelPending.mockClear()
     const pinView = render(() => {
       const [container, setContainer] = createSignal<HTMLDivElement | undefined>(undefined)
       return (

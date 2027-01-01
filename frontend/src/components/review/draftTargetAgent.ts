@@ -9,11 +9,12 @@ export function draftTargetPickerProps(
   draftComments: DraftCommentsStore | undefined,
   source: () => Parameters<DraftCommentsStore['resolvedTargetAgent']>[0],
   drafts: () => readonly WorkspaceDraftComment[] | undefined,
-): Pick<TargetAgentPickerProps, 'agents' | 'value' | 'onChange' | 'prefix' | 'warningFor' | 'emptyLabel' | 'disabledReason'> {
+): Pick<TargetAgentPickerProps, 'agents' | 'value' | 'onChange' | 'label' | 'prefix' | 'warningFor' | 'emptyLabel' | 'disabledReason'> {
   return {
     get agents() { return draftComments?.writableAgents() ?? [] },
     get value() { return draftComments?.resolvedTargetAgent(source())?.agentId },
     onChange: agentId => draftComments?.setSelectedTargetAgentId(agentId),
+    label: 'Target Agent',
     prefix: 'To:',
     warningFor: agent => draftComments?.unsupportedAttachmentsFor(agent, drafts())[0],
     emptyLabel: 'No writable agents',

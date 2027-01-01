@@ -149,7 +149,7 @@ leapmux artifact list [flags]
 
 | Flag | Description |
 |---|---|
-| `--kind string` | filter by artifact kind (repeatable or comma-separated) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf; repeatable) |
+| `--kind string` | filter by artifact kind; comma-separated kinds also work (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf; repeatable) |
 | `--query string` | keep only the artifacts whose title, summary, file name, or path holds this text, in any letter case |
 | `--limit int` | maximum number of artifacts to return (1-100) (default: 50) |
 | `--cursor string` | pagination cursor from a previous list call |
@@ -173,7 +173,7 @@ leapmux artifact search <query> [flags]
 
 | Flag | Description |
 |---|---|
-| `--kind string` | filter by artifact kind (repeatable or comma-separated) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf; repeatable) |
+| `--kind string` | filter by artifact kind; comma-separated kinds also work (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf; repeatable) |
 | `--versions string` | which revisions to search (one of: latest, all; default: latest) |
 | `--include-hidden` | include artifacts hidden from the library |
 | `--include-archived` | include artifacts from archived workspaces |
@@ -243,7 +243,7 @@ The command skips ".git" and every entry that `--exclude` matches. It refuses a 
 
 `--manifest` reads a JSON file instead of paths. It lists "items" and nested "subgroups". An item has a "file", which is relative to the manifest, or an "existingArtifactId", which moves an artifact of the library into the group. The optional fields of an item are "path", "kind", "title", "summary", "mediaType", and "fileName".
 
-`--artifact` moves an artifact that exists into the group, with all its versions. It works with and without paths. The artifact keeps its file name, or takes the path after "=".
+`--artifact` moves an artifact that exists into the group, with all its versions. It works with and without paths. The artifact takes the path after "=". Without a path, it takes its file name, or its title when it has no file name. When the group already has that name, the artifact gets a number, such as "screenshot-2.png".
 
 _Mutates state._
 
@@ -260,8 +260,8 @@ leapmux artifact group publish [path...] [flags]
 | Flag | Description |
 |---|---|
 | `--manifest string` | path of a JSON manifest that lists the artifacts, or "-" for standard input |
-| `--exclude string` | skip each file and directory that matches this pattern, such as "*.log" (repeatable or comma-separated) (repeatable) |
-| `--artifact string` | move this artifact into the group: a full artifact ID, or &lt;id&gt;=&lt;path in the group&gt; (repeatable) (repeatable) |
+| `--exclude string` | skip each file and directory that matches this pattern, such as "*.log"; comma-separated patterns also work (repeatable) |
+| `--artifact string` | move this artifact into the group: a full artifact ID, or &lt;id&gt;=&lt;path in the group&gt; (repeatable) |
 
 **Group**
 
@@ -310,8 +310,8 @@ leapmux artifact group revise <group> [path...] [flags]
 | Flag | Description |
 |---|---|
 | `--manifest string` | path of a JSON manifest that lists the artifacts, or "-" for standard input |
-| `--exclude string` | skip each file and directory that matches this pattern, such as "*.log" (repeatable or comma-separated) (repeatable) |
-| `--artifact string` | move this artifact into the group: a full artifact ID, or &lt;id&gt;=&lt;path in the group&gt; (repeatable) (repeatable) |
+| `--exclude string` | skip each file and directory that matches this pattern, such as "*.log"; comma-separated patterns also work (repeatable) |
+| `--artifact string` | move this artifact into the group: a full artifact ID, or &lt;id&gt;=&lt;path in the group&gt; (repeatable) |
 | `--prune` | remove the artifacts and the subgroups that the input does not list |
 | `--title string` | new title of the group |
 | `--summary string` | short description of the group |

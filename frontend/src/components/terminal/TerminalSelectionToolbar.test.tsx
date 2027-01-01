@@ -7,11 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { copyTextToClipboard } from '~/lib/clipboard'
+import { reportRepeatedSelections } from '~/lib/xtermInternals'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
+import { deferred, flush } from '~/test-support/async'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
 import { sideChatsFixture } from '~/test-support/sideChats'
+import { stubXtermCells, xtermMouse } from '~/test-support/xtermMouse'
 import { scrollBufferToTop } from '~/test-support/xtermScroll'
 import { TerminalSelectionToolbar } from './TerminalSelectionToolbar'
 
@@ -21,6 +24,7 @@ describe('TerminalSelectionToolbar', () => {
   let f: SideChatsFixture
   let terminal: Terminal
   let host: HTMLDivElement
+  let mouse: ReturnType<typeof xtermMouse>
   const insert = vi.fn(() => true)
   const addComment = vi.fn(async () => ({} as never))
   const [enabled, setEnabled] = createSignal(true)
@@ -36,23 +40,15 @@ describe('TerminalSelectionToolbar', () => {
     insert.mockReset().mockReturnValue(true)
     addComment.mockClear()
     vi.mocked(copyTextToClipboard).mockClear()
-    // jsdom has no layout, and xterm gives a mouse event a cell only after it measured a character: 32 of them in a
-    // row, here with 10 px by 20 px for each one.
-    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('xterm-char-measure-element') ? 320 : 0
-    })
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('xterm-char-measure-element') ? 20 : 0
-    })
+    stubXtermCells()
     f = sideChatsFixture()
     host = document.createElement('div')
     document.body.appendChild(host)
     terminal = new Terminal({ cols: 40, rows: 6, scrollback: 100 })
+    reportRepeatedSelections(terminal)
     terminal.open(host)
     host.getBoundingClientRect = () => new DOMRect(0, 0, 400, 120)
-    const xtermScreen = terminal.element!.querySelector<HTMLElement>('.xterm-screen')!
-    xtermScreen.getBoundingClientRect = () => new DOMRect(0, 0, 400, 120)
-    xtermScreen.style.padding = '0px'
+    mouse = xtermMouse(terminal)
     await write('FAIL TestBackoff\r\n  got 87ms\r\nok')
     render(() => (
       <PreferencesProvider>
@@ -84,16 +80,6 @@ describe('TerminalSelectionToolbar', () => {
   const selectFailure = () => terminal.selectLines(0, 1)
   const toolbar = () => screen.queryByTestId('quote-selection-popover')
   const click = (action: string) => fireEvent.click(screen.getByTestId(`${action}-selection-button`))
-  /** A mouse event in the middle of the first row, at the left edge of a column. */
-  const mouseAt = (column: number, init: MouseEventInit = {}) => ({ clientX: column * 10, clientY: 10, detail: 1, ...init })
-  const press = (column: number, init?: MouseEventInit) => fireEvent.mouseDown(terminal.element!, mouseAt(column, init))
-  const release = (column: number, init?: MouseEventInit) => fireEvent.mouseUp(document, mouseAt(column, init))
-  /** Selects the columns from `start` up to `end` of the first row with the mouse. */
-  const drag = (start: number, end: number) => {
-    press(start)
-    fireEvent.mouseMove(document, mouseAt(end))
-    release(end)
-  }
 
   it('opens on a selection, closes without one, and closes at the next press', () => {
     expect(toolbar()).not.toBeInTheDocument()
@@ -102,52 +88,61 @@ describe('TerminalSelectionToolbar', () => {
     terminal.clearSelection()
     expect(toolbar()).not.toBeInTheDocument()
     selectFailure()
-    fireEvent.mouseDown(host)
+    mouse.press(0)
     expect(toolbar()).not.toBeInTheDocument()
   })
 
-  it('opens again after a drag over the same cells, for which xterm reports no change', async () => {
-    const onSelectionChange = vi.fn()
-    drag(0, 4)
+  it('opens again after a drag over the same cells', async () => {
+    mouse.drag(0, 4)
     expect(toolbar()).toBeInTheDocument()
     click('copy')
     expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith('FAIL')
     await waitFor(() => expect(toolbar()).not.toBeInTheDocument())
 
-    terminal.onSelectionChange(onSelectionChange)
-    press(0)
-    fireEvent.mouseMove(document, mouseAt(4))
+    mouse.press(0)
+    mouse.move(4)
     expect(toolbar()).not.toBeInTheDocument()
-    release(4)
-    expect(onSelectionChange).not.toHaveBeenCalled()
+    mouse.release(4)
     expect(terminal.getSelection()).toBe('FAIL')
     expect(toolbar()).toBeInTheDocument()
     click('quote')
     expect(insert).toHaveBeenCalledExactlyOnceWith('```\nFAIL\n```')
   })
 
+  it('keeps a selection that the user makes while a copy is not complete', async () => {
+    const copied = deferred<boolean>()
+    vi.mocked(copyTextToClipboard).mockReturnValueOnce(copied.promise)
+    mouse.drag(0, 4)
+    click('copy')
+    mouse.drag(5, 9)
+    copied.resolve(true)
+    await flush()
+    expect(terminal.getSelection()).toBe('Test')
+    expect(toolbar()).toBeInTheDocument()
+  })
+
   it('stays open during a right press and a middle press, which keep the selection', () => {
-    drag(0, 4)
+    mouse.drag(0, 4)
     for (const button of [1, 2]) {
-      press(2, { button })
+      mouse.press(2, { button })
       expect(terminal.getSelection()).toBe('FAIL')
       expect(toolbar()).toBeInTheDocument()
-      release(2, { button })
+      mouse.release(2, { button })
       expect(toolbar()).toBeInTheDocument()
     }
   })
 
   it('stays closed after a press that ends the selection, and after one that Find or another tab interrupts', () => {
-    drag(0, 4)
-    press(2)
-    release(2)
+    mouse.drag(0, 4)
+    mouse.press(2)
+    mouse.release(2)
     expect(terminal.hasSelection()).toBe(false)
     expect(toolbar()).not.toBeInTheDocument()
 
-    press(0)
-    fireEvent.mouseMove(document, mouseAt(4))
+    mouse.press(0)
+    mouse.move(4)
     setEnabled(false)
-    release(4)
+    mouse.release(4)
     expect(terminal.getSelection()).toBe('FAIL')
     expect(toolbar()).not.toBeInTheDocument()
     setEnabled(true)

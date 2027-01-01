@@ -35,7 +35,7 @@ func newAgentBtwCommand() *cobra.Command {
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Duration("timeout", 90*time.Second, "maximum time for the answer")
-			fs.String("provider", "", "agent provider that answers (default: the provider of the agent)")
+			fs.String("provider", "", "agent provider that answers (default: the provider of the agent; necessary when that provider cannot answer in a side chat)")
 			fs.String("model", "", "model that answers (default: the model of the agent, or the default of another provider)")
 			fs.String("effort", "", "reasoning effort of the answer")
 			for _, name := range []string{"provider", "model", "effort"} {
@@ -126,18 +126,29 @@ func runAgentBtw(inv *cli.Invocation) (any, error) {
 	switch turn.GetState() {
 	case v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_ANSWERED:
 	case v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_STOPPED:
-		return nil, cli.Newf(cli.CodeConflict, "The answer was stopped.").WithExitCode(cli.ExitFailure)
+		return nil, unansweredError(cli.CodeConflict, "The answer was stopped.", turn, request.GetChatId())
 	default:
-		return nil, cli.Newf(cli.CodeUnavailable, "%s", turn.GetFailure()).WithExitCode(cli.ExitFailure)
+		return nil, unansweredError(cli.CodeUnavailable, turn.GetFailure(), turn, request.GetChatId())
 	}
 	if inv.Printer.Format == cli.FormatText {
 		_, err := fmt.Fprintln(inv.Printer.Out, termsanitize.Text(turn.GetAnswer()))
 		return nil, err
 	}
 	return btwReply{
-		Text: turn.GetAnswer(), Provider: enumToken(turn.GetAgentProvider()), Model: turn.GetModel(), Effort: turn.GetOptions()[optionids.Effort], DurationMS: turn.GetDurationMs(),
+		Text: turn.GetAnswer(), Provider: enumToken(turn.GetAgentProvider()), DurationMS: turn.GetDurationMs(),
+		Model: turn.GetOptions()[optionids.Model], Effort: turn.GetOptions()[optionids.Effort],
 		SideChatID: request.GetChatId(),
 	}, nil
+}
+
+// unansweredError reports a turn that ended without a complete answer. Only a complete answer goes to stdout, so a hint
+// says where the user can read the partial one.
+func unansweredError(code cli.Code, sentence string, turn *v1.SideChatTurn, chatID string) error {
+	err := cli.Newf(code, "%s", sentence).WithExitCode(cli.ExitFailure)
+	if turn.GetAnswer() != "" {
+		err = err.WithHint("The partial answer is in Side Chats in the app, in the side chat %s.", chatID)
+	}
+	return err
 }
 
 // btwActivity describes a step of the helper. The app draws the same step in full, from the format of its provider.
@@ -172,6 +183,36 @@ func askInSideChat(ctx context.Context, w workerCall, req *v1.AskSideChatRequest
 	return nil, cmp.Or(ctx.Err(), err)
 }
 
+// watchedSideChatTurn follows the events of one turn.
+type watchedSideChatTurn struct {
+	turnID   string
+	activity func(string)
+	lastStep int64
+}
+
+// apply reports the activity of one event, and returns the turn when it ended.
+func (w *watchedSideChatTurn) apply(event *v1.SideChatEvent) *v1.SideChatTurn {
+	// An empty replacement follows the start of a tool call, which the activity shows already.
+	if delta := event.GetTextDelta(); delta.GetTurnId() == w.turnID && delta.GetText() != "" {
+		w.activity("Answering")
+	}
+	// The newer form of an earlier step says nothing about the present activity.
+	if step := event.GetStep(); step.GetTurnId() == w.turnID && step.GetMessage().GetSeq() > w.lastStep {
+		w.lastStep = step.GetMessage().GetSeq()
+		if label := btwActivity(step.GetMessage()); label != "" {
+			w.activity(label)
+		}
+	}
+	for _, turn := range event.GetSnapshot().GetTurns() {
+		if turn.GetId() == w.turnID && turn.GetState() != v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING {
+			return turn
+		}
+	}
+	return nil
+}
+
+var errSideChatClosed = errors.New("the side chat closed before the answer was complete")
+
 func watchSideChatTurn(ctx context.Context, w workerCall, chatID, turnID string, activity func(string)) (*v1.SideChatTurn, error) {
 	payload, err := proto.Marshal(&v1.WatchSideChatRequest{ChatId: chatID})
 	if err != nil {
@@ -184,23 +225,7 @@ func watchSideChatTurn(ctx context.Context, w workerCall, chatID, turnID string,
 	results := make(chan result, 1)
 	var once sync.Once
 	finish := func(turn *v1.SideChatTurn, err error) { once.Do(func() { results <- result{turn, err} }) }
-	// apply reports the activity of one event, and returns the turn when it ended.
-	apply := func(event *v1.SideChatEvent) *v1.SideChatTurn {
-		if event.GetTextDelta().GetTurnId() == turnID {
-			activity("Answering")
-		}
-		if step := event.GetStep(); step.GetTurnId() == turnID {
-			if label := btwActivity(step.GetMessage()); label != "" {
-				activity(label)
-			}
-		}
-		for _, turn := range event.GetSnapshot().GetTurns() {
-			if turn.GetId() == turnID && turn.GetState() != v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING {
-				return turn
-			}
-		}
-		return nil
-	}
+	watched := watchedSideChatTurn{turnID: turnID, activity: activity}
 	callbacks := innerstream.Callbacks{
 		OnFrame: func(frame *v1.InnerStreamMessage) bool {
 			if rejection := inBandRPCError(frame.GetError()); rejection != nil {
@@ -212,17 +237,19 @@ func watchSideChatTurn(ctx context.Context, w workerCall, chatID, turnID string,
 				finish(nil, err)
 				return false
 			}
-			if turn := apply(&event); turn != nil {
+			if turn := watched.apply(&event); turn != nil {
 				finish(turn, nil)
 			}
-			return frame.GetEnd()
+			if frame.GetEnd() {
+				// The stream reports an end to this callback alone. A finished turn in the same frame wins.
+				finish(nil, errSideChatClosed)
+				return true
+			}
+			return false
 		},
 		OnRejected: func(err error) { finish(nil, inBandError(err)) },
 		OnClosed: func(err error) {
-			if err == nil {
-				err = errors.New("the side chat closed before the answer was complete")
-			}
-			finish(nil, err)
+			finish(nil, cmp.Or(err, errSideChatClosed))
 		},
 		OnCancel: func(err error) { finish(nil, err) },
 	}

@@ -2,23 +2,25 @@ import type { JSX } from 'solid-js'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { ReviewCommentAnchor, ReviewDraftAttachment, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { UnsavedCommentForm } from '~/stores/unsavedComments'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import Paperclip from 'lucide-solid/icons/paperclip'
 import Pencil from 'lucide-solid/icons/pencil'
 import Trash from 'lucide-solid/icons/trash'
 import X from 'lucide-solid/icons/x'
-import { batch, createEffect, createSignal, For, onCleanup, Show, useContext } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show, useContext } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { showWarnToast } from '~/components/common/Toast'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { extractFileAnchor } from '~/lib/draftCommentFileAnchor'
 import { formatBytes } from '~/lib/formatBytes'
 import { pluralize } from '~/lib/plural'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
-import { useUnsavedComment } from '~/stores/unsavedComments'
+import { useCommentEdit } from './commentEdit'
 import { downloadDraftAttachment, previewDraftAttachment } from './draftCommentActions'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './InlineCommentAnnotation.css'
@@ -198,11 +200,9 @@ export function InlineCommentAttachments(props: {
 
 export function commentCompletionTarget(workerId: string | undefined, anchor: ReviewCommentAnchor | undefined) {
   const t = anchor?.target
-  const workingDir = t?.case === 'fileDiff' || t?.case === 'fileLines' || t?.case === 'fileQuote'
-    ? t.value.workingDir || undefined
-    : undefined
+  const workingDir = t?.case === 'terminal' ? t.value.workingDir : extractFileAnchor({ anchor })?.workingDir
   const agentId = t?.case === 'chatMessage' ? t.value.agentId || undefined : undefined
-  return { workerId: workerId || undefined, workingDir, agentId }
+  return { workerId: workerId || undefined, workingDir: workingDir || undefined, agentId }
 }
 
 export interface InlineCommentCardProps {
@@ -218,59 +218,14 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
   const draftComments = useContext(DraftCommentsContext)
   const [collapsed, setCollapsed] = createSignal(false)
   // The card of another comment can take the place of this one, and then the edit changes with it.
-  const edit = useUnsavedComment<true>(draftComments?.unsavedComments, () => `edit:${props.workerId}:${props.comment.id}`)
-  const editing = () => edit().target() !== undefined
-  const startEdit = () => batch(() => {
-    edit().setBody(props.comment.body)
-    edit().setKeptAttachmentIds(props.comment.attachments.map(({ id }) => id))
-    edit().setTarget(true)
-  })
-  const [busy, setBusy] = createSignal(false)
-  const [errorText, setErrorText] = createSignal<string | undefined>(undefined)
+  const edit = useCommentEdit(() => props.workerId, () => props.comment)
+  const editing = () => edit.editing()
+  const busy = () => edit.form().submitting()
 
   createEffect(() => {
     if (props.highlighted)
       setCollapsed(false)
   })
-
-  const handleDelete = async () => {
-    if (!draftComments || busy())
-      return
-    setBusy(true)
-    setErrorText(undefined)
-    try {
-      await draftComments.deleteComment(props.workerId, props.comment.id)
-    }
-    catch (err) {
-      setErrorText(err instanceof Error ? err.message : 'Failed to delete comment.')
-    }
-    finally {
-      setBusy(false)
-    }
-  }
-
-  const handlePreviewExisting = (att: ReviewDraftAttachment) =>
-    previewDraftAttachment(draftComments, props.workerId, props.comment.id, att)
-
-  const handleEditSubmit = async (result: { body: string, newAttachments: FileAttachment[], keepAttachmentIds: string[] }): Promise<boolean> => {
-    if (!draftComments)
-      return false
-    const saved = edit()
-    setBusy(true)
-    setErrorText(undefined)
-    try {
-      await draftComments.editComment(props.workerId, props.comment, result)
-      saved.close()
-      return true
-    }
-    catch (err) {
-      setErrorText(err instanceof Error ? err.message : 'Failed to save comment.')
-      return false
-    }
-    finally {
-      setBusy(false)
-    }
-  }
 
   return (
     <article
@@ -311,7 +266,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
               state={busy() ? IconButtonState.Disabled : IconButtonState.Enabled}
               onClick={() => {
                 setCollapsed(false)
-                startEdit()
+                edit.start()
               }}
             />
           </Show>
@@ -323,7 +278,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
               aria-label="Delete Comment"
               data-testid="inline-comment-delete"
               state={busy() ? IconButtonState.Disabled : IconButtonState.Enabled}
-              onClick={() => void handleDelete()}
+              onClick={() => void edit.remove()}
             />
           </Show>
           <Show when={props.onClose}>
@@ -341,13 +296,14 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
         </div>
       </div>
 
-      <Show when={errorText()}>
+      {/* An open editor shows the error itself. */}
+      <Show when={(!editing() || collapsed()) && edit.form().error()}>
         {msg => <p class={styles.editorError} role="alert">{msg()}</p>}
       </Show>
 
       <Show when={!collapsed()}>
         <Show
-          when={editing() && edit()}
+          when={editing() && edit.form()}
           keyed
           fallback={(
             <>
@@ -365,22 +321,14 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
           {unsaved => (
             <DraftCommentEditor
               mode="edit"
+              comment={unsaved}
               initialMarkdown={props.comment.body}
-              value={unsaved.body()}
-              onValueChange={unsaved.setBody}
-              attachments={unsaved.attachments()}
-              onAttachmentsChange={unsaved.setAttachments}
-              keptAttachmentIds={unsaved.keptAttachmentIds()}
-              onKeptAttachmentIdsChange={unsaved.setKeptAttachmentIds}
               existingAttachments={props.comment.attachments}
-              submitting={busy()}
+              autoFocus={edit.takesFocus()}
               completionTarget={() => commentCompletionTarget(props.workerId, props.comment.anchor)}
-              onPreviewExistingAttachment={att => handlePreviewExisting(att)}
-              onCancel={() => {
-                unsaved.close()
-                setErrorText(undefined)
-              }}
-              onSubmit={result => handleEditSubmit(result)}
+              onPreviewExistingAttachment={att => previewDraftAttachment(draftComments, props.workerId, props.comment.id, att)}
+              onCancel={unsaved.close}
+              onSubmit={edit.save}
             />
           )}
         </Show>
@@ -392,19 +340,13 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
 export interface InlineNewCommentCardProps {
   workerId: string | undefined
   target: SelectionCommentTarget
-  value: string
-  onChange: (value: string) => void
-  attachments: FileAttachment[]
-  onAttachmentsChange: (attachments: FileAttachment[]) => void
-  submitting?: boolean | undefined
-  error?: string | undefined
-  onSubmit: (body: string, attachments: readonly FileAttachment[]) => boolean | void | Promise<boolean | void>
-  onCancel: () => void
+  comment: UnsavedCommentForm
+  onSave: (body: string, attachments: readonly FileAttachment[]) => Promise<unknown>
 }
 
 export function InlineNewCommentCard(props: InlineNewCommentCardProps): JSX.Element {
   return (
-    <div class={styles.commentCard} data-testid="inline-comment-composer">
+    <div class={styles.commentCard} data-testid="inline-comment-composer" data-new-comment="">
       <div class={styles.cardHeader}>
         <div class={styles.headerMeta}>
           <span class="badge compact" data-variant="secondary" data-testid="inline-comment-composer-range">
@@ -412,19 +354,12 @@ export function InlineNewCommentCard(props: InlineNewCommentCardProps): JSX.Elem
           </span>
         </div>
       </div>
-      <Show when={props.error}>
-        {msg => <p class={styles.editorError} role="alert">{msg()}</p>}
-      </Show>
       <DraftCommentEditor
         mode="create"
-        value={props.value}
-        onValueChange={props.onChange}
-        attachments={props.attachments}
-        onAttachmentsChange={props.onAttachmentsChange}
-        submitting={props.submitting}
+        comment={props.comment}
         completionTarget={() => commentCompletionTarget(props.workerId, props.target.anchor)}
-        onSubmit={result => props.onSubmit(result.body, result.newAttachments)}
-        onCancel={props.onCancel}
+        onSubmit={({ body, newAttachments }) => props.onSave(body, newAttachments)}
+        onCancel={() => props.comment.close()}
       />
     </div>
   )
@@ -435,9 +370,11 @@ export interface InlineCommentSlotGroupProps {
   comments: readonly ReviewDraftComment[]
   highlightedCommentId?: string | undefined
   disabled?: boolean | undefined
-  composer?: JSX.Element | undefined
+  /** The cards below the comments. */
+  children?: JSX.Element | undefined
 }
 
+/** The cards at one line of a file. */
 export function InlineCommentSlotGroup(props: InlineCommentSlotGroupProps): JSX.Element {
   return (
     <div class={styles.slotGroup} data-testid="inline-comment-slot-group">
@@ -451,7 +388,7 @@ export function InlineCommentSlotGroup(props: InlineCommentSlotGroupProps): JSX.
           />
         )}
       </For>
-      {props.composer}
+      {props.children}
     </div>
   )
 }

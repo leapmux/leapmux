@@ -127,8 +127,11 @@ export interface UseWorkerPrivateStreamsOpts {
   reviewMarks?: Pick<ReviewMarksStore, 'refresh'>
   /** Unified workspace draft comments store refreshed on bootstrap and ReviewChanged events. */
   draftComments?: Pick<DraftCommentsStore, 'refresh'>
-  /** The side chats of a Worker changed. A bootstrap reports it too, because it replays no signal. */
-  onSideChatsChanged?: (workerId: string) => void
+  /**
+   * A side chat of a Worker changed. A bootstrap reports it too, because it replays no signal, and then without a
+   * workspace, because any chat of the Worker can differ.
+   */
+  onSideChatsChanged?: (workerId: string, workspaceId?: string) => void
   /** Published agent activity store updated from `AgentStateLevel.publishedActivityState`. */
   agentActivityStore?: AgentActivityStore
   /** Control request store reconciled from `AgentControlsState`. */
@@ -1047,9 +1050,9 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             opts.draftComments?.refresh(workerId, evt)
           }
         },
-        onSideChatChanged: () => {
+        onSideChatChanged: (evt) => {
           if (isCurrent())
-            opts.onSideChatsChanged?.(workerId)
+            opts.onSideChatsChanged?.(workerId, evt.workspaceId)
         },
         onAgentInputQueueRevision: (evt) => {
           if (!acceptsWorkerTabState(evt.agentId, TabTypeEnum.AGENT))

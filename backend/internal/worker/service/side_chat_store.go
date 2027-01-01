@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -17,9 +18,12 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/search/docindex"
 	"github.com/leapmux/leapmux/internal/worker/search/query"
@@ -27,15 +31,33 @@ import (
 
 // sideChatAsk is one validated question of a user.
 type sideChatAsk struct {
-	owner    string
+	owner    userid.UserID
 	req      *leapmuxv1.AskSideChatRequest
 	question string
+}
+
+// ownedSideChat reads a chat of owner. It gives sql.ErrNoRows for an absent chat, and for the chat of another user.
+func ownedSideChat(ctx context.Context, q *db.Queries, owner userid.UserID, chatID string) (db.SideChat, error) {
+	userID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return db.SideChat{}, sql.ErrNoRows
+	}
+	return q.GetSideChat(ctx, db.GetSideChatParams{ID: chatID, UserID: userID})
+}
+
+// ownedSideChatTurn reads a turn in a chat of owner. It gives sql.ErrNoRows as ownedSideChat does.
+func ownedSideChatTurn(ctx context.Context, q *db.Queries, owner userid.UserID, turnID string) (db.SideChatTurn, error) {
+	userID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return db.SideChatTurn{}, sql.ErrNoRows
+	}
+	return q.GetSideChatTurn(ctx, db.GetSideChatTurnParams{ID: turnID, UserID: userID})
 }
 
 // stored reports whether the turn exists already, which makes a repeated request a success. The same turn
 // ID with another chat or another question is a different request.
 func (a sideChatAsk) stored(ctx context.Context, q *db.Queries) (bool, error) {
-	turn, err := q.GetSideChatTurn(ctx, db.GetSideChatTurnParams{ID: a.req.GetTurnId(), UserID: a.owner})
+	turn, err := ownedSideChatTurn(ctx, q, a.owner, a.req.GetTurnId())
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -45,14 +67,14 @@ func (a sideChatAsk) stored(ctx context.Context, q *db.Queries) (bool, error) {
 	sameProvider := a.req.GetProvider() == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || a.req.GetProvider() == turn.AgentProvider
 	if turn.ChatID != a.req.GetChatId() || turn.Question != a.question || !sameProvider ||
 		!maps.Equal(parseOptions(turn.RequestedOptions), OptionMap(a.req.GetOptions())) {
-		return false, sideChatInvalid("this turn ID belongs to another question")
+		return false, invalidArgument("this turn ID belongs to another question")
 	}
 	return true, nil
 }
 
 // storeSideChatTurn inserts the running turn, and the chat with the first one. It returns no chat when the
 // turn exists already.
-func (svc *Service) storeSideChatTurn(ctx context.Context, ask sideChatAsk, agentRow db.Agent, provider leapmuxv1.AgentProvider, settings sideChatRunSettings, askedAt time.Time) (*db.SideChat, error) {
+func (svc *Service) storeSideChatTurn(ctx context.Context, ask sideChatAsk, agentRow db.Agent, provider leapmuxv1.AgentProvider, options OptionMap, askedAt time.Time) (*db.SideChat, error) {
 	tx, err := svc.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -65,7 +87,7 @@ func (svc *Service) storeSideChatTurn(ctx context.Context, ask sideChatAsk, agen
 	}
 
 	chatID, at := ask.req.GetChatId(), sqltime.NewSQLiteTime(askedAt)
-	chat, err := q.GetSideChat(ctx, db.GetSideChatParams{ID: chatID, UserID: ask.owner})
+	chat, err := ownedSideChat(ctx, q, ask.owner, chatID)
 	switch create := ask.req.GetCreate(); {
 	case err != nil && !errors.Is(err, sql.ErrNoRows):
 		return nil, fmt.Errorf("read the side chat of a question: %w", err)
@@ -79,11 +101,11 @@ func (svc *Service) storeSideChatTurn(ctx context.Context, ask sideChatAsk, agen
 			return nil, fmt.Errorf("encode the source of a side chat: %w", err)
 		}
 		if err := q.CreateSideChat(ctx, db.CreateSideChatParams{
-			ID: chatID, UserID: ask.owner, WorkspaceID: create.GetWorkspaceId(), Source: source, CreatedAt: at, LastAskedAt: at,
+			ID: chatID, UserID: ask.owner.String(), WorkspaceID: create.GetWorkspaceId(), Source: source, CreatedAt: at, LastAskedAt: at,
 		}); err != nil {
 			return nil, fmt.Errorf("store a side chat: %w", err)
 		}
-		chat = db.SideChat{ID: chatID, UserID: ask.owner, WorkspaceID: create.GetWorkspaceId(), Source: source}
+		chat = db.SideChat{ID: chatID, UserID: ask.owner.String(), WorkspaceID: create.GetWorkspaceId(), Source: source}
 	}
 
 	last, err := q.GetLastSideChatTurnOrdinal(ctx, chatID)
@@ -104,8 +126,8 @@ func (svc *Service) storeSideChatTurn(ctx context.Context, ask sideChatAsk, agen
 	}
 	if err := q.CreateSideChatTurn(ctx, db.CreateSideChatTurnParams{
 		ID: ask.req.GetTurnId(), ChatID: chatID, Ordinal: last + 1,
-		AgentID: agentRow.ID, AgentTitle: agentRow.Title, AgentProvider: provider,
-		Options: marshalOptions(settings.options), RequestedOptions: marshalOptions(ask.req.GetOptions()),
+		AgentID: agentRow.ID, AgentTitle: agentRow.Title, AgentProvider: provider, WorkingDir: agentRow.WorkingDir,
+		Options: marshalOptions(options), RequestedOptions: marshalOptions(ask.req.GetOptions()),
 		Question: ask.question, State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING, AskedAt: at,
 	}); err != nil {
 		return nil, fmt.Errorf("store a turn of a side chat: %w", err)
@@ -138,8 +160,8 @@ func sideChatSourceOf(row db.SideChat) (*leapmuxv1.SideChatSource, error) {
 }
 
 // loadSideChat reads a chat with its turns. An absent chat gives sql.ErrNoRows.
-func loadSideChat(ctx context.Context, q *db.Queries, owner, chatID string) (*leapmuxv1.SideChat, error) {
-	row, err := q.GetSideChat(ctx, db.GetSideChatParams{ID: chatID, UserID: owner})
+func loadSideChat(ctx context.Context, q *db.Queries, owner userid.UserID, chatID string) (*leapmuxv1.SideChat, error) {
+	row, err := ownedSideChat(ctx, q, owner, chatID)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +195,7 @@ func loadSideChat(ctx context.Context, q *db.Queries, owner, chatID string) (*le
 
 func sideChatTurnProto(row *db.SideChatTurn) *leapmuxv1.SideChatTurn {
 	return &leapmuxv1.SideChatTurn{
-		Id: row.ID, AgentId: row.AgentID, AgentTitle: row.AgentTitle, AgentProvider: row.AgentProvider, Model: row.Model,
+		Id: row.ID, AgentId: row.AgentID, AgentTitle: row.AgentTitle, AgentProvider: row.AgentProvider, WorkingDir: row.WorkingDir,
 		Question: row.Question, Answer: row.Answer, State: row.State, Failure: row.Failure,
 		AskedAtMs: row.AskedAt.UnixMilli(), DurationMs: uint64(max(0, row.DurationMs)),
 		Options: parseOptions(row.Options), StepsTruncated: row.StepsTruncated != 0,
@@ -192,7 +214,7 @@ func (svc *Service) sideChatStepStore(turnID string, provider leapmuxv1.AgentPro
 			if err != nil {
 				return err
 			}
-			_, err = svc.Queries.CreateSideChatStep(bgCtx(), db.CreateSideChatStepParams{
+			_, err = svc.Queries.SaveSideChatStep(bgCtx(), db.SaveSideChatStepParams{
 				TurnID: turnID, Ordinal: message.GetSeq(), SpanID: message.GetSpanId(), Message: raw,
 				Running: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING,
 			})
@@ -201,11 +223,52 @@ func (svc *Service) sideChatStepStore(turnID string, provider leapmuxv1.AgentPro
 	}
 }
 
+// storedSideChatStep decodes a step as the read of a transcript row returns it. No step gives no message.
+func storedSideChatStep(step *leapmuxv1.AgentChatMessage) (*agent.StoredMessage, error) {
+	if step == nil {
+		return nil, nil
+	}
+	return storedMessage("a step of a side chat", db.Message{
+		Seq: step.GetSeq(), SpanID: step.GetSpanId(), AgentSessionID: step.GetAgentSessionId(),
+		Content: step.GetContent(), ContentCompression: step.GetContentCompression(),
+		SupplementalContent: step.GetSupplementalContent(), SupplementalContentCompression: step.GetSupplementalContentCompression(),
+		SupplementalRevision: step.GetSupplementalRevision(), Completion: workerdb.OptionalStorageEnum(step.GetCompletion()),
+	}, nil)
+}
+
+// enrichedSideChatStep returns a copy of step with the tool data of change, or nothing when the data changes nothing.
+// stored is the decoded form of step.
+func enrichedSideChatStep(step *leapmuxv1.AgentChatMessage, stored agent.MessageContent, change agent.MessageEnrichment) (*leapmuxv1.AgentChatMessage, error) {
+	previous, err := agent.EncodeMessageSupplement(stored)
+	if err != nil {
+		return nil, err
+	}
+	stored.Supplemental = change.SupplementalContent
+	supplement, err := agent.EncodeMessageSupplement(stored)
+	if err != nil {
+		return nil, err
+	}
+	completion := step.GetCompletion()
+	if change.Completion != "" {
+		_, completion = agent.MessageMetadata(agent.MessageContent{Completion: change.Completion})
+	}
+	if completion == step.GetCompletion() && agent.JSONCanonicalEqual(previous, supplement) {
+		return nil, nil
+	}
+	next := proto.CloneOf(step)
+	next.Completion = completion
+	next.SupplementalContent, next.SupplementalContentCompression = msgcodec.Compress(supplement)
+	next.SupplementalRevision++
+	next.ArtifactDiscoveryFingerprint = artifactMessageFingerprint(next.GetContent(), next.GetSupplementalContent(), next.GetSource(),
+		next.GetAssembledKind(), completion, next.GetContentCompression(), next.GetSupplementalContentCompression())
+	return next, nil
+}
+
 // sideChatStepPage limits the rows of one page. The payload budget of the caller limits it further.
 const sideChatStepPage = 50
 
-func listSideChatSteps(ctx context.Context, q *db.Queries, owner string, req *leapmuxv1.ListSideChatStepsRequest, budget int) (*leapmuxv1.ListSideChatStepsResponse, error) {
-	turn, err := q.GetSideChatTurn(ctx, db.GetSideChatTurnParams{ID: req.GetTurnId(), UserID: owner})
+func listSideChatSteps(ctx context.Context, q *db.Queries, owner userid.UserID, req *leapmuxv1.ListSideChatStepsRequest, budget int) (*leapmuxv1.ListSideChatStepsResponse, error) {
+	turn, err := ownedSideChatTurn(ctx, q, owner, req.GetTurnId())
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && turn.ChatID != req.GetChatId()) {
 		return nil, &rpcStatusError{code: codes.NotFound, message: "side chat answer not found"}
 	}
@@ -261,7 +324,7 @@ func decodeSideChatCursor(cursor string) (at sqltime.SQLiteTime, id string, err 
 	if cursor == "" {
 		return sqltime.SQLiteTime{}, "", nil
 	}
-	invalid := sideChatInvalid("invalid side chat cursor")
+	invalid := invalidArgument("invalid side chat cursor")
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
 		return sqltime.SQLiteTime{}, "", invalid
@@ -279,7 +342,7 @@ func decodeSideChatCursor(cursor string) (at sqltime.SQLiteTime, id string, err 
 
 // listSideChats returns one page, the newest question first. With a query, it reads rows until the page is
 // full or the rows end.
-func listSideChats(ctx context.Context, q *db.Queries, owner string, req *leapmuxv1.ListSideChatsRequest) (*leapmuxv1.ListSideChatsResponse, error) {
+func listSideChats(ctx context.Context, q *db.Queries, owner userid.UserID, req *leapmuxv1.ListSideChatsRequest) (*leapmuxv1.ListSideChatsResponse, error) {
 	limit := int(req.GetLimit())
 	if limit <= 0 {
 		limit = contracts.DefaultPageLimit
@@ -340,26 +403,32 @@ func listSideChats(ctx context.Context, q *db.Queries, owner string, req *leapmu
 	}
 }
 
-func sideChatRows(ctx context.Context, q *db.Queries, owner, workspaceID string, at sqltime.SQLiteTime, id string, size int) ([]db.SideChat, error) {
+func sideChatRows(ctx context.Context, q *db.Queries, owner userid.UserID, workspaceID string, at sqltime.SQLiteTime, id string, size int) ([]db.SideChat, error) {
+	userID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return nil, nil
+	}
 	if workspaceID != "" {
 		return q.ListSideChatsByWorkspace(ctx, db.ListSideChatsByWorkspaceParams{
-			UserID: owner, WorkspaceID: workspaceID, BeforeID: id, BeforeAt: at, PageSize: int64(size),
+			UserID: userID, WorkspaceID: workspaceID, BeforeID: id, BeforeAt: at, PageSize: int64(size),
 		})
 	}
-	return q.ListSideChats(ctx, db.ListSideChatsParams{UserID: owner, BeforeID: id, BeforeAt: at, PageSize: int64(size)})
+	return q.ListSideChats(ctx, db.ListSideChatsParams{UserID: userID, BeforeID: id, BeforeAt: at, PageSize: int64(size)})
 }
 
 type sideChatMatch func(ctx context.Context, q *db.Queries, row db.SideChat) (bool, error)
 
-// sideChatMatcher compiles a query. An empty query gives no matcher.
+// sideChatMatcher compiles a query. An empty query gives no matcher. A side chat has none of the fields that a filter of
+// the search needs, so a filter such as "in:flight" matches as plain text.
 func sideChatMatcher(raw string) (sideChatMatch, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
 	parsed := query.Parse(raw)
 	if parsed.Error != "" {
-		return nil, sideChatInvalid(parsed.Error)
+		return nil, invalidArgument(parsed.Error)
 	}
+	expression := docindex.CompileExpression(parsed.Expr, false)
 	return func(ctx context.Context, q *db.Queries, row db.SideChat) (bool, error) {
 		source, err := sideChatSourceOf(row)
 		if err != nil {
@@ -373,7 +442,17 @@ func sideChatMatcher(raw string) (sideChatMatch, error) {
 		for i := range turns {
 			texts = append(texts, turns[i].Question, turns[i].Answer)
 		}
-		return docindex.MatchesExpression(strings.Join(texts, "\n"), parsed.Expr, false), nil
+		text := strings.Join(texts, "\n")
+		if !expression.MatchText(text) {
+			return false, nil
+		}
+		lower := strings.ToLower(text)
+		for _, filter := range parsed.Filters {
+			if strings.Contains(lower, strings.ToLower(filter.Key+":"+filter.Value)) == filter.Negated {
+				return false, nil
+			}
+		}
+		return true, nil
 	}, nil
 }
 
@@ -382,47 +461,8 @@ func sideChatSourceTitle(source *leapmuxv1.SideChatSource) string {
 	if unanchored := source.GetUnanchored(); unanchored != nil {
 		return unanchored.GetLabel()
 	}
-	anchor := source.GetAnchor()
-	if filePath, _, ok := fileAnchorPaths(anchor); ok {
-		return filePath
-	}
-	switch target := anchor.GetTarget().(type) {
-	case *leapmuxv1.ReviewCommentAnchor_Artifact:
-		return strings.TrimSpace(target.Artifact.GetArtifactTitle() + " " + target.Artifact.GetElementLabel())
-	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
-		return target.ChatMessage.GetAgentTitle()
-	case *leapmuxv1.ReviewCommentAnchor_Terminal:
-		return target.Terminal.GetTerminalTitle()
-	default:
-		return ""
-	}
-}
-
-// anchorQuote returns the quoted text that an anchor holds.
-func anchorQuote(anchor *leapmuxv1.ReviewCommentAnchor) string {
-	switch target := anchor.GetTarget().(type) {
-	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
-		return target.FileQuote.GetQuoteExact()
-	case *leapmuxv1.ReviewCommentAnchor_Artifact:
-		return target.Artifact.GetQuoteExact()
-	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
-		return target.ChatMessage.GetQuoteExact()
-	default:
-		return ""
-	}
-}
-
-// clearSideChatQuotes takes the quoted text out of a source, because a page of the list needs none.
-func clearSideChatQuotes(source *leapmuxv1.SideChatSource) {
-	source.Excerpt = ""
-	switch target := source.GetAnchor().GetTarget().(type) {
-	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
-		target.FileQuote.QuoteExact, target.FileQuote.QuotePrefix, target.FileQuote.QuoteSuffix = "", "", ""
-	case *leapmuxv1.ReviewCommentAnchor_Artifact:
-		target.Artifact.QuoteExact, target.Artifact.QuotePrefix, target.Artifact.QuoteSuffix = "", "", ""
-	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
-		target.ChatMessage.QuoteExact, target.ChatMessage.QuotePrefix, target.ChatMessage.QuoteSuffix = "", "", ""
-	}
+	anchor := reviewAnchorColumnsOf(source.GetAnchor())
+	return cmp.Or(anchor.filePath, strings.TrimSpace(anchor.artifactTitle+" "+anchor.artifactElementLabel), anchor.chatAgentTitle, anchor.terminalTitle)
 }
 
 func sideChatSummaries(ctx context.Context, q *db.Queries, rows []db.SideChat) ([]*leapmuxv1.SideChatSummary, error) {
@@ -437,7 +477,9 @@ func sideChatSummaries(ctx context.Context, q *db.Queries, rows []db.SideChat) (
 		if err != nil {
 			return nil, err
 		}
-		clearSideChatQuotes(source)
+		// A page of the list needs no quoted text.
+		source.Excerpt = ""
+		clearAnchorQuotes(source.GetAnchor())
 		ids[i] = rows[i].ID
 		summaries[i] = &leapmuxv1.SideChatSummary{
 			Id: rows[i].ID, WorkspaceId: rows[i].WorkspaceID, Source: source, LastAskedAtMs: rows[i].LastAskedAt.UnixMilli(),

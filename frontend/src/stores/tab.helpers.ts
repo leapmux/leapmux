@@ -9,6 +9,7 @@ import { effectiveCurrent, OPTION_ID_MODEL, optionGroup } from '~/components/cha
 import { AgentActivityState, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { agentProviderLabel } from '~/lib/agentProviders'
 import { assignDefined } from '~/lib/jsonPick'
 import { basename } from '~/lib/paths'
 import { pluralize } from '~/lib/plural'
@@ -430,7 +431,7 @@ export function agentTabSupportsInterrupt(tab: (NativeTabIdentity & { acceptsInt
  * new array sorted by display order; the sub_group objects themselves are stable
  * references from the catalog, so `<For>` reconciliation doesn't churn the DOM.
  */
-function withSelectedModelSubGroups(groups: AvailableOptionGroup[], selectedModelId: string): AvailableOptionGroup[] {
+export function withSelectedModelSubGroups(groups: AvailableOptionGroup[], selectedModelId: string): AvailableOptionGroup[] {
   const modelOptions = optionGroup(groups, OPTION_ID_MODEL)?.options ?? []
   const dependentIds = new Set(modelOptions.flatMap(o => o.subGroups.map(g => g.id)))
   if (dependentIds.size === 0)
@@ -835,6 +836,11 @@ export function tabDisplayLabel(tab: Tab): string {
   if (isBrowserTab(tab))
     return browserUrlHost(tab.url) || tab.cachedTitle || fallback
   return tab.cachedTitle || fallback
+}
+
+/** The name of an agent in a menu or a tooltip: its title, or else its provider. */
+export function agentTabTitle(tab: Pick<AgentTab, 'title' | 'agentProvider'>): string {
+  return tab.title?.trim() || agentProviderLabel(tab.agentProvider)
 }
 
 /**

@@ -10,6 +10,7 @@ import { flush } from '~/test-support/async'
 import { stubDocumentFonts } from '~/test-support/documentFonts'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
 import { TEST_USER_ID } from '~/test-support/testAccount'
+import { stubXtermCells, xtermMouse } from '~/test-support/xtermMouse'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from './browserStorage'
 import { applyTerminalData, attachWebgl, createTerminalInstance, detachWebgl, getTerminalRendererPreference, getTerminalThemePreference, loadTerminalFonts, onTerminalInput, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalRendererPreference, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent, terminalThemeFor } from './terminal'
 
@@ -1373,6 +1374,20 @@ describe('terminal copy-on-select', () => {
     }
   })
 
+  it('copies the same cells again after the selection ended', async () => {
+    stubXtermCells()
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+    })
+    const { instance, dispose } = await openWithText('FAIL TestBackoff')
+    onTestFinished(dispose)
+    const mouse = xtermMouse(instance.terminal)
+    mouse.drag(0, 4)
+    instance.terminal.clearSelection()
+    mouse.drag(0, 4)
+    expect(copyTextToClipboard.mock.calls.map(([text]) => text)).toEqual(['FAIL', 'FAIL'])
+  })
+
   it('does not replace the clipboard when the selection becomes empty', async () => {
     const { instance, dispose } = await openWithText('hello world')
     try {
@@ -1389,8 +1404,7 @@ describe('terminal copy-on-select', () => {
   })
 
   // Copy-on-select is the one caller in the app that must NOT announce a failed
-  // write: it fires on every change of the selection, so a single drag would
-  // raise one toast per update. The user pressed no Copy button here.
+  // write: it copies at the end of each drag, and the user pressed no Copy button.
   it('declines to announce a failure, unlike every other copy in the app', async () => {
     const { instance, dispose } = await openWithText('hello world')
     try {

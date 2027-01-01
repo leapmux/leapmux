@@ -61,7 +61,7 @@ describe('anchorPlacement', () => {
     ['new lines since the last review', diff('reviewed-vs-working', NEW), { 'working': '+21', 'head-vs-working': '+21', 'merge-base-vs-working': '+21', 'reviewed-vs-working': '+21' }],
     ['old lines since the last review', diff('reviewed-vs-working', OLD), { 'reviewed-vs-working': '-11' }],
     ['both sides since the last review', diff('reviewed-vs-working', BOTH), { 'reviewed-vs-working': '+21' }],
-    // The command line names no diff.
+    // The command line specifies no diff.
     ['old lines of the command line', diff('', OLD), { 'merge-base': '+11', 'merge-base-vs-working': '-11', 'merge-base-vs-head': '-11' }],
     ['a quote, which has no line', quote, {}],
     ['no anchor', undefined, {}],

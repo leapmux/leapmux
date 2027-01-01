@@ -3,7 +3,7 @@ title: "Einen Tab öffnen"
 description: "Öffnen Sie einen Agent, ein Terminal oder eine Webseite in einem neuen Tab: Launcher verwenden, Ordner wählen, Tabs unterordnen und Entwürfe wiederfinden."
 type: docs
 weight: 2
-source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
+source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
 ---
 
 Ein neuer Agent, ein neues Terminal oder eine neue Webseite startet in einem eigenen Tab. Diese Seite zeigt, wie Sie einen Tab öffnen, in welchem Ordner er startet und wie Sie einen Hilfs-Tab unter seinem übergeordneten Tab einordnen.
@@ -20,7 +20,7 @@ In der manuellen Reihenfolge folgt ein neuer Tab direkt auf den Tab, aus dem Sie
 
 Eine schmale Kachel und ein Smartphone haben anstelle der drei Schaltflächen eine einzige Schaltfläche **+**. Klicken Sie darauf und wählen Sie im Launcher **Agent**, **Terminal** oder **Browser**.
 
-{{< screenshot src="tab-bar-more-menu" alt="Schmale Kachel mit einer Schaltfläche + und einem geöffneten Menü, das Agents, Terminals mit drei Shells, Browser, Reopen Closed Tab und zwei Optionen unter Advanced auflistet" caption="Eine schmale Kachel zeigt die Schaltfläche + und das geöffnete Pfeilmenü." >}}
+{{< screenshot src="tab-bar-more-menu" alt="Schmale Kachel mit einer Schaltfläche + und einem geöffneten Menü, das Agents, Terminals mit drei Shells, Browser, Side Chats, Reopen Closed Tab und zwei Optionen unter Advanced auflistet" caption="Eine schmale Kachel zeigt die Schaltfläche + und das geöffnete Pfeilmenü." >}}
 
 Der Pfeil neben den Schaltflächen öffnet ein Menü. Wenn Sie dort einen Agent oder eine Shell auswählen, startet der Agent oder die Shell sofort im Ordner des aktuellen Tabs.
 

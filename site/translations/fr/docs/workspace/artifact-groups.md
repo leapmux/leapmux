@@ -3,7 +3,7 @@ title: "Groupes d’artefacts"
 description: "Conservez les captures d’écran, rapports et tableaux liés d’un agent dans un même groupe. Parcourez sa galerie, téléchargez-le en ZIP et publiez un dossier."
 type: docs
 weight: 12
-source_blob: 26c38d32ca15abdd55a1508080b2ec05c66fb54b
+source_blob: 99d975eff6b2a136fa9cd80ab0607f4a832ca4f3
 ---
 
 Un **groupe d’artefacts** est un dossier d’[artefacts](/docs/workspace/artifacts/) liés, comme les captures d’écran et le rapport d’une exécution de tests. Il peut contenir des sous-groupes, et chacun de ses artefacts conserve ses propres versions.
@@ -69,7 +69,7 @@ Un agent utilise ces commandes pendant son tour, et vous pouvez les utiliser dan
 Ces options sont utiles dans un script :
 
 - **Exclure des fichiers :** transmettez `--exclude "*.log"`. LeapMux exclut toujours `.git`.
-- **Regrouper des artefacts publiés un par un :** transmettez `--artifact <artifact>` pour chaque artefact, avec ou sans dossier. Chacun rejoint le groupe avec toutes ses versions.
+- **Regrouper des artefacts publiés un par un :** transmettez `--artifact <artifact>` pour chaque artefact, avec ou sans dossier. Chacun rejoint le groupe avec toutes ses versions. L’artefact conserve son nom de fichier, ou utilise son titre s’il n’a pas de nom de fichier. Lorsque le groupe contient déjà ce nom, LeapMux ajoute un numéro, comme dans `screenshot-2.png`.
 - **Fichiers supprimés :** un artefact reste dans le groupe lorsque son fichier n’est plus dans le dossier. Transmettez `--prune` pour le retirer du groupe.
 - **Un seul fichier :** `leapmux artifact publish <file> --group <group>` ajoute un artefact au groupe.
 - **Sans carte dans la discussion :** transmettez `--no-card`.

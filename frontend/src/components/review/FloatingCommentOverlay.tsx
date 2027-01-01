@@ -3,7 +3,7 @@ import type { ResolvedQuoteAnchor, TextQuoteAnchor } from './textQuoteMatcher'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
-import type { UnsavedCommentContent } from '~/stores/unsavedComments'
+import type { UnsavedCommentForm } from '~/stores/unsavedComments'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { Portal } from 'solid-js/web'
@@ -124,10 +124,10 @@ export interface FloatingCommentOverlayProps {
   pendingTarget?: Accessor<SelectionCommentTarget | undefined> | undefined
   /** Where the selection is, for a surface whose text the overlay cannot find, such as a terminal. */
   pendingAnchorRect?: Accessor<DOMRect | undefined> | undefined
+  /** Sends the new comment to the Worker. */
   onSavePending?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
-  onCancelPending?: (() => void) | undefined
-  /** Holds the text of the new comment outside of the overlay, so that it survives a change of the layout. */
-  pendingDraft?: UnsavedCommentContent | undefined
+  /** The text and the save of the new comment. They are outside of the overlay, so that they survive a change of the layout. */
+  pendingDraft?: UnsavedCommentForm | undefined
   /** Comment ID to open and highlight when jumping from the Review Drawer. */
   focusedCommentId?: Accessor<string | undefined> | undefined
   onFocusedCommentHandled?: (() => void) | undefined
@@ -144,8 +144,6 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
   const [popoverCoords, setPopoverCoords] = createSignal<{ top: number, left: number }>({ top: 64, left: 64 })
   const [popoverAnchorRect, setPopoverAnchorRect] = createSignal<DOMRect | null>(null)
   const [activeAnchorEl, setActiveAnchorEl] = createSignal<HTMLElement | undefined>(undefined)
-  const [pendingSaving, setPendingSaving] = createSignal(false)
-  const [pendingError, setPendingError] = createSignal<string | undefined>(undefined)
   const [popoverEl, setPopoverEl] = createSignal<HTMLDivElement | undefined>(undefined)
 
   const syncPopoverCoords = (explicitAnchor?: DOMRect | null) => {
@@ -373,7 +371,6 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     if (!pending)
       return
     setOpenCommentId(undefined)
-    setPendingError(undefined)
     const el = props.container()
     const anchor = el ? anchorFromReviewCommentAnchor(pending.anchor) : null
     const resolved = el && anchor ? resolveTextQuote(el, anchor) : null
@@ -441,26 +438,6 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
       return pending.quotedHunk
     return ''
   })
-
-  const handlePendingSubmit = async (result: { body: string, newAttachments: readonly FileAttachment[] }): Promise<boolean> => {
-    if (!props.onSavePending || pendingSaving())
-      return false
-    setPendingSaving(true)
-    setPendingError(undefined)
-    try {
-      const ok = await props.onSavePending(result.body, result.newAttachments)
-      if (ok)
-        props.onCancelPending?.()
-      return ok
-    }
-    catch (err) {
-      setPendingError(err instanceof Error ? err.message : 'Failed to save comment.')
-      return false
-    }
-    finally {
-      setPendingSaving(false)
-    }
-  }
 
   return (
     <>
@@ -581,26 +558,23 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
                       title="Close Comment"
                       aria-label="Close Comment"
                       data-testid="floating-comment-close"
-                      onClick={() => props.onCancelPending?.()}
+                      onClick={() => props.pendingDraft?.close()}
                     />
                   </div>
                   <Show when={pendingQuotePreview()}>
                     {quote => <blockquote class={styles.popoverQuote} classList={{ [styles.popoverQuoteCode]: props.pendingTarget?.()?.anchor.target.case === 'terminal' }}>{quote()}</blockquote>}
                   </Show>
-                  <Show when={pendingError()}>
-                    {msg => <p class={styles.popoverError} role="alert">{msg()}</p>}
+                  <Show when={props.pendingDraft} keyed>
+                    {draft => (
+                      <DraftCommentEditor
+                        mode="create"
+                        comment={draft}
+                        completionTarget={() => commentCompletionTarget(props.workerId(), pending().anchor)}
+                        onCancel={draft.close}
+                        onSubmit={({ body, newAttachments }) => props.onSavePending?.(body, newAttachments) ?? Promise.resolve(false)}
+                      />
+                    )}
                   </Show>
-                  <DraftCommentEditor
-                    mode="create"
-                    value={props.pendingDraft?.body()}
-                    onValueChange={body => props.pendingDraft?.setBody(body)}
-                    attachments={props.pendingDraft?.attachments()}
-                    onAttachmentsChange={files => props.pendingDraft?.setAttachments(files)}
-                    submitting={pendingSaving()}
-                    completionTarget={() => commentCompletionTarget(props.workerId(), pending().anchor)}
-                    onCancel={() => props.onCancelPending?.()}
-                    onSubmit={result => handlePendingSubmit(result)}
-                  />
                 </>
               )}
             </Show>

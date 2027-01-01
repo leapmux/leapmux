@@ -18,7 +18,8 @@ SELECT * FROM artifact_families WHERE owner_user_id = ? AND id = ?;
 -- ListUngroupedArtifactsOfTab finds what one tab published outside a group since a
 -- time. An artifact that the Worker found inside a reply is no publication of the
 -- tab. The latest version is never older than the artifact, so the first time
--- comparison only lets the query use the index.
+-- comparison only lets the query use the index. The newest artifact comes first, so
+-- the limit drops the oldest ones.
 -- name: ListUngroupedArtifactsOfTab :many
 SELECT f.id FROM artifact_families AS f
 WHERE f.owner_user_id = sqlc.arg(owner_user_id)
@@ -33,7 +34,7 @@ WHERE f.owner_user_id = sqlc.arg(owner_user_id)
         SELECT 1 FROM artifact_discovery_identities AS d
         JOIN artifact_revisions AS r ON r.id = d.revision_id
         WHERE r.artifact_id = f.id)
-ORDER BY f.created_at, f.id
+ORDER BY f.created_at DESC, f.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: HideArtifactFamily :execrows

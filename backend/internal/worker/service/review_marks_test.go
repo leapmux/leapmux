@@ -1803,8 +1803,8 @@ func TestSaveReviewDraftCommentHelpers_RejectUnmintedOwner(t *testing.T) {
 			Body:        "should fail",
 		},
 	}, contracts.MaxMessageSize)
-	statusErr, ok := errors.AsType[*reviewStatusError](err)
-	require.True(t, ok, "expected reviewStatusError, got %v", err)
+	statusErr, ok := errors.AsType[*rpcStatusError](err)
+	require.True(t, ok, "expected rpcStatusError, got %v", err)
 	assert.Equal(t, codes.PermissionDenied, statusErr.code)
 
 	_, _, alreadySent, err := f.svc.updateExistingReviewDraftComment(t.Context(), userid.UserID{}, "ws-unminted", &leapmuxv1.SaveReviewDraftCommentRequest{
@@ -1816,8 +1816,8 @@ func TestSaveReviewDraftCommentHelpers_RejectUnmintedOwner(t *testing.T) {
 		},
 	}, contracts.MaxMessageSize, newTestWriter())
 	assert.False(t, alreadySent)
-	statusErr, ok = errors.AsType[*reviewStatusError](err)
-	require.True(t, ok, "expected reviewStatusError, got %v", err)
+	statusErr, ok = errors.AsType[*rpcStatusError](err)
+	require.True(t, ok, "expected rpcStatusError, got %v", err)
 	assert.Equal(t, codes.PermissionDenied, statusErr.code)
 
 	w := newTestWriter()
@@ -1829,6 +1829,23 @@ func TestSaveReviewDraftCommentHelpers_RejectUnmintedOwner(t *testing.T) {
 		},
 	}, w)
 	assert.Equal(t, int32(codes.PermissionDenied), f.refusal(w).code)
+}
+
+// Code inside the Worker can build an anchor with a kind and no message, which no encoded request holds.
+func TestInvalidAnchorStructure_RefusesAnAbsentMessage(t *testing.T) {
+	t.Parallel()
+	for want, anchor := range map[string]*leapmuxv1.ReviewCommentAnchor{
+		"comment file_path is required":           {Target: &leapmuxv1.ReviewCommentAnchor_FileLines{}},
+		"comment.anchor.artifact is required":     {Target: &leapmuxv1.ReviewCommentAnchor_Artifact{}},
+		"comment.anchor.chat_message is required": {Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{}},
+		"comment.anchor.terminal is required":     {Target: &leapmuxv1.ReviewCommentAnchor_Terminal{}},
+		"comment.anchor is required":              nil,
+	} {
+		refusal := invalidAnchorStructure(anchor, "x")
+		require.NotNil(t, refusal, want)
+		assert.Equal(t, codes.InvalidArgument, refusal.code)
+		assert.Equal(t, want, refusal.message)
+	}
 }
 
 func TestReviewDraftComments_TerminalAnchor(t *testing.T) {

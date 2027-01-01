@@ -23,6 +23,11 @@ type rpcStatusError struct {
 func (e *rpcStatusError) Error() string { return e.message }
 func (e *rpcStatusError) Unwrap() error { return e.cause }
 
+// invalidArgument returns the refusal of a request that no state of the Worker can accept.
+func invalidArgument(message string) *rpcStatusError {
+	return &rpcStatusError{code: codes.InvalidArgument, message: message}
+}
+
 // withStatus gives err the code of an RPC answer. The client reads the text of err.
 func withStatus(code codes.Code, err error) error {
 	return &rpcStatusError{code: code, message: err.Error(), cause: err}

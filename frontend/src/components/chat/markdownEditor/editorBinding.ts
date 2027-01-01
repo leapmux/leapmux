@@ -41,7 +41,9 @@ export function createEditorBinding(opts: { value: () => string | undefined, onC
   createEffect(() => {
     const document = content()
     const text = value()
-    if (!document || text === undefined || document.get() === text.trim())
+    // Each change of the document sets `reported`, so an equal text means an equal document. That check is first,
+    // because `get` exports the whole document.
+    if (!document || text === undefined || text === reported || document.get() === text.trim())
       return
     applying = true
     try {

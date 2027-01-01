@@ -356,6 +356,10 @@ describe('hasOpenMenuPopover', () => {
       'a floating side chat',
       { 'data-side-chat-card': '' },
     ],
+    [
+      'the editor of a comment',
+      { 'data-inline-comment-overlay': '' },
+    ],
   ])('ignores %s, which takes no key', (_name, attrs) => {
     openPopover('manual', attrs)
     expect(hasOpenMenuPopover()).toBe(false)

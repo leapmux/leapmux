@@ -3,7 +3,7 @@ title: "Qué se detiene y qué sigue en marcha"
 description: "Qué ocurre con agentes, terminales y mensajes en cola al cerrar la ventana, salir, suspender el equipo o cerrar sesión, y dos formas de mantenerlos en marcha."
 type: docs
 weight: 1
-source_blob: 504c227db7a932e3d93e84b06606bddc8314f3b2
+source_blob: 06934f18ea752f5dca1adeeff76ef5332721fefa
 ---
 
 Esta página indica qué acciones detienen sus agentes y terminales, qué se recupera después y cómo mantenerlos en marcha.
@@ -40,7 +40,7 @@ Los agentes de [otra máquina](#agents-on-another-machine) no se detienen cuando
 | Cerrar una pestaña de agente | El agente | Seleccione **Reopen Closed Tab** en el menú de una pestaña |
 | Cerrar una pestaña de terminal | El shell y sus comandos | Al volver a abrir la pestaña, se inicia un shell nuevo |
 | Archivar un espacio de trabajo | Todos sus agentes y terminales | Desarchívelo, y sus agentes se inician de nuevo |
-| Eliminar un espacio de trabajo | Todo su contenido, de forma definitiva. Los archivos permanecen en el disco. | Esta acción no se puede deshacer |
+| Eliminar un espacio de trabajo | Todos sus agentes y terminales, de forma definitiva. Los archivos permanecen en el disco. | Esta acción no se puede deshacer |
 | **Restart Worker…** | Todo lo que se ejecuta en esa máquina | Los agentes se inician de nuevo automáticamente |
 | **Stop Worker…** | Todo lo que se ejecuta en esa máquina | [Vuelva a iniciar el Worker](/docs/machines/workers/#stop-or-restart-a-machine) |
 

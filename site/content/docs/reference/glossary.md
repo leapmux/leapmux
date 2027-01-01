@@ -299,7 +299,7 @@ A helper that an agent starts by itself for a part of its work. It runs inside t
 
 ### Tab
 
-One item in a tile, with one of nine types: Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, or Usage. See [Tabs](/docs/workspace/tabs/).
+One item in a tile, with one of ten types: Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, Usage, or Side Chats. See [Tabs](/docs/workspace/tabs/).
 
 ### Tile
 

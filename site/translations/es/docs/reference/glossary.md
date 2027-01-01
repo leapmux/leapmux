@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: 58f62f5c9c2ad35d354e36c54bba678fba6e2e56
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -300,7 +300,7 @@ Un agente auxiliar que otro agente inicia por su cuenta para una parte de su tra
 
 ### Tab (pestaña) {#tab}
 
-Un elemento de un tile, de uno de estos nueve tipos: Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library o Usage. Consulte [Pestañas](/docs/workspace/tabs/).
+Un elemento de un tile, de uno de estos diez tipos: Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, Usage o Side Chats. Consulte [Pestañas](/docs/workspace/tabs/).
 
 ### Tile {#tile}
 

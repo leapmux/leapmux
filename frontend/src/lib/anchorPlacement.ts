@@ -47,7 +47,7 @@ export function writtenView(anchor: ReviewCommentAnchor | undefined): FileView |
   }
   if (target?.case === 'fileDiff') {
     const name = target.value.diffBase
-    // A comment of the command line names no diff. It counts the lines of the whole branch.
+    // A comment of the command line specifies no diff. It counts the lines of the whole branch.
     return isFileDiffBase(name) || name === 'reviewed-vs-working' ? name : 'merge-base-vs-working'
   }
   return undefined
@@ -82,8 +82,8 @@ export function needsMergeBase(anchor: ReviewCommentAnchor | undefined): boolean
 }
 
 /**
- * Where a draft comment or a side chat shows in a view. Undefined when the view does not show each version that the
- * anchor needs. A line number means the same line in each view of the same version, and another line in another one.
+ * Where a draft comment, the editor of a new one, or a side chat shows in a view. Undefined when the view does not show
+ * each version that the anchor needs. A line number means the same line in each view of the same version, and another line in another one.
  *
  * The card stands on the side that shows its version, and not on the side where the user wrote it: HEAD is on the
  * right of `merge-base-vs-head`, and on the left of `head-vs-working`.

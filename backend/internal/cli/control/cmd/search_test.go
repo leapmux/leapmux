@@ -649,6 +649,16 @@ func TestUnifiedSearch_VC6_ShowAllLocatorsAndCodeContext(t *testing.T) {
 							},
 						},
 						{
+							Id:          "c-chat-7",
+							WorkspaceId: "ws-1",
+							Body:        "Why not retry?",
+							Anchor: &leapmuxv1.ReviewCommentAnchor{
+								Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+									ChatMessage: &leapmuxv1.ChatMessageAnchor{AgentId: "ag-7"},
+								},
+							},
+						},
+						{
 							Id:          "c-term-7",
 							WorkspaceId: "ws-1",
 							Body:        "Why does it stop?",
@@ -719,18 +729,22 @@ func TestUnifiedSearch_VC6_ShowAllLocatorsAndCodeContext(t *testing.T) {
 	assert.Equal(t, "Retry Policy", memData["title"])
 	assert.Contains(t, memData["text"], "jitter")
 
-	// 6. review: file locator & artifact locator
-	revFile := runControl(t, "search", "show", "review:/repo:pkg/a.go:19").Data(t)
-	require.Len(t, revFile["comments"].([]any), 1)
-	assert.Equal(t, "c-file-1", revFile["comments"].([]any)[0].(map[string]any)["id"])
-
-	revArt := runControl(t, "search", "show", "review:artifact:art-7:c-art-7").Data(t)
-	require.Len(t, revArt["comments"].([]any), 1)
-	assert.Equal(t, "c-art-7", revArt["comments"].([]any)[0].(map[string]any)["id"])
-
-	revTerm := runControl(t, "search", "show", "review:terminal:term-7:c-term-7").Data(t)
-	require.Len(t, revTerm["comments"].([]any), 1)
-	assert.Equal(t, "c-term-7", revTerm["comments"].([]any)[0].(map[string]any)["id"])
+	// 6. review: a file with a line, each other kind of anchor, and a comment ID alone
+	for locator, commentID := range map[string]string{
+		"review:/repo:pkg/a.go:19":        "c-file-1",
+		"review:/repo:pkg/a.go":           "c-file-1",
+		"review:artifact:art-7:c-art-7":   "c-art-7",
+		"review:chat:ag-7:12:c-chat-7":    "c-chat-7",
+		"review:terminal:term-7:c-term-7": "c-term-7",
+		"review:c-art-7":                  "c-art-7",
+	} {
+		comments := runControl(t, "search", "show", locator).Data(t)["comments"].([]any)
+		require.Len(t, comments, 1, locator)
+		assert.Equal(t, commentID, comments[0].(map[string]any)["id"], locator)
+	}
+	for _, locator := range []string{"review:artifact:c-art-7", "review:chat:", "review:terminal", "review:artifact"} {
+		runControl(t, "search", "show", locator).requireFailure(t, cli.CodeNotFound)
+	}
 
 	// 7. automation:<id>
 	autoData := runControl(t, "search", "show", "automation:auto-42").Data(t)

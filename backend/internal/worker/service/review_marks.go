@@ -36,6 +36,7 @@ const (
 	msgReviewFileChanged  = "The file changed after you opened it. Look at it again before you mark it."
 	msgReviewClaimed      = "Another device or command sends these comments now. Look at them again in a minute."
 	msgReviewDraftsGone   = "Another device or command changed these comments. Look at them again, and then send them."
+	msgAnchorNull         = "comment anchor contains a null character"
 )
 
 // reviewBranch identifies the review state of one branch.
@@ -51,13 +52,6 @@ type reviewScope struct {
 	branch      string
 	workspaceID string
 }
-
-type reviewStatusError struct {
-	code    codes.Code
-	message string
-}
-
-func (e *reviewStatusError) Error() string { return e.message }
 
 func reviewBranchOf(ctx context.Context, dir string) (reviewBranch, error) {
 	info, err := queryGitPathInfo(ctx, dir)
@@ -471,72 +465,72 @@ func containsNull(values ...string) bool {
 	return false
 }
 
-func validateFileAnchorPaths(filePath, workingDir, repoRoot, homeDir string) *reviewStatusError {
+func validateFileAnchorPaths(filePath, workingDir, repoRoot, homeDir string) *rpcStatusError {
 	var resolvedDir string
 	if workingDir != "" {
 		var err error
 		resolvedDir, err = validate.ResolveLiteralPath(workingDir, homeDir)
 		if err != nil {
-			return &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+			return &rpcStatusError{code: codes.PermissionDenied, message: "access denied"}
 		}
 	}
 	if repoRoot != "" {
 		if !filepath.IsLocal(filepath.FromSlash(filePath)) {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment file_path must be a path inside the checkout"}
+			return invalidArgument("comment file_path must be a path inside the checkout")
 		}
 		return nil
 	}
 	if workingDir == "" {
-		return &reviewStatusError{code: codes.InvalidArgument, message: "comment working_dir is required for non-Git file comments"}
+		return invalidArgument("comment working_dir is required for non-Git file comments")
 	}
 	nativeFile := filepath.FromSlash(filePath)
 	if filepath.IsAbs(nativeFile) {
 		if _, err := validate.ResolveLiteralPath(nativeFile, homeDir); err != nil {
-			return &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+			return &rpcStatusError{code: codes.PermissionDenied, message: "access denied"}
 		}
 		return nil
 	}
 	if !filepath.IsLocal(nativeFile) {
-		return &reviewStatusError{code: codes.InvalidArgument, message: "comment file_path must stay inside working_dir"}
+		return invalidArgument("comment file_path must stay inside working_dir")
 	}
 	if _, err := validate.ResolveLiteralPath(filepath.Join(resolvedDir, nativeFile), homeDir); err != nil {
-		return &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+		return &rpcStatusError{code: codes.PermissionDenied, message: "access denied"}
 	}
 	return nil
 }
 
-func validateIncomingAttachments(attachments []*leapmuxv1.ReviewDraftAttachment) *reviewStatusError {
+func validateIncomingAttachments(attachments []*leapmuxv1.ReviewDraftAttachment) *rpcStatusError {
 	for _, att := range attachments {
 		if att == nil {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "attachment is required"}
+			return invalidArgument("attachment is required")
 		}
 		if att.GetId() != "" {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "new attachments must not set id"}
+			return invalidArgument("new attachments must not set id")
 		}
 		fn, mt := att.GetFilename(), att.GetMimeType()
 		if fn == "" || len(fn) > inputqueue.MaxAttachmentFilenameBytes || containsNull(fn) {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "attachment filename is invalid"}
+			return invalidArgument("attachment filename is invalid")
 		}
 		if mt == "" || len(mt) > inputqueue.MaxAttachmentMIMETypeBytes || containsNull(mt) {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "attachment mime_type is invalid"}
+			return invalidArgument("attachment mime_type is invalid")
 		}
 		if len(att.GetData()) == 0 && att.GetSizeBytes() > 0 {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "attachment data is required"}
+			return invalidArgument("attachment data is required")
 		}
 	}
 	return nil
 }
 
 // invalidReviewComment says why a comment cannot be stored, or nil when it can.
-func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment, repoRoot, homeDir string) *reviewStatusError {
+func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment, repoRoot, homeDir string) *rpcStatusError {
 	if comment == nil {
-		return &reviewStatusError{code: codes.InvalidArgument, message: "comment is required"}
+		return invalidArgument("comment is required")
 	}
 	if strings.TrimSpace(comment.GetBody()) == "" {
-		return &reviewStatusError{code: codes.InvalidArgument, message: "a comment needs a text"}
+		return invalidArgument("a comment needs a text")
 	}
 	if containsNull(comment.GetBody(), comment.GetQuotedHunk()) {
-		return &reviewStatusError{code: codes.InvalidArgument, message: "comment text contains a null character"}
+		return invalidArgument("comment text contains a null character")
 	}
 	if err := validateIncomingAttachments(comment.GetAttachments()); err != nil {
 		return err
@@ -551,7 +545,7 @@ func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment, repoRoot, homeD
 // invalidAnchorPaths refuses a file anchor whose path leaves its checkout or its working
 // directory. Only the Worker that holds the file can check it, because another Worker can have
 // another path syntax.
-func invalidAnchorPaths(anchor *leapmuxv1.ReviewCommentAnchor, repoRoot, homeDir string) *reviewStatusError {
+func invalidAnchorPaths(anchor *leapmuxv1.ReviewCommentAnchor, repoRoot, homeDir string) *rpcStatusError {
 	filePath, workingDir, ok := fileAnchorPaths(anchor)
 	if !ok {
 		return nil
@@ -573,112 +567,113 @@ func fileAnchorPaths(anchor *leapmuxv1.ReviewCommentAnchor) (filePath, workingDi
 	}
 }
 
+// clearAnchorQuotes takes the quoted text out of an anchor.
+func clearAnchorQuotes(anchor *leapmuxv1.ReviewCommentAnchor) {
+	switch target := anchor.GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		target.FileQuote.QuoteExact, target.FileQuote.QuotePrefix, target.FileQuote.QuoteSuffix = "", "", ""
+	case *leapmuxv1.ReviewCommentAnchor_Artifact:
+		target.Artifact.QuoteExact, target.Artifact.QuotePrefix, target.Artifact.QuoteSuffix = "", "", ""
+	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
+		target.ChatMessage.QuoteExact, target.ChatMessage.QuotePrefix, target.ChatMessage.QuoteSuffix = "", "", ""
+	}
+}
+
 // invalidAnchorStructure checks the required fields, the line ranges, and the text of an anchor.
 // It reads no path. excerpt is the quoted text beside the anchor, which a terminal anchor requires.
-func invalidAnchorStructure(anchor *leapmuxv1.ReviewCommentAnchor, excerpt string) *reviewStatusError {
+func invalidAnchorStructure(anchor *leapmuxv1.ReviewCommentAnchor, excerpt string) *rpcStatusError {
+	// A nil message of a file anchor has no path, so this check refuses it too.
 	if filePath, _, ok := fileAnchorPaths(anchor); ok && filePath == "" {
-		return &reviewStatusError{code: codes.InvalidArgument, message: "comment file_path is required"}
+		return invalidArgument("comment file_path is required")
 	}
 	switch target := anchor.GetTarget().(type) {
 	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
 		a := target.FileDiff
-		if a == nil {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_diff is required"}
-		}
 		if containsNull(a.GetFilePath(), a.GetWorkingDir(), a.GetDiffBase()) {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+			return invalidArgument(msgAnchorNull)
 		}
 		switch a.GetSide() {
 		case leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_OLD:
 			if a.GetOldStartLine() < 1 || a.GetOldEndLine() < a.GetOldStartLine() || a.GetNewStartLine() != 0 || a.GetNewEndLine() != 0 {
-				return &reviewStatusError{code: codes.InvalidArgument, message: "OLD diff comments require old lines starting at 1 and zero new lines"}
+				return invalidArgument("OLD diff comments require old lines starting at 1 and zero new lines")
 			}
 		case leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW:
 			if a.GetNewStartLine() < 1 || a.GetNewEndLine() < a.GetNewStartLine() || a.GetOldStartLine() != 0 || a.GetOldEndLine() != 0 {
-				return &reviewStatusError{code: codes.InvalidArgument, message: "NEW diff comments require new lines starting at 1 and zero old lines"}
+				return invalidArgument("NEW diff comments require new lines starting at 1 and zero old lines")
 			}
 		case leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_BOTH:
 			if a.GetOldStartLine() < 1 || a.GetOldEndLine() < a.GetOldStartLine() || a.GetNewStartLine() < 1 || a.GetNewEndLine() < a.GetNewStartLine() {
-				return &reviewStatusError{code: codes.InvalidArgument, message: "BOTH diff comments require valid old and new line ranges"}
+				return invalidArgument("BOTH diff comments require valid old and new line ranges")
 			}
 		default:
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_diff.side must be OLD, NEW, or BOTH"}
+			return invalidArgument("comment.anchor.file_diff.side must be OLD, NEW, or BOTH")
 		}
 	case *leapmuxv1.ReviewCommentAnchor_FileLines:
 		a := target.FileLines
-		if a == nil {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_lines is required"}
-		}
 		if containsNull(a.GetFilePath(), a.GetWorkingDir(), a.GetDiffBase()) {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+			return invalidArgument(msgAnchorNull)
 		}
 		if a.GetStartLine() < 1 || a.GetEndLine() < a.GetStartLine() {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "the lines of a comment start at 1, and the last one is not before the first one"}
+			return invalidArgument("the lines of a comment start at 1, and the last one is not before the first one")
 		}
 	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
 		a := target.FileQuote
-		if a == nil {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_quote is required"}
-		}
 		if containsNull(a.GetFilePath(), a.GetWorkingDir(), a.GetQuoteExact(), a.GetQuotePrefix(), a.GetQuoteSuffix()) {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+			return invalidArgument(msgAnchorNull)
 		}
 		if a.GetQuoteExact() == "" {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_quote.quote_exact is required"}
+			return invalidArgument("comment.anchor.file_quote.quote_exact is required")
 		}
 		validLines := (a.GetStartLine() == 0 && a.GetEndLine() == 0) || (a.GetStartLine() >= 1 && a.GetEndLine() >= a.GetStartLine())
 		if !validLines {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "optional file_quote lines must both be 0 or form a valid 1-based range"}
+			return invalidArgument("optional file_quote lines must both be 0 or form a valid 1-based range")
 		}
 	case *leapmuxv1.ReviewCommentAnchor_Artifact:
 		a := target.Artifact
 		if a == nil {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.artifact is required"}
+			return invalidArgument("comment.anchor.artifact is required")
 		}
 		if containsNull(a.GetArtifactId(), a.GetArtifactRevisionId(), a.GetArtifactTitle(), a.GetElementId(), a.GetElementLabel(), a.GetQuoteExact(), a.GetQuotePrefix(), a.GetQuoteSuffix()) {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+			return invalidArgument(msgAnchorNull)
 		}
 		if a.GetArtifactId() == "" || a.GetArtifactRevisionId() == "" || a.GetArtifactTitle() == "" || a.GetArtifactOrdinal() < 1 {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "artifact anchor requires artifact_id, artifact_revision_id, artifact_title, and artifact_ordinal >= 1"}
+			return invalidArgument("artifact anchor requires artifact_id, artifact_revision_id, artifact_title, and artifact_ordinal >= 1")
 		}
 	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
 		a := target.ChatMessage
 		if a == nil {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.chat_message is required"}
+			return invalidArgument("comment.anchor.chat_message is required")
 		}
 		if containsNull(a.GetAgentId(), a.GetAgentTitle(), a.GetMessageId(), a.GetQuoteExact(), a.GetQuotePrefix(), a.GetQuoteSuffix()) {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+			return invalidArgument(msgAnchorNull)
 		}
 		if a.GetAgentId() == "" || a.GetAgentTitle() == "" || a.GetMessageSeq() < 1 {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "chat_message anchor requires agent_id, agent_title, and message_seq >= 1"}
+			return invalidArgument("chat_message anchor requires agent_id, agent_title, and message_seq >= 1")
 		}
 	case *leapmuxv1.ReviewCommentAnchor_Terminal:
 		a := target.Terminal
 		if a == nil {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.terminal is required"}
+			return invalidArgument("comment.anchor.terminal is required")
 		}
 		if containsNull(a.GetTerminalId(), a.GetTerminalTitle(), a.GetWorkingDir()) {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+			return invalidArgument(msgAnchorNull)
 		}
 		if a.GetTerminalId() == "" || a.GetTerminalTitle() == "" || a.GetLineCount() < 1 {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "terminal anchor requires terminal_id, terminal_title, and line_count >= 1"}
+			return invalidArgument("terminal anchor requires terminal_id, terminal_title, and line_count >= 1")
 		}
 		// The output scrolls away, so the anchor alone cannot show what the user selected.
 		if excerpt == "" {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "a terminal anchor requires the selected text"}
+			return invalidArgument("a terminal anchor requires the selected text")
 		}
 	default:
-		return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor is required"}
+		return invalidArgument("comment.anchor is required")
 	}
 	return nil
 }
 
-func (svc *Service) resolveCheckoutBranchesBestEffort(ctx context.Context, paths []string) ([]reviewBranch, *reviewStatusError) {
+func (svc *Service) resolveCheckoutBranchesBestEffort(ctx context.Context, paths []string) ([]reviewBranch, *rpcStatusError) {
 	if len(paths) > contracts.MaxCheckoutRootPaths {
-		return nil, &reviewStatusError{
-			code:    codes.InvalidArgument,
-			message: fmt.Sprintf("checkout_paths accepts at most %d entries", contracts.MaxCheckoutRootPaths),
-		}
+		return nil, invalidArgument(fmt.Sprintf("checkout_paths accepts at most %d entries", contracts.MaxCheckoutRootPaths))
 	}
 	seenDirs := make(map[string]struct{}, len(paths))
 	uniqueDirs := make([]string, 0, len(paths))
@@ -688,7 +683,7 @@ func (svc *Service) resolveCheckoutBranchesBestEffort(ctx context.Context, paths
 		}
 		dir, err := validate.ResolveLiteralPath(rawPath, svc.HomeDir)
 		if err != nil {
-			return nil, &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+			return nil, &rpcStatusError{code: codes.PermissionDenied, message: "access denied"}
 		}
 		if _, dup := seenDirs[dir]; dup {
 			continue
@@ -878,19 +873,13 @@ func (svc *Service) handleGetReviewDraftAttachment(ctx context.Context, caller c
 	})
 }
 
-func validateSingleCommentBudget(candidate *leapmuxv1.ReviewDraftComment, totalAttachments int, totalAttachmentBytes, payloadBudget int64) *reviewStatusError {
+func validateSingleCommentBudget(candidate *leapmuxv1.ReviewDraftComment, totalAttachments int, totalAttachmentBytes, payloadBudget int64) *rpcStatusError {
 	if totalAttachments > contracts.MaxAgentInputAttachmentsPerItem {
-		return &reviewStatusError{
-			code:    codes.InvalidArgument,
-			message: fmt.Sprintf("a draft comment accepts at most %d attachments", contracts.MaxAgentInputAttachmentsPerItem),
-		}
+		return invalidArgument(fmt.Sprintf("a draft comment accepts at most %d attachments", contracts.MaxAgentInputAttachmentsPerItem))
 	}
 	compiledBytes := int64(len(reviewmessage.FormatMessage([]*leapmuxv1.ReviewDraftComment{candidate}, reviewmessage.WorstCasePart)))
 	if compiledBytes+totalAttachmentBytes > contracts.MaxAgentInputItemBytes {
-		return &reviewStatusError{
-			code:    codes.InvalidArgument,
-			message: fmt.Sprintf("the draft comment and its attachments exceed the %d-byte input limit", contracts.MaxAgentInputItemBytes),
-		}
+		return invalidArgument(fmt.Sprintf("the draft comment and its attachments exceed the %d-byte input limit", contracts.MaxAgentInputItemBytes))
 	}
 	if payloadBudget > 0 {
 		// Estimate the serialized ClaimReviewDraftCommentsResponse size for this single comment
@@ -904,10 +893,7 @@ func validateSingleCommentBudget(candidate *leapmuxv1.ReviewDraftComment, totalA
 		}
 		estimatedSize := int64(proto.Size(prospective)) + totalAttachmentBytes + int64(totalAttachments)*8
 		if estimatedSize > payloadBudget {
-			return &reviewStatusError{
-				code:    codes.InvalidArgument,
-				message: "the draft comment and its attachments exceed the channel response payload budget",
-			}
+			return invalidArgument("the draft comment and its attachments exceed the channel response payload budget")
 		}
 	}
 	return nil
@@ -965,7 +951,7 @@ func isFileAnchorKind(anchorKind leapmuxv1.ReviewCommentAnchorKind) bool {
 func (svc *Service) saveNewReviewDraftComment(ctx context.Context, owner userid.UserID, workspaceID string, r *leapmuxv1.SaveReviewDraftCommentRequest, payloadBudget int64) (db.ReviewDraftComment, []*leapmuxv1.ReviewDraftAttachment, error) {
 	ownerID, ok := userid.OwnerFilter(owner)
 	if !ok {
-		return db.ReviewDraftComment{}, nil, &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+		return db.ReviewDraftComment{}, nil, &rpcStatusError{code: codes.PermissionDenied, message: "access denied"}
 	}
 	comment := r.GetComment()
 	var repoRoot, branchName string
@@ -973,22 +959,22 @@ func (svc *Service) saveNewReviewDraftComment(ctx context.Context, owner userid.
 		if r.GetPath() != "" {
 			dir, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 			if err != nil {
-				return db.ReviewDraftComment{}, nil, &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+				return db.ReviewDraftComment{}, nil, &rpcStatusError{code: codes.PermissionDenied, message: "access denied"}
 			}
 			at, err := reviewBranchOf(ctx, dir)
 			if err == nil && at.branch != "" {
 				repoRoot, branchName = at.repoRoot, at.branch
 			} else if workspaceID == "" {
 				if err == nil {
-					return db.ReviewDraftComment{}, nil, &reviewStatusError{code: codes.FailedPrecondition, message: msgReviewDetachedHead}
+					return db.ReviewDraftComment{}, nil, &rpcStatusError{code: codes.FailedPrecondition, message: msgReviewDetachedHead}
 				}
-				return db.ReviewDraftComment{}, nil, &reviewStatusError{code: codes.Internal, message: err.Error()}
+				return db.ReviewDraftComment{}, nil, &rpcStatusError{code: codes.Internal, message: err.Error()}
 			}
 		} else if workspaceID == "" {
-			return db.ReviewDraftComment{}, nil, &reviewStatusError{code: codes.InvalidArgument, message: "path or workspace_id is required"}
+			return db.ReviewDraftComment{}, nil, invalidArgument("path or workspace_id is required")
 		}
 	} else if workspaceID == "" {
-		return db.ReviewDraftComment{}, nil, &reviewStatusError{code: codes.InvalidArgument, message: "workspace_id is required for non-file draft comments"}
+		return db.ReviewDraftComment{}, nil, invalidArgument("workspace_id is required for non-file draft comments")
 	}
 
 	if statusErr := invalidReviewComment(comment, repoRoot, svc.HomeDir); statusErr != nil {
@@ -1070,14 +1056,14 @@ func (svc *Service) saveNewReviewDraftComment(ctx context.Context, owner userid.
 func (svc *Service) updateExistingReviewDraftComment(ctx context.Context, owner userid.UserID, workspaceID string, r *leapmuxv1.SaveReviewDraftCommentRequest, payloadBudget int64, sender channel.ResponseWriter) (db.ReviewDraftComment, []*leapmuxv1.ReviewDraftAttachment, bool, error) {
 	ownerID, ok := userid.OwnerFilter(owner)
 	if !ok {
-		return db.ReviewDraftComment{}, nil, false, &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+		return db.ReviewDraftComment{}, nil, false, &rpcStatusError{code: codes.PermissionDenied, message: "access denied"}
 	}
 	comment := r.GetComment()
 	var cliBranch reviewBranch
 	var cliBranchScoped bool
 	if workspaceID == "" {
 		if r.GetPath() == "" {
-			return db.ReviewDraftComment{}, nil, false, &reviewStatusError{code: codes.InvalidArgument, message: "path or workspace_id is required"}
+			return db.ReviewDraftComment{}, nil, false, invalidArgument("path or workspace_id is required")
 		}
 		var ok bool
 		cliBranch, ok = svc.reviewBranchAt(ctx, r.GetPath(), sender)
@@ -1085,7 +1071,7 @@ func (svc *Service) updateExistingReviewDraftComment(ctx context.Context, owner 
 			return db.ReviewDraftComment{}, nil, true, nil
 		}
 		if cliBranch.branch == "" {
-			return db.ReviewDraftComment{}, nil, false, &reviewStatusError{code: codes.FailedPrecondition, message: msgReviewDetachedHead}
+			return db.ReviewDraftComment{}, nil, false, &rpcStatusError{code: codes.FailedPrecondition, message: msgReviewDetachedHead}
 		}
 		cliBranchScoped = true
 	}
@@ -1117,10 +1103,10 @@ func (svc *Service) updateExistingReviewDraftComment(ctx context.Context, owner 
 			return sql.ErrNoRows
 		}
 		if isFileAnchor(comment.GetAnchor()) != isFileAnchorKind(existing.AnchorKind) {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "cannot change a draft comment between file and non-file anchors"}
+			return invalidArgument("cannot change a draft comment between file and non-file anchors")
 		}
 		if !isFileAnchor(comment.GetAnchor()) && existing.WorkspaceID == "" {
-			return &reviewStatusError{code: codes.InvalidArgument, message: "workspace_id is required for non-file draft comments"}
+			return invalidArgument("workspace_id is required for non-file draft comments")
 		}
 		if statusErr := invalidReviewComment(comment, existing.RepoRoot, svc.HomeDir); statusErr != nil {
 			return statusErr
@@ -1138,7 +1124,7 @@ func (svc *Service) updateExistingReviewDraftComment(ctx context.Context, owner 
 		keepSet := make(map[string]struct{}, len(r.GetKeepAttachmentIds()))
 		for _, keepID := range r.GetKeepAttachmentIds() {
 			if _, exists := existingByID[keepID]; !exists {
-				return &reviewStatusError{code: codes.InvalidArgument, message: "keep_attachment_ids contains an unknown attachment id"}
+				return invalidArgument("keep_attachment_ids contains an unknown attachment id")
 			}
 			keepSet[keepID] = struct{}{}
 		}
@@ -1283,7 +1269,7 @@ func (svc *Service) handleSaveReviewDraftComment(ctx context.Context, caller cha
 		sendNotFoundError(sender, "The comment does not exist.")
 		return
 	}
-	if statusErr, ok := errors.AsType[*reviewStatusError](err); ok {
+	if statusErr, ok := errors.AsType[*rpcStatusError](err); ok {
 		_ = sender.SendError(int32(statusErr.code), statusErr.message)
 		return
 	}
@@ -1383,20 +1369,14 @@ func (svc *Service) handleClaimReviewDraftComments(ctx context.Context, caller c
 			return err
 		}
 		if len(attRows) > contracts.MaxAgentInputAttachmentsPerItem {
-			return &reviewStatusError{
-				code:    codes.InvalidArgument,
-				message: fmt.Sprintf("claimed comments exceed the %d attachment limit; split into smaller chunks", contracts.MaxAgentInputAttachmentsPerItem),
-			}
+			return invalidArgument(fmt.Sprintf("claimed comments exceed the %d attachment limit; split into smaller chunks", contracts.MaxAgentInputAttachmentsPerItem))
 		}
 		var attBytes int64
 		for _, att := range attRows {
 			attBytes += int64(len(att.Data))
 		}
 		if attBytes > contracts.MaxAgentInputItemBytes {
-			return &reviewStatusError{
-				code:    codes.InvalidArgument,
-				message: fmt.Sprintf("claimed comments exceed the %d-byte input limit; split into smaller chunks", contracts.MaxAgentInputItemBytes),
-			}
+			return invalidArgument(fmt.Sprintf("claimed comments exceed the %d-byte input limit; split into smaller chunks", contracts.MaxAgentInputItemBytes))
 		}
 
 		claimedRows = rows
@@ -1412,7 +1392,7 @@ func (svc *Service) handleClaimReviewDraftComments(ctx context.Context, caller c
 		_ = sender.SendError(int32(codes.Aborted), msgReviewDraftsGone)
 		return
 	case err != nil:
-		if statusErr, ok := errors.AsType[*reviewStatusError](err); ok {
+		if statusErr, ok := errors.AsType[*rpcStatusError](err); ok {
 			_ = sender.SendError(int32(statusErr.code), statusErr.message)
 			return
 		}

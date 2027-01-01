@@ -107,7 +107,7 @@ describe('ReviewCommentsBar', () => {
     const onShow = vi.fn()
     renderBar({ hiddenCards: [
       { kind: 'comment', count: 2, where: 'in another version' },
-      { kind: 'side-chat', count: 1, where: 'past the shown part', onShow },
+      { kind: 'sideChat', count: 1, where: 'past the shown part', onShow },
     ] })
     expect(screen.getByTestId('review-hidden-comments')).toHaveTextContent(/^2 comments in another version$/)
     expect(screen.getByTestId('review-hidden-side-chats')).toHaveTextContent('1 side chat past the shown part')

@@ -1,15 +1,18 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"runtime/debug"
 	"strings"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -74,6 +77,8 @@ func sideChatOutcomeOf(cause error) sideChatOutcome {
 type sideChatHelper struct {
 	process agent.Agent
 	exited  chan struct{}
+	// waitErr is the error of the exit. Read it only after exited closed.
+	waitErr error
 	// stopLaunch ends the context that the process started with.
 	stopLaunch context.CancelFunc
 }
@@ -82,7 +87,7 @@ func (h *sideChatHelper) started(process agent.Agent) {
 	h.process, h.exited = process, make(chan struct{})
 	go func() {
 		defer close(h.exited)
-		_ = process.Wait()
+		h.waitErr = process.Wait()
 	}()
 }
 
@@ -126,7 +131,7 @@ func (svc *Service) settleSideChat(req sideChatTurnRequest, outcome sideChatOutc
 	svc.sideChats.release(req.run)
 	// A deleted chat has no row, and its delete already told everybody.
 	if changed {
-		svc.PrivateEvents.PublishSideChatChanged(req.owner, req.run.chatID, req.workspaceID, false)
+		svc.PrivateEvents.PublishSideChatChanged(req.owner, req.run.chatID, req.workspaceID)
 		svc.sideChats.turnsChanged(req.run.chatID)
 	}
 }
@@ -134,7 +139,6 @@ func (svc *Service) settleSideChat(req sideChatTurnRequest, outcome sideChatOutc
 // storeSideChatEnd stores the result of a turn. The step that repeats the answer goes away with it.
 func (svc *Service) storeSideChatEnd(req sideChatTurnRequest, outcome sideChatOutcome) (bool, error) {
 	result := req.run.sink.result()
-	settings := req.run.settings()
 	ctx := bgCtx()
 	tx, err := svc.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -146,9 +150,8 @@ func (svc *Service) storeSideChatEnd(req sideChatTurnRequest, outcome sideChatOu
 		ID:             req.run.turnID,
 		State:          outcome.state,
 		Answer:         strings.ToValidUTF8(result.text, "\uFFFD"),
-		Failure:        outcome.failure,
-		Model:          settings.model,
-		Options:        marshalOptions(settings.options),
+		Failure:        strings.ToValidUTF8(outcome.failure, "\uFFFD"),
+		Options:        marshalOptions(req.run.options()),
 		StepsTruncated: ptrconv.BoolToInt64(result.stepsTruncated),
 		DurationMs:     max(0, svc.Clock.Now().Sub(req.askedAt).Milliseconds()),
 		Running:        leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING,
@@ -195,11 +198,16 @@ func (svc *Service) answerSideChat(ctx context.Context, req sideChatTurnRequest,
 	if ctx.Err() != nil {
 		return sideChatOutcomeOf(context.Cause(ctx))
 	}
-	run.started.Store(startedSideChatSettings(svc.Agents.Registry(), req.settings, process.OptionGroups()))
+	if started := startedSideChatOptions(svc.Agents.Registry(), req.settings, process.OptionGroups()); !maps.Equal(started, run.planned) {
+		run.started.Store(&started)
+		// Only a snapshot carries the options, and the card already shows the planned ones.
+		svc.sideChats.turnsChanged(run.chatID)
+	}
 	if _, err := process.SendInput(agent.Input{Text: prompt}); err != nil {
 		if ctx.Err() != nil {
 			return sideChatOutcomeOf(context.Cause(ctx))
 		}
+		slog.Warn("a side chat helper refused the question", "turn_id", run.turnID, "provider", req.settings.provider, "error", err)
 		return sideChatFailure(sideChatFailedPrompt)
 	}
 
@@ -207,16 +215,21 @@ func (svc *Service) answerSideChat(ctx context.Context, req sideChatTurnRequest,
 	for {
 		progress := run.sink.progress()
 		switch {
-		case progress.overflow:
+		case progress.end == sideChatEndOverflowed:
 			return sideChatFailure(sideChatFailedOverflow)
-		case progress.settled && !progress.failed && progress.text != "":
+		case progress.end == sideChatEndAnswered && progress.text != "":
 			// A complete answer wins against a stop that arrives at the same time.
 			return sideChatOutcome{state: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_ANSWERED}
 		case ctx.Err() != nil:
 			return sideChatOutcomeOf(context.Cause(ctx))
-		case progress.settled:
+		case progress.end == sideChatEndFailed:
+			return sideChatFailure(cmp.Or(progress.reason, sideChatFailedExit))
+		case progress.end == sideChatEndAnswered:
 			return sideChatFailure(sideChatFailedEmpty)
 		case exited:
+			// The standard error is the text of another program. It can quote the conversation.
+			slog.Warn("a side chat helper exited before the end of its turn", "turn_id", run.turnID, "provider", req.settings.provider,
+				"error", helper.waitErr, "stderr", logging.ConsoleOnly(process.Stderr()))
 			return sideChatFailure(sideChatFailedExit)
 		}
 		select {

@@ -11,7 +11,8 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
-// maxRunningSideChatTurns limits the helper processes that the Worker runs for side chats.
+// maxRunningSideChatTurns limits the side chat turns that answer at the same time. A helper that still stops after its
+// turn does not count, so a follow-up never waits for it.
 const maxRunningSideChatTurns = 4
 
 // The causes that end a run before its answer. sideChatOutcomeOf translates each one.
@@ -27,13 +28,15 @@ type sideChatRun struct {
 	chatID string
 	turnID string
 	cancel context.CancelCauseFunc
-	sink   *sideQuerySink
-	// planned are the settings that the helper starts with, and started the ones that it reported.
-	planned sideChatRunSettings
-	started atomic.Pointer[sideChatRunSettings]
+	sink   *sideChatSink
+	// planned are the options that the helper starts with. started are the ones that it reported, when they differ. Both
+	// hold only what the user can choose.
+	planned OptionMap
+	started atomic.Pointer[OptionMap]
 }
 
-func (r *sideChatRun) settings() sideChatRunSettings {
+// options returns the choice behind the answer, as the card shows it.
+func (r *sideChatRun) options() OptionMap {
 	if started := r.started.Load(); started != nil {
 		return *started
 	}
@@ -132,8 +135,8 @@ func (r *sideChatRegistry) takeStale(watcher *sideChatWatcher) bool {
 	return stale
 }
 
-// textChanged wakes the watches of a chat whose running answer grew.
-func (r *sideChatRegistry) textChanged(chatID string) { r.wake(chatID, false) }
+// outputChanged wakes the watches of a chat whose running turn has new text or steps.
+func (r *sideChatRegistry) outputChanged(chatID string) { r.wake(chatID, false) }
 
 // turnsChanged makes the watches of a chat read it again.
 func (r *sideChatRegistry) turnsChanged(chatID string) { r.wake(chatID, true) }

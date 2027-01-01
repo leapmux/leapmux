@@ -3,7 +3,7 @@ title: "Archivar o eliminar un espacio de trabajo"
 description: "Archive un espacio de trabajo para conservar sus historiales, o elimínelo. Vea qué queda en el disco, qué ocurre con su memoria y cómo recuperarlo."
 type: docs
 weight: 7
-source_blob: 4818789b18e61a9bed3f001e1a6a4efd5393f13c
+source_blob: fc721d0103d23db3701dba6782f382be915b7fe3
 ---
 
 Cuando termine un trabajo, archive o elimine su espacio de trabajo. Esta página compara ambas opciones y muestra qué conserva cada una.
@@ -16,6 +16,7 @@ Archive un espacio de trabajo cuando quiera conservar sus historiales. Elimínel
 | --- | --- | --- |
 | Agentes y terminales en ejecución | Se detienen | Se detienen |
 | Pestañas, historiales y disposición | Se conservan en modo de solo lectura | Se pierden |
+| [Chats paralelos](/docs/agents/side-chats/#find-a-side-chat-again) | Se conservan | Se conservan durante 30 días después de su última pregunta. Elimínelos en **All**, en la pestaña **Side Chats**. |
 | Entradas de la [memoria compartida](/docs/workspace/shared-memory/) | Se conservan, pero ningún agente las recibe | Usted decide |
 | Archivos, ramas y worktrees | Permanecen en el disco | Permanecen en el disco, excepto una carpeta Scratch que usted decida eliminar |
 | Forma de recuperarlo | **Unarchive** | Ninguna |

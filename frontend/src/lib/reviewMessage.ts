@@ -6,6 +6,7 @@ import {
   MAX_AGENT_INPUT_ITEM_BYTES,
 } from '~/generated/contracts/agent-input'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { pluralize } from './plural'
 import { formatChatQuote, formatFileMention } from './quoteUtils'
 import { utf8ByteLength } from './validate'
 
@@ -35,10 +36,6 @@ function formatLineRange(start: number, end: number): string {
 
 function formatLineSpec(start: number, end: number): string {
   return start === end ? `line ${start}` : `lines ${start}-${end}`
-}
-
-function formatLineCount(count: number): string {
-  return count === 1 ? '1 line' : `${count} lines`
 }
 
 function fileLinesVersionSuffix(diffBase: string): string {
@@ -99,7 +96,7 @@ export function reviewCommentLines(comment: Pick<ReviewDraftComment, 'anchor'>):
     case 'chatMessage':
       return `message #${target.value.messageSeq}`
     case 'terminal':
-      return formatLineCount(target.value.lineCount)
+      return pluralize(target.value.lineCount, 'line')
     default:
       return ''
   }
@@ -125,7 +122,7 @@ function reviewCommentLocation(comment: ReviewDraftComment): string {
     case 'chatMessage':
       return `From ${target.value.agentTitle} (message #${target.value.messageSeq})`
     case 'terminal':
-      return `From terminal ${target.value.terminalTitle} (${formatLineCount(target.value.lineCount)})`
+      return `From terminal ${target.value.terminalTitle} (${pluralize(target.value.lineCount, 'line')})`
     default:
       return ''
   }

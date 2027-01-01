@@ -3,7 +3,7 @@ title: "Cifrado y datos"
 description: "Qué datos almacena LeapMux en el Hub, en un Worker y en el navegador, cuáles cifra, cómo proteger el archivo de claves y cómo rotar las claves."
 type: docs
 weight: 4
-source_blob: a6316671d1cdc125a9e3a5416656cc793b7c37d6
+source_blob: 7fc4881b03a9e63333c25204230eb345c296287b
 ---
 
 Esta página enumera los datos que LeapMux almacena en disco, indica cómo se protege cada parte y muestra cómo cambiar las claves de un Hub. Para los datos en tránsito por el Hub, consulte [Modelo de confianza](/docs/security/trust-model/).
@@ -57,7 +57,7 @@ Dos secretos de un solo uso tienen un resumen criptográfico sin el pepper (SHA-
 | La clave del Worker y su credencial del Hub | `credentials.json` en el directorio de datos | Sin cifrar, modo `0600`. Trátelo como una contraseña. |
 | Los mismos secretos, mientras un registro no se ha completado | `pending-registration.json` en el directorio de estado | Sin cifrar, modo `0600`. LeapMux elimina el archivo cuando se completa el registro o cuando el Hub rechaza el registro. |
 
-El Worker elimina un chat paralelo 30 días después de la última pregunta.
+El Worker elimina un [chat paralelo](/docs/agents/side-chats/#find-a-side-chat-again) 30 días después de la última pregunta.
 
 Las conversaciones, los chats paralelos y la salida de las terminales pueden contener código fuente y contraseñas. Active el cifrado de disco del sistema operativo en cada Worker. Cada Worker contiene también los títulos y la memoria compartida de toda su cuenta de LeapMux, como describe la sección [Dónde guarda LeapMux la memoria y los títulos](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles).
 

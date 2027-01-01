@@ -155,7 +155,7 @@ describe('buildMessageActions', () => {
   })
 })
 
-describe('Ask in Side Chat', () => {
+describe('the Ask in Side Chat action', () => {
   const caller = { onCopyMarkdown: () => {}, onCopyContent: () => {}, onReply: () => {}, onPaste: () => {}, onAskSideChat: vi.fn(), sideChatAgentTitle: 'Planner' }
   const actions = () => buildMessageActions(caller, { onCopyJson: () => {} })
 

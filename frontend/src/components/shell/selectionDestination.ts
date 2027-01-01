@@ -1,11 +1,10 @@
 import type { MruAgentEditorDeps } from './mruAgentEditorDeps'
 import type { AgentSelectionDestination, SelectionSource } from '~/components/common/selectionDestination'
 import type { AgentTab, Tab } from '~/stores/tab.types'
-import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { cleanPath, detectFlavor, isAbsolute, pathEq, relativizePath, resolvePath, untildify } from '~/lib/paths'
 import { getEditorRef, insertIntoAgentEditor } from '~/stores/editorRef.store'
-import { isSteerableAgentTab } from '~/stores/tab.helpers'
+import { agentTabTitle, isSteerableAgentTab } from '~/stores/tab.helpers'
 
 /** What the ranks of an agent for a source read. */
 export interface SourceAgentRankDeps {
@@ -77,7 +76,7 @@ export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
     if (!target)
       return undefined
 
-    const title = target.title?.trim() || agentProviderLabel(target.agentProvider)
+    const title = agentTabTitle(target)
     const unavailable = () => deps.notify?.(`The composer for ${title} no longer accepts this insertion.`)
     return {
       agentId: target.id,

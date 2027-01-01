@@ -18,6 +18,8 @@ export interface TargetAgentPickerProps<Agent extends TargetAgentChoice = Target
   /** The ID of the selected agent. */
   value: string | undefined
   onChange: (agentId: string) => void
+  /** What the agent is for, in title case. It is the accessible name and the tooltip of the trigger. */
+  label: string
   /** The word before the selected agent, such as "To:". */
   prefix: string
   /** Why an agent is a poor choice. The trigger shows a warning for the selected one. */
@@ -33,9 +35,9 @@ export interface TargetAgentPickerProps<Agent extends TargetAgentChoice = Target
 
 export function TargetAgentPicker<Agent extends TargetAgentChoice>(props: TargetAgentPickerProps<Agent>) {
   const selected = createMemo(() => props.agents.find(agent => agent.agentId === props.value))
-  const hasWarning = createMemo(() => {
+  const warning = createMemo(() => {
     const agent = selected()
-    return agent !== undefined && props.warningFor?.(agent) !== undefined
+    return agent && props.warningFor?.(agent)
   })
 
   const options = createMemo<SelectMenuOption[]>(() =>
@@ -73,7 +75,7 @@ export function TargetAgentPicker<Agent extends TargetAgentChoice>(props: Target
   return (
     <SelectMenu
       variant="chip"
-      ariaLabel="Target Agent"
+      ariaLabel={props.label}
       emptyLabel={props.emptyLabel}
       options={options()}
       value={selected()?.agentId ?? ''}
@@ -102,12 +104,14 @@ export function TargetAgentPicker<Agent extends TargetAgentChoice>(props: Target
                   <Show when={!props.hideBranch && target().branchLabel}>
                     {branch => <ClippedText text={`· ${branch()}`} class={styles.triggerBranch} />}
                   </Show>
-                  <Show when={hasWarning()}>
-                    <Tooltip text="Some attached files are not supported by this agent.">
-                      <span class={styles.warningIcon} data-testid="target-agent-attachment-warning">
-                        <Icon icon={TriangleExclamationPoint} size="xs" />
-                      </span>
-                    </Tooltip>
+                  <Show when={warning()}>
+                    {text => (
+                      <Tooltip text={text()}>
+                        <span class={styles.warningIcon} data-testid="target-agent-attachment-warning">
+                          <Icon icon={TriangleExclamationPoint} size="xs" />
+                        </span>
+                      </Tooltip>
+                    )}
                   </Show>
                 </span>
               )}

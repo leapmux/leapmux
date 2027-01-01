@@ -847,7 +847,11 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     </Show>
   )
   const draftComments = useContext(DraftCommentsContext)
-  const unsavedComment = useUnsavedComment<SelectionCommentTargetOf<'artifact'>>(draftComments?.unsavedComments, () => props.tabId && `tab:${props.tabId}`)
+  // A group tab shows one artifact after the other, and each one keeps its own comment. Another version is the same artifact.
+  const unsavedComment = useUnsavedComment<SelectionCommentTargetOf<'artifact'>>(
+    draftComments?.unsavedComments,
+    () => props.tabId ? { kind: 'new', tabId: props.tabId, subject: props.address.ref?.artifactId } : undefined,
+  )
   const pendingCommentTarget = () => unsavedComment().target()
   const overlayReadiness = createArtifactOverlayReadiness({
     loaded: displayedBody,
@@ -880,7 +884,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       start: (target) => {
         if (target.anchor.target.case !== 'artifact')
           return false
-        unsavedComment().setTarget(target as SelectionCommentTargetOf<'artifact'>)
+        unsavedComment().open(target as SelectionCommentTargetOf<'artifact'>)
         return true
       },
     }
@@ -1193,7 +1197,6 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                   contentReady={() => contentReadiness.measurable() && overlayReadiness.contentReady()}
                   pendingTarget={pendingCommentTarget}
                   onSavePending={handleSaveArtifactComment}
-                  onCancelPending={() => unsavedComment().close()}
                   pendingDraft={unsavedComment()}
                   focusedCommentId={() => props.focusedDraftCommentId}
                   onFocusedCommentHandled={props.onFocusedDraftCommentHandled}

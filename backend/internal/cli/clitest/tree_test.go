@@ -64,6 +64,7 @@ func TestCheckTree_PassesALeafThatKeepsEveryRule(t *testing.T) {
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("worktree", "", "what happens to the worktree")
 			fs.String("url", "", "URL of the hub")
+			fs.StringSlice("label", nil, "add a label; comma-separated values also work")
 		},
 		Examples: []cli.Example{
 			{Command: "tool tab close 87a19d5f --worktree keep"},
@@ -110,6 +111,9 @@ func TestCheckTree_ReportsEachBrokenRule(t *testing.T) {
 		{"flag help with a period", func(l *cli.Leaf) {
 			l.Flags = func(fs *pflag.FlagSet) { fs.String("worktree", "", "what happens.") }
 		}, "ends without a period"},
+		{"help that repeats a word of the declaration", func(l *cli.Leaf) {
+			l.Flags = func(fs *pflag.FlagSet) { fs.StringArray("label", nil, "add a label (repeatable)") }
+		}, "must not say \"repeatable\""},
 		{"a target without its forms", func(l *cli.Leaf) { l.Args = nil }, "states no forms"},
 		{"an optional target on a command that changes state", func(l *cli.Leaf) {
 			l.Use, l.Mutates = "close [tab]", true

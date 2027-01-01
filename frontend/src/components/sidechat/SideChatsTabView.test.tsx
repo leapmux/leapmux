@@ -1,4 +1,4 @@
-import type { SideChatHost, SideChatWorker } from './sideChatHost'
+import type { SideChatWorker } from './sideChatHost'
 import type { SideChatSummary } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { SideChatsHistoryHandle } from '~/stores/navigationHistory.types'
 import type { SideChatRef } from '~/stores/tabMetadata.store'
@@ -13,8 +13,8 @@ import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
 import { ListSideChatsResponseSchema, SideChatSummarySchema, SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { SideChatsContext } from '~/stores/sideChats.store'
-import { flush } from '~/test-support/async'
-import { codeSource, deletedError, failQuestion, lostError, selectionSource, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { deferred, flush } from '~/test-support/async'
+import { codeSource, deletedError, failQuestion, lostError, selectionSource, sideChatHost, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { reportSideChatsChanged } from './sideChatCatalog'
 import { SideChatHostContext } from './sideChatHost'
 import { SideChatsTabView } from './SideChatsTabView'
@@ -35,6 +35,7 @@ describe('SideChatsTabView', () => {
   let saved: Record<string, SideChatSummary[] | Error>
   let handle: SideChatsHistoryHandle | undefined
   const [workers, setWorkers] = createSignal<SideChatWorker[]>([])
+  const [visible, setVisible] = createSignal(true)
   const [target, setTarget] = createSignal<(SideChatRef & { nonce: number }) | null>(null)
   const showSource = vi.fn()
   const consumed = vi.fn()
@@ -59,6 +60,7 @@ describe('SideChatsTabView', () => {
     viewer.width = 1000
     setWorkers([IMAC, MINI, NAS])
     setTarget(null)
+    setVisible(true)
     handle = undefined
     reported = []
     vi.clearAllMocks()
@@ -83,7 +85,7 @@ describe('SideChatsTabView', () => {
   })
 
   async function mount() {
-    const host: SideChatHost = { openInTab: vi.fn(), showSource, workers, isWorkspaceArchived: () => false, isActiveWorkspaceArchived: () => false }
+    const host = sideChatHost({ showSource, workers })
     render(() => (
       <PreferencesProvider>
         <SideChatHostContext.Provider value={host}>
@@ -92,6 +94,7 @@ describe('SideChatsTabView', () => {
               <SideChatsTabView
                 tabId={`tab-${++nextTab}`}
                 workspaceId="ws-1"
+                visible={visible()}
                 target={target()}
                 onTargetConsumed={consumed}
                 onSelectionChange={next => reported.push({ departing: handle!.capture().chat?.chatId, next: next?.chatId })}
@@ -111,7 +114,7 @@ describe('SideChatsTabView', () => {
   const answer = (id: string, source = codeSource) =>
     f.openWatches().find(watch => watch.chatId === id)!.handlers.onEvent(sideChatSnapshot(id, source, { id: `turn-${id}`, question: 'Can this overflow?', answer: 'No.' }))
 
-  it('merges the Workers by the last question, names the offline ones, and marks the states', async () => {
+  it('merges the Workers by the last question, lists the offline ones, and marks the states', async () => {
     await mount()
     expect(questions()).toEqual(['Can this overflow?', 'Which handler?', 'Is the test wrong?'])
     expect(row('Can this')).toHaveTextContent('src/backoff.go, lines 18-19')
@@ -146,6 +149,67 @@ describe('SideChatsTabView', () => {
     finally {
       vi.useRealTimers()
     }
+  })
+
+  it('asks no Worker again for a text or a scope that changes nothing', async () => {
+    vi.useFakeTimers()
+    try {
+      await mount()
+      await vi.advanceTimersByTimeAsync(0)
+      const type = async (value: string, wait: number = SEARCH_DEBOUNCE_MS) => {
+        fireEvent.input(screen.getByTestId('side-chats-search'), { target: { value } })
+        await vi.advanceTimersByTimeAsync(wait)
+      }
+      await type('handler')
+      list.mockClear()
+      // A space at the end searches for the same text, and the row stays.
+      await type('handler ')
+      expect(questions()).toEqual(['Which handler?'])
+      await type('handler x', SEARCH_DEBOUNCE_MS / 2)
+      await type('handler')
+      expect(questions()).toEqual(['Which handler?'])
+      expect(list).not.toHaveBeenCalled()
+      // The change of the scope already searches for the new text.
+      await type('Does', SEARCH_DEBOUNCE_MS / 2)
+      scope('All')
+      await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS)
+      expect(questions()).toEqual(['Does it fail?'])
+      expect(list.mock.calls.map(([workerId, request]) => [workerId, request.query])).toEqual([['worker', 'Does'], ['worker-2', 'Does']])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each<[string, (reply: ReturnType<typeof deferred<never>>) => void]>([
+    ['fails', reply => reply.reject(new Error('The channel closed.'))],
+    ['answers', reply => reply.resolve(create(ListSideChatsResponseSchema, { chats: saved['worker-2']! as SideChatSummary[] }) as never)],
+  ])('shows a Worker that went away only as offline, also when its last load %s', async (_name, end) => {
+    const reply = deferred<never>()
+    const answerOf = list.getMockImplementation()!
+    list.mockImplementation((workerId, request) => workerId === 'worker-2' ? reply.promise : answerOf(workerId, request))
+    await mount()
+    setWorkers([IMAC, { ...MINI, online: false }])
+    end(reply)
+    await flush()
+    expect(screen.queryByTestId('side-chats-failure')).not.toBeInTheDocument()
+    expect(screen.getByTestId('side-chats-offline')).toHaveTextContent('Offline: mini')
+    expect(questions()).toEqual(['Can this overflow?', 'Is the test wrong?'])
+    // It starts a new load when it comes back.
+    list.mockImplementation(answerOf)
+    list.mockClear()
+    setWorkers([IMAC, MINI])
+    await flush()
+    expect(questions()).toContain('Which handler?')
+    expect(list.mock.calls.map(([workerId]) => workerId)).toEqual(['worker-2'])
+  })
+
+  it('asks the other Workers nothing when the first one goes away', async () => {
+    await mount()
+    list.mockClear()
+    setWorkers([IMAC, { ...MINI, online: false }, NAS])
+    await flush()
+    expect(list).not.toHaveBeenCalled()
   })
 
   it('shows a failed Worker beside the chats of the others, and loads it again', async () => {
@@ -256,6 +320,37 @@ describe('SideChatsTabView', () => {
     expect(screen.getByTestId('side-chats-detail')).toHaveTextContent('Select a side chat to read it.')
   })
 
+  it('reloads for a change that the list can show, and once when it shows again', async () => {
+    await mount()
+    list.mockClear()
+    reportSideChatsChanged('worker', 'ws-2')
+    await flush()
+    expect(list).not.toHaveBeenCalled()
+    reportSideChatsChanged('worker', 'ws-1')
+    await flush()
+    expect(list).toHaveBeenCalledOnce()
+    scope('All')
+    await flush()
+    list.mockClear()
+    reportSideChatsChanged('worker', 'ws-2')
+    await flush()
+    expect(list).toHaveBeenCalledOnce()
+
+    list.mockClear()
+    setVisible(false)
+    for (let change = 0; change < 3; change++)
+      reportSideChatsChanged('worker', 'ws-1')
+    await flush()
+    expect(list).not.toHaveBeenCalled()
+    setVisible(true)
+    await flush()
+    expect(list.mock.calls.map(([workerId]) => workerId)).toEqual(['worker'])
+    setVisible(false)
+    setVisible(true)
+    await flush()
+    expect(list).toHaveBeenCalledOnce()
+  })
+
   it('keeps a deleted chat with unsent text until the user discards it', async () => {
     await mount()
     fireEvent.click(row('Can this'))
@@ -288,6 +383,28 @@ describe('SideChatsTabView', () => {
     expect(remove).toHaveBeenLastCalledWith('worker', { chatId: 'a' })
     expect(f.store.get('a')).toBeUndefined()
     expect(screen.getByTestId('side-chats-detail')).toHaveTextContent('Select a side chat to read it.')
+    expect(row('Which handler?')).toHaveFocus()
+  })
+
+  it('puts the focus beside the row of a deleted chat, or into the search field of an empty list', async () => {
+    setWorkers([IMAC])
+    await mount()
+    const deleteSelected = async (text: string, id: string) => {
+      fireEvent.click(row(text))
+      answer(id)
+      fireEvent.click(screen.getByTestId('side-chats-delete'))
+      fireEvent.click(screen.getByTestId('side-chats-delete-confirm'))
+      saved.worker = (saved.worker as SideChatSummary[]).filter(item => item.id !== id)
+      fireEvent.click(screen.getByTestId('side-chats-delete-confirm'))
+      // The change of the Worker can arrive before its reply.
+      reportSideChatsChanged('worker', 'ws-1')
+      await flush()
+    }
+    await deleteSelected('Is the test', 'b')
+    expect(row('Can this')).toHaveFocus()
+    await deleteSelected('Can this', 'a')
+    expect(rows()).toHaveLength(0)
+    expect(screen.getByTestId('side-chats-search')).toHaveFocus()
   })
 
   it('keeps the turns readable without an agent, and says what the user needs', async () => {
@@ -298,6 +415,43 @@ describe('SideChatsTabView', () => {
     answer('a')
     await waitFor(() => expect(screen.getByTestId('side-chat-answer')).toHaveTextContent('No.'))
     expect(screen.getByTestId('side-chat-ask-refusal')).toHaveTextContent('Open an agent on imac to ask a follow-up.')
+  })
+
+  it('says to unarchive the workspace instead of a field that nobody can send', async () => {
+    f.setArchived(true)
+    await mount()
+    fireEvent.click(row('Can this'))
+    answer('a')
+    expect(screen.getByTestId('side-chat-ask-refusal')).toHaveTextContent('Unarchive this workspace to ask.')
+    expect(screen.queryByTestId('side-chat-editor')).not.toBeInTheDocument()
+  })
+
+  it('gives the focus back to the question field after an answer, and not when a chat opens', async () => {
+    await mount()
+    row('Can this').focus()
+    fireEvent.click(row('Can this'))
+    answer('a')
+    const field = () => screen.getByTestId('side-chat-editor').querySelector<HTMLElement>('.ProseMirror')
+    await waitFor(() => expect(field()).toBeTruthy())
+    await flush()
+    expect(row('Can this')).toHaveFocus()
+    f.store.setQuestion('a', 'And then?')
+    fireEvent.click(screen.getByTestId('side-chat-ask'))
+    expect(screen.getByTestId('side-chats-detail')).toHaveFocus()
+    const { turnId } = f.ask.mock.calls[0]![1]
+    const end = () => f.openWatches().find(watch => watch.chatId === 'a')!.handlers.onEvent(sideChatSnapshot('a', codeSource, { id: 'turn-a', answer: 'No.' }, { id: turnId, answer: 'Then it stops.' }))
+    end()
+    await waitFor(() => expect(field()).toHaveFocus())
+
+    // The user went somewhere else meanwhile, and stays there.
+    f.store.setQuestion('a', 'Why?')
+    fireEvent.click(screen.getByTestId('side-chat-ask'))
+    row('Is the test').focus()
+    const last = f.ask.mock.calls[1]![1].turnId
+    f.openWatches().find(watch => watch.chatId === 'a')!.handlers.onEvent(sideChatSnapshot('a', codeSource, { id: 'turn-a' }, { id: turnId }, { id: last, answer: 'Because.' }))
+    await waitFor(() => expect(field()).toBeTruthy())
+    await flush()
+    expect(row('Is the test')).toHaveFocus()
   })
 
   it('opens the chat of a target once, and gives the selected chat to the history', async () => {

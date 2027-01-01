@@ -39,7 +39,7 @@ Agents on [another machine](#agents-on-another-machine) do not stop when you qui
 | Close an agent tab | The agent | Choose **Reopen Closed Tab** in the menu of a tab |
 | Close a terminal tab | The shell and its commands | A reopened tab starts a new shell |
 | Archive a workspace | Every agent and terminal in it | Unarchive it, and its agents start again |
-| Delete a workspace | Everything in it, for good. The files stay on the disk. | You cannot undo this |
+| Delete a workspace | Every agent and terminal in it, for good. The files stay on the disk. | You cannot undo this |
 | **Restart Worker…** | Everything on that machine | The agents start again by themselves |
 | **Stop Worker…** | Everything on that machine | [Start the Worker again](/docs/machines/workers/#stop-or-restart-a-machine) |
 

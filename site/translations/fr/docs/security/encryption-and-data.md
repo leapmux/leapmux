@@ -3,7 +3,7 @@ title: "Chiffrement et données"
 description: "Les données stockées sur le Hub, sur un Worker et dans le navigateur, ce que LeapMux chiffre, la protection du fichier de clés et le renouvellement des clés."
 type: docs
 weight: 4
-source_blob: a6316671d1cdc125a9e3a5416656cc793b7c37d6
+source_blob: 7fc4881b03a9e63333c25204230eb345c296287b
 ---
 
 Cette page répertorie les données que LeapMux stocke sur un disque, indique comment chaque élément est protégé et montre comment changer les clés d’un Hub. Pour les données qui transitent par le Hub, consultez la page [Modèle de confiance](/docs/security/trust-model/).
@@ -57,7 +57,7 @@ Deux secrets à usage unique ont un condensat sans pepper (SHA-256) : le lien d
 | La clé du Worker et ses identifiants d’accès au Hub | `credentials.json` dans le répertoire de données | Non chiffrés, mode `0600`. Traitez ce fichier comme un mot de passe. |
 | Les mêmes secrets, tant qu’un enregistrement n’est pas terminé | `pending-registration.json` dans le répertoire d’état | Non chiffrés, mode `0600`. LeapMux supprime le fichier lorsque l’enregistrement est terminé ou lorsque le Hub refuse l’enregistrement. |
 
-Le Worker supprime une discussion parallèle 30 jours après sa dernière question.
+Le Worker supprime une [discussion parallèle](/docs/agents/side-chats/#find-a-side-chat-again) 30 jours après sa dernière question.
 
 Les conversations, les discussions parallèles et la sortie des terminaux peuvent contenir du code source et des mots de passe. Activez le chiffrement de disque du système d’exploitation sur chaque Worker. Chaque Worker contient aussi les titres et la mémoire partagée de l’ensemble de votre compte, comme l’explique la section [Où LeapMux conserve la mémoire et les titres](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles).
 

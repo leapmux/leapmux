@@ -63,7 +63,8 @@ func collectGroupInput(inv *cli.Invocation, paths []string) (*groupInput, error)
 		if err := input.readPaths(paths, excludes); err != nil {
 			return nil, err
 		}
-		if err := input.addExistingArtifacts(inv); err != nil {
+		existing, _ := inv.Command.Flags().GetStringArray("artifact")
+		if err := input.addExistingArtifacts(existing); err != nil {
 			return nil, err
 		}
 	}
@@ -109,41 +110,15 @@ func (g *groupInput) readPaths(paths, excludes []string) error {
 	return nil
 }
 
-// addExistingArtifacts adds the artifacts of --artifact. An artifact without a path takes the
-// file name of its newest version.
-func (g *groupInput) addExistingArtifacts(inv *cli.Invocation) error {
-	values, _ := inv.Command.Flags().GetStringArray("artifact")
-	if len(values) == 0 {
-		return nil
-	}
-	taken := make(map[string]string, len(values))
-	for _, item := range g.items {
-		taken[item.GetRelativePath()] = "a file"
-	}
-	peer, err := openLocalArtifactPublisher(inv)
-	if err != nil {
-		return err
-	}
-	call := localArtifactCall(inv, peer)
+// addExistingArtifacts adds the artifacts of --artifact. An artifact without a path gets one from
+// the Worker, which knows its file name and the names that the group already holds.
+func (g *groupInput) addExistingArtifacts(values []string) error {
 	for _, value := range values {
 		id, groupPath, hasPath := strings.Cut(value, "=")
 		id = strings.TrimSpace(id)
 		if id == "" || (hasPath && groupPath == "") {
 			return cli.Usagef("--artifact %q needs an artifact ID, or <id>=<path in the group>", value)
 		}
-		if !hasPath {
-			head, err := resolveArtifactHeadRevision(call, artifactLibraryAddress(id))
-			if err != nil {
-				return artifactHintError(inv, err)
-			}
-			if groupPath = head.GetFileName(); groupPath == "" {
-				return cli.Usagef("the artifact %s has no file name; give its path in the group with --artifact %s=<path>", id, id)
-			}
-		}
-		if other, exists := taken[groupPath]; exists {
-			return cli.Usagef("%s and the artifact %s have the same path %q; give another one with --artifact %s=<path>", other, id, groupPath, id)
-		}
-		taken[groupPath] = "the artifact " + id
 		if err := g.addItem(&leapmuxv1.ArtifactGroupItemInput{RelativePath: groupPath, ExistingArtifactId: id}); err != nil {
 			return err
 		}
@@ -170,8 +145,10 @@ func absolutePath(file string) string {
 }
 
 func (g *groupInput) addItem(item *leapmuxv1.ArtifactGroupItemInput) error {
-	if err := artifact.ValidateGroupPath(item.GetRelativePath()); err != nil {
-		return cli.Usagef("%v", err)
+	if item.GetRelativePath() != "" || item.GetExistingArtifactId() == "" {
+		if err := artifact.ValidateGroupPath(item.GetRelativePath()); err != nil {
+			return cli.Usagef("%v", err)
+		}
 	}
 	g.items = append(g.items, item)
 	if len(g.items) > contracts.MaxArtifactGroupItems {

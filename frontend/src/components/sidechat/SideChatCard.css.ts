@@ -152,7 +152,8 @@ export const turnActions = style({
   marginInlineStart: 'auto',
 })
 
-export const failure = style({ margin: 0, color: 'var(--danger-text)', overflowWrap: 'anywhere' })
+/** The reason can be the error of an agent, which has line breaks. */
+export const failure = style({ margin: 0, color: 'var(--danger-text)', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' })
 
 export const notice = style({
   display: 'flex',

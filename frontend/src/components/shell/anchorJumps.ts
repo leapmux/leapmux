@@ -1,3 +1,4 @@
+import type { SearchController } from './createSearchController'
 import type { ReviewJumpTarget } from '~/components/review/reviewJump'
 import type { FileAnchored } from '~/lib/draftCommentFileAnchor'
 import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
@@ -35,6 +36,35 @@ export function showSideChatSource(chatId: string, deps: {
   }
   // A side chat records no repository and no branch.
   deps.jumpToAnchor(source.workerId, { anchor, repoRoot: '', branchName: '' }, { kind: 'sideChat', id: chatId })
+}
+
+const AGENT_CLOSED: Record<ReviewJumpTarget['kind'], string> = {
+  comment: 'The agent tab for this comment is no longer open.',
+  sideChat: 'The agent tab for this side chat is no longer open.',
+}
+
+/**
+ * Shows the message of an agent that has no tab. After a failover, the message belongs to an earlier attempt of the
+ * agent that has the tab now.
+ */
+export async function jumpToAttemptMessage(
+  { workerId, agentId, seq, messageId, kind }: { workerId: string, agentId: string, seq: bigint, messageId: string, kind: ReviewJumpTarget['kind'] },
+  deps: {
+    /** The tab that the agent has now. */
+    resolveTab: (agentId: string) => Promise<Tab | undefined>
+    showAttemptMessage: SearchController['showAttemptMessage']
+    /** Whether the user started no other jump after this one. */
+    isCurrent: () => boolean
+  },
+): Promise<void> {
+  const liveTab = await deps.resolveTab(agentId)
+  if (!deps.isCurrent())
+    return
+  if (!liveTab || liveTab.id === agentId) {
+    showWarnToast(AGENT_CLOSED[kind])
+    return
+  }
+  deps.showAttemptMessage(liveTab, { agentId, workerId, targetSeq: seq, targetMessageId: messageId })
 }
 
 const TERMINAL_CLOSED: Record<ReviewJumpTarget['kind'], string> = {

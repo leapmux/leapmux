@@ -1394,10 +1394,10 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
 
     s.emitMessage(stateUpdateEvent({
       case: 'sideChatChanged',
-      value: { chatId: 'chat-1', workspaceId: 'ws-1', deleted: true },
+      value: { chatId: 'chat-1', workspaceId: 'ws-1' },
     }, { rev: 18n, ackedClientSeq: 3n }))
 
-    expect(onSideChatChanged).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: 'chat-1', deleted: true }), { rev: 18n, ackedClientSeq: 3n })
+    expect(onSideChatChanged).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: 'chat-1', workspaceId: 'ws-1' }), { rev: 18n, ackedClientSeq: 3n })
     expect(onReviewChanged).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ repoRoot: '/repo', branch: 'feat' }), { rev: 17n, ackedClientSeq: 3n })
     expect(onWorkerIdentity).toHaveBeenCalledWith(expect.objectContaining({ name: 'Build Box' }), { rev: 1n, ackedClientSeq: 0n })
     expect(onAgentState).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', title: 'Agent 1', settleSeq: 3n }), { rev: 2n, ackedClientSeq: 1n })

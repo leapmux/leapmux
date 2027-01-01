@@ -92,7 +92,7 @@ export function isKnownViewer(tab: Tab): boolean {
  *
  * Terminals use `shellStartDir || workingDir` so interactive `cd` never moves
  * a terminal out of its folder Place. Files fall back to their parent directory.
- * Inline viewers (`IMAGE`, `ARTIFACT`, `ARTIFACT_GROUP`, `ARTIFACTS`, `USAGE`) have no directory.
+ * Viewer tabs (`isViewerPlaceTab`) have no directory.
  */
 export function effectiveTabDirectory(tab: Tab): string {
   if (isViewerPlaceTab(tab))

@@ -96,6 +96,28 @@ test('reviews the commits of an agent against a base branch, and sends two comme
   await expect(drafts).toHaveCount(2)
   await expectBelowLine(2)
   await expect(page.locator('[data-testid="review-hidden-comments"]:visible')).toHaveCount(0)
+
+  // The editor of a new comment shows in the same views as the comment will, and keeps its text.
+  await selectLines(page, 1, 1)
+  await page.getByTestId('comment-selection-button').click()
+  const newComment = page.locator('[data-testid="inline-comment-composer"]:visible')
+  const newText = newComment.locator('[contenteditable="true"]')
+  await newText.locator(':scope > :first-child').click()
+  await newText.fill('Not saved yet.')
+  await modes.getByTestId('diff-mode-unified').click()
+  await expect(newText).toHaveText('Not saved yet.')
+  await modes.getByRole('button', { name: 'HEAD', exact: true }).click()
+  await expect(newComment).toHaveCount(0)
+  const hiddenEditor = page.locator('[data-testid="review-hidden-unsaved-comments"]:visible')
+  await expect(hiddenEditor).toContainText('1 unsaved comment in another version')
+  await hiddenEditor.getByRole('button', { name: 'Show Unsaved Comment' }).click()
+  await expect(newText).toHaveText('Not saved yet.')
+  await expect(newComment).toBeInViewport()
+  await expect(hiddenEditor).toHaveCount(0)
+  await newComment.getByTestId('draft-comment-cancel').click()
+  await newComment.getByTestId('draft-comment-discard').click()
+  await expect(newComment).toHaveCount(0)
+
   // HEAD is another version, where the same number can mean another line.
   await modes.getByRole('button', { name: 'HEAD', exact: true }).click()
   await expect(drafts).toHaveCount(0)
@@ -203,7 +225,8 @@ test('keeps the first line of a reviewed file below the toolbar, in a narrow til
   /** The space between the bar and the code. A negative one means that the bar covers the code. */
   const gap = async () => {
     const [above, line] = await Promise.all([bar.boundingBox(), firstLine.boundingBox()])
-    return Math.round(line!.y - above!.y - above!.height)
+    // The highlighted view replaces the plain rows, and between the two there is no line. The poll then reads again.
+    return above && line ? Math.round(line.y - above.y - above.height) : Number.NaN
   }
   const height = async () => Math.round((await bar.boundingBox())!.height)
   await expect.poll(gap).toBeGreaterThanOrEqual(0)
@@ -1164,6 +1187,18 @@ test('manages universal draft comments with attachments across diff, artifact, a
   const editEditor = editForm.locator('[contenteditable="true"]')
   await editEditor.locator(':scope > :first-child').click()
   await editEditor.fill('Document the backoff ceiling and jitter.')
+  // The unsaved edit belongs to the comment, so it stays when the drawer closes and when the layout changes.
+  await drawer.getByTestId('draft-drawer-close').click()
+  await expect(drawer).toHaveCount(0)
+  const desktopSize = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByTestId('mobile-drafts-trigger-pill').click()
+  await expect(editEditor).toHaveText('Document the backoff ceiling and jitter.')
+  await drawer.getByTestId('draft-drawer-close').click()
+  await expect(drawer).toHaveCount(0)
+  await page.setViewportSize(desktopSize)
+  await titlebarPill.click()
+  await expect(editEditor).toHaveText('Document the backoff ceiling and jitter.')
   await editForm.getByTestId('draft-comment-submit').click()
   await expect(drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Document the backoff ceiling and jitter.' })).toHaveCount(1)
   await expect(drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Document the backoff ceiling.' })).toHaveCount(0)

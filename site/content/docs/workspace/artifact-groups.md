@@ -72,7 +72,7 @@ An agent uses these commands during its turn, and you can use them in a terminal
 These options help in a script:
 
 - **Leave files out:** Pass `--exclude "*.log"`. LeapMux always leaves out `.git`.
-- **Put artifacts that you published one by one into a group:** Pass `--artifact <artifact>` for each artifact, with or without a folder. Each one moves into the group with all its versions.
+- **Put artifacts that you published one by one into a group:** Pass `--artifact <artifact>` for each artifact, with or without a folder. Each one moves into the group with all its versions. It keeps its file name, or uses its title when it has no file name. When the group already has that name, LeapMux adds a number, such as `screenshot-2.png`.
 - **Removed files:** An artifact stays in the group when its file is no longer in the folder. Pass `--prune` to remove it from the group.
 - **One file:** `leapmux artifact publish <file> --group <group>` adds one artifact to the group.
 - **No card in the chat:** Pass `--no-card`.

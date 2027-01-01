@@ -1979,7 +1979,7 @@ describe('BrowserPane', () => {
       onTestFinished(cleanup)
       await pickedPane(overrides, props => <SideChatsContext.Provider value={f.store}>{props.children}</SideChatsContext.Provider>)
       fireEvent.click(screen.getByTestId('browser-pick-side-chat'))
-      expect(f.store.floating()[0]?.origin).toEqual(source)
+      expect(f.store.get(f.store.floating()[0]!.id)?.origin).toEqual(source)
       expect(f.resolve).toHaveBeenLastCalledWith(expect.objectContaining({ source }))
     })
 

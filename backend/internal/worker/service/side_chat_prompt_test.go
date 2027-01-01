@@ -17,6 +17,7 @@ import (
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -92,6 +93,40 @@ func TestSideChatPromptSkipsToolRows(t *testing.T) {
 	}
 
 	assert.Contains(t, sideChatPromptOf(t, svc, btwSource()), "Agent: The last readable message.")
+}
+
+// The prompt reads a limited number of rows, and a readable row behind them stays out.
+func TestSideChatPromptScansALimitedNumberOfRows(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		tools int
+		found bool
+	}{{sideChatScannedMessages - 1, true}, {sideChatScannedMessages, false}} {
+		svc := newSideChatPromptService(t)
+		seedSideChatUserText(t, svc, "readable", "The message behind the tools.")
+		for i := range tc.tools {
+			seedSideChatMessage(t, svc, fmt.Sprintf("tool-%d", i), v1.MessageSource_MESSAGE_SOURCE_AGENT, sideChatToolUseRow)
+		}
+		recent := sideChatPromptOf(t, svc, btwSource())
+		assert.Equal(t, tc.found, strings.Contains(recent, "The message behind the tools."), "%d tool rows, recent messages", tc.tools)
+
+		seedSideChatUserText(t, svc, "quoted", "The quoted one.")
+		around := sideChatPromptOf(t, svc, chatMessageSource("source", int64(tc.tools+2)))
+		assert.Contains(t, around, "The quoted one.")
+		assert.Equal(t, tc.found, strings.Contains(around, "The message behind the tools."), "%d tool rows, messages around the quoted one", tc.tools)
+	}
+}
+
+// A damaged row must not stop a side chat, so only the log shows it. The test captures the process-wide logger, so no
+// test runs beside it.
+func TestSideChatPromptLogsADamagedMessage(t *testing.T) {
+	logs := testutil.CaptureDefaultLogger(t)
+	svc := newSideChatPromptService(t)
+	seedSideChatUserText(t, svc, "damaged", "The quoted one.")
+	_, err := svc.DB.ExecContext(t.Context(), "UPDATE messages SET supplemental_content = X'00FF00', supplemental_content_compression = 2 WHERE id = 'damaged'")
+	require.NoError(t, err)
+	assert.NotContains(t, sideChatPromptOf(t, svc, chatMessageSource("source", 1)), "The quoted one.")
+	assert.Contains(t, logs.String(), "message_id=damaged")
 }
 
 func TestSideChatPromptShortensOneLongMessage(t *testing.T) {

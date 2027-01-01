@@ -19,6 +19,7 @@ Archive a workspace when you want to keep its transcripts. Delete it when you do
 | --- | --- | --- |
 | Running agents and terminals | Stop | Stop |
 | Tabs, transcripts, and layout | Stay, read-only | Gone |
+| [Side chats](/docs/agents/side-chats/#find-a-side-chat-again) | Stay | Stay for 30 days after their last question. Delete them under **All** in the **Side Chats** tab. |
 | Entries in the [shared memory](/docs/workspace/shared-memory/) | Stay, but no agent gets them | You choose |
 | Files, branches, and worktrees | Stay on disk | Stay on disk, except a scratch folder that you choose to delete |
 | Way back | **Unarchive** | None |

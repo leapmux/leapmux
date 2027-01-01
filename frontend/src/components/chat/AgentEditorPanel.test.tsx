@@ -544,7 +544,7 @@ describe('AgentEditorPanel /btw', () => {
     await submitBtw('First question')
     await waitFor(() => expect(getEditorRef('a1')?.get()).toBe(''))
     expect(f.ask).toHaveBeenCalledExactlyOnceWith('worker', expect.objectContaining({ question: 'First question' }))
-    const chat = f.store.forComposer('a1')!
+    const chat = f.store.get(f.store.forComposer('a1')!.id)!
     expect(chat.source?.subject).toMatchObject({ case: 'unanchored', value: { kind: SideChatSourceKind.BTW, label: '/btw in Claude Code' } })
     // The protocol leaves the Worker of a `/btw` source empty. The origin limits the automatic choice of the agent.
     expect(chat.source?.workerId).toBe('')
@@ -4926,7 +4926,7 @@ describe('agent editor panel queue edit drafts', () => {
     await acceptQuestion(f)
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
     await waitFor(() => expect(getEditorRef('a1')?.get()).toBe('full queued text'))
-    const chat = f.store.forComposer('a1')!
+    const chat = f.store.get(f.store.forComposer('a1')!.id)!
     f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(chat.id, chat.source!, { id: chat.sent!.request.turnId, answer: 'Side answer' }))
     const paste = await screen.findByTestId('side-chat-paste')
     expect(paste).toBeDisabled()

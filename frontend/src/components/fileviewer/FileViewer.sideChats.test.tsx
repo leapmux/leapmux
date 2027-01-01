@@ -1,6 +1,6 @@
+import type { ComponentProps } from 'solid-js'
 import type { FileReview } from './fileReview'
 import type { FileReviewJump } from '~/components/review/reviewJump'
-import type { SideChatHost } from '~/components/sidechat/sideChatHost'
 import type { PierreSurfaceModule } from '~/lib/pierreSurfaceLoader'
 import type { FileDiffBase, FileViewMode } from '~/stores/tab.types'
 import type { SideChatsFixture } from '~/test-support/sideChats'
@@ -25,7 +25,7 @@ import { SideChatsContext } from '~/stores/sideChats.store'
 import { deferred } from '~/test-support/async'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeFileReview } from '~/test-support/fileReview'
-import { acceptQuestion, sideChatDelta, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { acceptQuestion, sideChatDelta, sideChatHost, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { FileViewer } from './FileViewer'
 import '~/test-support/preloadPierreSurface'
 
@@ -41,7 +41,6 @@ vi.mock('~/context/PreferencesContext', () => ({
 }))
 // The card has its own tests. Here only its place matters.
 vi.mock('~/components/sidechat/SideChatCard', () => ({
-  NO_SIDE_CHAT_AGENT: '',
   SideChatCard: (props: { chatId: string, variant: string }) => <div data-testid="card" data-side-chat-id={props.chatId} data-variant={props.variant} />,
 }))
 
@@ -54,11 +53,20 @@ async function shown() {
   await tick()
 }
 
+/** Records each scroll to a card: the ID of its chat, and what `detail` gives at that time. */
+function spyOnCardScroll(detail?: () => unknown) {
+  const scrolled = vi.fn()
+  vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+    scrolled(this.getAttribute('data-side-chat-id'), ...(detail ? [detail()] : []))
+  })
+  return scrolled
+}
+
 describe('side chats in a file', () => {
   let f: SideChatsFixture
   let working: string
   const versions: Partial<Record<GitFileRef, string>> = {}
-  const host = { openInTab: vi.fn(), showSource: vi.fn(), workers: () => [], isWorkspaceArchived: () => false, isActiveWorkspaceArchived: () => false } satisfies SideChatHost
+  const host = sideChatHost()
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -66,18 +74,18 @@ describe('side chats in a file', () => {
     working = 'one\ntwo\nthree\n'
     versions[GitFileRef.HEAD] = 'one\nhead\nthree\n'
     versions[GitFileRef.MERGE_BASE] = 'one\nbase\nthree\n'
-    vi.mocked(workerFile.readFile).mockImplementation(async (_, { limit }) => create(ReadFileResponseSchema, {
+    vi.mocked(workerFile.readFile).mockImplementation(async (_, { offset, limit }) => create(ReadFileResponseSchema, {
       previewSha256: sha256(encode(working)),
-      content: encode(working).slice(0, Number(limit)),
+      content: encode(working).slice(Number(offset ?? 0), Number(offset ?? 0) + Number(limit)),
       totalSize: BigInt(working.length),
       modTime: '2026-01-01T00:00:00Z',
     }))
     vi.mocked(workerFile.statFile).mockImplementation(async () => create(StatFileResponseSchema, { info: { size: BigInt(working.length), modTime: '2026-01-01T00:00:00Z' } }))
-    vi.mocked(workerGit.readGitFile).mockImplementation(async (_, { ref }) => {
+    vi.mocked(workerGit.readGitFile).mockImplementation(async (_, { ref, limit }) => {
       const text = versions[ref!]
       if (text === undefined)
         throw new ChannelError('rpc', 'missing', { code: 5 })
-      return create(ReadGitFileResponseSchema, { exists: true, blobOid: String(ref).repeat(40), totalSize: BigInt(text.length), content: encode(text) })
+      return create(ReadGitFileResponseSchema, { exists: true, blobOid: String(ref).repeat(40), totalSize: BigInt(text.length), content: encode(text).slice(0, Number(limit)) })
     })
   })
   afterEach(() => {
@@ -85,6 +93,8 @@ describe('side chats in a file', () => {
     f.dispose()
     vi.useRealTimers()
     vi.clearAllMocks()
+    // It restores the spies, which `clearAllMocks` keeps.
+    vi.restoreAllMocks()
   })
 
   const linesSource = (init: { diffBase?: string, line?: number, filePath?: string, workerId?: string, baseRef?: string } = {}) => create(SideChatSourceSchema, {
@@ -122,7 +132,7 @@ describe('side chats in a file', () => {
     } } }) },
   })
 
-  async function mount(init: { mode?: FileViewMode, diffBase?: FileDiffBase, baseRef?: string, review?: FileReview | undefined, workspaceArchived?: boolean, jumpTo?: string, selectionCheckout?: string | undefined, holdsModes?: boolean } = {}) {
+  async function mount(init: { mode?: FileViewMode, diffBase?: FileDiffBase, baseRef?: string, review?: FileReview | undefined, workspaceArchived?: boolean, jumpTo?: string, selectionCheckout?: string | undefined, holdsModes?: boolean, searchWindowRequest?: ComponentProps<typeof FileViewer>['searchWindowRequest'] } = {}) {
     const jumpOf = (chatId: string, nonce: number): FileReviewJump => ({
       target: { kind: 'sideChat', id: chatId, anchor: sideChatAnchor(f.store.get(chatId)?.source) },
       nonce,
@@ -153,6 +163,7 @@ describe('side chats in a file', () => {
               gitFileStatus={null}
               review={review()}
               workspaceArchived={init.workspaceArchived}
+              searchWindowRequest={init.searchWindowRequest}
               reviewJump={jump()}
               onReviewJumpConsumed={consumed}
               onFileViewModeChange={askedMode}
@@ -327,10 +338,7 @@ describe('side chats in a file', () => {
   })
 
   it('scrolls to the card of a jump after the view shows its version', async () => {
-    const scrolled = vi.fn()
-    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-      scrolled(this.getAttribute('data-side-chat-id'))
-    })
+    const scrolled = spyOnCardScroll()
     const id = open(linesSource({ diffBase: 'head' }))
     const view = await mount({ holdsModes: true })
     view.jumpTo(id)
@@ -369,10 +377,7 @@ describe('side chats in a file', () => {
         ['that changes the mode of the view', false],
         ['that opens the file', true],
       ])('%s', async (_jump, opensFile) => {
-        const scrolled = vi.fn()
-        vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-          scrolled(this.getAttribute('data-side-chat-id'))
-        })
+        const scrolled = spyOnCardScroll()
         const finishLoad = prepare()
         const id = open(source())
         const view = await mount(opensFile
@@ -400,6 +405,46 @@ describe('side chats in a file', () => {
     view.jumpTo(id)
     await shown()
     expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('This version of the file is no longer available.')
+    expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it('says that the line is gone when a jump finds a shorter file', async () => {
+    const view = await mount()
+    view.jumpTo(open(linesSource({ line: 400 })))
+    await shown()
+    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('This version of the file no longer has that line.')
+    expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it('opens the working file for a jump to a line after the end of a cut diff', async () => {
+    const common = Array.from({ length: 50 }, (_, index) => `line ${index + 1}`)
+    versions[GitFileRef.HEAD] = [...common, ...Array.from({ length: 300 }, () => 'x'.repeat(4000))].join('\n')
+    working = [...common, 'new 1', 'new 2', 'new 3'].join('\n')
+    const id = open(linesSource({ line: 52 }))
+    const view = await mount({ mode: 'unified-diff', diffBase: 'head-vs-working' })
+    expect(footer()).toHaveTextContent('1 side chat past the shown part')
+    view.jumpTo(id)
+    await shown()
+    expect(view.mode()).toBe('working')
+    expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+    expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it('goes back from a part of a large file to the start of it for a jump to a card there', async () => {
+    const scrolled = spyOnCardScroll()
+    working = Array.from({ length: 200_000 }, (_, index) => `line ${index + 1}`).join('\n')
+    const id = open(linesSource({ line: 5 }))
+    const view = await mount({ searchWindowRequest: { aroundByteOffset: working.indexOf('line 150000'), targetLine: 150_000, nonce: 1 } })
+    await shown()
+    expect(screen.getByTestId('file-large-window-banner')).toBeInTheDocument()
+    expect(footer()).toHaveTextContent('1 side chat past the shown part')
+    view.jumpTo(id)
+    await shown()
+    expect(screen.queryByTestId('file-large-window-banner')).not.toBeInTheDocument()
+    expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
+    expect(scrolled).toHaveBeenLastCalledWith(id)
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
     expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
   })
 
@@ -431,12 +476,9 @@ describe('side chats in a file', () => {
 
   describe('when a read fails on its way to the Worker', () => {
     const lost = new ChannelError('transport', 'The connection dropped.')
-    const scrolled = vi.fn()
+    let scrolled: ReturnType<typeof spyOnCardScroll>
     beforeEach(() => {
-      scrolled.mockClear()
-      vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-        scrolled(this.getAttribute('data-side-chat-id'))
-      })
+      scrolled = spyOnCardScroll()
     })
     const failOnce = (mode: FileViewMode) => mode === 'working'
       ? vi.mocked(workerFile.readFile).mockRejectedValueOnce(lost)
@@ -684,12 +726,9 @@ describe('side chats in a file', () => {
 
     it('draws the line before a jump scrolls to its card', async () => {
       changeAt(399)
-      const scrolled = vi.fn()
       const id = open(diffSource({ line: 200, side: ReviewCommentSide.OLD }))
       const view = await mount({ diffBase: 'head-vs-working', holdsModes: true })
-      vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-        scrolled(this.getAttribute('data-side-chat-id'), drawsSlot(view.container, 'annotation-deletions-200'))
-      })
+      const scrolled = spyOnCardScroll(() => drawsSlot(view.container, 'annotation-deletions-200'))
       view.jumpTo(id)
       view.setMode('unified-diff')
       await shown()

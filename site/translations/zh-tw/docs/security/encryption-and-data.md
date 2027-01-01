@@ -3,7 +3,7 @@ title: "加密與資料"
 description: "LeapMux 在 Hub、Worker 與瀏覽器中儲存哪些資料、加密哪些資料、如何保護金鑰檔案，以及如何輪替金鑰。"
 type: docs
 weight: 4
-source_blob: a6316671d1cdc125a9e3a5416656cc793b7c37d6
+source_blob: 7fc4881b03a9e63333c25204230eb345c296287b
 ---
 
 本頁列出 LeapMux 儲存在磁碟上的資料、說明各部分的保護方式，並介紹如何變更 Hub 的金鑰。如需資料經過 Hub 傳輸時的說明，請參閱[信任模型](/docs/security/trust-model/)。
@@ -57,7 +57,7 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 | Worker 的金鑰及其 Hub 認證資訊 | 資料目錄中的 `credentials.json` | 未加密，檔案權限為 `0600`。請將其視同密碼保管。 |
 | 註冊尚未完成時的相同機密資訊 | 狀態目錄中的 `pending-registration.json` | 未加密，檔案權限為 `0600`。註冊完成時，或 Hub 拒絕註冊時，LeapMux 會刪除該檔案。 |
 
-Worker 會在最後一次提問的 30 天後刪除側邊聊天。
+Worker 會在最後一次提問的 30 天後刪除[側邊聊天](/docs/agents/side-chats/#find-a-side-chat-again)。
 
 對話、側邊聊天與終端機輸出可能包含原始碼與密碼。請在每個 Worker 上啟用作業系統的磁碟加密功能。每個 Worker 也會保存您整個帳號的工作空間標題與共享記憶。如需相關說明，請參閱[共享記憶與標題的儲存位置](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)。
 

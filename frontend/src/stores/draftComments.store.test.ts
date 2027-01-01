@@ -20,7 +20,7 @@ import { deleteAccountData, setStorageAccountForTests } from '~/lib/browserStora
 import { ChannelError } from '~/lib/channelError'
 import { deriveReviewMessageInputIds } from '~/lib/reviewMessage'
 import { registerEditorRef } from '~/stores/editorRef.store'
-import { deferred, settle } from '~/test-support/async'
+import { deferred, inRoot, settle } from '~/test-support/async'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 import { createDraftCommentsStore } from './draftComments.store'
 import '~/components/chat/providers/claude/plugin'
@@ -786,6 +786,76 @@ describe('createDraftCommentsStore', () => {
         dispose()
       }
     })
+  })
+
+  describe('with one agent on one Worker', () => {
+    /** Runs `body` with a store in the workspace `ws-1`, whose Worker lists `comments`. */
+    const withStore = (comments: ReviewDraftComment[], body: (store: ReturnType<typeof createDraftCommentsStore>) => Promise<void>) => inRoot(async () => {
+      listDrafts.mockImplementation(async () => create(ListReviewDraftCommentsResponseSchema, { comments: [...comments] }))
+      const agent = makeAgentTab('ag-1', 'w1', 'ws-1')
+      const store = createDraftCommentsStore({
+        workspaceId: () => 'ws-1',
+        isWorkspaceArchived: () => false,
+        tabs: () => [agent],
+        activeTab: () => agent,
+        visibleAgentIds: () => new Set(['ag-1']),
+        onlineWorkerIds: () => new Set(['w1']),
+        acceptsComposerText: () => true,
+        checkoutOf: () => '/repo',
+      })
+      await settle()
+      await body(store)
+    })
+    /** Opens the edit of a comment, and returns what it is about after that. */
+    const openEdit = (store: ReturnType<typeof createDraftCommentsStore>, commentId: string) => {
+      const key = { kind: 'edit', workerId: 'w1', commentId } as const
+      store.unsavedComments.acquire<true>(key).open(true, { body: 'Typed.' })
+      return () => store.unsavedComments.acquire<true>(key).target()
+    }
+
+    it('shows a comment that a side chat saves in another workspace only there', () => withStore([], async (store) => {
+      const reply = deferred<never>()
+      for (const [workspaceId, shown] of [['ws-2', []], ['ws-1', ['mine']], ['', ['branch', 'mine']]] as const) {
+        const saved = makeDraft(workspaceId === 'ws-1' ? 'mine' : workspaceId === '' ? 'branch' : 'other', { workspaceId })
+        saveDraft.mockResolvedValueOnce(create(SaveReviewDraftCommentResponseSchema, { comment: saved }))
+        // The list does not answer, so only the saved comment itself can show.
+        listDrafts.mockReturnValue(reply.promise)
+        expect(await store.addComment('w1', { comment: { body: 'Note', workspaceId } })).toMatchObject({ id: saved.id })
+        expect(store.allDrafts().map(({ comment }) => comment.id).sort()).toEqual(shown)
+        expect(store.draftCount()).toBe(shown.length)
+      }
+    }))
+
+    it('ends the edit of a comment that the user deletes, and keeps the one of another comment', () =>
+      withStore([makeDraft('d1'), makeDraft('d2')], async (store) => {
+        const [deleted, kept] = [openEdit(store, 'd1'), openEdit(store, 'd2')]
+        deleteDrafts.mockRejectedValueOnce(new Error('The Worker is offline.'))
+        await expect(store.deleteComment('w1', 'd1')).rejects.toThrow('offline')
+        expect(deleted()).toBe(true)
+        deleteDrafts.mockResolvedValueOnce({} as never)
+        await store.deleteComment('w1', 'd1')
+        expect([deleted(), kept()]).toEqual([undefined, true])
+      }))
+
+    it('ends the edits of the comments that the agent got', () => withStore([makeDraft('d1'), makeDraft('d2')], async (store) => {
+      const [sent, kept] = [openEdit(store, 'd1'), openEdit(store, 'd2')]
+      claimDrafts.mockResolvedValueOnce(create(ClaimReviewDraftCommentsResponseSchema, { claimId: 'claim-1', comments: [makeDraft('d1')], inputIds: ['input-1'] }))
+      enqueue.mockResolvedValueOnce(create(EnqueueAgentInputResponseSchema, { acceptedSeq: 1n }))
+      deleteDrafts.mockResolvedValueOnce({} as never)
+      await store.sendDrafts({ agentId: 'ag-1', workerId: 'w1' }, ['d1'])
+      await settle()
+      expect([sent(), kept()]).toEqual([undefined, true])
+    }))
+
+    it('keeps the edit of a comment that a later list leaves out', () => withStore([makeDraft('d1')], async (store) => {
+      const target = openEdit(store, 'd1')
+      // The list depends on the open checkouts, so the comment can come back.
+      listDrafts.mockResolvedValue(create(ListReviewDraftCommentsResponseSchema, { comments: [] }))
+      store.refresh('w1')
+      await settle()
+      expect(store.draftCount()).toBe(0)
+      expect(target()).toBe(true)
+    }))
   })
 
   it('tracks overlay anchor resolution with multi-overlay precedence and clears state on workspace switch', async () => {

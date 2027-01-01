@@ -3,7 +3,7 @@ title: "Einen Workspace archivieren oder löschen"
 description: "Einen Workspace archivieren, um Chatverläufe zu behalten, oder löschen: was auf dem Datenträger und im Gedächtnis bleibt und wie Sie ihn zurückholen."
 type: docs
 weight: 7
-source_blob: 4818789b18e61a9bed3f001e1a6a4efd5393f13c
+source_blob: fc721d0103d23db3701dba6782f382be915b7fe3
 ---
 
 Wenn die Arbeit in einem Workspace abgeschlossen ist, archivieren oder löschen Sie ihn. Diese Seite vergleicht beide Möglichkeiten und zeigt, was jeweils erhalten bleibt.
@@ -16,6 +16,7 @@ Archivieren Sie einen Workspace, wenn Sie seine Chatverläufe behalten möchten.
 | --- | --- | --- |
 | Laufende Agents und Terminals | Stoppen | Stoppen |
 | Tabs, Chatverläufe und Layout | Bleiben erhalten, schreibgeschützt | Gehen verloren |
+| [Nebenchats](/docs/agents/side-chats/#find-a-side-chat-again) | Bleiben erhalten | Bleiben nach ihrer letzten Frage 30 Tage lang erhalten. Löschen Sie sie unter **All** im Tab **Side Chats**. |
 | Einträge im [gemeinsamen Gedächtnis](/docs/workspace/shared-memory/) | Bleiben erhalten, aber kein Agent erhält sie | Sie entscheiden |
 | Dateien, Branches und Worktrees | Bleiben auf dem Datenträger | Bleiben auf dem Datenträger, außer einem Scratch-Ordner, den Sie zum Löschen auswählen |
 | Wiederherstellung | **Unarchive** | Nicht möglich |
@@ -38,7 +39,7 @@ Ein archivierter Workspace wird in den Abschnitt **Archived** verschoben. Sie k�
 
 Um die Arbeit fortzusetzen, wählen Sie im Menü des Workspaces **Unarchive**. LeapMux startet die Agents des Workspaces wieder und setzt ihre Warteschlangen fort, mit Ausnahme von Agents beendeter [Automatisierungsausführungen](/docs/automations/runs/), die gestoppt bleiben. Bei einem Automatisierungs-Workspace beendet das Wiederherstellen aus dem Archiv nur das Anhalten, das durch das Archivieren ausgelöst wurde; jedes andere Anhalten bleibt bestehen. Der Durchgang, den das Archivieren gestoppt hat, läuft nicht weiter. Fordern Sie den Agent daher auf, weiterzumachen. Um in einem Terminal eine neue Shell zu starten, drücken Sie darin `Enter`.
 
-Das Menü **`⋯`** neben **Archived** enthält zwei weitere Befehle. **Unarchive All** holt jeden archivierten Workspace zurück. **Empty Archive…** löscht jeden archivierten Workspace, löscht jede Automatisierung, die zu einem archivierten Workspace gehört, und verschiebt deren Einträge im gemeinsamen Gedächtnis nach **Deleted**. Das Löschen eines einzelnen Automatisierungs-Workspaces löscht auch dessen Automatisierung und stoppt deren Zeitplan und Prüfungen.
+Das Menü **`⋯`** neben **Archived** enthält zwei weitere Befehle. **Unarchive All** holt jeden archivierten Workspace zurück. **Empty Archive…** löscht jeden archivierten Workspace, löscht jede Automatisierung, die zu einem archivierten Workspace gehört, und verschiebt die Einträge dieser Workspaces im gemeinsamen Gedächtnis nach **Deleted**. Das Löschen eines einzelnen Automatisierungs-Workspaces löscht auch dessen Automatisierung und stoppt deren Zeitplan und Prüfungen.
 
 ## Festlegen, was mitgelöscht wird {#decide-what-a-deletion-takes-with-it}
 

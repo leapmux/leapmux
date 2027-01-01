@@ -1,5 +1,4 @@
-import type { SideChatHost } from './sideChatHost'
-import type { AvailableAgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { SelectionSource } from '~/components/common/selectionDestination'
 import type { SideChatsFixture, TestSideChatTurn } from '~/test-support/sideChats'
 import { clone, create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
@@ -19,19 +18,24 @@ import {
   SideChatSourceSchema,
   SideChatTurnState,
 } from '~/generated/proto/leapmux/v1/agent_pb'
+import { FindFilesResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
+import { ReviewCommentAnchorSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
-import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { setCompletionMentionsProviderForTests, setFindFilesRpcForTests } from '~/lib/completion/sources/mentionSource'
 import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
+import { OPEN_DIALOG_SELECTOR } from '~/lib/textInputBehavior'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
-import { flush } from '~/test-support/async'
+import { deferred, flush } from '~/test-support/async'
 import { hoverForTooltip } from '~/test-support/clipStub'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { openMenu } from '~/test-support/menu'
-import { acceptQuestion, codeSource, deletedError, failQuestion, lostError, refusedError, selectionSource, sideChatDelta, sideChatProvider, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { makeMessage, rawContent } from '~/test-support/messageFactory'
+import { acceptQuestion, codeSource, deletedError, failQuestion, lostError, refusedError, selectionSource, sideChatAgent, sideChatDelta, sideChatHost, sideChatProvider, sideChatProviders, sideChatsFixture, sideChatSnapshot, tooLargeError } from '~/test-support/sideChats'
 import { SideChatCard, SideChatView } from './SideChatCard'
 import { SideChatHostContext } from './sideChatHost'
+import '~/components/chat/providers'
 
 const btwSource = create(SideChatSourceSchema, {
   subject: { case: 'unanchored', value: { kind: SideChatSourceKind.BTW, label: '/btw in Planner' } },
@@ -58,23 +62,21 @@ const placeholder = () => screen.getByTestId('side-chat-editor').querySelector('
 
 describe('SideChatCard', () => {
   let f: SideChatsFixture
-  const host = { openInTab: vi.fn(), showSource: vi.fn(), workers: () => [], isWorkspaceArchived: vi.fn(() => false), isActiveWorkspaceArchived: () => false } satisfies SideChatHost
+  let host: ReturnType<typeof sideChatHost>
   const insert = vi.fn(() => true)
+  const resolveDestination = vi.fn((_source?: SelectionSource) => ({ title: 'Planner', insert, formatSourcePath: (path: string) => path }))
   const addComment = vi.fn(async () => ({} as never))
 
-  /** What the Worker offers. */
-  let offered: readonly AvailableAgentProvider[] | undefined
-
   beforeEach(() => {
-    offered = [
+    f = sideChatsFixture()
+    f.setOffered([
       sideChatProvider(AgentProvider.CLAUDE_CODE, { opus: ['low', 'high'], haiku: [] }),
       sideChatProvider(AgentProvider.CODEX, { sol: ['low', 'medium'] }),
       sideChatProvider(AgentProvider.HERMES, { any: [] }, false),
-    ]
-    f = sideChatsFixture()
-    host.openInTab.mockClear()
-    host.isWorkspaceArchived.mockReset().mockReturnValue(false)
+    ])
+    host = sideChatHost()
     insert.mockClear()
+    resolveDestination.mockClear()
     addComment.mockReset().mockResolvedValue({} as never)
   })
   afterEach(() => {
@@ -82,14 +84,15 @@ describe('SideChatCard', () => {
     f.dispose()
     resetSkillSourceCacheForTests()
     setCompletionMentionsProviderForTests(undefined)
+    setFindFilesRpcForTests()
   })
 
   function mount(ids: string[], variant: 'inline' | 'floating' | 'composer' = 'inline') {
     return render(() => (
       <PreferencesProvider>
-        <AvailableProvidersContext.Provider value={sideChatProviders(offered)}>
+        <AvailableProvidersContext.Provider value={sideChatProviders(f.offered())}>
           <DraftCommentsContext.Provider value={fakeDraftCommentsStore({ addComment })}>
-            <ContextSelectionComposer.Provider value={() => ({ title: 'Planner', insert, formatSourcePath: path => path })}>
+            <ContextSelectionComposer.Provider value={resolveDestination}>
               <SideChatHostContext.Provider value={host}>
                 <SideChatsContext.Provider value={f.store}>
                   <For each={ids}>{id => <SideChatCard chatId={id} variant={variant} />}</For>
@@ -187,7 +190,7 @@ describe('SideChatCard', () => {
     mount([openCard(cut)], 'floating')
     expect(screen.getByTestId('side-chat-source')).toHaveTextContent('src/backoff.go, lines 18-19')
     expect(screen.getByTestId('side-chat-source')).toHaveTextContent('return ceiling')
-    expect(screen.getByText('Only the first 64 KiB are included.')).toBeInTheDocument()
+    expect(screen.getByText('Only the first 64.0 KiB are included.')).toBeInTheDocument()
   })
 
   it('has no source and no agent picker above the composer', async () => {
@@ -275,6 +278,135 @@ describe('SideChatCard', () => {
     expect(f.store.get(id)!.question).toBe('typed')
   })
 
+  /** The text that the pointer on a disabled button shows. */
+  function tooltipOf(element: HTMLElement) {
+    vi.useFakeTimers()
+    try {
+      return hoverForTooltip(element)?.textContent
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  }
+
+  it('offers no Retry for a failed turn that nobody can answer, and says why', () => {
+    f.agents.mockReturnValue([])
+    f.resolve.mockReturnValue(undefined)
+    mount([savedCard([{ id: 't', question: 'first', state: SideChatTurnState.FAILED, failure: 'It failed.' }])])
+    const retry = screen.getByTestId('side-chat-retry-turn')
+    expect(retry).toBeDisabled()
+    expect(tooltipOf(retry)).toBe('No agent on this Worker can answer side chats.')
+  })
+
+  it('shows why the Worker cannot send the chat, and not that it still loads', () => {
+    f.store.openSaved('worker', 'saved', { kind: 'code' })
+    mount(['saved'])
+    expect(screen.getByText('Loading the side chat…')).toBeInTheDocument()
+    f.openWatches()[0]!.handlers.onEnd(tooLargeError)
+    expect(screen.getByTestId('side-chat-ask-failure')).toHaveTextContent('The side chat is too large to show.')
+    expect(screen.queryByText('Loading the side chat…')).not.toBeInTheDocument()
+  })
+
+  it('pastes into the composer of the agent that a saved chat is about', () => {
+    const source = create(SideChatSourceSchema, {
+      subject: { case: 'anchor', value: create(ReviewCommentAnchorSchema, { target: { case: 'chatMessage', value: { agentId: 'agent-a', agentTitle: 'Planner', messageId: 'm' } } }) },
+      excerpt: 'text',
+    })
+    mount([savedCard([{ id: 't', answer: 'One.' }], source)])
+    // The source of an old chat can lack its Worker, and the one that holds the chat is the right one then.
+    expect(resolveDestination).toHaveBeenCalledWith({ workerId: 'worker', agentId: 'agent-a' })
+    resolveDestination.mockClear()
+    f.store.close('saved')
+    cleanup()
+    const origin = { workerId: 'worker-2', agentId: 'agent-b', gitToplevel: '/repo' }
+    const id = f.store.open({ source: codeSource, origin, placement: { kind: 'code' } })
+    mount([id])
+    expect(resolveDestination).toHaveBeenCalledWith({ ...origin, workingDir: '/repo' })
+  })
+
+  it('shows the steps of an agent that is gone with paths in its folder', async () => {
+    f.agents.mockReturnValue([])
+    f.steps.mockResolvedValue({
+      messages: [makeMessage({ id: 's', seq: 1n, spanId: 'r', spanType: 'Read', content: rawContent({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: '/repo/src/backoff.go' } }] } }) })],
+      hasMore: false,
+    })
+    mount([savedCard([{ id: 't', answer: 'One.', stepCount: 1, workingDir: '/repo' }])])
+    fireEvent.click(screen.getByTestId('side-chat-steps-toggle'))
+    const list = await screen.findByTestId('side-chat-step-list')
+    await waitFor(() => expect(list).toHaveTextContent('src/backoff.go'))
+    expect(list).not.toHaveTextContent('/repo/src')
+  })
+
+  it('searches files in the additional folders of the agent', async () => {
+    const findFiles = vi.fn(async (_workerId: string, _request: unknown) => create(FindFilesResponseSchema, {}))
+    setFindFilesRpcForTests(findFiles)
+    f.resolve.mockReturnValue({ ...sideChatAgent, additionalDirs: ['/web'] })
+    mount([openCard()])
+    pasteInto(await readyEditor(), 'x @App')
+    await waitFor(() => expect(findFiles).toHaveBeenCalledWith('worker', expect.objectContaining({ rootPath: '/repo', additionalRoots: ['/web'] }), expect.anything()))
+  })
+
+  describe('the scroll position', () => {
+    /** A scroller of 200 px over 1000 px of turns, where the reader went up to 100. */
+    function scrolledUp() {
+      const scroller = screen.getByTestId('side-chat-scroll')
+      Object.defineProperties(scroller, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } })
+      scroller.scrollTop = 100
+      fireEvent.scroll(scroller)
+      return scroller
+    }
+
+    it('stays while an answer grows and while the user types, and follows a new question', async () => {
+      const id = savedCard([{ id: 't', state: SideChatTurnState.RUNNING }])
+      mount([id])
+      const scroller = scrolledUp()
+      f.openWatches()[0]!.handlers.onEvent(sideChatDelta('t', 'more'))
+      await flush()
+      expect(scroller.scrollTop).toBe(100)
+      f.store.setQuestion(id, 'typed')
+      await flush()
+      expect(scroller.scrollTop).toBe(100)
+      deliver(id, codeSource, { id: 't', answer: 'One.' }, { id: 'next', state: SideChatTurnState.RUNNING })
+      await flush()
+      expect(scroller.scrollTop).toBe(1000)
+    })
+
+    it('scrolls once for a question, and not again when its turn arrives', async () => {
+      const id = savedCard([{ id: 't', answer: 'One.' }])
+      mount([id])
+      const scroller = scrolledUp()
+      f.store.setQuestion(id, 'second')
+      f.store.ask(id)
+      await flush()
+      expect(scroller.scrollTop).toBe(1000)
+      scroller.scrollTop = 100
+      fireEvent.scroll(scroller)
+      deliver(id, codeSource, { id: 't', answer: 'One.' }, { id: f.ask.mock.calls[0]![1].turnId, state: SideChatTurnState.RUNNING })
+      await flush()
+      expect(scroller.scrollTop).toBe(100)
+    })
+
+    it('stays when the reader opens the steps', async () => {
+      const id = savedCard([{ id: 't', answer: 'One.', stepCount: 2 }])
+      mount([id])
+      const scroller = scrolledUp()
+      fireEvent.click(screen.getByTestId('side-chat-steps-toggle'))
+      await flush()
+      expect(scroller.scrollTop).toBe(100)
+    })
+  })
+
+  it('looks the agents and the composer up once for each change, and not once for each turn', () => {
+    const id = savedCard(Array.from({ length: 10 }, (_, index) => ({ id: `t${index}`, answer: 'One.' })))
+    mount([id])
+    expect(screen.getAllByTestId('side-chat-turn')).toHaveLength(10)
+    f.agents.mockClear()
+    resolveDestination.mockClear()
+    f.store.setQuestion(id, 't')
+    expect(f.agents.mock.calls.length).toBeLessThanOrEqual(1)
+    expect(resolveDestination.mock.calls.length).toBeLessThanOrEqual(1)
+  })
+
   it('offers Retry only after a question without an answer, and shows a refusal beside the text', async () => {
     const id = openCard()
     mount([id])
@@ -296,8 +428,12 @@ describe('SideChatCard', () => {
     f.store.ask(id)
     expect(screen.getByTestId('side-chat-open-tab')).toBeDisabled()
     await acceptQuestion(f)
+    host.openInTab.mockResolvedValue(true)
     fireEvent.click(screen.getByTestId('side-chat-open-tab'))
     expect(host.openInTab).toHaveBeenCalledExactlyOnceWith('worker', id)
+    await flush()
+    // A card between the lines covers nothing of the tab.
+    expect(screen.getByTestId('side-chat-card')).toBeInTheDocument()
   })
 
   it('says why nobody can answer', () => {
@@ -381,11 +517,32 @@ describe('SideChatCard', () => {
       const editor = await readyEditor('draft-comment-editor')
       fireEvent.click(screen.getByTestId('draft-comment-submit'))
       await waitFor(() => expect(addComment).toHaveBeenCalledOnce())
-      expect(f.store.get(id)!.commentDraft!.body).toBe('One.')
+      expect(f.store.get(id)!.commentDraft!.comment.body()).toBe('One.')
       await waitFor(() => expect(screen.getByTestId('draft-comment-submit')).toBeEnabled())
       fireEvent.keyDown(editor, { key: 'Escape' })
       expect(screen.getByTestId('draft-comment-discard-confirm')).toBeInTheDocument()
       expect(f.store.get(id)!.card!.collapsed).toBe(false)
+    })
+
+    it('keeps a save and its failure when the layout builds the card again', async () => {
+      const save = deferred<never>()
+      addComment.mockReturnValueOnce(save.promise)
+      const id = savedCard([{ id: 't', answer: 'One.' }])
+      const first = mount([id])
+      fireEvent.click(screen.getByTestId('side-chat-comment'))
+      await readyEditor('draft-comment-editor')
+      fireEvent.click(screen.getByTestId('draft-comment-submit'))
+      await waitFor(() => expect(addComment).toHaveBeenCalledOnce())
+      first.unmount()
+
+      mount([id])
+      await waitFor(() => expect(screen.getByTestId('draft-comment-editor')).toHaveTextContent('One.'))
+      expect(screen.getByTestId('draft-comment-submit')).toBeDisabled()
+      fireEvent.click(screen.getByTestId('draft-comment-submit'))
+      expect(addComment).toHaveBeenCalledOnce()
+      save.reject(new Error('The Worker is offline.'))
+      expect(await screen.findByTestId('draft-comment-error')).toHaveTextContent('The Worker is offline.')
+      expect(screen.getByTestId('draft-comment-submit')).toBeEnabled()
     })
 
     it('is absent without an anchor, and disabled in an archived workspace', () => {
@@ -398,11 +555,20 @@ describe('SideChatCard', () => {
       expect(screen.getByTestId('side-chat-comment')).toBeDisabled()
       expect(host.isWorkspaceArchived).toHaveBeenCalledWith('ws-saved')
     })
+
+    it('is disabled when the workspace of the chat was deleted, because no list would show the comment', () => {
+      host.isWorkspaceWritable.mockReturnValue(false)
+      mount([savedCard([{ id: 't', answer: 'One.' }])])
+      const comment = screen.getByTestId('side-chat-comment')
+      expect(comment).toBeDisabled()
+      expect(tooltipOf(comment)).toBe('The workspace of this side chat was deleted.')
+      expect(host.isWorkspaceWritable).toHaveBeenCalledWith('ws-saved')
+    })
   })
 
   describe('escape', () => {
-    const press = () => {
-      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    const press = (init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init })
       screen.getByTestId('side-chat-card').dispatchEvent(event)
       return event
     }
@@ -435,6 +601,96 @@ describe('SideChatCard', () => {
       expect(screen.getByTestId('side-chat-card')).toHaveTextContent('first')
       fireEvent.click(screen.getByRole('button', { name: 'Expand Side Chat' }))
       expect(screen.getByTestId('side-chat-turn')).toBeInTheDocument()
+    })
+
+    it('leaves the key that ends a composition to the input method', () => {
+      const id = openCard()
+      mount([id])
+      f.store.setQuestion(id, 'typed')
+      expect(press({ isComposing: true }).defaultPrevented).toBe(false)
+      expect(screen.queryByTestId('side-chat-discard-confirm')).not.toBeInTheDocument()
+      expect(f.store.get(id)!.card!.collapsed).toBe(false)
+    })
+
+    it('leaves the key to the dialog around it when the card is collapsed already', () => {
+      const id = savedCard([{ id: 't', answer: 'One.' }])
+      mount([id])
+      expect(press().defaultPrevented).toBe(true)
+      expect(press().defaultPrevented).toBe(false)
+      expect(f.store.get(id)!.card!.collapsed).toBe(true)
+      // A collapsed card still answers its own question.
+      f.store.setQuestion(id, 'typed')
+      fireEvent.click(screen.getByTestId('side-chat-close'))
+      expect(screen.getByTestId('side-chat-discard-confirm')).toBeInTheDocument()
+      expect(press().defaultPrevented).toBe(true)
+      expect(screen.queryByTestId('side-chat-discard-confirm')).not.toBeInTheDocument()
+      // An unsaved one closes.
+      const unsaved = openCard()
+      f.store.collapse(unsaved, true)
+      cleanup()
+      mount([unsaved])
+      expect(press().defaultPrevented).toBe(true)
+      expect(f.store.get(unsaved)).toBeUndefined()
+    })
+
+    it('asks about the unsent text without a dialog, which would stop Back and the keys of a viewer', () => {
+      const id = openCard()
+      f.store.setQuestion(id, 'typed')
+      mount([id])
+      fireEvent.click(screen.getByTestId('side-chat-close'))
+      expect(screen.getByRole('group', { name: 'Discard unsent text' })).toBe(screen.getByTestId('side-chat-discard-confirm'))
+      expect(within(screen.getByTestId('side-chat-discard-confirm')).getByRole('alert')).toHaveTextContent('Discard the unsent text?')
+      expect(document.querySelector(OPEN_DIALOG_SELECTOR)).toBeNull()
+    })
+
+    describe('the focus after the card closes', () => {
+      const opener = document.createElement('button')
+      beforeEach(() => {
+        // The test DOM has no layout, and only a card on the screen takes the focus.
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList)
+        document.body.append(opener)
+        opener.focus()
+      })
+      afterEach(() => {
+        opener.remove()
+        vi.restoreAllMocks()
+      })
+      const inEditor = () => waitFor(() => expect(screen.getByTestId('side-chat-editor')).toContainElement(document.activeElement as HTMLElement))
+
+      it.each<[string, () => void]>([
+        ['Escape', () => press()],
+        ['Close', () => fireEvent.click(screen.getByTestId('side-chat-close'))],
+        ['Discard', () => {
+          f.store.setQuestion(screen.getByTestId('side-chat-card').dataset.sideChatId!, 'typed')
+          press()
+          fireEvent.click(screen.getByTestId('side-chat-discard'))
+        }],
+      ])('goes back to where it was with %s', async (_name, close) => {
+        mount([openCard()], 'floating')
+        await inEditor()
+        close()
+        expect(screen.queryByTestId('side-chat-card')).not.toBeInTheDocument()
+        expect(opener).toHaveFocus()
+      })
+
+      it('stays where the user put it, and takes no button that is gone', async () => {
+        const other = openCard()
+        const first = mount([other], 'floating')
+        await inEditor()
+        const elsewhere = document.body.appendChild(document.createElement('button'))
+        elsewhere.focus()
+        f.store.close(other)
+        expect(elsewhere).toHaveFocus()
+        elsewhere.remove()
+        first.unmount()
+
+        opener.focus()
+        mount([openCard()], 'floating')
+        await inEditor()
+        opener.remove()
+        fireEvent.click(screen.getByTestId('side-chat-close'))
+        expect(opener).not.toHaveFocus()
+      })
     })
 
     it('leaves the key to the open agent picker', async () => {
@@ -580,10 +836,22 @@ describe('SideChatCard', () => {
       choose(AgentProvider.CLAUDE_CODE, 'haiku')
       expect(effort()).not.toBeInTheDocument()
       expect(f.store.settings(id)).toEqual({ provider: AgentProvider.CLAUDE_CODE, options: { model: 'haiku' } })
+      choose(AgentProvider.CLAUDE_CODE, 'opus')
+      expect(effort()).toBeInTheDocument()
     })
 
-    it('keeps the choice of a provider that went away, and says why nobody can ask', () => {
-      offered = [sideChatProvider(AgentProvider.CLAUDE_CODE, { opus: [] })]
+    it('shows the levels of a model when the first one of the list has none', () => {
+      f.setOffered([sideChatProvider(AgentProvider.CLAUDE_CODE, { haiku: [], opus: ['low', 'high'] })])
+      const id = openCard()
+      mount([id])
+      expect(effort()).toHaveTextContent('High')
+      choose(AgentProvider.CLAUDE_CODE, 'haiku')
+      expect(effort()).not.toBeInTheDocument()
+      expect(f.store.settings(id)).toEqual({ provider: AgentProvider.CLAUDE_CODE, options: { model: 'haiku' } })
+    })
+
+    it('keeps the choice of a provider that went away, and says why nobody can ask', async () => {
+      f.setOffered([sideChatProvider(AgentProvider.CLAUDE_CODE, { opus: [] })])
       const id = openCard()
       f.store.setQuestion(id, 'Why?')
       f.store.setChoice(id, { provider: AgentProvider.CODEX, options: { model: 'sol' } })
@@ -591,15 +859,20 @@ describe('SideChatCard', () => {
       expect(model()).toHaveAccessibleName(/^Codex/)
       const ask = screen.getByTestId('side-chat-ask')
       expect(ask).toBeDisabled()
-      vi.useFakeTimers()
-      try {
-        expect(hoverForTooltip(ask)).toHaveTextContent('Codex cannot answer on this Worker.')
-      }
-      finally {
-        vi.useRealTimers()
-      }
+      expect(tooltipOf(ask)).toBe('Codex cannot answer on this Worker.')
+      const editor = await readyEditor()
+      // A new editor shows its text a moment before it can send it.
+      pasteInto(editor, 'Now. ')
+      await waitFor(() => expect(f.store.get(id)!.question).toContain('Now.'))
+      const send = () => fireEvent.keyDown(screen.getByTestId('side-chat-editor').querySelector('.ProseMirror')!, { key: 'Enter', metaKey: true })
+      send()
+      expect(f.ask).not.toHaveBeenCalled()
+      expect(editor).toHaveTextContent('Why?')
+      expect(f.store.get(id)!.sent).toBeUndefined()
       choose(AgentProvider.CLAUDE_CODE, 'opus')
       expect(ask).toBeEnabled()
+      send()
+      expect(f.ask).toHaveBeenCalledOnce()
     })
 
     it('shows both menus without the agent above the composer', () => {
@@ -612,10 +885,14 @@ describe('SideChatCard', () => {
 
     it('shows what answered, and the provider only when it is not the one of the agent', () => {
       mount([savedCard([
-        { id: 'own', answer: 'One.', model: 'opus', options: { model: 'opus', effort: 'low' } },
-        { id: 'other', answer: 'Two.', model: 'sol', agentProvider: AgentProvider.CODEX, options: { model: 'sol' } },
+        { id: 'own', answer: 'One.', options: { model: 'opus', effort: 'low' } },
+        { id: 'other', answer: 'Two.', agentProvider: AgentProvider.CODEX, options: { model: 'sol' } },
+        { id: 'unlisted', answer: 'Three.', options: { model: 'opus-next' } },
+        { id: 'unknown', answer: 'Four.', agentTitle: 'Planner' },
       ])])
-      const [own, other] = screen.getAllByTestId('side-chat-turn')
+      const [own, other, unlisted, unknown] = screen.getAllByTestId('side-chat-turn')
+      expect(within(unlisted!).getByTestId('side-chat-turn-meta')).toHaveTextContent('opus-next · 0ms')
+      expect(within(unknown!).getByTestId('side-chat-turn-meta')).toHaveTextContent('Planner · 0ms')
       expect(within(own!).getByTestId('side-chat-turn-meta')).toHaveTextContent('Model opus · Low · 0ms')
       expect(within(own!).queryByTestId('side-chat-turn-provider')).not.toBeInTheDocument()
       expect(within(other!).getByTestId('side-chat-turn-meta')).toHaveTextContent('Model sol · 0ms')

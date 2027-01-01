@@ -73,6 +73,7 @@ const OTHER_KEY = quakeKeyId(OTHER_REPO_KEY)
 function setup(closeDelayMs = 0, mutatable = true) {
   const metadata = createTabMetadataStore()
   const focusComposer = vi.fn()
+  const onTerminalReleased = vi.fn()
   // A box rather than a constant, so a test can archive the workspace while a
   // panel is open -- which is the case the open/close asymmetry exists for.
   const workspace = { mutatable }
@@ -90,12 +91,14 @@ function setup(closeDelayMs = 0, mutatable = true) {
       focusComposer,
       closeDelayMs: () => closeDelayMs,
       isWorkspaceMutatable: () => workspace.mutatable,
+      onTerminalReleased,
     })
   })
   return {
     store,
     metadata,
     focusComposer,
+    onTerminalReleased,
     workspace,
     tabs,
     dispose,
@@ -424,6 +427,23 @@ describe('createQuakeTerminalStore', () => {
       dispose()
     })
 
+    it('finds no shell that this client would have to open in an archived workspace', async () => {
+      const { store, dispose } = setup(0, false)
+      listTerminals.mockResolvedValue({ terminals: [{ terminalId: 'quake-9', quake: true }], verdicts: [] })
+
+      expect(await store.findTabOfTerminal('quake-9', REPO_KEY)).toBeUndefined()
+      dispose()
+    })
+
+    it('finds a panel that was open before its workspace was archived', async () => {
+      const { store, workspace, dispose } = setup()
+      await store.open(AGENT)
+      workspace.mutatable = false
+
+      expect((await store.findTabOfTerminal('quake-1', REPO_KEY))?.id).toBe('a1')
+      dispose()
+    })
+
     it('does not report a shell as closed when the worker does not answer', async () => {
       const { store, dispose } = setup()
       listTerminals.mockRejectedValue(new Error('offline'))
@@ -493,17 +513,19 @@ describe('createQuakeTerminalStore', () => {
   describe('the shell exiting', () => {
     it('retracts the panel, then releases it once the slide is over', async () => {
       vi.useFakeTimers()
-      const { store, metadata, dispose } = setup(300)
+      const { store, metadata, onTerminalReleased, dispose } = setup(300)
       await store.open(AGENT)
 
       store.handleShellExit('quake-1')
       expect(store.entryFor(KEY)?.open, 'the user watches it leave').toBe(false)
       expect(store.entryFor(KEY)).toBeDefined()
+      expect(onTerminalReleased).not.toHaveBeenCalled()
 
       vi.advanceTimersByTime(300)
       expect(store.entryFor(KEY)).toBeUndefined()
       expect(disposeInstance).toHaveBeenCalledWith('quake-1', { captureScreen: false })
       expect(metadata.get('quake-1')).toBeUndefined()
+      expect(onTerminalReleased).toHaveBeenCalledExactlyOnceWith('quake-1')
       dispose()
     })
 
@@ -641,7 +663,7 @@ describe('createQuakeTerminalStore', () => {
 
   describe('the last tab in a directory closing', () => {
     it('releases the shell that directory held', async () => {
-      const { store, metadata, tabs, dispose } = setup()
+      const { store, metadata, tabs, onTerminalReleased, dispose } = setup()
       await store.open(AGENT)
 
       tabs.live = [FILE_TAB]
@@ -650,6 +672,7 @@ describe('createQuakeTerminalStore', () => {
       expect(store.entryFor(KEY)).toBeUndefined()
       expect(disposeInstance).toHaveBeenCalledWith('quake-1', { captureScreen: false })
       expect(metadata.get('quake-1')).toBeUndefined()
+      expect(onTerminalReleased).toHaveBeenCalledExactlyOnceWith('quake-1')
       dispose()
     })
 

@@ -3,7 +3,7 @@ title: "Ce qui s’arrête et ce qui continue"
 description: "Fenêtre, application ou session fermée, mise en veille : ce que deviennent agents, terminaux et messages en attente, et deux façons de garder les agents actifs."
 type: docs
 weight: 1
-source_blob: 504c227db7a932e3d93e84b06606bddc8314f3b2
+source_blob: 06934f18ea752f5dca1adeeff76ef5332721fefa
 ---
 
 Cette page indique quelles actions arrêtent vos agents et vos terminaux, ce que vous retrouvez ensuite et comment les garder actifs.
@@ -40,7 +40,7 @@ Les agents d’[une autre machine](#agents-on-another-machine) ne s’arrêtent 
 | Fermer un onglet d’agent | L’agent | Choisissez **Reopen Closed Tab** dans le menu d’un onglet |
 | Fermer un onglet de terminal | Le shell et ses commandes | Un onglet rouvert démarre un nouveau shell |
 | Archiver un espace de travail | Tous les agents et tous les terminaux qu’il contient | Désarchivez-le, et ses agents redémarrent |
-| Supprimer un espace de travail | Tout ce qu’il contient, définitivement. Les fichiers restent sur le disque. | Vous ne pouvez pas annuler cette action |
+| Supprimer un espace de travail | Tous les agents et tous les terminaux qu’il contient, définitivement. Les fichiers restent sur le disque. | Vous ne pouvez pas annuler cette action |
 | **Restart Worker…** | Tout ce qui s’exécute sur cette machine | Les agents redémarrent d’eux-mêmes |
 | **Stop Worker…** | Tout ce qui s’exécute sur cette machine | [Démarrez de nouveau le Worker](/docs/machines/workers/#stop-or-restart-a-machine) |
 

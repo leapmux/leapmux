@@ -41,7 +41,7 @@ The user can write to the agent also. Read such a message as an instruction of t
 
 An idle agent can have finished, asked a question in its reply, or stopped early. Before you give it the next assignment:
 
-1. Compare the report with what you asked. Name what is missing.
+1. Compare the report with what you asked. List what is missing.
 2. Check each claim that a command can prove: `git status`, `git log`, the files, the state of the pull request.
 3. Record the outcome.
 

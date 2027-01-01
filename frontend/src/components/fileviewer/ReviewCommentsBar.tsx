@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import type { FileCard } from './fileCards'
 import type { FileReview } from './fileReview'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import { createMemo, For, Show, useContext } from 'solid-js'
@@ -21,22 +22,23 @@ export interface ReviewCommentsBarProps {
   onSinceLastReviewChange: (shown: boolean) => void
   onOpenDraftsDrawer?: (() => void) | undefined
   draftsDrawerOpen?: boolean | undefined
-  /** The draft comments and the open side chats of this file that no line shows. */
+  /** The cards of this file that no line shows. */
   hiddenCards?: readonly HiddenCards[] | undefined
 }
 
+/** Cards of one kind that no line shows, all for the same reason. */
 export interface HiddenCards {
-  kind: 'comment' | 'side-chat'
+  kind: FileCard['kind']
   count: number
-  /** Where they are, such as "in another version". */
-  where: string
-  /** Absent where nothing can open the version, as in the preview of an archived workspace. */
+  where: 'in another version' | 'on a line not shown here' | 'past the shown part'
+  /** Goes to the first one. Absent where nothing can open the version, as in the preview of an archived workspace. */
   onShow?: (() => void) | undefined
 }
 
-const HIDDEN_CARD_NOUNS = {
-  'comment': { noun: 'comment', title: 'Show Comment' },
-  'side-chat': { noun: 'side chat', title: 'Show Side Chat' },
+const HIDDEN_CARD_TEXTS = {
+  comment: { noun: 'comment', title: 'Show Comment', testId: 'comment' },
+  sideChat: { noun: 'side chat', title: 'Show Side Chat', testId: 'side-chat' },
+  newComment: { noun: 'unsaved comment', title: 'Show Unsaved Comment', testId: 'unsaved-comment' },
 } as const
 
 /** Slim single-row review footer below `FileViewer`: branch review summary, Since Last Review toggle, Drafts drawer link, Target Agent Picker, and Send button. */
@@ -87,14 +89,17 @@ export const ReviewCommentsBar: Component<ReviewCommentsBarProps> = (props) => {
         </Show>
         <div class={styles.controls}>
           <For each={props.hiddenCards}>
-            {hidden => (
-              <span class={styles.hiddenCards} data-testid={`review-hidden-${hidden.kind}s`}>
-                <span>{`${pluralize(hidden.count, HIDDEN_CARD_NOUNS[hidden.kind].noun)} ${hidden.where}`}</span>
-                <Show when={hidden.onShow}>
-                  {show => <button type="button" class="outline small" aria-label={HIDDEN_CARD_NOUNS[hidden.kind].title} data-testid={`review-show-${hidden.kind}`} onClick={() => show()()}>Show</button>}
-                </Show>
-              </span>
-            )}
+            {(hidden) => {
+              const { noun, title, testId } = HIDDEN_CARD_TEXTS[hidden.kind]
+              return (
+                <span class={styles.hiddenCards} data-testid={`review-hidden-${testId}s`}>
+                  <span>{`${pluralize(hidden.count, noun)} ${hidden.where}`}</span>
+                  <Show when={hidden.onShow}>
+                    {show => <button type="button" class="outline small" aria-label={title} data-testid={`review-show-${testId}`} onClick={() => show()()}>Show</button>}
+                  </Show>
+                </span>
+              )
+            }}
           </For>
           <Show when={props.review?.state() === 'changed'}>
             <Tooltip text={props.review!.disabledReason() ?? 'Show what changed since you viewed this file.'}>

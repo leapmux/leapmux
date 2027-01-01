@@ -3,7 +3,7 @@ title: "Was stoppt und was weiterläuft"
 description: "Was mit Agents, Terminals und wartenden Nachrichten beim Schließen des Fensters, Beenden, Ruhezustand und Abmelden geschieht, und wie Agents weiterlaufen."
 type: docs
 weight: 1
-source_blob: 504c227db7a932e3d93e84b06606bddc8314f3b2
+source_blob: 06934f18ea752f5dca1adeeff76ef5332721fefa
 ---
 
 Diese Seite beschreibt, welche Aktionen Ihre Agents und Terminals stoppen, was danach wiederhergestellt wird und wie Sie dafür sorgen, dass sie weiterlaufen.
@@ -40,7 +40,7 @@ Agents auf [einem anderen Rechner](#agents-on-another-machine) stoppen nicht, we
 | Einen Agent-Tab schließen | Der Agent | Wählen Sie im Menü eines Tabs **Reopen Closed Tab** aus |
 | Einen Terminal-Tab schließen | Die Shell und ihre Befehle | Ein wieder geöffneter Tab startet eine neue Shell |
 | Einen Workspace archivieren | Jeder Agent und jedes Terminal darin | Heben Sie die Archivierung auf, und die Agents des Workspaces starten wieder |
-| Einen Workspace löschen | Alles darin, und zwar endgültig. Die Dateien bleiben auf dem Datenträger. | Das können Sie nicht rückgängig machen |
+| Einen Workspace löschen | Jeder Agent und jedes Terminal darin, und zwar endgültig. Die Dateien bleiben auf dem Datenträger. | Das können Sie nicht rückgängig machen |
 | **Restart Worker…** | Alles auf diesem Rechner | Die Agents starten von selbst wieder |
 | **Stop Worker…** | Alles auf diesem Rechner | [Starten Sie den Worker wieder](/docs/machines/workers/#stop-or-restart-a-machine) |
 

@@ -267,6 +267,26 @@ describe('selection quote popover', () => {
       expect(insert).toHaveBeenCalledWith('> brown\n\n')
     })
 
+    it('gives a side chat the place of the selected text after keyboard focus collapses the selection', () => {
+      const start = vi.fn((_selection: SideChatSelection) => true)
+      render(() => (
+        <SelectionSideChatContext.Provider value={() => ({ agentTitle: () => 'Planner', disabledReason: () => undefined, start })}>
+          <SelectionQuotePopover destination={destination(vi.fn())}>
+            <p data-testid="selectable">{TEXT}</p>
+          </SelectionQuotePopover>
+        </SelectionSideChatContext.Provider>
+      ))
+      const paragraph = screen.getByTestId('selectable')
+      withLayout(paragraph.firstChild as Text)
+      doubleTap(paragraph, TEXT.indexOf('brown') + 2)
+      fireEvent.keyDown(document, { key: 'Tab' })
+      window.getSelection()?.removeAllRanges()
+      document.dispatchEvent(new Event('selectionchange'))
+      fireEvent.click(screen.getByTestId('side-chat-selection-button'))
+      expect(start).toHaveBeenCalledOnce()
+      expect(start.mock.calls[0]![0]).toMatchObject({ excerpt: 'brown', rect: { left: 10, top: 40, width: 80, height: 20 } })
+    })
+
     it('shows and focuses the selection actions from a focused scroll container', () => {
       const insert = vi.fn()
       render(() => (

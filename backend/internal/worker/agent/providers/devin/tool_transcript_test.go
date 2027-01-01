@@ -31,15 +31,24 @@ type devinStoreFixture struct {
 
 func newDevinStoreFixture(t *testing.T) *devinStoreFixture {
 	t.Helper()
+	sink := &agenttest.Sink{}
+	f := newDevinStoreFixtureOn(t, sink)
+	f.sink = sink
+	return f
+}
+
+// newDevinStoreFixtureOn wraps another sink. The fixture then has no sink of its own.
+func newDevinStoreFixtureOn(t *testing.T, sink agent.ServiceFacets) *devinStoreFixture {
+	t.Helper()
 	home := t.TempDir()
-	f := &devinStoreFixture{t: t, db: newDevinStore(t, home), exits: &terminalExits{}, sink: &agenttest.Sink{}}
+	f := &devinStoreFixture{t: t, db: newDevinStore(t, home), exits: &terminalExits{}}
 	store := storeReader{
 		path: func() string {
 			return devinStorePath(agent.StoredSessionQuery{HomeDir: home, Getenv: agenttest.FixtureEnv(nil)})
 		},
 		sessionID: func() string { return devinTestSession }, exits: f.exits,
 	}
-	f.transcript = newDevinToolTranscript(t.Context(), agent.NewProviderServices(f.sink), store)
+	f.transcript = newDevinToolTranscript(t.Context(), agent.NewProviderServices(sink), store)
 	f.transcript.UpdateSessionID(devinTestSession)
 	t.Cleanup(f.transcript.WaitForSupplementsForTest)
 	return f
@@ -108,6 +117,65 @@ func TestDevinToolTranscriptAddsTheStoredResult(t *testing.T) {
 	assert.Equal(t, devinStoredResult{Content: body, Images: []devinStoredImage{{Data: "aGk=", MimeType: "image/png"}}}, result)
 	assert.JSONEq(t, `"call_1"`, string(fields["toolCallId"]), "the supplement states the call that it belongs to")
 	assert.Equal(t, string(original), string(f.sink.Messages()[0].Content), "the native line stays as it is")
+}
+
+// memorySink keeps its rows in memory, as the sink of a side chat does. It owns each message itself, and its authority
+// never ends.
+type memorySink struct {
+	agent.NopServiceFacets
+	rows []*agent.StoredMessage
+	// atEnd is the supplement of the first row when the turn end arrived.
+	atEnd string
+}
+
+func (s *memorySink) CaptureMessage(content agent.MessageContent, _ agent.SpanInfo) agent.MessageContent {
+	content = content.Clone()
+	content.AgentSessionID, content.Publication = devinTestSession, memoryPublication{}
+	return content
+}
+
+func (s *memorySink) PersistMessage(_ leapmuxv1.MessageSource, content agent.MessageContent, _ agent.SpanInfo) error {
+	s.rows = append(s.rows, &agent.StoredMessage{Content: content, Seq: int64(len(s.rows) + 1)})
+	content.WriteReceipt.RecordStoredMessage(int64(len(s.rows)))
+	content.WriteReceipt.RecordStoredWrite(true)
+	return nil
+}
+
+func (s *memorySink) ReadToolResultBySeq(seq int64) (*agent.StoredMessage, error) {
+	return s.rows[seq-1], nil
+}
+
+func (s *memorySink) EnrichMessage(change agent.MessageEnrichment) (bool, error) {
+	row := s.rows[change.Seq-1]
+	row.Content.Supplemental = change.SupplementalContent
+	row.Revision++
+	change.WriteReceipt.RecordStoredEnrichment(change.PreviousRevision, row.Revision, change.SupplementalContent)
+	return true, nil
+}
+
+func (s *memorySink) PersistTurnEnd(content agent.MessageContent, _ agent.SpanInfo) error {
+	s.atEnd = string(s.rows[0].Content.Supplemental)
+	content.WriteReceipt.RecordStoredWrite(true)
+	return nil
+}
+
+type memoryPublication struct{}
+
+func (p memoryPublication) Owner() agent.TranscriptOwner         { return p }
+func (memoryPublication) ReportProgress(agent.ProgressUpdate)    {}
+func (memoryPublication) IsCurrent() bool                        { return true }
+func (memoryPublication) IsSessionCurrent() bool                 { return true }
+func (memoryPublication) PublishSessionInfo(map[string]any) bool { return false }
+
+// A side chat stores the answer at the end of its turn, so the steps must be complete before it.
+func TestDevinToolTranscriptCompletesARowInMemoryBeforeTheTurnEnd(t *testing.T) {
+	t.Parallel()
+	sink := &memorySink{}
+	f := newDevinStoreFixtureOn(t, sink)
+	f.persist("call_1", closingUpdate(t, "call_1", "read", "completed", "1 line"))
+	f.storeMessage(devinTestSession, storedTool("call_1", "alpha"))
+	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
+	assert.Contains(t, sink.atEnd, "alpha")
 }
 
 func TestDevinToolTranscriptReadsTheStoreBehindTheRow(t *testing.T) {

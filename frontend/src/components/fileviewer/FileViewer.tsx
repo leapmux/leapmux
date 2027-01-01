@@ -1,13 +1,14 @@
 import type { Component, JSX } from 'solid-js'
+import type { CardPlace, FileCard, FileSideChat } from './fileCards'
 import type { FileReview } from './fileReview'
-import type { FileSideChat, FileViewerComments, InlineComposerState, SideChatPlace } from './fileViewerComments'
+import type { FileViewerComments } from './fileViewerComments'
 import type { DiffSourceMode, GitVersionRead, ReadFailure, ViewerSource } from './fileViewerSource'
 import type { HiddenCards } from './ReviewCommentsBar'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff } from './versionDiff'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { ComputedDiff } from '~/components/chat/diff/diffCompute'
-import type { SelectionComment, SelectionCommentTarget, SelectionCommentTargetOf } from '~/components/common/selectionComment'
+import type { SelectionComment, SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { AgentSelectionDestination } from '~/components/common/selectionDestination'
 import type { ScrollOffset, ViewerPosition } from '~/components/common/viewerPosition'
 import type { FileReviewJump } from '~/components/review/reviewJump'
@@ -15,7 +16,7 @@ import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { SideChatSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
-import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileView, ShownFileView } from '~/lib/anchorPlacement'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { WorkerFileWindowResult } from '~/lib/readWorkerFile'
@@ -57,11 +58,12 @@ import { GitFileRef, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_
 import { anchorPlacement, fileModesOf, plainViewOf, writtenView } from '~/lib/anchorPlacement'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
-import { matchesFileAnchor } from '~/lib/draftCommentFileAnchor'
+import { extractFileAnchor, matchesFileAnchor } from '~/lib/draftCommentFileAnchor'
 import { isHtmlExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
 import { randomUUID } from '~/lib/idGenerator'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
+import { mapWith, mapWithout } from '~/lib/immutableCollections'
 import { resolveNavigationLineRange } from '~/lib/linkFragments'
 import { basename, detectFlavor, extname, parentDirectory, relativeUnder, toPosixSeparators } from '~/lib/paths'
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
@@ -70,6 +72,8 @@ import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
 import { useUnsavedComment } from '~/stores/unsavedComments'
 import { DiffModeToolbar } from './DiffModeToolbar'
+import { cardKey, fileCards } from './fileCards'
+import { SELECT_LINES_REFUSAL } from './fileCommentTargets'
 import { FileFindBar } from './FileFindBar'
 import * as styles from './FileViewer.css'
 import { FileViewerCommentsContext } from './fileViewerComments'
@@ -175,6 +179,12 @@ function readScrollEntry(key: string): ViewerPosition | undefined {
     return value
   sessionStorageRemove(key)
   return undefined
+}
+
+/** A way to a card of the file, from the app or from **Show** in the footer. */
+interface CardJump {
+  target: Pick<FileCard, 'kind' | 'id' | 'anchor'>
+  nonce: number
 }
 
 interface FileViewerProps {
@@ -1077,13 +1087,15 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       : totalSize())
   })
   const draftComments = useContext(DraftCommentsContext)
-  const unsavedComment = useUnsavedComment<SelectionCommentTarget>(draftComments?.unsavedComments, () => props.tabId && `tab:${props.tabId}`)
-  const activeCommentTarget = () => unsavedComment().target()
-  const closeInlineComposer = () => unsavedComment().close()
+  /** The new comment of this viewer, on lines or on a quote of the rendered file. */
+  const newComment = useUnsavedComment<SelectionCommentTarget>(
+    draftComments?.unsavedComments,
+    () => props.tabId ? { kind: 'new', tabId: props.tabId } : undefined,
+  )
   const [highlightedCommentId, setHighlightedCommentId] = createSignal<string | undefined>(undefined)
 
   createComputed(on([workerIdValue, filePathValue], () => {
-    closeInlineComposer()
+    newComment().close()
     setHighlightedCommentId(undefined)
   }, { defer: true }))
 
@@ -1092,49 +1104,31 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     return role === 'render' || role === 'preview' || (role === 'split' && viewMode() === 'markdown')
   })
 
+  /** Why no comment can start on the lines or on the quote. */
+  function commentRefusal({ anchor: { target } }: SelectionCommentTarget): string | undefined {
+    if (target.case === 'fileQuote')
+      return supportsQuoteOverlay() ? undefined : 'Select lines to comment on this view.'
+    const starts = target.case === 'fileLines'
+      ? [target.value.startLine]
+      : target.case === 'fileDiff'
+        ? [
+            ...(target.value.side === ReviewCommentSide.NEW ? [] : [target.value.oldStartLine]),
+            ...(target.value.side === ReviewCommentSide.OLD ? [] : [target.value.newStartLine]),
+          ]
+        : []
+    return starts.some(line => line < 1) ? SELECT_LINES_REFUSAL : undefined
+  }
+
   function startComment(target: SelectionCommentTarget): boolean {
-    if (props.workspaceArchived) {
-      showWarnToast('Unarchive this workspace to add comments.')
+    if (!extractFileAnchor(target))
+      return false
+    const refusal = props.workspaceArchived ? 'Unarchive this workspace to add comments.' : commentRefusal(target)
+    if (refusal) {
+      showWarnToast(refusal)
       return false
     }
-    const anchorTarget = target.anchor.target
-    if (anchorTarget.case === 'fileDiff') {
-      const a = anchorTarget.value
-      if (a.side === ReviewCommentSide.OLD && a.oldStartLine < 1) {
-        showWarnToast('Select lines to comment on them.')
-        return false
-      }
-      if (a.side === ReviewCommentSide.NEW && a.newStartLine < 1) {
-        showWarnToast('Select lines to comment on them.')
-        return false
-      }
-      if (a.side === ReviewCommentSide.BOTH && (a.oldStartLine < 1 || a.newStartLine < 1)) {
-        showWarnToast('Select lines to comment on them.')
-        return false
-      }
-      unsavedComment().setError(undefined)
-      unsavedComment().setTarget(target)
-      return true
-    }
-    if (anchorTarget.case === 'fileLines') {
-      if (anchorTarget.value.startLine < 1) {
-        showWarnToast('Select lines to comment on them.')
-        return false
-      }
-      unsavedComment().setError(undefined)
-      unsavedComment().setTarget(target)
-      return true
-    }
-    if (anchorTarget.case === 'fileQuote') {
-      if (!supportsQuoteOverlay()) {
-        showWarnToast('Select lines to comment on this view.')
-        return false
-      }
-      unsavedComment().setError(undefined)
-      unsavedComment().setTarget(target)
-      return true
-    }
-    return false
+    newComment().open(target)
+    return true
   }
 
   const currentFileAnchorPaths = () => {
@@ -1159,42 +1153,20 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
 
   const currentView = () => viewOfMode(diffSourceMode())
 
-  async function saveActiveComment(
-    target: SelectionCommentTarget,
-    body: string,
-    attachments: readonly FileAttachment[],
-  ): Promise<boolean> {
-    // The layout can build the viewer again during the save, and the new viewer shows the same comment.
-    const composer = unsavedComment()
-    if (!draftComments || composer.submitting())
+  async function saveNewComment(body: string, attachments: readonly FileAttachment[]): Promise<boolean> {
+    const target = newComment().target()
+    if (!draftComments || !target)
       return false
-    const anchorCase = target.anchor.target.case
-    if (anchorCase !== 'fileDiff' && anchorCase !== 'fileLines' && anchorCase !== 'fileQuote')
-      return false
-    const { repoPath } = currentFileAnchorPaths()
-    const protoAttachments = toReviewDraftAttachments(attachments)
-    composer.setSubmitting(true)
-    composer.setError(undefined)
-    try {
-      await draftComments.addComment(workerIdValue(), {
-        path: repoPath,
-        comment: {
-          anchor: target.anchor,
-          quotedHunk: target.quotedHunk,
-          body,
-          attachments: protoAttachments,
-        },
-      })
-      composer.close()
-      return true
-    }
-    catch (err) {
-      composer.setError(err instanceof Error ? err.message : 'Failed to save comment.')
-      return false
-    }
-    finally {
-      composer.setSubmitting(false)
-    }
+    await draftComments.addComment(workerIdValue(), {
+      path: currentFileAnchorPaths().repoPath,
+      comment: {
+        anchor: target.anchor,
+        quotedHunk: target.quotedHunk,
+        body,
+        attachments: toReviewDraftAttachments(attachments),
+      },
+    })
+    return true
   }
 
   const selectionComment = createMemo((): SelectionComment | undefined => {
@@ -1212,42 +1184,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     (draftComments?.draftsForFile(workerIdValue(), filePathValue(), props.selectionCheckout ?? props.rootPath) ?? [])
       .map(entry => entry.comment),
   )
-
-  function createInlineComposer<K extends 'fileDiff' | 'fileLines'>(kind: K) {
-    return createMemo((): InlineComposerState<SelectionCommentTargetOf<K>> | undefined => {
-      const composer = unsavedComment()
-      const initialTarget = composer.target()
-      if (!initialTarget || initialTarget.anchor.target.case !== kind)
-        return undefined
-      return {
-        target: initialTarget as SelectionCommentTargetOf<K>,
-        value: composer.body,
-        onChange: composer.setBody,
-        attachments: composer.attachments,
-        onAttachmentsChange: composer.setAttachments,
-        submitting: composer.submitting,
-        error: composer.error,
-        onSubmit: (body: string, attachments: readonly FileAttachment[]) =>
-          saveActiveComment(initialTarget, body, attachments),
-        onCancel: closeInlineComposer,
-      }
-    })
-  }
-
-  const activeDiffComposer = createInlineComposer('fileDiff')
-  const activeLinesComposer = createInlineComposer('fileLines')
-
-  const pendingQuoteTarget = createMemo((): SelectionCommentTargetOf<'fileQuote'> | undefined => {
-    const target = activeCommentTarget()
-    return target?.anchor.target.case === 'fileQuote'
-      ? target as SelectionCommentTargetOf<'fileQuote'>
-      : undefined
-  })
-
-  const handleSaveQuoteComment = (body: string, attachments: readonly FileAttachment[]): Promise<boolean> => {
-    const target = pendingQuoteTarget()
-    return target ? saveActiveComment(target, body, attachments) : Promise.resolve(false)
-  }
 
   const fileAnchorMeta = createMemo(() => {
     const { filePath: anchorFilePath, workingDir } = currentFileAnchorPaths()
@@ -1268,7 +1204,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       gitToplevel: props.selectionCheckout,
     }),
     baseRef,
-    inline: true,
   })
   /** The side chats with a card in this file, in any version of it. An answer that grows changes none of these fields. */
   const fileSideChats = createMemo(() => {
@@ -1296,13 +1231,18 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const shownView = createMemo((): ShownFileView => ({ view: currentView(), baseRef: baseRef(), isReviewGone: isReviewGone() === true }), undefined, {
     equals: (a, b) => a.view === b.view && a.baseRef === b.baseRef && a.isReviewGone === b.isReviewGone,
   })
-  /** Whether the view shows each version that an anchor needs. */
-  const showsVersionOf = (anchor: ReviewCommentAnchor | undefined, chatBase?: string) =>
-    anchorPlacement(anchor, chatBase, shownView()) !== undefined
-  const [sideChatReports, setSideChatReports] = createSignal<ReadonlyMap<string, ReadonlyMap<string, SideChatPlace>>>(new Map())
-  const sideChatPlace = (id: string): SideChatPlace | undefined => {
-    for (const places of sideChatReports().values()) {
-      const place = places.get(id)
+  const cards = createMemo(() => fileCards(shownView(), {
+    comments: fileDrafts(),
+    sideChats: fileSideChats(),
+    newAnchor: newComment().target()?.anchor,
+  }))
+  /** **Show** in the footer goes to the editor of a new comment. The app knows no such card, and its nonces are positive. */
+  const [editorJump, setEditorJump] = createSignal<CardJump>()
+  let lastEditorJumpNonce = 0
+  const [cardReports, setCardReports] = createSignal<ReadonlyMap<string, ReadonlyMap<string, CardPlace>>>(new Map())
+  const placeOfCard = (card: Pick<FileCard, 'kind' | 'id'>): CardPlace | undefined => {
+    for (const places of cardReports().values()) {
+      const place = places.get(cardKey(card))
       if (place)
         return place
     }
@@ -1312,62 +1252,44 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const versionSettled = () => isWorkingMode()
     ? !loading()
     : gitReadFailure() !== undefined || !gitModePending()
-  /** Why each side chat without a card between the lines has none. */
-  const hiddenSideChats = createMemo(() => {
-    const ids = { elsewhere: [] as string[], unshown: [] as string[], past: [] as string[] }
-    for (const { id, anchor, baseRef: chatBase } of fileSideChats()) {
-      if (!showsVersionOf(anchor, chatBase)) {
-        ids.elsewhere.push(id)
-        continue
-      }
-      const place = sideChatPlace(id)
-      if (place === 'past')
-        ids.past.push(id)
-      else if (place === 'missing' || (place === undefined && versionSettled()))
-        ids.unshown.push(id)
-    }
-    return [
-      { ids: ids.elsewhere, where: 'in another version' },
-      // The file lost the line, the diff has no change, or the view shows the rendered file.
-      { ids: ids.unshown, where: 'on a line not shown here' },
-      { ids: ids.past, where: 'past the shown part' },
-    ]
-      .filter(({ ids }) => ids.length > 0)
-      .map(({ ids, where }) => ({ kind: 'side-chat' as const, count: ids.length, where, onShow: () => sideChatHost?.showSource(ids[0]!) }))
-  })
-
-  const hiddenDrafts = createMemo(() => fileDrafts().filter(({ anchor }) => writtenView(anchor) !== undefined && !showsVersionOf(anchor)))
-  const hiddenCards = createMemo((): HiddenCards[] => {
-    const hidden = hiddenDrafts()
-    const comments: HiddenCards = {
-      kind: 'comment',
-      count: hidden.length,
-      where: 'in another version',
-      onShow: props.onShowDraftComment && (() => props.onShowDraftComment?.(hidden[0]!)),
-    }
-    return [...(hidden.length > 0 ? [comments] : []), ...hiddenSideChats()]
-  })
+  /** Where a card is that does not stand between the lines. Undefined for a card that does, and while nobody knows. */
+  const hiddenWhere = (card: FileCard): HiddenCards['where'] | undefined => {
+    if (!card.placement)
+      return 'in another version'
+    const place = placeOfCard(card)
+    if (place === 'past')
+      return 'past the shown part'
+    // The file lost the line, the diff has no change, or the view shows the rendered file.
+    return place === 'missing' || (place === undefined && versionSettled()) ? 'on a line not shown here' : undefined
+  }
+  const showCard = (card: FileCard) => {
+    if (card.kind === 'comment')
+      props.onShowDraftComment?.(card.comment)
+    else if (card.kind === 'sideChat')
+      sideChatHost?.showSource(card.id)
+    else
+      setEditorJump({ target: card, nonce: --lastEditorJumpNonce })
+  }
+  const hiddenCards = createMemo((): HiddenCards[] =>
+    (['comment', 'sideChat', 'newComment'] as const).flatMap((kind) => {
+      // Nothing opens the version of a comment in the preview of an archived workspace.
+      const canShow = kind !== 'comment' || props.onShowDraftComment !== undefined
+      return (['in another version', 'on a line not shown here', 'past the shown part'] as const).flatMap((where) => {
+        const hidden = cards().filter(card => card.kind === kind && hiddenWhere(card) === where)
+        const first = hidden[0]
+        return first ? [{ kind, where, count: hidden.length, onShow: canShow ? () => showCard(first) : undefined }] : []
+      })
+    }))
 
   const viewerComments: FileViewerComments = {
     workerId: workerIdValue,
     draftComments: fileDrafts,
-    sideChats: fileSideChats,
-    reportSideChats: (view, places) => setSideChatReports((previous) => {
-      const next = new Map(previous)
-      if (places)
-        next.set(view, places)
-      else
-        next.delete(view)
-      return next
-    }),
+    cards,
+    reportCards: (view, places) => setCardReports(previous => places ? mapWith(previous, view, places) : mapWithout(previous, view)),
     shownView,
     fileAnchorMeta,
-    activeLinesComposer,
-    activeDiffComposer,
-    pendingQuoteTarget,
-    onSaveQuoteComment: handleSaveQuoteComment,
-    onCancelQuoteComment: closeInlineComposer,
-    unsavedQuoteComment: unsavedComment,
+    newComment,
+    onSaveNewComment: saveNewComment,
     highlightedCommentId,
     onHighlightedCommentHandled: () => setHighlightedCommentId(undefined),
     disabled: () => props.workspaceArchived,
@@ -1375,40 +1297,48 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
 
   const [lastConsumedJumpNonce, setLastConsumedJumpNonce] = createSignal(0)
   let lastFallbackToastNonce: number | undefined
-  const pendingReviewJump = createMemo(() => {
+  const pendingJump = createMemo((): CardJump | undefined => {
     const jump = props.reviewJump
-    return jump && jump.nonce > lastConsumedJumpNonce()
-      ? jump
-      : undefined
+    // Another tab can show the same file, and both get the jump. Only the visible one follows it.
+    if (jump && props.visible !== false && jump.nonce > lastConsumedJumpNonce())
+      return jump
+    // The user can close the editor on the way, or start another comment.
+    const toEditor = editorJump()
+    return toEditor?.target.anchor === newComment().target()?.anchor ? toEditor : undefined
   })
 
-  const finishReviewJump = (jump: FileReviewJump) => {
+  const finishJump = (jump: CardJump) => {
+    if (jump.target.kind === 'newComment') {
+      setEditorJump(undefined)
+      return
+    }
+    if (jump.target.kind === 'comment')
+      setHighlightedCommentId(jump.target.id)
     setLastConsumedJumpNonce(jump.nonce)
     props.onReviewJumpConsumed?.(jump.nonce)
   }
-  const scrollToCard = (attribute: string, id: string) => {
-    const cards = [...contentRef?.querySelectorAll<HTMLElement>(`[${attribute}="${CSS.escape(id)}"]`) ?? []]
+  const scrollToCard = ({ kind, id }: CardJump['target']) => {
+    const selector = kind === 'newComment'
+      ? '[data-new-comment]'
+      : `[${kind === 'comment' ? 'data-comment-id' : 'data-side-chat-id'}="${CSS.escape(id)}"]`
+    const found = [...contentRef?.querySelectorAll<HTMLElement>(selector) ?? []]
     // The plain and the highlighted body of a file can both hold the card, and only one of them shows.
-    const card = cards.find(el => el.getClientRects().length > 0) ?? cards[0]
+    const card = found.find(el => el.getClientRects().length > 0) ?? found[0]
     card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
   }
 
-  /** Ends a jump in the view that it asked for. */
-  const completeReviewJump = (jump: FileReviewJump, scrollCard: boolean) => {
-    const { kind, id } = jump.target
-    if (kind === 'comment') {
-      setHighlightedCommentId(id)
-      if (scrollCard)
-        scrollToCard('data-comment-id', id)
-    }
-    else if (scrollCard) {
-      const place = sideChatPlace(id)
-      if (place === 'placed')
-        scrollToCard('data-side-chat-id', id)
-      else
-        showWarnToast(place === 'past' ? 'The viewer does not read this part of the file.' : 'This version of the file is no longer available.')
-    }
-    finishReviewJump(jump)
+  /** Ends a jump in the view that it asked for, or in one that cannot show the card. */
+  const completeJump = (jump: CardJump) => {
+    const place = placeOfCard(jump.target)
+    if (place === 'placed')
+      scrollToCard(jump.target)
+    else if (place === 'past')
+      showWarnToast('The viewer does not read this part of the file.')
+    else if (place === 'missing')
+      showWarnToast('This version of the file no longer has that line.')
+    else
+      showWarnToast('This version of the file is no longer available.')
+    finishJump(jump)
   }
 
   /** Whether the viewer could not read the version, and the next read can succeed. */
@@ -1417,7 +1347,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   /** The views that the present jump asked for. A tab stores its view on the Hub, so the answer can take a moment. */
   let requested: { nonce: number, views: Set<FileView> } | undefined
   /** Changes the view for a jump, once for each view. */
-  const openViewFor = (jump: FileReviewJump, view: FileView) => {
+  const openViewFor = (jump: CardJump, view: FileView) => {
     if (requested?.nonce !== jump.nonce)
       requested = { nonce: jump.nonce, views: new Set() }
     if (requested.views.has(view))
@@ -1436,7 +1366,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   }
 
   /** Opens a view that shows the version of an anchor. Returns false when no view has it. */
-  const openVersionFor = (jump: FileReviewJump): boolean => {
+  const openVersionFor = (jump: CardJump): boolean => {
     const written = writtenView(jump.target.anchor)
     if (!written)
       return false
@@ -1465,19 +1395,20 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     return true
   }
 
-  // Handle imperative jumps to a comment or to a side chat. The present view stays when it shows the version of the
-  // card. Each step that changes the view returns, and the new view runs the effect again.
+  /** Whether the present view shows each version that the card of a jump needs. */
+  const showsVersionOf = ({ kind, id, anchor }: CardJump['target']) => {
+    const card = cards().find(item => item.kind === kind && item.id === id)
+    return (card ? card.placement : anchorPlacement(anchor, undefined, shownView())) !== undefined
+  }
+
+  // Follow a jump to a card. The present view stays when it shows the version of the card. Each step that changes the
+  // view returns, and the new view runs the effect again.
   createEffect(() => {
-    const jump = pendingReviewJump()
+    const jump = pendingJump()
     if (!jump)
       return
-    const { anchor, kind } = jump.target
-    const isSideChat = kind === 'sideChat'
+    const { anchor } = jump.target
     const isQuote = anchor?.target.case === 'fileQuote'
-    if (!isQuote && !writtenView(anchor)) {
-      finishReviewJump(jump)
-      return
-    }
     if (isQuote) {
       // The text can be absent from another version, so a quote always opens the working file.
       if (!isWorkingMode()) {
@@ -1485,34 +1416,36 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         return
       }
     }
-    else {
-      const chatBase = isSideChat ? fileSideChats().find(chat => chat.id === jump.target.id)?.baseRef : undefined
-      if (!showsVersionOf(anchor, chatBase)) {
-        if (!openVersionFor(jump))
-          completeReviewJump(jump, true)
-        return
-      }
+    else if (!writtenView(anchor)) {
+      finishJump(jump)
+      return
+    }
+    else if (!showsVersionOf(jump.target)) {
+      if (!openVersionFor(jump))
+        completeJump(jump)
+      return
     }
     if (isDiffMode()) {
       // A file without a diff, such as a binary one or one that nobody can read, never shows a diff.
-      const withoutDiff = isSideChat && !diffLoading() && viewerDiff().status === 'none' && !isReadRepeated()
+      const withoutDiff = !diffLoading() && viewerDiff().status === 'none' && !isReadRepeated()
       if (!withoutDiff && (!shownDiff() || gitModePending() || !diffReadiness.measurable()))
         return
-      // A diff of two equal versions draws no line.
+      // A diff of two equal versions draws no line, and a diff ends where the read of one version ends. The version
+      // of the card alone can still show the line.
       const plain = plainViewOf(anchor)
-      if (plain && shownDiff()?.diff.hunks.length === 0) {
+      if (plain && (shownDiff()?.diff.hunks.length === 0 || placeOfCard(jump.target) === 'past')) {
         openViewFor(jump, plain)
         return
       }
-      completeReviewJump(jump, true)
+      completeJump(jump)
       return
     }
     const isRefReady = refVersion()?.version !== undefined && !gitModePending()
     const isWorkingReady = isWorkingMode() && !loading() && content() !== null
     if (!isWorkingReady && !isRefReady) {
       // A version that nobody can read has no card to wait for.
-      if (isSideChat && versionSettled() && !isReadRepeated())
-        completeReviewJump(jump, true)
+      if (versionSettled() && !isReadRepeated())
+        completeJump(jump)
       return
     }
     if (!isQuote) {
@@ -1526,7 +1459,12 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       }
       if (!viewerReadiness.measurable())
         return
-      completeReviewJump(jump, true)
+      // The view shows a part of a large file, and the card can be at the start of it.
+      if (isWorkingMode() && fileWindow() && placeOfCard(jump.target) !== 'placed') {
+        clearFileWindow()
+        return
+      }
+      completeJump(jump)
       return
     }
     // A quote needs the rendered file, where FloatingCommentOverlay finds its text.
@@ -1538,7 +1476,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       props.onDisplayModeChange('render')
       return
     }
-    completeReviewJump(jump, false)
+    finishJump(jump)
   })
 
   /** The slim review footer shows when Git branch review exists, file drafts exist, or workspace drafts exist. */
@@ -1621,7 +1559,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     visible: contentVisible,
     measurable: () => diffReadiness.measurable() && viewerReadiness.measurable()
       && (presentation() !== 'preview' || !!staticRegion()),
-    navigating: () => (isWorkingMode() && !!pendingNavigationTarget()) || !!pendingReviewJump(),
+    navigating: () => (isWorkingMode() && !!pendingNavigationTarget()) || !!pendingJump(),
     resolvePanes: root => ({
       preview: root.querySelector<HTMLElement>(`.${previewRegion}`),
     }),
@@ -2032,6 +1970,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                               content={version().bytes}
                               filePath={filePathValue()}
                               totalSize={version().bytes.length}
+                              isTruncated={version().truncated}
                               visible={props.visible !== false}
                               selectionDestination={props.selectionDestination}
                             />
@@ -2045,6 +1984,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                                 filePreview={selected.filePreview}
                                 bytes={selected.bytes}
                                 totalSize={Number(selected.selection.totalSize)}
+                                isTruncated={selected.truncated}
                                 filePath={filePathValue()}
                                 visible={props.visible !== false}
                                 mode={htmlMode()}

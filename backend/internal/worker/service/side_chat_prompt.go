@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -73,7 +74,7 @@ func (svc *Service) sideChatPrompt(ctx context.Context, req sideChatTurnRequest)
 	if local {
 		switch {
 		case artifactRow != nil:
-			prompt.section("Text of this version of the artifact", utf8Prefix(artifactText(artifactRow), maxSideChatArtifactBytes))
+			prompt.section("Text of this version of the artifact", validate.TruncateToBytes(artifactText(artifactRow), maxSideChatArtifactBytes))
 		case req.source.GetAnchor().GetChatMessage() != nil:
 			message := req.source.GetAnchor().GetChatMessage()
 			text, err := svc.quotedMessageContext(ctx, req.owner, message)
@@ -144,18 +145,6 @@ func longestRun(text string, char byte) int {
 	return longest
 }
 
-// utf8Prefix returns the longest start of text that has at most limit bytes and splits no character.
-func utf8Prefix(text string, limit int) string {
-	if len(text) <= limit {
-		return text
-	}
-	end := max(0, limit)
-	for end > 0 && !utf8.RuneStart(text[end]) {
-		end--
-	}
-	return text[:end]
-}
-
 // sideChatFromWeb reports whether the source can hold the text of a web page. The origin of an artifact
 // that this Worker does not find is unknown, so it counts.
 func sideChatFromWeb(source *leapmuxv1.SideChatSource, artifactRow *loadedArtifactRevision) bool {
@@ -184,7 +173,7 @@ func artifactText(row *loadedArtifactRevision) string {
 // before starts with the item directly before center, and after with the one directly after it. Each item
 // counts with one line break.
 func growAround(center string, before, after []string, limit int) []string {
-	center = utf8Prefix(center, limit)
+	center = validate.TruncateToBytes(center, limit)
 	left := limit - len(center)
 	takenBefore, takenAfter := 0, 0
 	for {
@@ -362,6 +351,8 @@ const sideChatRowWithoutText = "(The quoted message is here. It has no readable 
 func (svc *Service) readableMessage(row *db.Message, provider leapmuxv1.AgentProvider) string {
 	message, supplement, err := messageToProtoWithSupplement(row, provider)
 	if err != nil {
+		// A damaged row must not stop the side chat. The prompt leaves it out, as it leaves out a missing one.
+		slog.Warn("decode a transcript message for a side chat", "message_id", row.ID, "error", err)
 		return ""
 	}
 	text := svc.replyTextOf(message, supplement)
@@ -375,14 +366,44 @@ func (svc *Service) readableMessage(row *db.Message, provider leapmuxv1.AgentPro
 	return writer + ": " + *text
 }
 
-func (svc *Service) readableMessages(rows []db.Message, provider leapmuxv1.AgentProvider) []string {
+// sideChatMessagePage is the number of transcript rows that one read takes.
+const sideChatMessagePage = 20
+
+// readableWithin returns the readable texts after the position seq, in the order of page. It stops when their total
+// passes limit, because no section takes a text behind that, when the rows end, or after sideChatScannedMessages rows.
+func (svc *Service) readableWithin(provider leapmuxv1.AgentProvider, seq int64, limit int, page func(seq, size int64) ([]db.Message, error)) ([]string, error) {
 	var texts []string
-	for i := range rows {
-		if text := svc.readableMessage(&rows[i], provider); text != "" {
-			texts = append(texts, text)
+	total := 0
+	for scanned := 0; scanned < sideChatScannedMessages; {
+		size := min(sideChatMessagePage, sideChatScannedMessages-scanned)
+		rows, err := page(seq, int64(size))
+		if err != nil {
+			return nil, err
 		}
+		for i := range rows {
+			text := svc.readableMessage(&rows[i], provider)
+			if text == "" {
+				continue
+			}
+			texts = append(texts, text)
+			if total += len(text) + 1; total > limit {
+				return texts, nil
+			}
+		}
+		if len(rows) < size {
+			return texts, nil
+		}
+		scanned += len(rows)
+		seq = rows[len(rows)-1].Seq
 	}
-	return texts
+	return texts, nil
+}
+
+// messagesBefore returns the page of rows before a position, the newest first.
+func (svc *Service) messagesBefore(ctx context.Context, agentID string) func(seq, size int64) ([]db.Message, error) {
+	return func(seq, size int64) ([]db.Message, error) {
+		return svc.Queries.ListMessagesByAgentIDReverse(ctx, db.ListMessagesByAgentIDReverseParams{AgentID: agentID, Seq: seq, Limit: size})
+	}
 }
 
 // newestWithin keeps the newest texts that fit in limit bytes, and returns them in time order. The newest
@@ -392,7 +413,7 @@ func newestWithin(newestFirst []string, limit int) string {
 	left := limit
 	for _, text := range newestFirst {
 		if len(kept) == 0 {
-			text = utf8Prefix(text, limit)
+			text = validate.TruncateToBytes(text, limit)
 		} else if len(text)+1 > left {
 			break
 		}
@@ -404,13 +425,11 @@ func newestWithin(newestFirst []string, limit int) string {
 }
 
 func (svc *Service) recentMessages(ctx context.Context, agentRow *db.Agent) (string, error) {
-	rows, err := svc.Queries.ListLatestMessagesByAgentID(ctx, db.ListLatestMessagesByAgentIDParams{
-		AgentID: agentRow.ID, Limit: sideChatScannedMessages,
-	})
+	texts, err := svc.readableWithin(agentRow.AgentProvider, math.MaxInt64, maxSideChatRecentBytes, svc.messagesBefore(ctx, agentRow.ID))
 	if err != nil {
 		return "", fmt.Errorf("read the recent messages of the agent: %w", err)
 	}
-	return newestWithin(svc.readableMessages(rows, agentRow.AgentProvider), maxSideChatRecentBytes), nil
+	return newestWithin(texts, maxSideChatRecentBytes), nil
 }
 
 // quotedMessageContext returns the quoted message with its nearest readable neighbors. The user can also
@@ -435,27 +454,23 @@ func (svc *Service) quotedMessageContext(ctx context.Context, owner userid.UserI
 	if err != nil {
 		return "", fmt.Errorf("read the quoted message: %w", err)
 	}
-	rowsBefore, err := svc.Queries.ListMessagesByAgentIDReverse(ctx, db.ListMessagesByAgentIDReverseParams{
-		AgentID: agentRow.ID, Seq: row.Seq, Limit: sideChatScannedMessages,
-	})
+	before, err := svc.readableWithin(agentRow.AgentProvider, row.Seq, maxSideChatSurroundingsBytes, svc.messagesBefore(ctx, agentRow.ID))
 	if err != nil {
 		return "", fmt.Errorf("read the messages before the quoted one: %w", err)
 	}
-	rowsAfter, err := svc.Queries.ListMessagesByAgentID(ctx, db.ListMessagesByAgentIDParams{
-		AgentID: agentRow.ID, Seq: row.Seq, Limit: sideChatScannedMessages,
+	after, err := svc.readableWithin(agentRow.AgentProvider, row.Seq, maxSideChatSurroundingsBytes, func(seq, size int64) ([]db.Message, error) {
+		return svc.Queries.ListMessagesByAgentID(ctx, db.ListMessagesByAgentIDParams{AgentID: agentRow.ID, Seq: seq, Limit: size})
 	})
 	if err != nil {
 		return "", fmt.Errorf("read the messages after the quoted one: %w", err)
 	}
 	center := svc.readableMessage(&row, agentRow.AgentProvider)
-	before := svc.readableMessages(rowsBefore, agentRow.AgentProvider)
-	after := svc.readableMessages(rowsAfter, agentRow.AgentProvider)
 	if center == "" {
 		// The nearest message joins the marker, because the center always stays. The text then holds a message
 		// also when each neighbor alone passes the limit.
 		switch {
 		case len(before) > 0:
-			nearest := utf8Prefix(before[0], maxSideChatSurroundingsBytes-len(sideChatRowWithoutText)-1)
+			nearest := validate.TruncateToBytes(before[0], maxSideChatSurroundingsBytes-len(sideChatRowWithoutText)-1)
 			center, before = nearest+"\n"+sideChatRowWithoutText, before[1:]
 		case len(after) > 0:
 			center, after = sideChatRowWithoutText+"\n"+after[0], after[1:]

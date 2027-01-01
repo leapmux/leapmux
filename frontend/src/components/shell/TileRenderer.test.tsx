@@ -1,4 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { ParentComponent } from 'solid-js'
 import type { Launcher } from './useLauncher'
 import type { StructuralClose } from './useTabOperations'
 import type { FileDropMode } from '~/components/chat/ChatDropZone'
@@ -21,11 +22,14 @@ import { DragDropProvider } from '@thisbeyond/solid-dnd'
 import { batch, createEffect, createRoot, createSignal, For, mergeProps, Show, untrack } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
+import { workerAgent } from '~/api/workerRpc'
 import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
-import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, ControlResponseState, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { reportSideChatsChanged } from '~/components/sidechat/sideChatCatalog'
+import { SideChatHostContext } from '~/components/sidechat/sideChatHost'
+import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, ControlResponseState, LandmarkKind, ListSideChatsResponseSchema, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactKind, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode, GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetGitFileStatusResponseSchema, ListGitBranchChangesResponseSchema, ListReviewDraftCommentsResponseSchema, ListReviewMarksResponseSchema, ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
@@ -55,6 +59,7 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { resetReviewBases, reviewBaseOf, reviewBases, setReviewBase } from '~/stores/reviewBases'
 import { createReviewMarksStore } from '~/stores/reviewMarks.store'
+import { SideChatsContext } from '~/stores/sideChats.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { commitMoveTab, commitTabParent, emitSetTabPinned } from '~/stores/tabOps'
 import { buildCloseTileCommand } from '~/stores/tileOps'
@@ -70,6 +75,7 @@ import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-suppo
 import { makeMessage, rawContent, wrapContent } from '~/test-support/messageFactory'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
+import { sideChatHost, sideChatsFixture } from '~/test-support/sideChats'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
@@ -508,10 +514,13 @@ interface RenderRendererOptions {
   fileSearchWindow?: Parameters<typeof createTileRenderer>[0]['fileSearchWindow']
   artifactSearchQuery?: Parameters<typeof createTileRenderer>[0]['artifactSearchQuery']
   onOpenMobileSearch?: Parameters<typeof createTileRenderer>[0]['onOpenMobileSearch']
+  /** What the shell puts around the tiles. */
+  shell?: ParentComponent
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
   const forceScrollToBottomRef = options.forceScrollToBottomRef ?? createImperativeRef<() => void>()
+  const Shell: ParentComponent = options.shell ?? (props => <>{props.children}</>)
   return render(() => {
     const repoGitStore = options.repoGitStore ?? createRepoGitStore()
     const queues = options.agentInputQueueStore ?? createAgentInputQueueStore()
@@ -722,7 +731,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
     wrapper: props => (
       <DragDropProvider>
         <div hidden={options.liveLayout && options.activeWorkspace && options.activeWorkspace()?.id !== s.workspaceId}>
-          <DraftLauncherLayer>{props.children}</DraftLauncherLayer>
+          <DraftLauncherLayer><Shell>{props.children}</Shell></DraftLauncherLayer>
         </div>
       </DragDropProvider>
     ),
@@ -3318,6 +3327,40 @@ describe('TileRenderer history jumps', () => {
     expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith(5n, 'original-message', { recordHistory: false })
   })
 
+  /** The shell of side chats with one Worker, and the calls that ask it for its chats. */
+  function sideChatShell() {
+    const sideChats = sideChatsFixture()
+    onTestFinished(sideChats.dispose)
+    const host = sideChatHost({ workers: () => [{ workerId: 'worker-1', name: 'imac', online: true }] })
+    const list = vi.spyOn(workerAgent, 'listSideChats').mockResolvedValue(create(ListSideChatsResponseSchema, {}))
+    onTestFinished(() => list.mockRestore())
+    const shell: ParentComponent = props => (
+      <SideChatHostContext.Provider value={host}>
+        <SideChatsContext.Provider value={sideChats.store}>{props.children}</SideChatsContext.Provider>
+      </SideChatHostContext.Provider>
+    )
+    return { shell, list }
+  }
+
+  it('reads the changes of a hidden Side Chats tab when the tab shows again', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    addTestTab({ type: TabType.SIDE_CHATS, id: 'side-chats-tab', tileId, position: 'a', workerId: 'worker-1' })
+    addTestTab({ type: TabType.AGENT, id: 'agent', tileId, position: 'b', workerId: 'worker-1' })
+    s.selection.setActiveById(TabType.SIDE_CHATS, 'side-chats-tab')
+    const { shell, list } = sideChatShell()
+    renderRenderer(s, tileId, { shell })
+    await settle()
+    s.selection.setActiveById(TabType.AGENT, 'agent')
+    list.mockClear()
+    reportSideChatsChanged('worker-1')
+    await settle()
+    expect(list).not.toHaveBeenCalled()
+    s.selection.setActiveById(TabType.SIDE_CHATS, 'side-chats-tab')
+    await settle()
+    expect(list).toHaveBeenCalledOnce()
+  })
+
   it('reports each selection of the Side Chats tab to the history, and goes back to the earlier chat', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
@@ -3335,6 +3378,7 @@ describe('TileRenderer history jumps', () => {
         renderer = r
       },
       navigationHistory: { onSubLocationChange },
+      shell: sideChatShell().shell,
     })
 
     // The first target adds no visit: the history entry of the tab captures the chat when the user leaves.

@@ -3,7 +3,7 @@ title: "암호화와 데이터"
 description: "LeapMux가 Hub, Worker, 브라우저에 저장하는 데이터, 그중 암호화하는 것, 키 파일을 보호하는 방법, 키를 교체하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: a6316671d1cdc125a9e3a5416656cc793b7c37d6
+source_blob: 7fc4881b03a9e63333c25204230eb345c296287b
 ---
 
 이 페이지에서는 LeapMux가 디스크에 저장하는 데이터의 목록과 각 데이터를 보호하는 방법, 그리고 Hub의 키를 바꾸는 방법을 설명합니다. Hub를 거쳐 전송되는 데이터에 대해서는 [신뢰 모델](/docs/security/trust-model/)을 참고하세요.
@@ -57,7 +57,7 @@ Hub는 비밀번호를 Argon2id로 해시한 다음 그 해시를 암호화합�
 | Worker의 키와 Hub 자격 증명 | 데이터 디렉터리의 `credentials.json` | 암호화하지 않으며, 모드는 `0600`입니다. 비밀번호처럼 다루세요. |
 | 위와 같은 시크릿(등록이 완료되지 않은 동안) | 상태 디렉터리의 `pending-registration.json` | 암호화하지 않으며, 모드는 `0600`입니다. 등록이 완료되거나 Hub가 등록을 거부하면 LeapMux가 파일을 삭제합니다. |
 
-Worker는 마지막 질문 후 30일이 지나면 사이드 채팅을 삭제합니다.
+Worker는 마지막 질문 후 30일이 지나면 [사이드 채팅](/docs/agents/side-chats/#find-a-side-chat-again)을 삭제합니다.
 
 대화, 사이드 채팅, 터미널 출력에는 소스 코드와 비밀번호가 들어 있을 수 있습니다. 모든 Worker에서 운영체제의 디스크 암호화를 켜세요. [메모리와 제목이 저장되는 위치](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)에서 설명하듯이, 모든 Worker에는 계정 전체의 제목과 공유 메모리도 저장됩니다.
 

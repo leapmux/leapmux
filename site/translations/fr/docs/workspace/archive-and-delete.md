@@ -3,7 +3,7 @@ title: "Archiver ou supprimer un espace de travail"
 description: "Archivez un espace de travail pour garder ses discussions, ou supprimez-le. Découvrez ce qui reste sur le disque, le sort de sa mémoire et comment le rétablir."
 type: docs
 weight: 7
-source_blob: 4818789b18e61a9bed3f001e1a6a4efd5393f13c
+source_blob: fc721d0103d23db3701dba6782f382be915b7fe3
 ---
 
 Une fois le travail terminé, archivez ou supprimez son espace de travail. Cette page compare l’archivage et la suppression, et indique ce que chaque option conserve.
@@ -16,6 +16,7 @@ Archivez un espace de travail lorsque vous souhaitez conserver l’historique de
 | --- | --- | --- |
 | Agents et terminaux en cours d’exécution | S’arrêtent | S’arrêtent |
 | Onglets, historique des discussions et disposition | Conservés, en lecture seule | Supprimés |
+| [Discussions parallèles](/docs/agents/side-chats/#find-a-side-chat-again) | Conservées | Conservées pendant 30 jours après leur dernière question. Supprimez-les sous **All** dans l’onglet **Side Chats**. |
 | Entrées dans la [mémoire partagée](/docs/workspace/shared-memory/) | Conservées, mais aucun agent ne les reçoit | Selon votre choix |
 | Fichiers, branches et worktrees | Restent sur le disque | Restent sur le disque, sauf un dossier Scratch que vous choisissez de supprimer |
 | Retour en arrière | **Unarchive** | Aucun |

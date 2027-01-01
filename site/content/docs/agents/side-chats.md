@@ -27,7 +27,7 @@ Below each answer, you find these buttons:
 
 While the side chat works, the card shows what it does now, such as the file that it reads. A button above the answer gives the number of steps, such as **3 steps**. Click it to see the thoughts, the remarks, and each file that the side chat read. After very many steps, the Worker saves no more of them, and the card tells you so. The steps stay with the side chat for as long as the answer. The buttons below the answer use only the answer.
 
-A click outside the card does not close it. A reload of the page closes every card, and a new `/btw` replaces the card above the composer. You find these side chats again in the **Side Chats** tab. Drag the title of a floating card to move it, or an edge or a corner to resize it. Scroll with the mouse wheel on the title to make the card transparent, down to 20% opacity. The answer continues when you close the card, switch tabs, or reload the page.
+A click outside the card does not close it. A reload of the page closes every card, and a new `/btw` replaces the card above the composer. You find these side chats again in the **Side Chats** tab. Drag the title of a floating card to move it, or an edge or a corner to resize it. Scroll with the mouse wheel on the title to make the card transparent, down to 20% opacity. The answer continues when you close the card, switch tabs, or reload the page. The answer stops when LeapMux stops on the machine of the agent. Click **Retry** to ask the question again.
 
 ## Find a side chat again
 
@@ -45,7 +45,7 @@ The two menus beside **About:** choose the model and the effort of the session. 
 
 - You can choose another agent in **About:**. A follow-up needs an agent on the Worker that keeps the side chat.
 - An agent on another Worker than the file gets the selected text, but not the lines around it.
-- Hermes cannot answer, because it runs in a shared gateway and not in a session of its own. For a question about a Hermes agent, LeapMux chooses another coding agent on the same machine.
+- Hermes cannot answer, because it runs in a shared gateway and not in a session of its own. For a question about a Hermes agent, the app chooses another coding agent on the same machine. On the command line, choose one with `--provider`.
 - One side chat can have at most 50 questions, and one Worker answers at most four questions at the same time.
 
 On the command line, the Worker owner can run `leapmux agent btw <agent> "<question>"`. `--provider`, `--model`, and `--effort` choose the coding agent, the model, and the effort for the answer.

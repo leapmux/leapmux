@@ -2,31 +2,35 @@ import type { SideChatsFixture } from '~/test-support/sideChats'
 import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workerAgent } from '~/api/workerRpc'
 import { PreviousAttemptDialog } from '~/components/chat/PreviousAttemptDialog'
 import { PreferencesProvider } from '~/context/PreferencesContext'
-import { ListAgentMessagesResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ListAgentMessagesResponseSchema, SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { dispatchHostHistoryStep } from '~/hooks/historyHostGuard'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
+import { flush } from '~/test-support/async'
 import { reportChatViewportSize } from '~/test-support/chatViewRows'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { makeMessage, rawContent } from '~/test-support/messageFactory'
 import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
-import { acceptQuestion, codeSource, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
+import { acceptQuestion, codeSource, sideChatDelta, sideChatHost, sideChatProviders, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
 import { SideChatFloatingLayer } from './SideChatFloatingLayer'
+import { SideChatHostContext } from './sideChatHost'
 
 const WIDTH = 430
 const HEIGHT = 200
 
 describe('SideChatFloatingLayer', () => {
   let f: SideChatsFixture
+  let host: ReturnType<typeof sideChatHost>
   const [phone, setPhone] = createSignal(false)
 
   beforeEach(() => {
     f = sideChatsFixture()
+    host = sideChatHost()
     setPhone(false)
     resize(1200, 800)
     // The test DOM has no layout. Each card has the place and the size that the layer gives it, or one fixed size.
@@ -52,9 +56,11 @@ describe('SideChatFloatingLayer', () => {
     <PreferencesProvider>
       <DraftCommentsContext.Provider value={fakeDraftCommentsStore()}>
         <AvailableProvidersContext.Provider value={sideChatProviders(undefined)}>
-          <SideChatsContext.Provider value={f.store}>
-            <SideChatFloatingLayer phone={phone()} />
-          </SideChatsContext.Provider>
+          <SideChatHostContext.Provider value={host}>
+            <SideChatsContext.Provider value={f.store}>
+              <SideChatFloatingLayer phone={phone()} />
+            </SideChatsContext.Provider>
+          </SideChatHostContext.Provider>
         </AvailableProvidersContext.Provider>
       </DraftCommentsContext.Provider>
     </PreferencesProvider>
@@ -288,6 +294,123 @@ describe('SideChatFloatingLayer', () => {
     expect(screen.getAllByTestId('side-chat-floating')).toEqual(before)
   })
 
+  describe('with a running answer in one of two cards', () => {
+    let running: string
+    let other: string
+    beforeEach(() => {
+      mount()
+      running = 'running'
+      f.store.openSaved('worker', running, { kind: 'floating', anchor: { selection: new DOMRect(100, 100, 50, 20) }, dialog: undefined })
+      f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot(running, codeSource, { id: 't', state: SideChatTurnState.RUNNING }))
+      other = open(new DOMRect(300, 300, 50, 20))
+    })
+    const grow = (text: string) => f.openWatches()[0]!.handlers.onEvent(sideChatDelta('t', text))
+
+    it('puts a card on top only when the user raises it', () => {
+      f.store.raise(running)
+      f.store.raise(other)
+      const calls: string[] = []
+      for (const method of ['hidePopover', 'showPopover'] as const) {
+        const original = HTMLElement.prototype[method]
+        vi.spyOn(HTMLElement.prototype, method).mockImplementation(function (this: HTMLElement) {
+          calls.push(`${method} ${this.querySelector<HTMLElement>('[data-side-chat-id]')?.dataset.sideChatId}`)
+          original.call(this)
+        })
+      }
+      grow('more')
+      grow(' text')
+      f.store.setQuestion(other, 'typed')
+      f.store.move(other, { left: 40, top: 50 })
+      f.store.setOpacity(other, 0.5)
+      expect(calls).toEqual([])
+      f.store.raise(running)
+      expect(calls).toEqual([`hidePopover ${running}`, `showPopover ${running}`])
+    })
+
+    it('measures a card only for a change of its place or its size', () => {
+      const measured = vi.mocked(HTMLElement.prototype.getBoundingClientRect)
+      const measures = (change: () => void) => {
+        measured.mockClear()
+        change()
+        return measured.mock.contexts.filter(element => (element as HTMLElement).dataset.testid === 'side-chat-floating').length
+      }
+      expect(measures(() => grow('more'))).toBe(0)
+      expect(measures(() => f.store.setQuestion(running, 'typed'))).toBe(0)
+      expect(measures(() => f.store.setOpacity(running, 0.5))).toBe(0)
+      expect(measures(() => f.store.move(running, { left: 40, top: 50 }))).toBeGreaterThan(0)
+      expect(measures(() => f.store.collapse(running, true))).toBeGreaterThan(0)
+      expect(measures(() => setPhone(true))).toBeGreaterThan(0)
+    })
+  })
+
+  it('moves the card once for each frame of a drag, to the last place of the pointer', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback))
+    mount()
+    open(new DOMRect(100, 100, 50, 20))
+    const { el, left, top } = cardAt()
+    frames.length = 0
+    const move = vi.spyOn(f.store, 'move')
+    fireEvent.pointerDown(header(el), { button: 0, clientX: 0, clientY: 0 })
+    for (let step = 1; step <= 10; step++)
+      fireEvent.pointerMove(document, { clientX: step, clientY: step })
+    expect(move).not.toHaveBeenCalled()
+    for (const frame of frames.splice(0))
+      frame(0)
+    expect(move).toHaveBeenCalledOnce()
+    expect(cardAt()).toMatchObject({ left: left + 10, top: top + 10 })
+    fireEvent.pointerMove(document, { clientX: 20, clientY: 20 })
+    fireEvent.pointerUp(document, { clientX: 20, clientY: 20 })
+    expect(cardAt()).toMatchObject({ left: left + 20, top: top + 20 })
+  })
+
+  describe('after the chat opened in the tab', () => {
+    const openInTab = async (opened: boolean) => {
+      host.openInTab.mockResolvedValue(opened)
+      fireEvent.click(screen.getByTestId('side-chat-open-tab'))
+      await flush()
+    }
+    const openSaved = () => {
+      f.store.openSaved('worker', 'saved', { kind: 'floating', anchor: undefined, dialog: undefined })
+      f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot('saved', codeSource, { id: 't', answer: 'One.' }))
+      f.store.setQuestion('saved', 'typed')
+    }
+
+    it('takes away the sheet of a phone, which covers the tab, and keeps the unsent text', async () => {
+      setPhone(true)
+      mount()
+      openSaved()
+      await openInTab(false)
+      expect(screen.getByTestId('side-chat-floating')).toBeInTheDocument()
+      await openInTab(true)
+      expect(screen.queryByTestId('side-chat-floating')).not.toBeInTheDocument()
+      expect(f.store.get('saved')).toMatchObject({ card: undefined, question: 'typed' })
+    })
+
+    it('leaves the focus to the tab', async () => {
+      // The test DOM has no layout, and only a card on the screen takes the focus.
+      vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList)
+      const opener = document.body.appendChild(document.createElement('button'))
+      onTestFinished(() => opener.remove())
+      opener.focus()
+      setPhone(true)
+      mount()
+      openSaved()
+      await waitFor(() => expect(screen.getByTestId('side-chat-editor')).toContainElement(document.activeElement as HTMLElement))
+      screen.getByTestId('side-chat-open-tab').focus()
+      await openInTab(true)
+      expect(screen.queryByTestId('side-chat-floating')).not.toBeInTheDocument()
+      expect(opener).not.toHaveFocus()
+    })
+
+    it('leaves the card of a desktop beside the tab', async () => {
+      mount()
+      openSaved()
+      await openInTab(true)
+      expect(screen.getByTestId('side-chat-floating')).toBeInTheDocument()
+    })
+  })
+
   it('does not close on a press outside', () => {
     mount()
     open()
@@ -364,12 +487,14 @@ describe('SideChatFloatingLayer', () => {
         <PreferencesProvider>
           <DraftCommentsContext.Provider value={fakeDraftCommentsStore()}>
             <AvailableProvidersContext.Provider value={sideChatProviders(undefined)}>
-              <SideChatsContext.Provider value={f.store}>
-                <Show when={dialogOpen()}>
-                  <PreviousAttemptDialog agentId="source" agentTitle="Planner" workerId="worker" onClose={() => setDialogOpen(false)} />
-                </Show>
-                <SideChatFloatingLayer phone={false} />
-              </SideChatsContext.Provider>
+              <SideChatHostContext.Provider value={host}>
+                <SideChatsContext.Provider value={f.store}>
+                  <Show when={dialogOpen()}>
+                    <PreviousAttemptDialog agentId="source" agentTitle="Planner" workerId="worker" onClose={() => setDialogOpen(false)} />
+                  </Show>
+                  <SideChatFloatingLayer phone={false} />
+                </SideChatsContext.Provider>
+              </SideChatHostContext.Provider>
             </AvailableProvidersContext.Provider>
           </DraftCommentsContext.Provider>
         </PreferencesProvider>
@@ -477,6 +602,19 @@ describe('SideChatFloatingLayer', () => {
       fireEvent.click(within(card).getByTestId('draft-comment-cancel'))
       fireEvent.click(within(card).getByTestId('draft-comment-discard'))
       await waitFor(() => expect(within(card).getByTestId('side-chat-editor')).toHaveTextContent('And then?'))
+    })
+
+    it('closes the dialog and takes the card away when the chat opens in the tab, which the dialog makes inert', async () => {
+      const dialog = await mountDialog()
+      f.store.openSaved('worker', 'saved', { kind: 'floating', anchor: undefined, dialog })
+      f.openWatches()[0]!.handlers.onEvent(sideChatSnapshot('saved', codeSource, { id: 't', answer: 'One.' }))
+      f.store.setQuestion('saved', 'typed')
+      expect(dialog).toContainElement(screen.getByTestId('side-chat-floating'))
+      host.openInTab.mockResolvedValue(true)
+      fireEvent.click(screen.getByTestId('side-chat-open-tab'))
+      await waitFor(() => expect(dialog).not.toBeInTheDocument())
+      expect(screen.queryByTestId('side-chat-floating')).not.toBeInTheDocument()
+      expect(f.store.get('saved')).toMatchObject({ card: undefined, question: 'typed' })
     })
   })
 })

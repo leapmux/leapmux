@@ -62,8 +62,9 @@ optional fields of an item are "path", "kind", "title", "summary", "mediaType",
 and "fileName".
 
 --artifact moves an artifact that exists into the group, with all its versions. It
-works with and without paths. The artifact keeps its file name, or takes the path
-after "=".`,
+works with and without paths. The artifact takes the path after "=". Without a
+path, it takes its file name, or its title when it has no file name. When the group
+already has that name, the artifact gets a number, such as "screenshot-2.png".`,
 		Examples: []cli.Example{
 			{Command: `leapmux artifact group publish --title "Checkout verification" ./results`},
 			{Command: `leapmux artifact group publish --title "Release notes" notes.md screenshots --exclude "*.tmp" --json`},
@@ -144,8 +145,8 @@ where "leapmux artifact publish" runs. It refuses --hub, --ssh, and
 
 func addGroupInputFlags(fs *pflag.FlagSet) {
 	fs.String("manifest", "", "path of a JSON manifest that lists the artifacts, or \"-\" for standard input")
-	fs.StringSlice("exclude", nil, "skip each file and directory that matches this pattern, such as \"*.log\" (repeatable or comma-separated)")
-	fs.StringArray("artifact", nil, "move this artifact into the group: a full artifact ID, or <id>=<path in the group> (repeatable)")
+	fs.StringSlice("exclude", nil, "skip each file and directory that matches this pattern, such as \"*.log\"; comma-separated patterns also work")
+	fs.StringArray("artifact", nil, "move this artifact into the group: a full artifact ID, or <id>=<path in the group>")
 	for _, flag := range []string{"manifest", "exclude", "artifact"} {
 		cli.SetFlagGroup(fs, flag, "Input")
 	}

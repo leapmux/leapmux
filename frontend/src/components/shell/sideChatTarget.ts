@@ -3,14 +3,17 @@ import type { SelectionSource } from '~/components/common/selectionDestination'
 import type { TargetAgentChoice } from '~/components/review/TargetAgentPicker'
 import type { AvailableAgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AgentTab, Tab } from '~/stores/tab.types'
-import { pluginFor } from '~/components/chat/providers/registry'
-import { effectiveCurrent, OPTION_ID_EFFORT, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
+import { effectiveCurrent, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { sortAgentProvidersByName } from '~/lib/agentProviders'
 import { getMruProviders } from '~/lib/mruAgentProviders'
+import { agentTabTitle } from '~/stores/tab.helpers'
+import { effortOptionId } from './agentChoices'
 import { onCheckoutOf, rankSourceAgent, withSourceAgent } from './selectionDestination'
+
+export const NO_SIDE_CHAT_AGENT = 'No agent on this Worker can answer side chats.'
 
 /** What answers a question. */
 export interface SideChatSettings {
@@ -22,15 +25,12 @@ export interface SideChatSettings {
 /** An agent that a side chat can be about. */
 export interface SideChatAgent extends TargetAgentChoice {
   workerId: string
+  /** The folders that the agent works in beside its own. */
+  additionalDirs: readonly string[]
   /** The provider of the agent can answer. Otherwise another one on its Worker does. */
   answers: boolean
   /** What answers without a choice of the user. Undefined until the Worker listed its providers. */
   settings: SideChatSettings | undefined
-}
-
-/** The option that holds the effort of a provider. */
-export function effortOptionId(provider: AgentProvider): string {
-  return pluginFor(provider)?.configuration?.effortGroupKey ?? OPTION_ID_EFFORT
 }
 
 export interface SideChatAgentRequest {
@@ -52,6 +52,10 @@ export interface SideChatAgents {
   agents: (request: SideChatAgentRequest) => SideChatAgent[]
   /** The automatic choice. It never leaves the Worker of the source, or for a follow-up the Worker of the chat. */
   resolve: (request: SideChatAgentRequest) => SideChatAgent | undefined
+  /** Why nobody can ask in the active workspace, whoever answers. */
+  workspaceRefusal: () => string | undefined
+  /** Why the chosen provider cannot answer on a Worker. Undefined also while nobody knows. */
+  settingsRefusal: (workerId: string, settings: SideChatSettings) => string | undefined
 }
 
 /** Chooses the agent that a side chat is about. The agent needs no writable composer, because its transcript gets nothing. */
@@ -63,6 +67,7 @@ export function createSideChatAgents(deps: SourceAgentRankDeps & {
   branchLabel: (workerId: string, workingDir: string) => string
   /** What the Worker offers. Undefined until something asked it. */
   providers: (workerId: string) => readonly AvailableAgentProvider[] | undefined
+  isWorkspaceArchived: () => boolean
 }): SideChatAgents {
   const offered = (workerId: string) => deps.providers(workerId)?.filter(record => record.supportsSideQuestion)
   const ownAnswers = (tab: SideChatSubject) => tab.supportsSideQuestion === true
@@ -91,10 +96,11 @@ export function createSideChatAgents(deps: SourceAgentRankDeps & {
   const describe = (tab: AgentTab): SideChatAgent => ({
     agentId: tab.id,
     workerId: tab.workerId ?? '',
-    title: tab.title?.trim() || agentProviderLabel(tab.agentProvider),
+    title: agentTabTitle(tab),
     agentProvider: tab.agentProvider ?? AgentProvider.UNSPECIFIED,
     branchLabel: deps.branchLabel(tab.workerId ?? '', tab.workingDir ?? ''),
     workingDir: tab.workingDir ?? '',
+    additionalDirs: tab.additionalDirs ?? [],
     isBusy: deps.isBusy(tab.id),
     answers: ownAnswers(tab),
     settings: settingsOf(tab),
@@ -115,5 +121,10 @@ export function createSideChatAgents(deps: SourceAgentRankDeps & {
         ?? candidates.find(tab => !source?.workerId || tab.workerId === source.workerId)
       return target && describe(target)
     },
+    // The Worker refuses a question about an agent of an archived workspace.
+    workspaceRefusal: () => deps.isWorkspaceArchived() ? 'Unarchive this workspace to ask.' : undefined,
+    settingsRefusal: (workerId, { provider }) => offered(workerId)?.some(record => record.provider === provider) === false
+      ? `${agentProviderLabel(provider)} cannot answer on this Worker.`
+      : undefined,
   }
 }

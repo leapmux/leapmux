@@ -461,8 +461,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
                 // Prevent <button role="tab"> from stealing DOM focus away from
                 // xterm.textarea or the composer right after fine-pointer
                 // pointerdown activates an Agent or Terminal tab. Keep native
-                // focus on File/Browser/Artifact/Usage tabs so clicking them
-                // moves focus out of sidebar inputs and supports keyboard strip nav.
+                // focus on every other tab so clicking it moves focus out of
+                // sidebar inputs and supports keyboard strip nav.
                 const t = tab().type
                 if (
                   surface.activateOnPointerDown

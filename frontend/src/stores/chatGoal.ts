@@ -92,7 +92,7 @@ export interface GoalSurface {
  * Supported actions alone cannot determine whether there is a goal to display.
  * A read-only goal still needs a surface.
  * An empty surface without Set would offer no route to a first goal.
- * Both surface builders use this shared rule.
+ * `goalSurfaceOf` applies this rule for both hosts of a goal.
  */
 export function hasGoalSurface(surface: GoalSurface): boolean {
   return surface.current !== undefined || surface.actions.includes('set')
@@ -273,7 +273,7 @@ export function goalActionState(
  * That empty card can offer the route to a first goal.
  *
  * The caller supplies the surface that the section renders.
- * The surface builders use hasGoalSurface to omit a card with no goal and no Set capability.
+ * `goalSurfaceOf` uses hasGoalSurface to omit a card with no goal and no Set capability.
  * This rule belongs beside the goal model because the goal can keep an empty to-do section visible.
  */
 export function shouldShowGoalsAndTodosSection(

@@ -3,7 +3,7 @@ title: "Perguntar em um chat paralelo"
 description: "Pergunte a um agente de programação à margem da conversa, veja como ele encontrou a resposta, escolha o modelo e encontre a pergunta novamente."
 type: docs
 weight: 3
-source_blob: 299b9e3f43c90cffe122a0fb62f5805f77ce52fe
+source_blob: 132a2102659fe54b62fe9965b04a3064af097272
 ---
 
 Um chat paralelo responde a uma pergunta sem alterar a conversa. O agente continua o turno, e a sua pergunta e a resposta ficam fora do histórico da conversa e da fila de entrada dele.
@@ -28,7 +28,7 @@ Abaixo de cada resposta, você encontra estes botões:
 
 Enquanto o chat paralelo trabalha, o cartão mostra o que ele faz no momento, como o arquivo que está lendo. Um botão acima da resposta indica o número de etapas, como **3 steps**. Clique nele para ver os raciocínios, as observações e cada arquivo que o chat paralelo leu. Se houver um número muito grande de etapas, o Worker deixa de salvá-las, e o cartão informa isso. As etapas ficam no chat paralelo pelo mesmo tempo que a resposta. Os botões abaixo da resposta usam somente a resposta.
 
-Um clique fora do cartão não fecha o cartão. Recarregar a página fecha todos os cartões, e um novo `/btw` substitui o cartão acima do composer. Você encontra esses chats paralelos novamente na aba **Side Chats**. Para mover um cartão flutuante, arraste o título dele; para redimensioná-lo, arraste uma borda ou um canto. Gire a roda do mouse sobre o título para tornar o cartão transparente, até o mínimo de 20% de opacidade. A resposta continua mesmo que você feche o cartão, mude de aba ou recarregue a página.
+Um clique fora do cartão não fecha o cartão. Recarregar a página fecha todos os cartões, e um novo `/btw` substitui o cartão acima do composer. Você encontra esses chats paralelos novamente na aba **Side Chats**. Para mover um cartão flutuante, arraste o título dele; para redimensioná-lo, arraste uma borda ou um canto. Gire a roda do mouse sobre o título para tornar o cartão transparente, até o mínimo de 20% de opacidade. A resposta continua mesmo que você feche o cartão, mude de aba ou recarregue a página. Quando o LeapMux é encerrado na máquina do agente, a resposta para. Clique em **Retry** para fazer a pergunta novamente.
 
 ## Encontrar um chat paralelo novamente {#find-a-side-chat-again}
 
@@ -46,7 +46,7 @@ Os dois menus ao lado de **About:** permitem escolher o modelo e o nível de esf
 
 - Você pode escolher outro agente em **About:**. Uma pergunta de acompanhamento precisa de um agente no Worker que guarda o chat paralelo.
 - Um agente em um Worker diferente daquele em que está o arquivo recebe o texto selecionado, mas não as linhas ao redor dele.
-- O Hermes não pode responder, porque roda em um gateway compartilhado, e não em uma sessão própria. Para uma pergunta sobre um agente do Hermes, o LeapMux escolhe outro agente de programação na mesma máquina.
+- O Hermes não pode responder, porque roda em um gateway compartilhado, e não em uma sessão própria. Para uma pergunta sobre um agente do Hermes, o aplicativo escolhe outro agente de programação na mesma máquina. Na linha de comando, escolha um com `--provider`.
 - Um chat paralelo pode ter no máximo 50 perguntas, e um Worker responde a no máximo quatro perguntas ao mesmo tempo.
 
 Na linha de comando, o proprietário do Worker pode rodar `leapmux agent btw <agent> "<question>"`. `--provider`, `--model` e `--effort` permitem escolher o agente de programação, o modelo e o nível de esforço da resposta.

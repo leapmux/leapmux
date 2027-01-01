@@ -1,7 +1,5 @@
 import type { ReviewCommentAnchor } from '~/generated/proto/leapmux/v1/git_pb'
-import { sameResolvedFilePath } from '~/lib/draftCommentFileAnchor'
-
-type AnchorCase = ReviewCommentAnchor['target']['case']
+import { extractFileAnchor, sameResolvedFilePath } from '~/lib/draftCommentFileAnchor'
 
 /** What a jump shows: a draft comment, or a side chat with a card in its file. */
 export interface ReviewJumpTarget {
@@ -24,13 +22,18 @@ export interface ReviewJump extends FileReviewJump {
 
 /** The jump when it goes to a file, and to this one. */
 export function reviewJumpToFile(jump: ReviewJump | undefined, workerId: string, filePath: string): FileReviewJump | undefined {
-  const anchorCase: AnchorCase = jump?.target.anchor?.target.case
   if (!jump || jump.workerId !== workerId
     || (jump.resolvedFilePath && !sameResolvedFilePath(jump.resolvedFilePath, filePath))
-    || (anchorCase !== 'fileDiff' && anchorCase !== 'fileLines' && anchorCase !== 'fileQuote')) {
+    || !extractFileAnchor(jump.target)) {
     return undefined
   }
   return { target: jump.target, nonce: jump.nonce }
+}
+
+/** Ends a jump after its view showed the place. */
+export function endReviewJump(jump: ReviewJump | undefined, onConsumed: ((nonce: number) => void) | undefined): void {
+  if (jump)
+    onConsumed?.(jump.nonce)
 }
 
 /** The comment that a jump shows in the transcript of this agent. */

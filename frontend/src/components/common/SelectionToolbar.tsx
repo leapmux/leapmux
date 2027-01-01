@@ -71,6 +71,7 @@ export function createSelectionToolbar(opts: {
   }
 
   const showAt = (target: ToolbarPlacementTarget) => {
+    cancelClampFrame()
     setInView(true)
     setPosition(computeClampedPosition(target))
     setVisible(true)
@@ -98,14 +99,20 @@ export function createSelectionToolbar(opts: {
       setPosition(computeClampedPosition(target, element))
   }
 
-  /** Place the toolbar again in the next frame, once for any number of calls before it. */
+  const hide = () => {
+    cancelFrames()
+    setVisible(false)
+  }
+
+  /** Place the visible toolbar again in the next frame, once for any number of calls before it. */
   const scheduleReposition = () => {
+    if (!untrack(visible))
+      return
     if (repositionFrame !== undefined)
       cancelAnimationFrame(repositionFrame)
     repositionFrame = requestAnimationFrame(() => {
       repositionFrame = undefined
-      if (untrack(visible))
-        reposition()
+      reposition()
     })
   }
 
@@ -137,10 +144,8 @@ export function createSelectionToolbar(opts: {
     inView,
     position,
     showAt,
-    hide: () => setVisible(false),
+    hide,
     scheduleReposition,
-    cancelClampFrame,
-    cancelFrames,
     element: () => element,
     setElement: (next: HTMLDivElement) => { element = next },
     contains: (node: Node | null) => element?.contains(node) === true,

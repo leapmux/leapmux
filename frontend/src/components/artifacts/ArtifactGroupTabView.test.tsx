@@ -1,5 +1,6 @@
 import type { ArtifactGroupLeafSelection } from './artifactGroupData'
 import type { ArtifactGroupTabViewProps } from './ArtifactGroupTabView'
+import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { ArtifactGroupHistoryHandle } from '~/stores/navigationHistory.types'
 import type { ArtifactGroupLeafTarget } from '~/stores/tabMetadata.store'
 import type { FakeGroupFiles } from '~/test-support/artifactGroupTree'
@@ -10,7 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { stubElementBox } from '~/components/chat/markdownToc/markdownToc.test-support'
+import { PreferencesProvider } from '~/context/PreferencesContext'
 import { ArtifactChartShape, ArtifactChartSnapshotSchema, ArtifactKind, ArtifactRepresentation, GetArtifactGroupTreeResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ReviewCommentAnchorSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import * as artifactHtmlWorker from '~/lib/artifactHtmlWorkerClient'
 import { KEY_ARTIFACT_GROUP_TREE_WIDTH, localStorageGet, localStorageRemove, localStorageSet } from '~/lib/browserStorage'
@@ -19,8 +22,10 @@ import * as fileDownload from '~/lib/fileDownload'
 import { MARKDOWN_ANCHOR_TARGET_ATTRIBUTE } from '~/lib/linkFragments'
 import { getContext, setContext } from '~/lib/shortcuts/context'
 import * as systemInfo from '~/lib/systemInfo'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { fakeArtifactGroupWorker, fakeArtifactId, fakeGroupId } from '~/test-support/artifactGroupTree'
 import { deferred } from '~/test-support/async'
+import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { installControllableIntersectionObserver, removeControllableIntersectionObserver, revealObservedElements } from '~/test-support/intersectionObserverStub'
 import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
@@ -860,6 +865,37 @@ describe('ArtifactGroupTabView', () => {
       expect(screen.queryByRole('tree')).not.toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Gallery' }))
       expect(screen.getByRole('button', { name: '3 Images' })).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    it('keeps the unsaved comment of each artifact apart', async () => {
+      fakeArtifactGroupWorker({ files: FILES })
+      const store = fakeDraftCommentsStore()
+      const mount = () => render(() => (
+        <PreferencesProvider>
+          <DraftCommentsContext.Provider value={store}>
+            <ArtifactGroupTabView tabId={TAB_ID} workerId={workerId} workspaceId="workspace-1" address={groupAddress()} visible />
+          </DraftCommentsContext.Provider>
+        </PreferencesProvider>
+      ))
+      const commentOn = (path: string) => store.unsavedComments.acquire<SelectionCommentTarget>({ kind: 'new', tabId: TAB_ID, subject: fakeArtifactId(path) })
+      const first = mount()
+      await overview()
+      fireEvent.click(leafCard('summary.md'))
+      await screen.findByText('Audit result')
+      commentOn('summary.md').open({
+        anchor: create(ReviewCommentAnchorSchema, { target: { case: 'artifact', value: { artifactId: fakeArtifactId('summary.md'), artifactOrdinal: 2n, quoteExact: 'Audit result' } } }),
+        quotedHunk: 'Audit result',
+      } as SelectionCommentTarget, { body: 'Name the audit.' })
+      await waitFor(() => expect(screen.getByTestId('draft-comment-editor')).toHaveTextContent('Name the audit.'))
+      first.unmount()
+
+      mount()
+      await waitFor(() => expect(screen.getByTestId('draft-comment-editor')).toHaveTextContent('Name the audit.'))
+      fireEvent.click(treeItem('timings.csv').firstElementChild!)
+      await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('timings-csv-v1'))
+      expect(screen.queryByTestId('draft-comment-editor')).not.toBeInTheDocument()
+      fireEvent.click(treeItem('summary.md').firstElementChild!)
+      await waitFor(() => expect(screen.getByTestId('draft-comment-editor')).toHaveTextContent('Name the audit.'))
     })
 
     it('returns to the overview when the artifact is gone in the meantime', async () => {

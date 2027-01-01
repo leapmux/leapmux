@@ -822,10 +822,10 @@ func (b *PrivateEventsBus) PublishReviewChanged(owner userid.UserID, repoRoot, b
 }
 
 // PublishSideChatChanged tells the apps of the owner that a side chat changed or went away.
-func (b *PrivateEventsBus) PublishSideChatChanged(owner userid.UserID, chatID, workspaceID string, deleted bool) {
+func (b *PrivateEventsBus) PublishSideChatChanged(owner userid.UserID, chatID, workspaceID string) {
 	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_SideChatChanged{
-			SideChatChanged: &leapmuxv1.SideChatChanged{ChatId: chatID, WorkspaceId: workspaceID, Deleted: deleted},
+			SideChatChanged: &leapmuxv1.SideChatChanged{ChatId: chatID, WorkspaceId: workspaceID},
 		},
 	})
 }

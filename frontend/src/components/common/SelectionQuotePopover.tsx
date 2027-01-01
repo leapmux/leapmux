@@ -81,8 +81,6 @@ export interface SelectedLineExcerpt {
   getText: () => string
   language: string
   anchorRect: () => DOMRect | null
-  /** The place of all selected lines. `anchorRect` is the last one only. */
-  linesRect?: (() => DOMRect | undefined) | undefined
   /** True when a capture-phase `mousedown` path inside the wrapper should keep the line selection alive (e.g. gutter Shift+clicks). */
   preserveOnMouseDown?: ((path: readonly EventTarget[]) => boolean) | undefined
   onClear?: (() => void) | undefined
@@ -275,17 +273,16 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     onClear?.()
   }
 
-  const cancelScheduledFrames = () => {
+  const cancelSelectionFrame = () => {
     if (selectionFrame !== undefined) {
       cancelAnimationFrame(selectionFrame)
       selectionFrame = undefined
     }
-    toolbar.cancelFrames()
   }
 
   createEffect(() => {
     if (props.active === false) {
-      cancelScheduledFrames()
+      cancelSelectionFrame()
       hidePopover()
       setSelectionActive(false)
     }
@@ -333,12 +330,9 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     // Shadow DOM gutter Shift+clicks survive between pointerdown and pointerup.
     if (untrack(activeSource) === 'lines')
       return
-    // Keep the popover open while pressing one of its buttons,
-    // and prevent the browser from clearing the text selection before click fires.
-    if (toolbar.contains(e.target as Node)) {
-      e.preventDefault()
+    // Keep the popover open while pressing one of its buttons.
+    if (toolbar.contains(e.target as Node))
       return
-    }
     hidePopover()
   }
 
@@ -355,14 +349,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
    * gives the point where it ended (see TextAnchor).
    */
   const scheduleShowForSelection = (pointer?: { x: number, y: number }) => {
-    if (selectionFrame !== undefined) {
-      cancelAnimationFrame(selectionFrame)
-      selectionFrame = undefined
-    }
-    // Preserve `showAt`'s `clampFrame` while `'lines'` owns the popover so a
-    // trailing `mouseup` after Pierre's `pointerup` cannot leave it unclamped.
-    if (untrack(activeSource) !== 'lines')
-      toolbar.cancelClampFrame()
+    cancelSelectionFrame()
     selectionFrame = requestAnimationFrame(() => {
       selectionFrame = undefined
       const active = resolveActiveSelection()
@@ -374,7 +361,6 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         setSelectionActive(false)
         return
       }
-      toolbar.cancelClampFrame()
       if (untrack(activeSource) === 'lines')
         props.selectedLineExcerpt?.onClear?.()
       setElementSelection(undefined)
@@ -411,7 +397,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       hidePopover()
       return
     }
-    cancelScheduledFrames()
+    cancelSelectionFrame()
     setElementSelection(undefined)
     setActiveSource('lines')
     showAt({
@@ -458,11 +444,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         showWarnToast(result.refusal)
       return target !== undefined && commentContext?.()?.start(target) === true
     }
-    const rects = untrack(toolbarTarget)?.rects ?? []
+    // The input holds the ranges of the selection that the action uses. The live selection can be empty by now.
+    const rects = input.kind === 'text' ? clientRectsFromRanges(input.ranges) : untrack(toolbarTarget)?.rects ?? []
     return sideChatContext?.()?.start({
       anchor: target?.anchor,
       excerpt: target?.quotedHunk || excerpt,
-      rect: activeSource() === 'lines' ? props.selectedLineExcerpt?.linesRect?.() ?? boundingBox(rects) : boundingBox(rects),
+      rect: boundingBox(rects),
       element: wrapperRef,
     }) === true
   }
@@ -704,7 +691,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       const quoteContext = props.resolveQuoteContext?.([range])
       if (quoteContext === undefined)
         return
-      cancelScheduledFrames()
+      cancelSelectionFrame()
       observedTextSelection = currentTextSelection()
       setElementSelection({
         source,
@@ -728,7 +715,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       detachTapSelect()
       detachElementSelection()
       selectionRevision++
-      cancelScheduledFrames()
+      cancelSelectionFrame()
       setSelectionActive(false)
     })
   })
@@ -750,11 +737,8 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
             disabledReason: commentContext()?.disabledReason(),
             onStart: event => handleAction('comment', event),
           }}
-          sideChat={sideChatContext?.() && {
-            disabledReason: sideChatContext()?.disabledReason(),
-            agentTitle: sideChatContext()?.agentTitle(),
-            onStart: event => handleAction('side-chat', event),
-          }}
+          sideChat={sideChatContext?.()}
+          onSideChat={event => handleAction('side-chat', event)}
         />
       </SelectionToolbar>
     </div>

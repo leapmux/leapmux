@@ -1,20 +1,24 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { Accessor, Setter } from 'solid-js'
 import type { SideChatWatch, SideChatWatchHandlers } from '~/api/workerRpc'
-import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionSource } from '~/components/common/selectionDestination'
 import type { SideChatAgent, SideChatAgentRequest, SideChatAgents, SideChatSettings } from '~/components/shell/sideChatTarget'
-import type { AgentChatMessage, AskSideChatRequestSchema, ListSideChatStepsResponse, SideChat, SideChatEvent, SideChatSource, SideChatTurn } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentChatMessage, AskSideChatRequestSchema, ListSideChatStepsResponse, SideChat, SideChatEvent, SideChatSource, SideChatTextDelta, SideChatTurn } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { UnsavedComment } from '~/stores/unsavedComments'
 import { Code } from '@connectrpc/connect'
-import { createSignal, onCleanup, untrack } from 'solid-js'
+import { createMemo, createRoot, createSignal, onCleanup, untrack, useContext } from 'solid-js'
+import { NO_SIDE_CHAT_AGENT } from '~/components/shell/sideChatTarget'
+import { sideChatAnchor } from '~/components/sidechat/sideChatSource'
 import { SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ChannelError } from '~/lib/channelError'
 import { createStableContext } from '~/lib/createStableContext'
+import { mapWith, mapWithout, setWith, setWithout } from '~/lib/immutableCollections'
 import { createLogger } from '~/lib/logger'
 import { createExponentialBackoff } from '~/lib/retry'
 import { isRefusedInput } from '~/lib/sendAgentInput'
-import { shallowEqual } from '~/lib/shallowEqual'
+import { shallowEqual, shallowEqualArrays } from '~/lib/shallowEqual'
 import { WORKER_STREAM_RECONNECT_BACKOFF } from '~/lib/workerPrivateEvents'
+import { createUnsavedComment } from '~/stores/unsavedComments'
 
 const log = createLogger('sideChats')
 
@@ -86,10 +90,10 @@ export interface SentQuestion {
   repeatsTurn: boolean
 }
 
+/** The answer of a turn on its way to a draft comment. The conversation holds it, so it counts as unsent text. */
 export interface SideChatCommentDraft {
   turnId: string
-  body: string
-  attachments: FileAttachment[]
+  comment: UnsavedComment<true>
 }
 
 export interface SideChatConversation {
@@ -118,7 +122,7 @@ export interface SideChatConversation {
   /** The model and the effort that the user chose for the next question. */
   choice: SideChatSettings | undefined
   sent: SentQuestion | undefined
-  /** Why the last question failed before it had a turn. */
+  /** Why the last question failed before it had a turn, or why the Worker cannot send the chat. */
   failure: string | undefined
   commentDraft: SideChatCommentDraft | undefined
   card: SideChatCard | undefined
@@ -152,13 +156,20 @@ export function hasUnsentText(conversation: SideChatConversation): boolean {
     || conversation.commentDraft !== undefined
 }
 
+/** A chat with a card in the active workspace, without its text, so that text changes no list of cards. */
+export interface ShownSideChat {
+  id: string
+  card: SideChatCard
+  source: SideChatSource | undefined
+}
+
 /** The turn that answers now. */
 export function runningTurn(conversation: SideChatConversation): SideChatTurn | undefined {
   return conversation.chat?.turns.find(turn => turn.state === SideChatTurnState.RUNNING)
 }
 
 function originOf(source: SideChatSource | undefined): SelectionSource {
-  const target = source?.subject.case === 'anchor' ? source.subject.value.target : undefined
+  const target = sideChatAnchor(source)?.target
   return {
     ...(source?.workerId ? { workerId: source.workerId } : {}),
     ...(target?.case === 'chatMessage' ? { agentId: target.value.agentId } : {}),
@@ -168,8 +179,25 @@ function originOf(source: SideChatSource | undefined): SelectionSource {
   }
 }
 
-function applyDelta(chat: SideChat, turnId: string, text: string): SideChat {
-  return { ...chat, turns: chat.turns.map(turn => turn.id === turnId ? { ...turn, answer: turn.answer + text } : turn) }
+/** Where the chat started. A chat from the Worker knows only what it is about. */
+export function conversationOrigin(conversation: SideChatConversation): SelectionSource {
+  return conversation.origin ?? originOf(conversation.source)
+}
+
+function applyDelta(chat: SideChat, { turnId, text, replace }: SideChatTextDelta): SideChat {
+  return { ...chat, turns: chat.turns.map(turn => turn.id === turnId ? { ...turn, answer: replace ? text : turn.answer + text } : turn) }
+}
+
+/**
+ * Puts a step in its place. The Worker sends a newer form of an earlier step with the same `seq`, and a new watch sends
+ * each step again. Returns the same array when nothing changes.
+ */
+function withStep(steps: readonly AgentChatMessage[], step: AgentChatMessage): readonly AgentChatMessage[] {
+  const at = steps.findLastIndex(({ seq }) => seq <= step.seq)
+  const known = steps[at]
+  if (known?.seq !== step.seq)
+    return steps.toSpliced(at + 1, 0, step)
+  return step.supplementalRevision > known.supplementalRevision ? steps.with(at, step) : steps
 }
 
 function sameSettings(a: SideChatSettings, b: SideChatSettings) {
@@ -181,11 +209,40 @@ function sentSettings({ request }: SentQuestion): SideChatSettings | undefined {
 }
 
 interface Entry {
+  /** Each change replaces the whole value, so an `on()` over a part of it needs a memo of that part. */
   get: Accessor<SideChatConversation>
   set: Setter<SideChatConversation>
+  /** The parts that decide which card shows where. They keep still while text changes. */
+  card: Accessor<SideChatCard | undefined>
+  source: Accessor<SideChatSource | undefined>
+  /** The saved steps of each ended turn that somebody opened. */
+  steps: Map<string, Promise<readonly AgentChatMessage[]>>
+  /** Ends with the entry. */
+  signal: AbortSignal
+  dispose: () => void
   /** The views without a card that show the chat, such as the detail of the Side Chats tab. */
   observers: number
   watch: SideChatWatch | undefined
+}
+
+/** The root keeps the memos alive, because an effect can add an entry and run again. */
+function createEntry(conversation: SideChatConversation): Entry {
+  return createRoot((dispose) => {
+    const [get, set] = createSignal(conversation)
+    const lifetime = new AbortController()
+    onCleanup(() => lifetime.abort())
+    return {
+      get,
+      set,
+      card: createMemo(() => get().card),
+      source: createMemo(() => get().source),
+      steps: new Map(),
+      signal: lifetime.signal,
+      dispose,
+      observers: 0,
+      watch: undefined,
+    }
+  })
 }
 
 /**
@@ -208,8 +265,7 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
   }
 
   function add(conversation: SideChatConversation) {
-    const [get, set] = createSignal(conversation)
-    setEntries(previous => new Map(previous).set(conversation.id, { get, set, observers: 0, watch: undefined }))
+    setEntries(previous => mapWith(previous, conversation.id, createEntry(conversation)))
   }
 
   function endWatch(id: string) {
@@ -220,13 +276,12 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
       current.watch = undefined
   }
 
+  /** Forgets a conversation with its unsent text. */
   function drop(id: string) {
+    const current = entry(id)
     endWatch(id)
-    setEntries((previous) => {
-      const next = new Map(previous)
-      next.delete(id)
-      return next
-    })
+    setEntries(previous => mapWithout(previous, id))
+    current?.dispose()
   }
 
   /** Forgets a conversation that nothing shows, unless text of the user would be lost. */
@@ -276,12 +331,12 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     else if (event.event.case === 'step' && event.event.value.message) {
       const { turnId, message } = event.event.value
       const known = conversation.steps?.turnId === turnId ? conversation.steps.messages : []
-      // A new watch sends the steps from the first one again.
-      if (message.seq > (known.at(-1)?.seq ?? 0n))
-        patch(id, { steps: { turnId, messages: [...known, message] } })
+      const messages = withStep(known, message)
+      if (messages !== known)
+        patch(id, { steps: { turnId, messages } })
     }
     else if (event.event.case === 'textDelta' && conversation.chat) {
-      patch(id, { chat: applyDelta(conversation.chat, event.event.value.turnId, event.event.value.text) })
+      patch(id, { chat: applyDelta(conversation.chat, event.event.value) })
     }
   }
 
@@ -309,6 +364,11 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
           onDeleted(id)
           return
         }
+        // The Worker cannot fit the chat into a message, and the next watch ends in the same way.
+        if (error instanceof ChannelError && error.source === 'stream' && error.code === Code.ResourceExhausted) {
+          patch(id, { failure: error.message })
+          return
+        }
         log.debug('side chat watch ended', { chatId: id, error })
         if (error instanceof ChannelError && error.fatal)
           return
@@ -319,7 +379,7 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
   }
 
   const agentRequest = (conversation: SideChatConversation): SideChatAgentRequest => ({
-    source: conversation.origin ?? originOf(conversation.source),
+    source: conversationOrigin(conversation),
     ...(conversation.saved ? { chatWorkerId: conversation.workerId } : {}),
     lastAgentId: conversation.chat?.turns.at(-1)?.agentId,
   })
@@ -357,6 +417,19 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     return (sent ? sentSettings(sent) : conversation.choice) ?? repeated ?? agent?.settings
   }
 
+  /** Why the next question cannot go out. An empty text and an answer that still runs are no reason here. */
+  function askRefusal(id: string): string | undefined {
+    const refusal = deps.agents.workspaceRefusal()
+    if (refusal)
+      return refusal
+    const agent = target(id)
+    // The source can be on another Worker, and then only the user chooses an agent of the Worker that holds the chat.
+    if (!agent)
+      return agents(id).length > 0 ? 'Choose an agent first.' : NO_SIDE_CHAT_AGENT
+    const chosen = settings(id)
+    return chosen ? deps.agents.settingsRefusal(agent.workerId, chosen) : 'The Worker did not list its agents yet.'
+  }
+
   /** What the request says about the settings. The Worker knows the ones of the agent itself. */
   function requestedSettings(id: string, agent: SideChatAgent): Pick<SentQuestion['request'], 'provider' | 'options'> {
     const wanted = untrack(() => settings(id))
@@ -378,6 +451,8 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
       if (isCurrent())
         patch(id, { sent: { ...sent, state: 'accepted' } })
       ensureWatch(id)
+      // Nothing shows the chat any more, and the Worker holds its text now.
+      dropUnused(id)
     }
     try {
       await deps.ask(sent.workerId, sent.request)
@@ -408,8 +483,7 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     if (!conversation || conversation.sent || conversation.deleted || !text || runningTurn(conversation))
       return false
     const agent = untrack(() => target(id))
-    // Without settings, the Worker did not list yet which provider can answer.
-    if (!agent || untrack(() => settings(id)) === undefined)
+    if (!agent || untrack(() => askRefusal(id)) !== undefined)
       return false
     const workerId = conversation.workerId ?? agent.workerId
     const sent: SentQuestion = {
@@ -460,12 +534,6 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     }
   }
 
-  /** Forgets a conversation with its unsent text. */
-  function remove(id: string) {
-    if (entry(id))
-      drop(id)
-  }
-
   /** Takes the card away with its unsent text. It never stops an answer. */
   function close(id: string) {
     const current = entry(id)
@@ -473,6 +541,21 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
       return
     patch(id, { card: undefined, question: '', sent: undefined, failure: undefined, commentDraft: undefined, discard: undefined })
     dropUnused(id)
+  }
+
+  /** Takes the card away, and leaves the unsent text for another place that shows the chat. */
+  function releaseCard(id: string) {
+    patch(id, { card: undefined })
+    dropUnused(id)
+  }
+
+  /** Closes each card that `isEnded` accepts, with its unsent text. */
+  function closeCards(isEnded: (card: SideChatCard) => boolean) {
+    for (const [id, item] of untrack(entries)) {
+      const card = untrack(item.card)
+      if (card && isEnded(card))
+        close(id)
+    }
   }
 
   /** Runs `action` at once, or after the user agreed to lose the unsent text. Returns whether it ran. */
@@ -594,25 +677,60 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     }
   }
 
-  const shown = (): SideChatConversation[] => {
+  const shown = (): ShownSideChat[] => {
     const workspaceId = deps.workspaceId()
-    return [...entries().values()].map(item => item.get()).filter(item => item.card?.workspaceId === workspaceId)
+    return [...entries()].flatMap(([id, item]) => {
+      const card = item.card()
+      return card?.workspaceId === workspaceId ? [{ id, card, source: item.source() }] : []
+    })
   }
 
+  /** Every workspace with a card. */
+  const cardWorkspaceIds = createMemo<string[]>(() =>
+    [...new Set([...entries().values()].flatMap(item => item.card()?.workspaceId ?? []))], [], { equals: shallowEqualArrays })
+
   /** The chat above the composer of an agent. */
-  function forComposer(agentId: string): SideChatConversation | undefined {
-    return shown().find(({ card }) => card?.placement.kind === 'composer' && card.placement.agentId === agentId)
+  function forComposer(agentId: string): ShownSideChat | undefined {
+    return shown().find(({ card }) => card.placement.kind === 'composer' && card.placement.agentId === agentId)
   }
 
   /** The chats with a card between the lines of a file that `matches` accepts. */
-  function forFile(workerId: string, matches: (source: SideChatSource) => boolean): SideChatConversation[] {
+  function forFile(workerId: string, matches: (source: SideChatSource) => boolean): ShownSideChat[] {
     return shown().filter(({ card, source }) =>
-      card?.placement.kind === 'code' && source !== undefined && source.workerId === workerId && matches(source))
+      card.placement.kind === 'code' && source !== undefined && source.workerId === workerId && matches(source))
   }
 
   /** The chats with a floating card, the lowest one first. */
-  function floating(): SideChatConversation[] {
-    return shown().filter(({ card }) => card?.placement.kind === 'floating').sort((a, b) => a.card!.order - b.card!.order)
+  function floating(): ShownSideChat[] {
+    return shown().filter(({ card }) => card.placement.kind === 'floating').sort((a, b) => a.card.order - b.card.order)
+  }
+
+  async function readSteps(workerId: string, chatId: string, turnId: string, signal: AbortSignal): Promise<readonly AgentChatMessage[]> {
+    const messages: AgentChatMessage[] = []
+    for (let more = true; more;) {
+      const page = await deps.steps(workerId, { chatId, turnId, afterOrdinal: Number(messages.at(-1)?.seq ?? 0n) }, signal)
+      messages.push(...page.messages)
+      more = page.hasMore && page.messages.length > 0 && !signal.aborted
+    }
+    return messages
+  }
+
+  /**
+   * Every saved step of an ended turn, in order. The steps of such a turn never change, so each copy of a card shares
+   * one load, also a copy that the layout builds again. A load that failed starts again with the next call.
+   */
+  function loadSteps(id: string, turnId: string): Promise<readonly AgentChatMessage[]> {
+    const current = entry(id)
+    const workerId = peek(id)?.workerId
+    if (!current || !workerId)
+      return Promise.resolve([])
+    const known = current.steps.get(turnId)
+    if (known)
+      return known
+    const load = readSteps(workerId, id, turnId, current.signal)
+    current.steps.set(turnId, load)
+    load.catch(() => current.steps.delete(turnId))
+    return load
   }
 
   function patchCard(id: string, change: Partial<SideChatCard>) {
@@ -629,9 +747,8 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
 
   function clearAll() {
     for (const id of untrack(entries).keys())
-      endWatch(id)
+      drop(id)
     backoff.cancelAll()
-    setEntries(new Map())
   }
   onCleanup(clearAll)
 
@@ -645,26 +762,18 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
         patch(id, { choice })
     },
     toggleSteps: (id: string, turnId: string) => {
-      const openSteps = new Set(peek(id)?.openSteps)
-      if (!openSteps.delete(turnId))
-        openSteps.add(turnId)
-      patch(id, { openSteps })
+      const openSteps = peek(id)?.openSteps
+      if (openSteps)
+        patch(id, { openSteps: openSteps.has(turnId) ? setWithout(openSteps, turnId) : setWith(openSteps, turnId) })
     },
-    /** Every saved step of an answer, in order. */
-    loadSteps: async (id: string, turnId: string, signal: AbortSignal): Promise<AgentChatMessage[]> => {
-      const workerId = peek(id)?.workerId
-      const messages: AgentChatMessage[] = []
-      for (let more = workerId !== undefined; more;) {
-        const page = await deps.steps(workerId!, { chatId: id, turnId, afterOrdinal: Number(messages.at(-1)?.seq ?? 0n) }, signal)
-        messages.push(...page.messages)
-        more = page.hasMore && page.messages.length > 0 && !signal.aborted
-      }
-      return messages
-    },
+    loadSteps,
     /** Whether a side chat can be about the agent. */
     acceptsAgent: deps.agents.accepts,
     /** The agent that would answer a new question. */
     resolveAgent: (request: SideChatAgentRequest) => deps.agents.resolve(request),
+    /** Why nobody can ask in the active workspace, whoever answers. */
+    workspaceRefusal: deps.agents.workspaceRefusal,
+    askRefusal,
     open,
     openComposer,
     openSaved,
@@ -674,7 +783,14 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
     askAgain,
     stop,
     close,
-    remove,
+    releaseCard,
+    remove: drop,
+    /** Closes the cards above the composers of agents whose tabs closed. */
+    dropTabs: (tabIds: ReadonlySet<string>) =>
+      closeCards(({ placement }) => placement.kind === 'composer' && tabIds.has(placement.agentId)),
+    cardWorkspaceIds,
+    /** Closes the cards of a deleted workspace. */
+    dropWorkspace: (workspaceId: string) => closeCards(card => card.workspaceId === workspaceId),
     guard,
     /** Closes the card, after the user agreed to lose unsent text. */
     requestClose: (id: string) => guard(id, () => close(id)),
@@ -691,7 +807,17 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
       if (!peek(id)?.sent)
         patch(id, { agentId })
     },
-    setCommentDraft: (id: string, commentDraft: SideChatCommentDraft | undefined) => patch(id, { commentDraft }),
+    /** Starts a draft comment with the answer of a turn. */
+    startCommentDraft: (id: string, { turnId, body }: { turnId: string, body: string }) => {
+      const comment = createUnsavedComment<true>()
+      comment.open(true, { body })
+      patch(id, { commentDraft: { turnId, comment } })
+    },
+    /** Ends a draft comment. The user can discard it during its save, and start another one, which stays. */
+    endCommentDraft: (id: string, { comment }: SideChatCommentDraft) => {
+      if (peek(id)?.commentDraft?.comment === comment)
+        patch(id, { commentDraft: undefined })
+    },
     collapse: (id: string, collapsed: boolean) => patchCard(id, { collapsed }),
     /** Puts a card above the others. */
     raise: (id: string) => {
@@ -723,3 +849,11 @@ export function createSideChatsStore(deps: SideChatsStoreDeps) {
 export type SideChatsStore = ReturnType<typeof createSideChatsStore>
 
 export const SideChatsContext = createStableContext<SideChatsStore>('stores/sideChats')
+
+/** The store, for a component that exists only together with a side chat. A surface without side chats reads the context. */
+export function useSideChats(): SideChatsStore {
+  const store = useContext(SideChatsContext)
+  if (!store)
+    throw new Error('useSideChats must be used within SideChatsContext.Provider')
+  return store
+}

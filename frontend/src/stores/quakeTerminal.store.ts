@@ -126,6 +126,8 @@ export interface QuakeTerminalDeps {
   focusComposer?: (keyId: string, terminalId: string | undefined) => void
   /** How long the panel takes to retract, so a dispose can wait it out. */
   closeDelayMs: () => number
+  /** The terminal ended, so whatever another store holds for it ends too. A quake terminal is no tab, so no sweep says this. */
+  onTerminalReleased?: (terminalId: string) => void
   /**
    * Whether ONE workspace, by id, can be mutated -- false while it is archived,
    * and false for one that no longer exists.
@@ -230,7 +232,8 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
 
   /**
    * A tab over which the panel of `terminalId` shows, or undefined when the
-   * terminal is no quake terminal of the directory, or its shell is gone.
+   * terminal is no quake terminal of the directory, its shell is gone, or `open`
+   * would refuse the tab because its workspace is archived.
    *
    * This client holds an entry only for a panel that it opened itself. A shell
    * outlives the page and is shared between devices, so the worker answers for
@@ -248,8 +251,9 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
       quakeWorkingDirs: [key.workingDir],
     })
     // The tab can close while the worker answers, so look for it again.
-    return terminals.some(t => t.quake && t.terminalId === terminalId)
-      ? deps.tabForKey(key)
+    const tab = deps.tabForKey(key)
+    return tab && deps.isWorkspaceMutatable(tab.workspaceId) && terminals.some(t => t.quake && t.terminalId === terminalId)
+      ? tab
       : undefined
   }
 
@@ -257,6 +261,7 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
   const releaseTerminal = (terminalId: string) => {
     disposeTerminalInstance(terminalId, { captureScreen: false })
     deps.metadata.remove(terminalId)
+    deps.onTerminalReleased?.(terminalId)
   }
 
   /** Forget one key's entry. The store's only delete. */

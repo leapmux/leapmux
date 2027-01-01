@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"context"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestModelInfoEqual_HiddenFlagRegisters guards that a Hidden-only difference is
@@ -118,4 +121,56 @@ func TestWithObservedValue(t *testing.T) {
 		assert.Equal(t, groups, WithObservedValue(groups, "absent", "low"))
 		assert.Empty(t, WithObservedValue(nil, OptionIDEffort, "low"))
 	})
+}
+
+func TestEffortOffered(t *testing.T) {
+	t.Parallel()
+	const managed, unmanaged = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE
+	var regs []Registration
+	for _, provider := range []leapmuxv1.AgentProvider{managed, unmanaged} {
+		regs = append(regs, Registration{
+			Provider: provider, Plugin: ProviderDefaults{}, Locator: launch.Binaries("fixture"), ManagesEffort: provider == managed,
+			Start: func(context.Context, Options, ProviderServices) (Agent, error) { return nil, nil },
+		})
+	}
+	registry, err := NewRegistry(regs...)
+	require.NoError(t, err)
+
+	levels := func() *leapmuxv1.AvailableOptionGroup {
+		return SelectGroup(OptionIDEffort, EffortGroupLabel, OptionOrderEffort, "", []OptionDef{{Id: "low"}, {Id: "high"}})
+	}
+	models := func(ofBig ...*leapmuxv1.AvailableOptionGroup) *leapmuxv1.AvailableOptionGroup {
+		return SelectGroup(OptionIDModel, ModelGroupLabel, OptionOrderModel, "", []OptionDef{{Id: "big", SubGroups: ofBig}, {Id: "small"}})
+	}
+	perModel := []*leapmuxv1.AvailableOptionGroup{models(levels())}
+	oneList := []*leapmuxv1.AvailableOptionGroup{models(), levels()}
+	for name, tc := range map[string]struct {
+		provider      leapmuxv1.AgentProvider
+		groups        []*leapmuxv1.AvailableOptionGroup
+		model, effort string
+		known, offers bool
+	}{
+		"levels for each model, offered":               {unmanaged, perModel, "big", "high", true, true},
+		"levels for each model, not offered":           {unmanaged, perModel, "big", "max", true, false},
+		"levels for each model, a model without any":   {unmanaged, perModel, "small", "high", true, false},
+		"levels for each model, an unlisted model":     {unmanaged, perModel, "future", "high", false, false},
+		"one list, offered":                            {unmanaged, oneList, "small", "high", true, true},
+		"one list, not offered":                        {unmanaged, oneList, "small", "max", true, false},
+		"one list, an unlisted model":                  {unmanaged, oneList, "future", "high", true, true},
+		"no list":                                      {unmanaged, []*leapmuxv1.AvailableOptionGroup{models()}, "big", "high", false, false},
+		"no catalog":                                   {unmanaged, nil, "big", "high", false, false},
+		"a managed effort, a model without any":        {managed, []*leapmuxv1.AvailableOptionGroup{models()}, "big", "high", true, false},
+		"a managed effort, no catalog":                 {managed, nil, "big", "high", false, false},
+		"a managed effort, the list of another model":  {managed, oneList, "small", "high", true, false},
+		"a managed effort, levels for each model":      {managed, perModel, "big", "low", true, true},
+		"a managed effort, the account default":        {managed, perModel, DefaultModelSentinel, "low", false, false},
+		"an unregistered provider, levels for a model": {leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, perModel, "big", "low", true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			known, offers := registry.EffortOffered(tc.groups, tc.provider, tc.model, tc.effort)
+			assert.Equal(t, tc.known, known, "known")
+			assert.Equal(t, tc.offers, offers, "offered")
+		})
+	}
 }

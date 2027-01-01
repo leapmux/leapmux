@@ -3,7 +3,7 @@ title: "暗号化とデータ"
 description: "LeapMuxがHub、Worker、ブラウザーに保存するデータ、そのうち暗号化するもの、鍵ファイルの保護方法、鍵のローテーション方法を説明します。"
 type: docs
 weight: 4
-source_blob: a6316671d1cdc125a9e3a5416656cc793b7c37d6
+source_blob: 7fc4881b03a9e63333c25204230eb345c296287b
 ---
 
 このページでは、LeapMuxがディスクに保存するデータを一覧で示し、それぞれの保護方法と、Hubの鍵を変更する方法を説明します。Hubを経由して転送されるデータについては、「[信頼モデル](/docs/security/trust-model/)」を参照してください。
@@ -57,7 +57,7 @@ Hubは、パスワードをArgon2idでハッシュ化してから、そのハッ
 | Workerの鍵とHub認証情報 | データディレクトリの`credentials.json` | 暗号化されません。モードは`0600`です。パスワードと同じように扱ってください。 |
 | 登録が完了するまでの間の、同じシークレット | 状態ディレクトリの`pending-registration.json` | 暗号化されません。モードは`0600`です。登録が完了したとき、またはHubが登録を拒否したときに、LeapMuxがこのファイルを削除します。 |
 
-Workerは、最後の質問から30日後にサイドチャットを削除します。
+Workerは、最後の質問から30日後に[サイドチャット](/docs/agents/side-chats/#find-a-side-chat-again)を削除します。
 
 会話、サイドチャット、ターミナルの出力には、ソースコードやパスワードが含まれることがあります。すべてのWorkerで、OSのディスク暗号化を有効にしてください。すべてのWorkerには、アカウントのすべてのワークスペースのタイトルと、共有メモリ全体も保存されます。詳しくは、「[共有メモリとタイトルの保存場所](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)」を参照してください。
 

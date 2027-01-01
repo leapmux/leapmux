@@ -43,7 +43,10 @@ export const TerminalSelectionToolbar: Component<{
   // The text from the time of the selection. A program can draw over the selected rows, and then the terminal
   // holds another text at the same place.
   const [text, setText] = createSignal('')
-  const unsavedComment = useUnsavedComment<{ target: SelectionCommentTarget, rect: DOMRect | undefined }>(draftComments?.unsavedComments, () => `terminal:${props.source.workerId}:${props.source.terminalId}`)
+  const unsavedComment = useUnsavedComment<{ target: SelectionCommentTarget, rect: DOMRect | undefined }>(
+    draftComments?.unsavedComments,
+    () => ({ kind: 'new', tabId: props.source.terminalId }),
+  )
   const pendingComment = () => unsavedComment().target()
 
   const toolbarTarget = () => {
@@ -68,7 +71,9 @@ export const TerminalSelectionToolbar: Component<{
       toolbar.scheduleReposition()
     }
   }
+  let selectionRevision = 0
   const onSelection = () => untrack(() => {
+    selectionRevision++
     setText(terminal.getSelection())
     if (text() && props.enabled)
       show()
@@ -81,23 +86,7 @@ export const TerminalSelectionToolbar: Component<{
     terminal.onRender(() => toolbar.scheduleReposition()),
     terminal.onResize(() => toolbar.scheduleReposition()),
   ]
-  // A primary press starts another selection, or ends this one, and only the end of the press tells which one.
-  // `onSelectionChange` cannot tell it: xterm compares the range with the last one that it reported, which
-  // `clearSelection` does not reset, so it reports nothing when a drag selects the same cells again. Any other
-  // button keeps the selection, and with it the toolbar.
-  const host = untrack(() => props.host)
-  const page = host.ownerDocument
-  const onPress = (event: MouseEvent) => {
-    if (event.button !== 0)
-      return
-    toolbar.hide()
-    // The press can end outside the terminal.
-    page.addEventListener('mouseup', onSelection, { capture: true, once: true })
-  }
-  host.addEventListener('mousedown', onPress, true)
   onCleanup(() => {
-    host.removeEventListener('mousedown', onPress, true)
-    page.removeEventListener('mouseup', onSelection, true)
     for (const listener of listeners)
       listener.dispose()
   })
@@ -133,7 +122,9 @@ export const TerminalSelectionToolbar: Component<{
   const handleAction = (action: SelectionAction) => {
     const selected = text()
     if (action === 'copy') {
-      void copyTextToClipboard(selected).then(finish)
+      const revision = selectionRevision
+      // The user can select other cells before the copy is complete.
+      void copyTextToClipboard(selected).then(copied => finish(copied && revision === selectionRevision))
       return
     }
     finish(destination()?.insert(fenceCode(selected)) === true)
@@ -165,18 +156,13 @@ export const TerminalSelectionToolbar: Component<{
             ? {
                 disabledReason: props.workspaceArchived ? 'Unarchive this workspace to add comments.' : undefined,
                 onStart: () => {
-                  unsavedComment().setTarget({ target: { anchor: anchor(), quotedHunk: text() }, rect: selectionRect() })
+                  unsavedComment().open({ target: { anchor: anchor(), quotedHunk: text() }, rect: selectionRect() })
                   finish(true)
                 },
               }
             : undefined}
-          sideChat={sideChat()
-            ? {
-                disabledReason: sideChat()!.disabledReason(),
-                agentTitle: sideChat()!.agentTitle(),
-                onStart: () => finish(sideChat()!.start({ anchor: anchor(), excerpt: text(), rect: selectionRect(), element: props.host })),
-              }
-            : undefined}
+          sideChat={sideChat()}
+          onSideChat={() => finish(sideChat()?.start({ anchor: anchor(), excerpt: text(), rect: selectionRect(), element: props.host }) === true)}
         />
       </SelectionToolbar>
       <Show when={pendingComment()}>
@@ -188,7 +174,6 @@ export const TerminalSelectionToolbar: Component<{
             pendingTarget={() => pending().target}
             pendingAnchorRect={() => pending().rect}
             onSavePending={saveComment}
-            onCancelPending={() => unsavedComment().close()}
             pendingDraft={unsavedComment()}
             disabled={props.workspaceArchived}
           />

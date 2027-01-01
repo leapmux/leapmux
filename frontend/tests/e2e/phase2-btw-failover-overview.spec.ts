@@ -5,12 +5,15 @@ import { expect } from '@playwright/test'
 import { captureFailoverMedia, captureOverviewMedia, capturePhase2, captureSideChatMedia } from '../../scripts/site-media/phase2'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
+import { chooseInNewTabMenu } from './helpers/browserTabs'
 import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
 import { currentNativeAgent } from './helpers/nativeScenario'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { gitRepositoryWorkingDir } from './helpers/providerWorkingDir'
 import { sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { quotePosixShellArgument } from './helpers/shellArguments'
+import { askSideChat, expectSideChatAnswers, floatingSideChat } from './helpers/sideChats'
+import { selectText } from './helpers/textSelection'
 import { activeWorkspaceId, answerControl, assistantBubbles, chooseSettingsOption, composerEditor, controlButton, PLATFORM_MOD, sendMessage, tabById, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from './helpers/ui'
 import { authenticatedAgentWorkspace } from './helpers/workspace'
 
@@ -64,7 +67,7 @@ sideChatTest('answers /btw without changing the live transcript or waiting for t
     await expect(answer.locator('p')).toHaveText(['It covers a concurrent call to retryInvoice().', 'The invoice ID stays the same.'])
     await expect(answer.locator('code')).toHaveText('retryInvoice()')
     await expect(card.getByTestId('side-chat-question')).toHaveText(uiQuestion)
-    await expect(card.getByTestId('side-chat-turn-meta')).toContainText('s')
+    await expect(card.getByTestId('side-chat-turn-meta')).toHaveText(/ · \d+(?:\.\d+)?m?s$/)
     await expect(card.getByTestId('side-chat-copy')).toBeVisible()
     expect(await transcript(cli, id)).toEqual(before)
     const panel = page.getByTestId('agent-editor-panel')
@@ -257,8 +260,26 @@ failoverTest('replaces a failed agent in its tile and opens Overview and the fil
   await expect(firstPrompt).toBeVisible()
   await expect(history.locator('code')).toHaveText('retryInvoice()')
   await expect(history.locator('[data-chat-input]')).toHaveCount(0)
+
+  // The earlier attempt has no tab, so a side chat about its message leads back to this dialog.
+  await selectText(page, history.locator('code'), 'retryInvoice()')
+  await page.getByTestId('side-chat-selection-button').click()
+  const chat = floatingSideChat(page)
+  await modelScript.queue({ text: 'It retries one invoice.' })
+  await askSideChat(chat, modelScript.prompt('What does this function do?'))
+  await expectSideChatAnswers(chat, ['It retries one invoice.'])
+  await chat.getByTestId('side-chat-close').click()
   await page.keyboard.press('Escape')
   await expect(history).toHaveCount(0)
+  await chooseInNewTabMenu(page, 'menu-open-side-chats')
+  const sideChats = visibleOnly(page.getByTestId('side-chats-tab'))
+  await sideChats.getByTestId('side-chats-row').click()
+  await sideChats.getByTestId('side-chats-show-source').click()
+  await expect(history.locator('code')).toBeInViewport()
+  await page.keyboard.press('Escape')
+  await expect(history).toHaveCount(0)
+  await expect(composerEditor(page), 'the jump selects the tab of the replacement').toBeVisible()
+  await visibleOnly(page.getByTestId('tab')).filter({ hasText: 'Side Chats' }).getByTestId('tab-close').click()
 
   await waitForAgentIdle(page)
   const otherWorkspaceTitle = 'Developer docs'

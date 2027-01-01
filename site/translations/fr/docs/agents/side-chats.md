@@ -3,7 +3,7 @@ title: "Poser une question dans une discussion parallèle"
 description: "Interrogez un agent de programmation en marge de sa conversation, voyez comment il a trouvé la réponse, choisissez le modèle et retrouvez la question."
 type: docs
 weight: 3
-source_blob: 299b9e3f43c90cffe122a0fb62f5805f77ce52fe
+source_blob: 132a2102659fe54b62fe9965b04a3064af097272
 ---
 
 Une discussion parallèle répond à une question sans modifier la conversation. L’agent poursuit son tour, et votre question et la réponse restent en dehors de l’historique de sa discussion et de sa file d’attente des messages.
@@ -28,7 +28,7 @@ Sous chaque réponse, vous trouvez ces boutons :
 
 Pendant que la discussion parallèle travaille, la carte montre ce qu’elle est en train de faire, par exemple le fichier qu’elle lit. Un bouton au-dessus de la réponse indique le nombre d’étapes, par exemple **3 steps**. Cliquez dessus pour voir les réflexions, les remarques et chaque fichier que la discussion parallèle a lu. S’il y a un très grand nombre d’étapes, le Worker cesse de les enregistrer, et la carte vous l’indique. Ces étapes restent dans la discussion parallèle aussi longtemps que la réponse. Les boutons sous la réponse n’utilisent que la réponse.
 
-Un clic en dehors de la carte ne la ferme pas. Recharger la page ferme toutes les cartes, et un nouveau `/btw` remplace la carte au-dessus du composer. Vous retrouvez ces discussions parallèles dans l’onglet **Side Chats**. Pour déplacer une carte flottante, faites glisser son titre ; pour la redimensionner, faites glisser un bord ou un coin. Tournez la molette de la souris sur le titre pour rendre la carte transparente, jusqu’à une opacité minimale de 20 %. La réponse continue même si vous fermez la carte, changez d’onglet ou rechargez la page.
+Un clic en dehors de la carte ne la ferme pas. Recharger la page ferme toutes les cartes, et un nouveau `/btw` remplace la carte au-dessus du composer. Vous retrouvez ces discussions parallèles dans l’onglet **Side Chats**. Pour déplacer une carte flottante, faites glisser son titre ; pour la redimensionner, faites glisser un bord ou un coin. Tournez la molette de la souris sur le titre pour rendre la carte transparente, jusqu’à une opacité minimale de 20 %. La réponse continue même si vous fermez la carte, changez d’onglet ou rechargez la page. La réponse s’arrête lorsque LeapMux s’arrête sur la machine de l’agent. Cliquez sur **Retry** pour poser de nouveau la question.
 
 ## Retrouver une discussion parallèle {#find-a-side-chat-again}
 
@@ -46,7 +46,7 @@ Les deux menus à côté de **About:** permettent de choisir le modèle et le ni
 
 - Vous pouvez choisir un autre agent dans **About:**. Une question complémentaire nécessite un agent situé sur le Worker qui conserve la discussion parallèle.
 - Un agent situé sur un autre Worker que celui du fichier reçoit le texte sélectionné, mais pas les lignes qui l’entourent.
-- Hermes ne peut pas répondre, car il s’exécute dans une passerelle partagée et non dans une session qui lui est propre. Pour une question sur un agent Hermes, LeapMux choisit un autre agent de programmation sur la même machine.
+- Hermes ne peut pas répondre, car il s’exécute dans une passerelle partagée et non dans une session qui lui est propre. Pour une question sur un agent Hermes, l’application choisit un autre agent de programmation sur la même machine. En ligne de commande, choisissez-en un avec `--provider`.
 - Une discussion parallèle peut contenir au maximum 50 questions, et un Worker répond à quatre questions au maximum en même temps.
 
 En ligne de commande, le propriétaire du Worker peut exécuter `leapmux agent btw <agent> "<question>"`. `--provider`, `--model` et `--effort` permettent de choisir l’agent de programmation, le modèle et le niveau d’effort de la réponse.

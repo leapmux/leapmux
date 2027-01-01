@@ -595,11 +595,11 @@ message ReviewChanged {
 
 // SideChatChanged says that a side chat got a turn, that a turn ended, or that
 // the chat was deleted. It carries no content, so the client reads the chat
-// again. A bootstrap does not replay it.
+// again, and a deleted chat is then absent. The workspace lets a client skip a
+// chat that its list does not show. A bootstrap does not replay the event.
 message SideChatChanged {
   string chat_id = 1;
   string workspace_id = 2;
-  bool deleted = 3;
 }
 
 message AgentInputQueueRevisionLevel {

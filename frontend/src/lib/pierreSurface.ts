@@ -70,6 +70,31 @@ class ManagedPierreFile<LAnnotation = undefined, Caret = undefined> extends File
 }
 
 class ManagedPierreDiff<LAnnotation = undefined, Caret = undefined> extends FileDiff<LAnnotation, Caret> {
+  private holdsRender = false
+
+  /**
+   * Opens the collapsed gaps that hold `lines`, with one render for all of them. Pierre renders again for each gap
+   * that it opens, and each render draws more rows than the last one. A line that shows already needs no render.
+   */
+  revealLines(lines: readonly PierreDiffLine[]): void {
+    let isOpened = false
+    this.holdsRender = true
+    try {
+      for (const { lineNumber, side } of lines)
+        isOpened = this.revealLine(lineNumber, side) || isOpened
+    }
+    finally {
+      this.holdsRender = false
+    }
+    if (isOpened)
+      this.rerender()
+  }
+
+  override rerender(): void {
+    if (!this.holdsRender)
+      super.rerender()
+  }
+
   renderedTarget(): FileDiffMetadata | undefined {
     return this.getRenderedDiff()
   }
@@ -487,11 +512,7 @@ export function createPierreFileSurface<LAnnotation = undefined, Caret = undefin
 export function createPierreDiffSurface<LAnnotation = undefined, Caret = undefined>(
   params: PierreDiffSurfaceParams<LAnnotation, Caret>,
 ): PierreSurfaceHandle<ManagedPierreDiff<LAnnotation, Caret>> {
-  // Each call renders again when it opens a gap, and does nothing when the line shows already.
-  const reveal = (inst: ManagedPierreDiff<LAnnotation, Caret>) => {
-    for (const { lineNumber, side } of untrack(() => params.revealLines?.()) ?? [])
-      inst.revealLine(lineNumber, side)
-  }
+  const reveal = (inst: ManagedPierreDiff<LAnnotation, Caret>) => inst.revealLines(untrack(() => params.revealLines?.()) ?? [])
   const surface = createPierreSurface<
     FileDiffMetadata,
     PierreDiffMetadata,

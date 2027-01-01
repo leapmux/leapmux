@@ -74,6 +74,10 @@ func TestNewRegistryRefusesAnUnusableRegistration(t *testing.T) {
 			func(r *agent.Registration) { r.FixedPermissionModes = true },
 			"FixedPermissionModes with no static permission-mode group",
 		},
+		"an effort option that the provider does not have": {
+			func(r *agent.Registration) { r.EffortOptionID = "reasoning_effort" },
+			`the effort option "reasoning_effort" is no option of the provider`,
+		},
 		"an agent directory prefix that the layout cannot hold": {
 			func(r *agent.Registration) { r.AgentDir = &agentdir.Spec{Prefix: "Not-A-Prefix"} },
 			"agent directory prefix",

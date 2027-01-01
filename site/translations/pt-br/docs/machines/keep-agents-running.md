@@ -3,7 +3,7 @@ title: "O que para e o que continua em execução"
 description: "O que acontece com agentes, terminais e mensagens na fila ao fechar a janela, encerrar, suspender ou fazer logout, e duas formas de manter os agentes ativos."
 type: docs
 weight: 1
-source_blob: 504c227db7a932e3d93e84b06606bddc8314f3b2
+source_blob: 06934f18ea752f5dca1adeeff76ef5332721fefa
 ---
 
 Esta página mostra quais ações encerram seus agentes e terminais, o que reaparece depois e como mantê-los em execução.
@@ -40,7 +40,7 @@ Os agentes em [outra máquina](#agents-on-another-machine) não são encerrados 
 | Fechar uma aba de agente | O agente | Escolha **Reopen Closed Tab** no menu de uma aba |
 | Fechar uma aba de terminal | O shell e os comandos dele | Reabra a aba para iniciar um novo shell |
 | Arquivar um workspace | Todos os agentes e terminais dele | Desarquive-o, e os agentes dele serão iniciados novamente |
-| Excluir um workspace | Tudo o que há nele, de forma permanente. Os arquivos continuam no disco. | Não é possível desfazer essa ação |
+| Excluir um workspace | Todos os agentes e terminais dele, de forma permanente. Os arquivos continuam no disco. | Não é possível desfazer essa ação |
 | **Restart Worker…** | Tudo nessa máquina | Os agentes são reiniciados automaticamente |
 | **Stop Worker…** | Tudo nessa máquina | [Inicie o Worker novamente](/docs/machines/workers/#stop-or-restart-a-machine) |
 

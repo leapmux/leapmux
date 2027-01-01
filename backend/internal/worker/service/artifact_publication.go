@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -295,8 +296,8 @@ const (
 )
 
 // recentUngroupedArtifacts returns what the tab published outside a group a short time ago,
-// without the artifact exceptID. The publication is complete at this point, so a failed read
-// only leaves the suggestion out.
+// without the artifact exceptID and with the oldest first. The publication is complete at this
+// point, so a failed read only leaves the suggestion out.
 func (svc *Service) recentUngroupedArtifacts(ctx context.Context, caller channel.Caller, launch artifactLaunch, exceptID string) []string {
 	ownerID, ok := userid.OwnerFilter(caller.UserID)
 	if !ok {
@@ -310,6 +311,7 @@ func (svc *Service) recentUngroupedArtifacts(ctx context.Context, caller channel
 		slog.Warn("could not read the recent artifacts of a tab", "tab_id", launch.tabID(), "error", err)
 		return nil
 	}
+	slices.Reverse(ids)
 	return ids
 }
 

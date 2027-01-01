@@ -175,7 +175,8 @@ message ArtifactRevisionView {
   ArtifactOrigin origin = 3;
   // Only in the reply to PublishArtifact that created an artifact outside a
   // group: the other artifacts that the same tab published outside a group a
-  // short time ago, oldest first. The CLI suggests one group for them.
+  // short time ago. The list holds at most the 20 newest ones, oldest first. The
+  // CLI suggests one group for them.
   repeated string ungrouped_artifact_ids = 4;
 }
 message PublishArtifactRequest {
@@ -427,6 +428,9 @@ message ArtifactGroupSubgroupInput {
   string summary = 3;
 }
 message ArtifactGroupItemInput {
+  // The path of the item below the group. It can be empty only beside
+  // `existing_artifact_id`. The Worker then uses the file name of the artifact, or
+  // its title when it has no file name, and adds a number when that name is taken.
   string relative_path = 1;
   ArtifactKind kind = 2;
   string title = 3;

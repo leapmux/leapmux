@@ -20,13 +20,11 @@ import {
   isAttachmentSupported,
 } from '~/components/chat/attachments'
 import { providerFor } from '~/components/chat/providers/registry'
-import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import {
   MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM,
   MAX_AGENT_INPUT_ITEM_BYTES,
 } from '~/generated/contracts/agent-input'
 import { MAX_CHECKOUT_ROOT_PATHS } from '~/generated/contracts/wire'
-import { AgentActivityState as AgentActivityStateEnum } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onAccountDataDeleted } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
@@ -43,8 +41,9 @@ import {
 import { isRefusedInput, sendAgentInput } from '~/lib/sendAgentInput'
 import { sleep } from '~/lib/sleep'
 import { utf8ByteLength } from '~/lib/validate'
+import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { getEditorRef } from '~/stores/editorRef.store'
-import { isSteerableAgentTab } from '~/stores/tab.helpers'
+import { agentTabTitle, isSteerableAgentTab } from '~/stores/tab.helpers'
 import { createUnsavedComments } from '~/stores/unsavedComments'
 
 const log = createLogger('draftComments.store')
@@ -446,7 +445,10 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     if (!resp.comment)
       throw new Error(req.isUpdate ? 'The Worker returned no updated comment.' : 'The Worker returned no saved comment.')
     const saved = resp.comment
-    if (isCurrentGeneration(gen)) {
+    // A side chat saves its comment in the workspace of the chat, which is not always the active one. A comment
+    // without a workspace belongs to its branch, and each workspace with a tab in the checkout shows it.
+    const isShownHere = saved.workspaceId === '' || saved.workspaceId === untrack(deps.workspaceId)
+    if (isShownHere && isCurrentGeneration(gen)) {
       if (req.isUpdate)
         clearAttachmentCache(saved.id)
       markLocalChange(workerId)
@@ -519,6 +521,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   async function deleteComment(workerId: string, id: string): Promise<void> {
     const gen = workspaceGeneration
     await workerGit.deleteReviewDraftComments(workerId, { ids: [id] })
+    unsavedComments.dropEdits(workerId, [id])
     if (isCurrentGeneration(gen)) {
       clearAttachmentCache(id)
       markLocalChange(workerId)
@@ -559,21 +562,18 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
       const workerId = tab.workerId!
       const provider = tab.agentProvider
       const workingDir = tab.workingDir ?? ''
-      const title = tab.title?.trim() || agentProviderLabel(provider)
       const activity = deps.activityState?.(tab.id)
-      const isBusy = activity === AgentActivityStateEnum.WORKING
-        || activity === AgentActivityStateEnum.WAITING_FOR_USER
       const branchLabel = deps.branchOf?.(workerId, workingDir) ?? ''
       out.push({
         agentId: tab.id,
         workerId,
-        title,
+        title: agentTabTitle(tab),
         agentProvider: provider ?? 0,
         branchLabel,
         workingDir,
         gitToplevel: tab.gitToplevel,
         activityState: activity,
-        isBusy,
+        isBusy: activity !== undefined && activityInterruptsWork(activity),
         capabilities: provider !== undefined ? providerFor(provider)?.configuration?.attachments : undefined,
       })
     }
@@ -679,6 +679,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
             ...(Object.keys(expectedRevisions).length > 0 ? { expectedRevisions: { ...expectedRevisions } } : {}),
           })
           succeededClaimIds.add(claimId)
+          unsavedComments.dropEdits(workerId, ids)
           for (const id of ids)
             clearAttachmentCache(id)
           if (isCurrentGeneration(gen)) {

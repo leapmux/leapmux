@@ -100,7 +100,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceAskSideChatProcedure, dispatchTracked, sideChatOwnerRefusal, svc.handleAskSideChat)
 	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure, dispatchTracked, sideChatOwnerRefusal, svc.handleStopSideChat)
 	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceDeleteSideChatProcedure, dispatchTracked, sideChatOwnerRefusal, svc.handleDeleteSideChat)
-	// These two write nothing, and Shutdown must not wait for an open watch.
+	// These only read, and Shutdown must not wait for an open watch.
 	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceWatchSideChatProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleWatchSideChat)
 	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleListSideChats)
 	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceListSideChatStepsProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleListSideChatSteps)
@@ -3459,14 +3459,13 @@ func clearEffortUnsupportedByModel(registry *agent.Registry, provider leapmuxv1.
 		return
 	}
 	switched := registry.NormalizeModelID(provider, newOptions[agent.OptionIDModel]) != registry.NormalizeModelID(provider, oldModel)
-	// An effort can only be judged against a model whose effort set is known (ModelEffortKnown).
+	// An effort can only be judged against a model whose effort set is known (EffortOffered).
 	// A model ABSENT from the catalog -- e.g. a tier valid in the running provider's live catalog
 	// but missing from a stopped agent's static seed -- is left for the running session to
 	// validate, so a CLI `agent set --model <new> --effort xhigh` on a stopped agent doesn't
 	// silently clear a valid effort. Mirrors ValidateLaunchOptions's deliberate non-validation of
 	// model/effort against the seed.
-	known := registry.ModelEffortKnown(catalog, provider, newModel)
-	offered := known && registry.EffortSupportedByModel(catalog, provider, newModel, merged)
+	known, offered := registry.EffortOffered(catalog, provider, newModel, merged)
 	unsupported := known && !offered
 	switchedWithoutEffort := switched && explicitEffort == ""
 	if unsupported || (switchedWithoutEffort && !offered) {

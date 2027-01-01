@@ -341,6 +341,9 @@ func TestRegisteredSideQuestionOptions(t *testing.T) {
 			}
 			assert.True(t, registry.SupportsSideQuestion(provider))
 			assert.Equal(t, want, options)
+			// The effort of a side chat reaches the helper only under an option that the read-only launch keeps.
+			effortID := registry.EffortOptionID(provider)
+			assert.Equal(t, "low", registry.SideQuestionOptions(provider, map[string]string{effortID: "low"})[effortID], "effort option %q", effortID)
 			options[agent.OptionIDModel] = "different-model"
 			assert.Equal(t, "model-id", source[agent.OptionIDModel])
 			assert.NotContains(t, registry.SideQuestionOptions(provider, nil), agent.OptionIDModel)

@@ -96,9 +96,55 @@ func TestAgentBtwOverIPC_AFailedTurnExitsWithItsSentence(t *testing.T) {
 			out := runControl(t, "agent", "btw", id, "Explain the test.")
 			require.Equal(t, cli.ExitFailure, out.Code, "stdout: %s", out.Stdout)
 			require.Equal(t, want, out.Failure(t).Message)
+			require.Equal(t, []string{"The partial answer is in Side Chats in the app, in the side chat " + worker.asked[0].GetChatId() + "."}, out.Failure(t).Hints)
 			require.Empty(t, worker.stopped())
+
+			worker = &sideChatWorker{end: state, noAnswer: true}
+			startAgentWorker(t, id, worker)
+			out = runControl(t, "agent", "btw", id, "Explain the test.")
+			require.Equal(t, want, out.Failure(t).Message)
+			require.Empty(t, out.Failure(t).Hints, "an empty answer needs no place to read it")
 		})
 	}
+}
+
+// Only a Worker of another version ends the stream before the turn. The command must not wait for its timeout then.
+func TestAgentBtwOverIPC_FailsWhenTheWatchEndsEarly(t *testing.T) {
+	id := fullTestID("ag-2")
+	worker := &sideChatWorker{watchEnds: true}
+	startAgentWorker(t, id, worker)
+	started := time.Now()
+	out := runControl(t, "agent", "btw", id, "Explain the test.", "--timeout", "5m")
+	require.NotEqual(t, cli.ExitOK, out.Code)
+	require.Contains(t, out.Failure(t).Message, "the side chat closed before the answer was complete")
+	require.Less(t, time.Since(started), time.Minute)
+}
+
+func TestWatchedSideChatTurn(t *testing.T) {
+	t.Parallel()
+	step := func(seq int64, spanType string) *v1.SideChatEvent {
+		return &v1.SideChatEvent{Event: &v1.SideChatEvent_Step{Step: &v1.SideChatStep{TurnId: "turn", Message: &v1.AgentChatMessage{Seq: seq, SpanType: spanType}}}}
+	}
+	delta := func(text string, replace bool) *v1.SideChatEvent {
+		return &v1.SideChatEvent{Event: &v1.SideChatEvent_TextDelta{TextDelta: &v1.SideChatTextDelta{TurnId: "turn", Text: text, Replace: replace}}}
+	}
+	var shown []string
+	watched := watchedSideChatTurn{turnID: "turn", activity: func(label string) { shown = append(shown, label) }}
+	for _, event := range []*v1.SideChatEvent{
+		delta("Let me check.", false),
+		step(1, "Read"),
+		// The remark left the answer when the tool call started.
+		delta("", true),
+		step(2, "Grep"),
+		// The path of the first call arrived later.
+		step(1, "Read"),
+		delta("The handler stops.", true),
+	} {
+		require.Nil(t, watched.apply(event))
+	}
+	require.Equal(t, []string{"Answering", "Running Read", "Running Grep", "Answering"}, shown)
+	ended := &v1.SideChatTurn{Id: "turn", State: v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_ANSWERED}
+	require.Same(t, ended, watched.apply(&v1.SideChatEvent{Event: &v1.SideChatEvent_Snapshot{Snapshot: &v1.SideChat{Turns: []*v1.SideChatTurn{ended}}}}))
 }
 
 func TestAgentBtwOverIPC_StopsTheAnswer(t *testing.T) {
@@ -174,6 +220,10 @@ type sideChatWorker struct {
 	watched chan struct{}
 	// watchTimesOut ends the watch with the code of a deadline.
 	watchTimesOut bool
+	// watchEnds ends the watch after its first snapshot.
+	watchEnds bool
+	// noAnswer ends the turn without a text.
+	noAnswer bool
 
 	mu    sync.Mutex
 	asked []*v1.AskSideChatRequest
@@ -227,8 +277,8 @@ func (w *sideChatWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 			w.watchBudget = time.Until(deadline)
 		}
 		turn := &v1.SideChatTurn{
-			Id: w.asked[len(w.asked)-1].GetTurnId(), State: v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING, Answer: "Let me ",
-			AgentProvider: v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Model: "test-model", Options: map[string]string{"model": "test-model", "effort": "low"},
+			Id: w.asked[len(w.asked)-1].GetTurnId(), State: v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING,
+			AgentProvider: v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Options: map[string]string{"model": "test-model", "effort": "low"},
 		}
 		send := func(event *v1.SideChatEvent) {
 			payload, _ := proto.Marshal(event)
@@ -237,15 +287,24 @@ func (w *sideChatWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 		snapshot := func() {
 			send(&v1.SideChatEvent{Event: &v1.SideChatEvent_Snapshot{Snapshot: &v1.SideChat{Turns: []*v1.SideChatTurn{turn}}}})
 		}
+		delta := func(text string, replace bool) {
+			send(&v1.SideChatEvent{Event: &v1.SideChatEvent_TextDelta{TextDelta: &v1.SideChatTextDelta{TurnId: turn.GetId(), Text: text, Replace: replace}}})
+		}
 		snapshot()
-		send(&v1.SideChatEvent{Event: &v1.SideChatEvent_TextDelta{TextDelta: &v1.SideChatTextDelta{TurnId: turn.GetId(), Text: "check."}}})
-		// The remark leaves the answer when the tool call starts.
-		turn.Answer = ""
-		snapshot()
+		if w.watchEnds {
+			_ = rw.SendStream(ctx, &v1.InnerStreamMessage{End: true})
+			return
+		}
+		delta("Let me check.", false)
 		send(&v1.SideChatEvent{Event: &v1.SideChatEvent_Step{Step: &v1.SideChatStep{TurnId: turn.GetId(), Message: &v1.AgentChatMessage{Seq: 1, SpanId: "call", SpanType: "Read"}}}})
-		send(&v1.SideChatEvent{Event: &v1.SideChatEvent_TextDelta{TextDelta: &v1.SideChatTextDelta{TurnId: turn.GetId(), Text: "It checks"}}})
+		// The remark leaves the answer when the tool call starts.
+		delta("", true)
+		delta("It checks", false)
 		if w.end != v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_UNSPECIFIED {
-			turn.State, turn.Answer, turn.DurationMs = w.end, "It checks the reply.", 12
+			turn.State, turn.DurationMs = w.end, 12
+			if !w.noAnswer {
+				turn.Answer = "It checks the reply."
+			}
 			if w.end == v1.SideChatTurnState_SIDE_CHAT_TURN_STATE_FAILED {
 				turn.Failure = "The answer took too long and was stopped."
 			}

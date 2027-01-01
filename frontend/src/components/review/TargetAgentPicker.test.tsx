@@ -1,9 +1,10 @@
 import type { TargetAgentOption } from '~/stores/draftComments.store'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { hoverForTooltip } from '~/test-support/clipStub'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { openMenu } from '~/test-support/menu'
 import { draftTargetPickerProps } from './draftTargetAgent'
@@ -73,7 +74,13 @@ describe('TargetAgentPicker', () => {
         <TargetAgentPicker {...draftTargetPickerProps(store, () => undefined, () => undefined)} />
       </DraftCommentsContext.Provider>
     ))
-    expect(screen.getByTestId('target-agent-attachment-warning')).toBeInTheDocument()
+    vi.useFakeTimers()
+    try {
+      expect(hoverForTooltip(screen.getByTestId('target-agent-attachment-warning'))).toHaveTextContent('Codex does not support PDF attachments.')
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it('disables trigger cleanly when zero writable agents exist', () => {
@@ -96,12 +103,14 @@ describe('TargetAgentPicker', () => {
         agents={agents()}
         value={value()}
         onChange={setValue}
+        label="Side Chat Agent"
         prefix="Ask:"
         emptyLabel="No agent"
         disabledReason={agents().length === 0 ? 'No agent on this Worker can answer side chats.' : undefined}
       />
     ))
     const trigger = screen.getByTestId('target-agent-picker-trigger')
+    expect(trigger).toHaveAccessibleName(/^Side Chat Agent/)
     expect(trigger).toHaveTextContent('Ask:')
     expect(trigger).toHaveTextContent('Codex')
     expect(screen.queryByTestId('target-agent-attachment-warning')).not.toBeInTheDocument()
@@ -116,7 +125,7 @@ describe('TargetAgentPicker', () => {
   it('leaves the branch to the menu for a host without the room', () => {
     const branched = AGENTS.map(agent => ({ ...agent, branchLabel: 'feat/retry-jitter' }))
     const [hideBranch, setHideBranch] = createSignal(false)
-    render(() => <TargetAgentPicker agents={branched} value="agent-1" onChange={() => {}} prefix="About:" emptyLabel="No agent" hideBranch={hideBranch()} />)
+    render(() => <TargetAgentPicker agents={branched} value="agent-1" onChange={() => {}} label="Side Chat Agent" prefix="About:" emptyLabel="No agent" hideBranch={hideBranch()} />)
     const trigger = screen.getByTestId('target-agent-picker-trigger')
     expect(trigger).toHaveTextContent('feat/retry-jitter')
     setHideBranch(true)

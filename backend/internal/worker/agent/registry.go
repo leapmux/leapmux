@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -197,6 +198,9 @@ type Registration struct {
 	// foreign axis the provider can't apply is dropped instead of persisting a
 	// phantom key and emitting a misleading settings_changed notification.
 	AdditionalOptionIDs []string
+	// EffortOptionID is the option that holds the reasoning effort. Empty selects OptionIDEffort. A provider whose
+	// server reports the effort as its own option states the ID of that option. Registry.EffortOptionID reads it.
+	EffortOptionID string
 	// PersistedOnlyOptionIDs lists option ids the provider persists but NEVER
 	// surfaces as a group -- Pi's pi_provider (the underlying LLM provider behind a model
 	// id). They are a SUBSET of the known ids (folded into KnownOptionIDs below) but, unlike
@@ -327,6 +331,7 @@ type Registry struct {
 //   - a nil Plugin or a nil Start;
 //   - a Locator that states no way, or two ways, to find the program;
 //   - FixedPermissionModes without a static permission-mode group;
+//   - an EffortOptionID that is no option of the provider;
 //   - a permission preset that validatePermissionPresets refuses;
 //   - an AgentDir that agentdir.Spec.Validate refuses, and two AgentDir specs
 //     with one prefix.
@@ -378,6 +383,9 @@ func validateRegistration(reg Registration) error {
 	}
 	if reg.FixedPermissionModes && optionids.GroupByID(reg.OptionGroups, OptionIDPermissionMode) == nil {
 		errs = append(errs, errors.New("FixedPermissionModes with no static permission-mode group"))
+	}
+	if reg.EffortOptionID != "" && !reg.knownOptionIDs()[reg.EffortOptionID] {
+		errs = append(errs, fmt.Errorf("the effort option %q is no option of the provider", reg.EffortOptionID))
 	}
 	if err := validatePermissionPresets(reg.PermissionPresets, reg.knownOptionIDs(), reg.OptionGroups, reg.FixedPermissionModes); err != nil {
 		errs = append(errs, err)
@@ -610,6 +618,11 @@ func (r *Registry) EffortEnvOverride(provider leapmuxv1.AgentProvider) string {
 		return ""
 	}
 	return os.Getenv(key)
+}
+
+// EffortOptionID returns the ID of the option that holds the reasoning effort of the provider.
+func (r *Registry) EffortOptionID(provider leapmuxv1.AgentProvider) string {
+	return cmp.Or(r.byProvider[provider].EffortOptionID, OptionIDEffort)
 }
 
 // ManagesEffort reports whether leapmux owns a model-dependent effort

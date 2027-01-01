@@ -1,4 +1,4 @@
-import type { TargetAgentOption, WorkspaceDraftComment } from '~/stores/draftComments.store'
+import type { DraftCommentsStore, TargetAgentOption, WorkspaceDraftComment } from '~/stores/draftComments.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -9,6 +9,7 @@ import { ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/l
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
+import { pasteEvent } from '~/test-support/pasteEvent'
 import { DraftCommentsDrawer } from './DraftCommentsDrawer'
 
 const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
@@ -240,27 +241,81 @@ describe('DraftCommentsDrawer', () => {
     expect(screen.getByTestId('draft-drawer-send')).toBeDisabled()
   })
 
-  it('does not close unpinned drawer on Escape while inline edit editor is open', () => {
-    const { store } = makeFakeStore()
-    const onClose = vi.fn()
-
-    render(() => (
+  /** The drawer in a page that can close it and that can show it in the other layout. */
+  function mountDrawer(store: DraftCommentsStore, init: { mobile?: boolean } = {}) {
+    const [open, setOpen] = createSignal(true)
+    const onClose = vi.fn(() => setOpen(false))
+    const view = render(() => (
       <PreferencesProvider>
         <DraftCommentsContext.Provider value={store}>
-          <DraftCommentsDrawer
-            open
-            workspaceId="ws-1"
-            onClose={onClose}
-            onJump={vi.fn()}
-          />
+          <DraftCommentsDrawer open={open()} mobile={init.mobile} workspaceId="ws-1" onClose={onClose} onJump={vi.fn()} />
         </DraftCommentsContext.Provider>
       </PreferencesProvider>
     ))
-
+    return { ...view, onClose, setOpen }
+  }
+  const field = () => waitFor(() => {
+    const found = screen.getByTestId('draft-comment-editor').querySelector<HTMLElement>('[contenteditable="true"]')
+    expect(found).toBeTruthy()
+    return found!
+  })
+  const startEdit = async (store: DraftCommentsStore, text: string) => {
     fireEvent.click(screen.getAllByTestId('draft-drawer-edit')[0]!)
-    expect(screen.getByTestId('draft-comment-editor')).toBeInTheDocument()
-    fireEvent.keyDown(document, { key: 'Escape' })
+    const editor = await field()
+    editor.dispatchEvent(pasteEvent({ data: { 'text/plain': text } }))
+    // A new editor takes text a moment before it can report it.
+    const unsaved = store.unsavedComments.acquire({ kind: 'edit', workerId: 'w-1', commentId: 'c-diff' })
+    await waitFor(() => expect(unsaved.body()).toContain(text))
+  }
+
+  it('closes on Escape outside of an open edit, and shows the unsaved text when it opens again', async () => {
+    const { store } = makeFakeStore()
+    const { onClose, setOpen } = mountDrawer(store)
+    await startEdit(store, 'Typed in the drawer.')
+    fireEvent.keyDown(screen.getByTestId('draft-comment-editor-form'), { key: 'Escape' })
     expect(onClose).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('draft-comment-keep-editing'))
+
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(screen.queryByTestId('draft-comment-editor')).not.toBeInTheDocument()
+    setOpen(true)
+    expect(await field()).toHaveTextContent('Typed in the drawer.')
+  })
+
+  it('keeps an unsaved edit in the drawer of the phone layout, and when another draft changes', async () => {
+    const { store, setList } = makeFakeStore()
+    const desktop = mountDrawer(store)
+    await startEdit(store, 'Typed in the drawer.')
+    setList(previous => previous.filter(({ comment }) => comment.id !== 'c-chat'))
+    expect(await field()).toHaveTextContent('Typed in the drawer.')
+    desktop.unmount()
+
+    mountDrawer(store, { mobile: true })
+    expect(await field()).toHaveTextContent('Typed in the drawer.')
+    // The edit is one for all views of the comment.
+    expect(screen.getAllByTestId('draft-comment-editor')).toHaveLength(1)
+  })
+
+  it('shows a failed save and a failed delete on their card, and lets the user try again', async () => {
+    const { store, editComment, deleteComment } = makeFakeStore()
+    mountDrawer(store)
+    editComment.mockRejectedValueOnce(new Error('The Worker is offline.'))
+    fireEvent.click(screen.getAllByTestId('draft-drawer-edit')[0]!)
+    await field()
+    fireEvent.click(screen.getByTestId('draft-comment-submit'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The Worker is offline.')
+    fireEvent.click(screen.getByTestId('draft-comment-submit'))
+    await waitFor(() => expect(screen.queryByTestId('draft-comment-editor')).not.toBeInTheDocument())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    deleteComment.mockRejectedValueOnce(new Error('The Worker is busy.'))
+    fireEvent.click(screen.getAllByTestId('draft-drawer-delete')[1]!)
+    const alert = await screen.findByRole('alert')
+    expect(screen.getAllByTestId('draft-drawer-card')[1]).toContainElement(alert)
+    expect(alert).toHaveTextContent('The Worker is busy.')
+    expect(screen.getAllByTestId('draft-drawer-delete')[1]).toBeEnabled()
   })
 
   it('closes unpinned drawer on Jump and hides empty category filter pills', () => {

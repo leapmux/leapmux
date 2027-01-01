@@ -3,7 +3,7 @@ title: "In einem Nebenchat fragen"
 description: "Stellen Sie einem Coding-Agent neben der Unterhaltung eine Frage, sehen Sie den Weg zur Antwort, wählen Sie das Modell und finden Sie die Frage wieder."
 type: docs
 weight: 3
-source_blob: 299b9e3f43c90cffe122a0fb62f5805f77ce52fe
+source_blob: 132a2102659fe54b62fe9965b04a3064af097272
 ---
 
 Ein Nebenchat beantwortet eine Frage, ohne die Unterhaltung zu verändern. Der Agent setzt seinen Durchgang fort, und Ihre Frage und die Antwort gelangen weder in seinen Chatverlauf noch in seine Eingabewarteschlange.
@@ -28,7 +28,7 @@ Unter jeder Antwort finden Sie diese Schaltflächen:
 
 Während der Nebenchat arbeitet, zeigt die Karte, was er gerade tut, zum Beispiel die Datei, die er liest. Eine Schaltfläche über der Antwort nennt die Anzahl der Schritte, zum Beispiel **3 steps**. Klicken Sie darauf, um den Denkprozess, die Anmerkungen und jede Datei zu sehen, die der Nebenchat gelesen hat. Bei sehr vielen Schritten speichert der Worker keine weiteren mehr, und die Karte weist Sie darauf hin. Die Schritte bleiben so lange im Nebenchat wie die Antwort. Die Schaltflächen unter der Antwort verwenden nur die Antwort.
 
-Ein Klick außerhalb der Karte schließt die Karte nicht. Wenn Sie die Seite neu laden, schließen sich alle Karten, und ein neues `/btw` ersetzt die Karte über dem Composer. Sie finden diese Nebenchats im Tab **Side Chats** wieder. Um eine schwebende Karte zu verschieben, ziehen Sie sie an ihrem Titel. Um ihre Größe zu ändern, ziehen Sie an einer Kante oder Ecke. Um die Karte transparent zu machen, drehen Sie das Mausrad über dem Titel. Die Deckkraft lässt sich bis auf 20 % verringern. Die Antwort läuft auch dann weiter, wenn Sie die Karte schließen, den Tab wechseln oder die Seite neu laden.
+Ein Klick außerhalb der Karte schließt die Karte nicht. Wenn Sie die Seite neu laden, schließen sich alle Karten, und ein neues `/btw` ersetzt die Karte über dem Composer. Sie finden diese Nebenchats im Tab **Side Chats** wieder. Um eine schwebende Karte zu verschieben, ziehen Sie sie an ihrem Titel. Um ihre Größe zu ändern, ziehen Sie an einer Kante oder Ecke. Um die Karte transparent zu machen, drehen Sie das Mausrad über dem Titel. Die Deckkraft lässt sich bis auf 20 % verringern. Die Antwort läuft auch dann weiter, wenn Sie die Karte schließen, den Tab wechseln oder die Seite neu laden. Die Antwort stoppt, wenn LeapMux auf dem Rechner des Agents stoppt. Klicken Sie auf **Retry**, um die Frage erneut zu stellen.
 
 ## Einen Nebenchat wiederfinden {#find-a-side-chat-again}
 
@@ -46,7 +46,7 @@ In den zwei Menüs neben **About:** wählen Sie das Modell und den Denkaufwand d
 
 - Unter **About:** können Sie einen anderen Agent auswählen. Eine Folgefrage braucht einen Agent auf dem Worker, der den Nebenchat speichert.
 - Ein Agent auf einem anderen Worker als dem der Datei erhält den markierten Text, aber nicht die Zeilen darum herum.
-- Hermes kann nicht antworten, weil er in einem gemeinsamen Gateway läuft und nicht in einer eigenen Sitzung. Bei einer Frage zu einem Hermes-Agent wählt LeapMux einen anderen Coding-Agent auf demselben Rechner.
+- Hermes kann nicht antworten, weil er in einem gemeinsamen Gateway läuft und nicht in einer eigenen Sitzung. Bei einer Frage zu einem Hermes-Agent wählt die App einen anderen Coding-Agent auf demselben Rechner. Wählen Sie auf der Befehlszeile mit `--provider` einen anderen Coding-Agent aus.
 - Ein Nebenchat kann höchstens 50 Fragen enthalten, und ein Worker beantwortet höchstens vier Fragen gleichzeitig.
 
 Auf der Befehlszeile kann der Besitzer des Workers `leapmux agent btw <agent> "<question>"` ausführen. `--provider`, `--model` und `--effort` legen den Coding-Agent, das Modell und den Denkaufwand für die Antwort fest.

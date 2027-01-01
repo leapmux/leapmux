@@ -1,9 +1,11 @@
 import type { Component, JSX } from 'solid-js'
 import type { SideChatMachine } from './SideChatSettingsMenus'
+import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { DraftCommentSubmitPayload } from '~/components/review/DraftCommentEditor'
+import type { SideChatAgent } from '~/components/shell/sideChatTarget'
 import type { SideChatSource, SideChatTurn } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { CompletionConfig } from '~/lib/completion/types'
-import type { SideChatConversation } from '~/stores/sideChats.store'
+import type { SideChatCommentDraft, SideChatConversation } from '~/stores/sideChats.store'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste'
@@ -13,6 +15,7 @@ import MessageSquarePlus from 'lucide-solid/icons/message-square-plus'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
 import { toReviewDraftAttachments } from '~/components/chat/attachments'
+import { distFromBottom } from '~/components/chat/chatScrollGeometry'
 import { createEditorBinding } from '~/components/chat/markdownEditor/editorBinding'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { MarkdownText } from '~/components/chat/MarkdownText'
@@ -23,27 +26,30 @@ import { ContextSelectionComposer } from '~/components/common/ContextSelectionAc
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { selectionActionTitle } from '~/components/common/selectionDestination'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
-import { Tooltip } from '~/components/common/Tooltip'
+import { showInfoToast } from '~/components/common/Toast'
+import { focusWithoutTooltip, Tooltip } from '~/components/common/Tooltip'
 import { DraftCommentEditor } from '~/components/review/DraftCommentEditor'
 import { discardBar } from '~/components/review/DraftCommentEditor.css'
 import { formatAnchorRangeLabel } from '~/components/review/InlineCommentAnnotation'
 import { TargetAgentPicker } from '~/components/review/TargetAgentPicker'
+import { NO_SIDE_CHAT_AGENT } from '~/components/shell/sideChatTarget'
+import { SIDE_CHAT_EXCERPT_MAX_BYTES } from '~/generated/contracts/side-chat'
 import { SideChatSourceKind, SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { copyTextToClipboard } from '~/lib/clipboard'
+import { extractFileAnchor } from '~/lib/draftCommentFileAnchor'
+import { formatBytes } from '~/lib/formatBytes'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { isAbsolute } from '~/lib/paths'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
-import { runningTurn, SIDE_CHAT_DELETED, SideChatsContext } from '~/stores/sideChats.store'
+import { conversationOrigin, runningTurn, SIDE_CHAT_DELETED, useSideChats } from '~/stores/sideChats.store'
 import * as css from './SideChatCard.css'
 import { SideChatHostContext } from './sideChatHost'
-import { sideChatSettingsLabels, SideChatSettingsMenus, sideChatSettingsRefusal } from './SideChatSettingsMenus'
+import { sideChatSettingsLabels, SideChatSettingsMenus } from './SideChatSettingsMenus'
 import { sideChatAnchor, sideChatIcon, sideChatLocation } from './sideChatSource'
 import { SideChatSteps } from './SideChatSteps'
-
-export const NO_SIDE_CHAT_AGENT = 'No agent on this Worker can answer side chats.'
 
 /** How far from the end the reader can be while the newest text still stays in view. */
 const AT_END_PX = 80
@@ -53,8 +59,8 @@ export type SideChatVariant = 'inline' | 'floating' | 'composer' | 'tab'
 
 /** The state and the actions of one conversation, for its card and for the tab. */
 function useConversation(chatId: () => string) {
-  const store = useContext(SideChatsContext)
-  const conversation = createMemo(() => store?.get(chatId()))
+  const store = useSideChats()
+  const conversation = createMemo(() => store.get(chatId()))
   return { store, conversation }
 }
 
@@ -80,7 +86,7 @@ function SourceView(props: { source: SideChatSource, variant: SideChatVariant })
         {code => <span class={`badge compact ${css.sourceBadge}`} data-variant="secondary" data-testid="side-chat-source">{formatAnchorRangeLabel(code())}</span>}
       </Show>
       <Show when={props.source.excerptTruncated}>
-        <div class={css.note}>Only the first 64 KiB are included.</div>
+        <div class={css.note}>{`Only the first ${formatBytes(SIDE_CHAT_EXCERPT_MAX_BYTES)} are included.`}</div>
       </Show>
     </Show>
   )
@@ -91,27 +97,35 @@ function Question(props: { text: string }): JSX.Element {
   return <div class={css.question} data-testid="side-chat-question"><MarkdownText text={props.text} /></div>
 }
 
-function TurnView(props: { conversation: SideChatConversation, turn: SideChatTurn, machine: SideChatMachine, onToggleSteps: () => void }): JSX.Element {
-  const store = useContext(SideChatsContext)
+function TurnView(props: {
+  conversation: SideChatConversation
+  turn: SideChatTurn
+  machine: SideChatMachine
+  agents: readonly SideChatAgent[]
+  /** The composer that takes an answer. */
+  destination: SelectionDestination | undefined
+  /** Why nobody can answer a question now. */
+  refusal: string | undefined
+  onToggleSteps: () => void
+}): JSX.Element {
+  const store = useSideChats()
   const host = useContext(SideChatHostContext)
   const draftComments = useContext(DraftCommentsContext)
-  const resolveDestination = useContext(ContextSelectionComposer)
   const running = () => props.turn.state === SideChatTurnState.RUNNING
-  const source = () => props.conversation.source
-  const destination = createMemo(() => resolveDestination?.({
-    ...props.conversation.origin,
-    workerId: props.conversation.origin?.workerId ?? props.conversation.workerId,
-  }))
   const commentRefusal = () => {
-    if (host?.isWorkspaceArchived(props.conversation.workspaceId ?? ''))
+    const workspaceId = props.conversation.workspaceId ?? ''
+    if (host?.isWorkspaceArchived(workspaceId))
       return 'Unarchive this workspace to comment.'
+    // The Worker would keep the comment, but no list would ever show it.
+    if (host && !host.isWorkspaceWritable(workspaceId))
+      return 'The workspace of this side chat was deleted.'
     return props.conversation.commentDraft ? 'Finish the open comment first.' : undefined
   }
   const labels = createMemo(() => sideChatSettingsLabels(props.machine, { provider: props.turn.agentProvider, options: props.turn.options }))
   /** The provider shows only when the reader cannot expect it from the agent. */
-  const isOtherProvider = () => store?.agents(props.conversation.id).find(agent => agent.agentId === props.turn.agentId)?.agentProvider !== props.turn.agentProvider
+  const isOtherProvider = createMemo(() => props.agents.find(agent => agent.agentId === props.turn.agentId)?.agentProvider !== props.turn.agentProvider)
   const meta = () => [
-    labels().model || props.turn.model || props.turn.agentTitle,
+    labels().model || props.turn.agentTitle,
     labels().effort,
     formatDuration(Number(props.turn.durationMs)),
     ...(props.turn.state === SideChatTurnState.STOPPED ? ['Stopped'] : []),
@@ -124,7 +138,6 @@ function TurnView(props: { conversation: SideChatConversation, turn: SideChatTur
         workerId={props.conversation.workerId ?? ''}
         turn={props.turn}
         onToggle={props.onToggleSteps}
-        workingDir={store?.agents(props.conversation.id).find(agent => agent.agentId === props.turn.agentId)?.workingDir}
       />
       {/* `aria-busy` holds the announcement back until the turn ends. */}
       <div class={css.answer} aria-live="polite" aria-busy={running()} data-testid="side-chat-answer">
@@ -149,14 +162,14 @@ function TurnView(props: { conversation: SideChatConversation, turn: SideChatTur
               <IconButton
                 icon={ClipboardPaste}
                 size="sm"
-                title={selectionActionTitle('Paste into Chat', destination()?.title)}
+                title={selectionActionTitle('Paste into Chat', props.destination?.title)}
                 aria-label="Paste into Chat"
-                state={destination() ? IconButtonState.Enabled : IconButtonState.Disabled}
-                aria-description={destination() ? undefined : 'No composer can take the answer now.'}
+                state={props.destination ? IconButtonState.Enabled : IconButtonState.Disabled}
+                aria-description={props.destination ? undefined : 'No composer can take the answer now.'}
                 data-testid="side-chat-paste"
-                onClick={() => destination()?.insert(props.turn.answer)}
+                onClick={() => props.destination?.insert(props.turn.answer)}
               />
-              <Show when={draftComments && sideChatAnchor(source())}>
+              <Show when={draftComments && sideChatAnchor(props.conversation.source)}>
                 <IconButton
                   icon={MessageSquarePlus}
                   size="sm"
@@ -164,20 +177,22 @@ function TurnView(props: { conversation: SideChatConversation, turn: SideChatTur
                   aria-label="Add as Comment"
                   state={commentRefusal() === undefined ? IconButtonState.Enabled : IconButtonState.Disabled}
                   data-testid="side-chat-comment"
-                  onClick={() => store?.setCommentDraft(props.conversation.id, { turnId: props.turn.id, body: props.turn.answer, attachments: [] })}
+                  onClick={() => store.startCommentDraft(props.conversation.id, { turnId: props.turn.id, body: props.turn.answer })}
                 />
               </Show>
             </Show>
             <Show when={props.turn.state === SideChatTurnState.FAILED}>
-              <button
-                type="button"
-                class="outline small"
-                disabled={props.conversation.sent !== undefined || runningTurn(props.conversation) !== undefined || props.conversation.deleted}
-                data-testid="side-chat-retry-turn"
-                onClick={() => store?.askAgain(props.conversation.id, props.turn.id)}
-              >
-                Retry
-              </button>
+              <Tooltip text={props.refusal}>
+                <button
+                  type="button"
+                  class="outline small"
+                  disabled={props.conversation.sent !== undefined || runningTurn(props.conversation) !== undefined || props.conversation.deleted || props.refusal !== undefined}
+                  data-testid="side-chat-retry-turn"
+                  onClick={() => store.askAgain(props.conversation.id, props.turn.id)}
+                >
+                  Retry
+                </button>
+              </Tooltip>
             </Show>
           </div>
         </div>
@@ -186,57 +201,37 @@ function TurnView(props: { conversation: SideChatConversation, turn: SideChatTur
   )
 }
 
-function CommentEditor(props: { conversation: SideChatConversation }): JSX.Element {
-  const store = useContext(SideChatsContext)
+function CommentEditor(props: { conversation: SideChatConversation, draft: SideChatCommentDraft }): JSX.Element {
+  const store = useSideChats()
   const draftComments = useContext(DraftCommentsContext)
-  const draft = () => props.conversation.commentDraft
-  // The editor reports its text again while it unmounts. Solid must not read a prop then: the prop depends on the
-  // part that goes away, and Solid would start to clean that part a second time.
-  const chatId = untrack(() => props.conversation.id)
-  const change = (patch: Partial<NonNullable<SideChatConversation['commentDraft']>>) => {
-    const current = untrack(() => store?.get(chatId)?.commentDraft)
-    if (current)
-      store?.setCommentDraft(chatId, { ...current, ...patch })
-  }
   const save = async ({ body, newAttachments }: DraftCommentSubmitPayload): Promise<boolean> => {
-    const { source, workspaceId, id } = props.conversation
+    const { conversation: { source, workspaceId, id }, draft } = props
     const anchor = sideChatAnchor(source)
     if (!draftComments || !source || !anchor)
       return false
-    const target = anchor.target
     // The Worker finds the repository and the branch from this path. It refuses it beside an absolute file.
-    const checkout = (target.case === 'fileDiff' || target.case === 'fileLines' || target.case === 'fileQuote') && !isAbsolute(target.value.filePath)
-      ? target.value.workingDir
-      : undefined
-    try {
-      await draftComments.addComment(source.workerId, {
-        ...(checkout ? { path: checkout } : {}),
-        comment: {
-          workspaceId: workspaceId ?? '',
-          anchor,
-          quotedHunk: source.excerpt,
-          body,
-          attachments: toReviewDraftAttachments(newAttachments),
-        },
-      })
-    }
-    catch (error) {
-      showWarnToast('Could not save the comment.', error)
-      return false
-    }
-    store?.setCommentDraft(id, undefined)
-    showInfoToast('The comment is in your drafts.')
+    const file = extractFileAnchor({ anchor })
+    const checkout = file && !isAbsolute(file.filePath) ? file.workingDir : undefined
+    await draftComments.addComment(source.workerId, {
+      ...(checkout ? { path: checkout } : {}),
+      comment: {
+        workspaceId: workspaceId ?? '',
+        anchor,
+        quotedHunk: source.excerpt,
+        body,
+        attachments: toReviewDraftAttachments(newAttachments),
+      },
+    })
+    store.endCommentDraft(id, draft)
+    showInfoToast('Saved as a draft comment.')
     return true
   }
   return (
     <DraftCommentEditor
       mode="create"
-      value={draft()?.body ?? ''}
-      onValueChange={body => change({ body })}
-      attachments={draft()?.attachments ?? []}
-      onAttachmentsChange={attachments => change({ attachments })}
+      comment={props.draft.comment}
       onSubmit={save}
-      onCancel={() => store?.setCommentDraft(props.conversation.id, undefined)}
+      onCancel={() => store.endCommentDraft(props.conversation.id, props.draft)}
       completionTarget={() => ({ workerId: props.conversation.source?.workerId, workspaceId: props.conversation.workspaceId })}
     />
   )
@@ -249,21 +244,23 @@ function QuestionEditor(props: {
   shouldFocus: () => boolean
   onAsk: () => boolean
 }): JSX.Element {
-  const store = useContext(SideChatsContext)
-  // The same rule as in `CommentEditor`: the last report comes while the editor unmounts.
+  const store = useSideChats()
+  // The editor reports its text again while it unmounts. Solid must not read a prop then: the prop depends on the
+  // part that goes away, and Solid would start to clean that part a second time.
   const chatId = untrack(() => props.conversation.id)
   const binding = createEditorBinding({
     value: () => props.conversation.question,
-    onChange: markdown => store?.setQuestion(chatId, markdown),
+    onChange: markdown => store.setQuestion(chatId, markdown),
   })
   const completion: CompletionConfig = {
     triggers: ['mention', 'emoji', 'character'],
     getTarget: () => {
-      const target = store?.target(props.conversation.id)
+      const target = store.target(props.conversation.id)
       return {
         workerId: target?.workerId,
         agentId: target?.agentId,
         workingDir: target?.workingDir,
+        additionalDirs: target?.additionalDirs,
         workspaceId: props.conversation.workspaceId,
       }
     },
@@ -285,7 +282,7 @@ function QuestionEditor(props: {
         onMarkdownChange={binding.onMarkdownChange}
         onDocChange={binding.onDocChange}
         onSend={(markdown) => {
-          store?.setQuestion(props.conversation.id, markdown)
+          store.setQuestion(props.conversation.id, markdown)
           return props.onAsk()
         }}
         imperative={{
@@ -311,24 +308,40 @@ export const SideChatView: Component<{
   const { store, conversation } = useConversation(() => props.chatId)
   let scrollEl: HTMLDivElement | undefined
   let root: HTMLDivElement | undefined
+  /** What held the focus after the last question went out. */
+  let focusAfterAsk: Element | null = null
 
   const ask = () => {
-    const asked = store?.ask(props.chatId) ?? false
+    const asked = store.ask(props.chatId)
     // The editor goes away with the question, and the focus must stay in the card for Escape.
-    if (asked)
+    if (asked) {
       props.focusHost?.()
+      focusAfterAsk = document.activeElement
+    }
     return asked
   }
-  const machine = useAvailableProviders(() => conversation()?.workerId ?? store?.target(props.chatId)?.workerId ?? '')
-  const settings = createMemo(() => store?.settings(props.chatId))
-  /** Why the chosen provider cannot answer. */
-  const settingsRefusal = () => {
-    const chosen = settings()
-    return chosen ? sideChatSettingsRefusal(machine, chosen) : undefined
-  }
-  const agents = createMemo(() => store?.agents(props.chatId) ?? [])
-  const target = createMemo(() => store?.target(props.chatId))
   const turnCount = () => conversation()?.chat?.turns.length ?? 0
+  /** Whether a new editor takes the focus. After an answer, it takes the focus only from where the question left it. */
+  const shouldFocusEditor = () => {
+    const active = document.activeElement
+    return props.shouldFocus?.() === true
+      || (turnCount() > 0 && root?.contains(active) === true)
+      || (focusAfterAsk !== null && active === focusAfterAsk)
+  }
+  const machine = useAvailableProviders(() => conversation()?.workerId ?? store.target(props.chatId)?.workerId ?? '')
+  const settings = createMemo(() => store.settings(props.chatId))
+  const refusal = createMemo(() => store.askRefusal(props.chatId))
+  const agents = createMemo(() => store.agents(props.chatId))
+  const target = createMemo(() => store.target(props.chatId))
+  const resolveDestination = useContext(ContextSelectionComposer)
+  /** The composer that takes an answer. */
+  const destination = createMemo(() => {
+    const current = conversation()
+    if (!current)
+      return undefined
+    const origin = conversationOrigin(current)
+    return resolveDestination?.({ ...origin, workerId: origin.workerId ?? current.workerId })
+  })
   const busy = () => {
     const current = conversation()
     return current !== undefined && (current.sent !== undefined || runningTurn(current) !== undefined)
@@ -343,11 +356,13 @@ export const SideChatView: Component<{
   }
   const onScroll = () => {
     if (scrollEl)
-      atEnd = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < AT_END_PX
+      atEnd = distFromBottom(scrollEl) < AT_END_PX
   }
   const observer = createRafResizeObserver(scrollToEnd)
   onCleanup(() => observer?.disconnect())
-  createEffect(on(() => turnCount() + (conversation()?.sent ? 1 : 0), () => {
+  // The number stays the same when a turn takes the place of its question.
+  const askedCount = createMemo(() => turnCount() + (conversation()?.sent ? 1 : 0))
+  createEffect(on(askedCount, () => {
     atEnd = true
     queueMicrotask(scrollToEnd)
   }, { defer: true }))
@@ -357,7 +372,8 @@ export const SideChatView: Component<{
       <TargetAgentPicker
         agents={agents()}
         value={target()?.agentId}
-        onChange={agentId => store?.setAgent(props.chatId, agentId)}
+        onChange={agentId => store.setAgent(props.chatId, agentId)}
+        label="Side Chat Agent"
         prefix="About:"
         hideBranch
         emptyLabel="No agent"
@@ -374,7 +390,7 @@ export const SideChatView: Component<{
           machine={machine}
           workerId={target()?.workerId}
           settings={settings()}
-          onChange={choice => store?.setChoice(props.chatId, choice)}
+          onChange={choice => store.setChoice(props.chatId, choice)}
         />
       </div>
     </Show>
@@ -387,16 +403,16 @@ export const SideChatView: Component<{
           type="button"
           class="outline small"
           data-testid="side-chat-cancel"
-          onClick={() => store?.requestClose(props.chatId)}
+          onClick={() => store.requestClose(props.chatId)}
         >
           Cancel
         </button>
       </Show>
-      <Tooltip text={settingsRefusal()}>
+      <Tooltip text={refusal()}>
         <button
           type="button"
           class="small"
-          disabled={!current().question.trim() || !target() || !settings() || settingsRefusal() !== undefined || current().deleted}
+          disabled={!current().question.trim() || refusal() !== undefined || current().deleted}
           data-testid="side-chat-ask"
           onClick={ask}
         >
@@ -418,13 +434,23 @@ export const SideChatView: Component<{
             data-testid="side-chat-scroll"
           >
             <div class={css.scrollContent} ref={element => observer?.observe(element)}>
-              <Show when={current().source} fallback={<div class={css.note} role="status">Loading the side chat…</div>}>
+              <Show when={current().source} fallback={<Show when={!current().failure}><div class={css.note} role="status">Loading the side chat…</div></Show>}>
                 {source => <SourceView source={source()} variant={props.variant} />}
               </Show>
               <For each={current().chat?.turns.map(turn => turn.id) ?? []}>
                 {id => (
                   <Show when={current().chat?.turns.find(turn => turn.id === id)}>
-                    {turn => <TurnView conversation={current()} turn={turn()} machine={machine} onToggleSteps={() => { atEnd = false }} />}
+                    {turn => (
+                      <TurnView
+                        conversation={current()}
+                        turn={turn()}
+                        machine={machine}
+                        agents={agents()}
+                        destination={destination()}
+                        refusal={refusal()}
+                        onToggleSteps={() => { atEnd = false }}
+                      />
+                    )}
                   </Show>
                 )}
               </For>
@@ -447,22 +473,22 @@ export const SideChatView: Component<{
             {message => <p class={css.failure} role="alert" data-testid="side-chat-ask-failure">{message()}</p>}
           </Show>
           <Show when={current().discard}>
-            <div class={discardBar} role="alertdialog" aria-label="Discard unsent text" data-testid="side-chat-discard-confirm">
-              <span>Discard the unsent text?</span>
+            <div class={discardBar} role="group" aria-label="Discard unsent text" data-testid="side-chat-discard-confirm">
+              <span role="alert">Discard the unsent text?</span>
               <div class={css.footerActions}>
-                <button type="button" class="outline small" data-testid="side-chat-keep-text" onClick={() => store?.keepText(props.chatId)}>Keep Editing</button>
-                <button type="button" class="small" data-testid="side-chat-discard" onClick={() => store?.discardText(props.chatId)}>Discard</button>
+                <button type="button" class="outline small" data-testid="side-chat-keep-text" onClick={() => store.keepText(props.chatId)}>Keep Editing</button>
+                <button type="button" class="small" data-testid="side-chat-discard" onClick={() => store.discardText(props.chatId)}>Discard</button>
               </div>
             </div>
           </Show>
           <Switch>
-            <Match when={current().commentDraft}>
-              <CommentEditor conversation={current()} />
+            <Match when={current().commentDraft} keyed>
+              {draft => <CommentEditor conversation={current()} draft={draft} />}
             </Match>
             <Match when={current().sent?.state === 'unknown'}>
               <div class={css.notice}>
                 <span class={css.failure} role="alert">The Worker did not confirm the question.</span>
-                <button type="button" class="outline small" data-testid="side-chat-retry" onClick={() => store?.retry(props.chatId)}>Retry</button>
+                <button type="button" class="outline small" data-testid="side-chat-retry" onClick={() => store.retry(props.chatId)}>Retry</button>
               </div>
             </Match>
             <Match when={busy()}>
@@ -474,7 +500,7 @@ export const SideChatView: Component<{
                     class="outline small"
                     disabled={runningTurn(current()) === undefined}
                     data-testid="side-chat-stop"
-                    onClick={() => void store?.stop(props.chatId)}
+                    onClick={() => void store.stop(props.chatId)}
                   >
                     Stop
                   </button>
@@ -489,7 +515,7 @@ export const SideChatView: Component<{
                 <QuestionEditor
                   conversation={current()}
                   variant={props.variant}
-                  shouldFocus={() => props.shouldFocus?.() === true || (turnCount() > 0 && root?.contains(document.activeElement) === true)}
+                  shouldFocus={shouldFocusEditor}
                   onAsk={ask}
                 />
                 <div class={css.footer}>
@@ -510,23 +536,48 @@ export const SideChatView: Component<{
 export const SideChatCard: Component<{
   chatId: string
   variant: Exclude<SideChatVariant, 'tab'>
+  /** Takes the card away after the tab opened. Absent for a card that covers nothing of the tab. */
+  onOpenedInTab?: (() => void) | undefined
 }> = (props) => {
   const host = useContext(SideChatHostContext)
   const { store, conversation } = useConversation(() => props.chatId)
   let root: HTMLDivElement | undefined
   let heading: HTMLElement | undefined
+  /** What had the focus before the card took it. */
+  let previousFocus: Element | null = null
 
   const collapsed = () => conversation()?.card?.collapsed === true
   const firstQuestion = () => conversation()?.chat?.turns[0]?.question ?? conversation()?.sent?.request.question ?? conversation()?.question ?? ''
   const focusHost = () => heading?.focus()
-  const close = () => void store?.requestClose(props.chatId)
+  const close = () => void store.requestClose(props.chatId)
   const collapse = (next: boolean) => {
-    store?.collapse(props.chatId, next)
+    store.collapse(props.chatId, next)
     focusHost()
+  }
+  const openInTab = async () => {
+    const workerId = conversation()?.workerId
+    if (!host || !workerId || !await host.openInTab(workerId, props.chatId) || !props.onOpenedInTab)
+      return
+    // The user is in the tab now, so the focus must not go back to where the card came from.
+    previousFocus = null
+    props.onOpenedInTab()
   }
   /** Both bodies of a file can hold this card, and a hidden one must not take the focus. */
   const isShown = () => root !== undefined && root.getClientRects().length > 0
-  const shouldFocus = () => isShown() && (store?.takeFocus(props.chatId) === true || root?.contains(document.activeElement) === true)
+  const shouldFocus = () => {
+    if (!isShown())
+      return false
+    const active = document.activeElement
+    if (!store.takeFocus(props.chatId))
+      return root?.contains(active) === true
+    previousFocus = active
+    return true
+  }
+  /** Runs before the card leaves the document. The focus of a card that goes away would end on the page. */
+  const returnFocus = () => {
+    if (root?.contains(document.activeElement) && previousFocus instanceof HTMLElement && previousFocus.isConnected)
+      focusWithoutTooltip(previousFocus, { preventScroll: true })
+  }
 
   onMount(() => {
     // A question that is on its way has no editor to focus.
@@ -535,16 +586,20 @@ export const SideChatCard: Component<{
   })
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || hasOpenMenuPopover())
+    if (event.key !== 'Escape' || event.defaultPrevented || isImeKeyEvent(event) || hasOpenMenuPopover())
       return
     const current = conversation()
     if (!current)
       return
+    const staysOpen = current.saved || current.sent !== undefined
+    // The card has nothing to do for the key, and a dialog around it closes only with a key that nobody took.
+    if (collapsed() && staysOpen && !current.discard)
+      return
     event.preventDefault()
     event.stopPropagation()
     if (current.discard)
-      store?.keepText(props.chatId)
-    else if (current.saved || current.sent)
+      store.keepText(props.chatId)
+    else if (staysOpen)
       collapse(true)
     else
       close()
@@ -553,7 +608,10 @@ export const SideChatCard: Component<{
   return (
     <Show when={conversation()}>
       <div
-        ref={root}
+        ref={(element) => {
+          root = element
+          onCleanup(returnFocus)
+        }}
         class={css.card}
         classList={{ [css.cardFloating]: props.variant === 'floating' }}
         role="group"
@@ -587,11 +645,7 @@ export const SideChatCard: Component<{
               aria-label="Open in Side Chats"
               state={conversation()?.saved && host ? IconButtonState.Enabled : IconButtonState.Disabled}
               data-testid="side-chat-open-tab"
-              onClick={() => {
-                const workerId = conversation()?.workerId
-                if (workerId)
-                  host?.openInTab(workerId, props.chatId)
-              }}
+              onClick={() => void openInTab()}
             />
             <IconButton
               icon={collapsed() ? ChevronUp : ChevronDown}

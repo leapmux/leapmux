@@ -1,11 +1,12 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { FileSideChat, InlineDiffComposerState } from './fileViewerComments'
+import type { FileSideChat } from './fileCards'
 import type { ShownVersionDiff } from './versionDiff'
+import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import { create } from '@bufbuild/protobuf'
 import { render, waitFor } from '@solidjs/testing-library'
-import { batch, createSignal } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSignal } from 'solid-js'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { computedPatchDiff } from '~/components/chat/diff/diffCompute'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { PreferencesProvider } from '~/context/PreferencesContext'
@@ -13,9 +14,12 @@ import { ReviewCommentAnchorSchema, ReviewCommentSide, ReviewDraftCommentSchema 
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { SideChatsContext } from '~/stores/sideChats.store'
+import { createUnsavedComment } from '~/stores/unsavedComments'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
-import { fakeDraftCommentsStore, shownFileView } from '~/test-support/fileReview'
+import { fakeDraftCommentsStore, fileViewerComments } from '~/test-support/fileReview'
 import { composedTextContent, queryComposed } from '~/test-support/shadowDomQueries'
+import { sideChatsFixture } from '~/test-support/sideChats'
 import { FileViewerCommentsContext } from './fileViewerComments'
 import { VersionDiffView } from './VersionDiffView'
 import { versionDiffMounting } from './VersionDiffView.css'
@@ -126,7 +130,7 @@ describe('VersionDiffView', () => {
     ])
 
     const { container } = render(() => (
-      <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', shownView: shownFileView('merge-base-vs-working'), draftComments: drafts }}>
+      <FileViewerCommentsContext.Provider value={fileViewerComments('merge-base-vs-working', { comments: drafts })}>
         <VersionDiffView
           shown={makeShownDiff('const a = 1', 'const a = 2')}
           view="unified"
@@ -196,38 +200,27 @@ describe('VersionDiffView', () => {
       })
 
     const [drafts, setDrafts] = createSignal<ReviewDraftComment[]>([])
-    const [composerText, setComposerText] = createSignal('Draft note')
-    const [submitting, setSubmitting] = createSignal(false)
-    const [composer, setComposer] = createSignal<InlineDiffComposerState | undefined>({
-      target: {
-        anchor: create(ReviewCommentAnchorSchema, {
-          target: {
-            case: 'fileDiff',
-            value: {
-              filePath: 'example.ts',
-              workingDir: '/repo',
-              diffBase: 'merge-base-vs-working',
-              side: ReviewCommentSide.NEW,
-              newStartLine: 1,
-              newEndLine: 1,
-            },
+    const newComment = createUnsavedComment<SelectionCommentTarget>()
+    newComment.open({
+      anchor: create(ReviewCommentAnchorSchema, {
+        target: {
+          case: 'fileDiff',
+          value: {
+            filePath: 'example.ts',
+            workingDir: '/repo',
+            diffBase: 'merge-base-vs-working',
+            side: ReviewCommentSide.NEW,
+            newStartLine: 1,
+            newEndLine: 1,
           },
-        }) as InlineDiffComposerState['target']['anchor'],
-        quotedHunk: '+const a = 2',
-      },
-      value: composerText,
-      onChange: setComposerText,
-      attachments: () => [],
-      onAttachmentsChange: vi.fn(),
-      submitting,
-      error: () => undefined,
-      onSubmit: vi.fn(),
-      onCancel: vi.fn(),
-    })
+        },
+      }),
+      quotedHunk: '+const a = 2',
+    } as SelectionCommentTarget, { body: 'Draft note' })
 
     const { container } = render(() => (
       <PreferencesProvider>
-        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', shownView: shownFileView('merge-base-vs-working'), draftComments: drafts, activeDiffComposer: composer }}>
+        <FileViewerCommentsContext.Provider value={fileViewerComments('merge-base-vs-working', { comments: drafts, newComment })}>
           <VersionDiffView
             shown={makeShownDiff('const a = 1', 'const a = 2')}
             view="unified"
@@ -276,14 +269,8 @@ describe('VersionDiffView', () => {
     expect(slotEl.querySelector('[data-testid="draft-comment-editor"]')).toBe(editorEl)
     expect(document.activeElement).toBe(focusable)
 
-    // 3. Toggling submitting and clearing activeComposer (as FileViewer does on save) while a saved comment stays in the slot must unmount cleanly without throwing.
-    setSubmitting(true)
-    expect(() => {
-      batch(() => {
-        setSubmitting(false)
-        setComposer(undefined)
-      })
-    }).not.toThrow()
+    // 3. A save closes the editor while a saved comment stays in the slot. The editor must go away without an error.
+    expect(await newComment.run(async () => {}, 'Failed.')).toBe(true)
     await waitFor(() => {
       expect(slotEl.querySelector('[data-testid="draft-comment-editor"]')).toBeNull()
     })
@@ -316,7 +303,7 @@ describe('VersionDiffView', () => {
 
     const { container } = render(() => (
       <PreferencesProvider>
-        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', shownView: shownFileView('merge-base-vs-working'), draftComments: () => [comment] }}>
+        <FileViewerCommentsContext.Provider value={fileViewerComments('merge-base-vs-working', { comments: () => [comment] })}>
           <VersionDiffView
             shown={makeShownDiff('const a = 1', 'const a = 2')}
             view="unified"
@@ -371,11 +358,7 @@ describe('VersionDiffView', () => {
     const view = render(() => (
       <DraftCommentsContext.Provider value={store}>
         <FileViewerCommentsContext.Provider
-          value={{
-            workerId: () => 'w-1',
-            draftComments: () => [inRange, missingLine, otherBase],
-            shownView: shownFileView('merge-base-vs-working'),
-          }}
+          value={fileViewerComments('merge-base-vs-working', { comments: () => [inRange, missingLine, otherBase] })}
         >
           <VersionDiffView
             shown={shown()}
@@ -437,7 +420,7 @@ describe('VersionDiffView', () => {
     ])('show %s', async (_name, anchor, slot) => {
       const comment = create(ReviewDraftCommentSchema, { id: 'c-1', workspaceId: 'ws-1', body: 'A note', anchor })
       const { container } = render(() => (
-        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', shownView: shownFileView('head-vs-working'), draftComments: () => [comment] }}>
+        <FileViewerCommentsContext.Provider value={fileViewerComments('head-vs-working', { comments: () => [comment] })}>
           <VersionDiffView
             shown={makeShownDiff(`${lines.join('\n')}\n`, `${lines.with(398, 'changed').join('\n')}\n`)}
             view={view}
@@ -453,6 +436,35 @@ describe('VersionDiffView', () => {
       expect([...shadow.querySelectorAll<HTMLSlotElement>('slot[name^="annotation-"]')].map(({ name }) => name)).toEqual(slot ? [slot] : [])
       expect(container.textContent!.includes('A note')).toBe(slot !== undefined)
     })
+  })
+
+  it('opens a collapsed gap for the editor of a new comment', async () => {
+    const lines = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`)
+    const newComment = createUnsavedComment<SelectionCommentTarget>()
+    newComment.open({
+      anchor: create(ReviewCommentAnchorSchema, {
+        target: { case: 'fileLines', value: { filePath: 'a.ts', workingDir: '/repo', diffBase: 'working', startLine: 200, endLine: 200 } },
+      }),
+      quotedHunk: 'line 200',
+    } as SelectionCommentTarget, { body: 'Name this limit.' })
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <FileViewerCommentsContext.Provider value={fileViewerComments('head-vs-working', { newComment })}>
+          <VersionDiffView
+            shown={makeShownDiff(`${lines.join('\n')}\n`, `${lines.with(398, 'changed').join('\n')}\n`)}
+            view="unified"
+            filePath="a.ts"
+            readLimit={100_000}
+            readiness={createRenderReadinessScope()}
+          />
+        </FileViewerCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => expect(queryComposed(container, 'diffs-container[data-pierre-highlighted="true"]')).not.toBeNull())
+    const host = container.querySelector('diffs-container')!
+    expect(host.shadowRoot!.querySelector('slot[name="annotation-additions-200"]')).not.toBeNull()
+    expect(host.querySelector('[slot="annotation-additions-200"] [data-testid="inline-comment-composer"]')).not.toBeNull()
   })
 
   describe('the plain rows without the highlighter', () => {
@@ -474,13 +486,17 @@ describe('VersionDiffView', () => {
       const [drafts, setDrafts] = createSignal<ReviewDraftComment[]>([comment('c-1')])
       const [sideChats, setSideChats] = createSignal<FileSideChat[]>([])
       const [shown, setShown] = createSignal(shownAt(99))
+      const f = sideChatsFixture()
+      onTestFinished(f.dispose)
       const { container } = render(() => (
-        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', shownView: shownFileView('merge-base-vs-working'), draftComments: drafts, sideChats }}>
-          <VersionDiffView shown={shown()} view="unified" filePath="example.ts" readLimit={1024} readiness={createRenderReadinessScope()} />
-        </FileViewerCommentsContext.Provider>
+        <SideChatsContext.Provider value={f.store}>
+          <FileViewerCommentsContext.Provider value={fileViewerComments('merge-base-vs-working', { comments: drafts, sideChats })}>
+            <VersionDiffView shown={shown()} view="unified" filePath="example.ts" readLimit={1024} readiness={createRenderReadinessScope()} />
+          </FileViewerCommentsContext.Provider>
+        </SideChatsContext.Provider>
       ))
       const row = (line: number) => container.querySelector(`[data-plain-line][data-line-num="${line}"]`)
-      return { row, setDrafts, setSideChats, setShown }
+      return { container, row, setDrafts, setSideChats, setShown }
     }
 
     it.each([
@@ -499,6 +515,15 @@ describe('VersionDiffView', () => {
       setSideChats([...chats, { id: 'chat-2', baseRef: '', anchor: diffAnchor(99) }])
       expect(row(99)).toBe(second)
       expect(row(99)).toBeInTheDocument()
+    })
+
+    it('keeps the card of a comment when another one arrives', () => {
+      const { container, setDrafts } = mountPlain()
+      const card = container.querySelector('[data-comment-id="c-1"]')
+      expect(card).toBeInTheDocument()
+      setDrafts(drafts => [...drafts, comment('c-2')])
+      expect(container.querySelector('[data-comment-id="c-2"]')).toBeInTheDocument()
+      expect(container.querySelector('[data-comment-id="c-1"]')).toBe(card)
     })
 
     it('shows the line of a side chat also after the diff changes', () => {

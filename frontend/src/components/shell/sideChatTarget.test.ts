@@ -2,7 +2,7 @@ import type { SelectionSource } from '~/components/common/selectionDestination'
 import type { AvailableAgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { AgentProvider, AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
@@ -25,7 +25,7 @@ function agent(id: string, fields: Partial<AgentTab> = {}): AgentTab {
   }
 }
 
-function agents(tabs: Tab[], opts: { visible?: string[], offline?: string[], busy?: string[], providers?: readonly AvailableAgentProvider[] } = {}) {
+function agents(tabs: Tab[], opts: { visible?: string[], offline?: string[], busy?: string[], providers?: readonly AvailableAgentProvider[] | undefined, archived?: boolean } = {}) {
   return createSideChatAgents({
     mruTabs: () => tabs,
     visibleAgentIds: () => new Set(opts.visible),
@@ -34,7 +34,8 @@ function agents(tabs: Tab[], opts: { visible?: string[], offline?: string[], bus
     isBusy: id => opts.busy?.includes(id) === true,
     branchLabel: () => 'main',
     // These Workers listed their providers, and none of them can answer on its own.
-    providers: () => opts.providers ?? [],
+    providers: () => 'providers' in opts ? opts.providers : [],
+    isWorkspaceArchived: () => opts.archived === true,
   })
 }
 
@@ -111,6 +112,24 @@ describe('createSideChatAgents', () => {
     expect(agents([agent('child', { parentAgentId: 'owner', acceptsMessages: false })]).resolve({ source })?.agentId).toBe('child')
   })
 
+  it('knows the additional folders of the agent, which its completion also searches', () => {
+    const wide = agent('wide', { additionalDirs: ['/web', '/docs'] })
+    expect(agents([wide]).resolve({ source })?.additionalDirs).toEqual(['/web', '/docs'])
+    expect(agents([visible]).agents({ source }).map(item => item.additionalDirs)).toEqual([[]])
+  })
+
+  it('says why nobody can ask in an archived workspace, and why a provider cannot answer', () => {
+    expect(agents([visible], { archived: true }).workspaceRefusal()).toBe('Unarchive this workspace to ask.')
+    expect(agents([visible]).workspaceRefusal()).toBeUndefined()
+    const codex = { provider: AgentProvider.CODEX, options: {} }
+    const refusal = (providers: readonly AvailableAgentProvider[] | undefined) => agents([visible], { providers }).settingsRefusal('worker', codex)
+    expect(refusal([sideChatProvider(AgentProvider.CODEX, { sol: [] })])).toBeUndefined()
+    expect(refusal([sideChatProvider(AgentProvider.CLAUDE_CODE, { opus: [] })])).toBe('Codex cannot answer on this Worker.')
+    expect(refusal([sideChatProvider(AgentProvider.CODEX, { sol: [] }, false)])).toBe('Codex cannot answer on this Worker.')
+    // Before the Worker lists its providers, nobody knows.
+    expect(refusal(undefined)).toBeUndefined()
+  })
+
   it('takes the most recent agent without a source Worker', () => {
     expect(agents([remote, visible]).resolve({})?.agentId).toBe('remote')
   })
@@ -126,6 +145,7 @@ describe('createSideChatAgents', () => {
         isBusy: () => false,
         branchLabel: () => '',
         providers: () => providers,
+        isWorkspaceArchived: () => false,
       })
       expect(target.accepts(tab)).toBe(target.resolve({ source }) !== undefined)
       return target.resolve({ source })
@@ -133,8 +153,6 @@ describe('createSideChatAgents', () => {
     const none = sideChatProvider(AgentProvider.HERMES, { any: [] }, false)
     const claude = sideChatProvider(AgentProvider.CLAUDE_CODE, { opus: [] })
     const codex = sideChatProvider(AgentProvider.CODEX, { sol: [] })
-
-    beforeEach(() => localStorage.clear())
 
     it('takes another provider of the Worker, and prefers the one that the user started last', () => {
       expect(resolve([none, codex, claude])).toMatchObject({ agentId: 'hermes', answers: false, settings: { provider: AgentProvider.CLAUDE_CODE, options: {} } })

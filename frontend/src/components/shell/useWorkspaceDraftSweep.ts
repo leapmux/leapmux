@@ -4,6 +4,7 @@ import type { DraftTabStore } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { createSectionStore } from '~/stores/section.store'
+import type { SideChatsStore } from '~/stores/sideChats.store'
 import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { createEffect, createMemo, untrack } from 'solid-js'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
@@ -13,6 +14,7 @@ import { sameKeys } from '~/lib/sameKeys'
 interface WorkspaceDraftSweepDeps {
   drafts: DraftTabStore
   closedTabs: ClosedTabStore
+  sideChats: Pick<SideChatsStore, 'cardWorkspaceIds' | 'dropWorkspace'>
   titles: Pick<WorkspaceTitlesStore, 'sweep'>
   sectionStore: ReturnType<typeof createSectionStore>
   layoutState: () => LayoutState | null
@@ -23,15 +25,15 @@ interface WorkspaceDraftSweepDeps {
 }
 
 /**
- * Deletes the drafts, the closed tabs, and the stored title of a deleted workspace, and moves
- * the drafts whose tile is gone.
+ * Deletes the drafts, the closed tabs, the cards of side chats, and the stored title of a deleted
+ * workspace, and moves the drafts whose tile is gone.
  *
  * A layout that ends does not mean a deletion, because the Hub pushes no layout for an
  * archived workspace. A section item places each workspace that exists, active or archived,
  * so a workspace is deleted when both are gone.
  */
 export function useWorkspaceDraftSweep(deps: WorkspaceDraftSweepDeps): void {
-  const { drafts, closedTabs, sectionStore, layoutStore, floatingWindowStore } = deps
+  const { drafts, closedTabs, sideChats, sectionStore, layoutStore, floatingWindowStore } = deps
 
   /** The confirmed and the current layout of one account, or undefined while they do not match. */
   const layouts = () => {
@@ -92,16 +94,20 @@ export function useWorkspaceDraftSweep(deps: WorkspaceDraftSweepDeps): void {
     if (!deps.isBootstrapped())
       return
     projectedWorkspaceIds()
-    const closed = closedTabs.workspaceIds()
-    if (closed.length === 0)
+    const used = new Set([...closedTabs.workspaceIds(), ...sideChats.cardWorkspaceIds()])
+    if (used.size === 0)
       return
-    const deleted = closed.filter(id => !isPlaced(id))
+    const deleted = [...used].filter(id => !isPlaced(id))
     const state = untrack(layouts)
     if (!state)
       return
     for (const id of deleted) {
-      if (!state.confirmed.workspaces[id] && !state.current.workspaces[id])
-        untrack(() => closedTabs.deleteWorkspace(id))
+      if (state.confirmed.workspaces[id] || state.current.workspaces[id])
+        continue
+      untrack(() => {
+        closedTabs.deleteWorkspace(id)
+        sideChats.dropWorkspace(id)
+      })
     }
   })
   createEffect(() => {

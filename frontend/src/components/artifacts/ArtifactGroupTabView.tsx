@@ -717,6 +717,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
                   <Match when={leafAddress()}>
                     {address => (
                       <ArtifactTabView
+                        tabId={props.tabId}
                         workerId={props.workerId}
                         workspaceId={props.workspaceId}
                         workspaceArchived={props.workspaceArchived}

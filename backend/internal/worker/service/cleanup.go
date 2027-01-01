@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/coder/quartz"
-
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/periodic"
@@ -26,29 +24,31 @@ const (
 	cleanupBatchDelay = 50 * time.Millisecond
 )
 
-// StartCleanupLoop starts a background goroutine that periodically
-// hard-deletes the agents, the terminals and the worktrees that have been
-// closed or deleted for longer than the retention period, expired unreferenced
-// artifacts, the attention rows of tabs that are not open, and the rows of the
-// queued inputs that someone removed longer than
-// inputqueue.RemovedInputRetention ago, and the tasks for AGENTS.md that the user
-// started longer than memoryIncorporationRetention ago. A random jitter of up to
-// cleanupJitter is added before each run. onSnapshotsDeleted runs after a pass
-// that deleted the content of an artifact, and can be nil. The returned channel
-// closes after the loop stops.
-func StartCleanupLoop(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted func()) <-chan struct{} {
-	return StartCleanupLoopWithSearch(ctx, database, inputs, clock, onSnapshotsDeleted, nil, nil, nil)
+// StartCleanupLoop starts a background goroutine that periodically deletes what
+// no longer has a use (see runRetentionCleanup). A random jitter of up to
+// cleanupJitter is added before each run. The returned channel closes after the
+// loop stops.
+func (svc *Service) StartCleanupLoop(ctx context.Context) <-chan struct{} {
+	return periodic.Start(ctx, periodic.Schedule{Interval: cleanupInterval, Jitter: cleanupJitter}, func(ctx context.Context) {
+		svc.runRetentionCleanup(ctx, svc.Clock.Now())
+	})
 }
 
-// StartCleanupLoopWithSearch runs the periodic retention cleanup, invokes
-// onSearchDeleted after any pass that deletes closed agents, expired artifact
-// families, or expired artifact groups so search.db physically scrubs removed tokens,
-// invokes onCodeRootsPruned to drop indexed code roots removed from disk,
-// and invokes onSideChatDeleted for each side chat that the retention deleted.
-func StartCleanupLoopWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted, onSearchDeleted func(), onCodeRootsPruned func(context.Context), onSideChatDeleted func(db.DeleteSideChatsBeforeRow)) <-chan struct{} {
-	return periodic.Start(ctx, periodic.Schedule{Interval: cleanupInterval, Jitter: cleanupJitter}, func(ctx context.Context) {
-		runCleanupWithSearch(ctx, database, inputs, clock.Now(), onSnapshotsDeleted, onSearchDeleted, onCodeRootsPruned, onSideChatDeleted)
-	})
+// runRetentionCleanup hard-deletes:
+//   - the agents, the terminals, and the worktrees that have been closed or
+//     deleted for longer than the retention period
+//   - expired unreferenced artifacts and artifact groups
+//   - the attention rows of tabs that are not open
+//   - the tasks for AGENTS.md that the user started longer than
+//     memoryIncorporationRetention ago
+//   - the side chats whose last question is older than sideChatRetention
+//   - the rows of the queued inputs that someone removed longer than
+//     inputqueue.RemovedInputRetention ago
+//
+// It also drops the indexed code roots that are no longer on the disk. After a
+// pass that deleted agents or artifacts, search.db physically erases their text.
+func (svc *Service) runRetentionCleanup(ctx context.Context, now time.Time) {
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, svc.PurgeArtifactCaches, svc.Search.RequestPhysicalScrub, svc.Search.PruneMissingCodeRoots, svc.SideChatExpired)
 }
 
 // StartOrphanSweepLoop starts a background goroutine that periodically reclaims the
@@ -99,10 +99,11 @@ func (svc *Service) SweepOrphanedAgentState() {
 	}
 }
 
-func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted func()) {
-	runCleanupWithSearch(ctx, database, inputs, now, onSnapshotsDeleted, nil, nil, nil)
-}
-
+// runCleanupWithSearch is one pass of the retention cleanup. Each callback can be nil:
+//   - onSnapshotsDeleted runs after the pass deleted the content of an artifact.
+//   - onSearchDeleted runs after the pass deleted agents, artifacts, or artifact groups.
+//   - onCodeRootsPruned runs once in each pass.
+//   - onSideChatDeleted runs for each side chat that the pass deleted.
 func runCleanupWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted, onSearchDeleted func(), onCodeRootsPruned func(context.Context), onSideChatDeleted func(db.DeleteSideChatsBeforeRow)) {
 	// Bound as a SQLiteNullTime: the sweeps compare closed_at/deleted_at as raw
 	// strings, so the cutoff must be byte-exact against the stored bytes.

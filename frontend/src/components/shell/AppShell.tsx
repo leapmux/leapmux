@@ -44,7 +44,7 @@ import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
+import type { DraftCommentsStore, WorkspaceDraftComment } from '~/stores/draftComments.store'
 import type { AgentTab, ArtifactViewMode, FileOpenSource, Tab, TabItemOps, TerminalTab, UsageViewMode } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
@@ -70,7 +70,6 @@ import { controlAcceptsComposerText, savedControlCurrentPage } from '~/component
 import { countFailoverPendingInputs, FailoverAgentDialog } from '~/components/chat/FailoverAgentDialog'
 import { provideMentionActivation } from '~/components/chat/markdownMentionChips'
 import { PreviousAttemptDialog } from '~/components/chat/PreviousAttemptDialog'
-import { pluginFor } from '~/components/chat/providers/registry'
 import { permissionPresetController, permissionPresetsFromProto } from '~/components/chat/providerSettings'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -123,7 +122,6 @@ import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
-import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -155,7 +153,7 @@ import { provideCompletionMentions } from '~/lib/completion/sources/mentionSourc
 import { invalidateAgentCommandsCache, loadAgentCommands, peekCachedAgentCommands } from '~/lib/completion/sources/skillSource'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
-import { resolveFileAnchorJump } from '~/lib/draftCommentFileAnchor'
+import { extractFileAnchor, resolveFileAnchorJump } from '~/lib/draftCommentFileAnchor'
 import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
 import { hubOrigin } from '~/lib/hubSite'
 import { randomUUID } from '~/lib/idGenerator'
@@ -185,7 +183,7 @@ import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib
 import { isLocalWorker } from '~/lib/workerLocality'
 import { filterWorkspaces } from '~/lib/workspaceSort'
 import { workspaceTitleText } from '~/lib/workspaceTitle'
-import { createAgentActivityStore } from '~/stores/agentActivity.store'
+import { activityInterruptsWork, createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
@@ -193,7 +191,7 @@ import { automationsStore } from '~/stores/automations.store'
 import { browserStore } from '~/stores/browser.store'
 import { createChatStore } from '~/stores/chat.store'
 import { childTabBackgroundTasks, createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
-import { hasGoalSurface, shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
+import { shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createClosedTabsPersistence } from '~/stores/closedTabs.persistence'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
@@ -236,7 +234,7 @@ import { srOnly } from '~/styles/shared.css'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
 import { createAgentRestart } from './agentRestart'
 import { AgentTabHoverProvider } from './AgentTabHoverProvider'
-import { jumpToTerminal, showSideChatSource } from './anchorJumps'
+import { jumpToAttemptMessage, jumpToTerminal, showSideChatSource } from './anchorJumps'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
@@ -249,6 +247,7 @@ import { DesktopLayout } from './DesktopLayout'
 import { createDrawerFileOpen } from './drawerFileOpen'
 import { followActiveTabSelection } from './fileTreeSelection'
 import { FloatingWindowLayer } from './FloatingWindowLayer'
+import { goalSurfaceOf } from './goalSurface'
 import { GridPopoverHostProvider } from './GridPopoverHost'
 import { handleBranchChanged } from './handleBranchChanged'
 import { lastingLaunchLocation, tabLaunchLocation } from './launchContext'
@@ -593,6 +592,8 @@ export const AppShell: Component = () => {
   // The same kind of forward reference: `useWorkspaceConnection` runs before the
   // terminal operations exist, and a reconnect can only come after this setup.
   let resendUnsentSizesRef: ((workerId: string) => void) | undefined
+  // The same kind of forward reference: the draft comments need the tab view, and the tab view needs this store.
+  let draftCommentsRef: DraftCommentsStore | undefined
   const quakeStore = createQuakeTerminalStore({
     metadata: tabMetadata,
     tabForKey: key => tabViewRef?.findTabInWorkingDir(key.workerId, key.workingDir),
@@ -616,6 +617,7 @@ export const AppShell: Component = () => {
     closeDelayMs: () => (prefersReducedMotion()
       ? 0
       : preferences.quakeAnimationMs() + 50),
+    onTerminalReleased: terminalId => draftCommentsRef?.unsavedComments.dropTabs(new Set([terminalId])),
     // A cold open refuses an archived workspace, the same rule every other
     // "open a terminal" path applies. Declared here rather than at each keyboard
     // command, so the Control CLI cannot answer differently.
@@ -1057,6 +1059,10 @@ export const AppShell: Component = () => {
     }
     return set
   })
+  const branchOf = (workerId: string, workingDir: string) => {
+    const key = repoKey(workerId, workingDir)
+    return repoGitStore.branches.get(key)?.branch || repoGitStore.get(key)?.branch || ''
+  }
   const draftComments = createDraftCommentsStore({
     workspaceId: () => workspace.activeWorkspaceId() ?? '',
     isWorkspaceArchived: () => {
@@ -1077,15 +1083,13 @@ export const AppShell: Component = () => {
     },
     activityState: agentId => agentActivityStore.publishedState(agentId),
     checkoutOf: source => tabGitToplevelForKey(source, repoGitStore),
-    branchOf: (workerId, workingDir) => {
-      const key = repoKey(workerId, workingDir)
-      return repoGitStore.branches.get(key)?.branch || repoGitStore.get(key)?.branch || ''
-    },
+    branchOf,
     repoRootOf: (workerId, workingDir) => {
       const key = repoKey(workerId, workingDir)
       return repoGitStore.branches.get(key)?.repoRoot || repoGitStore.get(key)?.repoRoot || ''
     },
   })
+  draftCommentsRef = draftComments
   onCleanup(auth.onAccountEnd(draftComments.clearAll))
   onCleanup(onStorageAccountChange(draftComments.clearAll))
 
@@ -1097,15 +1101,10 @@ export const AppShell: Component = () => {
       visibleAgentIds,
       checkout: source => tabGitToplevelForKey(source, repoGitStore),
       isWorkerOnline: workerId => onlineWorkerIds().has(workerId),
-      isBusy: (agentId) => {
-        const activity = agentActivityStore.publishedState(agentId)
-        return activity === AgentActivityState.WORKING || activity === AgentActivityState.WAITING_FOR_USER
-      },
-      branchLabel: (workerId, workingDir) => {
-        const key = repoKey(workerId, workingDir)
-        return repoGitStore.branches.get(key)?.branch || repoGitStore.get(key)?.branch || ''
-      },
+      isBusy: agentId => activityInterruptsWork(agentActivityStore.publishedState(agentId)),
+      branchLabel: branchOf,
       providers: workerId => providerStore.records(workerId),
+      isWorkspaceArchived: () => isWorkspaceArchived(workspace.activeWorkspaceId() ?? ''),
     }),
     generateId: randomUUID,
     ask: (workerId, request) => workerAgent.askSideChat(workerId, request),
@@ -2160,7 +2159,7 @@ export const AppShell: Component = () => {
   })
 
   const sideChatHost: SideChatHost = {
-    openInTab: (workerId, chatId) => void tabOps.handleOpenSideChatsTab({ workerId, chatId }),
+    openInTab: (workerId, chatId) => tabOps.handleOpenSideChatsTab({ workerId, chatId }),
     showSource: chatId => showSideChatSource(chatId, { sideChats, jumpToAnchor }),
     workers: () => workerSection.workers().map(({ id }) => ({
       workerId: id,
@@ -2168,7 +2167,7 @@ export const AppShell: Component = () => {
       online: onlineWorkerIds().has(id),
     })),
     isWorkspaceArchived,
-    isActiveWorkspaceArchived,
+    isWorkspaceWritable: isWorkspaceMutatableById,
   }
   closeExitedTerminalTab = tab => tabOps.handleTabClose(tab)
   openMemoryFile = (workerId, path, workingDir) => void tabOps.handleFileOpen(path, undefined, { workerId, workingDir })
@@ -2645,6 +2644,9 @@ export const AppShell: Component = () => {
       // A Browser tab's live state belongs to its tab too; a closed tab's page
       // title and frame metadata must not outlive it.
       browserStore.dropTabs(retired)
+      // So does a comment that the user did not save in the tab, and the side chat above the composer of an agent.
+      draftComments.unsavedComments.dropTabs(retired)
+      sideChats.dropTabs(retired)
       // The same "was live, now is not" edge answers "a tab closed", and the
       // store re-asks its own question from it: has the LAST tab of some
       // directory gone, which is one of the two things that ends a quake
@@ -2670,6 +2672,7 @@ export const AppShell: Component = () => {
   useWorkspaceDraftSweep({
     drafts,
     closedTabs,
+    sideChats,
     titles: workspaceTitles,
     sectionStore,
     layoutState,
@@ -2804,18 +2807,8 @@ export const AppShell: Component = () => {
     const rootId = activeRootAgentId()
     if (!rootId)
       return undefined
-    const current = chatStore.goal.get(rootId)
-    const root = tabView.getAgentTab(rootId)
-    const surface: GoalSurface = {
-      agentId: rootId,
-      agentTitle: root && tabDisplayLabel(root),
-      workerId: root?.workerId,
-      ...(pluginFor(root?.agentProvider)?.session?.goalStatusUnconfirmed
-        ? { statusUnconfirmed: true as const }
-        : {}),
-      ...(current !== undefined
-        ? { current }
-        : {}),
+    return goalSurfaceOf(rootId, tabView.getAgentTab(rootId), {
+      current: chatStore.goal.get(rootId),
       progress: chatStore.goal.progress(rootId),
       actions: chatStore.goal.supportedActions(rootId),
       // The sidebar acts on the ACTIVE root, so it resolves the agent at CLICK
@@ -2827,10 +2820,7 @@ export const AppShell: Component = () => {
         if (agentId)
           runGoalAction(agentId, action)
       },
-    }
-    return hasGoalSurface(surface)
-      ? surface
-      : undefined
+    })
   })
   // The active root identifies an agent tab for both goal surfaces.
   const showGoalsAndTodos = createMemo(() =>
@@ -4320,6 +4310,10 @@ export const AppShell: Component = () => {
 
   let reviewJumpNonce = 0
   const [activeReviewJump, setActiveReviewJump] = createSignal<ReviewJump | undefined>(undefined)
+  const consumeReviewJump = (nonce: number) => {
+    if (activeReviewJump()?.nonce === nonce)
+      setActiveReviewJump(undefined)
+  }
 
   const pendingSearchJumps = createPendingSearchJumps({ onAccountEnd: auth.onAccountEnd })
 
@@ -4389,10 +4383,7 @@ export const AppShell: Component = () => {
     },
     reviewJump: {
       active: activeReviewJump,
-      onConsumed: (nonce) => {
-        if (activeReviewJump()?.nonce === nonce)
-          setActiveReviewJump(undefined)
-      },
+      onConsumed: consumeReviewJump,
       onShowComment: comment => jumpToDraftComment(comment),
     },
     fileSearchWindow: pendingSearchJumps.fileSearchWindow,
@@ -4588,10 +4579,49 @@ export const AppShell: Component = () => {
   const resolveArtifactTargetTileId = (wsId: string): string =>
     layoutStore.focusedTileId() ?? layoutStore.tileOrderFor(wsId)[0] ?? ''
 
-  const consumeReviewJump = (nonce: number) => {
-    if (activeReviewJump()?.nonce === nonce)
-      setActiveReviewJump(undefined)
-  }
+  const searchController = createSearchController({
+    searchStore,
+    pendingSearchJumps,
+    isMobileLayout,
+    activeWorkspaceId: () => workspace.activeWorkspaceId(),
+    getLocalActiveWorkingDir,
+    workers: () => workerSection.workers(),
+    getWorkerName: id => workerInfoStore.getName(id),
+    allTabs: () => tabView.all(),
+    tabsForWorkspace: wsId => tabView.forWorkspace(wsId),
+    loadArchivedWorkspaceOfTab: tabId => archivedWorkspaces.loadWorkspaceOfTab(tabId),
+    locateTabOnHub: async (tabId) => {
+      const { tab } = await workspaceClient.locateTab({ tabId })
+      return tab?.tab?.tabId
+    },
+    revealTab,
+    revealChatTarget: opts => tileRenderer.revealChatTarget(opts),
+    openFile: (path, title, at, target) => {
+      void tabOps.handleFileOpen(path, title, at, target)
+    },
+    resolveArtifactTargetTileId,
+    openArtifactGroup: (address, opts) => {
+      void tabOps.handleArtifactGroupOpen(address, opts)
+    },
+    openArtifact: (address, opts) => {
+      void tabOps.handleArtifactOpen(address, opts)
+    },
+    openMemory,
+    showWorkspace,
+    allDraftComments: () => draftComments.allDrafts(),
+    jumpToDraftComment,
+    openDraftsDrawer,
+    findAutomation: id => automationsStore.find(id),
+    openAutomationRuns: ref => openAutomationDialog({ kind: 'runs', automation: ref }),
+    editAutomation,
+    closeOverview: () => setOverviewOpen(false),
+    onAccountEnd: auth.onAccountEnd,
+    navigationHistory: {
+      captureDeparting: () => navHistory.captureDeparting(),
+      withCause: (cause, fn) => navHistory.withCause(cause, fn),
+      withArrivalSubLocation: (tab, subLocation, fn) => navHistory.withArrivalSubLocation(tab, subLocation, fn),
+    },
+  })
 
   /** Goes to the place of an anchor, in the version that it describes, and shows the draft comment or the side chat there. */
   function jumpToAnchor(workerId: string, anchored: FileAnchored, { kind, id }: Pick<ReviewJumpTarget, 'kind' | 'id'>) {
@@ -4602,7 +4632,7 @@ export const AppShell: Component = () => {
     const jumpTarget: ReviewJumpTarget = { kind, id, anchor: anchored.anchor }
     const nonce = ++reviewJumpNonce
 
-    if (target.case === 'fileDiff' || target.case === 'fileLines' || target.case === 'fileQuote') {
+    if (extractFileAnchor(anchored)) {
       const openCheckouts = tabView.forWorkspace(workspaceId)
         .filter(tab => tab.workerId === workerId)
         .map((tab) => {
@@ -4677,7 +4707,12 @@ export const AppShell: Component = () => {
         return
       }
       if (agentTab?.workspaceId !== workspaceId) {
-        showWarnToast(kind === 'comment' ? 'The agent tab for this comment is no longer open.' : 'The agent tab for this side chat is no longer open.')
+        // A failover gives the tab to another agent, and the message stays with the earlier one.
+        void jumpToAttemptMessage({ workerId, agentId, seq: target.value.messageSeq, messageId: target.value.messageId, kind }, {
+          resolveTab: async id => agentTab ?? searchController.resolveTabForSearch(id),
+          showAttemptMessage: searchController.showAttemptMessage,
+          isCurrent: () => nonce === reviewJumpNonce,
+        })
         return
       }
       const wasSameTab = activeTab()?.type === TabType.AGENT && activeTab()?.id === agentTab.id
@@ -4721,49 +4756,6 @@ export const AppShell: Component = () => {
     jumpToAnchor(workerId, comment, { kind: 'comment', id: comment.id })
   }
 
-  const searchController = createSearchController({
-    searchStore,
-    pendingSearchJumps,
-    isMobileLayout,
-    activeWorkspaceId: () => workspace.activeWorkspaceId(),
-    getLocalActiveWorkingDir,
-    workers: () => workerSection.workers(),
-    getWorkerName: id => workerInfoStore.getName(id),
-    allTabs: () => tabView.all(),
-    tabsForWorkspace: wsId => tabView.forWorkspace(wsId),
-    loadArchivedWorkspaceOfTab: tabId => archivedWorkspaces.loadWorkspaceOfTab(tabId),
-    locateTabOnHub: async (tabId) => {
-      const { tab } = await workspaceClient.locateTab({ tabId })
-      return tab?.tab?.tabId
-    },
-    revealTab,
-    revealChatTarget: opts => tileRenderer.revealChatTarget(opts),
-    openFile: (path, title, at, target) => {
-      void tabOps.handleFileOpen(path, title, at, target)
-    },
-    resolveArtifactTargetTileId,
-    openArtifactGroup: (address, opts) => {
-      void tabOps.handleArtifactGroupOpen(address, opts)
-    },
-    openArtifact: (address, opts) => {
-      void tabOps.handleArtifactOpen(address, opts)
-    },
-    openMemory,
-    showWorkspace,
-    allDraftComments: () => draftComments.allDrafts(),
-    jumpToDraftComment,
-    openDraftsDrawer,
-    findAutomation: id => automationsStore.find(id),
-    openAutomationRuns: ref => openAutomationDialog({ kind: 'runs', automation: ref }),
-    editAutomation,
-    closeOverview: () => setOverviewOpen(false),
-    onAccountEnd: auth.onAccountEnd,
-    navigationHistory: {
-      captureDeparting: () => navHistory.captureDeparting(),
-      withCause: (cause, fn) => navHistory.withCause(cause, fn),
-      withArrivalSubLocation: (tab, subLocation, fn) => navHistory.withArrivalSubLocation(tab, subLocation, fn),
-    },
-  })
   useShortcuts({
     onToggleOverview: toggleOverview,
     view: tabView,

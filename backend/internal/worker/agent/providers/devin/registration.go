@@ -40,6 +40,7 @@ func Registration() agent.Registration {
 		OptionGroups:  devinStaticOptionGroups,
 		// The options that the session reports for the selected model.
 		AdditionalOptionIDs:    []string{contracts.DevinConfigThoughtLevel, devinConfigSpeed},
+		EffortOptionID:         contracts.DevinConfigThoughtLevel,
 		ProviderOptionDefaults: map[string]string{OptionScriptedTools: "false"},
 		PermissionPresets: agent.PermissionPresets{
 			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.DevinModeSmart},

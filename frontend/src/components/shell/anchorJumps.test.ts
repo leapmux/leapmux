@@ -9,7 +9,7 @@ import { repoKey } from '~/stores/repoGit'
 import { reviewBaseOf } from '~/stores/reviewBases'
 import { deferred } from '~/test-support/async'
 import { acceptQuestion, codeSource, selectionSource, sideChatsFixture, sideChatSnapshot } from '~/test-support/sideChats'
-import { jumpToTerminal, showSideChatSource } from './anchorJumps'
+import { jumpToAttemptMessage, jumpToTerminal, showSideChatSource } from './anchorJumps'
 
 const toast = vi.hoisted(() => ({ showWarnToast: vi.fn(), showWarnToastWithLoggedCause: vi.fn() }))
 vi.mock('~/components/common/Toast', () => toast)
@@ -85,6 +85,46 @@ describe('showSideChatSource', () => {
   it('does nothing for a chat about a selection without an anchor', () => {
     show(f.store.open({ source: selectionSource, placement: { kind: 'floating', anchor: undefined, dialog: undefined } }))
     expect(jumpToAnchor).not.toHaveBeenCalled()
+  })
+})
+
+describe('jumpToAttemptMessage', () => {
+  const live: Tab = { type: TabType.AGENT, id: 'now', workspaceId: 'ws', workerId: 'worker', workingDir: '/repo' }
+  const message = { workerId: 'worker', agentId: 'before', seq: 7n, messageId: 'm7', kind: 'sideChat' as const }
+  const setup = (resolveTab: (agentId: string) => Promise<Tab | undefined>) => ({
+    resolveTab: vi.fn(resolveTab),
+    showAttemptMessage: vi.fn(),
+    isCurrent: vi.fn(() => true),
+  })
+
+  it('shows the message of an earlier attempt over the tab that the agent has now', async () => {
+    const deps = setup(async () => live)
+    await jumpToAttemptMessage(message, deps)
+    expect(deps.resolveTab).toHaveBeenCalledExactlyOnceWith('before')
+    expect(deps.showAttemptMessage).toHaveBeenCalledExactlyOnceWith(live, { agentId: 'before', workerId: 'worker', targetSeq: 7n, targetMessageId: 'm7' })
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['comment', undefined, 'The agent tab for this comment is no longer open.'],
+    ['sideChat', undefined, 'The agent tab for this side chat is no longer open.'],
+    ['comment', { ...live, id: 'before' }, 'The agent tab for this comment is no longer open.'],
+  ] as const)('says that the agent of a %s has no tab here', async (kind, tab, text) => {
+    const deps = setup(async () => tab)
+    await jumpToAttemptMessage({ ...message, kind }, deps)
+    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith(text)
+    expect(deps.showAttemptMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([['finds the tab', live], ['finds nothing', undefined]])('stays quiet after another jump when the Hub %s', async (_name, tab) => {
+    const reply = deferred<Tab | undefined>()
+    const deps = setup(() => reply.promise)
+    const done = jumpToAttemptMessage(message, deps)
+    deps.isCurrent.mockReturnValue(false)
+    reply.resolve(tab)
+    await done
+    expect(deps.showAttemptMessage).not.toHaveBeenCalled()
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
   })
 })
 

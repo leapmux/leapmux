@@ -23,6 +23,11 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 )
 
+// runCleanup is one pass without the callbacks of the search and the side chats.
+func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted func()) {
+	runCleanupWithSearch(ctx, database, inputs, now, onSnapshotsDeleted, nil, nil, nil)
+}
+
 // setupTestDB creates an in-memory SQLite database with migrations applied
 // and returns the raw *sql.DB and a *gendb.Queries handle.
 func setupTestDB(t *testing.T) (*sql.DB, *gendb.Queries) {

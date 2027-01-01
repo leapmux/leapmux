@@ -1,5 +1,5 @@
 // The client half of `leapmux.v1.TabPayload` describes what a FILE, IMAGE,
-// ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, BROWSER, or USAGE tab displays. The Worker sends it over the private E2EE channel.
+// ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, BROWSER, USAGE, or SIDE_CHATS tab displays. The Worker sends it over the private E2EE channel.
 //
 // The proto's oneof is awkward to read at a call site (`payload.kind.case`,
 // `payload.kind.value`), and every consumer wants the same flat, discriminated

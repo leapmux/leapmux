@@ -94,7 +94,7 @@ interface OpenedStream {
   onTabAttention: (evt: TabAttentionState, meta?: WorkerPrivateEventMeta) => void
   onGitRepo: (evt: GitRepoStateLevel, meta?: WorkerPrivateEventMeta) => void
   onReviewChanged: (evt: Pick<ReviewChanged, 'repoRoot' | 'branch'>, meta?: WorkerPrivateEventMeta) => void
-  onSideChatChanged: (evt: Pick<SideChatChanged, 'chatId'>, meta?: WorkerPrivateEventMeta) => void
+  onSideChatChanged: (evt: Pick<SideChatChanged, 'chatId' | 'workspaceId'>, meta?: WorkerPrivateEventMeta) => void
   onAgentInputQueueRevision: (evt: AgentInputQueueRevisionLevel, meta?: WorkerPrivateEventMeta) => void
   onAgentCommandsRevision: (evt: AgentCommandsRevisionLevel, meta?: WorkerPrivateEventMeta) => void
   onAgentTurnEnd: (evt: AgentTurnEndEvent, meta?: WorkerPrivateEventMeta) => void
@@ -160,7 +160,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onTabAttention: wrapMeta<TabAttentionState>(o.onTabAttention),
     onGitRepo: wrapMeta<GitRepoStateLevel>(o.onGitRepo),
     onReviewChanged: wrapMeta<Pick<ReviewChanged, 'repoRoot' | 'branch'>>(o.onReviewChanged),
-    onSideChatChanged: wrapMeta<Pick<SideChatChanged, 'chatId'>>(o.onSideChatChanged),
+    onSideChatChanged: wrapMeta<Pick<SideChatChanged, 'chatId' | 'workspaceId'>>(o.onSideChatChanged),
     onAgentInputQueueRevision: wrapMeta<AgentInputQueueRevisionLevel>(o.onAgentInputQueueRevision),
     onAgentCommandsRevision: wrapMeta<AgentCommandsRevisionLevel>(o.onAgentCommandsRevision),
     onAgentTurnEnd: wrapMeta<AgentTurnEndEvent>(o.onAgentTurnEnd),
@@ -431,8 +431,8 @@ describe('useWorkerPrivateStreams', () => {
         stream.onSubscribed()
         stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
         expect(onSideChatsChanged.mock.calls).toEqual([['w1']])
-        stream.onSideChatChanged({ chatId: 'chat-1' })
-        expect(onSideChatsChanged.mock.calls).toEqual([['w1'], ['w1']])
+        stream.onSideChatChanged({ chatId: 'chat-1', workspaceId: 'ws-1' })
+        expect(onSideChatsChanged.mock.calls).toEqual([['w1'], ['w1', 'ws-1']])
       }
       finally {
         dispose()

@@ -1,15 +1,16 @@
 import type { Component, JSX } from 'solid-js'
 import type { ResizeDir, ResizeRect } from '~/components/shell/ResizeHandles'
 import type { SideChatPosition, SideChatSpot } from '~/stores/sideChats.store'
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { createTopLayerPopover, measurePopoverSize, setTopLayerPopover, supportsTopLayerPopover } from '~/components/common/topLayerPopover'
 import { ResizeHandles, resizeRect } from '~/components/shell/ResizeHandles'
 import { clampWindowOpacity, opacityWheelStep } from '~/components/shell/windowOpacity'
 import { useWindowPointerDrag } from '~/components/shell/windowPointerDrag'
 import { clamp } from '~/lib/clamp'
+import { shallowEqual } from '~/lib/shallowEqual'
 import { readViewportRect, subscribeVisualViewport } from '~/lib/visualViewport'
-import { SideChatsContext } from '~/stores/sideChats.store'
+import { useSideChats } from '~/stores/sideChats.store'
 import { SideChatCard } from './SideChatCard'
 import * as css from './SideChatFloatingLayer.css'
 import { SIDE_CHAT_GAP_PX, SIDE_CHAT_MAX_HEIGHT_PX, SIDE_CHAT_MIN_SIZE, sideChatSpot } from './sideChatPlacement'
@@ -34,11 +35,11 @@ function isOnHeader(event: Event): boolean {
 }
 
 function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Element {
-  const store = useContext(SideChatsContext)
+  const store = useSideChats()
   const drag = useWindowPointerDrag()
   const [element, setElement] = createSignal<HTMLDivElement>()
   const [shown, setShown] = createSignal<SideChatPosition & { maxHeight: number, width?: number, height?: number | undefined }>({ left: SIDE_CHAT_GAP_PX, top: SIDE_CHAT_GAP_PX, maxHeight: SIDE_CHAT_MAX_HEIGHT_PX })
-  const card = () => store?.get(props.chatId)?.card
+  const card = createMemo(() => store.get(props.chatId)?.card)
   const placement = createMemo(() => {
     const current = card()?.placement
     return current?.kind === 'floating' ? current : undefined
@@ -78,9 +79,9 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
     const viewport = readViewportRect()
     const size = measurePopoverSize(el, FALLBACK_SIZE)
     let spot = sideChatSpot(placement()?.anchor, size, viewport)
-    const others = (store?.floating() ?? [])
+    const others = store.floating()
       .filter(other => other.id !== props.chatId)
-      .flatMap(({ card: other }) => other?.placement.kind === 'floating' && !other.placement.position ? other.placement.spot ?? [] : [])
+      .flatMap(({ card: other }) => other.placement.kind === 'floating' && !other.placement.position ? other.placement.spot ?? [] : [])
     while (others.some(other => other.left === spot.left && other.top === spot.top && other.bottom === spot.bottom)) {
       // The cascade goes away from the quoted text, and each card stays large enough to use.
       const maxHeight = spot.maxHeight - CASCADE_PX
@@ -115,13 +116,13 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
     }
     const spot = current.spot ?? firstSpot(el)
     if (!current.spot)
-      store?.settle(props.chatId, spot)
+      store.settle(props.chatId, spot)
     const maxHeight = Math.min(spot.maxHeight, available)
     const shownHeight = Math.min(measurePopoverSize(el, FALLBACK_SIZE).height, maxHeight)
     setShown({ ...fit({ left: spot.left, top: spot.top ?? spot.bottom - shownHeight }, shownHeight), maxHeight })
   })
 
-  const moveTo = (position: SideChatPosition) => store?.move(props.chatId, fit(position))
+  const moveTo = (position: SideChatPosition) => store.move(props.chatId, fit(position))
 
   /** Resizes the card from `start`, and stops the moved edges at the viewport. */
   const resizeFrom = (dir: ResizeDir, start: ResizeRect, dx: number, dy: number) => {
@@ -131,7 +132,7 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
     const top = Math.max(rect.top, viewport.top + SIDE_CHAT_GAP_PX)
     const right = Math.min(rect.left + rect.width, viewport.right - SIDE_CHAT_GAP_PX)
     const bottom = Math.min(rect.top + rect.height, viewport.bottom - SIDE_CHAT_GAP_PX)
-    store?.resize(props.chatId, { left, top }, {
+    store.resize(props.chatId, { left, top }, {
       width: right - left,
       // A side handle keeps the height free, so that the card still grows with its text.
       height: dir === 'e' || dir === 'w' ? placement()?.size?.height : bottom - top,
@@ -144,9 +145,16 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
 
   createTopLayerPopover({ element, visible: () => true, place })
   onCleanup(subscribeVisualViewport(place))
-  createEffect(on([() => placement()?.position, () => placement()?.size, () => card()?.collapsed, () => props.phone], place, { defer: true }))
+  const layout = createMemo(() => ({
+    position: placement()?.position,
+    size: placement()?.size,
+    collapsed: card()?.collapsed,
+    phone: props.phone,
+  }), undefined, { equals: shallowEqual })
+  createEffect(on(layout, place, { defer: true }))
+  const order = createMemo(() => card()?.order)
   // The top layer has no z-index, so the card that enters last is above the others.
-  createEffect(on(() => card()?.order, () => {
+  createEffect(on(order, () => {
     const el = element()
     if (el) {
       setTopLayerPopover(el, false)
@@ -157,7 +165,7 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
     const current = dialog()
     if (!current)
       return
-    const onClose = () => store?.leaveDialog(props.chatId)
+    const onClose = () => store.leaveDialog(props.chatId)
     current.addEventListener('close', onClose)
     onCleanup(() => current.removeEventListener('close', onClose))
   })
@@ -171,12 +179,13 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
   }), { defer: true }))
 
   const onPointerDown = (event: PointerEvent) => {
-    store?.raise(props.chatId)
+    store.raise(props.chatId)
     if (props.phone || event.button !== 0 || !isOnHeader(event))
       return
     const { left, top } = shown()
     const { clientX, clientY } = event
     drag.start({
+      coalesce: true,
       onMove: move => moveTo({ left: left + move.clientX - clientX, top: top + move.clientY - clientY }),
     })
   }
@@ -192,7 +201,7 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
       event.preventDefault()
       const step = opacityWheelStep(event)
       if (step !== 0)
-        store?.setOpacity(props.chatId, clampWindowOpacity((placement()?.opacity ?? 1) + step))
+        store.setOpacity(props.chatId, clampWindowOpacity((placement()?.opacity ?? 1) + step))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     onCleanup(() => el.removeEventListener('wheel', onWheel))
@@ -208,6 +217,15 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
       coalesce: true,
       onMove: move => resizeFrom(dir, start, move.clientX - clientX, move.clientY - clientY),
     })
+  }
+  /**
+   * The sheet of a phone covers the tab, and the dialog of a card makes the tab inert. Both go away, and the tab shows
+   * the unsent text. A card on a desktop leaves most of the tab free, so it stays.
+   */
+  const moveToTab = () => {
+    const current = dialog()
+    store.releaseCard(props.chatId)
+    current?.close()
   }
   const onKeyDown = (event: KeyboardEvent) => {
     const step = ARROW_STEPS[event.key]
@@ -244,7 +262,7 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
         onPointerDown={onPointerDown}
         onKeyDown={onKeyDown}
       >
-        <SideChatCard chatId={props.chatId} variant="floating" />
+        <SideChatCard chatId={props.chatId} variant="floating" onOpenedInTab={props.phone || dialog() ? moveToTab : undefined} />
         <Show when={!props.phone && !card()?.collapsed}>
           <ResizeHandles onStart={onResizeStart} />
         </Show>
@@ -255,9 +273,9 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
 
 /** Every floating side chat of the active workspace. A phone shows the newest one only. */
 export const SideChatFloatingLayer: Component<{ phone: boolean }> = (props) => {
-  const store = useContext(SideChatsContext)
+  const store = useSideChats()
   const ids = createMemo<string[]>((previous) => {
-    const all = (store?.floating() ?? []).map(chat => chat.id)
+    const all = store.floating().map(chat => chat.id)
     const wanted = new Set(props.phone ? all.slice(-1) : all)
     // A raise changes the order of the chats. An element that moves in the document leaves the top layer.
     const kept = previous.filter(id => wanted.has(id))

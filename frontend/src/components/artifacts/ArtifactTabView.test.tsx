@@ -1680,7 +1680,7 @@ describe('ArtifactTabView', () => {
     ))
     selectArtifactText(await screen.findByText('Retry design'))
     fireEvent.click(await screen.findByTestId('side-chat-selection-button'))
-    expect(f.store.floating()[0]?.origin).toEqual(source)
+    expect(f.store.get(f.store.floating()[0]!.id)?.origin).toEqual(source)
     expect(f.resolve).toHaveBeenLastCalledWith(expect.objectContaining({ source }))
   })
 

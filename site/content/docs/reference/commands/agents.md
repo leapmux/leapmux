@@ -1730,7 +1730,7 @@ leapmux agent btw <agent> <question> [flags]
 | Flag | Description |
 |---|---|
 | `--timeout duration` | maximum time for the answer (default: 1m30s) |
-| `--provider string` | agent provider that answers (default: the provider of the agent) |
+| `--provider string` | agent provider that answers (default: the provider of the agent; necessary when that provider cannot answer in a side chat) |
 | `--model string` | model that answers (default: the model of the agent, or the default of another provider) |
 | `--effort string` | reasoning effort of the answer |
 

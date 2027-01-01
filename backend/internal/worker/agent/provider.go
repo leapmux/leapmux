@@ -372,9 +372,11 @@ type Provider interface {
 	ReplyText(message MessageContent) (text string, ok bool)
 	// TurnEndText returns the final text that the frame of a turn end repeats,
 	// and "" for a frame without one. A turn can end with this text alone, as
-	// the answer of a local command does. A side chat uses it only when no
-	// message of the turn held a reply. The Completion of the message, and not
-	// this text, tells whether the turn failed.
+	// the answer of a local command does, or with an error of the agent. A
+	// side chat shows the text of a failed turn as the cause of the failure. It
+	// shows the text of any other turn as the answer when no message of the
+	// turn held a reply. The Completion of the message, and not this text, tells
+	// whether the turn failed.
 	TurnEndText(message MessageContent) string
 	// SearchText extracts typed searchable text parts (reply, thinking, plan,
 	// tool_call, tool_output, error, notification) from one provider-native

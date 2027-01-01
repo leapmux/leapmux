@@ -830,6 +830,38 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     })
   }
 
+  /** Focuses the one tab of a type in a workspace, or opens it. Resolves to false for an archived workspace, and without a host. */
+  const openWorkspaceTab = (workspaceId: string, tab: {
+    type: TabType
+    key: string
+    payload: ReturnType<typeof fileTabPayload>
+    label: string
+    /** The Worker that stores a new tab. Undefined when no Worker can. */
+    hostWorkerId: () => string | undefined
+    tileId: string
+    metadataPatch?: Partial<TabMetadata> | undefined
+  }): Promise<boolean> => {
+    const existing = view.forWorkspace(workspaceId).find(t => t.type === tab.type)
+    if (existing) {
+      focusExistingTab(existing, tab.metadataPatch)
+      return Promise.resolve(true)
+    }
+    if (workspaceId && isWorkspaceArchived?.(workspaceId))
+      return Promise.resolve(false)
+    const workerId = tab.hostWorkerId()
+    if (!workerId)
+      return Promise.resolve(false)
+    return persistPayloadTab({
+      key: tab.key,
+      workerId,
+      workspaceId: workspaceId || undefined,
+      payload: tab.payload,
+      label: tab.label,
+      metadataPatch: tab.metadataPatch,
+      ...(workspaceId && tab.tileId ? { origin: { workspaceId, tileId: tab.tileId } } : {}),
+    })
+  }
+
   const handleOpenArtifactsLibrary = (
     workerId: string,
     at?: { workspaceId?: string | undefined, tileId?: string | undefined },
@@ -837,33 +869,18 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   ): Promise<boolean> => {
     if (!workerId)
       return Promise.resolve(false)
-    const targetWorkspaceId = at?.workspaceId ?? getActiveWorkspaceId() ?? ''
-    // Deduplicate to at most one Artifacts Library tab per workspace; the library
-    // fans out across all online Workers in that workspace.
-    const existing = view.forWorkspace(targetWorkspaceId).find(
-      t => t.type === TabType.ARTIFACTS,
-    )
-    if (existing) {
-      focusExistingTab(existing)
-      return Promise.resolve(true)
-    }
-    if (targetWorkspaceId && isWorkspaceArchived?.(targetWorkspaceId))
-      return Promise.resolve(false)
-    const targetTileId = at?.tileId ?? layoutStore.focusedTileId() ?? ''
-    return persistPayloadTab({
+    // The library fans out across all online Workers in the workspace, so one tab is enough.
+    return openWorkspaceTab(at?.workspaceId ?? getActiveWorkspaceId() ?? '', {
+      type: TabType.ARTIFACTS,
       key: 'artifacts-library',
-      workerId,
       payload: artifactLibraryTabPayload(workingDir),
       label: 'Cannot open the Artifacts Library',
-      ...(targetWorkspaceId && targetTileId
-        ? {
-            origin: { workspaceId: targetWorkspaceId, tileId: targetTileId },
-          }
-        : {}),
+      hostWorkerId: () => workerId,
+      tileId: at?.tileId ?? layoutStore.focusedTileId() ?? '',
     })
   }
 
-  const selectUsageHostWorker = (workspaceId: string): string | undefined => {
+  const selectHostWorker = (workspaceId: string): string | undefined => {
     const onlineIds = deps.onlineWorkerIds?.()
     const isWorkerOnline = (workerId: string | undefined): workerId is string => {
       if (!workerId)
@@ -909,43 +926,19 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     const workspaceId = targetWorkspaceId ?? getActiveWorkspaceId() ?? ''
     if (!workspaceId)
       return Promise.resolve(false)
-    const modePatch: Partial<TabMetadata> | undefined = initialMode !== undefined
-      ? {
-          usageModeTarget: { mode: initialMode, nonce: ++usageModeNonce },
-        }
-      : undefined
-    // Focus any existing Usage tab in the target workspace regardless of whether
-    // its host Worker is online — Usage aggregates across all online Workers plus
-    // offline caches.
-    const existing = view.forWorkspace(workspaceId).find(
-      t => t.type === TabType.USAGE,
-    )
-    if (existing) {
-      focusExistingTab(existing, modePatch)
-      return Promise.resolve(true)
-    }
-    if (isWorkspaceArchived?.(workspaceId))
-      return Promise.resolve(false)
-    const hostWorkerId = selectUsageHostWorker(workspaceId)
-    if (!hostWorkerId)
-      return Promise.resolve(false)
-    const targetTileId = workspaceId === getActiveWorkspaceId()
-      ? (layoutStore.focusedTileId() ?? '')
-      : (layoutStore.focusedLeafIdFor(workspaceId) ?? layoutStore.firstLeafIdFor(workspaceId) ?? '')
-    return persistPayloadTab({
+    // An existing tab needs no online host, because Usage aggregates across all online Workers plus offline caches.
+    return openWorkspaceTab(workspaceId, {
+      type: TabType.USAGE,
       key: 'usage',
-      workerId: hostWorkerId,
-      workspaceId,
       payload: usageTabPayload(),
       label: 'Cannot open Usage',
-      ...(modePatch
-        ? { metadataPatch: modePatch }
-        : {}),
-      ...(targetTileId
-        ? {
-            origin: { workspaceId, tileId: targetTileId },
-          }
-        : {}),
+      hostWorkerId: () => selectHostWorker(workspaceId),
+      tileId: workspaceId === getActiveWorkspaceId()
+        ? (layoutStore.focusedTileId() ?? '')
+        : (layoutStore.focusedLeafIdFor(workspaceId) ?? layoutStore.firstLeafIdFor(workspaceId) ?? ''),
+      metadataPatch: initialMode === undefined
+        ? undefined
+        : { usageModeTarget: { mode: initialMode, nonce: ++usageModeNonce } },
     })
   }
 
@@ -954,29 +947,15 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     const workspaceId = getActiveWorkspaceId() ?? ''
     if (!workspaceId)
       return Promise.resolve(false)
-    const targetPatch: Partial<TabMetadata> | undefined = target !== undefined
-      ? { sideChatTarget: { workerId: target.workerId, chatId: target.chatId, nonce: ++sideChatNonce } }
-      : undefined
-    const existing = view.forWorkspace(workspaceId).find(t => t.type === TabType.SIDE_CHATS)
-    if (existing) {
-      focusExistingTab(existing, targetPatch)
-      return Promise.resolve(true)
-    }
-    if (isWorkspaceArchived?.(workspaceId))
-      return Promise.resolve(false)
-    // The tab lists the chats of every online Worker, so its host only stores the tab, as for Usage.
-    const hostWorkerId = selectUsageHostWorker(workspaceId)
-    if (!hostWorkerId)
-      return Promise.resolve(false)
-    const targetTileId = layoutStore.focusedTileId() ?? ''
-    return persistPayloadTab({
+    return openWorkspaceTab(workspaceId, {
+      type: TabType.SIDE_CHATS,
       key: 'side-chats',
-      workerId: hostWorkerId,
-      workspaceId,
       payload: sideChatsTabPayload(),
       label: 'Cannot open Side Chats',
-      ...(targetPatch ? { metadataPatch: targetPatch } : {}),
-      ...(targetTileId ? { origin: { workspaceId, tileId: targetTileId } } : {}),
+      // The tab lists the chats of every online Worker, so its host only stores the tab.
+      hostWorkerId: () => selectHostWorker(workspaceId),
+      tileId: layoutStore.focusedTileId() ?? '',
+      metadataPatch: target && { sideChatTarget: { workerId: target.workerId, chatId: target.chatId, nonce: ++sideChatNonce } },
     })
   }
 

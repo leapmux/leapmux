@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: 58f62f5c9c2ad35d354e36c54bba678fba6e2e56
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -300,7 +300,7 @@ LeapMux Desktopの最初の画面です。ここで**Solo**または**Distribute
 
 ### Tab（タブ） {#tab}
 
-タイルの中の1つの項目です。Agent、Terminal、Browser、File、Image、Artifact、Artifact Group、Artifacts Library、Usageの9種類があります。「[タブ](/docs/workspace/tabs/)」を参照してください。
+タイルの中の1つの項目です。Agent、Terminal、Browser、File、Image、Artifact、Artifact Group、Artifacts Library、Usage、Side Chatsの10種類があります。「[タブ](/docs/workspace/tabs/)」を参照してください。
 
 ### Tile（タイル） {#tile}
 

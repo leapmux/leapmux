@@ -140,8 +140,8 @@ export function modelLabel(catalog: AvailableAgentProvider | undefined, model: s
   return offeredModel(optionGroup(catalog?.optionGroups, OPTION_ID_MODEL)?.options ?? [], model)?.name || model
 }
 
-/** The group of an agent that holds its effort. */
-function effortGroup(provider: AgentProvider): string {
+/** The option that holds the effort of a provider. */
+export function effortOptionId(provider: AgentProvider): string {
   return pluginFor(provider)?.configuration?.effortGroupKey ?? OPTION_ID_EFFORT
 }
 
@@ -156,7 +156,7 @@ function projectedCatalogGroups(catalog: AvailableAgentProvider | undefined, mod
 
 /** The levels of the effort. The Worker sets the option "effort", so an agent with another option has none. */
 export function effortOptions(catalog: AvailableAgentProvider | undefined, { provider, model, effort }: AgentChoices): SelectMenuOption[] {
-  const groups = effortGroup(provider) === OPTION_ID_EFFORT
+  const groups = effortOptionId(provider) === OPTION_ID_EFFORT
     ? projectedCatalogGroups(catalog, model)
     : []
   return [notSetOption, ...optionsOf(groups, OPTION_ID_EFFORT, effort)]

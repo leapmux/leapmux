@@ -4,7 +4,7 @@ import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
-import { fakeDraftCommentsStore, shownFileView } from '~/test-support/fileReview'
+import { fakeDraftCommentsStore, fileViewerComments } from '~/test-support/fileReview'
 import { FileViewerCommentsContext } from './fileViewerComments'
 import { TextFileView } from './TextFileView'
 
@@ -40,11 +40,7 @@ describe('TextFileView anchor-moved reporting', () => {
     const view = render(() => (
       <DraftCommentsContext.Provider value={store}>
         <FileViewerCommentsContext.Provider
-          value={{
-            workerId: () => 'w-1',
-            draftComments: () => [okLines, oobLines, otherRef, diffComment],
-            shownView: shownFileView('working'),
-          }}
+          value={fileViewerComments('working', { comments: () => [okLines, oobLines, otherRef, diffComment] })}
         >
           <TextFileView
             content={content}
@@ -97,20 +93,69 @@ describe('TextFileView draft comments', () => {
     const content = new TextEncoder().encode('one\ntwo\nthree\n')
     const { container } = render(() => (
       <FileViewerCommentsContext.Provider
-        value={{
-          workerId: () => 'w-1',
-          draftComments: () => [
-            diff('new', 'head-vs-working', ReviewCommentSide.NEW),
-            diff('old', 'head-vs-working', ReviewCommentSide.OLD),
-            diff('both', 'head-vs-working', ReviewCommentSide.BOTH),
-            diff('committed', 'merge-base-vs-head', ReviewCommentSide.NEW),
-          ],
-          shownView: shownFileView(view),
-        }}
+        value={fileViewerComments(view, { comments: () => [
+          diff('new', 'head-vs-working', ReviewCommentSide.NEW),
+          diff('old', 'head-vs-working', ReviewCommentSide.OLD),
+          diff('both', 'head-vs-working', ReviewCommentSide.BOTH),
+          diff('committed', 'merge-base-vs-head', ReviewCommentSide.NEW),
+        ] })}
       >
         <TextFileView content={content} filePath="/repo/a.txt" totalSize={content.length} isTruncated={false} />
       </FileViewerCommentsContext.Provider>
     ))
     expect([...container.querySelectorAll('[data-comment-id]')].map(card => card.getAttribute('data-comment-id'))).toEqual(expected)
+  })
+
+  it('keeps the card of a comment when another one arrives in the plain rows', () => {
+    vi.stubGlobal('Worker', undefined)
+    try {
+      const onLine = (id: string, line: number) => create(ReviewDraftCommentSchema, {
+        id,
+        workspaceId: 'ws-1',
+        body: id,
+        anchor: { target: { case: 'fileLines', value: { filePath: 'a.txt', workingDir: '/repo', diffBase: 'working', startLine: line, endLine: line } } },
+      })
+      const first = onLine('first', 1)
+      const [comments, setComments] = createSignal([first])
+      const content = new TextEncoder().encode('one\ntwo\nthree\n')
+      const { container } = render(() => (
+        <FileViewerCommentsContext.Provider value={fileViewerComments('working', { comments })}>
+          <TextFileView content={content} filePath="/repo/a.txt" totalSize={content.length} />
+        </FileViewerCommentsContext.Provider>
+      ))
+      const card = container.querySelector('[data-comment-id="first"]')
+      expect(card).toBeInTheDocument()
+      setComments([first, onLine('second', 3)])
+      expect(container.querySelector('[data-comment-id="second"]')).toBeInTheDocument()
+      expect(container.querySelector('[data-comment-id="first"]')).toBe(card)
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('tells a line outside of the shown part from a lost one', () => {
+    const onLine = (id: string, line: number) => create(ReviewDraftCommentSchema, {
+      id,
+      workspaceId: 'ws-1',
+      body: id,
+      anchor: { target: { case: 'fileLines', value: { filePath: 'a.txt', workingDir: '/repo', diffBase: 'working', startLine: line, endLine: line } } },
+    })
+    const report = vi.fn()
+    const [isTruncated, setTruncated] = createSignal(true)
+    render(() => (
+      <FileViewerCommentsContext.Provider value={{ ...fileViewerComments('working', { comments: () => [onLine('before', 5), onLine('shown', 101), onLine('after', 900), onLine('damaged', 0)] }), reportCards: report }}>
+        <TextFileView
+          content={new Uint8Array()}
+          lines={[{ num: 100, text: 'a' }, { num: 101, text: 'b' }]}
+          filePath="/repo/a.txt"
+          totalSize={5_000_000}
+          isTruncated={isTruncated()}
+        />
+      </FileViewerCommentsContext.Provider>
+    ))
+    expect(Object.fromEntries(report.mock.lastCall![1])).toEqual({ 'comment:before': 'past', 'comment:shown': 'placed', 'comment:after': 'past', 'comment:damaged': 'missing' })
+    setTruncated(false)
+    expect(Object.fromEntries(report.mock.lastCall![1])).toEqual({ 'comment:before': 'missing', 'comment:shown': 'placed', 'comment:after': 'missing', 'comment:damaged': 'missing' })
   })
 })

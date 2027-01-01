@@ -1,0 +1,4 @@
+{
+  "_readme": "The limit of a side chat that the Go Worker and the TypeScript browser both apply. excerptMaxBytes is the most bytes of UTF-8 text that the browser sends as the selection of a question. The browser cuts a longer selection before it sends the question and says so in the card. The Worker refuses a longer one, and it applies the same limit to the quote of the anchor. The limits that only the Worker applies, such as the length of a question or the number of turns, stay in side_chat.go.",
+  "excerptMaxBytes": 65536
+}

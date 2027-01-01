@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -104,13 +105,18 @@ func (svc *Service) loadArtifactGroupBatch(caller channel.Caller, launch artifac
 }
 
 // preparedGroupItem is one item of a batch. path is relative to the group that the
-// batch changes.
+// batch changes. It is empty for an existing artifact whose path adoptArtifact selects.
 type preparedGroupItem struct {
 	path  string
 	input *leapmuxv1.ArtifactGroupItemInput
 	// publication holds the validated content. It is empty for an item that adopts
 	// an existing artifact.
 	publication preparedArtifactPublication
+}
+
+// label identifies the item in an error.
+func (i *preparedGroupItem) label() string {
+	return cmp.Or(i.path, "artifact "+i.input.GetExistingArtifactId())
 }
 
 // preparedSubgroup is one group that a batch needs below the group that it changes.
@@ -187,22 +193,22 @@ func (svc *Service) prepareArtifactGroupBatch(caller channel.Caller, batch *leap
 			item.publication, err = svc.prepareArtifactGroupItem(caller, item.path, item.input, item.input.GetKind())
 		}
 		if err != nil {
-			return nil, artifactGroupItemError(item.path, err)
+			return nil, artifactGroupItemError(item, err)
 		}
 	}
 	return prepared, nil
 }
 
-// artifactGroupItemError adds the path of the item to a refused input, because one
+// artifactGroupItemError adds the label of the item to a refused input, because one
 // batch holds many items.
-func artifactGroupItemError(itemPath string, err error) error {
+func artifactGroupItemError(item *preparedGroupItem, err error) error {
 	var input *artifact.InputError
 	var status *rpcStatusError
 	switch {
 	case errors.As(err, &input):
-		return artifactInvalid(fmt.Sprintf("%s: %s", itemPath, input.Error()))
+		return artifactInvalid(fmt.Sprintf("%s: %s", item.label(), input.Error()))
 	case errors.As(err, &status) && status.code == codes.InvalidArgument:
-		return artifactInvalid(fmt.Sprintf("%s: %s", itemPath, status.message))
+		return artifactInvalid(fmt.Sprintf("%s: %s", item.label(), status.message))
 	default:
 		return err
 	}
@@ -243,7 +249,17 @@ func (b *preparedGroupBatch) collectPaths() error {
 	}
 	seen, adopted := map[string]struct{}{}, map[string]struct{}{}
 	for _, input := range b.GetItems() {
-		itemPath := input.GetRelativePath()
+		itemPath, existing := input.GetRelativePath(), input.GetExistingArtifactId()
+		b.items = append(b.items, preparedGroupItem{path: itemPath, input: input})
+		if existing != "" {
+			if _, repeated := adopted[existing]; repeated {
+				return artifactInvalid(fmt.Sprintf("the batch adds the existing artifact %s twice", existing))
+			}
+			adopted[existing] = struct{}{}
+			if itemPath == "" {
+				continue
+			}
+		}
 		if err := artifact.ValidateGroupPath(itemPath); err != nil {
 			return err
 		}
@@ -251,18 +267,11 @@ func (b *preparedGroupBatch) collectPaths() error {
 			return artifactInvalid(fmt.Sprintf("the batch repeats the path %q", itemPath))
 		}
 		seen[itemPath] = struct{}{}
-		if existing := input.GetExistingArtifactId(); existing != "" {
-			if _, repeated := adopted[existing]; repeated {
-				return artifactInvalid(fmt.Sprintf("the batch adds one existing artifact twice, at %q", itemPath))
-			}
-			adopted[existing] = struct{}{}
-		}
 		if directory := path.Dir(itemPath); directory != "." {
 			if err := addGroup(directory, nil); err != nil {
 				return err
 			}
 		}
-		b.items = append(b.items, preparedGroupItem{path: itemPath, input: input})
 	}
 	for itemPath := range seen {
 		if _, exists := groups[itemPath]; exists {
@@ -700,6 +709,9 @@ type artifactGroupChange struct {
 	groups    map[string]db.ArtifactGroup
 	artifacts map[string]db.ListArtifactFamiliesRow
 	nextOrder map[string]int64
+	// batchPaths holds the paths that the batch states, and the paths that adoptArtifact
+	// selected for its other items.
+	batchPaths map[string]struct{}
 
 	created, revised, unchanged uint32
 	// bumpedPaths lists each group path whose row or direct children changed
@@ -745,10 +757,16 @@ func (c *artifactGroupChange) apply(ctx context.Context) error {
 			return err
 		}
 	}
+	c.batchPaths = make(map[string]struct{}, len(c.batch.items))
+	for _, item := range c.batch.items {
+		if item.path != "" {
+			c.batchPaths[joinArtifactGroupPath(c.base.RelativePath, item.path)] = struct{}{}
+		}
+	}
 	for i := range c.batch.items {
 		item := &c.batch.items[i]
 		if err := c.applyItem(ctx, item); err != nil {
-			return artifactGroupItemError(item.path, err)
+			return artifactGroupItemError(item, err)
 		}
 	}
 	usage, err := loadArtifactGroupUsage(ctx, c.q, c.caller.UserID, c.base.RootGroupID)
@@ -839,12 +857,37 @@ func (c *artifactGroupChange) checkPathFree(entryPath string) error {
 	if err := artifact.ValidateGroupPath(entryPath); err != nil {
 		return err
 	}
-	_, group := c.groups[entryPath]
-	_, item := c.artifacts[entryPath]
-	if group || item {
+	if c.hasEntry(entryPath) {
 		return artifactInvalid(fmt.Sprintf("the group already has an entry at %q", entryPath))
 	}
 	return nil
+}
+
+func (c *artifactGroupChange) hasEntry(entryPath string) bool {
+	_, group := c.groups[entryPath]
+	_, item := c.artifacts[entryPath]
+	return group || item
+}
+
+// selectPath returns a free path directly inside the changed group for an existing artifact.
+// A taken name gets a number, such as "screenshot-2.png", because every screenshot of a
+// browser has the same file name.
+func (c *artifactGroupChange) selectPath(fileName, title string) string {
+	name := artifactGroupSegment(fileName, title)
+	extension := ""
+	if fileName != "" {
+		// A title has no extension. A point in it can belong to a number, as in "Plan 1.5".
+		extension = path.Ext(name)
+	}
+	stem := strings.TrimSuffix(name, extension)
+	for number := 2; ; number++ {
+		entryPath := joinArtifactGroupPath(c.base.RelativePath, name)
+		if _, listed := c.batchPaths[entryPath]; !listed && !c.hasEntry(entryPath) {
+			c.batchPaths[entryPath] = struct{}{}
+			return entryPath
+		}
+		name = fmt.Sprintf("%s-%d%s", stem, number, extension)
+	}
 }
 
 func (c *artifactGroupChange) reserveOrder(ctx context.Context, parentID string) (int64, error) {
@@ -968,22 +1011,17 @@ func (c *artifactGroupChange) parentOf(entryPath string) db.ArtifactGroup {
 }
 
 func (c *artifactGroupChange) applyItem(ctx context.Context, item *preparedGroupItem) error {
-	itemPath := joinArtifactGroupPath(c.base.RelativePath, item.path)
-	existing, exists := c.artifacts[itemPath]
-	switch {
-	case item.input.GetExistingArtifactId() != "":
-		if err := c.checkPathFree(itemPath); err != nil {
-			return err
-		}
-		return c.adoptArtifact(ctx, item, itemPath)
-	case exists:
-		return c.reviseArtifact(ctx, item, existing)
-	default:
-		if err := c.checkPathFree(itemPath); err != nil {
-			return err
-		}
-		return c.createArtifact(ctx, item, itemPath)
+	if item.input.GetExistingArtifactId() != "" {
+		return c.adoptArtifact(ctx, item)
 	}
+	itemPath := joinArtifactGroupPath(c.base.RelativePath, item.path)
+	if existing, exists := c.artifacts[itemPath]; exists {
+		return c.reviseArtifact(ctx, item, existing)
+	}
+	if err := c.checkPathFree(itemPath); err != nil {
+		return err
+	}
+	return c.createArtifact(ctx, item, itemPath)
 }
 
 func (c *artifactGroupChange) createArtifact(ctx context.Context, item *preparedGroupItem, itemPath string) error {
@@ -1125,8 +1163,9 @@ func (c *artifactGroupChange) sameAsHead(ctx context.Context, item *preparedGrou
 	return bytes.Equal(current, item.input.GetSource()), nil
 }
 
-// adoptArtifact moves a standalone artifact with all of its versions into the group.
-func (c *artifactGroupChange) adoptArtifact(ctx context.Context, item *preparedGroupItem, itemPath string) error {
+// adoptArtifact moves a standalone artifact with all of its versions into the group. It
+// selects the path when the item states none.
+func (c *artifactGroupChange) adoptArtifact(ctx context.Context, item *preparedGroupItem) error {
 	ownerID, ok := userid.OwnerFilter(c.caller.UserID)
 	if !ok {
 		return errArtifactAccess
@@ -1152,6 +1191,13 @@ func (c *artifactGroupChange) adoptArtifact(ctx context.Context, item *preparedG
 	}
 	if kind := item.input.GetKind(); kind != leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED && kind != head.Kind {
 		return artifactInvalid("the existing artifact has a different kind")
+	}
+	itemPath := joinArtifactGroupPath(c.base.RelativePath, item.path)
+	if item.path == "" {
+		itemPath = c.selectPath(head.FileName, head.ArtifactRevision.Title)
+	}
+	if err := c.checkPathFree(itemPath); err != nil {
+		return err
 	}
 	parent := c.parentOf(itemPath)
 	order, err := c.reserveOrder(ctx, parent.ID)
@@ -1188,7 +1234,9 @@ func (c *artifactGroupChange) prune(ctx context.Context) error {
 	hiddenAt := sqltime.NewSQLiteNullTime(&c.now.Time)
 	wanted := map[string]struct{}{}
 	for _, item := range c.batch.items {
-		wanted[joinArtifactGroupPath(c.base.RelativePath, item.path)] = struct{}{}
+		if item.path != "" {
+			wanted[joinArtifactGroupPath(c.base.RelativePath, item.path)] = struct{}{}
+		}
 	}
 	for _, itemPath := range sortedKeys(c.artifacts) {
 		row := c.artifacts[itemPath]

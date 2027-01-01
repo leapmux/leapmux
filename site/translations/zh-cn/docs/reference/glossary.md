@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: 58f62f5c9c2ad35d354e36c54bba678fba6e2e56
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -300,7 +300,7 @@ LeapMux Desktop 的第一个界面，用于选择 **Solo** 或 **Distributed**�
 
 ### Tab（标签页） {#tab}
 
-tile 中的一项内容，共有九种类型：Agent、Terminal、Browser、File、Image、Artifact、Artifact Group、Artifacts Library 和 Usage。请参阅[标签页](/docs/workspace/tabs/)。
+tile 中的一项内容，共有十种类型：Agent、Terminal、Browser、File、Image、Artifact、Artifact Group、Artifacts Library、Usage 和 Side Chats。请参阅[标签页](/docs/workspace/tabs/)。
 
 ### Tile {#tile}
 

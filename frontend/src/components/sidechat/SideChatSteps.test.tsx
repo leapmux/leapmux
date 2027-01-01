@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { AgentProvider, AssembledMessageKind, MessageSource, SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { SideChatsContext } from '~/stores/sideChats.store'
-import { flush } from '~/test-support/async'
+import { deferred, flush } from '~/test-support/async'
 import { makeMessage, rawContent } from '~/test-support/messageFactory'
 import { codeSource, sideChatDelta, sideChatsFixture, sideChatSnapshot, sideChatStep } from '~/test-support/sideChats'
 import { countSideChatSteps, SideChatSteps } from './SideChatSteps'
@@ -41,7 +41,7 @@ describe('SideChatSteps', () => {
   })
 
   const send = (event: Parameters<SideChatsFixture['watches'][number]['handlers']['onEvent']>[0]) => f.openWatches()[0]!.handlers.onEvent(event)
-  const turn = (fields: Partial<TestSideChatTurn> = {}) => send(sideChatSnapshot('chat', codeSource, { id: TURN, ...fields }))
+  const turn = (fields: Partial<TestSideChatTurn> = {}) => send(sideChatSnapshot('chat', codeSource, { id: TURN, workingDir: '/repo', ...fields }))
   const run = (...messages: AgentChatMessage[]) => {
     turn({ state: SideChatTurnState.RUNNING })
     for (const step of messages)
@@ -51,7 +51,7 @@ describe('SideChatSteps', () => {
     <PreferencesProvider>
       <SideChatsContext.Provider value={f.store}>
         <Show when={f.store.get('chat')?.chat?.turns[0]}>
-          {current => <SideChatSteps chatId="chat" workerId="worker" turn={current()} workingDir="/repo" />}
+          {current => <SideChatSteps chatId="chat" workerId="worker" turn={current()} />}
         </Show>
       </SideChatsContext.Provider>
     </PreferencesProvider>
@@ -104,6 +104,24 @@ describe('SideChatSteps', () => {
     mount()
     expect(toggle()).toHaveAttribute('aria-expanded', 'true')
     await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(f.steps).toHaveBeenCalledOnce()
+  })
+
+  it('loads the steps once while a snapshot arrives and the row closes and opens', async () => {
+    const load = deferred<{ messages: AgentChatMessage[], hasMore: boolean }>()
+    f.steps.mockReturnValue(load.promise)
+    turn({ stepCount: 1 })
+    mount()
+    fireEvent.click(toggle())
+    turn({ stepCount: 1 })
+    fireEvent.click(toggle())
+    fireEvent.click(toggle())
+    expect(f.steps).toHaveBeenCalledOnce()
+    load.resolve({ messages: [claudeText(1n, 'Let me check.')], hasMore: false })
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    turn({ stepCount: 1 })
+    expect(rows()).toHaveLength(1)
+    expect(f.steps).toHaveBeenCalledOnce()
   })
 
   it('offers Retry after a failed load', async () => {
@@ -144,6 +162,36 @@ describe('SideChatSteps', () => {
     expect(screen.queryByTestId('side-chat-activity')).not.toBeInTheDocument()
   })
 
+  it('repeats the title of a tool call on its result when the chat hides the call', () => {
+    const search = (seq: bigint, item: object) => message(seq, { item: { type: 'webSearch', id: 'w', ...item }, threadId: 'thread', turnId: 'turn' }, {
+      agentProvider: AgentProvider.CODEX,
+      spanId: 'w',
+      spanType: 'webSearch',
+      source: MessageSource.AGENT,
+    })
+    run(
+      search(1n, { query: '', action: { type: 'other' } }),
+      search(2n, { query: 'full jitter', action: { type: 'search', query: 'full jitter' } }),
+    )
+    mount()
+    fireEvent.click(toggle())
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]).toHaveTextContent('full jitter')
+  })
+
+  it('shows the newer form of a step in its place', async () => {
+    const read = (fields: object) => message(1n, { sessionUpdate: 'tool_call', toolCallId: 'a', title: 'Read', kind: 'read', status: 'in_progress', ...fields }, { agentProvider: AgentProvider.DEVIN, spanId: 'a', spanType: 'read' })
+    run(read({}), claudeText(2n, 'Let me check.'))
+    mount()
+    fireEvent.click(toggle())
+    expect(rows()).toHaveLength(2)
+    expect(rows()[0]).not.toHaveTextContent('src/backoff.go')
+    send(sideChatStep(TURN, { ...read({ title: 'src/backoff.go', locations: [{ path: '/repo/src/backoff.go' }] }), supplementalRevision: 1n }))
+    await waitFor(() => expect(rows()[0]).toHaveTextContent('src/backoff.go'))
+    expect(rows()).toHaveLength(2)
+    expect(rows()[1]).toHaveTextContent('Let me check.')
+  })
+
   it('leaves out messages that the chat hides', () => {
     run(message(1n, { type: 'assistant', message: { content: [{ type: 'thinking', thinking: '' }] } }), claudeText(2n, 'Let me check.'))
     mount()
@@ -176,14 +224,23 @@ describe('SideChatSteps', () => {
       expect(activity()).toHaveTextContent('Answering…')
     })
 
+    it('ignores a message that the chat hides', () => {
+      run(claudeRead(1n), claudeThought(2n, ''))
+      mount()
+      expect(activity()).toHaveTextContent('src/backoff.go')
+    })
+
     it('counts the seconds, and announces a change at most every 5 seconds', async () => {
       vi.useFakeTimers()
-      run()
+      turn({ state: SideChatTurnState.RUNNING, askedAtMs: BigInt(Date.now()) })
       mount()
+      expect(screen.getByTestId('side-chat-activity')).toHaveTextContent('0ms')
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.getByTestId('side-chat-activity')).toHaveTextContent('2s')
       const status = within(screen.getByTestId('side-chat-activity')).getByRole('status')
       expect(status).toHaveTextContent('Answering…')
       send(sideChatStep(TURN, claudeRead(1n)))
-      await vi.advanceTimersByTimeAsync(4900)
+      await vi.advanceTimersByTimeAsync(2900)
       expect(status).toHaveTextContent('Answering…')
       await vi.advanceTimersByTimeAsync(200)
       expect(status).toHaveTextContent('src/backoff.go')

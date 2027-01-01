@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1092,10 +1093,14 @@ func TestPublicationListsTheUngroupedArtifactsOfTheTab(t *testing.T) {
 	_, others = plain(f.tabA)
 	assert.NotContains(t, others, fifth, "an artifact before the window")
 
-	for range maxUngroupedArtifacts + 1 {
-		_, others = plain(f.tabB)
+	var published []string
+	for range maxUngroupedArtifacts + 2 {
+		advance(time.Millisecond)
+		id, earlier := plain(f.tabB)
+		published, others = append(published, id), earlier
 	}
-	assert.Len(t, others, maxUngroupedArtifacts)
+	before := published[:len(published)-1]
+	assert.Equal(t, before[len(before)-maxUngroupedArtifacts:], others, "the limit keeps the newest artifacts, and the oldest of them comes first")
 }
 
 func TestArtifactInAGroupTakesItsNameFromTheFileOrTheTitle(t *testing.T) {
@@ -1117,6 +1122,88 @@ func TestArtifactInAGroupTakesItsNameFromTheFileOrTheTitle(t *testing.T) {
 		assert.Equal(t, tc.want, f.familyRow(t, view.GetRevision().GetRef().GetArtifactId()).GroupRelativePath, tc.id)
 	}
 	f.refuse(t, f.tabA, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request("again", "report.md", "Other"), codes.InvalidArgument, "a second artifact with the same name")
+}
+
+// Each screenshot of a browser has the file name screenshot.png, so an existing artifact without a path takes
+// a free one.
+func TestExistingArtifactWithoutAPathTakesAFreeOne(t *testing.T) {
+	t.Parallel()
+	f := newGroupFixture(t)
+	standalone := func(fileName, title string) *leapmuxv1.ArtifactGroupItemInput {
+		t.Helper()
+		f.requests++
+		request := &leapmuxv1.PublishArtifactRequest{
+			RequestId: fmt.Sprintf("single-%d", f.requests), Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+			FileName: fileName, Title: title, Source: []byte("# " + title),
+		}
+		if path.Ext(fileName) == ".png" {
+			request.Kind, request.Source = leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, testPNGBytes(t, 8, 8)
+		}
+		var view leapmuxv1.ArtifactRevisionView
+		callArtifactRPC(t, f.dispatcher, f.tabA, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &view)
+		return &leapmuxv1.ArtifactGroupItemInput{ExistingArtifactId: view.GetRevision().GetRef().GetArtifactId()}
+	}
+	screenshot := func() *leapmuxv1.ArtifactGroupItemInput { return standalone("screenshot.png", "Login") }
+	paths := func(response *leapmuxv1.PublishArtifactGroupResponse) []string {
+		found := []string{}
+		for _, item := range response.GetItems() {
+			found = append(found, item.GetRelativePath())
+		}
+		return found
+	}
+
+	created := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{Title: "Login", Items: []*leapmuxv1.ArtifactGroupItemInput{
+		screenshot(), screenshot(), standalone("", "Plan 1.5 / draft"), standalone("", "Plan 1.5 / draft"),
+		standalone("Makefile", "Build"), standalone("Makefile", "Build"),
+	}})
+	assert.Equal(t, []string{
+		"screenshot.png", "screenshot-2.png", "Plan 1.5 - draft", "Plan 1.5 - draft-2", "Makefile", "Makefile-2",
+	}, paths(created), "a number stands before the extension of a file name, and at the end of a title")
+	group := created.GetGroup().GetGroupId()
+
+	revised := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{TargetGroupId: group, Items: []*leapmuxv1.ArtifactGroupItemInput{screenshot()}})
+	assert.Equal(t, []string{"screenshot-3.png"}, paths(revised), "the names of the group are taken")
+
+	// An item without a path comes first here, and still leaves the paths that the batch states to their items.
+	named := screenshot()
+	named.RelativePath = "screenshot-4.png"
+	mixed := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		TargetGroupId: group, Subgroups: []*leapmuxv1.ArtifactGroupSubgroupInput{{RelativePath: "screenshot-5.png"}},
+		Items: []*leapmuxv1.ArtifactGroupItemInput{screenshot(), named, groupImage(t, "screenshot-6.png")},
+	})
+	assert.Equal(t, []string{"screenshot-7.png", "screenshot-4.png", "screenshot-6.png"}, paths(mixed))
+
+	nested := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{Title: "Nested", ParentGroupId: group, SubgroupPath: "nested", Items: []*leapmuxv1.ArtifactGroupItemInput{
+		groupImage(t, "screenshot.png"), screenshot(),
+	}})
+	assert.Equal(t, []string{"screenshot.png", "screenshot-2.png"}, paths(nested), "a name is free in another group")
+
+	replaced := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		TargetGroupId: nested.GetGroup().GetGroupId(), PruneMissing: true, Items: []*leapmuxv1.ArtifactGroupItemInput{screenshot()},
+	})
+	assert.Equal(t, []string{"screenshot.png"}, paths(replaced), "a removed artifact leaves its name free")
+	assert.EqualValues(t, 1, replaced.GetGroup().GetItemCount())
+
+	taken := screenshot()
+	taken.RelativePath = "screenshot.png"
+	twice := screenshot()
+	withTitle := screenshot()
+	withTitle.Title = "Another title"
+	absent := &leapmuxv1.ArtifactGroupItemInput{ExistingArtifactId: "absent"}
+	for name, tc := range map[string]struct {
+		items   []*leapmuxv1.ArtifactGroupItemInput
+		code    codes.Code
+		message string
+	}{
+		"a stated path that is taken":   {[]*leapmuxv1.ArtifactGroupItemInput{taken}, codes.InvalidArgument, `already has an entry at "screenshot.png"`},
+		"one artifact twice":            {[]*leapmuxv1.ArtifactGroupItemInput{twice, twice}, codes.InvalidArgument, "the batch adds the existing artifact " + twice.GetExistingArtifactId() + " twice"},
+		"a new title without a path":    {[]*leapmuxv1.ArtifactGroupItemInput{withTitle}, codes.InvalidArgument, "artifact " + withTitle.GetExistingArtifactId() + ": an existing artifact keeps its own title"},
+		"an absent artifact":            {[]*leapmuxv1.ArtifactGroupItemInput{absent}, codes.NotFound, "artifact"},
+		"a new artifact without a path": {[]*leapmuxv1.ArtifactGroupItemInput{groupItem("", "# A")}, codes.InvalidArgument, "a group path must not be empty"},
+	} {
+		message := f.refuseBatch(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{TargetGroupId: group, Items: tc.items}, tc.code, name)
+		assert.Contains(t, message, tc.message, name)
+	}
 }
 
 func TestLinkArtifactAcceptsEverySourceOfTheBase(t *testing.T) {

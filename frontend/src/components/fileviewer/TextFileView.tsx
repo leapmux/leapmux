@@ -1,33 +1,27 @@
 import type { LineAnnotation } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
-import type { SideChatPlace } from './fileViewerComments'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
-import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
-import type { AnchorPlacement } from '~/lib/anchorPlacement'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
-import { getLineAnnotationName } from '@pierre/diffs'
-import { createComputed, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, useContext } from 'solid-js'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
-import { anchorPlacement } from '~/lib/anchorPlacement'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
 import { splitNumberedLines } from '~/lib/readWorkerFile'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
-import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { isCodeGutterEventPath } from './codeGutter'
 import { createFileLinesCommentTargetResolver } from './fileCommentTargets'
 import * as styles from './FileViewer.css'
-import { FileViewerCommentsContext, renderInlineAnnotationSlot } from './fileViewerComments'
+import { createCardSlots, FileViewerCommentsContext } from './fileViewerComments'
 
 export type TextSelectionOrigin = 'navigation' | 'gutter' | null
 
@@ -101,10 +95,6 @@ export function TextFileView(props: {
   onPostRender?: (() => void) | undefined
 }): JSX.Element {
   const comments = useContext(FileViewerCommentsContext)
-  const draftCommentsStore = useContext(DraftCommentsContext)
-  const overlayKey = `text-file:${createUniqueId()}`
-  onCleanup(() => draftCommentsStore?.clearOverlayAnchors(overlayKey))
-  onCleanup(() => comments?.reportSideChats?.(overlayKey, undefined))
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
   const readContext: MarkdownRenderContext = { textSelectionActive }
   const decodedLines = createMemo((): NumberedFileLine[] => {
@@ -265,105 +255,26 @@ export function TextFileView(props: {
     props.onNavigationConsumed?.(target.nonce)
   })
 
-  /** Where the card of an anchor stands in this version. Undefined when the anchor is about another version. */
-  const placementOf = (anchor: ReviewCommentAnchor | undefined, baseRef?: string) =>
-    comments && anchorPlacement(anchor, baseRef, comments.shownView())
-  /** Where each side chat about this version shows. */
-  const sideChatPlaces = createMemo(() => {
-    const places = new Map<string, SideChatPlace>()
+  /** The line numbers of this view, and whether the version has more lines. */
+  const shownLines = createMemo(() => {
     const { lines: displayedLines, limited } = limitTextLinesForDisplay(lines())
     const numbers = new Set<number>()
     for (const line of displayedLines) {
       if (line.num !== null)
         numbers.add(line.num)
     }
-    for (const { id, anchor, baseRef } of comments?.sideChats?.() ?? []) {
-      const placement = placementOf(anchor, baseRef)
-      if (!placement)
-        continue
-      places.set(id, numbers.has(placement.lineNumber)
-        ? 'placed'
-        : props.isTruncated || limited ? 'past' : 'missing')
-    }
-    return places
+    return { numbers, isCut: limited || props.isTruncated === true }
   })
-  // A computation, because the jump of the viewer reads the places in an effect, and the effects of a parent run first.
-  createComputed(() => comments?.reportSideChats?.(overlayKey, sideChatPlaces()))
-
-  const lineDraftsBySlot = createMemo(() => {
-    const map = new Map<string, ReviewDraftComment[]>()
-    const commented = new Set<number>()
-    const annotations: LineAnnotation[] = []
-    const seenSlots = new Set<string>()
-
-    const registerSlot = (lineNumber: number): string => {
-      const slotName = getLineAnnotationName({ lineNumber })
-      if (!seenSlots.has(slotName)) {
-        seenSlots.add(slotName)
-        annotations.push({ lineNumber })
-      }
-      return slotName
-    }
-
-    const markLines = ({ ranges }: AnchorPlacement) => {
-      for (const { start, end } of ranges) {
-        for (let line = start; line >= 1 && line <= end; line++)
-          commented.add(line)
-      }
-    }
-
-    for (const comment of comments?.draftComments() ?? []) {
-      const placement = placementOf(comment.anchor)
-      if (!placement || placement.lineNumber < 1)
-        continue
-      const slotName = registerSlot(placement.lineNumber)
-      map.set(slotName, [...map.get(slotName) ?? [], comment])
-      markLines(placement)
-    }
-
-    const sideChats = new Map<string, string[]>()
-    for (const { id, anchor, baseRef } of comments?.sideChats?.() ?? []) {
-      const placement = placementOf(anchor, baseRef)
-      if (!placement || sideChatPlaces().get(id) !== 'placed')
-        continue
-      const slotName = registerSlot(placement.lineNumber)
-      sideChats.set(slotName, [...sideChats.get(slotName) ?? [], id])
-      markLines(placement)
-    }
-
-    let composerSlot: string | undefined
-    const composer = placementOf(comments?.activeLinesComposer?.()?.target.anchor)
-    if (composer && composer.lineNumber >= 1)
-      composerSlot = registerSlot(composer.lineNumber)
-
-    return { map, sideChats, commented, annotations, composerSlot }
-  })
-
-  createEffect(() => {
-    if (!draftCommentsStore)
-      return
-    const allLines = lines()
-    const { lines: displayedLines, limited: displayLimited } = limitTextLinesForDisplay(allLines)
-
-    const states = new Map<string, boolean>()
-    for (const { id, anchor } of comments?.draftComments() ?? []) {
-      const line = placementOf(anchor)?.lineNumber
-      if (line === undefined || ((props.isTruncated || displayLimited) && line > displayedLines.length))
-        continue
-      states.set(id, line < 1 || line > allLines.length)
-    }
-    draftCommentsStore.reportOverlayAnchors(overlayKey, states)
-  })
-
-  const renderAnnotationSlot = (slotName: string): JSX.Element => renderInlineAnnotationSlot({
-    slotName,
-    workerId: () => comments?.workerId(),
-    comments: () => lineDraftsBySlot().map.get(slotName) ?? [],
-    sideChatIds: () => lineDraftsBySlot().sideChats.get(slotName) ?? [],
-    highlightedCommentId: () => comments?.highlightedCommentId?.(),
-    disabled: () => comments?.disabled?.(),
-    activeComposer: () => comments?.activeLinesComposer?.(),
-    composerSlot: () => lineDraftsBySlot().composerSlot,
+  const cards = createCardSlots({
+    placeOf: ({ placement: { lineNumber } }) => {
+      const { numbers, isCut } = shownLines()
+      if (numbers.has(lineNumber))
+        return 'placed'
+      // A damaged anchor has line 0, which no version has.
+      return isCut && lineNumber >= 1 ? 'past' : 'missing'
+    },
+    annotationOf: ({ lineNumber }): LineAnnotation => ({ lineNumber }),
+    lineKeyOf: (_side, line) => line,
   })
 
   const resolveLineCommentTarget = createFileLinesCommentTargetResolver(() =>
@@ -395,9 +306,9 @@ export function TextFileView(props: {
           selectedLines={effectiveSelectedLines()}
           selectableLines={true}
           onUserSelectLines={handleUserSelectLines}
-          lineAnnotations={lineDraftsBySlot().annotations}
-          renderAnnotationSlot={lineDraftsBySlot().annotations.length > 0 ? renderAnnotationSlot : undefined}
-          commentedLines={lineDraftsBySlot().commented}
+          lineAnnotations={cards.annotations()}
+          renderAnnotationSlot={cards.renderAnnotationSlot()}
+          commentedLines={cards.markedLines()}
           scrollToLine={effectiveScrollToLine()}
           onProgrammaticScroll={props.onProgrammaticScroll}
           onPostRender={props.onPostRender}

@@ -1,16 +1,15 @@
-import type { FileAttachment } from '~/components/chat/attachments'
-import type { SelectionCommentTargetOf } from '~/components/common/selectionComment'
-import type { InlineLinesComposerState } from '~/components/fileviewer/fileViewerComments'
+import type { LineAnnotation } from '@pierre/diffs'
+import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { ReviewDraftAttachment } from '~/generated/proto/leapmux/v1/git_pb'
-import type { DraftCommentsStore } from '~/stores/draftComments.store'
+import type { DraftCommentsStore, TargetAgentOption } from '~/stores/draftComments.store'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createMemo, createSignal } from 'solid-js'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal, For } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
-import { renderInlineAnnotationSlot } from '~/components/fileviewer/fileViewerComments'
+import { createCardSlots, FileViewerCommentsContext } from '~/components/fileviewer/fileViewerComments'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import {
   ReviewCommentAnchorSchema,
@@ -23,8 +22,10 @@ import { PIERRE_DIFF_UNSAFE_CSS, PIERRE_FILE_UNSAFE_CSS } from '~/lib/pierreUnsa
 import { extractSelectionExcerpt, formatSelectionExcerpt } from '~/lib/quoteUtils'
 import { serializePierreNodeText } from '~/lib/shadowDomSelection'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { createUnsavedComment } from '~/stores/unsavedComments'
+import { deferred, settle } from '~/test-support/async'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { fakeDraftCommentsStore } from '~/test-support/fileReview'
+import { fakeDraftCommentsStore, fileViewerComments } from '~/test-support/fileReview'
 import { pasteEvent } from '~/test-support/pasteEvent'
 import { frontendRoot } from '~/test-support/sourceTree'
 import {
@@ -191,7 +192,7 @@ describe('InlineCommentAnnotation', () => {
     const editor = await field()
     editor.dispatchEvent(pasteEvent({ data: { 'text/plain': 'Edited. ' } }))
     // A new editor takes text a moment before it can report it.
-    const unsaved = store.unsavedComments.acquire(`edit:w-1:${comment.id}`)
+    const unsaved = store.unsavedComments.acquire({ kind: 'edit', workerId: 'w-1', commentId: comment.id })
     await waitFor(() => expect(unsaved.body()).toContain('Edited.'))
     first.unmount()
 
@@ -204,34 +205,143 @@ describe('InlineCommentAnnotation', () => {
     expect(await field()).toHaveTextContent('Edited.')
   })
 
+  /** The cards of one comment, such as the one in the plain lines and the one in the highlighted lines. */
+  const mountCards = (store: DraftCommentsStore, count = 1) => render(() => (
+    <PreferencesProvider>
+      <DraftCommentsContext.Provider value={store}>
+        <For each={Array.from({ length: count }, (_, index) => index)}>
+          {() => <InlineCommentCard workerId="w-1" comment={makeDiffComment()} />}
+        </For>
+      </DraftCommentsContext.Provider>
+    </PreferencesProvider>
+  ))
+
+  it('gives the focus to the card where the user started the edit, and not to another card of the same comment', async () => {
+    mountCards(makeFakeStore(), 2)
+    const [first, second] = screen.getAllByTestId('inline-comment-card')
+    /** Waits until both editors are ready, so that each one had its chance to take the focus. */
+    const focusedCard = async () => {
+      await waitFor(() => {
+        const editors = screen.getAllByTestId('draft-comment-editor')
+        expect(editors).toHaveLength(2)
+        for (const editor of editors)
+          expect(editor.querySelector('[contenteditable="true"]')).toBeTruthy()
+        expect(document.activeElement).not.toBe(document.body)
+      })
+      await settle()
+      return document.activeElement?.closest('[data-testid="inline-comment-card"]')
+    }
+    fireEvent.click(within(second!).getByTestId('inline-comment-edit'))
+    expect(await focusedCard()).toBe(second)
+
+    fireEvent.click(within(second!).getByTestId('draft-comment-cancel'))
+    fireEvent.click(within(first!).getByTestId('inline-comment-edit'))
+    expect(await focusedCard()).toBe(first)
+  })
+
+  it('keeps the save of an edit when the layout builds the card again, and shows its failure', async () => {
+    const save = deferred<never>()
+    const editComment = vi.fn(() => save.promise)
+    const store = makeFakeStore({ editComment })
+    const first = mountCards(store)
+    fireEvent.click(screen.getByTestId('inline-comment-edit'))
+    fireEvent.click(screen.getByTestId('draft-comment-submit'))
+    expect(editComment).toHaveBeenCalledOnce()
+    first.unmount()
+
+    mountCards(store)
+    expect(screen.getByTestId('draft-comment-submit')).toBeDisabled()
+    expect(screen.getByTestId('inline-comment-delete')).toBeDisabled()
+    fireEvent.click(screen.getByTestId('draft-comment-submit'))
+    expect(editComment).toHaveBeenCalledOnce()
+    save.reject(new Error('The Worker is offline.'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The Worker is offline.')
+    expect(screen.getByTestId('draft-comment-submit')).toBeEnabled()
+  })
+
+  it('saves the files that the user adds and keeps in an edit', async () => {
+    const editComment = vi.fn().mockResolvedValue(undefined)
+    mountCards(makeFakeStore({ editComment }))
+    fireEvent.click(screen.getByTestId('inline-comment-edit'))
+    const input = screen.getByTestId<HTMLInputElement>('draft-comment-file-input')
+    Object.defineProperty(input, 'files', { value: [new File(['hello'], 'extra.txt', { type: 'text/plain' })] })
+    fireEvent.change(input)
+    await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('extra.txt'))
+    fireEvent.click(screen.getByTestId('draft-comment-submit'))
+    await waitFor(() => expect(screen.queryByTestId('draft-comment-editor')).not.toBeInTheDocument())
+    expect(editComment).toHaveBeenCalledExactlyOnceWith('w-1', expect.objectContaining({ id: 'c-1' }), {
+      body: 'Check the retry boundary here.',
+      attachments: [expect.objectContaining({ filename: 'extra.txt', sizeBytes: 5n })],
+      keepAttachmentIds: ['att-img'],
+    })
+  })
+
+  it('keeps a delete that runs when the layout builds the card again', async () => {
+    const removal = deferred<void>()
+    const deleteComment = vi.fn(() => removal.promise)
+    const store = makeFakeStore({ deleteComment })
+    const first = mountCards(store)
+    fireEvent.click(screen.getByTestId('inline-comment-delete'))
+    first.unmount()
+
+    mountCards(store)
+    expect(screen.getByTestId('inline-comment-delete')).toBeDisabled()
+    expect(screen.getByTestId('inline-comment-edit')).toBeDisabled()
+    removal.reject(new Error('The Worker is offline.'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The Worker is offline.')
+    expect(deleteComment).toHaveBeenCalledOnce()
+  })
+
+  it('completes paths in the folder of the terminal for a comment on its output', async () => {
+    const find = vi.fn()
+    setFindFilesRpcForTests(find)
+    const comment = makeDiffComment()
+    comment.anchor = create(ReviewCommentAnchorSchema, { target: { case: 'terminal', value: { terminalId: 't-1', terminalTitle: 'zsh', workingDir: '/terminal', lineCount: 1 } } })
+    render(() => (
+      <PreferencesProvider>
+        <DraftCommentsContext.Provider value={makeFakeStore({ resolvedTargetAgent: () => ({ agentId: 'agent', workerId: 'w-1', workingDir: '/agent' }) as TargetAgentOption })}>
+          <InlineCommentCard workerId="w-1" comment={comment} />
+        </DraftCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+    fireEvent.click(screen.getByTestId('inline-comment-edit'))
+    const field = await waitFor(() => {
+      const found = screen.getByTestId('draft-comment-editor').querySelector<HTMLElement>('[contenteditable="true"]')
+      expect(found).toBeTruthy()
+      return found!
+    })
+    field.focus()
+    field.dispatchEvent(pasteEvent({ data: { 'text/plain': ' @file:' } }))
+    await waitFor(() => expect(find).toHaveBeenCalledWith('w-1', expect.objectContaining({ rootPath: '/terminal' }), expect.anything()))
+  })
+
   it('renders InlineNewCommentCard with target range label and controlled state', async () => {
     const find = vi.fn()
     setFindFilesRpcForTests(find)
-    const onCancel = vi.fn()
+    const target = {
+      anchor: create(ReviewCommentAnchorSchema, {
+        target: {
+          case: 'fileLines',
+          value: {
+            filePath: 'a.ts',
+            workingDir: '/repo',
+            startLine: 12,
+            endLine: 14,
+          },
+        },
+      }),
+      quotedHunk: 'code',
+    } as SelectionCommentTarget
+    const newComment = createUnsavedComment<SelectionCommentTarget>()
+    newComment.open(target, { body: 'Initial draft' })
+    const onSave = vi.fn(async () => true)
     render(() => (
       <PreferencesProvider>
         <InlineNewCommentCard
           workerId="w1"
-          target={{
-            anchor: create(ReviewCommentAnchorSchema, {
-              target: {
-                case: 'fileLines',
-                value: {
-                  filePath: 'a.ts',
-                  workingDir: '/repo',
-                  startLine: 12,
-                  endLine: 14,
-                },
-              },
-            }),
-            quotedHunk: 'code',
-          }}
-          value="Initial draft"
-          onChange={vi.fn()}
-          attachments={[]}
-          onAttachmentsChange={vi.fn()}
-          onSubmit={vi.fn()}
-          onCancel={onCancel}
+          target={target}
+          comment={newComment}
+          onSave={onSave}
         />
       </PreferencesProvider>
     ))
@@ -245,10 +355,13 @@ describe('InlineCommentAnnotation', () => {
     pm.dispatchEvent(pasteEvent({ data: { 'text/plain': ' @file:' } }))
     await waitFor(() => expect(find).toHaveBeenCalledWith('w1', expect.objectContaining({ rootPath: '/repo' }), expect.anything()))
     expect(screen.getByTestId('inline-comment-composer-range')).toHaveTextContent('Lines 12–14')
-    expect(screen.getByTestId('draft-comment-editor')).toBeInTheDocument()
+    expect(screen.getByTestId('draft-comment-editor')).toHaveTextContent('Initial draft')
+    fireEvent.click(screen.getByTestId('draft-comment-submit'))
+    await waitFor(() => expect(newComment.target()).toBeUndefined())
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Initial draft'), [])
   })
 
-  it('instantiates props.composer only once inside InlineCommentSlotGroup', () => {
+  it('builds its children only once inside InlineCommentSlotGroup', () => {
     let instantiations = 0
     function TrackedComposer() {
       instantiations += 1
@@ -256,11 +369,9 @@ describe('InlineCommentAnnotation', () => {
     }
 
     render(() => (
-      <InlineCommentSlotGroup
-        workerId="w-1"
-        comments={[]}
-        composer={<TrackedComposer />}
-      />
+      <InlineCommentSlotGroup workerId="w-1" comments={[]}>
+        <TrackedComposer />
+      </InlineCommentSlotGroup>
     ))
 
     expect(screen.getByTestId('tracked-composer')).toBeInTheDocument()
@@ -330,63 +441,39 @@ describe('InlineCommentAnnotation', () => {
   })
 
   it.each([['the plain lines', true], ['the highlighted lines', false]])('closes a new comment between %s when the user cancels it', async (_name, premeasureMode) => {
-    const [target, setTarget] = createSignal<SelectionCommentTargetOf<'fileLines'> | undefined>({
+    const newComment = createUnsavedComment<SelectionCommentTarget>()
+    newComment.open({
       anchor: create(ReviewCommentAnchorSchema, { target: { case: 'fileLines', value: { filePath: 'sample.ts', workingDir: '/repo', diffBase: 'working', startLine: 11, endLine: 11 } } }),
       quotedHunk: 'const middle = 2',
-    } as SelectionCommentTargetOf<'fileLines'>)
-    const [body, setBody] = createSignal('')
-    const [attachments, setAttachments] = createSignal<FileAttachment[]>([])
+    } as SelectionCommentTarget)
     const Host = () => {
-      // The viewer derives the composer and its slots from one signal, as here.
-      const composer = createMemo((): InlineLinesComposerState | undefined => {
-        const current = target()
-        return current && {
-          target: current,
-          value: body,
-          onChange: setBody,
-          attachments,
-          onAttachmentsChange: setAttachments,
-          submitting: () => false,
-          error: () => undefined,
-          onSubmit: () => Promise.resolve(true),
-          onCancel: () => {
-            setTarget(undefined)
-            setBody('')
-            setAttachments([])
-          },
-        }
+      const cards = createCardSlots({
+        placeOf: () => 'placed',
+        annotationOf: ({ lineNumber }): LineAnnotation => ({ lineNumber }),
+        lineKeyOf: (_side, line) => line,
       })
-      const slots = createMemo(() => ({ annotations: composer() ? [{ lineNumber: 11 }] : [], composerSlot: composer() && 'annotation-11' }))
       return (
         <ReadResultView
           lines={[{ num: 10, text: 'const first = 1' }, { num: 11, text: 'const middle = 2' }, { num: 12, text: 'const last = 3' }]}
           filePath="sample.ts"
           context={{ premeasureMode }}
-          lineAnnotations={slots().annotations}
-          renderAnnotationSlot={slots().annotations.length > 0
-            ? slotName => renderInlineAnnotationSlot({
-              slotName,
-              workerId: () => 'w-1',
-              comments: () => [],
-              sideChatIds: () => [],
-              highlightedCommentId: () => undefined,
-              disabled: () => false,
-              activeComposer: composer,
-              composerSlot: () => slots().composerSlot,
-            })
-            : undefined}
+          lineAnnotations={cards.annotations()}
+          renderAnnotationSlot={cards.renderAnnotationSlot()}
         />
       )
     }
     const { container } = render(() => (
       <PreferencesProvider>
-        <DraftCommentsContext.Provider value={makeFakeStore()}><Host /></DraftCommentsContext.Provider>
+        <DraftCommentsContext.Provider value={makeFakeStore()}>
+          <FileViewerCommentsContext.Provider value={fileViewerComments('working', { newComment })}><Host /></FileViewerCommentsContext.Provider>
+        </DraftCommentsContext.Provider>
       </PreferencesProvider>
     ))
     await settleWorkerReplies()
     await waitFor(() => expect(container.querySelector('[contenteditable="true"]')).toBeTruthy())
     fireEvent.click(screen.getAllByTestId('draft-comment-cancel')[0]!)
     expect(screen.queryByTestId('inline-comment-composer')).not.toBeInTheDocument()
+    expect(newComment.target()).toBeUndefined()
   })
 
   it('does not allocate a blob ObjectURL when unmounted before getAttachment resolves', async () => {

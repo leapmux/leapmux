@@ -84,7 +84,6 @@ import { ChatView } from '~/components/chat/ChatView'
 import { controlAcceptsComposerText, savedControlCurrentPage } from '~/components/chat/controls/controlResponseState'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createMessageContextResolver } from '~/components/chat/messageContextResolver'
-import { pluginFor } from '~/components/chat/providers/registry'
 import { readWorkerImage, readWorkerImageSize } from '~/components/chat/readWorkerImage'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -97,7 +96,7 @@ import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createFileReview } from '~/components/fileviewer/fileReview'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
-import { commentJumpToAgent, commentJumpToArtifact, reviewJumpToFile } from '~/components/review/reviewJump'
+import { commentJumpToAgent, commentJumpToArtifact, endReviewJump, reviewJumpToFile } from '~/components/review/reviewJump'
 import { SideChatsTabView } from '~/components/sidechat/SideChatsTabView'
 import { focusedTerminalId, openTerminalFind, pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
 import { UsageTabView } from '~/components/usage/UsageTabView'
@@ -118,7 +117,6 @@ import { canSeeThroughWindow, holdPageSeeThrough } from '~/lib/seeThroughWindow'
 import { shallowEqual } from '~/lib/shallowEqual'
 import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { validRecovery } from '~/models/agentInputRecovery'
-import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
 import { contentYieldsFocus } from '~/stores/focusRequest.store'
@@ -137,6 +135,7 @@ import * as styles from './AppShell.css'
 import { createBrowserAgentDirectory } from './browserAgentDirectory'
 import { DraftLauncherSlot } from './DraftLauncherLayer'
 import { EmptyTilePlaceholder } from './EmptyTilePlaceholder'
+import { goalSurfaceOf } from './goalSurface'
 import { renameTab } from './renameTab'
 import { createReviewedTileClose } from './reviewedTileClose'
 import { createSelectionDestinationResolver } from './selectionDestination'
@@ -1723,30 +1722,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
                */
               const goalSurface = createMemo<GoalSurface | undefined>(() => {
                 const rootId = bgRootFor(agentId)
-                const root = view.getAgentTab(rootId)
-                const surface: GoalSurface = {
-                  agentId: rootId,
-                  agentTitle: root && tabDisplayLabel(root),
-                  workerId: root?.workerId,
-                  ...(pluginFor(root?.agentProvider)?.session?.goalStatusUnconfirmed
-                    ? { statusUnconfirmed: true as const }
-                    : {}),
-                  // `current` is optional without undefined; the goal store
-                  // answering undefined means the agent has none.
-                  ...optionalProp('current', goalFor(agentId)),
+                return goalSurfaceOf(rootId, view.getAgentTab(rootId), {
+                  current: goalFor(agentId),
                   progress: goalProgressFor(agentId),
                   actions: goalActionsFor(agentId),
-                  // Absent, not undefined: the field is optional without
-                  // undefined, and absence is what makes the surface read-only.
-                  ...(onGoalAction !== undefined
-                    ? {
-                        onAction: (action: GoalAction) => onGoalAction(rootId, action),
-                      }
-                    : {}),
-                }
-                return hasGoalSurface(surface)
-                  ? surface
-                  : undefined
+                  onAction: onGoalAction && ((action: GoalAction) => onGoalAction(rootId, action)),
+                })
               })
 
               // Control approval with a memoized boolean and reuse one callback so
@@ -1995,11 +1976,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         messageVersion={chatStore.getMessageVersion(agentId)}
                         tabActive={isPaneOnScreen(TabType.AGENT, agentId)}
                         focusedDraftCommentId={commentJumpToAgent(opts.reviewJump?.active(), agentId)}
-                        onFocusedDraftCommentHandled={() => {
-                          const jump = opts.reviewJump?.active()
-                          if (jump)
-                            opts.reviewJump?.onConsumed(jump.nonce)
-                        }}
+                        onFocusedDraftCommentHandled={() => endReviewJump(opts.reviewJump?.active(), opts.reviewJump?.onConsumed)}
                         workingDir={agent()?.workingDir}
                         homeDir={workerInfoStore.getHomeDir(agent()?.workerId ?? '')}
                         pagination={{
@@ -2414,11 +2391,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                             {...host.viewer}
                             closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
                             focusedDraftCommentId={commentJumpToArtifact(opts.reviewJump?.active(), artifact()?.workerId ?? '', address().ref)}
-                            onFocusedDraftCommentHandled={() => {
-                              const jump = opts.reviewJump?.active()
-                              if (jump)
-                                opts.reviewJump?.onConsumed(jump.nonce)
-                            }}
+                            onFocusedDraftCommentHandled={() => endReviewJump(opts.reviewJump?.active(), opts.reviewJump?.onConsumed)}
                             searchQuery={matchedArtifactSearch()?.query}
                             searchMatchedInSource={matchedArtifactSearch()?.matchedInSource}
                             searchQueryNonce={matchedArtifactSearch()?.nonce}
@@ -2705,6 +2678,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 <SideChatsTabView
                   tabId={sideChatsTabId}
                   workspaceId={workspaceId}
+                  visible={isPaneOnScreen(TabType.SIDE_CHATS, sideChatsTabId)}
                   target={metadata.get(sideChatsTabId)?.sideChatTarget}
                   onTargetConsumed={(nonce) => {
                     if (metadata.get(sideChatsTabId)?.sideChatTarget?.nonce === nonce)

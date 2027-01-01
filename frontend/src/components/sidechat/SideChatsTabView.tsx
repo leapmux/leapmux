@@ -21,7 +21,7 @@ import { SideChatTurnState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { KEY_SIDE_CHATS_LIST_WIDTH, localStorageGet, localStorageSet } from '~/lib/browserStorage'
 import { clamp } from '~/lib/clamp'
-import { hasUnsentText, SideChatsContext } from '~/stores/sideChats.store'
+import { hasUnsentText, useSideChats } from '~/stores/sideChats.store'
 import { SideChatView } from './SideChatCard'
 import { createSideChatCatalog } from './sideChatCatalog'
 import { SideChatHostContext } from './sideChatHost'
@@ -48,6 +48,8 @@ const refOf = ({ workerId, summary }: SideChatCatalogEntry): SideChatRef => ({ w
 export interface SideChatsTabViewProps {
   tabId: string
   workspaceId: string
+  /** Whether the tab is on the screen. The default is true. */
+  visible?: boolean | undefined
   /** The chat that the button of a card asked for. A new `nonce` asks again. */
   target?: (SideChatRef & { nonce: number }) | null | undefined
   onTargetConsumed?: ((nonce: number) => void) | undefined
@@ -61,13 +63,14 @@ export interface SideChatsTabViewProps {
 
 /** The Side Chats tab: every saved side chat of the online Workers, and the one that the user selected. */
 export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
-  const store = useContext(SideChatsContext)
+  const store = useSideChats()
   const host = useContext(SideChatHostContext)
   const isMobile = useIsMobileLayout()
   const state = untrack(() => sideChatsTabState(props.tabId))
   let root!: HTMLElement
   let listElement: HTMLDivElement | undefined
   let detailElement: HTMLDivElement | undefined
+  let searchElement: HTMLInputElement | undefined
   const width = useViewerWidth(() => root)
   const narrow = () => isMobile() || width() < NARROW_WIDTH_PX
   const [listWidth, setListWidth] = createSignal(readListWidth())
@@ -82,12 +85,13 @@ export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
     workers,
     workspaceId: () => state.scope() === 'workspace' ? props.workspaceId : '',
     query: state.query,
+    visible: () => props.visible !== false,
   })
 
   const selected = state.selected
   const conversation = createMemo(() => {
     const ref = selected()
-    return ref && store?.get(ref.chatId)
+    return ref && store.get(ref.chatId)
   })
 
   /** Calls `apply` to show another chat, after the user agreed to lose the unsent text of the one before. */
@@ -95,12 +99,12 @@ export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
     const current = untrack(selected)
     if (sameSideChat(current, next))
       return
-    const held = current && untrack(() => store?.get(current.chatId))
+    const held = current && untrack(() => store.get(current.chatId))
     // The text of a chat with a card stays in that card, so only a chat of this tab alone can lose it.
     if (current && held && !held.card && hasUnsentText(held)) {
-      store!.guard(current.chatId, () => {
+      store.guard(current.chatId, () => {
         apply()
-        store!.remove(current.chatId)
+        store.remove(current.chatId)
       })
       return
     }
@@ -126,7 +130,7 @@ export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
 
   // The store holds the selected chat while this view shows it.
   createEffect(on(selected, (ref) => {
-    if (!ref || !store)
+    if (!ref)
       return
     onCleanup(store.observe(ref.workerId, ref.chatId))
     // The store forgets a chat that somebody deleted, unless text of the user would be lost.
@@ -240,20 +244,36 @@ export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
   }
   const askRefusal = () => {
     const ref = selected()
-    return ref && store?.agents(ref.chatId).length === 0 ? `Open an agent on ${workerName(ref.workerId)} to ask a follow-up.` : undefined
+    if (!ref)
+      return undefined
+    return store.workspaceRefusal()
+      ?? (store.agents(ref.chatId).length === 0 ? `Open an agent on ${workerName(ref.workerId)} to ask a follow-up.` : undefined)
   }
   const detailTitle = () => conversation()?.chat?.turns[0]?.question
     ?? catalog.entries().find(entry => sameSideChat(refOf(entry), selected()))?.summary.firstQuestion
     ?? 'Side Chat'
 
   const deleteChat = async (ref: SideChatRef) => {
+    // The list can reload before the Worker answers, and then it has no row for the chat.
+    const list = keys()
+    const index = list.indexOf(rowKey(ref))
     setDeletePending(true)
     try {
       await workerAgent.deleteSideChat(ref.workerId, { chatId: ref.chatId })
       if (sameSideChat(selected(), ref))
         state.setSelected(undefined)
-      store?.remove(ref.chatId)
+      store.remove(ref.chatId)
       setDeleting(undefined)
+      // The button that opened the dialog went away with the chat. The dialog closes before the microtask.
+      queueMicrotask(() => {
+        if (document.activeElement !== document.body)
+          return
+        const next = list[index + 1] ?? list[index - 1]
+        if (next === undefined)
+          searchElement?.focus()
+        else
+          focusRow(next)
+      })
     }
     catch (error) {
       showWarnToast('Could not delete the side chat.', error)
@@ -273,6 +293,7 @@ export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
         <header class={css.header}>
           <h2 class={css.title} classList={{ [css.titleNarrow]: narrow() }}>Side Chats</h2>
           <input
+            ref={searchElement}
             type="search"
             class={css.search}
             classList={{ [css.searchNarrow]: narrow() }}
@@ -371,7 +392,7 @@ export const SideChatsTabView: Component<SideChatsTabViewProps> = (props) => {
                       data-testid="side-chats-discard-deleted"
                       onClick={() => {
                         state.setSelected(undefined)
-                        store?.remove(ref.chatId)
+                        store.remove(ref.chatId)
                       }}
                     >
                       Discard

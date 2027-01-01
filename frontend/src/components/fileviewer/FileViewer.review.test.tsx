@@ -1,14 +1,16 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { SelectionComment } from '~/components/common/selectionComment'
+import type { Component } from 'solid-js'
+import type { FileViewerComments } from './fileViewerComments'
+import type { SelectionComment, SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { FileReviewJump } from '~/components/review/reviewJump'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
 import type { FileDiffBase, FileViewMode } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createEffect, createSignal, untrack, useContext } from 'solid-js'
+import { createSignal, untrack, useContext } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
 import { SelectionCommentContext } from '~/components/common/selectionComment'
@@ -44,42 +46,29 @@ vi.mock('~/context/PreferencesContext', () => ({
 
 /** What the selection toolbar of the shown view can do, without a real selection. */
 let selection: () => SelectionComment | undefined
-let lastTextComposer: {
-  target: { anchor: { target: { case: 'fileLines', value: { startLine: number, endLine: number } } } }
-  value: () => string
-  onChange: (text: string) => void
-} | undefined
-let lastDiffComposer: unknown
-vi.mock('./TextFileView', () => ({
-  TextFileView: (props: { content: Uint8Array }) => {
+/** What the viewer gives to the shown view. */
+let fileComments: FileViewerComments | undefined
+/** The view itself, which also tells what it got from the viewer. */
+function observed<P extends object>(View: Component<P>): Component<P> {
+  return (props) => {
     selection = useContext(SelectionCommentContext)!
-    const comments = useContext(FileViewerCommentsContext)
-    createEffect(() => {
-      lastTextComposer = comments?.activeLinesComposer?.()
-    })
-    return (
-      <div>
-        <pre>{new TextDecoder().decode(props.content)}</pre>
-        {comments?.activeLinesComposer?.() ? <div data-testid="inline-lines-composer" /> : null}
-      </div>
-    )
-  },
-}))
+    fileComments = useContext(FileViewerCommentsContext)
+    return <View {...props} />
+  }
+}
+vi.mock('./TextFileView', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./TextFileView')>()
+  return { ...original, TextFileView: observed(original.TextFileView) }
+})
 vi.mock('./VersionDiffView', async (importOriginal) => {
   const original = await importOriginal<typeof import('./VersionDiffView')>()
+  const View = observed(original.VersionDiffView)
   return {
-    VersionDiffView: (props: Parameters<typeof original.VersionDiffView>[0]) => {
-      selection = useContext(SelectionCommentContext)!
-      const comments = useContext(FileViewerCommentsContext)
-      createEffect(() => {
-        lastDiffComposer = comments?.activeDiffComposer?.()
-      })
-      return (
-        <div data-testid="diff" data-view={props.view}>
-          <original.VersionDiffView {...props} />
-        </div>
-      )
-    },
+    VersionDiffView: (props: Parameters<typeof original.VersionDiffView>[0]) => (
+      <div data-testid="diff" data-view={props.view}>
+        <View {...props} />
+      </div>
+    ),
   }
 })
 
@@ -166,19 +155,27 @@ async function renderViewer(init: {
   reviewJump?: () => FileReviewJump | undefined
   onReviewJumpConsumed?: (nonce: number) => void
   onShowDraftComment?: (comment: ReviewDraftComment) => void
+  visible?: () => boolean
+  tabId?: string
+  /** How the viewer shows a Markdown file. */
+  displayMode?: string
   /** The Git status of the file. The default is a file without an uncommitted change. */
   status?: () => GitFileStatusEntry | null | undefined
   /** The owner of the viewer goes back to the default base. */
   dropGoneBase?: boolean
 }) {
   const gone: string[] = []
-  lastTextComposer = undefined
-  lastDiffComposer = undefined
+  fileComments = undefined
   const [mode, setMode] = createSignal<FileViewMode>(init.mode ?? 'working')
   const [diffBase, setDiffBase] = createSignal(init.diffBase)
   const [baseRef, setBaseRef] = createSignal(init.baseRef)
+  const [displayMode, setDisplayMode] = createSignal(init.displayMode)
   const renderBody = () => (
     <FileViewer
+      visible={init.visible?.() ?? true}
+      tabId={init.tabId}
+      {...(displayMode() === undefined ? {} : { displayMode: displayMode()! })}
+      onDisplayModeChange={setDisplayMode}
       workerId="one"
       filePath={init.filePath ?? '/repo/notes.txt'}
       rootPath={init.rootPath ?? '/repo'}
@@ -581,8 +578,8 @@ describe('a comment on selected lines', () => {
     await renderViewer({ draftsStore })
     const target = makeLinesTarget(LINES, 'two\nthree')
     expect(selection()?.start(target)).toBe(true)
-    expect(screen.getByTestId('inline-lines-composer')).toBeInTheDocument()
-    expect(lastTextComposer).toMatchObject({ target })
+    expect(screen.getByTestId('inline-comment-composer')).toHaveTextContent('Lines 2–3')
+    expect(fileComments!.newComment!().target()).toBe(target)
   })
 
   it.each([
@@ -602,8 +599,8 @@ describe('a comment on selected lines', () => {
       quotedHunk: '-old\n+new',
     }))
     expect(accepted).toBe(true)
-    expect(lastDiffComposer).toMatchObject({
-      target: { anchor: { target: { case: 'fileDiff', value: { side } } } },
+    expect(fileComments!.newComment!().target()).toMatchObject({
+      anchor: { target: { case: 'fileDiff', value: { side } } },
     })
   })
 
@@ -626,13 +623,11 @@ describe('a comment on selected lines', () => {
       quotedHunk: '-reviewed\n+two',
     }))
     expect(accepted).toBe(true)
-    expect(lastDiffComposer).toMatchObject({
-      target: { anchor: { target: { case: 'fileDiff', value: { side } } } },
+    expect(fileComments!.newComment!().target()).toMatchObject({
+      anchor: { target: { case: 'fileDiff', value: { side } } },
     })
 
-    const composer = lastDiffComposer as { onSubmit: (body: string, attachments: readonly unknown[]) => void }
-    composer.onSubmit('Check since last review.', [])
-    await tick()
+    await fileComments!.onSaveNewComment!('Check since last review.', [])
 
     expect(draftsStore.addComment).toHaveBeenCalledExactlyOnceWith('one', expect.objectContaining({
       path: '/repo',
@@ -869,9 +864,7 @@ describe('a comment on selected lines', () => {
       quotedHunk: '+two',
     }))
     expect(accepted).toBe(true)
-    const composer = lastDiffComposer as { onSubmit: (body: string, attachments: readonly unknown[]) => void }
-    composer.onSubmit('Verify repo-root-relative path.', [])
-    await tick()
+    await fileComments!.onSaveNewComment!('Verify repo-root-relative path.', [])
 
     expect(draftsStore.addComment).toHaveBeenCalledExactlyOnceWith('one', expect.objectContaining({
       path: expectedRepoPath,
@@ -1060,15 +1053,14 @@ describe('a comment on selected lines', () => {
     expect(selection()?.start(makeLinesTarget({ startLine: 1, endLine: 1 }, 'first'))).toBe(true)
     await shown()
 
-    expect(lastTextComposer?.target.anchor.target.value).toMatchObject({ startLine: 1, endLine: 1 })
-    lastTextComposer!.onChange('Unsaved review note')
-    expect(lastTextComposer!.value()).toBe('Unsaved review note')
+    expect(screen.getByTestId('inline-comment-composer')).toHaveTextContent('Line 1')
+    fileComments!.newComment!().setBody('Unsaved review note')
 
     // Retargeting to line 2 keeps unsaved text intact instead of clearing composerBody.
     expect(selection()?.start(makeLinesTarget({ startLine: 2, endLine: 2 }, 'second'))).toBe(true)
     await shown()
-    expect(lastTextComposer?.target.anchor.target.value).toMatchObject({ startLine: 2, endLine: 2 })
-    expect(lastTextComposer?.value()).toBe('Unsaved review note')
+    expect(screen.getByTestId('inline-comment-composer')).toHaveTextContent('Line 2')
+    expect(fileComments!.newComment!().body()).toBe('Unsaved review note')
   })
 
   it('shows a comment in each view of its version, and counts the others in the footer', async () => {
@@ -1099,5 +1091,189 @@ describe('a comment on selected lines', () => {
     viewer.setMode('head')
     await shown()
     expect(hidden()).toHaveTextContent('2 comments in another version')
+  })
+})
+
+describe('the cards between the lines', () => {
+  const FILE = { filePath: 'notes.txt', workingDir: '/repo' }
+  const onLines = (line: number, init: { diffBase?: string, filePath?: string } = {}) => create(ReviewCommentAnchorSchema, {
+    target: { case: 'fileLines', value: { ...FILE, diffBase: 'working', ...init, startLine: line, endLine: line } },
+  })
+  const onDiff = (line: number, diffBase = 'head-vs-working') => create(ReviewCommentAnchorSchema, {
+    target: { case: 'fileDiff', value: { ...FILE, diffBase, side: ReviewCommentSide.NEW, newStartLine: line, newEndLine: line } },
+  })
+  const makeComment = (anchor: ReviewCommentAnchor, id = 'c-1') => reviewDraft({ id, body: `Comment ${id}`, anchor })
+  const storeOf = (...comments: ReviewDraftComment[]) => makeDraftCommentsStore(comments.map(comment => ({ workerId: 'one', comment })))
+  const targetOf = (anchor: ReviewCommentAnchor) => ({ anchor, quotedHunk: 'two' }) as SelectionCommentTarget
+  const hidden = (kind: 'comment' | 'unsaved-comment') => screen.queryByTestId(`review-hidden-${kind}s`)
+  const editor = () => screen.queryByTestId('inline-comment-composer')
+  let scrolledTo: (string | null)[]
+  beforeEach(() => {
+    scrolledTo = []
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolledTo.push(this.getAttribute('data-comment-id') ?? this.getAttribute('data-testid'))
+    })
+  })
+  afterEach(() => void vi.restoreAllMocks())
+
+  it.each([
+    ['a diff without a change', onLines(2), () => {
+      worker.versions[GitFileRef.HEAD] = worker.working!
+      return { mode: 'unified-diff', diffBase: 'head-vs-working' } as const
+    }],
+    ['the rendered file', onLines(2, { filePath: 'notes.md' }), () => ({ filePath: '/repo/notes.md', displayMode: 'render' })],
+    ['a file that lost the line', onLines(40), () => ({})],
+  ])('counts a comment in the footer that %s does not show', async (_name, anchor, prepare) => {
+    await renderViewer({ ...prepare(), draftsStore: storeOf(makeComment(anchor)) })
+    expect(document.querySelector('[data-comment-id="c-1"]')).toBeNull()
+    expect(hidden('comment')).toHaveTextContent('1 comment on a line not shown here')
+  })
+
+  it('tells a lost line from the part that the viewer does not read', async () => {
+    worker.working = 'x\n'.repeat(700_000)
+    await renderViewer({ draftsStore: storeOf(makeComment(onLines(650_000)), makeComment(onLines(900_000), 'c-2')) })
+    expect(hidden('comment')).toHaveTextContent('2 comments past the shown part')
+  })
+
+  it('tells the part that the viewer does not read also in a git version', async () => {
+    worker.versions[GitFileRef.HEAD] = Array.from({ length: 300 }, () => 'x'.repeat(4000)).join('\n')
+    await renderViewer({ mode: 'head', draftsStore: storeOf(makeComment(onLines(290, { diffBase: 'head' })), makeComment(onLines(400, { diffBase: 'head' }), 'c-2')) })
+    expect(hidden('comment')).toHaveTextContent('2 comments past the shown part')
+  })
+
+  it('shows the editor of a new comment in each view of its version, with its text', async () => {
+    const viewer = await renderViewer({ mode: 'unified-diff', diffBase: 'head-vs-working', draftsStore: storeOf() })
+    expect(selection()?.start(targetOf(onDiff(2)))).toBe(true)
+    fileComments!.newComment!().setBody('Name this limit.')
+    await shown()
+    expect(editor()).toHaveTextContent('Name this limit.')
+    expect(hidden('unsaved-comment')).toBeNull()
+
+    viewer.setMode('working')
+    await shown()
+    expect(editor()).toHaveTextContent('Name this limit.')
+    expect(hidden('unsaved-comment')).toBeNull()
+
+    viewer.setMode('head')
+    await shown()
+    expect(editor()).toBeNull()
+    expect(hidden('unsaved-comment')).toHaveTextContent('1 unsaved comment in another version')
+    fireEvent.click(screen.getByRole('button', { name: 'Show Unsaved Comment' }))
+    await shown()
+    expect(viewer.mode()).toBe('split-diff')
+    expect(editor()).toHaveTextContent('Name this limit.')
+    expect(scrolledTo).toEqual(['inline-comment-composer'])
+    expect(hidden('unsaved-comment')).toBeNull()
+  })
+
+  it('opens the source of a rendered file for the editor of a new comment', async () => {
+    const viewer = await renderViewer({ filePath: '/repo/notes.md', displayMode: 'source', draftsStore: storeOf() })
+    expect(selection()?.start(targetOf(onLines(2, { filePath: 'notes.md' })))).toBe(true)
+    await shown()
+    fireEvent.click(screen.getByRole('button', { name: /^Render/ }))
+    await shown()
+    expect(editor()).toBeNull()
+    expect(hidden('unsaved-comment')).toHaveTextContent('1 unsaved comment on a line not shown here')
+    fireEvent.click(screen.getByTestId('review-show-unsaved-comment'))
+    await shown()
+    expect(editor()).toBeInTheDocument()
+    expect(hidden('unsaved-comment')).toBeNull()
+    expect(viewer.mode()).toBe('working')
+  })
+
+  it('shows the diff of the branch for a new comment on a reviewed version that is gone', async () => {
+    const fake = fakeFileReview({ state: 'changed', viewedBlob: REVIEWED })
+    const viewer = await renderViewer({ fake, draftsStore: storeOf() })
+    fireEvent.click(button('Since Last Review'))
+    await shown()
+    const anchor = create(ReviewCommentAnchorSchema, {
+      target: { case: 'fileDiff', value: { ...FILE, diffBase: 'reviewed-vs-working', side: ReviewCommentSide.OLD, oldStartLine: 2, oldEndLine: 2 } },
+    })
+    expect(selection()?.start(targetOf(anchor))).toBe(true)
+    await shown()
+    expect(editor()).toBeInTheDocument()
+    // The user views the file, and no view has the reviewed version after that.
+    fake.setState('viewed')
+    await shown()
+    expect(editor()).toBeNull()
+    fireEvent.click(screen.getByTestId('review-show-unsaved-comment'))
+    await shown()
+    expect(viewer.mode()).toBe('split-diff')
+    expect(refsRead()).toContain(GitFileRef.MERGE_BASE)
+    expect(editor()).toBeInTheDocument()
+  })
+
+  it('keeps the new comment of a tab when the layout builds the viewer again', async () => {
+    const draftsStore = storeOf()
+    const first = await renderViewer({ tabId: 'tab-1', draftsStore })
+    selection()?.start(targetOf(onLines(2)))
+    fileComments!.newComment!().setBody('Name this limit.')
+    first.unmount()
+    const second = await renderViewer({ tabId: 'tab-1', draftsStore })
+    expect(editor()).toHaveTextContent('Name this limit.')
+    second.unmount()
+    await renderViewer({ tabId: 'tab-2', draftsStore })
+    expect(editor()).toBeNull()
+  })
+
+  it('opens the working file for a jump to a line after the end of a cut diff', async () => {
+    // The read limit cuts HEAD in its long lines. A line after the cut can equal a new one, so the diff draws none of
+    // the new lines. The short working file shows them.
+    const common = Array.from({ length: 50 }, (_, index) => `line ${index + 1}`)
+    worker.versions[GitFileRef.HEAD] = [...common, ...Array.from({ length: 300 }, () => 'x'.repeat(4000))].join('\n')
+    worker.working = [...common, 'new 1', 'new 2', 'new 3'].join('\n')
+    const comment = makeComment(onLines(52))
+    const consumed = vi.fn()
+    const viewer = await renderViewer({
+      mode: 'unified-diff',
+      diffBase: 'head-vs-working',
+      draftsStore: storeOf(comment),
+      reviewJump: () => commentJump(comment, 1),
+      onReviewJumpConsumed: consumed,
+    })
+    await shown()
+    expect(viewer.mode()).toBe('working')
+    expect(scrolledTo).toEqual(['c-1'])
+    expect(consumed).toHaveBeenCalledExactlyOnceWith(1)
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the file is gone', () => {
+      worker.working = null
+    }, 2, 'This version of the file is no longer available.'],
+    ['the line is gone', () => {}, 400, 'This version of the file no longer has that line.'],
+  ])('ends a jump with a message when %s', async (_name, prepare, line, message) => {
+    prepare()
+    const comment = makeComment(onLines(line))
+    const consumed = vi.fn()
+    await renderViewer({ draftsStore: storeOf(comment), reviewJump: () => commentJump(comment, 1), onReviewJumpConsumed: consumed })
+    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith(message)
+    expect(consumed).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it('keeps a jump while a read can still succeed', async () => {
+    read.mockRejectedValueOnce(new ChannelError('transport', 'The connection dropped.'))
+    const comment = makeComment(onLines(2))
+    const consumed = vi.fn()
+    await renderViewer({ draftsStore: storeOf(comment), reviewJump: () => commentJump(comment, 1), onReviewJumpConsumed: consumed })
+    expect(consumed).not.toHaveBeenCalled()
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+    await shown(2000)
+    expect(scrolledTo).toEqual(['c-1'])
+    expect(consumed).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it('leaves a jump to the visible one of two tabs with the same file', async () => {
+    const comment = makeComment(onLines(2, { diffBase: 'head' }))
+    const consumed = vi.fn()
+    const [visible, setVisible] = createSignal(false)
+    const viewer = await renderViewer({ visible, draftsStore: storeOf(comment), reviewJump: () => commentJump(comment, 1), onReviewJumpConsumed: consumed })
+    expect(viewer.mode()).toBe('working')
+    expect(consumed).not.toHaveBeenCalled()
+    setVisible(true)
+    await shown()
+    expect(viewer.mode()).toBe('head')
+    expect(consumed).toHaveBeenCalledExactlyOnceWith(1)
   })
 })

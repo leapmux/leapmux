@@ -13,7 +13,7 @@ import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { Dialog } from '~/components/common/Dialog'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
-import { commentJumpToArtifact, reviewJumpToFile } from '~/components/review/reviewJump'
+import { commentJumpToArtifact, endReviewJump, reviewJumpToFile } from '~/components/review/reviewJump'
 import { checkoutKeyOfFolder } from '~/components/workspace/branchKeys'
 import { usePreferences } from '~/context/PreferencesContext'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
@@ -201,11 +201,7 @@ export const ArchivedPreviewDialog: Component<ArchivedPreviewDialogProps> = (pro
             onRevealOrigin={props.onRevealOrigin}
             onActivateLocalLink={props.onActivateLocalLink}
             focusedDraftCommentId={commentJumpToArtifact(props.reviewJump, item.workerId, item.address.ref)}
-            onFocusedDraftCommentHandled={() => {
-              const jump = props.reviewJump
-              if (jump)
-                props.onReviewJumpConsumed?.(jump.nonce)
-            }}
+            onFocusedDraftCommentHandled={() => endReviewJump(props.reviewJump, props.onReviewJumpConsumed)}
           />
         )}
       </Match>

@@ -120,7 +120,7 @@ function renderPopover(overrides: Partial<BrowserPickPopoverProps> = {}) {
   return { props, result }
 }
 
-describe('Ask in Side Chat', () => {
+describe('the Ask in Side Chat action', () => {
   function renderInShell(overrides: Partial<BrowserPickPopoverProps> = {}) {
     const f = sideChatsFixture()
     onTestFinished(f.dispose)
@@ -149,8 +149,8 @@ describe('Ask in Side Chat', () => {
     const { f, onDismiss } = renderInShell()
     fireEvent.input(screen.getByTestId('browser-pick-note'), { target: { value: 'Why is it disabled?' } })
     fireEvent.click(screen.getByTestId('browser-pick-side-chat'))
-    const [chat] = f.store.floating()
-    expect(chat).toMatchObject({
+    const [card] = f.store.floating()
+    expect(f.store.get(card!.id)).toMatchObject({
       question: 'Why is it disabled?',
       source: {
         workerId: 'worker',

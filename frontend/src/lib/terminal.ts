@@ -31,6 +31,7 @@ import { correctReflow } from './terminalReflow'
 import { createTerminalResizer } from './terminalResizer'
 import { DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from './themeStore'
 import { activateUntrustedLink, STRICT_UNTRUSTED_LINK_POLICY } from './untrustedLinks'
+import { reportRepeatedSelections } from './xtermInternals'
 
 const log = createLogger('terminal')
 // A token distinguishes successive loads even when the user returns to an earlier family.
@@ -672,6 +673,7 @@ export function createTerminalInstance(
   })
 
   correctReflow(terminal)
+  reportRepeatedSelections(terminal)
 
   const fitAddon = new FitAddon()
   terminal.loadAddon(fitAddon)

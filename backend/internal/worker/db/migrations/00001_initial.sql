@@ -963,7 +963,8 @@ CREATE TABLE worker_tab_payloads (
     user_id      TEXT NOT NULL CHECK (user_id <> ''),
     tab_id       TEXT NOT NULL,
     -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE,
-    -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER, 8 = USAGE, 9 = ARTIFACT_GROUP.
+    -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER, 8 = USAGE, 9 = ARTIFACT_GROUP,
+    -- 10 = SIDE_CHATS.
     -- TestWorkerTabPayloadTypesMatchThePayloadKinds pins the set to the kinds
     -- of TabPayload's oneof. Stored rather than derived from the payload so
     -- tab_locations can project it without decoding a blob, and so a row whose
@@ -1410,9 +1411,9 @@ CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_
 -- HARD DELETED on close, so its presence IS its openness.
 --
 -- The projection covers Git-participating payload-backed kinds only (FILE = 3
--- and BROWSER = 7); IMAGE (4), ARTIFACT (5), ARTIFACTS (6),
--- USAGE (8), and ARTIFACT_GROUP (9) never
--- participate in worktrees or quake reference counts.
+-- and BROWSER = 7); IMAGE (4), ARTIFACT (5), ARTIFACTS (6), USAGE (8),
+-- ARTIFACT_GROUP (9), and SIDE_CHATS (10) never participate in worktrees or
+-- quake reference counts.
 -- TestTabLocationsPayloadFilterMatchesProtoOrdinals pins the literals below.
 --
 -- workspace_archived rides along so the QUAKE REFERENCE COUNT can read this
@@ -1746,7 +1747,8 @@ CREATE TABLE side_chat_turns (
     -- TestAgentProviderColumnChecksMatchProto checks the agent_provider list.
     agent_provider INTEGER NOT NULL
         CHECK (typeof(agent_provider) = 'integer') CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
-    model          TEXT NOT NULL DEFAULT '',
+    -- The directory of the agent. The turn keeps it, because it outlives the agent.
+    working_dir    TEXT NOT NULL DEFAULT '',
     -- The model and effort options that the helper started with.
     options        TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(options) AND json_type(options) = 'object'),
     -- The options of the request. A repeated request with other options is another question.

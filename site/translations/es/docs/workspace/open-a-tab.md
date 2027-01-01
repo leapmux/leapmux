@@ -3,7 +3,7 @@ title: "Abrir una pestaña"
 description: "Abra un agente, una terminal o una página web en una pestaña nueva: use el lanzador, elija la carpeta, agrupe pestañas y recupere un borrador."
 type: docs
 weight: 2
-source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
+source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
 ---
 
 Un agente, una terminal o una página web nuevos se inician en su propia pestaña. Esta página muestra cómo abrir una pestaña, en qué carpeta se inicia y cómo mantener una pestaña auxiliar debajo de su pestaña padre.
@@ -20,7 +20,7 @@ En el orden manual, una pestaña nueva se coloca después de la pestaña desde l
 
 En un tile estrecho y en un teléfono aparece un solo botón **+** en lugar de los tres botones. Haga clic en él y seleccione **Agent**, **Terminal** o **Browser** en el lanzador.
 
-{{< screenshot src="tab-bar-more-menu" alt="Tile estrecho con un solo botón + y un menú abierto que enumera agentes, terminales con tres shells, Browser, Reopen Closed Tab y dos opciones Advanced" caption="Un tile estrecho con el botón + y el menú de la flecha abierto." >}}
+{{< screenshot src="tab-bar-more-menu" alt="Tile estrecho con un solo botón + y un menú abierto que enumera agentes, terminales con tres shells, Browser, Side Chats, Reopen Closed Tab y dos opciones Advanced" caption="Un tile estrecho con el botón + y el menú de la flecha abierto." >}}
 
 La flecha situada junto a los botones abre un menú. Seleccione en él un agente o un shell para iniciarlo de inmediato en la carpeta de la pestaña actual.
 

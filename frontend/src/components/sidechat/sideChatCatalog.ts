@@ -4,18 +4,19 @@ import { createEffect, createMemo, createSignal, on, onCleanup, untrack } from '
 import { workerAgent } from '~/api/workerRpc'
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '~/generated/contracts/pagination'
 import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
+import { mapWith, setWith, setWithout } from '~/lib/immutableCollections'
 import { createKeyedReload } from '~/lib/keyedReload'
 import { createLogger } from '~/lib/logger'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 
 const log = createLogger('sideChatCatalog')
 
-const changeListeners = new Set<(workerId: string) => void>()
+const changeListeners = new Set<(workerId: string, workspaceId: string | undefined) => void>()
 
-/** Tells every open list that the side chats of a Worker changed. */
-export function reportSideChatsChanged(workerId: string): void {
+/** Tells every open list that a side chat of a Worker changed. Without a workspace, any chat of the Worker can differ. */
+export function reportSideChatsChanged(workerId: string, workspaceId?: string): void {
   for (const listener of changeListeners)
-    listener(workerId)
+    listener(workerId, workspaceId)
 }
 
 export interface SideChatCatalogEntry {
@@ -36,6 +37,8 @@ export interface SideChatCatalogOptions {
   /** Empty lists the chats of every workspace. */
   workspaceId: () => string
   query: () => string
+  /** Whether the user can see the list. A hidden one reads the changes when it shows again. */
+  visible: () => boolean
 }
 
 /** The saved side chats of each online Worker, in one list with the newest question first. */
@@ -69,12 +72,8 @@ export function createSideChatCatalog(opts: SideChatCatalogOptions) {
     // Another search started meanwhile, and its own load follows this one.
     if (!current() || asked !== filter)
       return
-    setPages(previous => new Map(previous).set(workerId, page))
-    setPending((previous) => {
-      const next = new Set(previous)
-      next.delete(workerId)
-      return next
-    })
+    setPages(previous => mapWith(previous, workerId, page))
+    setPending(previous => setWithout(previous, workerId))
   }, 4)
 
   const request = (workerId: string) => void reload.request(workerId)
@@ -93,27 +92,61 @@ export function createSideChatCatalog(opts: SideChatCatalogOptions) {
   }
   createEffect(on(opts.workspaceId, restart))
   createEffect(on(() => opts.query().trim(), () => {
-    const timer = setTimeout(restart, SEARCH_DEBOUNCE_MS)
+    const timer = setTimeout(() => {
+      // The user can type a text and remove it again, and a change of the scope searches for the new text at once.
+      if (opts.query().trim() !== filter.query)
+        restart()
+    }, SEARCH_DEBOUNCE_MS)
     onCleanup(() => clearTimeout(timer))
   }, { defer: true }))
-  // A Worker that comes back has other chats, and one that leaves keeps none in the list.
-  createEffect(on(onlineIds, (ids, previous) => {
-    setPages(current => new Map([...current].filter(([workerId]) => ids.includes(workerId))))
-    setPending(current => new Set([...current].filter(workerId => ids.includes(workerId))))
-    for (const workerId of ids) {
-      if (!previous?.includes(workerId)) {
-        setPending(current => new Set(current).add(workerId))
-        request(workerId)
-      }
-    }
-  }, { defer: true }))
 
-  const onChange = (workerId: string) => {
-    if (untrack(onlineIds).includes(workerId))
+  /** The Workers with a change that nobody saw, because the list was hidden. */
+  const unread = new Set<string>()
+  const onChange = (workerId: string, workspaceId: string | undefined) => {
+    // No chat moves to another workspace, so such a change cannot concern a row.
+    if (workspaceId && filter.workspaceId && workspaceId !== filter.workspaceId)
+      return
+    if (!untrack(onlineIds).includes(workerId))
+      return
+    if (untrack(opts.visible))
       request(workerId)
+    else
+      unread.add(workerId)
   }
   changeListeners.add(onChange)
   onCleanup(() => changeListeners.delete(onChange))
+  createEffect(on(opts.visible, (visible) => {
+    if (!visible)
+      return
+    for (const workerId of unread)
+      request(workerId)
+    unread.clear()
+  }, { defer: true }))
+
+  // A Worker that comes back has other chats. One that leaves keeps none in the list, and a load that still runs for it
+  // must not bring them back.
+  createEffect<readonly string[]>((previous) => {
+    const ids = onlineIds()
+    if (ids === previous)
+      return ids
+    untrack(() => {
+      setPages(current => new Map([...current].filter(([workerId]) => ids.includes(workerId))))
+      setPending(current => new Set([...current].filter(workerId => ids.includes(workerId))))
+      for (const workerId of previous) {
+        if (!ids.includes(workerId)) {
+          reload.drop(workerId)
+          unread.delete(workerId)
+        }
+      }
+      for (const workerId of ids) {
+        if (!previous.includes(workerId)) {
+          setPending(current => setWith(current, workerId))
+          request(workerId)
+        }
+      }
+    })
+    return ids
+  }, untrack(onlineIds))
 
   const merged = createMemo<SideChatCatalogEntry[]>(() => {
     const all = [...pages()].flatMap(([workerId, { chats }]) => chats.map(summary => ({ workerId, summary })))
@@ -148,7 +181,7 @@ export function createSideChatCatalog(opts: SideChatCatalogOptions) {
     })),
     offline: createMemo(() => opts.workers().filter(worker => !worker.online)),
     retry: (workerId: string) => {
-      setPending(current => new Set(current).add(workerId))
+      setPending(current => setWith(current, workerId))
       request(workerId)
     },
   }

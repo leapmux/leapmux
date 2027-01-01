@@ -375,7 +375,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   const draftComments = useContext(DraftCommentsContext)
   const unsavedComment = useUnsavedComment<SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>>(
     draftComments?.unsavedComments,
-    () => props.agentId && `chat:${props.agentId}`,
+    () => props.agentId ? { kind: 'new', tabId: props.agentId } : undefined,
   )
   const pendingChatComment = () => unsavedComment().target()
   // The scroll container (also handed to scroll.attachListRef below). Read
@@ -436,7 +436,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         const anchorCase = target.anchor.target.case
         if (anchorCase !== 'chatMessage' && anchorCase !== 'artifact')
           return false
-        unsavedComment().setTarget(target as SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>)
+        unsavedComment().open(target as SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>)
         return true
       },
     }
@@ -458,12 +458,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     return bySeq
   })
 
-  const savePendingChatOrArtifactComment = async (
-    target: SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>,
-    body: string,
-    attachments: readonly FileAttachment[],
-  ): Promise<boolean> => {
-    if (!draftComments || !props.artifactWorkerId || !props.agentId)
+  const savePendingComment = async (body: string, attachments: readonly FileAttachment[]): Promise<boolean> => {
+    const target = pendingChatComment()
+    if (!target || !draftComments || !props.artifactWorkerId || !props.agentId)
       return false
     await draftComments.addComment(props.artifactWorkerId, {
       comment: {
@@ -2415,13 +2412,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                                               contentVersion={() => props.messageContext?.contentVersion(rowId) ?? 0}
                                               contentReady={() => readiness.measurable()}
                                               pendingTarget={rowPendingTarget}
-                                              onSavePending={(body, attachments) => {
-                                                const target = rowPendingTarget()
-                                                return target
-                                                  ? savePendingChatOrArtifactComment(target, body, attachments)
-                                                  : Promise.resolve(false)
-                                              }}
-                                              onCancelPending={() => unsavedComment().close()}
+                                              onSavePending={savePendingComment}
                                               pendingDraft={unsavedComment()}
                                               focusedCommentId={() => props.focusedDraftCommentId}
                                               onFocusedCommentHandled={props.onFocusedDraftCommentHandled}
@@ -2445,13 +2436,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                         workerId={() => props.artifactWorkerId ?? ''}
                         comments={() => []}
                         pendingTarget={pendingInlineArtifactTarget}
-                        onSavePending={(body, attachments) => {
-                          const target = pendingInlineArtifactTarget()
-                          return target
-                            ? savePendingChatOrArtifactComment(target, body, attachments)
-                            : Promise.resolve(false)
-                        }}
-                        onCancelPending={() => unsavedComment().close()}
+                        onSavePending={savePendingComment}
                         pendingDraft={unsavedComment()}
                         disabled={props.artifactWorkspaceArchived}
                       />
