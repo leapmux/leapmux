@@ -3,7 +3,7 @@ title: "タブ"
 description: "ワークスペースのタブを切り替える、名前を変更する、閉じる、もう一度開く、移動する方法と、見当たらないタブを探す方法を説明します。"
 type: docs
 weight: 3
-source_blob: f5f2510f606cd4302e0f79fd894752736f583784
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 1つのタブには、エージェント、ターミナル、Webページ、ファイルのいずれか1つが入ります。このページでは、ワークスペースのタブを切り替える方法と、タブを閉じる、もう一度開く、移動する方法を説明します。新しいタブを開くには、「[タブを開く](/docs/workspace/open-a-tab/)」を参照してください。
@@ -23,7 +23,7 @@ source_blob: f5f2510f606cd4302e0f79fd894752736f583784
 | Artifact Group（アーティファクトグループ） | [関連するアーティファクトをまとめたフォルダー](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [自分のすべてのアーティファクト](/docs/workspace/artifacts/) |
 | Usage | [トークン、コスト、上限](/docs/agents/usage/)。1つのワークスペースに最大1つです。 |
-| Side Chats | [エージェントとの会話とは別にした質問](/docs/agents/chat/#find-a-side-chat-again)。1つのワークスペースに最大1つです。 |
+| Side Chats | [エージェントとの会話とは別にした質問](/docs/agents/side-chats/#find-a-side-chat-again)。1つのワークスペースに最大1つです。 |
 
 ## タブを切り替える {#switch-between-tabs}
 

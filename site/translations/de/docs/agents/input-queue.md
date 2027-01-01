@@ -2,8 +2,8 @@
 title: "Nachrichten einreihen, planen und zum Nachsteuern nutzen"
 description: "So senden Sie Nachrichten, während ein Agent arbeitet: sofort, eingereiht oder geplant. Sie können die Warteschlange auch anhalten und Sendefehler beheben."
 type: docs
-weight: 3
-source_blob: df81487d0cbe7e1a113f1f6b3ecaf81161eb99f1
+weight: 4
+source_blob: bb41f97bec1b1ec627a13598c4d6b90b1021b0f5
 ---
 
 Sie können einem Agent Nachrichten senden, während er arbeitet. Diese Seite erklärt, wann der Agent sie liest und wie Sie das ändern.

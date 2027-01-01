@@ -3,7 +3,7 @@ title: "Conversar com um agente"
 description: "Envie mensagens e arquivos a um agente, interrompa o turno, leia diffs e chamadas de ferramentas, acompanhe objetivos e subagentes e mude o modelo."
 type: docs
 weight: 2
-source_blob: b84415b4f6a395ace0e5c9ecb5dcdc1573a286c0
+source_blob: 3ba8aa22dbb115de320b4da818ae74dd27107353
 ---
 
 Esta página mostra como enviar mensagens e arquivos a um agente, como interrompê-lo, como ler o trabalho dele e como mudar as configurações dele.
@@ -26,48 +26,7 @@ O composer é a caixa de mensagem abaixo do chat. Digite a sua mensagem e pressi
 
 Você também pode enviar uma mensagem enquanto o agente trabalha. A página [Enfileirar, agendar e enviar mensagens durante o turno](/docs/agents/input-queue/) explica quando o agente a lê.
 
-## Perguntar em um chat paralelo {#ask-in-a-side-chat}
-
-Um chat paralelo responde a uma pergunta sem alterar a conversa. O agente continua o turno, e a sua pergunta e a resposta ficam fora do histórico da conversa e da fila de entrada dele.
-
-1. Selecione algo que você não entende: texto em um chat, linhas de um arquivo ou de um diff, uma parte de um artefato ou a saída de um terminal.
-2. Clique em **Ask in Side Chat…** na pequena barra de ferramentas que aparece. Um cartão é aberto acima do texto selecionado, ou abaixo dele quando não há espaço suficiente. Em um arquivo ou em um diff, o cartão é aberto abaixo das linhas selecionadas.
-3. Escreva a sua pergunta e clique em **Ask**. Abaixo da resposta, você pode fazer uma pergunta de acompanhamento.
-
-Para perguntar sobre o trabalho de um agente sem selecionar nada, digite `/btw <question>` no composer dele e envie a pergunta, ou clique em **/btw** abaixo do composer. Nesse caso, o cartão é aberto acima do composer. O menu de uma mensagem, o menu do objetivo de uma sessão e a caixa de um [elemento selecionado em uma página](/docs/workspace/browser/#ask-about-an-element) também têm a opção **Ask in Side Chat…**.
-
-{{< screenshot src="side-chat" alt="Chat paralelo acima do composer de um agente. Ele mostra a pergunta, a resposta e os botões para copiar a resposta e para colá-la no chat, enquanto o agente trabalha." >}}
-
-Abaixo de cada resposta, você encontra estes botões:
-
-- **Copy** coloca a resposta na sua área de transferência.
-- **Paste into Chat** adiciona a resposta ao rascunho da sua mensagem no composer.
-- **Add as Comment** inicia um [rascunho de comentário](/docs/guides/review-a-change/) sobre o texto que você selecionou. Você pode alterar o comentário antes de salvá-lo. Um chat paralelo sem uma seleção, como o que é iniciado com `/btw`, não tem esse botão.
-
-Enquanto o chat paralelo trabalha, o cartão mostra o que ele faz no momento, como o arquivo que está lendo. Um botão acima da resposta indica o número de etapas, como **3 steps**. Clique nele para ver os raciocínios, os comentários e cada arquivo que o chat paralelo leu. Se houver muitas etapas, o Worker deixa de salvá-las, e o cartão informa isso. As etapas ficam no chat paralelo pelo mesmo tempo que a resposta. Os botões abaixo da resposta usam somente a resposta.
-
-Um clique fora do cartão não fecha o cartão. Recarregar a página fecha todos os cartões, e um novo `/btw` substitui o cartão acima do composer. Você encontra esses chats paralelos novamente na aba **Side Chats**. Para mover um cartão flutuante, arraste o título dele; para redimensioná-lo, arraste uma borda ou um canto. Gire a roda do mouse sobre o título para tornar o cartão transparente, até o mínimo de 20% de opacidade. A resposta continua mesmo que você feche o cartão, mude de aba ou recarregue a página.
-
-### Encontrar um chat paralelo novamente {#find-a-side-chat-again}
-
-Na barra de abas, clique na seta ao lado dos botões de nova aba e escolha **Side Chats**. A aba lista os chats paralelos deste workspace em todos os Workers online, começando pelo que tem a pergunta mais recente. Para ver os chats paralelos de todos os workspaces, escolha **All**. Selecione um chat paralelo para lê-lo, fazer uma pergunta de acompanhamento ou excluí-lo. **Show in File**, **Show in Chat**, **Show Artifact** ou **Show Terminal** leva ao local a que a pergunta se refere.
-
-{{< screenshot src="side-chats-tab" alt="Aba Side Chats. A lista à esquerda mostra uma pergunta com o arquivo e as linhas dela. O lado direito mostra a conversa, o botão Show in File e o campo para uma pergunta de acompanhamento." >}}
-
-O Worker mantém um chat paralelo por 30 dias após a última pergunta e depois o exclui. Um cartão aberto em um arquivo pertence a uma única versão do arquivo. Quando você visualiza outra versão, a barra abaixo do arquivo mostra **1 side chat in another version**. Para voltar, clique em **Show** nessa barra.
-
-### Quem responde {#who-answers}
-
-Para cada pergunta, o LeapMux inicia uma sessão separada e somente leitura, da qual o seu agente não toma conhecimento. **About:**, no cartão, mostra o agente a que a pergunta se refere. Acima de um composer, é sempre o agente desse composer. A sessão trabalha na pasta desse agente e recebe as mensagens recentes dele. Se você selecionou texto, ela também recebe esse texto e as linhas ao redor dele. A sessão usa a configuração de somente leitura mais restritiva que existe para ela, e o Worker recusa todas as solicitações de aprovação da sessão.
-
-Os dois menus ao lado de **About:** permitem escolher o modelo e o nível de esforço da sessão. Um novo chat paralelo começa com as configurações do seu agente, e uma pergunta de acompanhamento começa com as da última resposta. O modelo também pode ser de outro agente de programação, como o Codex para uma pergunta sobre um agente do Claude Code. Nesse caso, a pergunta usa o plano ou o crédito desse agente de programação. A linha abaixo de cada resposta mostra o modelo que respondeu e o nível de esforço dele. As configurações do seu agente nunca mudam.
-
-- Você pode escolher outro agente em **About:**. Uma pergunta de acompanhamento precisa de um agente no Worker que guarda o chat paralelo.
-- Um agente em um Worker diferente daquele em que está o arquivo recebe o texto selecionado, mas não as linhas ao redor dele.
-- O Hermes não pode responder, porque roda em um gateway compartilhado, e não em uma sessão própria. Para uma pergunta sobre um agente do Hermes, o LeapMux escolhe outro agente de programação na mesma máquina.
-- Um chat paralelo pode ter no máximo 50 perguntas, e um Worker responde a no máximo quatro perguntas ao mesmo tempo.
-
-Na linha de comando, o proprietário do Worker pode rodar `leapmux agent btw <agent> "<question>"`. `--provider`, `--model` e `--effort` permitem escolher o agente de programação, o modelo e o nível de esforço da resposta.
+Para perguntar algo sem mudar a conversa, use um [chat paralelo](/docs/agents/side-chats/).
 
 ## Anexar arquivos {#attach-files}
 

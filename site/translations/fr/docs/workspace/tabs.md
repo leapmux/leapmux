@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: f5f2510f606cd4302e0f79fd894752736f583784
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -23,7 +23,7 @@ Les onglets se trouvent dans des tuiles. Une tuile est une zone rectangulaire de
 | Artifact Group (groupe d’artefacts) | [Un dossier d’artefacts liés](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [Tous vos artefacts](/docs/workspace/artifacts/) |
 | Utilisation (Usage) | [Les tokens, les coûts et les limites](/docs/agents/usage/). Un espace de travail en contient un au maximum. |
-| Side Chats (discussions parallèles) | [Vos questions en marge des conversations de vos agents](/docs/agents/chat/#find-a-side-chat-again). Un espace de travail en contient un au maximum. |
+| Side Chats (discussions parallèles) | [Vos questions en marge des conversations de vos agents](/docs/agents/side-chats/#find-a-side-chat-again). Un espace de travail en contient un au maximum. |
 
 ## Changer d’onglet {#switch-between-tabs}
 

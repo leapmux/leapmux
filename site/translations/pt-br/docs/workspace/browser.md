@@ -3,7 +3,7 @@ title: "Abas de navegador"
 description: "Abra uma página da web interativa ao lado dos seus agentes, use-a ou veja um agente usá-la, pergunte sobre um elemento e faça login quando um agente precisar."
 type: docs
 weight: 10
-source_blob: e01f7279a2898f607813f0e10d1f92082273d31c
+source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
 ---
 
 Uma **aba de navegador** mostra uma página da web interativa ao lado dos seus agentes. Você e seus agentes compartilham a página: um lado a controla, e o outro acompanha. O navegador roda na máquina do seu agente, portanto `localhost` é essa máquina. O servidor de desenvolvimento de um agente abre sem um túnel, mesmo em uma máquina remota.
@@ -69,7 +69,7 @@ Aponte uma parte da página em vez de descrevê-la. A página [Apontar um elemen
 
 O agente também recebe o endereço da página, os estilos e o HTML do elemento e os erros recentes. Ele recebe a imagem somente quando aceita imagens.
 
-Para perguntar sobre o elemento sem enviar uma mensagem ao agente, clique em **Ask in Side Chat…** na parte superior da caixa. A caixa é fechada, e a sua observação se torna a pergunta. Um [chat paralelo](/docs/agents/chat/#ask-in-a-side-chat) não recebe a imagem.
+Para perguntar sobre o elemento sem enviar uma mensagem ao agente, clique em **Ask in Side Chat…** na parte superior da caixa. A caixa é fechada, e a sua observação se torna a pergunta. Um [chat paralelo](/docs/agents/side-chats/) não recebe a imagem.
 
 A linha do código-fonte exige uma versão de desenvolvimento da página, e alguns frameworks precisam de um plugin. Consulte [Quando a linha do código-fonte aparece](/docs/guides/fix-a-page-element/#when-the-source-line-appears).
 

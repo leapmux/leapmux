@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: f5f2510f606cd4302e0f79fd894752736f583784
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -23,7 +23,7 @@ Las pestañas están en tiles. Un tile es un área rectangular de la ventana con
 | Grupo de artefactos (Artifact Group) | [Una carpeta de artefactos relacionados](/docs/workspace/artifact-groups/) |
 | Biblioteca de artefactos (Artifacts Library) | [Todos sus artefactos](/docs/workspace/artifacts/) |
 | Uso (Usage) | [Tokens, costos y límites](/docs/agents/usage/). Un espacio de trabajo tiene como máximo una pestaña de este tipo. |
-| Chats paralelos (Side Chats) | [Sus preguntas al margen de las conversaciones con sus agentes](/docs/agents/chat/#find-a-side-chat-again). Un espacio de trabajo tiene como máximo una pestaña de este tipo. |
+| Chats paralelos (Side Chats) | [Sus preguntas al margen de las conversaciones con sus agentes](/docs/agents/side-chats/#find-a-side-chat-again). Un espacio de trabajo tiene como máximo una pestaña de este tipo. |
 
 ## Cambiar de una pestaña a otra {#switch-between-tabs}
 

@@ -75,7 +75,7 @@ When you select text with a mouse, a small toolbar opens beside the selection:
 
 - **Quote** and **Paste into Chat** add the text to your draft message for an agent, as a code block.
 - **Comment** writes a [draft comment](/docs/guides/review-a-change/) on the text. Send it together with your other comments.
-- **Ask in Side Chat…** asks a question about the text in a [side chat](/docs/agents/chat/#ask-in-a-side-chat).
+- **Ask in Side Chat…** asks a question about the text in a [side chat](/docs/agents/side-chats/).
 
 The toolbar needs a mouse, because a terminal does not accept a selection with a finger. Some programs, such as `vim`, can read the mouse themselves. On Windows and Linux, hold `Shift` to select text in such a program. On macOS, you cannot select text while the program reads the mouse.
 

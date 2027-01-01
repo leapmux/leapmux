@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: 77e500fe005979cffe5ae28f3ea00e374b21d50b
+source_blob: 58f62f5c9c2ad35d354e36c54bba678fba6e2e56
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -266,7 +266,7 @@ Los datos y las instrucciones que leen todos sus agentes, sea cual sea su provee
 
 ### Side chat (chat paralelo) {#side-chat}
 
-Una pregunta a un agente que queda fuera de la conversación de ese agente, con la respuesta y las preguntas de seguimiento. Consulte [Preguntar en un chat paralelo](/docs/agents/chat/#ask-in-a-side-chat).
+Una pregunta a un agente que queda fuera de la conversación de ese agente, con la respuesta y las preguntas de seguimiento. Consulte [Preguntar en un chat paralelo](/docs/agents/side-chats/).
 
 ### Snapshot (instantánea) {#snapshot}
 

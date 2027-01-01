@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: 77e500fe005979cffe5ae28f3ea00e374b21d50b
+source_blob: 58f62f5c9c2ad35d354e36c54bba678fba6e2e56
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -266,7 +266,7 @@ LeapMux 新建的文件夹，用于在仓库之外进行试验。关闭标签页
 
 ### Side chat（侧边聊天） {#side-chat}
 
-向智能体提出的、不会进入其对话的问题，以及相应的回答和追问。请参阅[在侧边聊天中提问](/docs/agents/chat/#ask-in-a-side-chat)。
+向智能体提出的、不会进入其对话的问题，以及相应的回答和追问。请参阅[在侧边聊天中提问](/docs/agents/side-chats/)。
 
 ### Snapshot（快照） {#snapshot}
 

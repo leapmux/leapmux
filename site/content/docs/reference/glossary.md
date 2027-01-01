@@ -265,7 +265,7 @@ The facts and the instructions that all your agents read, whatever their vendor.
 
 ### Side chat
 
-A question to an agent that stays out of its conversation, with the answer and the follow-ups. See [Ask in a side chat](/docs/agents/chat/#ask-in-a-side-chat).
+A question to an agent that stays out of its conversation, with the answer and the follow-ups. See [Ask in a Side Chat](/docs/agents/side-chats/).
 
 ### Snapshot
 

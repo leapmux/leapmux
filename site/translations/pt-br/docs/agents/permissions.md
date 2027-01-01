@@ -2,8 +2,8 @@
 title: "Permissões e aprovações"
 description: "Saiba o que um novo agente faz sem perguntar, ajuste a frequência das perguntas e responda às solicitações de aprovação, às perguntas e aos planos."
 type: docs
-weight: 4
-source_blob: 7b13ec1a8d91d2e92e0e4b07866af0b44829675c
+weight: 5
+source_blob: 46a7b8cda294288a9148436b1d2af629da1eec94
 ---
 
 Um agente pergunta a você antes de fazer algo que o modo de permissão dele não permite. Esta página explica o que um novo agente faz sem perguntar, como mudar isso e como responder ao agente.

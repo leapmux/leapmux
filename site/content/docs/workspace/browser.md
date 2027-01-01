@@ -80,7 +80,7 @@ Point at a part of the page instead of describing it. [Point at a Page Element t
 
 The agent also receives the address of the page, the styles and the HTML of the element, and recent errors. It receives the picture only when it accepts images.
 
-To ask about the element without a message to the agent, click **Ask in Side Chat…** at the top of the box. The box closes, and your note becomes the question. A [side chat](/docs/agents/chat/#ask-in-a-side-chat) does not receive the picture.
+To ask about the element without a message to the agent, click **Ask in Side Chat…** at the top of the box. The box closes, and your note becomes the question. A [side chat](/docs/agents/side-chats/) does not receive the picture.
 
 The source line needs a development build of the page, and some frameworks need a plugin. See [When the source line appears](/docs/guides/fix-a-page-element/#when-the-source-line-appears).
 

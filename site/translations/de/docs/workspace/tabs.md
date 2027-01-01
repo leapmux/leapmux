@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: f5f2510f606cd4302e0f79fd894752736f583784
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -23,7 +23,7 @@ Tabs liegen in Kacheln. Eine Kachel ist ein rechteckiger Bereich des Fensters mi
 | Artifact Group (Artefakt-Gruppe) | [Ein Ordner mit zusammengehörigen Artefakten](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [Alle Ihre Artefakte](/docs/workspace/artifacts/) |
 | Usage (Nutzung) | [Tokens, Kosten und Limits](/docs/agents/usage/). Ein Workspace hat höchstens einen solchen Tab. |
-| Side Chats (Nebenchats) | [Ihre Fragen neben den Unterhaltungen Ihrer Agents](/docs/agents/chat/#find-a-side-chat-again). Ein Workspace hat höchstens einen solchen Tab. |
+| Side Chats (Nebenchats) | [Ihre Fragen neben den Unterhaltungen Ihrer Agents](/docs/agents/side-chats/#find-a-side-chat-again). Ein Workspace hat höchstens einen solchen Tab. |
 
 ## Zwischen Tabs wechseln {#switch-between-tabs}
 

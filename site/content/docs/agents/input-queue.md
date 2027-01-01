@@ -2,7 +2,7 @@
 title: "Queue, Schedule, and Steer Messages"
 description: "Send messages while an agent works: put them into its running turn, queue them for the next turn, schedule them, pause the queue, and fix a failed one."
 type: docs
-weight: 3
+weight: 4
 ---
 
 You can send messages to an agent while it works. This page explains when the agent reads them, and how to change that.

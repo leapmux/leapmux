@@ -2,7 +2,7 @@
 title: "Permissions and Approvals"
 description: "Learn what a new agent does without asking you, make it ask more or less often, and answer its approval prompts, its questions, and its plans."
 type: docs
-weight: 4
+weight: 5
 ---
 
 An agent asks you before it does something that its permission mode does not allow. This page explains what a new agent does without a question, how to change that, and how to answer the agent.

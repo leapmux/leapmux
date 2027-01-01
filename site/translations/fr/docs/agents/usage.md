@@ -2,8 +2,8 @@
 title: "Utilisation et limites"
 description: "Consultez ce qu’il reste de vos abonnements d’agents, les tokens utilisés et leur coût au tarif des API, pour toutes vos machines dans une seule vue."
 type: docs
-weight: 7
-source_blob: 6575dc92f3fd604f66ed8dc3b2ea122a49005fbc
+weight: 8
+source_blob: 0ebd1f9eaff96a76db5cebee570707664badf3ce
 ---
 
 La vue **Usage** répond à deux questions : quelle part des limites de votre abonnement reste disponible, et combien de tokens vos agents ont utilisés. Elle couvre tous les agents de toutes les machines connectées à LeapMux.

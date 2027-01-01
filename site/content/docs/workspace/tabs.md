@@ -22,7 +22,7 @@ Tabs sit in tiles. A tile is a rectangular area of the window with its own tab b
 | Artifact Group | [A folder of related artifacts](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [All your artifacts](/docs/workspace/artifacts/) |
 | Usage | [Tokens, costs, and limits](/docs/agents/usage/). A workspace has at most one. |
-| Side Chats | [Your questions beside the conversations of your agents](/docs/agents/chat/#find-a-side-chat-again). A workspace has at most one. |
+| Side Chats | [Your questions beside the conversations of your agents](/docs/agents/side-chats/#find-a-side-chat-again). A workspace has at most one. |
 
 ## Switch between tabs
 

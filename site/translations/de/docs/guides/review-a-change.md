@@ -3,7 +3,7 @@ title: "Eine Änderung prüfen und Kommentare senden"
 description: "Änderungen eines Agents auf einem Branch lesen, Zeilen kommentieren, alle Kommentare gesammelt senden, dann committen, pushen und einen Pull Request öffnen."
 type: docs
 weight: 2
-source_blob: 9512c5809034fe05c888f48aa9e6c1bc73f7eee9
+source_blob: c805d661adefe9922498cbc3f0e661739bff4dc6
 ---
 
 Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen prüfen: Sie lesen den Diff, kommentieren Zeilen, prüfen die Korrektur und pushen das Ergebnis.
@@ -27,7 +27,7 @@ Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen pr
 
    Der Kommentar ist ein Entwurf. Der Agent erhält ihn noch nicht. Sie können auch Text in gerendertem Markdown, in einer HTML-Vorschau, in einem Artefakt, in einer Chat-Nachricht oder in einem Terminal markieren, um dort einen Kommentarentwurf hinzuzufügen.
 
-   Wenn Sie die Zeilen nicht verstehen, klicken Sie auf **Ask in Side Chat…** statt auf **Comment**. **Add as Comment** unter der Antwort beginnt einen Kommentar mit dem Text der Antwort. Siehe [In einem Nebenchat fragen](/docs/agents/chat/#ask-in-a-side-chat).
+   Wenn Sie die Zeilen nicht verstehen, klicken Sie auf **Ask in Side Chat…** statt auf **Comment**. **Add as Comment** unter der Antwort beginnt einen Kommentar mit dem Text der Antwort. Siehe [In einem Nebenchat fragen](/docs/agents/side-chats/).
 5. Wenn Sie die ganze Datei gelesen haben, schalten Sie über dem Diff **Mark Viewed** (als angesehen markieren) ein. Die Liste zeigt dann, wie viele Dateien Sie angesehen haben.
 6. Wiederholen Sie die Schritte 3 bis 5 für die anderen Dateien.
 7. Öffnen Sie **Drafts** in der Titelleiste oder unter einer Datei, um Ihre Entwürfe aus jedem Tab heraus anzusehen, zu bearbeiten oder direkt anzuspringen, wählen Sie den Empfänger im Menü **Target Agent** und klicken Sie auf die Senden-Schaltfläche (zum Beispiel **Send 3 Comments**). Der Agent erhält alle Kommentare in einer einzigen Nachricht, jeweils mit der Stelle, dem zitierten Ausschnitt und den Anhängen. Große Mengen an Kommentaren werden automatisch in geordnete Teile aufgeteilt.

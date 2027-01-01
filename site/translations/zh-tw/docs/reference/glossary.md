@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: 77e500fe005979cffe5ae28f3ea00e374b21d50b
+source_blob: 58f62f5c9c2ad35d354e36c54bba678fba6e2e56
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -266,7 +266,7 @@ LeapMux 建立的新資料夾，供您在儲存庫之外進行實驗。關閉分
 
 ### Side chat（側邊聊天） {#side-chat}
 
-向代理程式提出、但不會進入其對話的問題，以及相關的回答與追問。請參閱[在側邊聊天中提問](/docs/agents/chat/#ask-in-a-side-chat)。
+向代理程式提出、但不會進入其對話的問題，以及相關的回答與追問。請參閱[在側邊聊天中提問](/docs/agents/side-chats/)。
 
 ### Snapshot（快照） {#snapshot}
 

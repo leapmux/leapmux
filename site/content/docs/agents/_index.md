@@ -14,6 +14,7 @@ LeapMux supports {{< agent-provider-count >}} agents. The [agent pages](/agents/
 {{< cards >}}
   {{< card link="/docs/agents/start-an-agent/" title="Start an Agent" icon="play" subtitle="Choose the folder, the agent, and the model, and send the first message." >}}
   {{< card link="/docs/agents/chat/" title="Chat with an Agent" icon="chat" subtitle="Send files, stop the agent, read its work, and change its model." >}}
+  {{< card link="/docs/agents/side-chats/" title="Ask in a Side Chat" icon="question-mark-circle" subtitle="Ask about code or a reply, and keep the conversation as it is." >}}
   {{< card link="/docs/agents/input-queue/" title="Queue, Schedule, and Steer Messages" icon="clock" subtitle="Send messages while the agent works, now or later." >}}
   {{< card link="/docs/agents/permissions/" title="Permissions and Approvals" icon="shield-check" subtitle="Learn why an agent asks you, and make it ask more or less." >}}
   {{< card link="/docs/agents/restart-and-fork/" title="Restart, Resume, and Fork" icon="refresh" subtitle="Load a new version, continue an old session, or try another direction." >}}

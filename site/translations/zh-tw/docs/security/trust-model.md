@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 看得到與看不到哪些資料、Hub 遭入侵時加密為何無法保護您，以及代理程式、分頁與 SSH 機器可存取的範圍。"
 type: docs
 weight: 1
-source_blob: 31185b06c1d7cc06ae58e2cbf39d7c9bc301caf6
+source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
 ---
 
 本頁說明 Hub 看得到哪些資料、加密無法防範哪些風險，以及代理程式可存取的範圍。Hub 是位於應用程式與您的機器之間的伺服器。LeapMux 首頁將其稱為中繼伺服器。
@@ -60,7 +60,7 @@ flowchart LR
 - **蓄意攻擊您的 Hub 能以您的身分執行操作，**\ 因此可以讀取、變更與刪除所有標題與共享記憶。有些手法不會留下任何痕跡：偽造時間、偽造已刪除工作空間的清單、讓舊的文字重新出現，以及提供不完整的副本。
 - **這類 Hub 也可以向您的機器提供假的金鑰，**\ 冒充這些機器從未見過的機器，進而讀取傳送給該機器的內容。這類 Hub 還可以用您的名義註冊自己的機器，該機器隨即會取得所有內容。應用程式無法告訴您某個金鑰是假的。若要檢查新的機器，請將該機器上 `leapmux daemon worker status` 的 `Key SHA-256` 行，與另一台機器上 `leapmux daemon worker cross-worker-pins list` 的輸出進行比對。
 - **您移除的機器**會保留已有的副本，但不會取得之後的變更。
-- **每台機器都會保存所有內容。**\ 聊天只存放在其代理程式所在的機器上，[側邊聊天](/docs/agents/chat/#find-a-side-chat-again)與您選取的文字則只存放在回答其第一個問題的代理程式所在的機器上。不過，標題與共享記憶會存放在您的所有機器上。[拒絕來自您其他 Worker 的存取](/docs/self-hosting/managing-workers/#refuse-your-other-workers)的選項不會改變這一點。
+- **每台機器都會保存所有內容。**\ 聊天只存放在其代理程式所在的機器上，[側邊聊天](/docs/agents/side-chats/#find-a-side-chat-again)與您選取的文字則只存放在回答其第一個問題的代理程式所在的機器上。不過，標題與共享記憶會存放在您的所有機器上。[拒絕來自您其他 Worker 的存取](/docs/self-hosting/managing-workers/#refuse-your-other-workers)的選項不會改變這一點。
 
 ### Worker 上的本機搜尋索引 {#local-search-indexes-on-a-worker}
 

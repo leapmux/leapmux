@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: b4b0a016048bc130f4b65166046f182a8a030bc3
+source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -117,7 +117,7 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | New Scratch Agent | Unbound | Unbound | [スクラッチフォルダー](/docs/agents/start-an-agent/#work-without-a-project)が選択された状態でランチャーを開きます。 |
 | New Scratch Terminal | Unbound | Unbound | ターミナル用のランチャーを、同じように開きます。 |
 | New Automation… | Unbound | Unbound | 新しい[オートメーション](/docs/automations/)を作成するフォームを開きます。 |
-| Open Side Chats | Unbound | Unbound | 自分の[サイドチャット](/docs/agents/chat/#find-a-side-chat-again)の一覧を開きます。 |
+| Open Side Chats | Unbound | Unbound | 自分の[サイドチャット](/docs/agents/side-chats/#find-a-side-chat-again)の一覧を開きます。 |
 | Open Memory | Unbound | Unbound | [共有メモリ](/docs/workspace/shared-memory/)を開きます。 |
 | メニュー、検索、またはダイアログを閉じる | `Esc` | `Esc` | 一度に1つずつ閉じます。このキーは変更できません。 |
 

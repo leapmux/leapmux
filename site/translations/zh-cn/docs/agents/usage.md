@@ -2,8 +2,8 @@
 title: "用量与限额"
 description: "在一个视图中查看您所有机器上的用量：智能体订阅还剩多少限额、智能体使用了多少 token，以及按 API 价格计算的费用。"
 type: docs
-weight: 7
-source_blob: 6575dc92f3fd604f66ed8dc3b2ea122a49005fbc
+weight: 8
+source_blob: 0ebd1f9eaff96a76db5cebee570707664badf3ce
 ---
 
 **Usage** 视图回答两个问题：您的订阅限额还剩多少，以及您的智能体使用了多少 token。它涵盖连接到 LeapMux 的每台机器上的每个智能体。

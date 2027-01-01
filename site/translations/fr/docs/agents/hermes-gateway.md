@@ -2,8 +2,8 @@
 title: "Redémarrer la passerelle Hermes"
 description: "Redémarrez le service en arrière-plan qui exécute vos onglets Hermes dans LeapMux : ce qu’un redémarrage arrête, les étapes et le sens de chaque résultat."
 type: docs
-weight: 8
-source_blob: 8e9442eddfccd8b07054671cafc1754e910d9081
+weight: 9
+source_blob: 052da26d8787bb48f47e811cb766f64cf6ef3c4e
 ---
 
 Cette page explique comment redémarrer la passerelle Hermes depuis LeapMux, par exemple pour charger une configuration modifiée ou une nouvelle version de Hermes. LeapMux ne redémarre jamais la passerelle de lui-même.

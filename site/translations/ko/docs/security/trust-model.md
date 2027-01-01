@@ -3,7 +3,7 @@ title: "신뢰 모델"
 description: "LeapMux Hub가 볼 수 있는 것과 볼 수 없는 것, 암호화가 장악된 Hub로부터 사용자를 보호하지 못하는 이유, 에이전트와 탭과 SSH 컴퓨터가 접근할 수 있는 범위를 설명합니다."
 type: docs
 weight: 1
-source_blob: 31185b06c1d7cc06ae58e2cbf39d7c9bc301caf6
+source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
 ---
 
 이 페이지에서는 Hub가 볼 수 있는 것, 암호화가 막아 주지 못하는 것, 에이전트가 접근할 수 있는 범위를 설명합니다. Hub는 앱과 컴퓨터 사이에 있는 서버입니다. LeapMux 홈페이지에서는 Hub를 릴레이 서버라고 부릅니다.
@@ -60,7 +60,7 @@ Hub가 자신의 RAM, 데이터베이스, 트래픽을 읽기만 한다면 이 �
 - **악의적인 Hub는 사용자의 권한으로 작업할 수 있습니다.** 따라서 제목과 공유 메모리를 모두 읽고, 변경하고, 삭제할 수 있습니다. 그중에는 흔적이 남지 않는 방법도 있습니다. 가짜 시각이나 삭제된 워크스페이스의 가짜 목록을 보내거나, 이전 텍스트를 되살리거나, 불완전한 사본을 주는 방법입니다.
 - **Hub는 사용자의 컴퓨터에 가짜 키를 줄 수 있습니다.** 사용자의 컴퓨터가 처음 보는 컴퓨터의 키라고 속여 가짜 키를 준 다음, 그 컴퓨터로 보내는 내용을 읽을 수 있습니다. 사용자의 이름으로 자신의 컴퓨터를 등록할 수도 있으며, 그러면 그 컴퓨터가 모든 내용을 받습니다. 키가 가짜라도 앱은 이를 알려 줄 수 없습니다. 새 컴퓨터를 확인하려면, 새 컴퓨터에서 실행한 `leapmux daemon worker status`의 `Key SHA-256` 줄을 다른 컴퓨터에서 실행한 `leapmux daemon worker cross-worker-pins list`의 출력과 비교하세요.
 - **제거한 컴퓨터**에는 이미 받은 사본이 남아 있습니다. 그 뒤의 변경 사항은 받지 않습니다.
-- **모든 컴퓨터가 모든 내용을 저장합니다.** LeapMux는 채팅을 해당 에이전트의 컴퓨터에만 저장하고, [사이드 채팅](/docs/agents/chat/#find-a-side-chat-again)과 선택한 텍스트는 첫 질문에 답변한 에이전트의 컴퓨터에만 저장합니다. 하지만 제목과 공유 메모리는 사용자의 모든 컴퓨터에 저장합니다. [내 다른 Worker의 접근을 차단하는](/docs/self-hosting/managing-workers/#refuse-your-other-workers) 옵션을 사용해도 마찬가지입니다.
+- **모든 컴퓨터가 모든 내용을 저장합니다.** LeapMux는 채팅을 해당 에이전트의 컴퓨터에만 저장하고, [사이드 채팅](/docs/agents/side-chats/#find-a-side-chat-again)과 선택한 텍스트는 첫 질문에 답변한 에이전트의 컴퓨터에만 저장합니다. 하지만 제목과 공유 메모리는 사용자의 모든 컴퓨터에 저장합니다. [내 다른 Worker의 접근을 차단하는](/docs/self-hosting/managing-workers/#refuse-your-other-workers) 옵션을 사용해도 마찬가지입니다.
 
 ### Worker의 로컬 검색 인덱스 {#local-search-indexes-on-a-worker}
 

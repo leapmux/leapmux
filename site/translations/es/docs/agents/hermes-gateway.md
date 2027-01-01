@@ -2,8 +2,8 @@
 title: "Reiniciar el gateway de Hermes"
 description: "Reinicie el servicio en segundo plano que ejecuta sus pestañas de Hermes en LeapMux: qué se detiene, qué pasos seguir y qué significa cada resultado."
 type: docs
-weight: 8
-source_blob: 8e9442eddfccd8b07054671cafc1754e910d9081
+weight: 9
+source_blob: 052da26d8787bb48f47e811cb766f64cf6ef3c4e
 ---
 
 Esta página explica cómo reiniciar el gateway de Hermes desde LeapMux, por ejemplo para cargar una configuración modificada o una versión nueva de Hermes. LeapMux nunca reinicia el gateway automáticamente.

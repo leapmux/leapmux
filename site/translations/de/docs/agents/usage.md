@@ -2,8 +2,8 @@
 title: "Nutzung und Limits"
 description: "Sehen Sie für alle Rechner, wie viel von Ihren Agent-Abonnements übrig ist, wie viele Tokens Ihre Agents verbraucht haben und was das zu API-Preisen kostet."
 type: docs
-weight: 7
-source_blob: 6575dc92f3fd604f66ed8dc3b2ea122a49005fbc
+weight: 8
+source_blob: 0ebd1f9eaff96a76db5cebee570707664badf3ce
 ---
 
 Die Ansicht **Usage** beantwortet zwei Fragen: wie viel von den Limits Ihrer Abonnements übrig ist und wie viele Tokens Ihre Agents verbraucht haben. Sie umfasst jeden Agent auf jedem Rechner, der mit LeapMux verbunden ist.

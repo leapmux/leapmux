@@ -2,8 +2,8 @@
 title: "Enfileirar, agendar e enviar mensagens durante o turno"
 description: "Envie mensagens enquanto um agente trabalha: para o turno em andamento, para a fila ou em um horário agendado. Pause a fila e corrija uma mensagem com falha."
 type: docs
-weight: 3
-source_blob: df81487d0cbe7e1a113f1f6b3ecaf81161eb99f1
+weight: 4
+source_blob: bb41f97bec1b1ec627a13598c4d6b90b1021b0f5
 ---
 
 Você pode enviar mensagens a um agente enquanto ele trabalha. Esta página explica quando o agente as lê e como mudar isso.

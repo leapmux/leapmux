@@ -2,8 +2,8 @@
 title: "Reiniciar, retomar e bifurcar"
 description: "Reinicie um agente na aba após uma atualização ou um novo login, retome uma sessão antiga, bifurque uma conversa e corrija um agente que não inicia."
 type: docs
-weight: 5
-source_blob: 49b2011dcbf6fe3fe497a4fab4b873a2675caba3
+weight: 6
+source_blob: d8bc7e1893ae86e1eeeebf101f5ee9de721a2c99
 ---
 
 Esta página mostra como carregar uma nova versão de um agente, como continuar uma conversa antiga e como experimentar uma segunda direção a partir da mesma conversa.

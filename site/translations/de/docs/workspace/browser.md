@@ -3,7 +3,7 @@ title: "Browser-Tabs"
 description: "Echte Webseiten neben Ihren Agents: Bedienen Sie sie selbst oder sehen Sie einem Agent zu, fragen Sie etwas zu einem Element und melden Sie sich bei Bedarf an."
 type: docs
 weight: 10
-source_blob: e01f7279a2898f607813f0e10d1f92082273d31c
+source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
 ---
 
 Ein **Browser-Tab** zeigt eine echte Webseite neben Ihren Agents. Sie und Ihre Agents verwenden die Seite gemeinsam: Entweder steuern Sie die Seite, und die Agents sehen zu, oder umgekehrt. Der Browser läuft auf dem Rechner Ihres Agents. `localhost` ist daher dieser Rechner. Den Entwicklungsserver eines Agents können Sie ohne Tunnel öffnen, auch auf einem Remote-Rechner.
@@ -69,7 +69,7 @@ Zeigen Sie auf einen Teil der Seite, statt ihn zu beschreiben. Ein vollständige
 
 Der Agent erhält außerdem die Adresse der Seite, die Stile und das HTML des Elements sowie die letzten Fehler. Das Bild erhält er nur, wenn er Bilder akzeptiert.
 
-Um eine Frage zum Element zu stellen, ohne dem Agent eine Nachricht zu senden, klicken Sie oben im Popover auf **Ask in Side Chat…**. Das Popover schließt sich, und Ihre Notiz wird zur Frage. Ein [Nebenchat](/docs/agents/chat/#ask-in-a-side-chat) erhält das Bild nicht.
+Um eine Frage zum Element zu stellen, ohne dem Agent eine Nachricht zu senden, klicken Sie oben im Popover auf **Ask in Side Chat…**. Das Popover schließt sich, und Ihre Notiz wird zur Frage. Ein [Nebenchat](/docs/agents/side-chats/) erhält das Bild nicht.
 
 Für die Quellzeile ist ein Entwicklungs-Build der Seite erforderlich, und einige Frameworks benötigen ein Plugin. Siehe [Wann die Quellzeile erscheint](/docs/guides/fix-a-page-element/#when-the-source-line-appears).
 

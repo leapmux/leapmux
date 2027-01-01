@@ -59,7 +59,7 @@ The seal protects the titles and the memory from a Hub that only reads its own R
 - **A Hub that acts against you can act as you,** so it can read, change, and delete all of it. Some ways leave no trace: a false time, a false list of deleted workspaces, an old text that comes back, and an incomplete copy.
 - **It can give your machines a false key** for a machine that they never saw before, and then read what they send to it. It can also register a machine of its own in your name, which then gets everything. The app cannot tell you that a key is false. To check a new machine, compare its line `Key SHA-256` of `leapmux daemon worker status` with the output of `leapmux daemon worker cross-worker-pins list` on another machine.
 - **A machine that you removed** keeps the copy that it has. It gets no later change.
-- **Every machine holds everything.** LeapMux stores a chat only on the machine of its agent, and a [side chat](/docs/agents/chat/#find-a-side-chat-again) with the text that you selected only on the machine of the agent that answered its first question. However, it stores the titles and the memory on all of your machines. The option that [refuses your other Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) does not change this.
+- **Every machine holds everything.** LeapMux stores a chat only on the machine of its agent, and a [side chat](/docs/agents/side-chats/#find-a-side-chat-again) with the text that you selected only on the machine of the agent that answered its first question. However, it stores the titles and the memory on all of your machines. The option that [refuses your other Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) does not change this.
 
 ### Local search indexes on a Worker
 

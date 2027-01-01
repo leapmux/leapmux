@@ -2,8 +2,8 @@
 title: "Autorisations et approbations"
 description: "Découvrez ce qu’un nouvel agent fait sans votre accord, réglez la fréquence de ses demandes et répondez à ses demandes d’approbation, questions et plans."
 type: docs
-weight: 4
-source_blob: 7b13ec1a8d91d2e92e0e4b07866af0b44829675c
+weight: 5
+source_blob: 46a7b8cda294288a9148436b1d2af629da1eec94
 ---
 
 Un agent vous demande votre accord avant d’effectuer une action que son mode d’autorisation ne permet pas. Cette page explique ce qu’un nouvel agent fait sans demander votre accord, comment changer ce comportement et comment répondre à l’agent.

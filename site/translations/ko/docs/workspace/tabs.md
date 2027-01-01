@@ -3,7 +3,7 @@ title: "탭"
 description: "워크스페이스의 탭을 전환하고, 이름을 바꾸고, 닫고, 다시 열고, 옮기는 방법과 사라진 탭을 찾는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: f5f2510f606cd4302e0f79fd894752736f583784
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 탭에는 에이전트, 터미널, 웹 페이지, 파일 중 하나가 들어 있습니다. 이 페이지에서는 워크스페이스의 탭을 전환하는 방법과, 탭을 닫고, 다시 열고, 옮기는 방법을 설명합니다. 새 탭을 시작하려면 [탭 열기](/docs/workspace/open-a-tab/)를 참고하세요.
@@ -23,7 +23,7 @@ source_blob: f5f2510f606cd4302e0f79fd894752736f583784
 | Artifact Group(아티팩트 그룹) | [서로 관련된 아티팩트를 모아 둔 폴더](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [모든 아티팩트](/docs/workspace/artifacts/) |
 | Usage | [토큰, 비용, 한도](/docs/agents/usage/). 워크스페이스마다 하나만 있을 수 있습니다. |
-| Side Chats | [에이전트와의 대화와 별도로 한 질문](/docs/agents/chat/#find-a-side-chat-again). 워크스페이스마다 하나만 있을 수 있습니다. |
+| Side Chats | [에이전트와의 대화와 별도로 한 질문](/docs/agents/side-chats/#find-a-side-chat-again). 워크스페이스마다 하나만 있을 수 있습니다. |
 
 ## 탭 전환하기 {#switch-between-tabs}
 

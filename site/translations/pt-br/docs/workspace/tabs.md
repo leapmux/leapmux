@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: f5f2510f606cd4302e0f79fd894752736f583784
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -23,7 +23,7 @@ As abas ficam em tiles. Um tile é uma área retangular da janela com a própria
 | Artifact Group (grupo de artefatos) | [Uma pasta de artefatos relacionados](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [Todos os seus artefatos](/docs/workspace/artifacts/) |
 | Uso (Usage) | [Tokens, custos e limites](/docs/agents/usage/). Um workspace tem no máximo uma dessas abas. |
-| Chats paralelos (Side Chats) | [Suas perguntas à parte das conversas com seus agentes](/docs/agents/chat/#find-a-side-chat-again). Um workspace tem no máximo uma dessas abas. |
+| Chats paralelos (Side Chats) | [Suas perguntas à parte das conversas com seus agentes](/docs/agents/side-chats/#find-a-side-chat-again). Um workspace tem no máximo uma dessas abas. |
 
 ## Alternar entre abas {#switch-between-tabs}
 

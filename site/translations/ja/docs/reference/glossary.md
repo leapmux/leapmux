@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: 77e500fe005979cffe5ae28f3ea00e374b21d50b
+source_blob: 58f62f5c9c2ad35d354e36c54bba678fba6e2e56
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -266,7 +266,7 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 
 ### Side chat（サイドチャット） {#side-chat}
 
-会話に残さずにエージェントにする質問と、その回答、追加の質問です。「[サイドチャットで質問する](/docs/agents/chat/#ask-in-a-side-chat)」を参照してください。
+会話に残さずにエージェントにする質問と、その回答、追加の質問です。「[サイドチャットで質問する](/docs/agents/side-chats/)」を参照してください。
 
 ### Snapshot（スナップショット） {#snapshot}
 

@@ -2,8 +2,8 @@
 title: "Poner en cola y programar mensajes, y reorientar al agente"
 description: "Envíe mensajes mientras un agente trabaja: envíelos al turno en curso o póngalos en la cola, prográmelos, pause la cola y corrija un mensaje que falló."
 type: docs
-weight: 3
-source_blob: df81487d0cbe7e1a113f1f6b3ecaf81161eb99f1
+weight: 4
+source_blob: bb41f97bec1b1ec627a13598c4d6b90b1021b0f5
 ---
 
 Puede enviar mensajes a un agente mientras trabaja. Esta página explica cuándo los lee el agente y cómo cambiarlo.

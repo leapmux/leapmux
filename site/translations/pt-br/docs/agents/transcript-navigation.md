@@ -2,8 +2,8 @@
 title: "Encontrar um ponto em um chat longo"
 description: "Encontre os seus prompts, os erros e a primeira mensagem nova em um chat longo com o cabeçalho, a estrutura de tópicos, o trilho de rolagem e os atalhos."
 type: docs
-weight: 6
-source_blob: 67830f5eed1132d9766cb66a1cff778487a7629e
+weight: 7
+source_blob: 4bfc12d18c7a51a4a74ed76be7343c95b973a64f
 ---
 
 Esta página mostra como encontrar um ponto em um chat longo: um dos seus prompts, um erro ou a primeira mensagem que é nova para você. Tudo isso funciona no chat inteiro, inclusive nas mensagens antigas que o navegador ainda não carregou.

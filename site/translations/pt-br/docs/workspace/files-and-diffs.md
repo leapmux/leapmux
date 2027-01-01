@@ -3,7 +3,7 @@ title: "Arquivos e diffs"
 description: "Veja o que um agente alterou, compare versões de um arquivo, envie linhas ao agente com um comentário e pré-visualize Markdown, imagens e HTML."
 type: docs
 weight: 8
-source_blob: cd98325e0fbdddf47fe7faed09a938e653516768
+source_blob: 7c9f6220f361894dd0d739f254b3912cd1373c25
 ---
 
 A seção **Files** da barra lateral direita mostra a pasta da aba ativa, na máquina em que essa aba roda. Use-a para ver o que um agente alterou, ler um arquivo e enviar linhas de volta ao agente com um comentário.
@@ -47,7 +47,7 @@ Escolha **Branch** quando um agente faz commit do próprio trabalho. O texto aci
 
 - **Mark Viewed**, acima de um diff, marca um arquivo que você leu. A marcação vale para o conteúdo que o arquivo tem nesse momento. Depois da próxima alteração, a aba do arquivo mostra **Changed since last review**, e **Since Last Review** mostra somente essa alteração.
 - Tanto **Branch** quanto **Changes** começam em **Tree View** e compartilham o alternador **Tree View** / **Flat List**. Em **Branch**, **Sort By → Review Risk** ordena os arquivos para a revisão: primeiro, os esquemas de banco de dados e as definições de API; depois, os arquivos de build e os arquivos de lock; por fim, o código-fonte, os testes e os documentos.
-- **Comment**, na barra de ferramentas de uma seleção, cria um rascunho de comentário em Markdown com anexos opcionais em diffs (incluindo linhas removidas e adicionadas juntas), arquivos de código-fonte, Markdown renderizado, pré-visualizações de HTML, artefatos, mensagens do chat ou saída de terminais. Comentários em código e diffs aparecem embutidos abaixo das linhas comentadas; comentários em texto renderizado, artefatos e mensagens do chat aparecem destacados com um marcador. Um comentário sobre a saída de um terminal aparece somente em **Drafts**. Abra **Drafts** na barra de título ou abaixo de um arquivo para filtrar, ir direto ao local, editar ou enviar os seus rascunhos ao agente escolhido.
+- **Comment**, na barra de ferramentas de uma seleção, cria um rascunho de comentário em Markdown com anexos opcionais em diffs (incluindo linhas removidas e adicionadas juntas), arquivos de código-fonte, Markdown renderizado, pré-visualizações de HTML, artefatos, mensagens do chat ou saída de terminais. Comentários em código e diffs aparecem embutidos abaixo das linhas comentadas; comentários em texto renderizado, artefatos e mensagens do chat aparecem destacados com um marcador. Um comentário sobre a saída de um terminal aparece somente em **Drafts**. Abra **Drafts** na barra de título ou abaixo de um arquivo para filtrar, ir direto ao local, editar ou enviar os seus rascunhos ao agente escolhido. Um comentário sobre linhas pertence à versão que você está vendo. Em outra versão, a barra abaixo do arquivo mostra **1 comment in another version**. Clique em **Show** nessa barra para ir até o comentário.
 
 As suas marcações de arquivo visualizado pertencem ao branch, e os seus rascunhos de comentários ficam no escopo do workspace em todas as abas — incluindo pastas fora do Git e checkouts sem branch (detached HEAD). Você os vê em todos os dispositivos, e `leapmux git review` usa os mesmos comentários de branch e marcações. Uma alteração feita em outro dispositivo ou na linha de comando aparece imediatamente. Marcar um arquivo como visualizado ainda exige um branch ativo, portanto **Mark Viewed** fica desativado em detached HEAD.
 
@@ -63,7 +63,7 @@ O LeapMux escolhe um agente que está na sua tela e trabalha no mesmo checkout, 
 
 **Paste into Chat**, na mesma barra de ferramentas, insere o mesmo texto sem as marcas de citação. **Copy** o coloca na sua área de transferência.
 
-Para perguntar sobre as linhas sem enviar uma mensagem ao agente, clique em **Ask in Side Chat…**. O [chat paralelo](/docs/agents/chat/#ask-in-a-side-chat) é aberto abaixo das linhas.
+Para perguntar sobre as linhas sem enviar uma mensagem ao agente, clique em **Ask in Side Chat…**. O [chat paralelo](/docs/agents/side-chats/) é aberto abaixo das linhas.
 
 {{< screenshot src="side-chat-inline" alt="Diff de um arquivo Go com um chat paralelo abaixo de duas linhas adicionadas. Ele mostra duas perguntas com as respostas e o campo para uma pergunta de acompanhamento." >}}
 

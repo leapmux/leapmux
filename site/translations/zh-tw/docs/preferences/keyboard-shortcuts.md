@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: b4b0a016048bc130f4b65166046f182a8a030bc3
+source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 ---
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
@@ -117,7 +117,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | New Scratch Agent（新增 Scratch 代理程式） | Unbound | Unbound | 開啟啟動器，並使用 [Scratch 資料夾](/docs/agents/start-an-agent/#work-without-a-project)。 |
 | New Scratch Terminal（新增 Scratch 終端機） | Unbound | Unbound | 作用相同，但用於終端機。 |
 | New Automation…（新增自動化） | Unbound | Unbound | 開啟用來建立新[自動化](/docs/automations/)的表單。 |
-| Open Side Chats（開啟側邊聊天） | Unbound | Unbound | 開啟您的[側邊聊天](/docs/agents/chat/#find-a-side-chat-again)清單。 |
+| Open Side Chats（開啟側邊聊天） | Unbound | Unbound | 開啟您的[側邊聊天](/docs/agents/side-chats/#find-a-side-chat-again)清單。 |
 | Open Memory（開啟共享記憶） | Unbound | Unbound | 開啟[共享記憶](/docs/workspace/shared-memory/)。 |
 | 關閉選單、搜尋或對話方塊 | `Esc` | `Esc` | 一次關閉其中一個。您無法變更此按鍵。 |
 

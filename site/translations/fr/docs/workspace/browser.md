@@ -3,7 +3,7 @@ title: "Onglets de navigateur"
 description: "Ouvrez une page web à côté de vos agents, utilisez-la ou regardez un agent le faire, posez une question sur un élément et authentifiez-vous pour un agent."
 type: docs
 weight: 10
-source_blob: e01f7279a2898f607813f0e10d1f92082273d31c
+source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
 ---
 
 Un **onglet de navigateur** affiche une page web en direct à côté de vos agents. Vous et vos agents partagez la page : l’un la contrôle, l’autre observe. Le navigateur s’exécute sur la machine de votre agent : `localhost` désigne donc cette machine. Le serveur de développement d’un agent s’ouvre sans tunnel, même sur une machine distante.
@@ -69,7 +69,7 @@ Désignez une partie de la page au lieu de la décrire. La page [Désigner un é
 
 L’agent reçoit aussi l’adresse de la page, les styles et le HTML de l’élément, ainsi que les erreurs récentes. Il ne reçoit l’image que s’il accepte les images.
 
-Pour poser une question sur l’élément sans envoyer de message à l’agent, cliquez sur **Ask in Side Chat…** en haut de la zone. La zone se ferme, et votre note devient la question. Une [discussion parallèle](/docs/agents/chat/#ask-in-a-side-chat) ne reçoit pas l’image.
+Pour poser une question sur l’élément sans envoyer de message à l’agent, cliquez sur **Ask in Side Chat…** en haut de la zone. La zone se ferme, et votre note devient la question. Une [discussion parallèle](/docs/agents/side-chats/) ne reçoit pas l’image.
 
 La ligne source nécessite une version de développement de la page, et certains frameworks nécessitent un plugin. Consultez la section [Dans quels cas la ligne source apparaît](/docs/guides/fix-a-page-element/#when-the-source-line-appears).
 

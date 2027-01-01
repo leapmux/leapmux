@@ -2,8 +2,8 @@
 title: "Uso e limites"
 description: "Veja quanto resta das assinaturas dos seus agentes, quantos tokens eles usaram e o custo a preços de API em todas as suas máquinas, tudo em uma só visualização."
 type: docs
-weight: 7
-source_blob: 6575dc92f3fd604f66ed8dc3b2ea122a49005fbc
+weight: 8
+source_blob: 0ebd1f9eaff96a76db5cebee570707664badf3ce
 ---
 
 A visualização **Usage** responde a duas perguntas: quanto resta dos limites das suas assinaturas e quantos tokens os seus agentes usaram. Ela abrange todos os agentes em todas as máquinas conectadas ao LeapMux.

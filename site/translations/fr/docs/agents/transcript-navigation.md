@@ -2,8 +2,8 @@
 title: "Se repérer dans une longue discussion"
 description: "Retrouvez vos prompts, les erreurs et le premier nouveau message d’une longue discussion : en-tête, plan, rail de défilement et raccourcis clavier."
 type: docs
-weight: 6
-source_blob: 67830f5eed1132d9766cb66a1cff778487a7629e
+weight: 7
+source_blob: 4bfc12d18c7a51a4a74ed76be7343c95b973a64f
 ---
 
 Cette page explique comment trouver un endroit précis dans une longue discussion : l’un de vos prompts, une erreur ou le premier message que vous n’avez pas encore lu. Toutes ces méthodes fonctionnent pour l’ensemble de la discussion, y compris pour les anciens messages que le navigateur n’a pas encore chargés.

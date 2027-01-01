@@ -2,8 +2,8 @@
 title: "訊息排隊、排程傳送與引導代理程式"
 description: "在代理程式工作時傳送訊息：將訊息送入執行中的回合、排入佇列等待下一個回合、設定排程、暫停佇列，以及處理傳送失敗的訊息。"
 type: docs
-weight: 3
-source_blob: df81487d0cbe7e1a113f1f6b3ecaf81161eb99f1
+weight: 4
+source_blob: bb41f97bec1b1ec627a13598c4d6b90b1021b0f5
 ---
 
 您可以在代理程式工作時傳送訊息。本頁說明代理程式何時讀取這些訊息，以及如何變更讀取時機。

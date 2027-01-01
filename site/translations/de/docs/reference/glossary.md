@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: 77e500fe005979cffe5ae28f3ea00e374b21d50b
+source_blob: 58f62f5c9c2ad35d354e36c54bba678fba6e2e56
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -266,7 +266,7 @@ Die Fakten und Anweisungen, die alle Ihre Agents lesen, unabhängig von deren An
 
 ### Side chat (Nebenchat) {#side-chat}
 
-Eine Frage an einen Agent, die nicht in seine Unterhaltung gelangt, mit der Antwort und den Folgefragen. Siehe [In einem Nebenchat fragen](/docs/agents/chat/#ask-in-a-side-chat).
+Eine Frage an einen Agent, die nicht in seine Unterhaltung gelangt, mit der Antwort und den Folgefragen. Siehe [In einem Nebenchat fragen](/docs/agents/side-chats/).
 
 ### Snapshot {#snapshot}
 

@@ -3,7 +3,7 @@ title: "分頁"
 description: "切換、重新命名、關閉、重新開啟與移動工作空間的分頁，以及找回消失的分頁。"
 type: docs
 weight: 3
-source_blob: f5f2510f606cd4302e0f79fd894752736f583784
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 一個分頁包含一個代理程式、一個終端機、一個網頁或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
@@ -23,7 +23,7 @@ source_blob: f5f2510f606cd4302e0f79fd894752736f583784
 | Artifact Group（artifact 群組） | [存放相關 artifact 的資料夾](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
 | 用量 | [Token、費用與限額](/docs/agents/usage/)。一個工作空間最多有一個此類型的分頁。 |
-| Side Chats（側邊聊天） | [您在代理程式對話之外提出的問題](/docs/agents/chat/#find-a-side-chat-again)。一個工作空間最多有一個此類型的分頁。 |
+| Side Chats（側邊聊天） | [您在代理程式對話之外提出的問題](/docs/agents/side-chats/#find-a-side-chat-again)。一個工作空間最多有一個此類型的分頁。 |
 
 ## 在分頁之間切換 {#switch-between-tabs}
 

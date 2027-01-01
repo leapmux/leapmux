@@ -3,7 +3,7 @@ title: "Terminales"
 description: "Abra un shell en una pestaña, muestre la terminal Quake sobre las pestañas con una tecla, reinicie un shell terminado y elija los shells que ofrece LeapMux."
 type: docs
 weight: 9
-source_blob: e3b6a331358bf4500adbf24e4254b2610c02035a
+source_blob: 6c6adacef67740b746ec7a6a35aaaee242e8efec
 ---
 
 Una pestaña de terminal ejecuta un shell en la misma máquina que sus agentes. Esta página muestra cómo abrir una, cómo mostrar un shell sobre sus pestañas con una sola tecla y qué ocurre cuando un shell termina.
@@ -64,7 +64,7 @@ Cuando selecciona texto con un ratón, se abre una pequeña barra de herramienta
 
 - **Quote** y **Paste into Chat** añaden el texto al borrador de su mensaje para un agente, como bloque de código.
 - **Comment** crea un [borrador de comentario](/docs/guides/review-a-change/) sobre el texto. Envíelo junto con sus demás comentarios.
-- **Ask in Side Chat…** hace una pregunta sobre el texto en un [chat paralelo](/docs/agents/chat/#ask-in-a-side-chat).
+- **Ask in Side Chat…** hace una pregunta sobre el texto en un [chat paralelo](/docs/agents/side-chats/).
 
 La barra de herramientas requiere un ratón, porque una terminal no permite seleccionar texto con el dedo. Algunos programas, como `vim`, pueden capturar las acciones del ratón. En Windows y Linux, mantenga presionada la tecla `Shift` para seleccionar texto en un programa de este tipo. En macOS, no se puede seleccionar texto mientras el programa captura las acciones del ratón.
 

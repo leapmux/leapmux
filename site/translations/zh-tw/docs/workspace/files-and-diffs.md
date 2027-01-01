@@ -3,7 +3,7 @@ title: "檔案與差異"
 description: "查看代理程式變更的內容、比較檔案的各個版本、將特定行連同評論傳回給代理程式，以及預覽 Markdown、圖片與 HTML。"
 type: docs
 weight: 8
-source_blob: cd98325e0fbdddf47fe7faed09a938e653516768
+source_blob: 7c9f6220f361894dd0d739f254b3912cd1373c25
 ---
 
 右側邊欄的 **Files** 區段會顯示目前分頁的資料夾，該資料夾位於執行該分頁的機器上。您可以在此區段查看代理程式變更的內容、閱讀檔案，並將特定行連同評論傳回給代理程式。
@@ -47,7 +47,7 @@ source_blob: cd98325e0fbdddf47fe7faed09a938e653516768
 
 - 差異上方的 **Mark Viewed** 可用來標記您已讀過的檔案。此標記只對檔案目前的內容有效。檔案再次變更後，其分頁會顯示 **Changed since last review**，而 **Since Last Review** 只會顯示這項變更。
 - **Branch** 與 **Changes** 預設都會以 **Tree View** 開啟，並共用 **Tree View** / **Flat List** 切換狀態。在 **Branch** 中，**Sort By → Review Risk** 會依適合審查的順序排列檔案：先是資料庫 schema 與 API 定義，接著是建置檔案與套件鎖定檔，然後是原始碼、測試與文件。
-- 選取內容後，工具列中的 **Comment** 可撰寫含 Markdown 與選用附件的評論草稿，適用於差異（可同時選取刪除的行與新增的行）、原始碼檔案、轉譯後的 Markdown、HTML 預覽、artifact、聊天訊息或終端機輸出。程式碼與差異的評論會行內顯示在受評論的行下方；轉譯後文字、artifact 與聊天訊息的評論則會以醒目提示與圖釘顯示。針對終端機輸出的評論只會顯示在 **Drafts** 中。在標題列或檔案下方開啟 **Drafts**，即可篩選草稿、跳至對應位置、編輯內容，或將草稿傳送給所選的代理程式。
+- 選取內容後，工具列中的 **Comment** 可撰寫含 Markdown 與選用附件的評論草稿，適用於差異（可同時選取刪除的行與新增的行）、原始碼檔案、轉譯後的 Markdown、HTML 預覽、artifact、聊天訊息或終端機輸出。程式碼與差異的評論會行內顯示在受評論的行下方；轉譯後文字、artifact 與聊天訊息的評論則會以醒目提示與圖釘顯示。針對終端機輸出的評論只會顯示在 **Drafts** 中。在標題列或檔案下方開啟 **Drafts**，即可篩選草稿、跳至對應位置、編輯內容，或將草稿傳送給所選的代理程式。針對程式碼行的評論屬於您正在檢視的版本。檢視其他版本時，檔案下方的列會顯示 **1 comment in another version**。按一下該處的 **Show**，即可前往該評論。
 
 您的已檢視標記屬於分支，而評論草稿則跨工作空間的每個分頁保留，包括 Git 以外的資料夾與處於 detached HEAD 狀態的 checkout。您可以在每部裝置上看到這些標記與草稿，`leapmux git review` 使用的也是相同的分支評論與標記。在其他裝置上或命令列中所做的變更會立即顯示。將檔案標記為已檢視仍需要已簽出的分支，因此處於 detached HEAD 狀態時會停用 **Mark Viewed**。
 
@@ -63,7 +63,7 @@ LeapMux 會選擇顯示在螢幕上，並在相同 checkout（也就是儲存庫
 
 同一個工具列中的 **Paste into Chat** 會插入相同的文字，但不加上引用標記。**Copy** 會將文字複製到剪貼簿。
 
-若要詢問這些行的相關問題，而不傳送訊息給代理程式，請按一下 **Ask in Side Chat…**。[側邊聊天](/docs/agents/chat/#ask-in-a-side-chat)會在這些行下方開啟。
+若要詢問這些行的相關問題，而不傳送訊息給代理程式，請按一下 **Ask in Side Chat…**。[側邊聊天](/docs/agents/side-chats/)會在這些行下方開啟。
 
 {{< screenshot src="side-chat-inline" alt="Go 檔案的差異，兩個新增的行下方有一個側邊聊天，顯示兩個問題及其回答，以及用來追問的輸入欄位。" >}}
 

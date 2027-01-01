@@ -2,8 +2,8 @@
 title: "消息排队、定时发送与引导智能体"
 description: "在智能体工作时发送消息：将消息插入正在运行的轮次、加入队列等待下一轮次、定时发送、暂停队列，以及处理发送失败的消息。"
 type: docs
-weight: 3
-source_blob: df81487d0cbe7e1a113f1f6b3ecaf81161eb99f1
+weight: 4
+source_blob: bb41f97bec1b1ec627a13598c4d6b90b1021b0f5
 ---
 
 智能体工作时，也可以向它发送消息。本页说明智能体何时读取这些消息，以及如何改变读取时机。

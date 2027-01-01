@@ -3,7 +3,7 @@ title: "Dateien und Diffs"
 description: "Sehen Sie Änderungen eines Agents, vergleichen Sie Dateiversionen, senden Sie ihm Zeilen mit Kommentar und öffnen Sie Markdown, Bilder und HTML als Vorschau."
 type: docs
 weight: 8
-source_blob: cd98325e0fbdddf47fe7faed09a938e653516768
+source_blob: 7c9f6220f361894dd0d739f254b3912cd1373c25
 ---
 
 Der Abschnitt **Files** der rechten Seitenleiste zeigt den Ordner des aktiven Tabs auf dem Rechner, auf dem dieser Tab läuft. Verwenden Sie ihn, um zu sehen, was ein Agent geändert hat, um eine Datei zu lesen und um dem Agent Zeilen mit einem Kommentar zurückzusenden.
@@ -47,7 +47,7 @@ Wählen Sie **Branch**, wenn ein Agent seine Arbeit committet. Der Text über de
 
 - **Mark Viewed** (als angesehen markieren) über einem Diff markiert eine Datei, die Sie gelesen haben. Die Markierung gilt für den Inhalt, den die Datei jetzt hat. Nach der nächsten Änderung zeigt der Tab der Datei **Changed since last review**, und **Since Last Review** zeigt nur diese Änderung.
 - Sowohl **Branch** als auch **Changes** starten in **Tree View** und teilen sich den Umschalter zwischen **Tree View** und **Flat List**. In **Branch** sortiert **Sort By → Review Risk** Dateien für eine Prüfung: zuerst Datenbankschemas und API-Definitionen, dann Build- und Lock-Dateien, danach Quellcode, Tests und Dokumente.
-- Mit **Comment** in der Symbolleiste einer Auswahl schreiben Sie einen Kommentarentwurf in Markdown mit optionalen Dateianhängen für Diffs (auch über gelöschte und hinzugefügte Zeilen zusammen), Quelldateien, gerendertes Markdown, HTML-Vorschauen, Artefakte, Chat-Nachrichten oder Terminalausgaben. Kommentare in Code und Diffs erscheinen inline unter den kommentierten Zeilen; Kommentare in gerendertem Text, Artefakten und Chat-Nachrichten erscheinen als Hervorhebung mit einer Markierung. Ein Kommentar zu einer Terminalausgabe erscheint nur in **Drafts**. Öffnen Sie **Drafts** in der Titelleiste oder unter einer Datei, um Ihre Entwürfe zu filtern, anzuspringen, zu bearbeiten oder an einen ausgewählten Agent zu senden.
+- Mit **Comment** in der Symbolleiste einer Auswahl schreiben Sie einen Kommentarentwurf in Markdown mit optionalen Dateianhängen für Diffs (auch über gelöschte und hinzugefügte Zeilen zusammen), Quelldateien, gerendertes Markdown, HTML-Vorschauen, Artefakte, Chat-Nachrichten oder Terminalausgaben. Kommentare in Code und Diffs erscheinen inline unter den kommentierten Zeilen; Kommentare in gerendertem Text, Artefakten und Chat-Nachrichten erscheinen als Hervorhebung mit einer Markierung. Ein Kommentar zu einer Terminalausgabe erscheint nur in **Drafts**. Öffnen Sie **Drafts** in der Titelleiste oder unter einer Datei, um Ihre Entwürfe zu filtern, anzuspringen, zu bearbeiten oder an einen ausgewählten Agent zu senden. Ein Kommentar zu Zeilen gehört zu der Version, die Sie gerade ansehen. In einer anderen Version zeigt die Leiste unter der Datei **1 comment in another version**. Klicken Sie dort auf **Show**, um zum Kommentar zu gelangen.
 
 Ihre Markierungen als angesehen gehören zum Branch, während Ihre Kommentarentwürfe im gesamten Workspace tabübergreifend erhalten bleiben – auch für Ordner außerhalb von Git und Checkouts ohne Branch (detached HEAD). Sie sehen beides auf jedem Gerät, und `leapmux git review` verwendet dieselben Branch-Kommentare und Markierungen. Eine Änderung auf einem anderen Gerät oder auf der Befehlszeile erscheint sofort. Das Markieren einer Datei als angesehen setzt weiterhin einen ausgecheckten Branch voraus, sodass **Mark Viewed** bei einem detached HEAD deaktiviert ist.
 
@@ -63,7 +63,7 @@ LeapMux wählt einen Agent, der auf Ihrem Bildschirm zu sehen ist und im selben 
 
 **Paste into Chat** in derselben Symbolleiste fügt denselben Text ohne Zitatzeichen ein. **Copy** kopiert ihn in Ihre Zwischenablage.
 
-Um eine Frage zu den Zeilen zu stellen, ohne dem Agent eine Nachricht zu senden, klicken Sie auf **Ask in Side Chat…**. Der [Nebenchat](/docs/agents/chat/#ask-in-a-side-chat) öffnet sich unter den Zeilen.
+Um eine Frage zu den Zeilen zu stellen, ohne dem Agent eine Nachricht zu senden, klicken Sie auf **Ask in Side Chat…**. Der [Nebenchat](/docs/agents/side-chats/) öffnet sich unter den Zeilen.
 
 {{< screenshot src="side-chat-inline" alt="Ein Diff einer Go-Datei mit einem Nebenchat unter zwei hinzugefügten Zeilen. Er zeigt zwei Fragen mit ihren Antworten und das Feld für eine Folgefrage." >}}
 

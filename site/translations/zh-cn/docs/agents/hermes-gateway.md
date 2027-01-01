@@ -2,8 +2,8 @@
 title: "重启 Hermes 网关"
 description: "重启在 LeapMux 中运行 Hermes 标签页的后台服务：重启会停止哪些内容、在应用中的操作步骤，以及每种结果的含义。"
 type: docs
-weight: 8
-source_blob: 8e9442eddfccd8b07054671cafc1754e910d9081
+weight: 9
+source_blob: 052da26d8787bb48f47e811cb766f64cf6ef3c4e
 ---
 
 本页介绍如何从 LeapMux 重启 Hermes 网关，例如在需要加载更改后的配置或新版本的 Hermes 时。LeapMux 绝不会自行重启网关。

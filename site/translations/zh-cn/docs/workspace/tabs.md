@@ -3,7 +3,7 @@ title: "标签页"
 description: "切换、重命名、关闭、重新打开和移动工作空间中的标签页，并找回消失的标签页。"
 type: docs
 weight: 3
-source_blob: f5f2510f606cd4302e0f79fd894752736f583784
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 一个标签页包含一个智能体、一个终端、一个网页或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
@@ -23,7 +23,7 @@ source_blob: f5f2510f606cd4302e0f79fd894752736f583784
 | Artifact Group（artifact 分组） | [相关 artifact 的文件夹](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
 | 用量 | [token、费用和限额](/docs/agents/usage/)。一个工作空间最多有一个。 |
-| Side Chats（侧边聊天） | [您在智能体对话之外提出的问题](/docs/agents/chat/#find-a-side-chat-again)。一个工作空间最多有一个。 |
+| Side Chats（侧边聊天） | [您在智能体对话之外提出的问题](/docs/agents/side-chats/#find-a-side-chat-again)。一个工作空间最多有一个。 |
 
 ## 在标签页之间切换 {#switch-between-tabs}
 

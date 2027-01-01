@@ -3,7 +3,7 @@ title: "Artefatos"
 description: "Guarde um plano, diagrama, relatório, tabela ou imagem de um agente. Compare versões, cite um trecho ao agente, exporte o artefato ou publique seus arquivos."
 type: docs
 weight: 11
-source_blob: 97e1859a71171a0f32a0156176b223b57de36883
+source_blob: f50bc06e97254c25d79295f15895693567d273d1
 ---
 
 Um **artefato** é um resultado que você guarda, como um plano, um diagrama, uma tabela, um relatório ou uma captura de tela. Ele é aberto em uma aba própria e mantém todas as versões. Você pode encontrá-lo de novo mesmo depois de um chat longo ou de uma alteração do arquivo no disco.
@@ -76,7 +76,7 @@ At CI queue v2, row 12:
 
 Uma citação de uma página da web também informa ao agente que o texto é um dado de uma página, e não uma instrução sua.
 
-Para fazer uma pergunta que fique fora do chat do agente, clique em **Ask in Side Chat…** na mesma barra de ferramentas. A seção [Perguntar em um chat paralelo](/docs/agents/chat/#ask-in-a-side-chat) explica como.
+Para fazer uma pergunta que fique fora do chat do agente, clique em **Ask in Side Chat…** na mesma barra de ferramentas. A seção [Perguntar em um chat paralelo](/docs/agents/side-chats/) explica como.
 
 ## Exportar e criar links {#export-and-link}
 

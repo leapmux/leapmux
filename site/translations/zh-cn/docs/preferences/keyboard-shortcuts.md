@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: b4b0a016048bc130f4b65166046f182a8a030bc3
+source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -117,7 +117,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | New Scratch Agent（在 Scratch 文件夹中新建智能体） | Unbound | Unbound | 以 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)打开启动器。 |
 | New Scratch Terminal（在 Scratch 文件夹中新建终端） | Unbound | Unbound | 与上一项相同，但用于新建终端。 |
 | New Automation…（新建自动化） | Unbound | Unbound | 打开用于创建新[自动化](/docs/automations/)的表单。 |
-| Open Side Chats（打开侧边聊天） | Unbound | Unbound | 打开您的[侧边聊天](/docs/agents/chat/#find-a-side-chat-again)列表。 |
+| Open Side Chats（打开侧边聊天） | Unbound | Unbound | 打开您的[侧边聊天](/docs/agents/side-chats/#find-a-side-chat-again)列表。 |
 | Open Memory（打开记忆） | Unbound | Unbound | 打开[共享记忆](/docs/workspace/shared-memory/)。 |
 | 关闭菜单、搜索或对话框 | `Esc` | `Esc` | 每次关闭其中一个。无法更改此按键。 |
 

@@ -2,8 +2,8 @@
 title: "重新啟動、繼續與分叉"
 description: "在更新或重新登入後於分頁中重新啟動代理程式、在新分頁中繼續先前的工作階段、分叉對話，以及處理無法啟動的代理程式。"
 type: docs
-weight: 5
-source_blob: 49b2011dcbf6fe3fe497a4fab4b873a2675caba3
+weight: 6
+source_blob: d8bc7e1893ae86e1eeeebf101f5ee9de721a2c99
 ---
 
 本頁說明如何載入新版的代理程式、如何繼續先前的對話，以及如何從同一個對話嘗試第二個方向。
