@@ -978,3 +978,72 @@ func TestRestartTerminal_ChoosesAnotherShellAfterAFailedStart(t *testing.T) {
 	svc.Terminals.WaitForExit(terminalID)
 	assert.Equal(t, testutil.TestShell(), restart("").GetShell())
 }
+
+func TestRestartTerminal_ReplacesARunningShellWithAnotherOne(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, opened := setupTestService(t)
+	defer drainAllInFlight(svc)
+	terminalID := openTerminalViaRPC(t, svc, dispatcher, opened, t.TempDir())
+	svc.TerminalStartup.WaitForInFlight()
+	before := listOneTerminal(t, dispatcher, terminalID)
+	require.NotEmpty(t, before.GetShellInstanceId())
+	chosen := filepath.Join(t.TempDir(), "chosen-shell")
+
+	// A request without the instance ID must not change the shell of a terminal that runs.
+	refused := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerTerminalServiceRestartTerminalProcedure, &leapmuxv1.RestartTerminalRequest{
+		TerminalId: terminalID, Shell: chosen,
+	}, refused)
+	require.Len(t, refused.errors, 1)
+	assert.Equal(t, before.GetShell(), listOneTerminal(t, dispatcher, terminalID).GetShell())
+
+	replaced := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerTerminalServiceRestartTerminalProcedure, &leapmuxv1.RestartTerminalRequest{
+		TerminalId: terminalID, Shell: chosen, ReplaceShellInstanceId: before.GetShellInstanceId(),
+	}, replaced)
+	require.Empty(t, replaced.errors)
+	svc.TerminalStartup.WaitForInFlight()
+	after := listOneTerminal(t, dispatcher, terminalID)
+	assert.Equal(t, chosen, after.GetShell())
+	assert.Contains(t, after.GetStartupError(), "chosen-shell", "the restart starts the chosen shell")
+	assert.False(t, svc.Terminals.IsRunning(terminalID))
+}
+
+type failTerminalShellWrite struct{ db.DBTX }
+
+func (d failTerminalShellWrite) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if strings.Contains(query, "UPDATE terminals SET shell") {
+		return nil, sql.ErrConnDone
+	}
+	return d.DBTX.ExecContext(ctx, query, args...)
+}
+
+// A restart that cannot save the choice starts nothing, and leaves the terminal
+// free for the next restart.
+func TestRestartTerminal_ShellWriteFailureKeepsTheTerminalRestartable(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, opened := setupTestService(t)
+	defer drainAllInFlight(svc)
+	terminalID := openTerminalViaRPC(t, svc, dispatcher, opened, t.TempDir())
+	svc.TerminalStartup.WaitForInFlight()
+	svc.Terminals.StopTerminal(terminalID)
+	svc.Terminals.WaitForExit(terminalID)
+	shell := listOneTerminal(t, dispatcher, terminalID).GetShell()
+
+	svc.Queries = db.New(failTerminalShellWrite{svc.DB})
+	failed := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerTerminalServiceRestartTerminalProcedure, &leapmuxv1.RestartTerminalRequest{
+		TerminalId: terminalID, Shell: filepath.Join(t.TempDir(), "unsaved-shell"),
+	}, failed)
+	require.Len(t, failed.errors, 1)
+	assert.Contains(t, failed.errors[0].message, "failed to save the chosen shell")
+	unchanged := listOneTerminal(t, dispatcher, terminalID)
+	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED, unchanged.GetStatus())
+	assert.Equal(t, shell, unchanged.GetShell())
+
+	again := newTestWriter()
+	dispatchRestart(dispatcher, terminalID, again)
+	require.Empty(t, again.errors)
+	svc.TerminalStartup.WaitForInFlight()
+	assert.True(t, svc.Terminals.IsRunning(terminalID))
+}
