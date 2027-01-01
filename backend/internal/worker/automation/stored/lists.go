@@ -23,6 +23,9 @@ type Folder struct {
 	TabID string `json:"tab"`
 	// Title is the title of this tab at its close. The cleanup writes it. It is empty for the own agent of the run.
 	Title string `json:"title,omitempty"`
+	// IsOwn says that this tab was the own agent of the run, and that the user reopened it since. The run has another own
+	// agent then.
+	IsOwn bool `json:"own,omitempty"`
 	// Worktree is the canonical path of a new worktree. Empty for a scratch folder.
 	Worktree string `json:"worktree,omitempty"`
 	// Repository is the common Git directory of the repository of the worktree, and Branch is the branch that LeapMux

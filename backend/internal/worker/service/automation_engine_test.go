@@ -316,7 +316,7 @@ func TestEngine_AFinishedRunWorksAgain(t *testing.T) {
 			f.requireStatus(t, runFinished, "nothing works")
 			assert.Equal(t, "First result.", f.run(t).LastReply)
 
-			f.pass(t, 59*time.Minute)
+			f.pass(t, closesAfterWork-time.Minute)
 			wake(t, f)
 			f.requireStatus(t, runWorking, "the same run works again")
 			assert.False(t, f.run(t).EndedAt.Valid)
@@ -329,6 +329,8 @@ func TestEngine_AFinishedRunWorksAgain(t *testing.T) {
 			f.requireStatus(t, runFinished, "nothing works again")
 			assert.Equal(t, "Second result.", f.run(t).LastReply, "the reply of the last turn")
 			assert.Equal(t, 30*time.Minute, f.nextLook(t, "event-own"), "the wait starts again")
+			closes, _ := f.limitDeadline(t)
+			assert.Equal(t, closesAfterWork-11*time.Second, closes, "and so does the one of its program")
 			runs, err := f.svc.Queries.ListOpenRunsOfAutomation(t.Context(), "automation")
 			require.NoError(t, err)
 			assert.Len(t, runs, 1, "no second row")
@@ -342,7 +344,7 @@ func TestEngine_ATurnBetweenTwoLooks(t *testing.T) {
 	f := newEngineFixture(t)
 	f.pass(t, 11*time.Second)
 	first := f.run(t).EndedAt.Time
-	f.pass(t, time.Hour)
+	f.pass(t, 5*time.Minute)
 
 	f.engine().mu.Lock() // No look runs until the turn is over.
 	f.turn(t, "own", true)
@@ -524,29 +526,60 @@ func TestEngine_AGoalOfTheUserEndsTheLimit(t *testing.T) {
 	assert.False(t, due)
 }
 
-// The limit closes the program of a finished run. The run keeps its end, and nobody hears of it.
-func TestEngine_TheTimeLimitOfAFinishedRun(t *testing.T) {
+// The programs of a finished run close 10 minutes after its work, or at its time limit when that comes first. The run keeps
+// its end, and nobody hears of it.
+func TestEngine_TheProgramsOfAFinishedRunClose(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ works, open time.Duration }{
+		"10 minutes after its work":   {0, closesAfterWork},
+		"with just enough time left":  {testRunLimit - closesAfterWork, closesAfterWork},
+		"at the time limit before it": {testRunLimit - 4*time.Minute, 4 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newEngineFixture(t)
+			f.turn(t, "own", true)
+			f.passInMinutes(t, tc.works)
+			f.turn(t, "own", false)
+			f.pass(t, 11*time.Second)
+			before := f.run(t)
+			require.Equal(t, runFinished, before.Status)
+			closes, limited := f.limitDeadline(t)
+			require.True(t, limited)
+			assert.Equal(t, tc.open-11*time.Second, closes)
+			at, due := f.engine().nextDeadline()
+			require.True(t, due)
+			assert.Equal(t, closes, f.clock.Until(at), "the loop wakes up then")
+
+			f.passInMinutes(t, closes-time.Second)
+			assert.False(t, f.run(t).ReleasedAt.Valid)
+			assert.True(t, f.svc.Agents.HasAgent("own"))
+			f.pass(t, time.Second)
+			f.stopped(t)
+			run := f.run(t)
+			assert.Equal(t, runFinished, run.Status)
+			assert.Equal(t, before.EndedAt, run.EndedAt)
+			assert.Nil(t, run.Alert)
+			assert.True(t, run.ReleasedAt.Valid)
+			assert.False(t, f.svc.Agents.HasAgent("own"))
+			assert.False(t, f.svc.Agents.HasAgent("helper"))
+			assert.Equal(t, pausedByRunEnd, f.queue(t, "own").PauseReason)
+			assert.Equal(t, pausedByRunEnd, f.queue(t, "helper").PauseReason)
+			assert.Equal(t, attentionIsEmpty, storedAttention(t, f.svc, "own"))
+			_, due = f.engine().nextDeadline()
+			assert.False(t, due, "nothing is left to look at")
+		})
+	}
+}
+
+// A message for later is work, so the program stays open until it arrives, also after more than 10 minutes.
+func TestEngine_AMessageForLaterKeepsTheProgramOpen(t *testing.T) {
 	t.Parallel()
 	f := newEngineFixture(t)
-	f.pass(t, 11*time.Second)
-	before := f.run(t)
-	require.Equal(t, runFinished, before.Status)
-	f.passInMinutes(t, testRunLimit-time.Minute)
-	assert.False(t, f.run(t).ReleasedAt.Valid)
-	f.pass(t, time.Minute)
-	f.stopped(t)
-	run := f.run(t)
-	assert.Equal(t, runFinished, run.Status)
-	assert.Equal(t, before.EndedAt, run.EndedAt)
-	assert.Nil(t, run.Alert)
-	assert.True(t, run.ReleasedAt.Valid)
-	assert.False(t, f.svc.Agents.HasAgent("own"))
-	assert.False(t, f.svc.Agents.HasAgent("helper"))
-	assert.Equal(t, pausedByRunEnd, f.queue(t, "own").PauseReason)
-	assert.Equal(t, pausedByRunEnd, f.queue(t, "helper").PauseReason)
-	assert.Equal(t, attentionIsEmpty, storedAttention(t, f.svc, "own"))
-	_, due := f.engine().nextDeadline()
-	assert.False(t, due, "nothing is left to look at")
+	f.scheduled(t, agentTabCaller("own"), "own", "in-an-hour")
+	f.passInMinutes(t, 3*closesAfterWork)
+	f.requireStatus(t, runWorking, "the message is ahead")
+	assert.True(t, f.svc.Agents.HasAgent("own"))
 }
 
 // A start can hang without a question, also before the tab of the agent exists.
@@ -599,7 +632,7 @@ func TestEngine_NextDeadline(t *testing.T) {
 	f.answer(t, "own")
 	f.pass(t, 11*time.Second)
 	f.requireStatus(t, runFinished, "it settled")
-	assert.Equal(t, testRunLimit-time.Minute-15*time.Second, next(), "the open program of a finished run has the same limit, without the wait")
+	assert.Equal(t, closesAfterWork-11*time.Second, next(), "the program of a finished run closes 10 minutes after its work")
 
 	select {
 	case <-f.engine().deadlineMoved:

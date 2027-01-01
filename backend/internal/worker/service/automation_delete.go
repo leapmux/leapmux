@@ -217,7 +217,7 @@ func (e *AutomationEngine) deleteScratchOfRuns(ctx context.Context, owner userid
 				continue
 			}
 			title := folder.Title
-			if title == "" && folder.TabID != run.AgentID {
+			if title == "" && !folder.IsOwn && folder.TabID != run.AgentID {
 				if title, err = titleOfTab(ctx, q, folder.TabID); err != nil {
 					return nil, fmt.Errorf("read the title of a tab: %w", err)
 				}

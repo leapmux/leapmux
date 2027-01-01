@@ -77,7 +77,7 @@ func (e *AutomationEngine) askingAgents(runID string) []string {
 }
 
 // liveRun returns what only the memory knows about a run with an open program: whether it waits for the user, and when
-// its time limit ends it. No deadline exists while the run waits for an answer, and after an input of the user.
+// LeapMux closes this program. No deadline exists while the run waits for an answer, and after an input of the user.
 func (e *AutomationEngine) liveRun(run *db.AutomationRun) (waitsForUser bool, deadline *time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -86,8 +86,7 @@ func (e *AutomationEngine) liveRun(run *db.AutomationRun) (waitsForUser bool, de
 		return false, nil
 	}
 	if !run.UserInputAt.Valid && w.state.kind != runAsks {
-		at := w.readAt.Add(w.limit - w.used)
-		deadline = &at
+		deadline = new(w.closesAt(run.EndedAt.Valid))
 	}
 	return !run.EndedAt.Valid && w.state.waitsForUser(), deadline
 }

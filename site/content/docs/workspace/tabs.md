@@ -150,6 +150,7 @@ Do this again to reopen the tab that you closed before it. Each browser keeps it
 | Closed tab | What you get back |
 | --- | --- |
 | Agent | The conversation, in the same folder |
+| Agent of an [Automation run](/docs/automations/runs/#what-belongs-to-a-run-and-when-it-ends) that ended | The conversation. The agent program starts when you send a message. |
 | Agent without a conversation | A draft with the same settings |
 | Terminal | A new shell in the same folder, without the old output |
 | Browser | The same address |

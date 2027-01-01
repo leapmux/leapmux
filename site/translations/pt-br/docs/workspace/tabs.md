@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
+source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -139,6 +139,7 @@ Repita a ação para reabrir a aba que você fechou antes dessa. Cada navegador 
 | Aba fechada | O que você recupera |
 | --- | --- |
 | Agente | A conversa, na mesma pasta |
+| Agente de uma [execução de automação](/docs/automations/runs/#what-belongs-to-a-run-and-when-it-ends) que terminou | A conversa. O programa do agente inicia quando você envia uma mensagem. |
 | Agente sem uma conversa | Um rascunho com as mesmas configurações |
 | Terminal | Um novo shell na mesma pasta, sem a saída antiga |
 | Navegador | O mesmo endereço |

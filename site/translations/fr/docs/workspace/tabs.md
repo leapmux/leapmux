@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
+source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -139,6 +139,7 @@ Recommencez pour rouvrir l’onglet que vous avez fermé avant celui-ci. Chaque 
 | Onglet fermé | Ce que vous récupérez |
 | --- | --- |
 | Agent | La conversation, dans le même dossier |
+| Agent d’une [exécution d’automatisation](/docs/automations/runs/#what-belongs-to-a-run-and-when-it-ends) terminée | La conversation. Le programme d’agent démarre lorsque vous envoyez un message. |
 | Agent sans conversation | Un brouillon avec les mêmes paramètres |
 | Terminal | Un nouveau shell dans le même dossier, sans l’ancienne sortie |
 | Navigateur | La même adresse |

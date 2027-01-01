@@ -3,7 +3,7 @@ title: "Ejecuciones, limpieza y cambios hechos por agentes"
 description: "Cómo funcionan las ejecuciones de automatizaciones: límites de tiempo, notificaciones, limpieza de worktrees y ramas, confianza en carpetas y restauración."
 type: docs
 weight: 3
-source_blob: 960da7e3a1daa8ad05a47c902b0e0af1a2a3b884
+source_blob: d15bb3963125eae9d8f35113d248186355166084
 ---
 
 Cada vez que se inicia una automatización, LeapMux abre una ejecución en el espacio de trabajo de esa automatización. Esta página explica qué pertenece a una ejecución, cómo trata la limpieza sus archivos y ramas, cómo funcionan las notificaciones y cómo revisar o deshacer los cambios que un agente haya hecho en una automatización.
@@ -27,9 +27,10 @@ Cada fila muestra el estado de la ejecución, qué la inició (una programación
 Una ejecución posee su pestaña de agente principal y todas las pestañas de agente o de terminal que abre en el mismo Worker, directamente o mediante otra pestaña hija. Un agente que una ejecución abre en otra máquina funciona por su cuenta y no pertenece a la ejecución.
 
 - **Límite de tiempo:** **A run stops after** limita cuánto tiempo trabaja una ejecución. El temporizador se pausa mientras la ejecución espera su respuesta a una solicitud de aprobación o a una pregunta. Si usted pausa manualmente la cola del agente, el temporizador sigue avanzando.
-- **Después de terminar una ejecución:** Una ejecución terminada mantiene abierto el programa de su agente hasta que venza su límite de tiempo, para que usted pueda leer su estado o continuarla. Pasado el límite de tiempo, LeapMux detiene el programa.
-- **Alarmas dentro de una ejecución:** Si un agente programa un seguimiento con su propia alarma integrada o con una espera en segundo plano, esa alarma se ejecuta dentro del proceso del agente y desaparece cuando la ejecución se detiene al llegar a su límite de tiempo. Use `leapmux agent send <agent> "<message>" --at <time>` en su lugar: LeapMux guarda los mensajes programados en la cola y considera un mensaje programado pendiente como trabajo activo de la ejecución.
-- **Asumir el control de una ejecución:** Cuando usted envía un mensaje al agente de una ejecución, LeapMux cancela el límite de tiempo de la ejecución y la excluye de la limpieza automática. Mientras esa ejecución trabaja, sigue las [reglas de ejecuciones superpuestas](#overlapping-runs) que se indican a continuación.
+- **Después de terminar una ejecución:** Una ejecución terminada mantiene abierto el programa de su agente durante 10 minutos, o hasta su límite de tiempo si este llega antes. Después, LeapMux detiene el programa. Usted puede seguir leyendo la conversación, y un mensaje suyo vuelve a iniciar el programa y la continúa.
+- **Alarmas dentro de una ejecución:** Si un agente programa un seguimiento con su propia alarma integrada o con una espera en segundo plano, esa alarma se ejecuta dentro del proceso del agente y desaparece cuando LeapMux detiene el programa. Use `leapmux agent send <agent> "<message>" --at <time>` en su lugar: LeapMux guarda los mensajes programados en la cola y considera un mensaje programado pendiente como trabajo activo de la ejecución.
+- **Asumir el control de una ejecución:** Cuando usted envía un mensaje al agente de una ejecución, LeapMux cancela el límite de tiempo de la ejecución, mantiene abierto el programa del agente después de que la ejecución termine y la excluye de la limpieza automática. Mientras esa ejecución trabaja, sigue las [reglas de ejecuciones superpuestas](#overlapping-runs) que se indican a continuación.
+- **Volver a abrir una pestaña cerrada:** Cuando usted cierra la pestaña de una ejecución, la ejecución termina. Si [vuelve a abrir la pestaña](/docs/workspace/tabs/#reopen-a-closed-tab), esta pertenece de nuevo a la misma ejecución, y el programa de su agente no se inicia hasta que usted envíe un mensaje. Cuando una ejecución termina, lo mismo se aplica a cada pestaña de agente que la ejecución abrió, siempre que la pestaña propia de la ejecución esté abierta.
 - **Mensajes de otro agente:** Un mensaje que otro agente envía a una ejecución terminada espera en la cola hasta que usted la reanude, porque solo usted puede continuar una ejecución terminada.
 - **Anclar una pestaña:** Seleccionar **Pin Tab** en una pestaña de ejecución evita que esa ejecución se elimine con la limpieza automática.
 
@@ -45,7 +46,7 @@ Lo que ocurre mientras una ejecución ya está trabajando depende de qué intent
 | **Run Now with Text…** | Pone su texto en la cola de la ejecución manual en curso | Rechaza iniciar otra ejecución | Inicia una ejecución manual en paralelo |
 
 - **Carpetas compartidas:** Las ejecuciones comparten carpeta en todos los modos excepto **Create New Worktree** y **Scratch** — esto incluye **Use Current State**, **Create New Branch**, **Switch to Branch**, **Use Existing Worktree** y cualquier carpeta que no sea de Git. En una carpeta compartida trabaja solo una ejecución a la vez.
-- **Ejecuciones terminadas con el programa del agente abierto:** Cuando una ejecución termina, deja de bloquear nuevas ejecuciones mientras el programa de su agente permanece abierto hasta su límite de tiempo. Antes de iniciar la siguiente ejecución del mismo evento o ejecución manual, o de cualquier ejecución en una carpeta compartida, LeapMux detiene primero ese programa abierto.
+- **Ejecuciones terminadas con el programa del agente abierto:** Cuando una ejecución termina, deja de bloquear nuevas ejecuciones, aunque el programa de su agente siga abierto. Antes de iniciar la siguiente ejecución del mismo evento o ejecución manual, o de cualquier ejecución en una carpeta compartida, LeapMux detiene primero ese programa abierto.
 
 ## Notificaciones y atención {#notifications-and-attention}
 

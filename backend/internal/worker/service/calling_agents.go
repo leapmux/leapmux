@@ -366,6 +366,8 @@ const (
 	msgRenameWorkspace        = "a process in a LeapMux tab cannot rename a workspace"
 	msgDeleteScratchFolder    = "an agent cannot delete a scratch folder; ask the user to delete it"
 
+	msgReopenByAgent = "an agent cannot reopen the closed tab of a user; open a new agent"
+
 	msgAutomationNotice            = "an agent cannot hide from the user what an Automation did or what an agent changed; ask the user"
 	msgAutomationSettings          = "an agent cannot change how many runs of an Automation this machine keeps; ask the user"
 	msgMemoryNotice                = "an agent cannot hide from the user what an agent changed in shared memory or launch defaults; ask the user"

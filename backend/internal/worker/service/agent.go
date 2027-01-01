@@ -2405,6 +2405,11 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	if gm.WorkingDir != "" {
 		agentOpts.WorkingDir = gm.WorkingDir
 	}
+	if svc.waitsForUserAfterReopening(ctx, h.creation, agentID) {
+		svc.AgentStartup.succeed(agentID, h)
+		svc.broadcastAgentInactive(&dbAgent)
+		return
+	}
 
 	// Phase 1: compute gitStatus here rather than in the sync prologue —
 	// the git shell-out would otherwise block the OpenAgent RPC. Record

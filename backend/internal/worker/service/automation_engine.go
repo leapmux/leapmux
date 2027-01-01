@@ -32,6 +32,9 @@ const (
 	// event is ahead. A timer stands still during the sleep of the machine. It is shorter than limitStepMax, so no work
 	// is lost.
 	clockReadInterval = time.Minute
+	// closesAfterWork is how long the programs of a finished run stay open after its work ended. An agent can have an alarm
+	// of its own that LeapMux does not see, and the alarm wakes it up only in an open program.
+	closesAfterWork = 10 * time.Minute
 )
 
 // AutomationEngine starts the runs of the Automations, it decides the state of each run that has an open program, and it
@@ -150,7 +153,7 @@ type runWatch struct {
 	alerted bool
 	// finishing says that a goroutine collects the result of the run now.
 	finishing bool
-	// next is when the state settles or the time limit ends the run, or the zero time.
+	// next is when the state settles or the programs of the run close, or the zero time.
 	next time.Time
 }
 
@@ -179,8 +182,18 @@ func (w *runWatch) isOver(now time.Time) bool {
 	return w.state.kind == runIsOver && (!w.state.settles || w.isSettled(now))
 }
 
-// plan sets the next deadline. limited says that the time limit counts for this run.
-func (w *runWatch) plan(now time.Time, limited bool) {
+// closesAt returns when the programs of a run with a time limit close: at this limit, and after the end of its work also
+// after closesAfterWork. The first of the two counts.
+func (w *runWatch) closesAt(ended bool) time.Time {
+	limit := w.readAt.Add(w.limit - w.used)
+	if ended {
+		return earlier(w.since.Add(closesAfterWork), limit)
+	}
+	return limit
+}
+
+// plan sets the next deadline. limited says that the time limit counts for this run, and ended that its work is over.
+func (w *runWatch) plan(now time.Time, limited, ended bool) {
 	w.next = time.Time{}
 	at := func(deadline time.Time) {
 		if w.next.IsZero() || deadline.Before(w.next) {
@@ -190,8 +203,8 @@ func (w *runWatch) plan(now time.Time, limited bool) {
 	if settled := w.since.Add(settleTime); (w.state.kind == runAsks || w.state.settles) && settled.After(now) {
 		at(settled)
 	}
-	if left := w.limit - w.used; limited && left > 0 && w.state.kind != runAsks {
-		at(now.Add(left))
+	if closes := w.closesAt(ended); limited && closes.After(now) && w.state.kind != runAsks {
+		at(closes)
 	}
 }
 
@@ -346,11 +359,12 @@ func (e *AutomationEngine) lookLocked(ctx context.Context, runID string, worked 
 	waited := w.state.waitsForUser()
 	w.see(state, worked, now)
 	limited := !run.UserInputAt.Valid
-	w.plan(now, limited)
-	limitReached := limited && w.used >= w.limit
+	ended := run.EndedAt.Valid && !worked && !state.bringsBack()
+	w.plan(now, limited, ended)
+	closes := limited && !w.closesAt(ended).After(now)
 
-	if run.EndedAt.Valid && !worked && !state.bringsBack() {
-		if w.isOver(now) && state.noProgram || limitReached {
+	if ended {
+		if w.isOver(now) && state.noProgram || closes {
 			return ends(runEnd{})
 		}
 		return then, nil
@@ -374,7 +388,7 @@ func (e *AutomationEngine) lookLocked(ctx context.Context, runID string, worked 
 		return then, nil
 	case w.isOver(now):
 		return ends(endOf(state))
-	case limitReached:
+	case closes:
 		return ends(endAtLimit(w.limit))
 	}
 	return then, nil

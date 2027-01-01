@@ -239,7 +239,7 @@ func TestRunNow_ManyRunsPauseNothing(t *testing.T) {
 		}
 	}
 	assert.Len(t, f.lines(t), 20)
-	assert.Equal(t, 2, open, "one for each event")
+	assert.Equal(t, 1, open, "only the program of the newest run, because the other ones closed 10 minutes after their work")
 	assert.Nil(t, f.automation(t).PauseReason)
 }
 

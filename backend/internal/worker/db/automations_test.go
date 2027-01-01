@@ -189,6 +189,36 @@ func TestGetRunOfTab_ALineWithoutARunOwnsNoTab(t *testing.T) {
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 
+// A reopened agent replaces a closed one wherever it stands in a list of openers. Every other list stays as it is, also one
+// with an element that has no ID.
+func TestReplaceOpener(t *testing.T) {
+	t.Parallel()
+	store := automationStore(t)
+	lists := map[string][2]string{
+		"first":     {`[{"id":"closed","provider":1}]`, `[{"id":"reopened","provider":1}]`},
+		"last":      {`[{"id":"helper","provider":2},{"id":"closed","provider":1}]`, `[{"id":"helper","provider":2},{"id":"reopened","provider":1}]`},
+		"another":   {`[{"id":"closed-too","provider":1}]`, `[{"id":"closed-too","provider":1}]`},
+		"none":      {`[]`, `[]`},
+		"malformed": {`["closed",{"id":"closed","provider":1}]`, `["closed",{"id":"reopened","provider":1}]`},
+	}
+	for id, list := range lists {
+		_, err := store.ExecContext(t.Context(), `INSERT INTO agents (id, working_dir, agent_provider, opened_by_agents) VALUES (?, '/work', 1, ?)`, id, list[0])
+		require.NoError(t, err)
+		_, err = store.ExecContext(t.Context(), `INSERT INTO terminals (id, working_dir, opened_by_agents) VALUES (?, '/work', ?)`, id, list[0])
+		require.NoError(t, err)
+	}
+	q := queries.New(store)
+	require.NoError(t, q.ReplaceOpenerOfAgents(t.Context(), queries.ReplaceOpenerOfAgentsParams{ClosedAgentID: "closed", AgentID: "reopened"}))
+	require.NoError(t, q.ReplaceOpenerOfTerminals(t.Context(), queries.ReplaceOpenerOfTerminalsParams{ClosedAgentID: "closed", AgentID: "reopened"}))
+	for id, list := range lists {
+		for _, table := range []string{"agents", "terminals"} {
+			var got string
+			require.NoError(t, store.QueryRowContext(t.Context(), `SELECT opened_by_agents FROM `+table+` WHERE id = ?`, id).Scan(&got))
+			assert.Equal(t, list[1], got, "%s in %s", id, table)
+		}
+	}
+}
+
 // Everything of an Automation goes with its row, and nothing of another one.
 func TestAutomationTablesFollowTheirAutomation(t *testing.T) {
 	t.Parallel()

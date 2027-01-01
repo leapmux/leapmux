@@ -138,6 +138,8 @@ type creationOperation struct {
 	scratch   *scratchAllocation
 	admission *creationStartupAdmission
 	persisted bool
+	// reopensRunTab: the new agent takes the place of a closed one in an Automation run (see reopenedTab).
+	reopensRunTab bool
 }
 
 func (op *creationOperation) key() creationKey {
@@ -290,8 +292,10 @@ func (op *creationOperation) persistLocked(runtime creationRuntime, write func(c
 	if err := write(c.ctx, q, tx); err != nil {
 		return err
 	}
-	if err := refuseTabOfEndedRun(c.ctx, q, op.caller, op.key().tabID); err != nil {
-		return err
+	if !op.reopensRunTab {
+		if err := refuseTabOfEndedRun(c.ctx, q, op.caller, op.key().tabID); err != nil {
+			return err
+		}
 	}
 	createdScratchID := ""
 	if op.scratch != nil {

@@ -2,6 +2,7 @@
  * Core Automations UI & lifecycle E2E tests:
  * - Create Automation with Up to 15 Minutes Later random delay, Run Now, "From the Automation", and edit conflicts
  * - agent send --at +5s keeping a run Working, program-close tooltip when Finished, outside agent waking same row
+ * - A closed and reopened run tab without a program + user message continuing the same run
  * - Child agent under run + Stop stopping both + agent send waiting with hint + user message delivering both
  * - UI Run Now with Text… (first input as data, second text to working run as user message) and cleanup with keep_runs=1 + pinned run
  * - UI pause, resume, rename, archive, and delete
@@ -14,7 +15,7 @@ import type { Locator, Page } from '@playwright/test'
 import { readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { AgentProvider, PermissionPresetKind } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, AgentStatus, PermissionPresetKind } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { AutomationChangeKind, AutomationRunStatus } from '../../src/generated/proto/leapmux/v1/automation_pb'
 import { agentOpenOptions } from './agentSettings'
 import { test } from './fixtures'
@@ -37,11 +38,13 @@ import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { armTurnEndSound, soundReceiptCursor, waitForIdleSoundReceipt } from './helpers/turnEndSound'
 import {
+  agentTabs,
   archiveWorkspaceViaUI,
   assistantBubbles,
   clickRowMenuItem,
   clickWorkspaceMenuItem,
   controlButton,
+  expectAgentTabCount,
   expectSidebarBadgeAtRight,
   expectSidebarBadgeOverlay,
   gotoWorkspace,
@@ -53,13 +56,15 @@ import {
   sidebarSectionHeader,
   userBubbles,
   visibleLauncher,
+  visibleOnly,
+  waitForAgentIdle,
   waitForControlBanner,
   waitForWorkspaceReady,
   workspaceRow,
   workspaceRowTitle,
 } from './helpers/ui'
 import { waitForActiveClient, waitForSubscriberClientId, watchUserEvents } from './helpers/userEventsWatch'
-import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+import { waitForAgentStartupViaAPI, waitForAgentStatusViaAPI } from './helpers/workerTabs'
 import { createGitRepo, git } from './helpers/worktree'
 
 function parseClockMinutes(clock: string): number {
@@ -499,6 +504,65 @@ test('shows opened child agents under a run, stops both on Stop, holds agent sen
     await modelScript.releaseGateIfHeld(PARENT_GATE)
     await modelScript.releaseGateIfHeld(CHILD_GATE)
   }
+})
+
+test('reopens the closed tab of a run without starting its program, and continues the same run with a user message', async ({ page, leapmuxServer, modelScript }) => {
+  const { adminToken } = leapmuxServer
+  const repo = realpathSync(createGitRepo(createTestDirectory('auto-reopen-'), 'reopen-repo'))
+  const START = 'AUTO_REOPEN_START'
+  const CONTINUE = 'AUTO_REOPEN_CONTINUE'
+  const firstReply = 'The run did its work before the close.'
+  const secondReply = 'The reopened run goes on.'
+  await modelScript.rule(
+    { name: 'auto-reopen-continue', priority: 'high', once: true, when: { user: CONTINUE }, respond: { text: secondReply } },
+    { name: 'auto-reopen-start', priority: 'high', once: true, when: { body: START }, respond: { text: firstReply } },
+  )
+  const auto = await saveAutomationViaAPI(leapmuxServer, {
+    name: 'Reopen Job',
+    launch: { agentProvider: AgentProvider.CLAUDE_CODE, workingDir: repo, permissionPreset: PermissionPresetKind.BYPASS },
+    instruction: modelScript.prompt(`Do the work (${START}).`),
+    events: [{ title: 'Daily', kind: { case: 'time', value: { expression: 'daily 09:00', timeZone: 'UTC' } } }],
+    runLimitMs: BigInt(30 * 60 * 1000),
+  })
+  const workspaceId = auto.response.automation!.workspaceId
+  const readRun = async () => {
+    const { runs } = await listAutomationRunsViaAPI(leapmuxServer, auto.automationId)
+    expect(runs).toHaveLength(1)
+    return runs[0]!
+  }
+
+  await openAppAs(page, adminToken)
+  const closedId = (await runAutomationViaAPI(leapmuxServer, auto.automationId)).run!.agentId
+  await openWorkspace(page, workspaceId)
+  await expectAgentTabCount(page, 1)
+  await expect(assistantBubbles(page).filter({ hasText: firstReply })).toHaveCount(1)
+  await waitForAgentIdle(page)
+
+  await visibleOnly(agentTabs(page)).first().getByTestId('tab-close').click()
+  await expectAgentTabCount(page, 0)
+  await page.locator('[data-testid="tab-more-menu"]:visible').first().click()
+  await page.locator('menu[popover]:visible').getByTestId('menu-reopen-closed-tab').click()
+  await expectAgentTabCount(page, 1)
+
+  // The tab shows the conversation, and it belongs to the ended run. No program runs.
+  await expect(assistantBubbles(page).filter({ hasText: firstReply })).toHaveCount(1)
+  await expect(visibleOnly(page.getByTestId('queue-pause-banner'))).toContainText('This run has ended. Send a message to continue it.')
+  const reopenedId = (await visibleOnly(agentTabs(page)).first().getAttribute('data-tab-id'))!
+  expect(reopenedId).not.toBe(closedId)
+  await waitForAgentStatusViaAPI(leapmuxServer, workspaceId, reopenedId, AgentStatus.INACTIVE)
+  const ended = await readRun()
+  expect(ended.agentId).toBe(reopenedId)
+  expect(ended.endedAt).toBeDefined()
+  expect(ended.programOpen).toBe(false)
+  expect(ended.userWrote).toBe(false)
+
+  await sendMessage(page, modelScript.prompt(`Go on (${CONTINUE}).`))
+  await expect(assistantBubbles(page).filter({ hasText: secondReply })).toHaveCount(1)
+  await waitForAgentStatusViaAPI(leapmuxServer, workspaceId, reopenedId, AgentStatus.ACTIVE)
+  const continued = await readRun()
+  expect(continued.runId).toBe(ended.runId)
+  expect(continued.agentId).toBe(reopenedId)
+  expect(continued.userWrote).toBe(true)
 })
 
 test('runs with text as data and delivers a second text to the working run as a user message, and cleans up old runs while keeping pinned runs', async ({ page, leapmuxServer, modelScript }) => {

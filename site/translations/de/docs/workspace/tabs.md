@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
+source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -139,6 +139,7 @@ Wiederholen Sie dies, um den Tab wieder zu öffnen, den Sie davor geschlossen ha
 | Geschlossener Tab | Was Sie zurückerhalten |
 | --- | --- |
 | Agent | Die Unterhaltung im selben Ordner |
+| Agent einer beendeten [Automatisierungsausführung](/docs/automations/runs/#what-belongs-to-a-run-and-when-it-ends) | Die Unterhaltung. Das Programm des Agents startet, wenn Sie eine Nachricht senden. |
 | Agent ohne Unterhaltung | Einen Entwurf mit denselben Einstellungen |
 | Terminal | Eine neue Shell im selben Ordner, ohne die alte Ausgabe |
 | Browser | Dieselbe Adresse |

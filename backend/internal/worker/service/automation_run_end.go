@@ -68,7 +68,7 @@ type runEnding struct {
 	at  time.Time
 	// result comes with a finish. For every other end, the last program must be gone before somebody reads the result.
 	result *runResult
-	// staysOpen: a finished run keeps its programs.
+	// staysOpen: a finished run keeps its programs for closesAfterWork.
 	staysOpen bool
 	// endStop is the result of beginRunStop, once the programs may stop.
 	endStop func()
@@ -453,8 +453,8 @@ func (e *AutomationEngine) endTurns(agentIDs []string) {
 	}
 }
 
-// finish stores that a run is finished. Its program stays open, so an agent can wake up, except when the program is gone
-// or the Automation is paused. w is the watch that asked for it.
+// finish stores that a run is finished. Its program stays open for closesAfterWork, so an agent can wake up, except when the
+// program is gone or the Automation is paused. w is the watch that asked for it.
 func (e *AutomationEngine) finish(runID string, w *runWatch) {
 	run, err := e.svc.Queries.GetAutomationRun(e.ctx, runID)
 	var then []func()
@@ -498,6 +498,7 @@ func (e *AutomationEngine) finishLocked(ctx context.Context, runID string, w *ru
 	if err := e.svc.inTransaction(ctx, func(tx *sql.Tx) error { return ending.store(ctx, tx) }); err != nil {
 		return nil, err
 	}
+	w.plan(now, !run.UserInputAt.Valid, true)
 	return []func(){func() {
 		e.endTidyRun(runID)
 		e.publishRuns(run.AutomationID)

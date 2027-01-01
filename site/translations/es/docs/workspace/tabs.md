@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 7f75848ad8bc94cfe9f8e3749f3b541aea0d791b
+source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -139,6 +139,7 @@ Repita la acción para volver a abrir la pestaña que cerró antes de esa. Cada 
 | Pestaña cerrada | Qué recupera |
 | --- | --- |
 | Agente | La conversación, en la misma carpeta |
+| Agente de una [ejecución de una automatización](/docs/automations/runs/#what-belongs-to-a-run-and-when-it-ends) terminada | La conversación. El programa del agente se inicia cuando usted envía un mensaje. |
 | Agente sin conversación | Un borrador con los mismos ajustes |
 | Terminal | Un shell nuevo en la misma carpeta, sin la salida anterior |
 | Navegador | La misma dirección |

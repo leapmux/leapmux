@@ -509,6 +509,8 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
             // A reopened tab sends an empty `role_agent`, so the role gives only its instructions and memory.
             ...(keepRole && item.roleId && { roleAgent: create(RoleAgentSchema) }),
             sessionSource: { case: 'resumeSessionId', value: item.resumeSessionId! },
+            // The Worker gives the new agent the place of the closed one in its Automation run.
+            reopenedAgentId: item.originalTabId,
           },
         })
         break

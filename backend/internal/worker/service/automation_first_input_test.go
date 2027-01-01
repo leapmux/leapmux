@@ -16,7 +16,7 @@ import (
 
 const (
 	taskLine  = "An Automation of LeapMux started this run. This is its task:"
-	limitLine = "LeapMux closes this program after 2 hours of work. To continue later, send yourself a message with `leapmux agent send agent-of-run \"<text>\" --at +10m`, which also arrives after a restart of LeapMux."
+	limitLine = "LeapMux closes this program 10 minutes after your work ends, and after 2 hours of work at the latest. A timer of your own ends with the program. To continue later, send yourself a message with `leapmux agent send agent-of-run \"<text>\" --at +10m`, which also arrives after a restart of LeapMux."
 	quietLine = "The user does not see that this run ends. When the user must know or decide something, run `leapmux notify \"<title>\" --body \"<text>\"`, or ask with your question tool."
 )
 

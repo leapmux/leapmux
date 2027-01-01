@@ -3,7 +3,7 @@ title: "Exécutions, nettoyage et modifications par les agents"
 description: "Exécutions d’automatisation : limites de durée, notifications, nettoyage des worktrees et branches, confiance et restauration des modifications d’un agent."
 type: docs
 weight: 3
-source_blob: 960da7e3a1daa8ad05a47c902b0e0af1a2a3b884
+source_blob: d15bb3963125eae9d8f35113d248186355166084
 ---
 
 Chaque fois qu’une automatisation démarre, LeapMux ouvre une exécution dans l’espace de travail de cette automatisation. Cette page explique ce qui appartient à une exécution, comment le nettoyage traite ses fichiers et ses branches, comment fonctionnent les notifications et comment examiner ou annuler les modifications qu’un agent a apportées à une automatisation.
@@ -27,9 +27,10 @@ Chaque ligne indique l’état de l’exécution, ce qui l’a démarrée (un ca
 Une exécution possède son onglet d’agent principal ainsi que tout onglet d’agent ou de terminal qu’elle ouvre sur le même Worker, directement ou par l’intermédiaire d’un autre onglet enfant. Un agent qu’une exécution ouvre sur une autre machine s’exécute de manière indépendante et n’appartient pas à l’exécution.
 
 - **Limite de durée :** **A run stops after** limite le temps pendant lequel une exécution travaille. Le minuteur se met en pause pendant que l’exécution attend votre réponse à une demande d’approbation ou à une question. Si vous mettez manuellement la file d’attente de l’agent en pause, le minuteur continue de s’écouler.
-- **Une fois l’exécution terminée :** une exécution terminée garde son programme d’agent ouvert jusqu’à l’expiration de sa limite de durée, afin que vous puissiez consulter son état ou la poursuivre. Passé cette limite, LeapMux arrête le programme.
-- **Alarmes à l’intérieur d’une exécution :** si un agent planifie une suite avec sa propre alarme intégrée ou une pause en arrière-plan, cette alarme s’exécute dans le processus de l’agent et disparaît lorsque l’exécution s’arrête à sa limite de durée. Utilisez plutôt `leapmux agent send <agent> "<message>" --at <time>` : LeapMux enregistre les messages planifiés dans la file d’attente et compte un message planifié en attente comme un travail actif de l’exécution.
-- **Reprendre la main sur une exécution :** lorsque vous envoyez un message à l’agent d’une exécution, LeapMux met fin à la limite de durée de l’exécution et exclut cette exécution du nettoyage automatique. Tant que cette exécution travaille, elle suit les [règles relatives aux exécutions simultanées](#overlapping-runs) ci-dessous.
+- **Une fois l’exécution terminée :** une exécution terminée garde son programme d’agent ouvert pendant 10 minutes, ou jusqu’à sa limite de durée si celle-ci arrive plus tôt. LeapMux arrête ensuite le programme. Vous pouvez toujours lire la conversation, et un message de votre part redémarre le programme pour la poursuivre.
+- **Alarmes à l’intérieur d’une exécution :** si un agent planifie une suite avec sa propre alarme intégrée ou une pause en arrière-plan, cette alarme s’exécute dans le processus de l’agent et disparaît lorsque LeapMux arrête le programme. Utilisez plutôt `leapmux agent send <agent> "<message>" --at <time>` : LeapMux enregistre les messages planifiés dans la file d’attente et compte un message planifié en attente comme un travail actif de l’exécution.
+- **Reprendre la main sur une exécution :** lorsque vous envoyez un message à l’agent d’une exécution, LeapMux met fin à la limite de durée de l’exécution, garde le programme d’agent ouvert une fois l’exécution terminée et exclut cette exécution du nettoyage automatique. Tant que cette exécution travaille, elle suit les [règles relatives aux exécutions simultanées](#overlapping-runs) ci-dessous.
+- **Rouvrir un onglet fermé :** lorsque vous fermez l’onglet d’une exécution, l’exécution se termine. Si vous [rouvrez l’onglet](/docs/workspace/tabs/#reopen-a-closed-tab), il appartient de nouveau à la même exécution, et son programme d’agent ne démarre que lorsque vous envoyez un message. Une fois l’exécution terminée, il en va de même pour chaque onglet d’agent qu’elle a ouvert, tant que l’onglet de l’exécution elle-même est ouvert.
 - **Messages d’un autre agent :** un message qu’un autre agent envoie à une exécution terminée attend dans la file d’attente jusqu’à ce que vous la repreniez, car vous seul pouvez poursuivre une exécution terminée.
 - **Épingler un onglet :** choisir **Pin Tab** sur un onglet d’exécution protège cette exécution contre le nettoyage automatique.
 
@@ -45,7 +46,7 @@ Ce qui se passe pendant qu’une exécution travaille déjà dépend de ce qui t
 | **Run Now with Text…** | Met votre texte en file d’attente pour l’exécution manuelle active | Refuse de démarrer | Démarre une exécution manuelle en parallèle |
 
 - **Dossiers partagés :** les exécutions partagent un dossier dans tous les modes sauf **Create New Worktree** et **Scratch** — cela inclut **Use Current State**, **Create New Branch**, **Switch to Branch**, **Use Existing Worktree** et tout dossier hors Git. Une seule exécution travaille à la fois dans un dossier partagé.
-- **Exécutions terminées dont le programme d’agent reste ouvert :** une fois terminée, une exécution ne bloque plus les nouvelles exécutions pendant que son programme d’agent reste ouvert jusqu’à sa limite de durée. Avant le démarrage de l’exécution suivante pour le même événement ou la même exécution manuelle, ou pour toute exécution dans un dossier partagé, LeapMux arrête d’abord ce programme ouvert.
+- **Exécutions terminées dont le programme d’agent reste ouvert :** une fois terminée, une exécution ne bloque plus les nouvelles exécutions, même si son programme d’agent est encore ouvert. Avant le démarrage de l’exécution suivante pour le même événement ou la même exécution manuelle, ou pour toute exécution dans un dossier partagé, LeapMux arrête d’abord ce programme ouvert.
 
 ## Notifications et éléments nécessitant votre attention {#notifications-and-attention}
 

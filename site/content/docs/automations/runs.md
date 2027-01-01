@@ -26,9 +26,10 @@ Each row shows the state of the run, what started it (a schedule, a check, a web
 A run owns its main agent tab and every agent or terminal tab that it opens on the same Worker, directly or through another child tab. An agent that a run opens on another machine runs on its own and does not belong to the run.
 
 - **Time limit:** **A run stops after** limits how long a run works. The timer pauses while the run waits for your answer to an approval prompt or a question. If you manually pause the agent's queue, the timer continues to run.
-- **After a run finishes:** A finished run keeps its agent program open until its time limit expires so that you can read its state or continue it. After the time limit, LeapMux stops the program.
-- **Alarms inside a run:** If an agent schedules a follow-up with its own built-in alarm or background sleep, that alarm runs inside the agent's process and disappears when the run stops at its time limit. Use `leapmux agent send <agent> "<message>" --at <time>` instead: LeapMux stores scheduled messages in the queue and counts a pending scheduled message as active work for the run.
-- **Taking over a run:** When you send a message to a run's agent, LeapMux ends the run's time limit and excludes that run from automatic cleanup. While that run is working, it follows the [overlapping-run rules](#overlapping-runs) below.
+- **After a run finishes:** A finished run keeps its agent program open for 10 minutes, or until its time limit when that comes first. Then LeapMux stops the program. You can still read the conversation, and a message from you starts the program again in the same conversation.
+- **Alarms inside a run:** If an agent schedules a follow-up with its own built-in alarm or background sleep, that alarm runs inside the agent's process and disappears when LeapMux stops the program. Use `leapmux agent send <agent> "<message>" --at <time>` instead: LeapMux stores scheduled messages in the queue and counts a pending scheduled message as active work for the run.
+- **Taking over a run:** When you send a message to a run's agent, LeapMux ends the run's time limit, keeps the run's agent program open after the run finishes, and excludes that run from automatic cleanup. While that run is working, it follows the [overlapping-run rules](#overlapping-runs) below.
+- **Reopening a closed tab:** When you close the tab of a run, the run ends. If you [reopen the tab](/docs/workspace/tabs/#reopen-a-closed-tab), it belongs to the same run again, and its agent program starts only when you send a message. After a run ends, the same applies to each agent tab that the run opened, as long as the run's own tab is open.
 - **Messages from another agent:** A message that another agent sends to an ended run waits in the queue until you resume it, because only you can continue an ended run.
 - **Pinning a tab:** Choosing **Pin Tab** on a run tab keeps that run from automatic cleanup.
 
@@ -44,7 +45,7 @@ What happens while a run is already working depends on what tries to start next 
 | **Run Now with Text…** | Queues your text to the working manual run | Refuses to start | Starts a manual run in parallel |
 
 - **Shared folders:** Runs share a folder in every mode except **Create New Worktree** and **Scratch** — that includes **Use Current State**, **Create New Branch**, **Switch to Branch**, **Use Existing Worktree**, and any non-Git folder. Only one run works in a shared folder at a time.
-- **Finished runs with an open agent program:** After a run ends, it no longer blocks new runs while its agent program stays open until its time limit. Before the next run starts for the same event or manual run, or for any run in a shared folder, LeapMux stops that open program first.
+- **Finished runs with an open agent program:** After a run ends, it no longer blocks new runs, even while its agent program is still open. Before the next run starts for the same event or manual run, or for any run in a shared folder, LeapMux stops that open program first.
 
 ## Notifications and attention
 

@@ -80,8 +80,8 @@ func (e *AutomationEngine) firstInput(ctx context.Context, run *db.AutomationRun
 		fmt.Fprintf(&input, "LeapMux could not fetch %s, so your branch starts from its last known state.\n", staleBase)
 	}
 	input.WriteString("\n")
-	fmt.Fprintf(&input, "LeapMux closes this program after %s of work. To continue later, send yourself a message with `leapmux agent send %s \"<text>\" --at +10m`, which also arrives after a restart of LeapMux.\n",
-		automation.DurationText(time.Duration(spec.GetRunLimitMs())*time.Millisecond), run.AgentID)
+	fmt.Fprintf(&input, "LeapMux closes this program %s after your work ends, and after %s of work at the latest. A timer of your own ends with the program. To continue later, send yourself a message with `leapmux agent send %s \"<text>\" --at +10m`, which also arrives after a restart of LeapMux.\n",
+		automation.DurationText(closesAfterWork), automation.DurationText(time.Duration(spec.GetRunLimitMs())*time.Millisecond), run.AgentID)
 	if !run.NotifyWhenDone {
 		input.WriteString("The user does not see that this run ends. When the user must know or decide something, run `leapmux notify \"<title>\" --body \"<text>\"`, or ask with your question tool.\n")
 	}

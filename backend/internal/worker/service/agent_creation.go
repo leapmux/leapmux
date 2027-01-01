@@ -230,6 +230,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		sendInvalidArgument(sender, "the launch request exceeds the Worker message size limit")
 		return
 	}
+	if err := checkReopening(caller, r); err != nil {
+		sendStatusError(sender, err)
+		return
+	}
 	_, copySettings := r.GetSessionSource().(*leapmuxv1.OpenAgentRequest_SettingsSourceAgentId)
 	if r.Launch == nil && !copySettings {
 		sendInvalidArgument(sender, "launch is required")
@@ -636,6 +640,21 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			return
 		}
 	}
+	// The last step before the tab exists, because it can end a run.
+	reopened, err := svc.readReopenedTab(ctx, r.GetReopenedAgentId())
+	if errors.Is(err, errNativeSessionAlreadyOpen) {
+		sendCreationRefused(sender, err.Error())
+		return
+	}
+	if err != nil {
+		slog.Error("find the run of a reopened tab failed", "agent_id", agentID, "error", err)
+		sendInternalError(sender, "failed to find the run of the closed tab")
+		return
+	}
+	openers := channel.CallingAgents(caller.Agents)
+	if reopened != nil {
+		op.reopensRunTab, openers = true, reopened.openers
+	}
 	if err := op.persist(runtime, func(ctx context.Context, q *db.Queries, tx *sql.Tx) error {
 		params := db.CreateAgentParams{
 			ID:                    agentID,
@@ -646,7 +665,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			AgentProvider:         agentProvider,
 			Resumed:               resumed,
 			SelectedFileSessionID: selectedFileSessionID,
-			OpenedByAgents:        caller.Agents,
+			OpenedByAgents:        openers,
 			OpenedByRun:           statedRun,
 			WorkspaceID:           r.GetCreation().GetPlacement().GetWorkspaceId(),
 
@@ -666,6 +685,11 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			}
 		} else {
 			if err := svc.createAgentRecordWithTranscriptUsing(ctx, q, params, resumeSessionID); err != nil {
+				return err
+			}
+		}
+		if reopened != nil {
+			if err := reopened.takePlace(ctx, svc, q, channel.CallingAgent{ID: agentID, Provider: agentProvider}); err != nil {
 				return err
 			}
 		}
@@ -705,6 +729,9 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	}
 	if forkPrep != nil {
 		forkPrep.unlock()
+	}
+	if reopened != nil {
+		svc.finishReopening(bgCtx(), reopened, agentID)
 	}
 
 	// The row is durable, so a reap can now find it -- but its cleanup is

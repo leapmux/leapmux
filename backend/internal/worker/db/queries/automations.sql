@@ -151,6 +151,45 @@ WHERE agent_id IN (
 ) AND agent_id <> ''
 LIMIT 1;
 
+-- ReplaceOwnAgentOfRun gives a run another own agent, because the user reopened the tab of the closed one. It changes no row
+-- for a run that works, or whose programs are open.
+-- name: ReplaceOwnAgentOfRun :execrows
+UPDATE automation_runs SET agent_id = sqlc.arg(agent_id), folders = sqlc.arg(folders)
+WHERE id = sqlc.arg(id) AND agent_id <> '' AND agent_id = sqlc.arg(closed_agent_id) AND released_at IS NOT NULL;
+
+-- ReplaceOpenerOfAgents puts another agent in the place of a closed one in the openers of each agent. A list has an agent at
+-- most once. The path goes through the whole list for the reason of GetRunOfTab.
+-- name: ReplaceOpenerOfAgents :exec
+UPDATE agents SET opened_by_agents = json_set(opened_by_agents, (
+    SELECT o.fullkey || '.id' FROM json_each(agents.opened_by_agents) AS o
+    WHERE json_extract(agents.opened_by_agents, o.fullkey || '.id') = CAST(sqlc.arg(closed_agent_id) AS TEXT)
+  ), CAST(sqlc.arg(agent_id) AS TEXT))
+WHERE EXISTS (
+  SELECT 1 FROM json_each(agents.opened_by_agents) AS o
+  WHERE json_extract(agents.opened_by_agents, o.fullkey || '.id') = CAST(sqlc.arg(closed_agent_id) AS TEXT)
+);
+
+-- ReplaceOpenerOfTerminals is ReplaceOpenerOfAgents for the terminals.
+-- name: ReplaceOpenerOfTerminals :exec
+UPDATE terminals SET opened_by_agents = json_set(opened_by_agents, (
+    SELECT o.fullkey || '.id' FROM json_each(terminals.opened_by_agents) AS o
+    WHERE json_extract(terminals.opened_by_agents, o.fullkey || '.id') = CAST(sqlc.arg(closed_agent_id) AS TEXT)
+  ), CAST(sqlc.arg(agent_id) AS TEXT))
+WHERE EXISTS (
+  SELECT 1 FROM json_each(terminals.opened_by_agents) AS o
+  WHERE json_extract(terminals.opened_by_agents, o.fullkey || '.id') = CAST(sqlc.arg(closed_agent_id) AS TEXT)
+);
+
+-- SetOpenersOfAgent stores the agents that stand behind an agent.
+-- name: SetOpenersOfAgent :exec
+UPDATE agents SET opened_by_agents = sqlc.arg(opened_by_agents) WHERE id = sqlc.arg(id);
+
+-- ListWorkspacesOfOwnAgents gives the workspace of the Automation for each agent of the list that is the own agent of a run.
+-- name: ListWorkspacesOfOwnAgents :many
+SELECT r.agent_id, a.workspace_id FROM automation_runs AS r
+JOIN automations AS a ON a.id = r.automation_id
+WHERE r.agent_id <> '' AND r.agent_id IN (sqlc.slice('ids'));
+
 -- SetAutomationRunAgents stores the agents behind the version that a run uses. The opening of the tab reads the version.
 -- name: SetAutomationRunAgents :exec
 UPDATE automation_runs SET agents = sqlc.arg(agents) WHERE id = sqlc.arg(id);

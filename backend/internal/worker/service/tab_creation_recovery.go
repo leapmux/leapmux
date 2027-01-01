@@ -147,7 +147,13 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 	}
 	// Nothing of a run that may not start a program happens at the Hub or in Git either. The creation keeps
 	// its state, and the other ones continue. TriggerTabCreationRecovery starts it when the run allows it.
-	if may, err := svc.mayStartProgram(ctx, row.TabID); err != nil || !may {
+	//
+	// A reopened tab of an ended run goes on, because only its program waits for the user (see waitsForUserAfterReopening).
+	may, err := svc.mayStartProgram(ctx, row.TabID)
+	if err == nil && !may {
+		may, err = reopensTabOfCreation(row)
+	}
+	if err != nil || !may {
 		return err
 	}
 	inputs, err := decodeCreationRecoveryInputs(row.RuntimePayload)

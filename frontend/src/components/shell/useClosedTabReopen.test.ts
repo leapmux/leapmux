@@ -323,6 +323,7 @@ describe('useClosedTabReopen', () => {
     expect(call1.request.launch).not.toHaveProperty('scratch')
     expect(call1.request.launch?.workingDir).toBe('/tmp/scratch-1')
     expect(call1.request.sessionSource).toEqual({ case: 'resumeSessionId', value: 'sess-1' })
+    expect(call1.request.reopenedAgentId).toBe('a-1')
     expect(call1.request.launch?.options).toEqual({ model: 'default-model' })
     expect(call1.request.launch?.additionalDirs).toBeUndefined()
 
@@ -346,6 +347,7 @@ describe('useClosedTabReopen', () => {
     const call2 = h.openAgent.mock.calls[1]![0]
     expect(call2.request.launch?.options).toEqual({ model: 'gpt-5' })
     expect(call2.request.launch?.additionalDirs).toEqual(['/extra-1'])
+    expect(call2.request.reopenedAgentId).toBe('a-2')
 
     // Sessionless retained Scratch agent (has workingDir).
     h.reopener.recordClosedItems('ws-1', [

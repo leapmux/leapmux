@@ -255,18 +255,24 @@ func (e *AutomationEngine) keptByUser(ctx context.Context, ofAutomation map[stri
 }
 
 // movedTabs returns the tabs that stand in another workspace now than the one in which they were opened. An agent can open
-// a helper in any workspace, so the workspace of the Automation says nothing.
+// a helper in any workspace, so the workspace of the Automation says nothing about it.
+//
+// The own agent of a run always starts in the workspace of its Automation. Its creation does not say so when the user moved
+// the tab, closed it, and reopened it in the other workspace.
 func (svc *Service) movedTabs(ctx context.Context, cache *cleanupTabCache) ([]*leapmuxv1.TabIdent, error) {
 	tabs, err := svc.tabsAtHub(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ofAutomation, err := svc.workspacesOfOwnAgents(ctx, tabs)
 	if err != nil {
 		return nil, err
 	}
 	var moved []*leapmuxv1.TabIdent
 	for _, tab := range tabs {
 		tabID := tab.GetTab().GetTabId()
-		createdWorkspace := ""
-		hasCreated := false
-		if cache != nil {
+		createdWorkspace, hasCreated := ofAutomation[tabID]
+		if !hasCreated && cache != nil {
 			createdWorkspace, hasCreated = cache.creationWorkspace[tabID]
 		}
 		if !hasCreated {
@@ -290,6 +296,25 @@ func (svc *Service) movedTabs(ctx context.Context, cache *cleanupTabCache) ([]*l
 		}
 	}
 	return moved, nil
+}
+
+// workspacesOfOwnAgents returns the workspace of the Automation for each of these tabs that is the own agent of a run.
+func (svc *Service) workspacesOfOwnAgents(ctx context.Context, tabs []*leapmuxv1.WorkerTabState) (map[string]string, error) {
+	var ids []string
+	for _, tab := range tabs {
+		if tab.GetTab().GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT {
+			ids = append(ids, tab.GetTab().GetTabId())
+		}
+	}
+	rows, err := svc.Queries.ListWorkspacesOfOwnAgents(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list the workspaces of the runs: %w", err)
+	}
+	workspaces := make(map[string]string, len(rows))
+	for _, row := range rows {
+		workspaces[row.AgentID] = row.WorkspaceID
+	}
+	return workspaces, nil
 }
 
 // publicationOfTab returns the stored creation of a tab, and what this Worker asked the Hub to create for it.
@@ -382,7 +407,7 @@ func (e *AutomationEngine) confirmClaim(ctx context.Context, runID string) (*db.
 		changed := false
 		for i := range run.Folders {
 			folder := &run.Folders[i]
-			if folder.Title != "" || folder.TabID == run.AgentID {
+			if folder.Title != "" || folder.IsOwn || folder.TabID == run.AgentID {
 				continue
 			}
 			if folder.Title, err = titleOfTab(ctx, q, folder.TabID); err != nil {

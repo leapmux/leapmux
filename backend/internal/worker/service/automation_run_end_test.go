@@ -1008,10 +1008,10 @@ func TestRunEnd_AMessageInTheMomentOfTheEnd(t *testing.T) {
 			func(t *testing.T, f *engineFixture) { f.passInMinutes(t, testRunLimit-10*time.Second) },
 			func(t *testing.T, f *engineFixture) { f.pass(t, 10*time.Second) },
 		},
-		"the time limit of a finished run": {
+		"the end of the wait after a finish": {
 			func(t *testing.T, f *engineFixture) {
 				f.turn(t, "own", false)
-				f.passInMinutes(t, testRunLimit-10*time.Second)
+				f.passInMinutes(t, closesAfterWork-10*time.Second)
 				f.requireStatus(t, runFinished, "nothing works")
 			},
 			func(t *testing.T, f *engineFixture) { f.pass(t, 10*time.Second) },

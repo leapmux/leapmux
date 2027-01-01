@@ -279,8 +279,8 @@ message AutomationRun {
   // A line without a run starts with the first question or decision, and ended_at is the last one.
   google.protobuf.Timestamp started_at = 16;
   google.protobuf.Timestamp ended_at = 17;
-  // The time limit. Absent while the run waits for the user, after its programs closed, and
-  // after an input of the user.
+  // When LeapMux closes its programs: at the time limit, or 10 minutes after its work when that comes first. Absent
+  // while the run waits for the user, after its programs closed, and after an input of the user.
   google.protobuf.Timestamp deadline = 18;
   repeated AutomationRunFolder kept_folders = 19;
   bool program_open = 20; // After the end: an agent of the run can still wake up.

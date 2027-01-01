@@ -388,6 +388,10 @@ message OpenAgentRequest {
   // The agent of the role that the caller selected, with the values that it saw. An empty one gives nothing.
   // Absent: the Worker selects one. Needs launch.role_id.
   RoleAgent role_agent = 11;
+  // The closed agent whose tab the user reopens. Needs resume_session_id. When this agent belonged to a run of an
+  // Automation, the new agent takes its place in the run. So the program of an ended run starts only with a message of the
+  // user. It changes nothing for every other agent.
+  string reopened_agent_id = 12;
 }
 
 message OpenAgentResponse {
