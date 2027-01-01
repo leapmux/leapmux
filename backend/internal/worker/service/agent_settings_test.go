@@ -59,7 +59,7 @@ func TestUpdateAgentSettings_ClearsSessionIDOnRestartFailure(t *testing.T) {
 		Options:    map[string]string{agent.OptionIDModel: "opus"},
 		WorkingDir: workDir,
 		// The live path runs before the restart: applySettingsLive pushes
-		// apply_flag_settings to this mock, which is a bare `cat` and so
+		// apply_flag_settings to this mock, which only echoes and so
 		// answers no control request, ever. That wait is bounded by the API
 		// timeout, whose 10s default was the entire runtime of this test.
 		// Nothing can answer, so a longer wait buys only a longer wait.

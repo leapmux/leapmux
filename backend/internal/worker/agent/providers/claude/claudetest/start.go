@@ -2,23 +2,18 @@ package claudetest
 
 import (
 	"context"
-	"os"
-	"os/exec"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude"
 )
 
-// StartEcho starts a registered agent over a plain "cat" process.
+// StartEcho starts a registered agent over a mock process.
 // The process echoes every frame that the worker writes.
 // It does not implement the Claude Code protocol or require native control registration.
 //
 // Tests outside the provider use it to observe manager state or writes to stdin.
 func StartEcho(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(ctx, "cat")
-	cmd.Env = os.Environ()
-	running, err := claude.StartOverCommand(ctx, cancel, cmd, opts, sink)
+	running, err := startMockProcess(ctx, echoProcess, opts, sink)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +32,7 @@ func StartEchoWithGoalCommand(ctx context.Context, opts agent.Options, sink agen
 }
 
 // echoAgent keeps Claude output handling and the process lifecycle for service tests.
-// Raw input goes directly to the transport because cat has no native permission state.
+// Raw input goes directly to the transport because the mock process has no native permission state.
 type echoAgent struct{ *claude.Agent }
 
 func (a *echoAgent) SendRawInput(input agent.RawInput) error {
@@ -58,8 +53,20 @@ func (a *echoAgent) SendRawInput(input agent.RawInput) error {
 // worker wrote to stdin. The process still drains stdin, so every write the
 // worker makes succeeds.
 func StartSilent(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	running, err := startMockProcess(ctx, silentProcess, opts, sink)
+	if err != nil {
+		return nil, err
+	}
+	return running, nil
+}
+
+// startMockProcess runs a Claude agent over the mock process of role.
+func startMockProcess(ctx context.Context, role mockProcessRole, opts agent.Options, sink agent.ProviderServices) (*claude.Agent, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(ctx, "sh", "-c", "cat > /dev/null")
-	cmd.Env = os.Environ()
+	cmd, err := mockCommand(ctx, role)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
 	return claude.StartOverCommand(ctx, cancel, cmd, opts, sink)
 }

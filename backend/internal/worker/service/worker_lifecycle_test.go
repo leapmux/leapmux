@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -358,6 +359,88 @@ func TestApplyWorkerReviewRefusesZeroAndForeignCallers(t *testing.T) {
 	_, outcome = svc.applyWorkerReview(t.Context(), &ownerCaller, review.ReviewId, "", 0, nil)
 	require.Equal(t, v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_ACCEPTED, outcome)
 	require.Equal(t, 1, commits)
+}
+
+// A client can act on a reply before its handler returns. So the Worker must be
+// ready for the next step when it sends the reply, and not only afterwards.
+func TestReviewWorkerLifecycleIsFinishedWhenItReplies(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) (*Service, channel.Caller) {
+		svc, _, _ := setupTestService(t)
+		caller := channel.LocalAgentCaller(svc.RegisteredBy())
+		caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+		svc.WorkerControl = lifecycle.WorkerControl{LaunchKind: v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP, AttemptID: fixtureInstance}
+		return svc, caller
+	}
+	request := &v1.ReviewWorkerLifecycleRequest{Action: stopWorker, AttemptId: fixtureInstance}
+
+	t.Run("a confirmation during the reply", func(t *testing.T) {
+		t.Parallel()
+		svc, caller := setup(t)
+		svc.LifecycleInventory = func(context.Context, userid.UserID, string) (*LifecycleInventory, error) {
+			return &LifecycleInventory{}, nil
+		}
+		var replies, commits int
+		w := &replyHookWriter{testResponseWriter: newTestWriter()}
+		w.onReply = func() {
+			replies++
+			review := decodeQueueResponse(t, w.testResponseWriter, &v1.ReviewWorkerLifecycleResponse{})
+			operation, err := svc.AdmitWorkerLifecycle(t.Context(), review.ReviewId, "", stopWorker, func() error { commits++; return nil })
+			assert.NoError(t, err)
+			assert.Equal(t, review.OperationId, operation)
+		}
+		svc.handleReviewWorkerLifecycle(t.Context(), caller, request, w)
+		assert.Equal(t, 1, replies)
+		assert.Equal(t, 1, commits)
+	})
+
+	t.Run("a new review during a refusal", func(t *testing.T) {
+		t.Parallel()
+		svc, caller := setup(t)
+		var inspections, replies int
+		svc.LifecycleInventory = func(context.Context, userid.UserID, string) (*LifecycleInventory, error) {
+			inspections++
+			if inspections == 1 {
+				return nil, errors.New("the inventory is not available")
+			}
+			return &LifecycleInventory{}, nil
+		}
+		retry := newTestWriter()
+		w := &replyHookWriter{testResponseWriter: newTestWriter()}
+		w.onReply = func() {
+			replies++
+			svc.handleReviewWorkerLifecycle(t.Context(), caller, request, retry)
+		}
+		svc.handleReviewWorkerLifecycle(t.Context(), caller, request, w)
+		assert.Equal(t, 1, replies)
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+		assert.Equal(t, "could not verify all affected work", w.errors[0].message)
+		assert.NotEmpty(t, decodeQueueResponse(t, retry, &v1.ReviewWorkerLifecycleResponse{}).ReviewId)
+	})
+}
+
+// replyHookWriter calls onReply after it records a reply, while the handler
+// still waits for the send to return.
+type replyHookWriter struct {
+	*testResponseWriter
+	onReply func()
+}
+
+func (w *replyHookWriter) SendResponse(r *v1.InnerRpcResponse) error {
+	err := w.testResponseWriter.SendResponse(r)
+	w.onReply()
+	return err
+}
+
+func (w *replyHookWriter) SendError(code int32, message string) error {
+	return w.SendErrorWithDetails(code, message, v1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, v1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
+}
+
+func (w *replyHookWriter) SendErrorWithDetails(code int32, message string, domain v1.RpcErrorDomain, reason v1.RpcErrorReason) error {
+	err := w.testResponseWriter.SendErrorWithDetails(code, message, domain, reason)
+	w.onReply()
+	return err
 }
 
 type failedLifecycleResponse struct {

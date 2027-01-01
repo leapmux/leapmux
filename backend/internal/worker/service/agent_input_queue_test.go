@@ -1682,13 +1682,13 @@ func TestClassifyQueueDeliveryErrorKeepsTheQueueOpenForABusyAgent(t *testing.T) 
 	assert.ErrorIs(t, err, agent.ErrAgentBusy, "and the cause still reaches the user")
 }
 
-// startEchoAgent registers a mock Claude Code process for agentID. The mock is
-// a `cat`, so every frame the Worker writes to its stdin comes back as agent
+// startEchoAgent registers a mock Claude Code process for agentID. The mock
+// echoes every frame that the Worker writes to its stdin, as agent
 // output: a control_request the Worker sends therefore lands in the
 // control_requests table. That is how a test observes that a frame REACHED the
 // process.
 //
-// `cat` returns no control_response, so a caller that waits for one waits the
+// The mock returns no control_response, so a caller that waits for one waits the
 // full APITimeout. The short timeout below caps that wait. It does not change
 // what the process received.
 func startEchoAgent(t *testing.T, svc *Service, agentID string) {
@@ -1828,7 +1828,7 @@ func stopInputQueue(t *testing.T, svc *Service, agentID string) {
 // is a condition the user can correct, and an agent that the user cannot stop
 // is not.
 //
-// The RPC waits for an interrupt acknowledgment, and the cat fixture sends none.
+// The RPC waits for an interrupt acknowledgment, and the echo fixture sends none.
 // The caller must receive that control timeout after the signal reaches the process.
 // The refused queue pause must not replace the provider's error. The raw-frame
 // test below covers the stop path that waits for no answer.

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -141,12 +142,23 @@ func (svc *Service) handleReviewWorkerLifecycle(ctx context.Context, c channel.C
 		sendInvalidArgument(w, "invalid Worker review request")
 		return
 	}
+	response, err := svc.reviewWorker(ctx, c, req, w.MaxPayloadBudget())
+	if err != nil {
+		sendStatusError(w, err)
+		return
+	}
+	sendProtoResponse(w, response)
+}
+
+// reviewWorker inspects the affected work and stores a review of it. It needs no ResponseWriter, because the
+// inspection must end before the caller replies: a client can confirm the review, or ask for a new one, as soon as
+// it gets the reply, and the Worker refuses both while an inspection is in progress.
+func (svc *Service) reviewWorker(ctx context.Context, c channel.Caller, req *v1.ReviewWorkerLifecycleRequest, payloadLimit int) (*v1.ReviewWorkerLifecycleResponse, error) {
 	s := &svc.workerLifecycle
 	s.mu.Lock()
 	if s.admitted || s.cancel != nil || req.AttemptId != svc.WorkerControl.AttemptID || !svc.canReviewWorker(req.Action) {
 		s.mu.Unlock()
-		sendFailedPrecondition(w, "this Worker cannot perform the requested operation")
-		return
+		return nil, &rpcStatusError{code: codes.FailedPrecondition, message: "this Worker cannot perform the requested operation"}
 	}
 	ctx, finish := s.beginLocked(ctx, c)
 	s.mu.Unlock()
@@ -155,35 +167,30 @@ func (svc *Service) handleReviewWorkerLifecycle(ctx context.Context, c channel.C
 	defer cancel()
 	impact, err := svc.inspectWorkerImpact(read)
 	if err != nil || read.Err() != nil {
-		sendFailedPrecondition(w, "could not verify all affected work")
-		return
+		return nil, &rpcStatusError{code: codes.FailedPrecondition, message: "could not verify all affected work"}
 	}
 	id, err := lifecycle.NewAttemptID()
 	if err != nil {
-		sendInternalError(w, "cannot create a Worker review")
-		return
+		return nil, &rpcStatusError{code: codes.Internal, message: "cannot create a Worker review", cause: err}
 	}
 	op, err := lifecycle.NewAttemptID()
 	if err != nil {
-		sendInternalError(w, "cannot identify the Worker operation")
-		return
+		return nil, &rpcStatusError{code: codes.Internal, message: "cannot identify the Worker operation", cause: err}
 	}
 	r := &workerReview{id: id, operation: op, worker: svc.WorkerID, attempt: req.AttemptId, kind: svc.WorkerControl.LaunchKind, caller: c, action: req.Action, stage: req.StageId, impact: impact}
 	response := &v1.ReviewWorkerLifecycleResponse{ReviewId: id, OperationId: op, AttemptId: r.attempt, ValidForSeconds: uint32(reviewLifetime / time.Second), Tabs: impact.tabs, BridgeCount: uint32(len(impact.bridges))}
-	if limit := w.MaxPayloadBudget(); limit > 0 && proto.Size(response) > limit {
-		sendFailedPrecondition(w, "the complete impact exceeds the channel limit")
-		return
+	if payloadLimit > 0 && proto.Size(response) > payloadLimit {
+		return nil, &rpcStatusError{code: codes.FailedPrecondition, message: "the complete impact exceeds the channel limit"}
 	}
 	s.mu.Lock()
 	if !svc.lifecycleOwner(c) || read.Err() != nil || r.worker != svc.WorkerID || r.attempt != svc.WorkerControl.AttemptID {
 		s.mu.Unlock()
-		sendFailedPrecondition(w, "the Worker changed during review")
-		return
+		return nil, &rpcStatusError{code: codes.FailedPrecondition, message: "the Worker changed during review"}
 	}
 	r.expires = svc.Clock.Now().Add(reviewLifetime)
 	s.store(svc, r)
 	s.mu.Unlock()
-	sendProtoResponse(w, response)
+	return response, nil
 }
 
 func (svc *Service) handleApplyWorkerLifecycle(ctx context.Context, c channel.Caller, req *v1.ApplyWorkerLifecycleRequest, w channel.ResponseWriter) {

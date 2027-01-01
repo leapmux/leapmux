@@ -777,12 +777,22 @@ func TestEngine_AFaultLosesNoRun(t *testing.T) {
 		f.turn(t, "own", true)
 		f.quiet(t)
 		f.engine().look("run-own", false)
-		f.engine().mu.Lock() // Every note about the end of the turn comes together.
+		// The reader of the notes looks up the run of an agent before it waits for the lock. So a note about a run that
+		// does not exist brings the reader to the lock first, and every note about the end of the turn then comes together.
+		f.engine().mu.Lock()
+		f.engine().noteRun("no-such-run")
+		testutil.RequireEventually(t, func() bool {
+			f.engine().notes.mu.Lock()
+			defer f.engine().notes.mu.Unlock()
+			return len(f.engine().notes.runs) == 0
+		}, "the reader took the note about the other run")
 		f.turn(t, "own", false)
 		fails.Store(true)
 		f.engine().mu.Unlock()
 		f.quiet(t)
 		require.False(t, fails.Load())
+		_, due := f.engine().nextDeadline()
+		require.False(t, due, "the fault lost the note, so the engine does not know that the turn ended")
 		f.pass(t, time.Minute)
 		f.pass(t, 11*time.Second)
 		f.requireStatus(t, runFinished, "nothing works")
