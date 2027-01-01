@@ -370,6 +370,12 @@ type Provider interface {
 	// browser's plugins. testdata/reply_text_conformance.json pins each
 	// implementation to the browser's extraction.
 	ReplyText(message MessageContent) (text string, ok bool)
+	// TurnEndText returns the final text that the frame of a turn end repeats,
+	// and "" for a frame without one. A turn can end with this text alone, as
+	// the answer of a local command does. A side chat uses it only when no
+	// message of the turn held a reply. The Completion of the message, and not
+	// this text, tells whether the turn failed.
+	TurnEndText(message MessageContent) string
 	// SearchText extracts typed searchable text parts (reply, thinking, plan,
 	// tool_call, tool_output, error, notification) from one provider-native
 	// transcript frame. Shared LeapMux envelopes (assembled_message, neutral
@@ -534,6 +540,9 @@ func (ProviderDefaults) IsInterrupt(string) bool { return false }
 // the transcript only as assembled rows says nothing, and agent.ReplyText
 // reads those rows itself.
 func (ProviderDefaults) ReplyText(MessageContent) (string, bool) { return "", false }
+
+// TurnEndText defaults to none. Most providers end a turn without a text.
+func (ProviderDefaults) TurnEndText(MessageContent) string { return "" }
 
 // SearchText defaults to no native searchable parts. Concrete providers
 // override this for their wire formats.

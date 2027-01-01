@@ -54,3 +54,17 @@ func TestReadAnthropicContent(t *testing.T) {
 		assert.Equal(t, []string{""}, got.Texts)
 	})
 }
+
+func TestResultFrameText(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]string{
+		`{"type":"result","result":"Done."}`:           "Done.",
+		`{"type":"result","is_error":true}`:            "",
+		`{"type":"result","result":{"text":"Done."}}`:  "",
+		`{"type":"assistant","result":"not a result"}`: "",
+		`["result"]`: "",
+		``:           "",
+	} {
+		assert.Equal(t, want, ResultFrameText([]byte(raw)), "%s", raw)
+	}
+}

@@ -31,3 +31,8 @@ func (qoderProvider) ReplyText(message agent.MessageContent) (string, bool) {
 	}
 	return strings.Join(blocks.Texts, ""), true
 }
+
+// TurnEndText reads the `result` of a result frame, which has the form of Claude Code.
+func (qoderProvider) TurnEndText(message agent.MessageContent) string {
+	return providerkit.ResultFrameText(message.Original)
+}

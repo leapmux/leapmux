@@ -13,22 +13,30 @@ import (
 
 func TestSideQuerySinkOriginalFallbackAndTranscriptScope(t *testing.T) {
 	t.Parallel()
+	// A turn without a message can end with its text in the last frame, in the format of the provider.
+	for _, provider := range []v1.AgentProvider{v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, v1.AgentProvider_AGENT_PROVIDER_QODER} {
+		sink := newSideQuerySink(testRegistry.Plugin(provider), nil)
+		require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{
+			Original:   []byte(`{"type":"result","result":"fallback answer"}`),
+			Completion: agent.MessageCompletionComplete,
+		}, agent.SpanInfo{}))
+		assert.Equal(t, sideQueryProgress{text: "fallback answer", settled: true}, sink.progress(), "%s", provider)
+
+		failed := newSideQuerySink(testRegistry.Plugin(provider), nil)
+		require.NoError(t, failed.PersistTurnEnd(agent.MessageContent{
+			Original:   []byte(`{"type":"result","is_error":true,"result":"boom"}`),
+			Completion: agent.MessageCompletionError,
+		}, agent.SpanInfo{}))
+		assert.Equal(t, sideQueryProgress{settled: true, failed: true}, failed.progress(), "%s", provider)
+	}
+	// The frame of another provider is not read as one of Claude Code.
+	other := newSideQuerySink(testRegistry.Plugin(v1.AgentProvider_AGENT_PROVIDER_CODEX), nil)
+	require.NoError(t, other.PersistTurnEnd(agent.MessageContent{
+		Original:   []byte(`{"type":"result","is_error":true,"result":"no answer"}`),
+		Completion: agent.MessageCompletionComplete,
+	}, agent.SpanInfo{}))
+	assert.Equal(t, sideQueryProgress{settled: true}, other.progress())
 	sink := newSideQuerySink(nil, nil)
-
-	// Non-streamed result text in content.Original populates answer; is_error fails turn.
-	require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{
-		Original:   []byte(`{"type":"result","result":"fallback answer"}`),
-		Completion: agent.MessageCompletionComplete,
-	}, agent.SpanInfo{}))
-	progress := sink.progress()
-	assert.Equal(t, sideQueryProgress{text: "fallback answer", settled: true}, progress)
-
-	errSink := newSideQuerySink(nil, nil)
-	require.NoError(t, errSink.PersistTurnEnd(agent.MessageContent{
-		Original:   []byte(`{"type":"result","is_error":true,"result":"boom"}`),
-		Completion: agent.MessageCompletionComplete,
-	}, agent.SpanInfo{}))
-	assert.Equal(t, sideQueryProgress{settled: true, failed: true}, errSink.progress())
 
 	// TranscriptScopeFor preserves captured writer and WriteReceipt, and supports Historical/Goal facets.
 	outer := agent.NewProbeProviderServices()
@@ -146,7 +154,7 @@ func TestSideChatSinkReportsOverflowAsFailure(t *testing.T) {
 
 	t.Run("in the final frame", func(t *testing.T) {
 		t.Parallel()
-		sink := newSideQuerySink(nil, nil)
+		sink := newSideQuerySink(testRegistry.Plugin(v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), nil)
 		final := complete
 		final.Original = []byte(`{"type":"result","result":"` + overflow + `"}`)
 		require.NoError(t, sink.PersistTurnEnd(final, agent.SpanInfo{}))

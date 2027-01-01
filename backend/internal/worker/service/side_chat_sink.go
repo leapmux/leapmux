@@ -1,7 +1,6 @@
 package service
 
 import (
-	"encoding/json"
 	"log/slog"
 	"strings"
 	"sync"
@@ -205,6 +204,14 @@ func (s *sideQuerySink) replyText(content agent.MessageContent) string {
 	return text
 }
 
+// turnEndText returns the text of a turn end, for a turn whose messages held no reply.
+func (s *sideQuerySink) turnEndText(content agent.MessageContent) string {
+	if s.plugin == nil || len(content.Original) == 0 {
+		return ""
+	}
+	return s.plugin.TurnEndText(content)
+}
+
 func (s *sideQuerySink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
 	fromAgent := source == leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT
 	// Without a tool call, a message of the user is the prompt, which the turn already holds. Some providers store
@@ -302,13 +309,6 @@ func (s *sideQuerySink) PersistTurnEnd(content agent.MessageContent, _ agent.Spa
 		return nil
 	}
 	s.failed = content.Completion == agent.MessageCompletionError || content.Completion == agent.MessageCompletionInterrupted
-	var resultFrame struct {
-		IsError bool   `json:"is_error"`
-		Result  string `json:"result"`
-	}
-	if len(content.Original) > 0 && json.Unmarshal(content.Original, &resultFrame) == nil && resultFrame.IsError {
-		s.failed = true
-	}
 	final := s.running.String()
 	if final == "" && !s.failed {
 		final = reply
@@ -317,7 +317,7 @@ func (s *sideQuerySink) PersistTurnEnd(content agent.MessageContent, _ agent.Spa
 		final = s.last
 	}
 	if final == "" && !s.failed {
-		final = resultFrame.Result
+		final = s.turnEndText(content)
 	}
 	if len(final) > maxSideChatAnswerBytes {
 		s.recordOverflowLocked()

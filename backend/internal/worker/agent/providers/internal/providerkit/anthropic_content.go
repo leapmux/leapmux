@@ -45,3 +45,13 @@ type AnthropicMessage struct {
 		Content []json.RawMessage `json:"content"`
 	} `json:"message"`
 }
+
+// ResultFrameText returns the text of a Claude-shaped `result` frame, which ends
+// a turn. It is "" for another frame, and for a result without a text.
+func ResultFrameText(raw []byte) string {
+	frame, ok := RawObject(raw)
+	if !ok || ObjectString(frame, "type") != "result" {
+		return ""
+	}
+	return ObjectString(frame, "result")
+}
