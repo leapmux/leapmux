@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
@@ -69,6 +70,7 @@ func (d *shellsDispatcher) called() []string {
 // terminalWorker serves one terminal record and records requests that mutate it.
 // mu guards every field.
 type terminalWorker struct {
+	shells   []string
 	mu       sync.Mutex
 	info     *leapmuxv1.TerminalInfo
 	inputs   []*leapmuxv1.SendInputRequest
@@ -126,6 +128,8 @@ func (w *terminalWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 		}
 		w.resizes = append(w.resizes, &in)
 		writeProtoResponse(rw, &leapmuxv1.ResizeTerminalResponse{})
+	case leapmuxv1connect.WorkerTerminalServiceListAvailableShellsProcedure:
+		writeProtoResponse(rw, &leapmuxv1.ListAvailableShellsResponse{Shells: w.shells})
 	case leapmuxv1connect.WorkerTerminalServiceRestartTerminalProcedure:
 		var in leapmuxv1.RestartTerminalRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
@@ -149,6 +153,7 @@ func TestRunTerminalRestartAndResizeSendTheObservedTarget(t *testing.T) {
 
 	_ = runControl(t, "terminal", "resize", terminalID, "165", "47").Data(t)
 	_ = runControl(t, "terminal", "restart", terminalID).Data(t)
+	_ = runControl(t, "terminal", "restart", terminalID, "--shell", "/bin/bash").Data(t)
 	t.Setenv("LEAPMUX_CONTROL_TAB_ID", terminalID)
 	refusal := runControl(t, "terminal", "restart", terminalID, "--replace").requireFailure(t, cli.CodeSelfTargetRefused)
 	assert.Contains(t, refusal.Message, terminalID)
@@ -166,13 +171,36 @@ func TestRunTerminalRestartAndResizeSendTheObservedTarget(t *testing.T) {
 	assert.True(t, proto.Equal(&leapmuxv1.ResizeTerminalRequest{
 		TerminalId: terminalID, Cols: 165, Rows: 47,
 	}, w.resizes[0]))
-	require.Len(t, w.restarts, 2, "the refusals send no restart request")
+	require.Len(t, w.restarts, 3, "the refusals send no restart request")
 	assert.True(t, proto.Equal(&leapmuxv1.RestartTerminalRequest{
 		TerminalId: terminalID, Cols: 170, Rows: 49,
-	}, w.restarts[0]))
+	}, w.restarts[0]), "no --shell keeps the shell of the terminal")
+	assert.True(t, proto.Equal(&leapmuxv1.RestartTerminalRequest{
+		TerminalId: terminalID, Cols: 170, Rows: 49, Shell: "/bin/bash",
+	}, w.restarts[1]))
 	assert.True(t, proto.Equal(&leapmuxv1.RestartTerminalRequest{
 		TerminalId: terminalID, Cols: 170, Rows: 49, ReplaceShellInstanceId: shellID, InitialCommand: "printf before\nprintf after",
-	}, w.restarts[1]))
+	}, w.restarts[2]))
+}
+
+// The completion asks the Worker of the terminal, also when the calling tab
+// runs on another one.
+func TestCompletion_TerminalRestartShellAsksTheWorkerOfTheTerminal(t *testing.T) {
+	const terminalID = "terminal-for-shells"
+	startTerminalWorker(t, &terminalWorker{
+		info:   &leapmuxv1.TerminalInfo{TerminalId: terminalID},
+		shells: []string{"/bin/zsh", "/bin/bash", "/opt/fish"},
+	}, terminalID)
+	t.Setenv(controlenv.WorkerIDVariable, "another-worker")
+
+	out := runTree(t, NewCommand(), "", "__complete", "terminal", "restart", terminalID, "--shell", "/bin/")
+	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+	assert.Contains(t, out.Stdout, "/bin/bash\n/bin/zsh\n")
+	assert.NotContains(t, out.Stdout, "/opt/fish")
+
+	missing := runTree(t, NewCommand(), "", "__complete", "terminal", "restart", "--shell", "")
+	require.Equal(t, cli.ExitOK, missing.Code, missing.Stderr)
+	assert.NotContains(t, missing.Stdout, "/bin/")
 }
 
 // recordedInputs returns the SendInput requests that reached the Worker.

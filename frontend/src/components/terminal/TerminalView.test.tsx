@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { TerminalInstance } from '~/lib/terminal'
 import type { TerminalTab } from '~/stores/tab.types'
-import { render, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { batch, createSignal, untrack } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -332,6 +332,39 @@ describe('TerminalView', () => {
 
   // Bell during snapshot replay is owned by the worker-side test suite
   // (service/terminal_test.go); TerminalView no longer wires xterm onBell.
+
+  it('offers the close of a terminal that failed to start beside its error', () => {
+    const run = vi.fn()
+    const startupCloseAction = vi.fn(() => ({ disabled: false, run }))
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id: 'term-failed',
+              type: TabType.TERMINAL,
+              workspaceId: 'ws-1',
+              screen: new Uint8Array(),
+              status: TerminalStatus.STARTUP_FAILED,
+              startupError: 'exec: not found',
+            },
+          ]}
+          activeTerminalId="term-failed"
+          visible
+          tileFocused
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+          startupCloseAction={startupCloseAction}
+        />
+      </PreferencesProvider>
+    ))
+    expect(screen.getByTestId('terminal-startup-error')).toHaveTextContent('exec: not found')
+    fireEvent.click(screen.getByRole('button', { name: 'Close Tab' }))
+    expect(startupCloseAction).toHaveBeenCalledWith('term-failed')
+    expect(run).toHaveBeenCalledOnce()
+  })
 
   // The overlay covers an xterm that hasn't painted content yet. The
   // label comes from the backend's TerminalStatusChange.startup_message

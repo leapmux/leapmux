@@ -1,12 +1,13 @@
 import type { Component } from 'solid-js'
-import type { AgentRestartAction } from '~/stores/tab.types'
+import type { AgentRestartAction, StartupCloseAction } from '~/stores/tab.types'
 import { Match, Show, Switch } from 'solid-js'
-import { StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
+import { StartupCloseButton, StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
 import * as startupPanelStyles from '~/components/common/StartupPanel.css'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 
 export interface AgentStartupBannerProps {
   restartAction?: AgentRestartAction | undefined
+  closeAction?: StartupCloseAction | undefined
   status: AgentStatus | undefined
   providerLabel: string | undefined
   startupError: string | undefined
@@ -62,6 +63,7 @@ export const AgentStartupBanner: Component<AgentStartupBannerProps> = (props) =>
                 </button>
               )}
             </Show>
+            <StartupCloseButton action={props.closeAction} />
           </StartupErrorBody>
         </div>
       </Match>

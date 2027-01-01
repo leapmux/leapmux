@@ -57,7 +57,7 @@ import type {
 } from '~/stores/navigationHistory.types'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { ReviewMarksStore } from '~/stores/reviewMarks.store'
-import type { AgentTab, ArtifactGroupTab, ArtifactTab, ArtifactViewMode, FileDisplayMode, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactGroupTab, ArtifactTab, ArtifactViewMode, FileDisplayMode, StartupCloseAction, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -124,7 +124,7 @@ import { savedScrollToChatHistoryPosition } from '~/stores/navigationHistory.typ
 import { repoKeyFromTab } from '~/stores/repoGit'
 import { fileTabBaseOf, reviewBaseOf } from '~/stores/reviewBases'
 import { fileInCheckout } from '~/stores/reviewMarks.store'
-import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDetails, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
+import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, isSteerableAgentTab, isSubagentTab, tabDetails, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitSetTabPresentation } from '~/stores/tabOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -542,6 +542,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
     return tab.startupPrompt
   }
   const { handleTabSelect, handleTabClose, setIsTabEditing, isTabEditing, closingTabKeys } = opts.tab
+  const startupCloseAction = (tab: Tab | undefined): StartupCloseAction | undefined =>
+    tab && canCloseTab(isWorkspaceArchived(tab.workspaceId), tab)
+      ? { disabled: closingTabKeys().has(tabKey(tab)), run: () => void handleTabClose(tab) }
+      : undefined
   const revealTab = (tab: Tab) => (opts.onRevealArtifactOrigin ?? handleTabSelect)(tab)
   const {
     newAgentLoadingProvider,
@@ -1272,6 +1276,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
           onInput={termOps.handleTerminalInput}
           onResize={termOps.handleTerminalResize}
           onContentReady={id => metadata.patch(id, { contentReady: true })}
+          onRestart={isWorkspaceArchived(activeWorkspace()?.id ?? '')
+            ? undefined
+            : termOps.restartTerminal}
+          startupCloseAction={id => startupCloseAction(props.terminals.find(tab => tab.id === id))}
           presenceActive={opts.terminalPresence?.active() ?? true}
           presenceEpoch={opts.terminalPresence?.epoch() ?? 0}
         />
@@ -1765,6 +1773,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   const tab = agent()
                   return tab && opts.tab.tabItemOps?.restartAction?.(tab)
                 },
+                get closeAction() { return startupCloseAction(agent()) },
                 get startupError() { return agent()?.startupError },
                 get startupMessage() { return agent()?.startupMessage },
                 get onOpenStartupPrompt() {

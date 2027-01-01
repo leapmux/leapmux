@@ -728,6 +728,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               onCancel={() => close().cancel()}
               onMove={close().move}
               onCloseTabs={selected => close().confirm(selected)}
+              onPreparePush={row => close().preparePush(row)}
               onPush={(row, push) => close().push(row, push)}
             />
           )}

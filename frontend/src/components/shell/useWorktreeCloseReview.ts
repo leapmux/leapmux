@@ -128,7 +128,7 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
       showWarnToast(plan.blockedReason)
       return false
     }
-    const checkoutSet = await inspectCheckoutSet(plan.tabs.filter(tab => ordinaryIds.has(tab.id)), false)
+    const checkoutSet = await inspectCheckoutSet(plan.tabs.filter(tab => ordinaryIds.has(tab.id)), 'confirm')
     const checkout = checkoutSet.checkouts.find(row => row.workerId === workerId && row.review.checkoutPath === path)
     if (checkout?.review.disposition === TabCloseCheckoutDisposition.STILL_IN_USE) {
       await refreshWorktreeReview(workerId, path, onRefresh)

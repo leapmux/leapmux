@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,7 +10,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
@@ -708,7 +711,7 @@ func TestInspectTabsCloseKeepsGitDiagnosticsValidUTF8(t *testing.T) {
 			row, item := response.GetCheckouts()[0], response.GetItems()[0]
 			texts := map[string]string{
 				"checkout error hint":  row.GetErrorHint(),
-				"checkout push reason": row.GetReviewedPushUnavailableReason(),
+				"checkout push reason": row.GetPushUnavailableReason(),
 				"item error hint":      item.GetErrorHint(),
 				"item advisory":        item.GetAdvisoryHint(),
 			}
@@ -733,6 +736,100 @@ func TestInspectTabsCloseKeepsGitDiagnosticsValidUTF8(t *testing.T) {
 			assert.True(t, strings.HasSuffix(detail, strings.Repeat("m", 127)+"…"), detail)
 		})
 	}
+}
+
+// One slow checkout must not delay the review of the others. Each review waits
+// here for a second one, so a sequential review times out.
+func TestInspectTabsCloseReviewsCheckoutsConcurrently(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	repo := initRepo(t)
+	var tabs []*leapmuxv1.TabIdent
+	var want []string
+	for _, name := range []string{"review-a", "review-b"} {
+		worktree := createWorktreeForTest(t, svc, repo, name)
+		createAgentForPath(t, svc, name, worktree.WorkingDir)
+		tabs = append(tabs, agentTabIdent(name))
+		want = append(want, pathutil.Canonicalize(worktree.WorkingDir))
+	}
+	slices.Sort(want)
+	var arrived sync.WaitGroup
+	arrived.Add(len(tabs))
+	both := make(chan struct{})
+	go func() { arrived.Wait(); close(both) }()
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	svc.worktreeLifecycle.mounts = func(top string) (checkoutMounts, error) {
+		mu.Lock()
+		first := !seen[top]
+		seen[top] = true
+		mu.Unlock()
+		if first {
+			arrived.Done()
+		}
+		select {
+		case <-both:
+			return readCheckoutMounts(top)
+		case <-time.After(20 * time.Second):
+			return checkoutMounts{}, errors.New("the other checkout review did not start")
+		}
+	}
+
+	response := inspectTabsCloseViaRPC(t, dispatcher, tabs)
+
+	var paths []string
+	for _, row := range response.GetCheckouts() {
+		paths = append(paths, row.GetCheckoutPath())
+		assert.Equal(t, checkoutReview, row.GetDisposition(), row.GetErrorHint())
+		assert.Len(t, row.GetTabs(), 1)
+	}
+	assert.Equal(t, want, paths, "the reply keeps the order of the paths")
+}
+
+func TestInspectTabsCloseSkipTreeWalk(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	repo := initRepo(t)
+	worktree := createWorktreeForTest(t, svc, repo, "skip-walk")
+	outer := createWorktreeForTest(t, svc, repo, "skip-walk-outer")
+	createAgentForPath(t, svc, "skip-walk-agent", worktree.WorkingDir)
+	createAgentForPath(t, svc, "skip-walk-outer-agent", outer.WorkingDir)
+	nested := filepath.Join(worktree.WorkingDir, "nested")
+	require.NoError(t, os.Mkdir(nested, 0o700))
+	run(t, nested, "git", "init")
+	run(t, repo, "git", "worktree", "add", "-b", "skip-walk-inner", filepath.Join(outer.WorkingDir, "inner"))
+	require.NoError(t, os.WriteFile(filepath.Join(worktree.WorkingDir, "tracked.txt"), []byte("changed\n"), 0o600))
+
+	review := func(tab string, skip bool) *leapmuxv1.TabCloseCheckoutReview {
+		w := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, &leapmuxv1.InspectTabsCloseRequest{
+			Tabs: []*leapmuxv1.TabIdent{agentTabIdent(tab)}, SkipTreeWalk: skip,
+		}, w)
+		response := decodeResponse(t, w, &leapmuxv1.InspectTabsCloseResponse{})
+		require.Len(t, response.GetCheckouts(), 1)
+		return response.GetCheckouts()[0]
+	}
+	reasons := func(row *leapmuxv1.TabCloseCheckoutReview) string {
+		return strings.Join(row.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons(), "; ")
+	}
+
+	full, quick := review("skip-walk-agent", false), review("skip-walk-agent", true)
+	assert.Contains(t, reasons(full), "nested")
+	assert.NotContains(t, reasons(quick), "nested", "only the walk finds the nested repository")
+	full.WorktreeRemovalVerdict, quick.WorktreeRemovalVerdict = nil, nil
+	assert.True(t, proto.Equal(full, quick), "everything outside the removal verdict is the same:\n%v\n%v", full, quick)
+	assert.True(t, quick.GetGitState().GetHasUncommittedChanges())
+
+	// Git lists a linked worktree, so this block needs no walk.
+	assert.Contains(t, review("skip-walk-outer-agent", true).GetWorktreeRemovalVerdict().GetBlockedReason(), "contains another worktree")
+
+	w := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, &leapmuxv1.InspectTabsCloseRequest{
+		Tabs: []*leapmuxv1.TabIdent{agentTabIdent("skip-walk-agent")}, SkipTreeWalk: true, PrepareCheckoutActions: true,
+	}, w)
+	require.Empty(t, w.responses)
+	require.Len(t, w.errors, 1)
+	assert.Equal(t, int32(codes.InvalidArgument), w.errors[0].code)
 }
 
 func TestInspectTabsCloseRetainsBothCheckoutDependenciesForARetiringFile(t *testing.T) {

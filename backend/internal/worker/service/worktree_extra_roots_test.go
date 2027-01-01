@@ -405,7 +405,7 @@ func TestRetiringAdditionalRootReportsStillStopping(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.Queries.CloseAgent(ctx, "retiring-secondary")
 	require.NoError(t, err)
-	resp, err := svc.inspectCloseCheckouts(ctx, []*pb.TabIdent{agentTabIdent(fx.tabID)}, svc.RegisteredBy(), false)
+	resp, err := svc.inspectCloseCheckouts(ctx, []*pb.TabIdent{agentTabIdent(fx.tabID)}, svc.RegisteredBy(), closeReviewOptions{})
 	require.NoError(t, err)
 	require.Len(t, resp.GetCheckouts(), 1)
 	require.Contains(t, resp.GetCheckouts()[0].GetWorktreeRemovalVerdict().GetBlockedReason(), "still stopping")

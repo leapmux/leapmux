@@ -816,6 +816,7 @@ describe('AppShellDialogs close tree and child dialogs', () => {
         hints: [],
       },
       confirm: vi.fn(async () => undefined),
+      preparePush: vi.fn(),
       push: vi.fn(async () => ''),
       cancel: vi.fn(),
     })

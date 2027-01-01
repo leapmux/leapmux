@@ -120,7 +120,7 @@ func TestContainmentProtectsExternalRegistration(t *testing.T) {
 	outer := createWorktreeForTest(t, svc, repo, "outer")
 	createAgentForPath(t, svc, "last", outer.WorkingDir)
 	run(t, repo, "git", "worktree", "add", "-b", "inner", filepath.Join(outer.WorkingDir, "inner"))
-	report, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("last")}, svc.RegisteredBy(), true)
+	report, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("last")}, svc.RegisteredBy(), closeReviewOptions{prepare: true})
 	require.NoError(t, err)
 	require.Len(t, report.Checkouts, 1)
 	assert.NotEmpty(t, report.Checkouts[0].GetWorktreeRemovalVerdict().GetBlockedReason())

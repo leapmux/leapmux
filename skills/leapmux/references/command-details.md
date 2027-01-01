@@ -143,7 +143,7 @@ leapmux terminal read "$T" --lines 40
 leapmux terminal ps "$T"
 ```
 
-`leapmux terminal restart "$T"` starts a new shell in the same tab, and `--replace` stops a running shell first. For the terminal that the user shows and hides with a shortcut, use `leapmux terminal quake run 'git status'`.
+`leapmux terminal restart "$T"` starts a new shell in the same tab, and `--replace` stops a running shell first. Add `--shell /bin/bash` when the shell of the terminal cannot start. For the terminal that the user shows and hides with a shortcut, use `leapmux terminal quake run 'git status'`.
 
 ### Use Git
 

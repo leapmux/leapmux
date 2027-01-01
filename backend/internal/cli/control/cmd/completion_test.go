@@ -1015,7 +1015,7 @@ func TestResolveCompletionAgent_ReusesCanonicalTabAndWorkerID(t *testing.T) {
 		peer, err := control.NewClientFromEnv("")
 		require.NoError(t, err)
 
-		tabID, workerID, ok := resolveCompletionAgent(t.Context(), &cobra.Command{}, peer, "agent-prefix")
+		tabID, workerID, ok := resolveCompletionTab(t.Context(), &cobra.Command{}, peer, resolve.KindAgent, "agent-prefix")
 		require.True(t, ok)
 		assert.Equal(t, "agent-prefix-123456", tabID)
 		assert.Equal(t, "worker-B", workerID)
@@ -1033,7 +1033,7 @@ func TestResolveCompletionAgent_ReusesCanonicalTabAndWorkerID(t *testing.T) {
 		peer, err := control.NewClientFromEnv("")
 		require.NoError(t, err)
 
-		tabID, workerID, ok := resolveCompletionAgent(t.Context(), &cobra.Command{}, peer, resolve.SelfTarget)
+		tabID, workerID, ok := resolveCompletionTab(t.Context(), &cobra.Command{}, peer, resolve.KindAgent, resolve.SelfTarget)
 		require.True(t, ok)
 		assert.Equal(t, "agent-1", tabID)
 		assert.Equal(t, "worker-A", workerID)
@@ -1051,7 +1051,7 @@ func TestResolveCompletionAgent_ReusesCanonicalTabAndWorkerID(t *testing.T) {
 		require.NoError(t, err)
 
 		for _, blank := range []string{"", "   ", "\t"} {
-			tabID, workerID, ok := resolveCompletionAgent(t.Context(), &cobra.Command{}, peer, blank)
+			tabID, workerID, ok := resolveCompletionTab(t.Context(), &cobra.Command{}, peer, resolve.KindAgent, blank)
 			assert.False(t, ok, "blank=%q must return ok=false", blank)
 			assert.Empty(t, tabID)
 			assert.Empty(t, workerID)

@@ -29,7 +29,7 @@ import type { GoalSurface } from '~/stores/chatGoal'
 
 import type { LandingRefillPages, ViewportHistoryIntent } from '~/stores/chatTypes'
 import type { ChatHistoryPosition } from '~/stores/navigationHistory.types'
-import type { AgentRestartAction, ArtifactViewMode } from '~/stores/tab.types'
+import type { AgentRestartAction, ArtifactViewMode, StartupCloseAction } from '~/stores/tab.types'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
 import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
@@ -224,8 +224,10 @@ export interface AgentLifecycleProps {
    * interactive during STARTING so the user can type ahead.
    */
   agentStatus?: AgentStatus | undefined
-  /** Error text from the backend's AgentStatusChange.startup_error. */
   restartAction?: AgentRestartAction | undefined
+  /** Closes the tab from the startup-error panel. Absent when the tab cannot be closed. */
+  closeAction?: StartupCloseAction | undefined
+  /** Error text from the backend's AgentStatusChange.startup_error. */
   startupError?: string | undefined
   /** Phase label from AgentStatusChange.startup_message while STARTING (e.g. "Checking Git status…"). */
   startupMessage?: string | undefined
@@ -1791,6 +1793,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     props.agentLifecycle?.startupMessage,
     props.agentLifecycle?.startupError,
     !!props.agentLifecycle?.restartAction,
+    !!props.agentLifecycle?.closeAction,
     Boolean(props.agentLifecycle?.onOpenStartupPrompt),
   ], restickAfterCommit))
 
@@ -2093,6 +2096,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                   <Match when={props.agentLifecycle?.agentStatus === AgentStatus.STARTING || props.agentLifecycle?.agentStatus === AgentStatus.STARTUP_FAILED}>
                     <AgentStartupBanner
                       restartAction={props.agentLifecycle?.restartAction}
+                      closeAction={props.agentLifecycle?.closeAction}
                       status={props.agentLifecycle?.agentStatus}
                       providerLabel={props.agentLifecycle?.providerLabel}
                       startupError={props.agentLifecycle?.startupError}
@@ -2451,6 +2455,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                     */}
                         <AgentStartupBanner
                           restartAction={props.agentLifecycle?.restartAction}
+                          closeAction={props.agentLifecycle?.closeAction}
                           status={props.agentLifecycle?.agentStatus}
                           providerLabel={props.agentLifecycle?.providerLabel}
                           startupError={props.agentLifecycle?.startupError}

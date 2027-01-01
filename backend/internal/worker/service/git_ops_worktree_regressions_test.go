@@ -950,7 +950,7 @@ func TestSelectedWorktreeRejectsCaseSiblingTrackingRepository(t *testing.T) {
 	require.Empty(t, result.WorktreeID)
 
 	createAgentForPath(t, svc, "selected", info.TopLevel)
-	review, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("selected")}, svc.RegisteredBy(), false)
+	review, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("selected")}, svc.RegisteredBy(), closeReviewOptions{})
 	require.NoError(t, err)
 	require.Len(t, review.GetCheckouts(), 1)
 	require.Empty(t, review.GetCheckouts()[0].GetWorktreeId())

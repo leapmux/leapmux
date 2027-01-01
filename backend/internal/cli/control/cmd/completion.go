@@ -282,13 +282,22 @@ func withCompletionAgent(
 	agentArg string,
 	fn func(ctx context.Context, c control.Peer, tabID, workerID string) []string,
 ) ([]string, cobra.ShellCompDirective) {
+	return withCompletionTab(cmd, resolve.KindAgent, agentArg, fn)
+}
+
+func withCompletionTab(
+	cmd *cobra.Command,
+	kind resolve.Kind,
+	tabArg string,
+	fn func(ctx context.Context, c control.Peer, tabID, workerID string) []string,
+) ([]string, cobra.ShellCompDirective) {
 	c, err := controlClientForCompletion(cmd)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	ctx, cancel := completionContext(cmd)
 	defer cancel()
-	tabID, workerID, ok := resolveCompletionAgent(ctx, cmd, c, agentArg)
+	tabID, workerID, ok := resolveCompletionTab(ctx, cmd, c, kind, tabArg)
 	if !ok {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
@@ -400,19 +409,34 @@ func completionGitDir(cmd *cobra.Command, c control.Peer, workerID string) strin
 
 func completeWorkerShells(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
 	return withCompletionWorkerArgs(cmd, args, func(ctx context.Context, c control.Peer, workerID string) []string {
-		var resp leapmuxv1.ListAvailableShellsResponse
-		if err := callInnerRPC(ctx, c, workerID, leapmuxv1connect.WorkerTerminalServiceListAvailableShellsProcedure, &leapmuxv1.ListAvailableShellsRequest{}, &resp); err != nil {
-			return nil
-		}
-		var out []string
-		for _, sh := range resp.GetShells() {
-			clean := termsanitize.SingleLine(sh)
-			if clean != "" && strings.HasPrefix(clean, word) {
-				out = append(out, formatCompletionCandidate(clean, ""))
-			}
-		}
-		return out
+		return shellCandidates(ctx, c, workerID, word)
 	})
+}
+
+// completeTerminalShellFlag lists the shells of the Worker that hosts the
+// terminal argument, which can differ from the Worker of the calling tab.
+func completeTerminalShellFlag(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
+	if len(args) == 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return withCompletionTab(cmd, resolve.KindTerminal, args[0], func(ctx context.Context, c control.Peer, _, workerID string) []string {
+		return shellCandidates(ctx, c, workerID, word)
+	})
+}
+
+func shellCandidates(ctx context.Context, c control.Peer, workerID, word string) []string {
+	var resp leapmuxv1.ListAvailableShellsResponse
+	if err := callInnerRPC(ctx, c, workerID, leapmuxv1connect.WorkerTerminalServiceListAvailableShellsProcedure, &leapmuxv1.ListAvailableShellsRequest{}, &resp); err != nil {
+		return nil
+	}
+	var out []string
+	for _, sh := range resp.GetShells() {
+		clean := termsanitize.SingleLine(sh)
+		if clean != "" && strings.HasPrefix(clean, word) {
+			out = append(out, formatCompletionCandidate(clean, ""))
+		}
+	}
+	return out
 }
 
 // Filter against every local name before matching the shell prefix.
@@ -543,11 +567,11 @@ func completeWorktrees(cmd *cobra.Command, word string, selectors bool) ([]strin
 	})
 }
 
-func resolveCompletionAgent(ctx context.Context, cmd *cobra.Command, c control.Peer, agentArg string) (tabID, workerID string, ok bool) {
-	if strings.TrimSpace(agentArg) == "" {
+func resolveCompletionTab(ctx context.Context, cmd *cobra.Command, c control.Peer, kind resolve.Kind, tabArg string) (tabID, workerID string, ok bool) {
+	if strings.TrimSpace(tabArg) == "" {
 		return "", "", false
 	}
-	got, err := newCompletionSession(ctx, cmd, nil, c).resolveTab(resolve.KindAgent, agentArg, resolve.Need{WorkerID: true})
+	got, err := newCompletionSession(ctx, cmd, nil, c).resolveTab(kind, tabArg, resolve.Need{WorkerID: true})
 	if err != nil || got.WorkerID == "" {
 		return "", "", false
 	}

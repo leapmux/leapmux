@@ -238,6 +238,34 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
       setLoading: props.setNewShellLoading,
     })
 
+  /**
+   * Start a shell in a terminal whose shell exited or never started. `shell`
+   * replaces the shell of the terminal; without it, the same one starts.
+   */
+  const restartTerminal = async (terminalId: string, shell?: string) => {
+    const tab = view.getTerminalTab(terminalId)
+    if (!tab || !props.isActiveWorkspaceMutatable() || props.isQuakeTerminal(terminalId) || restartInflight.has(terminalId))
+      return
+    if (tab.status !== TerminalStatus.EXITED && tab.status !== TerminalStatus.STARTUP_FAILED)
+      return
+    try {
+      await restartInflight.run(terminalId, async () => {
+        await workerTerminal.restartTerminal(tab.workerId ?? '', {
+          terminalId,
+          cols: tab.cols ?? DEFAULT_TERMINAL_COLS,
+          rows: tab.rows ?? DEFAULT_TERMINAL_ROWS,
+          ...(shell === undefined
+            ? {}
+            : { shell }),
+        })
+      })
+      props.onDirectInput?.(tab)
+    }
+    catch (err) {
+      showWarnToast('Failed to restart terminal', err)
+    }
+  }
+
   const handleTerminalInput = async (terminalId: string, data: Uint8Array, meta?: { fromUser?: boolean }) => {
     if (!props.isActiveWorkspaceMutatable())
       return
@@ -267,22 +295,8 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
         return
       if (restartInflight.has(terminalId))
         return
-      if (data[0] === ENTER_KEY_CR) {
-        try {
-          await restartInflight.run(terminalId, async () => {
-            await workerTerminal.restartTerminal(tab.workerId ?? '', {
-              terminalId,
-              cols: tab.cols ?? DEFAULT_TERMINAL_COLS,
-              rows: tab.rows ?? DEFAULT_TERMINAL_ROWS,
-            })
-          })
-          props.onDirectInput?.(tab)
-        }
-        catch (err) {
-          showWarnToast('Failed to restart terminal', err)
-        }
-        return
-      }
+      if (data[0] === ENTER_KEY_CR)
+        return restartTerminal(terminalId)
       if (data[0] === CTRL_D_EOT) {
         try {
           await props.onCloseExitedTab(tab)
@@ -434,6 +448,7 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     // Signals
     availableShells,
     defaultShell,
+    restartTerminal,
 
     // Handlers
     handleOpenTerminal,

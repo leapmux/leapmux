@@ -1,4 +1,5 @@
 import type { Component, JSX } from 'solid-js'
+import type { StartupCloseAction } from '~/stores/tab.types'
 import { Show } from 'solid-js'
 import { Spinner } from '~/components/common/Spinner'
 import * as styles from './StartupPanel.css'
@@ -35,6 +36,20 @@ export const StartupBody: Component<{
       <div class={styles.startupActions}>{props.children}</div>
     </Show>
   </div>
+)
+
+/**
+ * Closes a tab that failed to start. The close asks about the worktree of the
+ * tab, which a failed start keeps.
+ */
+export const StartupCloseButton: Component<{ action: StartupCloseAction | undefined }> = props => (
+  <Show when={props.action}>
+    {action => (
+      <button type="button" class="outline" disabled={action().disabled} onClick={() => action().run()}>
+        Close Tab
+      </button>
+    )}
+  </Show>
 )
 
 /**

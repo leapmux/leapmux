@@ -467,6 +467,13 @@ export interface AgentRestartAction {
   run: () => void
 }
 
+/** Closes a tab from the panel that reports its failed start. */
+export interface StartupCloseAction {
+  /** Whether the tab closes already. */
+  disabled: boolean
+  run: () => void
+}
+
 export interface SidebarTabRevealRequest {
   expectedWorktreeBranch?: string | undefined
   workspaceId: string

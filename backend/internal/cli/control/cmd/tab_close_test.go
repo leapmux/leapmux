@@ -54,6 +54,8 @@ type childCloseWorker struct {
 	privateReqs     []*leapmuxv1.WatchWorkerPrivateEventsRequest
 	pushRequests    []*leapmuxv1.PushBranchRequest
 	pushResp        *leapmuxv1.PushBranchResponse
+	preparePushReqs []*leapmuxv1.PrepareReviewedPushRequest
+	preparePushResp *leapmuxv1.PrepareReviewedPushResponse
 	removeReqs      []*leapmuxv1.RemoveReviewedWorktreeRequest
 	removeResp      *leapmuxv1.RemoveReviewedWorktreeResponse
 	beforePushReply func()
@@ -122,6 +124,19 @@ func (w *childCloseWorker) DispatchWith(ctx context.Context, _ channel.Caller, r
 		writeProtoResponse(rw, resp)
 	case leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure:
 		writeProtoResponse(rw, &leapmuxv1.InspectTerminalProcessesResponse{})
+	case leapmuxv1connect.WorkerGitServicePrepareReviewedPushProcedure:
+		var in leapmuxv1.PrepareReviewedPushRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		w.mu.Lock()
+		w.preparePushReqs = append(w.preparePushReqs, &in)
+		resp := w.preparePushResp
+		w.mu.Unlock()
+		if resp == nil {
+			resp = &leapmuxv1.PrepareReviewedPushResponse{Push: &leapmuxv1.TabCloseReviewedPush{
+				SelectionId: "sel-push-" + in.GetCheckoutPath(), WorkingDir: in.GetWorkingDir(),
+			}}
+		}
+		writeProtoResponse(rw, resp)
 	case leapmuxv1connect.WorkerGitServicePushBranchProcedure:
 		var in leapmuxv1.PushBranchRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
@@ -195,10 +210,7 @@ func singleCheckoutInspectionFixture(legacy *leapmuxv1.InspectLastTabCloseRespon
 				checkout.RemovalSelectionId = "sel-remove-" + path
 			}
 			if legacy.GetGitState().GetCanPush() {
-				checkout.ReviewedPush = &leapmuxv1.TabCloseReviewedPush{
-					SelectionId: "sel-push-" + path,
-					WorkingDir:  path,
-				}
+				checkout.PushWorkingDir = path
 			}
 		}
 		response.Checkouts = []*leapmuxv1.TabCloseCheckoutReview{checkout}
@@ -1334,10 +1346,10 @@ func TestTabCloseSinglePushRequiresACompleteCheckoutReview(t *testing.T) {
 			Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: checkout, GitState: pushable}},
 			Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
 				Tabs: []*leapmuxv1.TabIdent{ident}, CheckoutPath: checkout,
-				Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH,
-				Disposition:  disposition,
-				GitState:     pushable,
-				ReviewedPush: &leapmuxv1.TabCloseReviewedPush{SelectionId: "sel-push-1", WorkingDir: checkout},
+				Target:      leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH,
+				Disposition: disposition,
+				GitState:    pushable,
+				BranchName:  "feature", HeadSha: "abc123", PushWorkingDir: checkout,
 			}},
 		}
 	}
@@ -1383,8 +1395,27 @@ func TestTabCloseSinglePushRequiresACompleteCheckoutReview(t *testing.T) {
 		assert.Equal(t, "confirmed", data["worktree_push"])
 		require.Len(t, worker.recordedPushes(), 1)
 		assert.Equal(t, checkout, worker.recordedPushes()[0].GetWorkingDir())
-		assert.Equal(t, "sel-push-1", worker.recordedPushes()[0].GetReviewedPushSelectionId())
+		assert.Equal(t, "sel-push-"+checkout, worker.recordedPushes()[0].GetReviewedPushSelectionId())
+		require.Len(t, worker.preparePushReqs, 1)
+		assert.True(t, proto.Equal(&leapmuxv1.PrepareReviewedPushRequest{
+			WorkingDir: checkout, CheckoutPath: checkout, BranchName: "feature", HeadSha: "abc123",
+		}, worker.preparePushReqs[0]), "the Worker checks the push against the reviewed commit")
 		assert.Equal(t, []string{tab}, worker.closed())
+	})
+
+	t.Run("a push that the Worker cannot prepare aborts before the push and the close", func(t *testing.T) {
+		worker := &childCloseWorker{
+			inspectBatchResp: review(leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED),
+			preparePushResp:  &leapmuxv1.PrepareReviewedPushResponse{UnavailableReason: "the Worker could not verify Push access"},
+		}
+		hub := start(t, worker)
+
+		failure := runControl(t, args...).requireFailure(t, cli.CodeUsage)
+
+		assert.Contains(t, failure.Message, "could not verify Push access")
+		assert.Empty(t, worker.recordedPushes())
+		assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
+		assert.Empty(t, worker.closed())
 	})
 
 	t.Run("a refused reviewed push aborts before close", func(t *testing.T) {

@@ -450,7 +450,9 @@ func closeTabOnWorker(s *session, w workerCall, lc *layoutCall, got tabTarget, t
 		review    *leapmuxv1.InspectTabsCloseResponse
 		reviewErr error
 		checkout  *leapmuxv1.TabCloseCheckoutReview
-		err       error
+		// reviewedPush is set when the close pushes first.
+		reviewedPush *leapmuxv1.TabCloseReviewedPush
+		err          error
 	)
 	incomplete := func(review *leapmuxv1.InspectTabsCloseResponse) bool {
 		return slices.ContainsFunc(review.GetItems(), func(item *leapmuxv1.TabCloseInspection) bool {
@@ -487,13 +489,9 @@ func closeTabOnWorker(s *session, w workerCall, lc *layoutCall, got tabTarget, t
 			return nil, cli.Usagef("cannot push: %s", pushBlockedReason(decision)).
 				WithHint("the requested Git push did not run")
 		}
-		if checkout.GetReviewedPush().GetSelectionId() == "" {
-			reason := strings.TrimSpace(checkout.GetReviewedPushUnavailableReason())
-			if reason == "" {
-				reason = "the Worker could not prepare a reviewed push selection"
-			}
-			return nil, cli.Usagef("cannot push: %s", reason).
-				WithHint("the requested Git push did not run")
+		reviewedPush, err = prepareReviewedPush(callWorker, checkout)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -524,15 +522,10 @@ func closeTabOnWorker(s *session, w workerCall, lc *layoutCall, got tabTarget, t
 			if err := checkCloseBeforePush(s, got, topology); err != nil {
 				return nil, err
 			}
-			reviewedPush := checkout.GetReviewedPush()
-			pushDir := reviewedPush.GetWorkingDir()
-			if pushDir == "" {
-				pushDir = checkout.GetCheckoutPath()
-			}
 			selectionID := reviewedPush.GetSelectionId()
 			var pushResp leapmuxv1.PushBranchResponse
 			if err := callWorker(leapmuxv1connect.WorkerGitServicePushBranchProcedure, &leapmuxv1.PushBranchRequest{
-				WorkingDir:              pushDir,
+				WorkingDir:              reviewedPush.GetWorkingDir(),
 				ReviewedPushSelectionId: &selectionID,
 			}, &pushResp); err != nil {
 				return nil, cli.FromError(err).WithHint("the requested Git push could not be confirmed. Check the remote before retrying")
@@ -676,6 +669,34 @@ func closeTabOnWorker(s *session, w workerCall, lc *layoutCall, got tabTarget, t
 		out.Status = "partial_failure"
 	}
 	return out, nil
+}
+
+// prepareReviewedPush asks the Worker to verify the push of a reviewed
+// checkout. The Worker contacts the remote, and changes nothing there.
+func prepareReviewedPush(callWorker func(method string, in, out proto.Message) error, checkout *leapmuxv1.TabCloseCheckoutReview) (*leapmuxv1.TabCloseReviewedPush, error) {
+	refused := func(reason string) error {
+		reason = strings.TrimSpace(reason)
+		if reason == "" {
+			reason = "the Worker could not prepare a reviewed push selection"
+		}
+		return cli.Usagef("cannot push: %s", reason).WithHint("the requested Git push did not run")
+	}
+	if checkout.GetPushWorkingDir() == "" {
+		return nil, refused(checkout.GetPushUnavailableReason())
+	}
+	var prepared leapmuxv1.PrepareReviewedPushResponse
+	if err := callWorker(leapmuxv1connect.WorkerGitServicePrepareReviewedPushProcedure, &leapmuxv1.PrepareReviewedPushRequest{
+		WorkingDir:   checkout.GetPushWorkingDir(),
+		CheckoutPath: checkout.GetCheckoutPath(),
+		BranchName:   checkout.GetBranchName(),
+		HeadSha:      checkout.GetHeadSha(),
+	}, &prepared); err != nil {
+		return nil, cli.FromError(err).WithHint("the requested Git push did not run")
+	}
+	if prepared.GetPush().GetSelectionId() == "" {
+		return nil, refused(prepared.GetUnavailableReason())
+	}
+	return prepared.GetPush(), nil
 }
 
 // singleCloseCheckout requires an explicit choice for every checkout with a

@@ -757,6 +757,24 @@ describe('useTerminalOperations.handleterminalinput', () => {
     })
   })
 
+  it('restarts a terminal that failed to start, with the same shell or a chosen one', async () => {
+    const { ops } = setup(TerminalStatus.STARTUP_FAILED)
+    await ops.restartTerminal('tid-1')
+    await ops.restartTerminal('tid-1', '/bin/bash')
+    expect(restartTerminalMock.mock.calls.map(([, request]) => request)).toEqual([
+      { terminalId: 'tid-1', cols: 100, rows: 30 },
+      { terminalId: 'tid-1', cols: 100, rows: 30, shell: '/bin/bash' },
+    ])
+  })
+
+  it('restarts neither a running, an archived, a quake, nor an unknown terminal', async () => {
+    await setup(TerminalStatus.READY).ops.restartTerminal('tid-1')
+    await setup(TerminalStatus.STARTUP_FAILED, {}, false).ops.restartTerminal('tid-1')
+    await setup(TerminalStatus.STARTUP_FAILED, {}, true, () => true).ops.restartTerminal('tid-1')
+    await setup(TerminalStatus.STARTUP_FAILED).ops.restartTerminal('unknown')
+    expect(restartTerminalMock).not.toHaveBeenCalled()
+  })
+
   /**
    * A COMPANION terminal has no restart contract: its shell exiting ends it,
    * and the next open of the panel spawns a fresh one.

@@ -62,6 +62,24 @@ func (selection reviewedPushSelection) matchesReviewPath(dir string) bool {
 	return dir == selection.workingDir
 }
 
+// prepareRequestedPush prepares the push that the user opened in a close
+// review. It refuses a checkout that changed after that review.
+func (svc *Service) prepareRequestedPush(ctx context.Context, owner userid.UserID, request *leapmuxv1.PrepareReviewedPushRequest) (*leapmuxv1.TabCloseReviewedPush, error) {
+	workingDir := request.GetWorkingDir()
+	allowed, err := svc.userOwnsLiveTabInDir(ctx, owner, workingDir)
+	if err != nil || !allowed {
+		return nil, errors.New("a live tab in the exact working directory is required to push")
+	}
+	info, err := queryGitPathInfo(ctx, workingDir)
+	if err != nil {
+		return nil, errors.New("the Worker could not read the checkout. Review it again")
+	}
+	if info.TopLevel != request.GetCheckoutPath() || info.BranchName != request.GetBranchName() || info.HeadSHA != request.GetHeadSha() {
+		return nil, errors.New("the checkout changed after the review. Review it again")
+	}
+	return svc.prepareReviewedPush(ctx, owner, workingDir, info)
+}
+
 func (svc *Service) prepareReviewedPush(ctx context.Context, owner userid.UserID, workingDir string, info *gitPathInfo) (*leapmuxv1.TabCloseReviewedPush, error) {
 	guards, err := guardDirectories(info.TopLevel, info.GitDir, info.CommonDir)
 	if err != nil {

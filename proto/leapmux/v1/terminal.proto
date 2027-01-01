@@ -112,7 +112,7 @@ message OpenTerminalResponse {
   string working_dir = 6; // The folder of the terminal, as the Worker resolved it.
 }
 
-// RestartTerminalRequest starts a new shell in the same tab with the same
+// RestartTerminalRequest starts a new shell process in the same tab with the same
 // working directory and retained screen. The Worker mints fresh control credentials.
 message RestartTerminalRequest {
   string terminal_id = 1;
@@ -123,6 +123,9 @@ message RestartTerminalRequest {
   string replace_shell_instance_id = 4;
   // The new shell evaluates this command once after its startup files.
   string initial_command = 5;
+  // The shell to start. The terminal keeps it for later restarts. Empty starts
+  // the shell that the terminal had.
+  string shell = 6;
 }
 
 message RestartTerminalResponse {}

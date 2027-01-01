@@ -236,14 +236,26 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     return false
   }
 
-  const addClosingTabKey = (key: string) =>
+  // Two closes can hold one tab: its own, and the close of its parent. The tab
+  // stays marked until the last one releases it.
+  const closingHolds = new Map<string, number>()
+  const addClosingTabKey = (key: string) => {
+    closingHolds.set(key, (closingHolds.get(key) ?? 0) + 1)
     setClosingTabKeys(prev => new Set([...prev, key]))
-  const removeClosingTabKey = (key: string) =>
+  }
+  const removeClosingTabKey = (key: string) => {
+    const holds = (closingHolds.get(key) ?? 0) - 1
+    if (holds > 0) {
+      closingHolds.set(key, holds)
+      return
+    }
+    closingHolds.delete(key)
     setClosingTabKeys((prev) => {
       const next = new Set(prev)
       next.delete(key)
       return next
     })
+  }
 
   const visibleAgentIds = createMemo<ReadonlySet<string>>(() => {
     const activeWs = getActiveWorkspaceId() ?? null

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"container/list"
 	"context"
 	"crypto/sha256"
@@ -358,7 +359,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// ResolveDefaultShell() call, which is a real bug we'd rather
 			// surface as a clear STARTUP_FAILED than mask by silently
 			// swapping in a different shell.
-			shell := dbTerm.Shell
+			shell := cmp.Or(r.GetShell(), dbTerm.Shell)
 			if shell == "" {
 				sendFailedPrecondition(sender, "terminal has no shell to restart")
 				return
@@ -428,6 +429,16 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				if err != nil {
 					svc.TerminalStartup.abandon(startupHandle)
 					sendFailedPrecondition(sender, fmt.Sprintf("stop the previous shell: %v", err))
+					return
+				}
+			}
+			// Save the choice before the start, so that a start that fails is
+			// tried again with the shell that the user chose last.
+			if shell != live.Shell {
+				if err := svc.Queries.SetTerminalShell(bgCtx(), db.SetTerminalShellParams{ID: terminalID, Shell: shell}); err != nil {
+					svc.TerminalStartup.abandon(startupHandle)
+					slog.Error("failed to save the shell of a restarted terminal", "terminal_id", terminalID, "error", err)
+					sendInternalError(sender, "failed to save the chosen shell")
 					return
 				}
 			}

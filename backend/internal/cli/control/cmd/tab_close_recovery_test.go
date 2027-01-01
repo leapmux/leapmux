@@ -105,12 +105,12 @@ func TestTabCloseSingleRequiresPreparedSelectionForPushAndDiscard(t *testing.T) 
 		inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
 			Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: checkout}},
 			Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
-				Tabs:                          []*leapmuxv1.TabIdent{ident},
-				CheckoutPath:                  checkout,
-				Target:                        leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
-				Disposition:                   leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
-				GitState:                      &leapmuxv1.BranchGitState{CanPush: true, OriginExists: true, HasUncommittedChanges: true},
-				ReviewedPushUnavailableReason: "remote push target could not be verified",
+				Tabs:                  []*leapmuxv1.TabIdent{ident},
+				CheckoutPath:          checkout,
+				Target:                leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+				Disposition:           leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+				GitState:              &leapmuxv1.BranchGitState{CanPush: true, OriginExists: true, HasUncommittedChanges: true},
+				PushUnavailableReason: "remote push target could not be verified",
 			}},
 		},
 	}

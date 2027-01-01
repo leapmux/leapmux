@@ -5,6 +5,7 @@ import type { Tab } from '~/stores/tab.types'
 import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
+import { BusyLabel } from '~/components/common/BusyLabel'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Dialog } from '~/components/common/Dialog'
 import { CheckoutRefIcons } from '~/components/common/EntityRef'
@@ -31,6 +32,9 @@ export interface CloseCheckout {
   review: TabCloseCheckoutReview
 }
 
+/** The push that the Worker verified against the remote, or why it cannot run. */
+export type PreparedPush = { push: TabCloseReviewedPush } | { unavailableReason: string }
+
 export function closeCheckoutKey(row: CloseCheckout): string {
   return JSON.stringify([row.workerId, row.review.checkoutPath, row.review.branchName])
 }
@@ -56,6 +60,8 @@ interface CloseTabTreeDialogProps {
   onCancel: () => void
   onMove?: (() => void) | undefined
   onCloseTabs: (deletions: ReadonlySet<string>) => Promise<string | undefined>
+  /** Checks the push against the remote, which can take seconds. */
+  onPreparePush: (row: CloseCheckout) => Promise<PreparedPush>
   onPush: (row: CloseCheckout, push: TabCloseReviewedPush) => Promise<string>
 }
 
@@ -73,28 +79,43 @@ interface CheckoutReviewCardProps {
   row: CloseCheckout
   label: string
   selectedToken: string | undefined
-  pushOpen: boolean
   pending: boolean
   onSelectWorktreeChoice: (choice: 'keep' | 'delete') => void
-  onOpenPush: () => void
-  onPush: (selection: TabCloseReviewedPush) => void
+  onPreparePush: () => Promise<PreparedPush>
+  onPush: (selection: TabCloseReviewedPush) => Promise<void>
 }
 
 const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
   const headingId = `close-checkout-heading-${createUniqueId()}`
   const review = () => props.row.review
-  const reviewed = () => {
-    const selection = review().reviewedPush
-    return selection?.selectionId ? selection : undefined
+  // A new review makes a new card, so a push prepared for an older review never
+  // reaches the new one.
+  const [preparing, setPreparing] = createSignal(false)
+  const [prepared, setPrepared] = createSignal<PreparedPush>()
+  const preparedPush = () => {
+    const result = prepared()
+    return result && 'push' in result ? result.push : undefined
   }
   const pushUnavailableReason = () => {
-    const reason = review().reviewedPushUnavailableReason
-    if (reason)
-      return reason
-    // A selection without a token identifies no reviewed commit.
-    return review().reviewedPush?.selectionId === ''
-      ? 'Review the commit and Push destination again before pushing.'
-      : undefined
+    const result = prepared()
+    return result && 'unavailableReason' in result
+      ? result.unavailableReason
+      : review().pushUnavailableReason
+  }
+  const preparePush = async () => {
+    setPreparing(true)
+    setPrepared(undefined)
+    try {
+      setPrepared(await props.onPreparePush())
+    }
+    finally {
+      setPreparing(false)
+    }
+  }
+  const push = async (selection: TabCloseReviewedPush) => {
+    await props.onPush(selection)
+    // The Worker accepts a selection once.
+    setPrepared(undefined)
   }
   const worktree = () => review().target === LastTabCloseTarget.WORKTREE
   const inUse = () => review().disposition === TabCloseCheckoutDisposition.STILL_IN_USE
@@ -210,20 +231,28 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
           {note => <p class={styles.note}>{note()}</p>}
         </Show>
       </Show>
-      <Show when={review().target === LastTabCloseTarget.BRANCH && !inUse() && (review().disposition === TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED || reviewed())}>
+      <Show when={review().target === LastTabCloseTarget.BRANCH && !inUse() && (review().disposition === TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED || Boolean(review().pushWorkingDir))}>
         <p class={styles.note}>Keep files</p>
       </Show>
-      <Show when={!reviewed() && pushUnavailableReason()}>
+      <Show when={pushUnavailableReason()}>
         {reason => <p class={styles.note}>{reason()}</p>}
       </Show>
-      <Show when={reviewed()} keyed>
+      <Show when={review().pushWorkingDir && !preparedPush()}>
+        <button
+          type="button"
+          class="outline"
+          aria-label={preparing()
+            ? 'Checking Push'
+            : undefined}
+          disabled={props.pending || preparing()}
+          onClick={() => void preparePush()}
+        >
+          <BusyLabel busy={preparing()}>Push Reviewed Commits…</BusyLabel>
+        </button>
+      </Show>
+      <Show when={preparedPush()} keyed>
         {selection => (
-          <Show
-            when={props.pushOpen}
-            fallback={(
-              <button type="button" class="outline" disabled={props.pending} onClick={() => props.onOpenPush()}>Push Reviewed Commits…</button>
-            )}
-          >
+          <>
             <p class={styles.path}>
               Push
               {' '}
@@ -239,8 +268,8 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
               {' '}
               {selection.destinationRef}
             </p>
-            <button type="button" class="outline" disabled={props.pending} onClick={() => props.onPush(selection)}>Push Commit</button>
-          </Show>
+            <button type="button" class="outline" disabled={props.pending} onClick={() => void push(selection)}>Push Commit</button>
+          </>
         )}
       </Show>
     </section>
@@ -251,7 +280,6 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
   const [selected, setSelected] = createSignal(new Map<string, string>())
   const [pending, setPending] = createSignal(false)
   const [message, setMessage] = createSignal('')
-  const [pushRow, setPushRow] = createSignal<string>()
   const selectedRows = createMemo(() => props.review.checkouts.filter((row) => {
     const token = row.review.removalSelectionId
     return token && selected().get(closeCheckoutKey(row)) === token
@@ -324,7 +352,6 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
         next.delete(closeCheckoutKey(row))
         return next
       })
-      setPushRow(undefined)
     }
     catch (err) {
       setMessage(formatErrorMessage(err, 'Could not push the reviewed commit.'))
@@ -385,7 +412,6 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
                       row={row}
                       label={checkoutLabel(row)}
                       selectedToken={selected().get(key)}
-                      pushOpen={pushRow() === key}
                       pending={pending()}
                       onSelectWorktreeChoice={(choice) => {
                         const replacement = new Map(selected())
@@ -395,8 +421,8 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
                           replacement.delete(key)
                         setSelected(replacement)
                       }}
-                      onOpenPush={() => setPushRow(key)}
-                      onPush={selection => void push(row, selection)}
+                      onPreparePush={() => props.onPreparePush(row)}
+                      onPush={selection => push(row, selection)}
                     />
                   )
                 }}
