@@ -1,6 +1,6 @@
 ---
 name: leapmux-artifacts
-description: Find, read, and download existing LeapMux artifacts and groups across Workers. Create, publish, and revise standalone documents (plans, design docs, reports), images (screenshots, SVG diagrams, PDFs, charts), interactive HTML (UI mockups, visualizations, animations), data tables, and downloadable files. Use when given an artifact ID, group ID, or exact version to retrieve, or when asked to write, show, or update one of these results. Check `$LEAPMUX_CONTROL_SOCK` before publishing. If unset, use ordinary Markdown or files in your working folder for new output. Do not use for a small diagram or table inside a reply, which LeapMux renders from Markdown.
+description: Publish and revise plans, design docs, reports, UI mockups, screenshots, diagrams, PDFs, charts, interactive HTML, data tables, and downloadable files as LeapMux artifacts, and put related files, such as a plan with its mockups, into one artifact group. Find, read, and download artifacts and groups across Workers. Use when given an artifact ID, group ID, or exact version to retrieve, when asked to write, show, or update one of these results, and before the first `leapmux artifact` command of a task. Check `$LEAPMUX_CONTROL_SOCK` before publishing. If unset, use ordinary Markdown or files in your working folder for new output. Do not use for a small diagram or table inside a reply, which LeapMux renders from Markdown.
 user-invocable: true
 argument-hint: "<artifact or group to retrieve, document, mockup, report, image, or file to publish or revise>"
 ---
@@ -22,15 +22,20 @@ test -n "$LEAPMUX_CONTROL_SOCK" && echo "in-leapmux-tab"
 
 ## 2. Choose the form
 
+Count the files first. **Two or more files that belong together are one [artifact group](#4-publish), and never separate artifacts.** The user then gets one card, steps through the files in one tab, and finds them together later. Typical groups:
+
+- A plan and its mockups
+- The mockups of several views, a before-and-after pair, or the options of one question
+- The screenshots and the report of one test run
+
 | The user wants | Do this |
 |---|---|
 | A diagram, a table, or a comparison inside the reply | Write it in the reply as Markdown: a `mermaid`, `carousel`, or `csv` block, or a table. The user can turn it into an artifact. The **leapmux** skill has each form. |
-| A plan, a design document, or a report | Write a `.md` file, and publish it |
-| A UI mockup | Write one self-contained `.html` file, publish it, and show a screenshot of it. See [section 3](#3-make-a-ui-mockup). |
+| A plan, a design document, or a report | Write a `.md` file, and publish it. With mockups or other files, publish all of them as one group. |
+| A UI mockup | Write one self-contained `.html` file for each view and state, publish them, and show a screenshot of each. See [section 3](#3-make-a-ui-mockup). |
 | An animation, an interactive chart, or a report with its own layout | Write one self-contained `.html` file, and publish it |
 | A screenshot, an image, an SVG, or a PDF | Publish the file |
 | A data table, or a file to download | Publish the `.csv`, the `.tsv`, or any other file |
-| Two or more related files, such as the screenshots and the report of one test run | Publish them as one [artifact group](#4-publish) |
 | A capture of a page in a browser tab | `leapmux browser screenshot --publish`, or `leapmux browser report --publish` |
 
 Publish each plan and each report that you write for the user, also when you saved it as a file in your working folder. Do not publish a file that is part of the project, such as a README or a docs page, unless the user asks.
@@ -46,7 +51,9 @@ A source can hold at most 10 MiB. Before you write HTML, read [references/artifa
 5. **Look at the screenshot.** Correct what is clipped, overlapping, or unreadable, and take the screenshot again.
 6. **Show the screenshot in the reply or the plan, together with the HTML.** Put a before-and-after pair, or several options, in a `carousel` block.
 
-When the design changes, update the HTML and the screenshot together.
+7. **Publish the HTML.** Publish several mockups, and a plan with its mockups, as one group.
+
+When the design changes, update the HTML and the screenshot together, and [revise](#5-revise) the same artifact or group.
 
 Read [UI mockups](references/artifact-authoring.md#ui-mockups) for the details of these steps, and run `leapmux guide browser` for the screenshot commands.
 
@@ -62,15 +69,22 @@ leapmux artifact publish "$LEAPMUX_DIR/tmp/login.png" --title 'Login screen' --j
 - **Scratch files:** write a source that the user does not need in your working folder under `$LEAPMUX_DIR/tmp/`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
 - **Links:** link files and lines as in a reply, such as `[src/auth.ts:42](src/auth.ts#L42)`. A relative path starts at your working directory.
 
-Publish two or more related files as one artifact group, with one command. The chat then shows one card for all of them, and the user steps through them in one tab:
+Publish two or more related files as one artifact group, with one command. Give a directory, or several files and directories:
 
 ```sh
 leapmux artifact group publish "$LEAPMUX_DIR/tmp/checkout" --title 'Checkout verification' \
   --summary 'Six screenshots, a report, and the timings' --json
+# A plan, and the HTML of its mockups without their screenshots.
+leapmux artifact group publish "$PLAN" "$MOCKUPS" --exclude '*.png' --title 'Login redesign: plan and mockups' --json
 ```
 
-- **Subgroups:** each directory inside the given one becomes a subgroup, such as `desktop/` and `mobile/`. Give the files short names, because the user sees them.
+- **Subgroups:** the content of a single directory goes directly into the group. Each other directory becomes a subgroup, such as `desktop/` and `mobile/`.
+- **Names:** the file name is the title of an HTML page and of an image, so `login-form-after.html` must tell the view and the state.
 - **What to leave out:** `--exclude '*.log'` skips the files that the user does not need.
+- **Files that come later:** add them with `group revise`, or as a subgroup with `--parent "$GROUP_ID" --path screenshots`.
+- **Artifacts that you published one by one:** move them into a group with all their versions. `leapmux artifact group publish --title 'Login redesign' --artifact <id> --artifact <id>=<path>` creates one, and `group revise "$GROUP_ID" --artifact <id>` adds to one.
+
+When several agents work on one result, let one of them publish. The others give it the paths of their files, so that the user gets one card and one history.
 
 Keep the full `artifactId` and `revisionId` from the JSON receipt. For a group, keep the `groupId` and the IDs of the files that another agent needs. Tell the user that the artifact exists only after the receipt arrives. When the command fails, put the useful content into the reply, and state the error.
 

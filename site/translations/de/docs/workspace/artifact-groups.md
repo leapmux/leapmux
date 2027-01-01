@@ -3,7 +3,7 @@ title: "Artefakt-Gruppen"
 description: "Bündeln Sie Screenshots, Berichte und Tabellen eines Agents in einer Gruppe: Galerie durchblättern, als ZIP-Datei herunterladen und Ordner veröffentlichen."
 type: docs
 weight: 12
-source_blob: 746bdeb6b7be52530ecd413f2475172ad96e201e
+source_blob: 26c38d32ca15abdd55a1508080b2ec05c66fb54b
 ---
 
 Eine **Artefakt-Gruppe** ist ein Ordner mit zusammengehörigen [Artefakten](/docs/workspace/artifacts/), zum Beispiel den Screenshots und dem Bericht eines Testlaufs. Sie kann Untergruppen enthalten, und jedes Artefakt darin behält seine eigenen Versionen.
@@ -69,6 +69,7 @@ Ein Agent verwendet diese Befehle während seines Durchgangs, und Sie können si
 Diese Optionen sind in einem Skript hilfreich:
 
 - **Dateien ausschließen:** Übergeben Sie `--exclude "*.log"`. LeapMux schließt `.git` immer aus.
+- **Einzeln veröffentlichte Artefakte gruppieren:** Übergeben Sie `--artifact <artifact>` für jedes Artefakt, mit oder ohne Ordner. Jedes Artefakt wird mit allen seinen Versionen in die Gruppe verschoben.
 - **Entfernte Dateien:** Ein Artefakt bleibt in der Gruppe, wenn seine Datei nicht mehr im Ordner vorhanden ist. Übergeben Sie `--prune`, um es aus der Gruppe zu entfernen.
 - **Eine Datei:** `leapmux artifact publish <file> --group <group>` fügt der Gruppe ein Artefakt hinzu.
 - **Keine Karte im Chat:** Übergeben Sie `--no-card`.

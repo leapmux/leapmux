@@ -173,6 +173,10 @@ message ArtifactRevisionView {
   ArtifactSource source = 2;
   // The current authorized transcript destination, if available.
   ArtifactOrigin origin = 3;
+  // Only in the reply to PublishArtifact that created an artifact outside a
+  // group: the other artifacts that the same tab published outside a group a
+  // short time ago, oldest first. The CLI suggests one group for them.
+  repeated string ungrouped_artifact_ids = 4;
 }
 message PublishArtifactRequest {
   string request_id = 1;

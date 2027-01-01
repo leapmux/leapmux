@@ -13,11 +13,13 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
@@ -274,10 +276,41 @@ func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.
 	if !launch.valid() {
 		return svc.runArtifactPublication(ctx, caller, req, svc.directArtifactPrincipal())
 	}
+	principal := svc.agentArtifactPrincipal(launch)
 	if launch.terminalID != "" {
-		return svc.runArtifactPublication(ctx, caller, req, svc.terminalArtifactPrincipal(launch))
+		principal = svc.terminalArtifactPrincipal(launch)
 	}
-	return svc.runArtifactPublication(ctx, caller, req, svc.agentArtifactPrincipal(launch))
+	view, err := svc.runArtifactPublication(ctx, caller, req, principal)
+	if err == nil && shouldForkRevision(req.GetBase(), req.GetFork()) && req.GetParentGroupId() == "" {
+		view.UngroupedArtifactIds = svc.recentUngroupedArtifacts(ctx, caller, launch, view.GetRevision().GetRef().GetArtifactId())
+	}
+	return view, err
+}
+
+const (
+	// ungroupedArtifactWindow is how long two artifacts of one tab count as one piece of work.
+	ungroupedArtifactWindow = 30 * time.Minute
+	// maxUngroupedArtifacts keeps the command that the CLI suggests readable.
+	maxUngroupedArtifacts = 20
+)
+
+// recentUngroupedArtifacts returns what the tab published outside a group a short time ago,
+// without the artifact exceptID. The publication is complete at this point, so a failed read
+// only leaves the suggestion out.
+func (svc *Service) recentUngroupedArtifacts(ctx context.Context, caller channel.Caller, launch artifactLaunch, exceptID string) []string {
+	ownerID, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return nil
+	}
+	ids, err := svc.Queries.ListUngroupedArtifactsOfTab(ctx, db.ListUngroupedArtifactsOfTabParams{
+		OwnerUserID: ownerID, Since: sqltime.NewSQLiteTime(svc.Clock.Now().Add(-ungroupedArtifactWindow)),
+		ExceptID: exceptID, AgentID: launch.agentID, TerminalID: launch.terminalID, RowLimit: maxUngroupedArtifacts,
+	})
+	if err != nil {
+		slog.Warn("could not read the recent artifacts of a tab", "tab_id", launch.tabID(), "error", err)
+		return nil
+	}
+	return ids
 }
 
 func (svc *Service) runArtifactPublication(

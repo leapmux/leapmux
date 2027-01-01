@@ -286,7 +286,7 @@ func TestArtifactCLIGroupPublishRefusesInvalidInputBeforeRPC(t *testing.T) {
 		args    []string
 		message string
 	}{
-		"no input":                     {[]string{"--title", "T"}, "specify the paths to publish or --manifest"},
+		"no input":                     {[]string{"--title", "T"}, "specify the paths to publish, --manifest, or --artifact"},
 		"an absent path":               {[]string{filepath.Join(good, "absent")}, "read group input"},
 		"a blank path":                 {[]string{" ", "--title", "T"}, "non-empty path"},
 		"an absent manifest":           {[]string{"--manifest", filepath.Join(good, "absent.json")}, "read manifest"},
@@ -331,6 +331,69 @@ func TestArtifactCLIGroupPublishRefusesInvalidInputBeforeRPC(t *testing.T) {
 		}
 	})
 	assert.Empty(t, w.calls, "every refusal happens before the first RPC")
+}
+
+// answerHeads gives each artifact ID the file name of its newest version.
+func (w *fakeGroupWorker) answerHeads(names map[string]string) {
+	w.setAnswer(leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure, answerRPC(func(req *leapmuxv1.ListArtifactRevisionsRequest) (proto.Message, error) {
+		id := req.GetAddress().GetRef().GetArtifactId()
+		name, exists := names[id]
+		if !exists {
+			return nil, connect.NewError(connect.CodeNotFound, "artifact not found")
+		}
+		return &leapmuxv1.ListArtifactRevisionsResponse{Revisions: []*leapmuxv1.ArtifactRevisionView{{Revision: &leapmuxv1.ArtifactRevision{
+			Ref: &leapmuxv1.ArtifactRef{ArtifactId: id, RevisionId: "r-" + id}, FileName: name,
+		}}}}, nil
+	}))
+}
+
+func TestArtifactCLIGroupMovesExistingArtifacts(t *testing.T) {
+	w := startGroupIPC(t)
+	w.answerHeads(map[string]string{"a1": "plan.md", "a2": "plan.md", "a3": ""})
+	root := writeTree(t, "shots", map[string]string{"cart.png": "x", "plan.md": "y"})
+	existing := func() map[string]string {
+		found := map[string]string{}
+		for _, item := range w.lastBatch(t).GetItems() {
+			if item.GetExistingArtifactId() != "" {
+				assert.Empty(t, item.GetSource())
+				found[item.GetRelativePath()] = item.GetExistingArtifactId()
+			}
+		}
+		return found
+	}
+
+	result := runControlText(t, "artifact", "group", "publish", "--title", "Design", "--artifact", "a1", "--artifact", "a2=mockups/login=1.html", "--artifact", "a3=notes")
+	require.Zero(t, result.Code, result.Stderr)
+	assert.Equal(t, map[string]string{"plan.md": "a1", "mockups/login=1.html": "a2", "notes": "a3"}, existing(), "only the first = ends the ID")
+
+	require.Zero(t, runControlText(t, "artifact", "group", "revise", "g1", filepath.Join(root, "cart.png"), "--artifact", "a1").Code)
+	assert.Equal(t, "g1", w.lastBatch(t).GetTargetGroupId())
+	assert.Equal(t, []string{"cart.png", "plan.md"}, itemPaths(w.lastBatch(t)))
+	require.Zero(t, runControlText(t, "artifact", "group", "revise", "g1", "--artifact", "a1").Code, "without a path, it is no change of the metadata")
+
+	before := len(w.batches)
+	manifest := filepath.Join(t.TempDir(), "group.json")
+	require.NoError(t, os.WriteFile(manifest, []byte(`{"items":[{"path":"a","existingArtifactId":"a1"}]}`), 0o600))
+	for name, tc := range map[string]struct {
+		args    []string
+		message string
+	}{
+		"two artifacts with one name":  {[]string{"--artifact", "a1", "--artifact", "a2"}, "--artifact a2=<path>"},
+		"a file with the same name":    {[]string{root, "--artifact", "a1"}, "a file and the artifact a1 have the same path"},
+		"an artifact without a name":   {[]string{"--artifact", "a3"}, "--artifact a3=<path>"},
+		"an absent artifact":           {[]string{"--artifact", "absent"}, "artifact not found"},
+		"no ID":                        {[]string{"--artifact", "=a.md"}, "needs an artifact ID"},
+		"an empty path":                {[]string{"--artifact", "a1="}, "needs an artifact ID"},
+		"a path that leaves the group": {[]string{"--artifact", "a1=../a.md"}, `must not contain ".."`},
+		"a manifest beside it":         {[]string{"--manifest", manifest, "--artifact", "a1"}, "either --artifact or --manifest"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refused := runControlText(t, append([]string{"artifact", "group", "publish", "--title", "T"}, tc.args...)...)
+			require.NotZero(t, refused.Code)
+			assert.Contains(t, refused.Stderr, tc.message)
+		})
+	}
+	assert.Len(t, w.batches, before)
 }
 
 func TestArtifactCLIGroupPublishChecksSymbolicLinks(t *testing.T) {

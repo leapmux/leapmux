@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "コーディングエージェントがLeapMuxを使えるようにします。タスクの分割、セカンドオピニオン、作業の引き継ぎ、アーティファクトの公開を依頼する方法と、スキルのインストールと更新の方法を説明します。"
 type: docs
 weight: 7
-source_blob: d6d0dac99165d79bbb48d8f359411fbd9b918248
+source_blob: 195991add38c860587b5760e23da58549c382308
 ---
 
 Agent Skillsを使うと、手動で行うLeapMuxの操作を、1つのエージェントが実行できるようになります。エージェントは、ほかのエージェントを起動し、完了を待ち、質問に答え、それぞれの作業を統合します。スキルとは、コーディングエージェントが必要なときに読む、指示が書かれたテキストファイルです。LeapMuxには8つのスキルが含まれています。
@@ -101,7 +101,7 @@ LeapMuxが起動時にホームフォルダーのスキルを更新するのは�
 
 | スキル | スキルの追加ページ |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [エージェントの選び方](/skills/leapmux/references/choose-agents.md)、[タブのステータス](/skills/leapmux/references/tab-status.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[統合した作業の確認](/skills/leapmux/references/integration-verification.md)、[リモートコマンド](/skills/leapmux/references/remote-execution.md)、[ブラウザーコマンド](/skills/leapmux/references/browser.md)、[共有メモリ](/skills/leapmux/references/memory.md)、[コマンドの詳細](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [エージェントの選び方](/skills/leapmux/references/choose-agents.md)、[タブのステータス](/skills/leapmux/references/tab-status.md)、[エージェントの監督](/skills/leapmux/references/supervise-agents.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[統合した作業の確認](/skills/leapmux/references/integration-verification.md)、[リモートコマンド](/skills/leapmux/references/remote-execution.md)、[ブラウザーコマンド](/skills/leapmux/references/browser.md)、[共有メモリ](/skills/leapmux/references/memory.md)、[コマンドの詳細](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [形式と上限](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-automations`](/skills/leapmux-automations/SKILL.md) | [チェックコマンドと完全なファイル例](/skills/leapmux-automations/references/checks.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |

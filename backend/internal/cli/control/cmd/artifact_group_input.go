@@ -51,14 +51,19 @@ func collectGroupInput(inv *cli.Invocation, paths []string) (*groupInput, error)
 		return nil, cli.Usagef("specify either paths or --manifest, not both")
 	case inv.Changed("manifest") && inv.Changed("exclude"):
 		return nil, cli.Usagef("--exclude applies to paths, not to --manifest")
+	case inv.Changed("manifest") && inv.Changed("artifact"):
+		return nil, cli.Usagef("specify either --artifact or --manifest, which has \"existingArtifactId\" for the same purpose")
 	case inv.Changed("manifest"):
 		if err := input.readManifest(inv.Stdin, stringFlag(inv, "manifest")); err != nil {
 			return nil, err
 		}
-	case len(paths) == 0:
-		return nil, cli.Usagef("specify the paths to publish or --manifest")
+	case len(paths) == 0 && !inv.Changed("artifact"):
+		return nil, cli.Usagef("specify the paths to publish, --manifest, or --artifact")
 	default:
 		if err := input.readPaths(paths, excludes); err != nil {
+			return nil, err
+		}
+		if err := input.addExistingArtifacts(inv); err != nil {
 			return nil, err
 		}
 	}
@@ -98,6 +103,48 @@ func (g *groupInput) readPaths(paths, excludes []string) error {
 		}
 		walker := groupDirectoryWalker{input: g, root: root, prefix: prefix, excludes: excludes}
 		if err := walker.walk(""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addExistingArtifacts adds the artifacts of --artifact. An artifact without a path takes the
+// file name of its newest version.
+func (g *groupInput) addExistingArtifacts(inv *cli.Invocation) error {
+	values, _ := inv.Command.Flags().GetStringArray("artifact")
+	if len(values) == 0 {
+		return nil
+	}
+	taken := make(map[string]string, len(values))
+	for _, item := range g.items {
+		taken[item.GetRelativePath()] = "a file"
+	}
+	peer, err := openLocalArtifactPublisher(inv)
+	if err != nil {
+		return err
+	}
+	call := localArtifactCall(inv, peer)
+	for _, value := range values {
+		id, groupPath, hasPath := strings.Cut(value, "=")
+		id = strings.TrimSpace(id)
+		if id == "" || (hasPath && groupPath == "") {
+			return cli.Usagef("--artifact %q needs an artifact ID, or <id>=<path in the group>", value)
+		}
+		if !hasPath {
+			head, err := resolveArtifactHeadRevision(call, artifactLibraryAddress(id))
+			if err != nil {
+				return artifactHintError(inv, err)
+			}
+			if groupPath = head.GetFileName(); groupPath == "" {
+				return cli.Usagef("the artifact %s has no file name; give its path in the group with --artifact %s=<path>", id, id)
+			}
+		}
+		if other, exists := taken[groupPath]; exists {
+			return cli.Usagef("%s and the artifact %s have the same path %q; give another one with --artifact %s=<path>", other, id, groupPath, id)
+		}
+		taken[groupPath] = "the artifact " + id
+		if err := g.addItem(&leapmuxv1.ArtifactGroupItemInput{RelativePath: groupPath, ExistingArtifactId: id}); err != nil {
 			return err
 		}
 	}

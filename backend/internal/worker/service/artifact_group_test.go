@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -1010,6 +1011,91 @@ func TestArtifactPublicationSuppressCardAndAttachToGroup(t *testing.T) {
 	}
 	f.publish(t, f.direct, batch)
 	refuse("a full group", f.direct, full, "one-more.md", codes.InvalidArgument)
+}
+
+// The reply of a publication lists what the same tab published one by one a short time ago, so that the
+// CLI can suggest one group.
+func TestPublicationListsTheUngroupedArtifactsOfTheTab(t *testing.T) {
+	t.Parallel()
+	clock := quartz.NewMock(t)
+	f := newGroupFixture(t, withClock(clock))
+	publish := func(caller channel.Caller, request *leapmuxv1.PublishArtifactRequest) (string, []string) {
+		t.Helper()
+		f.requests++
+		if request.RequestId == "" {
+			request.RequestId = fmt.Sprintf("single-%d", f.requests)
+		}
+		request.Title, request.Source = "Notes", []byte("# "+request.RequestId)
+		if request.Base == nil {
+			request.Kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN
+		}
+		var view leapmuxv1.ArtifactRevisionView
+		callArtifactRPC(t, f.dispatcher, caller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &view)
+		return view.GetRevision().GetRef().GetArtifactId(), view.GetUngroupedArtifactIds()
+	}
+	plain := func(caller channel.Caller) (string, []string) {
+		t.Helper()
+		return publish(caller, &leapmuxv1.PublishArtifactRequest{})
+	}
+
+	// The mock clock cannot pass the timer of another part of the service in one step.
+	advance := func(rest time.Duration) {
+		t.Helper()
+		for rest > 0 {
+			step := rest
+			if next, exists := clock.Peek(); exists {
+				step = min(step, next)
+			}
+			clock.Advance(step).MustWait(t.Context())
+			rest -= step
+		}
+	}
+
+	first, others := plain(f.tabA)
+	assert.Empty(t, others, "the first artifact of a tab")
+	advance(time.Minute)
+	_, others = plain(f.tabB)
+	assert.Empty(t, others, "another terminal")
+	_, others = plain(f.agent)
+	assert.Empty(t, others, "an agent after a terminal")
+	_, others = plain(f.direct)
+	assert.Empty(t, others, "the owner has no tab")
+	second, others := plain(f.tabA)
+	assert.Equal(t, []string{first}, others)
+	advance(time.Minute)
+	_, others = publish(f.agent, &leapmuxv1.PublishArtifactRequest{SuppressCard: true})
+	assert.Len(t, others, 1, "an agent with its earlier artifact")
+
+	var head leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, f.dispatcher, f.tabA, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "third", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Notes", Source: []byte("# third"),
+	}, &head)
+	third := head.GetRevision().GetRef().GetArtifactId()
+	assert.Equal(t, []string{first, second}, head.GetUngroupedArtifactIds(), "the oldest comes first")
+	_, others = publish(f.tabA, &leapmuxv1.PublishArtifactRequest{Base: testArtifactAddress(&head)})
+	assert.Empty(t, others, "a new version in place")
+
+	group := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{Title: "Group", Items: []*leapmuxv1.ArtifactGroupItemInput{
+		{RelativePath: "first.md", ExistingArtifactId: first},
+	}}).GetGroup().GetGroupId()
+	_, others = publish(f.tabA, &leapmuxv1.PublishArtifactRequest{ParentGroupId: group, GroupRelativePath: "inside.md"})
+	assert.Empty(t, others, "an artifact inside a group")
+	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure, &leapmuxv1.HideArtifactRequest{ArtifactId: second}, &leapmuxv1.HideArtifactResponse{})
+	f.exec(t, "INSERT INTO artifact_discovery_identities (original_message_id, block_locator, revision_id) SELECT 'm', 'b', latest_revision_id FROM artifact_families WHERE id = ?", third)
+	fourth, others := plain(f.tabA)
+	assert.Empty(t, others, "a grouped, a hidden, and a discovered artifact do not count")
+
+	advance(ungroupedArtifactWindow)
+	fifth, others := plain(f.tabA)
+	assert.Equal(t, []string{fourth}, others, "the start of the window counts")
+	advance(ungroupedArtifactWindow + time.Millisecond)
+	_, others = plain(f.tabA)
+	assert.NotContains(t, others, fifth, "an artifact before the window")
+
+	for range maxUngroupedArtifacts + 1 {
+		_, others = plain(f.tabB)
+	}
+	assert.Len(t, others, maxUngroupedArtifacts)
 }
 
 func TestArtifactInAGroupTakesItsNameFromTheFileOrTheTitle(t *testing.T) {

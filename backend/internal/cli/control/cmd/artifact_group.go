@@ -59,11 +59,16 @@ each artifact, and a file of an unknown kind stays a plain file.
 "subgroups". An item has a "file", which is relative to the manifest, or an
 "existingArtifactId", which moves an artifact of the library into the group. The
 optional fields of an item are "path", "kind", "title", "summary", "mediaType",
-and "fileName".`,
+and "fileName".
+
+--artifact moves an artifact that exists into the group, with all its versions. It
+works with and without paths. The artifact keeps its file name, or takes the path
+after "=".`,
 		Examples: []cli.Example{
 			{Command: `leapmux artifact group publish --title "Checkout verification" ./results`},
 			{Command: `leapmux artifact group publish --title "Release notes" notes.md screenshots --exclude "*.tmp" --json`},
 			{Command: "leapmux artifact group publish --manifest group.json --request-id checkout-1 --json"},
+			{Command: `leapmux artifact group publish --title "Login design" --artifact a1 --artifact a2=mockups/login.html`},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addGroupInputFlags(fs)
@@ -89,8 +94,8 @@ An artifact that the input does not list stays in the group. With --prune, the
 command removes it from the group. An open tab and a chat card can still show a
 removed artifact.
 
-Without paths and without --manifest, the command changes only the title or the
-summary of the group. It searches all online Workers for the group ID unless
+Without paths, --manifest, and --artifact, the command changes only the title or
+the summary of the group. It searches all online Workers for the group ID unless
 you specify --worker or --ssh.
 Publish files from a tab on the Worker that holds the group.`,
 		Examples: []cli.Example{
@@ -140,8 +145,10 @@ where "leapmux artifact publish" runs. It refuses --hub, --ssh, and
 func addGroupInputFlags(fs *pflag.FlagSet) {
 	fs.String("manifest", "", "path of a JSON manifest that lists the artifacts, or \"-\" for standard input")
 	fs.StringSlice("exclude", nil, "skip each file and directory that matches this pattern, such as \"*.log\" (repeatable or comma-separated)")
-	cli.SetFlagGroup(fs, "manifest", "Input")
-	cli.SetFlagGroup(fs, "exclude", "Input")
+	fs.StringArray("artifact", nil, "move this artifact into the group: a full artifact ID, or <id>=<path in the group> (repeatable)")
+	for _, flag := range []string{"manifest", "exclude", "artifact"} {
+		cli.SetFlagGroup(fs, flag, "Input")
+	}
 }
 
 func addGroupPlacementFlags(fs *pflag.FlagSet) {
@@ -199,11 +206,11 @@ func runArtifactGroupPublish(inv *cli.Invocation) (any, error) {
 
 func runArtifactGroupRevise(inv *cli.Invocation) (any, error) {
 	groupID, paths := strings.TrimSpace(inv.Arg("group")), inv.Variadic("path")
-	if len(paths) == 0 && !inv.Changed("manifest") {
+	if len(paths) == 0 && !inv.Changed("manifest") && !inv.Changed("artifact") {
 		return updateArtifactGroupMetadata(inv, groupID)
 	}
 	if inv.Changed(workerFlag) {
-		return nil, cli.Usagef("use --worker only to change the group title or summary. Omit paths and --manifest")
+		return nil, cli.Usagef("use --worker only to change the group title or summary. Omit paths, --manifest, and --artifact")
 	}
 	input, err := collectGroupInput(inv, paths)
 	if err != nil {
@@ -218,11 +225,11 @@ func runArtifactGroupRevise(inv *cli.Invocation) (any, error) {
 // on the command line.
 func updateArtifactGroupMetadata(inv *cli.Invocation, groupID string) (any, error) {
 	if !inv.Changed("title") && !inv.Changed("summary") {
-		return nil, cli.Usagef("specify the paths to publish, --manifest, --title, or --summary")
+		return nil, cli.Usagef("specify the paths to publish, --manifest, --artifact, --title, or --summary")
 	}
 	for _, flag := range []string{"prune", "exclude", noCardFlag, requestIDFlag} {
 		if inv.Changed(flag) {
-			return nil, cli.Usagef("--%s requires paths or --manifest", flag)
+			return nil, cli.Usagef("--%s requires paths, --manifest, or --artifact", flag)
 		}
 	}
 	request := &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID}

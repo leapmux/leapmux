@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "Ensine seus agentes a dividir uma tarefa, pedir uma segunda opinião, passar o trabalho adiante e publicar artefatos no LeapMux. Instale e atualize as skills."
 type: docs
 weight: 7
-source_blob: d6d0dac99165d79bbb48d8f359411fbd9b918248
+source_blob: 195991add38c860587b5760e23da58549c382308
 ---
 
 Com as Agent Skills, um agente pode fazer no LeapMux o que você faz manualmente: iniciar outros agentes, aguardar por eles, responder às perguntas deles e combinar o trabalho de todos. Uma skill é um arquivo de texto com instruções que um agente de programação lê quando precisa delas. O LeapMux inclui oito skills.
@@ -101,7 +101,7 @@ Você pode editar os arquivos instalados. O LeapMux não substitui um arquivo qu
 
 | Skill | Outras páginas da skill |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Escolha de agentes](/skills/leapmux/references/choose-agents.md), [status da aba](/skills/leapmux/references/tab-status.md), [Worktrees](/skills/leapmux/references/worktree-coordination.md), [verificações do trabalho combinado](/skills/leapmux/references/integration-verification.md), [comandos remotos](/skills/leapmux/references/remote-execution.md), [comandos de navegador](/skills/leapmux/references/browser.md), [memória compartilhada](/skills/leapmux/references/memory.md), [detalhes dos comandos](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Escolha de agentes](/skills/leapmux/references/choose-agents.md), [status da aba](/skills/leapmux/references/tab-status.md), [supervisão de agentes](/skills/leapmux/references/supervise-agents.md), [Worktrees](/skills/leapmux/references/worktree-coordination.md), [verificações do trabalho combinado](/skills/leapmux/references/integration-verification.md), [comandos remotos](/skills/leapmux/references/remote-execution.md), [comandos de navegador](/skills/leapmux/references/browser.md), [memória compartilhada](/skills/leapmux/references/memory.md), [detalhes dos comandos](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formatos e limites](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-automations`](/skills/leapmux-automations/SKILL.md) | [Comandos de verificação e arquivos completos](/skills/leapmux-automations/references/checks.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |

@@ -1232,6 +1232,7 @@ CREATE TABLE artifact_discovery_identities (
     revision_id TEXT NOT NULL REFERENCES artifact_revisions(id) ON DELETE CASCADE,
     PRIMARY KEY (original_message_id, block_locator)
 );
+CREATE INDEX idx_artifact_discovery_identities_revision ON artifact_discovery_identities(revision_id);
 
 CREATE TABLE artifact_tab_refs (
     user_id TEXT NOT NULL,

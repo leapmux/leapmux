@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "讓您的程式開發代理程式學會使用 LeapMux：將任務拆分給多個代理程式、徵求第二意見、交接工作，以及發布 artifact。說明如何安裝與更新。"
 type: docs
 weight: 7
-source_blob: d6d0dac99165d79bbb48d8f359411fbd9b918248
+source_blob: 195991add38c860587b5760e23da58549c382308
 ---
 
 有了 Agent Skills，一個代理程式就能在 LeapMux 中完成您手動進行的操作：啟動其他代理程式、等待這些代理程式、回答提問，並整合工作成果。技能是包含指示的文字檔，程式開發代理程式會在需要時讀取。LeapMux 內含 8 個技能。
@@ -101,7 +101,7 @@ leapmux skill install --all --worker name:build-box --auto-sync
 
 | 技能 | 技能的其他頁面 |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [選擇代理程式](/skills/leapmux/references/choose-agents.md)、[分頁狀態](/skills/leapmux/references/tab-status.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[整合成果的檢查](/skills/leapmux/references/integration-verification.md)、[遠端命令](/skills/leapmux/references/remote-execution.md)、[瀏覽器命令](/skills/leapmux/references/browser.md)、[共享記憶](/skills/leapmux/references/memory.md)、[命令詳細資訊](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [選擇代理程式](/skills/leapmux/references/choose-agents.md)、[分頁狀態](/skills/leapmux/references/tab-status.md)、[監督代理程式](/skills/leapmux/references/supervise-agents.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[整合成果的檢查](/skills/leapmux/references/integration-verification.md)、[遠端命令](/skills/leapmux/references/remote-execution.md)、[瀏覽器命令](/skills/leapmux/references/browser.md)、[共享記憶](/skills/leapmux/references/memory.md)、[命令詳細資訊](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [格式與限制](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-automations`](/skills/leapmux-automations/SKILL.md) | [檢查命令與完整檔案](/skills/leapmux-automations/references/checks.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |

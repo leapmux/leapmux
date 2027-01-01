@@ -29,7 +29,7 @@ leapmux agent providers --json
 
 ## 2. Common operations
 
-For status and milestones, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`). Report progress only for your own tab.
+For status and milestones of your own tab, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`).
 
 | Goal | Command |
 |---|---|
@@ -44,6 +44,8 @@ For status and milestones, follow [Tab status](references/tab-status.md) (`leapm
 | Replace another agent’s provider with owner authorization | `leapmux agent failover <agent> --provider <provider>` |
 | Summarize recent work | `leapmux digest --since 24h` |
 | Run a command in a terminal | `leapmux terminal run "$T" 'npm test; echo DONE' --wait --regex '^DONE$' --timeout 10m` |
+| Publish one file (read **leapmux-artifacts** first) | `leapmux artifact publish plan.md --json` |
+| Publish related files, such as a plan and its mockups | `leapmux artifact group publish <path>... --title "<title>" --json` |
 | Use a web page | `leapmux browser open <url>`, then `leapmux browser snapshot -i` |
 | Close an agent, and keep its checkout | `leapmux agent close "$A" --worktree keep` |
 
@@ -58,7 +60,7 @@ For status and milestones, follow [Tab status](references/tab-status.md) (`leapm
 - `parent`: on `agent` and `tab` commands, the agent that opened your tab.
 - `children`: on `agent wait`, `agent requests`, `agent interrupt`, `agent restart`, and `agent close`, your subagents and the agents that your tab opened or forked.
 
-Keep IDs because titles can change. Artifact and group searches cover all online Workers unless you specify `--worker` or `--ssh`. To share an exact version, give the other agent both `artifactId` and `revisionId`. Use **leapmux-artifacts** to read or publish artifacts and groups. If the skill is missing, run `leapmux skill show leapmux-artifacts`.
+Keep IDs because titles can change. Artifact and group searches cover all online Workers unless you specify `--worker` or `--ssh`. To share an exact version, give the other agent both `artifactId` and `revisionId`. If **leapmux-artifacts** is missing, run `leapmux skill show leapmux-artifacts`.
 
 `git`, `worktree`, and `terminal quake` commands use the directory of your tab. For another Worker, pass both `--worker` and `--dir`. Write an absolute path of that Worker, or quote a path that starts with `~`, such as `--dir '~/src/app'`. Without the quotes, your shell expands it to your own home directory.
 
@@ -111,6 +113,8 @@ Never check progress in a `sleep` loop. The commands of section 2 with `wait` or
 
 Repeat the wait with the other agents until each one is `idle`.
 
+For long work or several assignments, read [Supervise agents](references/supervise-agents.md) (`leapmux guide supervise-agents`).
+
 In a terminal:
 
 - **A marker such as `DONE`:** `terminal run --wait` skips older text, so you can use it again. `terminal wait` alone also finds older text.
@@ -118,7 +122,7 @@ In a terminal:
 
 ### Watch for requests while you do other work
 
-When you supervise agents and work on something else at the same time, start one watcher in your agent tab before you open the agents:
+To work on something else meanwhile, start one watcher in your agent tab before you open the agents:
 
 ```sh
 mkdir -p "${LEAPMUX_DIR:?}/tmp"
@@ -129,7 +133,7 @@ watcher_log=$(mktemp "$LEAPMUX_DIR/tmp/watch-requests.log-$(date -u +%Y%m%d-%H%M
   }
 ```
 
-The watcher sends you one message for each request of the tabs that you open or fork, on other Workers also. It continues after each message. A second start reports the watcher that runs, and exits. Start a new one when your own agent restarts. You do not need a watcher while you block in `agent wait`.
+The watcher sends you each request of the tabs that you open or fork, also from other Workers. Start a new one when your own agent restarts. You do not need it while you block in `agent wait`.
 
 ## 7. Files, JSON replies, and safe retries
 

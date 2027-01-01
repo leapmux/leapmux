@@ -3,7 +3,7 @@ title: "Artifact 群組"
 description: "將代理程式產生的相關螢幕擷取畫面、報告與表格保留在同一個群組中。您可以依序瀏覽圖庫、下載為 ZIP 檔案，以及發布資料夾。"
 type: docs
 weight: 12
-source_blob: 746bdeb6b7be52530ecd413f2475172ad96e201e
+source_blob: 26c38d32ca15abdd55a1508080b2ec05c66fb54b
 ---
 
 **artifact 群組**是存放相關 [artifact](/docs/workspace/artifacts/) 的資料夾，例如一次測試執行的螢幕擷取畫面與報告。群組中可以包含子群組，其中的每個 artifact 都會保留各自的版本。
@@ -69,6 +69,7 @@ artifact 或子群組上方的路徑以 **Gallery** 開頭。按一下這個按�
 下列選項在指令碼中很有用：
 
 - **排除檔案：**\ 傳入 `--exclude "*.log"`。LeapMux 一律會排除 `.git`。
+- **將逐一發布的 artifact 歸入群組：**\ 為每個 artifact 傳入 `--artifact <artifact>`，可以同時指定資料夾，也可以不指定。每個 artifact 都會連同其所有版本一起移入群組。
 - **已移除的檔案：**\ 即使檔案已不在資料夾中，對應的 artifact 仍會留在群組中。傳入 `--prune` 即可將該 artifact 從群組中移除。
 - **單一檔案：**\ `leapmux artifact publish <file> --group <group>` 會將單一 artifact 新增至群組。
 - **不在聊天中顯示卡片：**\ 傳入 `--no-card`。

@@ -3,7 +3,7 @@ title: "Artifact 分组"
 description: "将智能体生成的相关屏幕截图、报告和表格保存在同一个分组中。可以在画廊中逐项浏览、将其下载为 ZIP 文件，以及发布文件夹。"
 type: docs
 weight: 12
-source_blob: 746bdeb6b7be52530ecd413f2475172ad96e201e
+source_blob: 26c38d32ca15abdd55a1508080b2ec05c66fb54b
 ---
 
 **artifact 分组**是由相关 [artifact](/docs/workspace/artifacts/) 组成的文件夹，例如一次测试运行的屏幕截图和报告。它可以包含子分组，其中的每个 artifact 都会保留各自的版本。
@@ -69,6 +69,7 @@ artifact 或子分组上方的路径以 **Gallery** 开头。点击该按钮即�
 在脚本中，以下选项很有用：
 
 - **排除文件：**\ 传入 `--exclude "*.log"`。LeapMux 始终会排除 `.git`。
+- **将逐个发布的 artifact 归入分组：**\ 为每个 artifact 传入 `--artifact <artifact>`，可以同时指定文件夹，也可以不指定。每个 artifact 都会连同其所有版本一起移入分组。
 - **已移除的文件：**\ 当某个文件不再位于文件夹中时，其对应的 artifact 仍会保留在分组中。传入 `--prune` 可以将其从分组中移除。
 - **单个文件：**\ `leapmux artifact publish <file> --group <group>` 可以向该分组添加一个 artifact。
 - **不在聊天中显示卡片：**\ 传入 `--no-card`。
