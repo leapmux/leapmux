@@ -1,6 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { WorktreeCloseChoice } from './closeTabOnWorker'
-import type { CloseCheckout, CloseTabTreeReview } from './CloseTabTreeDialog'
+import type { CloseCheckout, CloseTabTreeReview, PreparedPush } from './CloseTabTreeDialog'
 import type { TabIdentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import type { TabCloseReviewedPush } from '~/generated/proto/leapmux/v1/git_pb'
 import type { LayoutCommand, SetTabParentCommand } from '~/generated/proto/leapmux/v1/layout_pb'
@@ -63,6 +63,7 @@ export type ActiveCloseTree
     kind: 'close'
     review: CloseTabTreeReview
     confirm: (selected: ReadonlySet<string>) => Promise<string | undefined>
+    preparePush: (row: CloseCheckout) => Promise<PreparedPush>
     push: (row: CloseCheckout, selected: TabCloseReviewedPush) => Promise<string>
     cancel: () => void
     move?: (() => void) | undefined
@@ -84,16 +85,35 @@ export function closeCheckoutFingerprint(row: CloseCheckout): string {
   const checkout = toJsonString(TabCloseCheckoutReviewSchema, {
     ...review,
     removalSelectionId: '',
-    reviewedPush: undefined,
-    reviewedPushUnavailableReason: '',
+    pushWorkingDir: '',
+    pushUnavailableReason: '',
     tabs: [...review.tabs].sort((a, b) => a.tabId.localeCompare(b.tabId)),
   })
   return JSON.stringify([row.workerId, checkout])
 }
 
+const checkoutLocation = (row: CloseCheckout) => JSON.stringify([row.workerId, row.review.checkoutPath])
+
+/**
+ * Compares a review with the quick one that `inspectCheckoutSet` reads for
+ * 'confirm'. It leaves out what only the walk through the files establishes:
+ * - The removal verdict. InspectWorktreeRemoval proves each deletion.
+ * - All but the identity of a checkout that the review showed as unverified.
+ *   The walk can be the reason, and the user confirmed a close without the
+ *   Git state.
+ */
 export function sameCheckoutReview(previous: CloseTabTreeReview, next: CloseTabTreeReview): boolean {
+  const unverified = new Set(previous.checkouts
+    .filter(row => row.review.disposition === TabCloseCheckoutDisposition.UNVERIFIED)
+    .map(checkoutLocation))
+  const checkoutFingerprint = (row: CloseCheckout) => {
+    const { target, branchName, headSha } = row.review
+    return unverified.has(checkoutLocation(row))
+      ? JSON.stringify([checkoutLocation(row), target, branchName, headSha])
+      : closeCheckoutFingerprint({ ...row, review: { ...row.review, worktreeRemovalVerdict: undefined } })
+  }
   const fingerprint = (review: CloseTabTreeReview) => JSON.stringify([
-    review.checkouts.map(closeCheckoutFingerprint).sort(),
+    review.checkouts.map(checkoutFingerprint).sort(),
     [...review.hints].sort(),
     review.busy.map(tab => JSON.stringify([tab.tab.id, tab.reason])).sort(),
   ])
@@ -227,7 +247,15 @@ export function tabParticipatesInCheckoutClose(type: TabType): boolean {
     && type !== TabType.USAGE
 }
 
-export async function inspectCheckoutSet(tabs: readonly Tab[], prepareCheckoutActions: boolean) {
+/**
+ * What a checkout inspection is for:
+ * - 'review' reads all that the dialog shows, and prepares the removals.
+ * - 'confirm' rechecks a shown review. It skips the walk through the files,
+ *   because InspectWorktreeRemoval walks each worktree that the user deletes.
+ */
+export type CheckoutInspectionPurpose = 'review' | 'confirm'
+
+export async function inspectCheckoutSet(tabs: readonly Tab[], purpose: CheckoutInspectionPurpose) {
   const byWorker = new Map<string, Tab[]>()
   const hints: string[] = []
   for (const tab of tabs) {
@@ -250,7 +278,8 @@ export async function inspectCheckoutSet(tabs: readonly Tab[], prepareCheckoutAc
     try {
       const reply = await workerGit.inspectTabsClose(workerId, {
         tabs: members.map(tab => ({ tabType: tab.type, tabId: tab.id })),
-        prepareCheckoutActions,
+        prepareCheckoutActions: purpose === 'review',
+        skipTreeWalk: purpose === 'confirm',
       })
       for (const item of reply.items) {
         if (!item.errorHint)

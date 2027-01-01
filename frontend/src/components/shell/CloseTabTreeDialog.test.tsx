@@ -1,4 +1,4 @@
-import type { CloseCheckout, CloseTabTreeReview } from './CloseTabTreeDialog'
+import type { CloseCheckout, CloseTabTreeReview, PreparedPush } from './CloseTabTreeDialog'
 import type { BranchGitState } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
@@ -6,7 +6,7 @@ import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-lib
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { GitCommitComparisonBasis, GitCommitComparisonFailure, LastTabCloseTarget, TabCloseCheckoutDisposition, TabCloseCheckoutReviewSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { GitCommitComparisonBasis, GitCommitComparisonFailure, LastTabCloseTarget, TabCloseCheckoutDisposition, TabCloseCheckoutReviewSchema, TabCloseReviewedPushSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { deferred } from '~/test-support/async'
 import { makeCommitLoss, makeWorktreeRemovalVerdict, splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { CloseTabTreeDialog } from './CloseTabTreeDialog'
@@ -24,6 +24,14 @@ function checkout(path: string, token: string): CloseCheckout {
     }),
   }
 }
+
+const reviewedPush = create(TabCloseReviewedPushSchema, {
+  selectionId: 'push-proof',
+  sourceRef: 'refs/heads/main',
+  sourceCommit: 'abcdef1234567890',
+  destinationLabel: 'repository',
+  destinationRef: 'refs/heads/main',
+})
 
 describe('CloseTabTreeDialog', () => {
   it('counts a File in both checkout rows and distinguishes identical paths on different Workers', () => {
@@ -58,6 +66,7 @@ describe('CloseTabTreeDialog', () => {
           : undefined}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn()}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -83,29 +92,24 @@ describe('CloseTabTreeDialog', () => {
             target: LastTabCloseTarget.BRANCH,
             branchName: 'main',
             checkoutPath: '/repository',
-            reviewedPushUnavailableReason: 'This checkout has multiple Push destinations.',
+            pushUnavailableReason: 'This checkout has multiple Push destinations.',
           }),
         },
       ],
     }
-    render(() => <CloseTabTreeDialog review={review} onCancel={vi.fn()} onCloseTabs={vi.fn()} onPush={vi.fn()} />)
+    render(() => <CloseTabTreeDialog review={review} onCancel={vi.fn()} onCloseTabs={vi.fn()} onPreparePush={vi.fn()} onPush={vi.fn()} />)
 
     expect(screen.getByText('This checkout has multiple Push destinations.')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Push Reviewed Commits…' })).not.toBeInTheDocument()
   })
 
-  it('offers no reviewed push when the selection has no token', () => {
+  it('checks the push only when the user opens it, and keeps the close available meanwhile', async () => {
     const row = checkout('/repo', '')
-    row.review.target = LastTabCloseTarget.BRANCH
-    row.review.reviewedPush = {
-      $typeName: 'leapmux.v1.TabCloseReviewedPush',
-      selectionId: '',
-      workingDir: '/repo',
-      sourceRef: 'refs/heads/main',
-      sourceCommit: 'abcdef',
-      destinationRef: 'refs/heads/main',
-      destinationLabel: 'https://example.test/repo',
-    }
+    row.review.pushWorkingDir = '/repo'
+    const reply = deferred<PreparedPush>()
+    const preparePush = vi.fn<(row: CloseCheckout) => Promise<PreparedPush>>()
+      .mockReturnValueOnce(reply.promise)
+      .mockResolvedValueOnce({ push: reviewedPush })
     render(() => (
       <CloseTabTreeDialog
         review={{
@@ -116,12 +120,25 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn()}
+        onPreparePush={preparePush}
         onPush={vi.fn()}
       />
     ))
-    expect(screen.queryByRole('button', { name: 'Push Reviewed Commits…' })).not.toBeInTheDocument()
-    expect(screen.getByText('Review the commit and Push destination again before pushing.')).toBeVisible()
+    expect(preparePush).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Push Reviewed Commits…' }))
+    expect(preparePush).toHaveBeenCalledExactlyOnceWith(row)
+    expect(screen.getByRole('button', { name: 'Checking Push' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Close 0 Tabs' })).toBeEnabled()
+
+    reply.resolve({ unavailableReason: 'The Worker could not verify Push access.' })
+    await waitFor(() => expect(screen.getByText('The Worker could not verify Push access.')).toBeVisible())
+    expect(screen.queryByRole('button', { name: 'Push Commit' })).not.toBeInTheDocument()
+
+    // The user can try again, for example after a sign-in.
+    fireEvent.click(screen.getByRole('button', { name: 'Push Reviewed Commits…' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Push Commit' })).toBeEnabled())
+    expect(screen.queryByText('The Worker could not verify Push access.')).not.toBeInTheDocument()
   })
 
   it('states that deleting a reviewed worktree also deletes its branch', () => {
@@ -137,6 +154,7 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn()}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -161,6 +179,7 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn()}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -186,6 +205,7 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn()}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -217,6 +237,7 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn()}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -243,6 +264,7 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn()}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -258,13 +280,7 @@ describe('CloseTabTreeDialog', () => {
         checkoutPath: '/primary',
         branchName: 'main',
         disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
-        reviewedPush: {
-          selectionId: 'push-proof',
-          sourceRef: 'refs/heads/main',
-          sourceCommit: 'abcdef1234567890',
-          destinationLabel: 'repository',
-          destinationRef: 'refs/heads/main',
-        },
+        pushWorkingDir: '/primary',
       }),
     }
     const stable = checkout('/stable', 'stable-proof')
@@ -294,8 +310,9 @@ describe('CloseTabTreeDialog', () => {
     const reply = deferred<string>()
     const close = vi.fn()
     const push = vi.fn(() => reply.promise)
+    const preparePush = vi.fn(() => Promise.resolve({ push: reviewedPush }))
     render(() => (
-      <CloseTabTreeDialog review={review()} onCancel={() => {}} onCloseTabs={close} onPush={push} />
+      <CloseTabTreeDialog review={review()} onCancel={() => {}} onCloseTabs={close} onPreparePush={preparePush} onPush={push} />
     ))
     const dialog = screen.getByRole('dialog')
     const changed = () => within(dialog).getByRole('group', { name: 'changed' })
@@ -306,9 +323,9 @@ describe('CloseTabTreeDialog', () => {
     fireEvent.click(within(changed()).getByRole('radio', { name: 'Delete Worktree' }))
     fireEvent.click(within(keep()).getByRole('radio', { name: 'Delete Worktree' }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Push Reviewed Commits…' }))
-    expect(within(dialog).getByText(/abcdef1234/)).toBeVisible()
+    await waitFor(() => expect(within(dialog).getByText(/abcdef1234/)).toBeVisible())
     fireEvent.click(within(dialog).getByRole('button', { name: 'Push Commit' }))
-    expect(push).toHaveBeenCalledExactlyOnceWith(branch, branch.review.reviewedPush)
+    expect(push).toHaveBeenCalledExactlyOnceWith(branch, reviewedPush)
     expect(within(dialog).getByRole('button', { name: /Close 1 Tab/ })).toBeDisabled()
     expect(close).not.toHaveBeenCalled()
     setReview(previous => ({
@@ -347,7 +364,7 @@ describe('CloseTabTreeDialog', () => {
       hints: [],
     }
     const { unmount } = render(() => (
-      <CloseTabTreeDialog review={review} onCancel={vi.fn()} onCloseTabs={vi.fn()} onPush={vi.fn()} />
+      <CloseTabTreeDialog review={review} onCancel={vi.fn()} onCloseTabs={vi.fn()} onPreparePush={vi.fn()} onPush={vi.fn()} />
     ))
     expect(screen.getByTestId('close-tab-tree-artifact-note')).toHaveTextContent(
       'Artifact tabs close as viewers; saved artifacts remain in the Artifacts catalog.',
@@ -362,6 +379,7 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn()}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -393,6 +411,7 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={onCloseTabs}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -439,6 +458,7 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={onCloseTabs}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -478,6 +498,7 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn()}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -517,6 +538,7 @@ describe('CloseTabTreeDialog', () => {
         }}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn()}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -546,6 +568,7 @@ describe('CloseTabTreeDialog', () => {
         onMove={onMove}
         onCancel={onCancel}
         onCloseTabs={onCloseTabs}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -566,6 +589,7 @@ describe('CloseTabTreeDialog', () => {
         review={{ ...pinnedReview, tabs: [pinnedReview.tabs[0]!, pinnedReview.tabs[2]!] }}
         onCancel={onCancel}
         onCloseTabs={onCloseTabs}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -587,6 +611,7 @@ describe('CloseTabTreeDialog with a pin that changes while it is open', () => {
         lookupTab={() => live()}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn(async () => undefined)}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))
@@ -616,6 +641,7 @@ describe('CloseTabTreeDialog with a pin that changes while it is open', () => {
         onMove={vi.fn()}
         onCancel={vi.fn()}
         onCloseTabs={vi.fn(async () => undefined)}
+        onPreparePush={vi.fn()}
         onPush={vi.fn()}
       />
     ))

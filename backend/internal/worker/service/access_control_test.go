@@ -879,6 +879,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceGetBranchDeletionStatusProcedure, leapmuxv1connect.WorkerGitServiceGetBranchDeletionStatusProcedure, func() proto.Message {
 			return &leapmuxv1.GetBranchDeletionStatusRequest{OperationId: "review"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServicePrepareReviewedPushProcedure, leapmuxv1connect.WorkerGitServicePrepareReviewedPushProcedure, func() proto.Message {
+			return &leapmuxv1.PrepareReviewedPushRequest{WorkingDir: "/tmp"}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServicePushBranchProcedure, leapmuxv1connect.WorkerGitServicePushBranchProcedure, func() proto.Message {
 			return &leapmuxv1.PushBranchRequest{WorkingDir: "/tmp"}
 		}},

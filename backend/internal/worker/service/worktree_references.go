@@ -282,6 +282,23 @@ func observeWorktreeContainment(ctx context.Context, top string, dirs, protected
 	return observeWithMounts(ctx, top, dirs, protected, readCheckoutMounts)
 }
 
+// observeReferences relates dirs and protected to top, and never reads the
+// files of top.
+func observeReferences(ctx context.Context, top string, dirs, protected []string, read func(string) (checkoutMounts, error)) (worktreeContainment, error) {
+	if err := ctx.Err(); err != nil {
+		return worktreeContainment{}, err
+	}
+	top, err := nativeDirectory(top)
+	if err != nil {
+		return worktreeContainment{}, err
+	}
+	mounts, err := read(top)
+	if err != nil {
+		return worktreeContainment{}, err
+	}
+	return mounts.observeReferences(ctx, top, dirs, protected)
+}
+
 func observeWithMounts(ctx context.Context, top string, dirs, protected []string, read func(string) (checkoutMounts, error)) (worktreeContainment, error) {
 	var observation worktreeContainment
 	if err := ctx.Err(); err != nil {
@@ -310,6 +327,15 @@ func observeWithMounts(ctx context.Context, top string, dirs, protected []string
 }
 
 func (m checkoutMounts) observe(ctx context.Context, top string, dirs, protected []string) (worktreeContainment, error) {
+	observation, err := m.observeReferences(ctx, top, dirs, protected)
+	if err != nil || protected == nil {
+		return observation, err
+	}
+	err = m.walkTree(ctx, top, &observation)
+	return observation, err
+}
+
+func (m checkoutMounts) observeReferences(ctx context.Context, top string, dirs, protected []string) (worktreeContainment, error) {
 	observation := worktreeContainment{matched: make(map[string]bool, len(dirs)+len(protected))}
 	protectedDirs := make(map[string]bool, len(protected))
 	for _, dir := range protected {
@@ -345,9 +371,11 @@ func (m checkoutMounts) observe(ctx context.Context, top string, dirs, protected
 			}
 		}
 	}
-	if protected == nil {
-		return observation, nil
-	}
+	return observation, nil
+}
+
+// walkTree adds the nested checkouts and the mounts below top to observation.
+func (m checkoutMounts) walkTree(ctx context.Context, top string, observation *worktreeContainment) error {
 	err := filepath.WalkDir(top, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -382,7 +410,7 @@ func (m checkoutMounts) observe(ctx context.Context, top string, dirs, protected
 		slices.Sort(observation.nestedGitPaths)
 		observation.nestedGitPaths = slices.Compact(observation.nestedGitPaths)
 	}
-	return observation, err
+	return err
 }
 
 func isGitEntryName(name string) bool {

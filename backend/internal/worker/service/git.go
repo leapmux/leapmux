@@ -58,16 +58,6 @@ const branchMutationTimeout = 30 * time.Second
 // bounding the worst case.
 const gitReadTimeout = 30 * time.Second
 
-// inspectTabsCloseTimeout gives InspectTabsClose the push timeout when
-// checkout preparation runs a credential lookup and network dry-run push,
-// keeping gitReadTimeout for local read-only probes.
-func inspectTabsCloseTimeout(prepare bool) time.Duration {
-	if prepare {
-		return pushBranchTimeout
-	}
-	return gitReadTimeout
-}
-
 // gitBlobWaitDelay is the longest time that readGitBlobRange waits, after it kills
 // `git cat-file`, for a process that still holds its pipes, such as a child of
 // git that hangs. Wait then closes the pipes and returns. The read has its
@@ -692,14 +682,38 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 		}
-		prepare := r.GetPrepareCheckoutActions() && caller.Allows(leapmuxv1.Scope_SCOPE_GIT_WRITE)
-		ctx, cancel := context.WithTimeout(ctx, inspectTabsCloseTimeout(prepare))
+		if r.GetPrepareCheckoutActions() && r.GetSkipTreeWalk() {
+			sendInvalidArgument(sender, "prepare_checkout_actions needs the walk that skip_tree_walk leaves out")
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
-		response, err := svc.inspectCloseCheckouts(ctx, r.GetTabs(), caller.UserID, prepare)
+		response, err := svc.inspectCloseCheckouts(ctx, r.GetTabs(), caller.UserID, closeReviewOptions{
+			prepare:      r.GetPrepareCheckoutActions() && caller.Allows(leapmuxv1.Scope_SCOPE_GIT_WRITE),
+			skipTreeWalk: r.GetSkipTreeWalk(),
+		})
 		if err != nil {
 			slog.Error("inspect tabs close failed", "tab_count", len(r.GetTabs()), "error", err)
 			sendInternalError(sender, err.Error())
 			return
+		}
+		sendProtoResponse(sender, response)
+	})
+
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServicePrepareReviewedPushProcedure, dispatchTracked, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.PrepareReviewedPushRequest, sender channel.ResponseWriter) {
+		if r.GetWorkingDir() == "" {
+			sendInvalidArgument(sender, "working_dir is required")
+			return
+		}
+		// The dry run changes nothing, so it stops when the client leaves.
+		ctx, cancel := context.WithTimeout(ctx, pushBranchTimeout)
+		defer cancel()
+		response := &leapmuxv1.PrepareReviewedPushResponse{}
+		push, err := svc.prepareRequestedPush(ctx, caller.UserID, r)
+		if err != nil {
+			response.UnavailableReason = reviewedGitDiagnostic(err.Error())
+		} else {
+			response.Push = push
 		}
 		sendProtoResponse(sender, response)
 	})

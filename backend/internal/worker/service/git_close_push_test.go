@@ -146,10 +146,27 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 		require.Len(t, response.GetCheckouts(), 1)
 		return response.GetCheckouts()[0]
 	}
+	request := func(row *leapmuxv1.TabCloseCheckoutReview) *leapmuxv1.PrepareReviewedPushRequest {
+		return &leapmuxv1.PrepareReviewedPushRequest{
+			WorkingDir: row.GetPushWorkingDir(), CheckoutPath: row.GetCheckoutPath(),
+			BranchName: row.GetBranchName(), HeadSha: row.GetHeadSha(),
+		}
+	}
+	requestPush := func(in *leapmuxv1.PrepareReviewedPushRequest) *leapmuxv1.PrepareReviewedPushResponse {
+		w := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerGitServicePrepareReviewedPushProcedure, in, w)
+		return decodeResponse(t, w, &leapmuxv1.PrepareReviewedPushResponse{})
+	}
 	prepare := func() *leapmuxv1.TabCloseReviewedPush {
+		before := requests.Load()
 		row := inspect()
-		require.Empty(t, row.GetReviewedPushUnavailableReason())
-		selection := row.GetReviewedPush()
+		require.Equal(t, before, requests.Load(), "the close review must not contact the remote")
+		require.Empty(t, row.GetPushUnavailableReason())
+		require.Equal(t, subdir, row.GetPushWorkingDir())
+		prepared := requestPush(request(row))
+		require.Greater(t, requests.Load(), before)
+		require.Empty(t, prepared.GetUnavailableReason())
+		selection := prepared.GetPush()
 		require.NotNil(t, selection)
 		require.Equal(t, subdir, selection.GetWorkingDir())
 		require.NotContains(t, selection.GetDestinationLabel(), "/selected.git")
@@ -204,8 +221,8 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, gitutil.Run(ctx, source, "config", "--unset-all", "remote.origin.push")) })
 		before := requests.Load()
 		row := inspect()
-		require.Contains(t, row.GetReviewedPushUnavailableReason(), "destination")
-		require.Nil(t, row.GetReviewedPush())
+		require.Contains(t, row.GetPushUnavailableReason(), "destination")
+		require.Empty(t, row.GetPushWorkingDir())
 		require.Equal(t, before, requests.Load())
 	})
 	t.Run("refuses repository TLS policy that cannot be carried", func(t *testing.T) {
@@ -213,18 +230,43 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, gitutil.Run(ctx, source, "config", "--unset", "http.pinnedPubkey")) })
 		before := requests.Load()
 		row := inspect()
-		require.Contains(t, row.GetReviewedPushUnavailableReason(), "trust")
-		require.Nil(t, row.GetReviewedPush())
+		require.Contains(t, row.GetPushUnavailableReason(), "trust")
+		require.Empty(t, row.GetPushWorkingDir())
 		require.Equal(t, before, requests.Load())
 	})
 
 	t.Run("requires credentials for a private destination", func(t *testing.T) {
 		require.NoError(t, os.WriteFile(credentialFile, nil, 0o600))
 		t.Cleanup(func() { require.NoError(t, os.WriteFile(credentialFile, []byte(entry), 0o600)) })
-		row := inspect()
-		require.Contains(t, row.GetReviewedPushUnavailableReason(), "authenticate")
-		require.Nil(t, row.GetReviewedPush())
+		prepared := requestPush(request(inspect()))
+		require.Contains(t, prepared.GetUnavailableReason(), "authenticate")
+		require.Nil(t, prepared.GetPush())
 		require.Equal(t, baseline, refAt(selectedRepo))
+	})
+	t.Run("refuses to prepare a push that differs from the review", func(t *testing.T) {
+		row := inspect()
+		other := t.TempDir()
+		for name, tc := range map[string]struct {
+			change func(*leapmuxv1.PrepareReviewedPushRequest)
+			reason string
+		}{
+			"another commit":            {func(r *leapmuxv1.PrepareReviewedPushRequest) { r.HeadSha = baseline }, "changed after the review"},
+			"another branch":            {func(r *leapmuxv1.PrepareReviewedPushRequest) { r.BranchName = "other" }, "changed after the review"},
+			"another checkout":          {func(r *leapmuxv1.PrepareReviewedPushRequest) { r.CheckoutPath = other }, "changed after the review"},
+			"a directory without a tab": {func(r *leapmuxv1.PrepareReviewedPushRequest) { r.WorkingDir = source }, "live tab"},
+		} {
+			in := request(row)
+			tc.change(in)
+			before := requests.Load()
+			prepared := requestPush(in)
+			require.Contains(t, prepared.GetUnavailableReason(), tc.reason, name)
+			require.Nil(t, prepared.GetPush(), name)
+			require.Equal(t, before, requests.Load(), name)
+		}
+		w := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerGitServicePrepareReviewedPushProcedure, &leapmuxv1.PrepareReviewedPushRequest{}, w)
+		require.Len(t, w.errors, 1)
+		require.Contains(t, w.errors[0].message, "working_dir is required")
 	})
 	for _, hooksDir := range []string{filepath.Join(source, ".git", "hooks"), t.TempDir()} {
 		t.Run("rejects an effective pre-push hook", func(t *testing.T) {
@@ -237,8 +279,8 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, os.Remove(hook)) })
 			before := requests.Load()
 			row := inspect()
-			require.Contains(t, row.GetReviewedPushUnavailableReason(), "pre-push hook")
-			require.Nil(t, row.GetReviewedPush())
+			require.Contains(t, row.GetPushUnavailableReason(), "pre-push hook")
+			require.Empty(t, row.GetPushWorkingDir())
 			require.Equal(t, before, requests.Load())
 		})
 	}
@@ -267,10 +309,10 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, gitutil.Run(ctx, source, "remote", "set-url", "origin", selectedURL)) })
 		before := requests.Load()
 		row := inspect()
-		require.Nil(t, row.GetReviewedPush())
+		require.Empty(t, row.GetPushWorkingDir())
 		result := push(selection)
 		require.Equal(t, leapmuxv1.ReviewedPushOutcome_REVIEWED_PUSH_OUTCOME_REFUSED, result.GetReviewedOutcome())
-		for _, hint := range []string{row.GetReviewedPushUnavailableReason(), result.GetReviewedErrorHint()} {
+		for _, hint := range []string{row.GetPushUnavailableReason(), result.GetReviewedErrorHint()} {
 			require.Contains(t, hint, "without embedded credentials")
 			require.NotContains(t, hint, dummyUser)
 			require.NotContains(t, hint, dummyPassword)
@@ -293,8 +335,8 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, gitutil.Run(ctx, source, "remote", "set-url", "origin", selectedURL)) })
 		before := requests.Load()
 		row := inspect()
-		require.Nil(t, row.GetReviewedPush())
-		require.Contains(t, row.GetReviewedPushUnavailableReason(), "direct HTTPS")
+		require.Empty(t, row.GetPushWorkingDir())
+		require.Contains(t, row.GetPushUnavailableReason(), "direct HTTPS")
 		require.NoError(t, os.Remove(local))
 		require.NoError(t, os.Symlink(otherRepo, local))
 		launched := false
@@ -432,11 +474,4 @@ func TestReviewedPushRoutingReadsGitsCanonicalKeyNames(t *testing.T) {
 
 	require.NoError(t, gitutil.Run(ctx, repo, "config", "remote.origin.proxy", "http://proxy.invalid:3128"))
 	require.True(t, hasNonstandardPushRouting(routing()), "a proxy beside the TLS defaults")
-}
-
-func TestInspectTabsCloseTimeoutUsesPushBudgetWhenPreparingActions(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, gitReadTimeout, inspectTabsCloseTimeout(false))
-	require.Equal(t, pushBranchTimeout, inspectTabsCloseTimeout(true))
-	require.Greater(t, inspectTabsCloseTimeout(true), inspectTabsCloseTimeout(false))
 }

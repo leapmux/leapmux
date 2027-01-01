@@ -1,6 +1,6 @@
 import type { CloseCheckout, CloseTabTreeReview } from './CloseTabTreeDialog'
 import type { TabBusyProbe } from './tabBusyProbe'
-import type { ActiveCloseTree, CommitTabTopologyDeps, StructuralClose } from './tabCloseTopology'
+import type { ActiveCloseTree, CheckoutInspectionPurpose, CommitTabTopologyDeps, StructuralClose } from './tabCloseTopology'
 import type { LayoutState, LayoutTab } from '~/lib/layout'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
@@ -57,6 +57,18 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
   const [closeTree, setCloseTree] = createSignal<ActiveCloseTree | null>(null)
   let closeTreeInFlight = false
 
+  /** Marks the tabs as closing while `work` runs. */
+  async function whileClosing<T>(tabs: readonly Tab[], work: () => Promise<T>): Promise<T> {
+    const keys = tabs.map(tabKey)
+    keys.forEach(deps.addClosingTabKey)
+    try {
+      return await work()
+    }
+    finally {
+      keys.forEach(deps.removeClosingTabKey)
+    }
+  }
+
   async function closeTabTree(seeds: readonly Tab[], structure?: StructuralClose, forceReview = false, state = closeState()): Promise<boolean> {
     if (closeTreeInFlight)
       return false
@@ -110,16 +122,15 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
     }
     type Captured = NonNullable<ReturnType<typeof capture>>
     const isPinBlocked = ({ reviewed }: Captured) => reviewed.some(tab => tab.pinned)
-    const buildReview = async (captured: Captured, prepareCheckoutActions: boolean) => {
+    const buildReview = async (captured: Captured, purpose: CheckoutInspectionPurpose) => {
       const { ordinary, reviewed } = captured
       // The dialog cannot confirm this close, so the user need not wait for the
-      // Workers, which can prepare a push over the network. `confirm` asks them
-      // after the unpin.
+      // Workers. `confirm` asks them after the unpin.
       if (isPinBlocked(captured))
         return { tabs: reviewed, busy: [], checkouts: [], hints: [] }
       const [{ busyTabs, errors }, checkoutSet] = await Promise.all([
         deps.busyProbe.checkMany(ordinary),
-        inspectCheckoutSet(ordinary, prepareCheckoutActions),
+        inspectCheckoutSet(ordinary, purpose),
       ])
       return {
         tabs: reviewed,
@@ -164,7 +175,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
     let current = captured
     // Whether the review lacks the answers of the Workers, or is out of date.
     let refreshRequired = isPinBlocked(current)
-    const initialReview = await buildReview(current, true)
+    const initialReview = await whileClosing(current.reviewed, () => buildReview(current, 'review'))
     if (!isCurrent())
       return false
     return await new Promise<boolean>((resolve) => {
@@ -198,7 +209,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             : 'The original close target is no longer available.')
           return undefined
         }
-        const review = await buildReview(replacement, true)
+        const review = await buildReview(replacement, 'review')
         if (!isCurrent())
           return undefined
         current = replacement
@@ -216,6 +227,23 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         review: initialReview,
         cancel: () => finish(false),
         move: moveFor(current),
+        preparePush: async ({ workerId, review }) => {
+          try {
+            // The Worker limits its own wait for the remote.
+            const { push, unavailableReason } = await workerGit.prepareReviewedPush(workerId, {
+              workingDir: review.pushWorkingDir,
+              checkoutPath: review.checkoutPath,
+              branchName: review.branchName,
+              headSha: review.headSha,
+            }, { waitWhileConnected: true, retryUnavailable: false })
+            return push?.selectionId
+              ? { push }
+              : { unavailableReason: unavailableReason || 'The Worker could not prepare this push. Try again.' }
+          }
+          catch (error) {
+            return { unavailableReason: formatErrorMessage(error, 'The Worker could not check this push. Try again.') }
+          }
+        },
         push: async (row, selection) => {
           if (!selection.selectionId)
             return 'The reviewed push selection is unavailable.'
@@ -239,7 +267,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           catch {
             message = 'The remote update could not be confirmed. Review it before retrying.'
           }
-          const refreshed = await buildReview(current, true)
+          const refreshed = await buildReview(current, 'review')
           const active = closeTree()
           const previous = active?.kind === 'close'
             ? active.review.checkouts
@@ -268,7 +296,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           updateReview({ ...refreshed, checkouts })
           return message
         },
-        confirm: async (selected) => {
+        confirm: selected => whileClosing(current.reviewed, async () => {
           if (!isCurrent()) {
             finish(false)
             return undefined
@@ -281,13 +309,8 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             : undefined
           if (!review)
             return 'The close confirmation is no longer available.'
-          const refreshed = await buildReview(current, false)
-          if (!sameCheckoutReview(review, refreshed)) {
-            updateReview(await buildReview(current, true))
-            return 'The checkout review changed. Confirm the new checkout choices.'
-          }
           const removals = review.checkouts.filter(row => selected.has(closeCheckoutKey(row)))
-          const proofs = await Promise.all(removals.map(async (row) => {
+          const proveRemovals = () => Promise.all(removals.map(async (row) => {
             try {
               const result = await workerGit.inspectWorktreeRemoval(row.workerId, {
                 path: row.review.checkoutPath,
@@ -300,9 +323,14 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
               return `The Worker could not verify ${row.review.checkoutPath}. Review it again or keep it on disk.`
             }
           }))
+          const [refreshed, proofs] = await Promise.all([buildReview(current, 'confirm'), proveRemovals()])
+          if (!sameCheckoutReview(review, refreshed)) {
+            updateReview(await buildReview(current, 'review'))
+            return 'The checkout review changed. Confirm the new checkout choices.'
+          }
           const blocked = proofs.find(Boolean)
           if (blocked) {
-            updateReview(await buildReview(current, true))
+            updateReview(await buildReview(current, 'review'))
             return blocked
           }
           if (!isCurrent()) {
@@ -354,7 +382,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           }
           resolve(true)
           return undefined
-        },
+        }),
       })
     })
   }

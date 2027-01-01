@@ -537,7 +537,7 @@ func (svc *Service) observeReviewedCheckout(ctx context.Context, top string, dir
 			return worktreeContainment{}, err
 		}
 	}
-	return svc.observeReviewedCheckoutWithTracked(ctx, top, dirs, tracked, reviewRoots)
+	return svc.observeReviewedCheckoutWithTracked(ctx, top, dirs, tracked, reviewRoots, true)
 }
 
 func listGitWorktreePaths(ctx context.Context, top string) ([]string, error) {
@@ -563,7 +563,10 @@ func listGitWorktreePaths(ctx context.Context, top string) ([]string, error) {
 	return paths, nil
 }
 
-func (svc *Service) observeReviewedCheckoutWithTracked(ctx context.Context, top string, dirs, tracked, reviewRoots []string) (worktreeContainment, error) {
+// observeReviewedCheckoutWithTracked walks the files of top only when walkTree
+// is set. Without the walk, the result holds no nested checkout, and no mount
+// that only the walk finds.
+func (svc *Service) observeReviewedCheckoutWithTracked(ctx context.Context, top string, dirs, tracked, reviewRoots []string, walkTree bool) (worktreeContainment, error) {
 	native, err := listGitWorktreePaths(ctx, top)
 	if err != nil {
 		return worktreeContainment{}, err
@@ -572,6 +575,9 @@ func (svc *Service) observeReviewedCheckoutWithTracked(ctx context.Context, top 
 	protected = append(protected, native...)
 	protected = append(protected, tracked...)
 	protected = append(protected, reviewRoots...)
+	if !walkTree {
+		return observeReferences(ctx, top, dirs, protected, svc.worktreeLifecycle.readMounts)
+	}
 	return observeWithMounts(ctx, top, dirs, protected, svc.worktreeLifecycle.readMounts)
 }
 

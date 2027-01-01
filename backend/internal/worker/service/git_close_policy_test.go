@@ -345,7 +345,7 @@ func TestCloseCheckoutCanonicalGroups(t *testing.T) {
 		for _, tab := range tabs {
 			createAgentForPath(t, svc, tab.id, tab.dir)
 		}
-		response, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("first"), agentTabIdent("second")}, svc.RegisteredBy(), true)
+		response, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("first"), agentTabIdent("second")}, svc.RegisteredBy(), closeReviewOptions{prepare: true})
 		require.NoError(t, err)
 		require.Len(t, response.Checkouts, 2)
 		paths := make(map[string]string)
@@ -369,7 +369,7 @@ func TestCloseCheckoutCanonicalGroups(t *testing.T) {
 	createAgentForPath(t, svc, "first", first)
 	createAgentForPath(t, svc, "alias", alias)
 	createAgentForPath(t, svc, "second", second)
-	response, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("first"), agentTabIdent("alias"), agentTabIdent("second")}, svc.RegisteredBy(), true)
+	response, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("first"), agentTabIdent("alias"), agentTabIdent("second")}, svc.RegisteredBy(), closeReviewOptions{prepare: true})
 	require.NoError(t, err)
 	require.Len(t, response.Checkouts, 2)
 	require.Len(t, response.Checkouts[0].Tabs, 2)
@@ -382,7 +382,7 @@ func TestCloseCheckoutCanonicalGroups(t *testing.T) {
 	copyDir := filepath.Join(t.TempDir(), "copy")
 	require.NoError(t, os.CopyFS(copyDir, os.DirFS(first)))
 	createAgentForPath(t, svc, "copy", copyDir)
-	response, err = svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("copy")}, svc.RegisteredBy(), true)
+	response, err = svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("copy")}, svc.RegisteredBy(), closeReviewOptions{prepare: true})
 	require.NoError(t, err)
 	require.Len(t, response.Checkouts, 1)
 	require.Empty(t, response.Checkouts[0].RemovalSelectionId)

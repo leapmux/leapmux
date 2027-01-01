@@ -24,7 +24,7 @@ import { BACKGROUND_CHAT_TRIM_GRACE_MS, useTabOperations } from '~/components/sh
 import { AgentProvider, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
-import { GitCheckoutDiscovery, InspectLastTabCloseResponseSchema, InspectTabsCloseResponseSchema, LastTabCloseTarget, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
+import { GitCheckoutDiscovery, InspectLastTabCloseResponseSchema, InspectTabsCloseResponseSchema, LastTabCloseTarget, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition, TabCloseReviewedPushSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   CloseArtifactViewerResponseSchema,
   CloseTileCommandSchema,
@@ -118,6 +118,7 @@ vi.mock('~/api/clients', () => ({
 }))
 
 const mockInspectLastTabClose = vi.fn((..._args: unknown[]) => Promise.resolve({ shouldPrompt: false } as unknown))
+const mockPrepareReviewedPush = vi.fn()
 const mockPushBranch = vi.fn((..._args: unknown[]) => {})
 const mockRegisterTabPayload = vi.fn((..._args: unknown[]) => Promise.resolve({}))
 function defaultUpdateArtifactTabRevision(_workerId: string, request: { tabId: string, address?: ArtifactAddress }) {
@@ -152,6 +153,7 @@ vi.mock('~/api/workerRpc', () => ({
     inspectWorktreeRemoval: (...args: unknown[]) => mockInspectWorktreeRemoval(...args),
     removeReviewedWorktree: (...args: unknown[]) => mockRemoveReviewedWorktree(...args),
     inspectLastTabClose: (...args: unknown[]) => mockInspectLastTabClose(...args),
+    prepareReviewedPush: (...args: unknown[]) => mockPrepareReviewedPush(...args),
     pushBranch: (...args: unknown[]) => mockPushBranch(...args),
   },
   workerPrivate: {
@@ -392,6 +394,7 @@ describe('useTabOperations', () => {
   afterEach(() => {
     mockInspectLastTabClose.mockReset()
     mockInspectLastTabClose.mockImplementation(() => Promise.resolve({ shouldPrompt: false } as unknown))
+    mockPrepareReviewedPush.mockReset()
     mockPushBranch.mockReset()
     mockResolveCheckoutRoots.mockReset().mockImplementation(async (worker, { workingDirs }: { workingDirs: string[] }) => ({
       results: await Promise.all(workingDirs.map(async (workingDir) => {
@@ -2202,6 +2205,82 @@ describe('useTabOperations', () => {
         expect(handleAgentClose).toHaveBeenCalledTimes(1)
       }
       finally {
+        dispose()
+      }
+    })
+  })
+
+  it('marks the parent and its children as closing until the review opens, and again while the close commits', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { view, ops, harness } = setup()
+        publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+        publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
+        publisher.publish(TabType.AGENT, 'agent-c', { workerId: 'w-1' })
+        const keys = ['agent-a', 'agent-b'].map(id => `${TabType.AGENT}:${id}`)
+        const closing = () => [...ops.closingTabKeys()].sort()
+        const review = makeReviewedCheckout('agent-a')
+        const inspection = deferred<typeof review>()
+        mockInspectTabsClose.mockReturnValueOnce(inspection.promise).mockResolvedValue(review)
+
+        const cancelled = ops.handleTabClose(view.getAgentTab('agent-a')!)
+        await settle()
+        expect(ops.closeTree()).toBeNull()
+        expect(closing()).toEqual(keys)
+        inspection.resolve(review)
+        await settle()
+        expect(ops.closeTree()?.kind).toBe('close')
+        expect(closing(), 'the open dialog shows the state now').toEqual([])
+        ops.closeTree()!.cancel()
+        await expect(cancelled).resolves.toBe(false)
+        expect(closing()).toEqual([])
+
+        const commit = deferred<ReturnType<typeof committedOutcome>>()
+        harness.onCommit = vi.fn(() => commit.promise)
+        const closed = ops.handleTabClose(view.getAgentTab('agent-a')!)
+        await settle()
+        const tree = ops.closeTree()!
+        if (tree.kind !== 'close')
+          throw new Error('expected close review')
+        const confirmation = tree.confirm(new Set())
+        await settle()
+        expect(closing()).toEqual(keys)
+        commit.resolve(committedOutcome())
+        await confirmation
+        await expect(closed).resolves.toBe(true)
+        expect(closing()).toEqual([])
+      }
+      finally {
+        mockInspectTabsClose.mockReset()
+        dispose()
+      }
+    })
+  })
+
+  it('keeps a child marked while its own close still runs after the close of its parent was cancelled', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { view, ops } = setup()
+        publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+        publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
+        const childKey = `${TabType.AGENT}:agent-b`
+        const own = deferred<{ shouldPrompt: boolean }>()
+        mockInspectLastTabClose.mockReturnValueOnce(own.promise)
+        mockInspectTabsClose.mockResolvedValue(makeReviewedCheckout('agent-a'))
+
+        const child = ops.handleTabClose(view.getAgentTab('agent-b')!)
+        const parent = ops.handleTabClose(view.getAgentTab('agent-a')!)
+        await settle()
+        ops.closeTree()!.cancel()
+        await expect(parent).resolves.toBe(false)
+        expect([...ops.closingTabKeys()]).toEqual([childKey])
+
+        own.resolve({ shouldPrompt: false })
+        await child
+        expect(ops.closingTabKeys().has(childKey)).toBe(false)
+      }
+      finally {
+        mockInspectTabsClose.mockReset()
         dispose()
       }
     })
@@ -4504,7 +4583,11 @@ describe('useTabOperations.closeTabWithAction', () => {
           throw new Error('expected close review')
         await expect(tree.confirm(new Set())).resolves.toBeUndefined()
         await expect(flow).resolves.toBe(true)
-        expect(mockInspectTabsClose.mock.calls.map(([, request]) => request.prepareCheckoutActions)).toEqual([true, false])
+        expect(mockInspectTabsClose.mock.calls.map(([, request]) => [request.prepareCheckoutActions, request.skipTreeWalk]))
+          .toEqual([
+            [true, false],
+            [false, true],
+          ])
         expect(commit).toHaveBeenCalledOnce()
         expect(mockInspectWorktreeRemoval).not.toHaveBeenCalled()
       }
@@ -4896,23 +4979,19 @@ describe('useTabOperations.closeTabWithAction', () => {
             makeRow(child.id, '/submod', 'submod-tok', ['Initialized submodule "vendor/lib" (its contents were not inspected)']),
           ],
         })
-        const escalated = create(InspectTabsCloseResponseSchema, {
+        // The quick recheck skips the walk, so it does not find the submodule.
+        const quick = create(InspectTabsCloseResponseSchema, {
           checkouts: [
-            makeRow(root.id, '/clean', 'clean-tok', ['The worktree has uncommitted or untracked changes']),
-            makeRow(child.id, '/submod', 'submod-tok', ['Initialized submodule "vendor/lib" (its contents were not inspected)']),
+            makeRow(root.id, '/clean', '', []),
+            makeRow(child.id, '/submod', '', []),
           ],
         })
-        // Inspection sequence for this test:
-        // - 1st inspect: initial review
-        // - 2nd inspect (confirm check): escalated force reasons
-        // - 3rd inspect (re-review after change): initial again
-        // - 4th inspect (confirm check): matches initial
-        mockInspectTabsClose
-          .mockResolvedValueOnce(initial)
-          .mockResolvedValueOnce(escalated)
-          .mockResolvedValueOnce(initial)
-          .mockResolvedValueOnce(initial)
+        mockInspectTabsClose.mockImplementation(async (_worker, request: { skipTreeWalk: boolean }) => request.skipTreeWalk
+          ? quick
+          : initial)
+        const changedReason = 'force deletion is required: The worktree has uncommitted or untracked changes'
         mockInspectWorktreeRemoval.mockResolvedValue({ blockedReason: '' })
+        mockInspectWorktreeRemoval.mockResolvedValueOnce({ blockedReason: changedReason })
         mockRemoveReviewedWorktree.mockResolvedValue({ outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
         handleAgentClose.mockResolvedValue(create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }))
         const commit = vi.fn(async () => committedOutcome())
@@ -4925,7 +5004,7 @@ describe('useTabOperations.closeTabWithAction', () => {
           throw new Error('expected close review')
         const keys = firstTree.review.checkouts.map(row => JSON.stringify([row.workerId, row.review.checkoutPath, row.review.branchName]))
         // Force reasons changed before confirm -> must refuse and refresh review without committing.
-        await expect(firstTree.confirm(new Set(keys))).resolves.toContain('checkout review changed')
+        await expect(firstTree.confirm(new Set(keys))).resolves.toBe(changedReason)
         expect(commit).not.toHaveBeenCalled()
 
         const secondTree = ops.closeTree()!
@@ -4935,9 +5014,12 @@ describe('useTabOperations.closeTabWithAction', () => {
         await expect(flow).resolves.toBe(true)
         await settle()
 
+        // Each of the two confirmations proves both removals.
         expect(mockInspectWorktreeRemoval.mock.calls.map(([, req]) => [req.path, req.removalSelectionId, req.force]).sort())
           .toEqual([
             ['/clean', 'clean-tok', false],
+            ['/clean', 'clean-tok', false],
+            ['/submod', 'submod-tok', true],
             ['/submod', 'submod-tok', true],
           ])
         expect(mockRemoveReviewedWorktree.mock.calls.map(([, req]) => [req.path, req.removalSelectionId, req.force]).sort())
@@ -5497,7 +5579,7 @@ describe('useTabOperations.closeTabWithAction', () => {
     })
   })
 
-  it('refuses a reviewed push without a token before any request or refresh', async () => {
+  it('prepares a push on request, and refuses one without a token before any push or refresh', async () => {
     await createRoot(async (dispose) => {
       try {
         const { view, ops, harness } = setup()
@@ -5512,14 +5594,9 @@ describe('useTabOperations.closeTabWithAction', () => {
               tabs: [
                 { tabType: TabType.AGENT, tabId: root.id },
               ],
-              reviewedPush: {
-                selectionId: '',
-                workingDir: '/reviewed',
-                sourceRef: 'refs/heads/main',
-                sourceCommit: 'abcdef1234567890',
-                destinationRef: 'refs/heads/main',
-                destinationLabel: 'repository',
-              },
+              branchName: 'main',
+              headSha: 'abcdef1234567890',
+              pushWorkingDir: '/reviewed/packages',
             },
           ],
         }))
@@ -5533,7 +5610,21 @@ describe('useTabOperations.closeTabWithAction', () => {
         const row = tree.review.checkouts[0]!
         const reads = mockGetLayoutSnapshot.mock.calls.length
 
-        await expect(tree.push(row, row.review.reviewedPush!)).resolves.toBe('The reviewed push selection is unavailable.')
+        expect(mockPrepareReviewedPush, 'the review must not wait for the remote').not.toHaveBeenCalled()
+        mockPrepareReviewedPush.mockResolvedValueOnce({ push: { selectionId: 'token' }, unavailableReason: '' })
+        await expect(tree.preparePush(row)).resolves.toEqual({ push: { selectionId: 'token' } })
+        expect(mockPrepareReviewedPush).toHaveBeenCalledExactlyOnceWith('w-1', {
+          workingDir: '/reviewed/packages',
+          checkoutPath: '/reviewed',
+          branchName: 'main',
+          headSha: 'abcdef1234567890',
+        }, { waitWhileConnected: true, retryUnavailable: false })
+        mockPrepareReviewedPush.mockResolvedValueOnce({ unavailableReason: 'no access' })
+        await expect(tree.preparePush(row)).resolves.toEqual({ unavailableReason: 'no access' })
+        mockPrepareReviewedPush.mockRejectedValueOnce(new Error('disconnected'))
+        await expect(tree.preparePush(row)).resolves.toHaveProperty('unavailableReason')
+
+        await expect(tree.push(row, create(TabCloseReviewedPushSchema))).resolves.toBe('The reviewed push selection is unavailable.')
 
         expect(mockPushBranch).not.toHaveBeenCalled()
         expect(mockInspectTabsClose).toHaveBeenCalledOnce()

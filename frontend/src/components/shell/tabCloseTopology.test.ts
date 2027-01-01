@@ -1,3 +1,5 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { CloseTabTreeReview } from './CloseTabTreeDialog'
 import type { LayoutTab } from '~/lib/layout'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
@@ -5,14 +7,14 @@ import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { RemoveReviewedWorktreeResponseSchema, ReviewedWorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/git_pb'
+import { BranchGitStateSchema, LastTabCloseTarget, RemoveReviewedWorktreeResponseSchema, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition, TabCloseCheckoutReviewSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { LayoutCommandCommittedSchema, LayoutCommandRejectedSchema, LayoutCommandRejectionReason } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { makeLayoutTab } from '~/test-support/layoutState'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { closeTopologyFingerprint, commitTabTopology, reportCloseRequest, startCheckoutRemoval, tabParticipatesInCheckoutClose, topologyTabs } from './tabCloseTopology'
+import { closeTopologyFingerprint, commitTabTopology, reportCloseRequest, sameCheckoutReview, startCheckoutRemoval, tabParticipatesInCheckoutClose, topologyTabs } from './tabCloseTopology'
 
 vi.mock('~/api/workerRpc', () => ({
   workerGit: {
@@ -293,5 +295,49 @@ describe('topologyTabs', () => {
         dispose()
       }
     })
+  })
+})
+
+describe('sameCheckoutReview', () => {
+  const review = (over: Partial<Omit<MessageInitShape<typeof TabCloseCheckoutReviewSchema>, '$typeName'>>): CloseTabTreeReview => ({
+    tabs: [],
+    busy: [],
+    hints: [],
+    checkouts: [
+      {
+        workerId: 'w-1',
+        review: create(TabCloseCheckoutReviewSchema, {
+          target: LastTabCloseTarget.WORKTREE,
+          disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
+          checkoutPath: '/repo',
+          branchName: 'feature',
+          headSha: 'abc',
+          gitState: create(BranchGitStateSchema),
+          ...over,
+        }),
+      },
+    ],
+  })
+  const unverified = {
+    disposition: TabCloseCheckoutDisposition.UNVERIFIED,
+    errorHint: 'a mount is below the worktree',
+    gitState: undefined,
+  }
+  const nested = { state: { case: 'forceRequired' as const, value: { reasons: ['nested checkout'] } } }
+
+  it.each([
+    { label: 'the same checkout', before: {}, after: {}, same: true },
+    { label: 'a removal verdict that only the walk completes', before: { worktreeRemovalVerdict: nested }, after: {}, same: true },
+    { label: 'a new change in the files', before: {}, after: { gitState: create(BranchGitStateSchema, { hasUncommittedChanges: true }) }, same: false },
+    { label: 'a new commit', before: {}, after: { headSha: 'def' }, same: false },
+    { label: 'a checkout that became unverified', before: {}, after: unverified, same: false },
+    { label: 'an unverified checkout that the quick read can verify', before: unverified, after: {}, same: true },
+    { label: 'an unverified checkout on a new commit', before: unverified, after: { headSha: 'def' }, same: false },
+  ])('compares $label', ({ before, after, same }) => {
+    expect(sameCheckoutReview(review(before), review(after))).toBe(same)
+  })
+
+  it('reports a checkout that disappeared', () => {
+    expect(sameCheckoutReview(review(unverified), { ...review({}), checkouts: [] })).toBe(false)
   })
 })

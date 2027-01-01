@@ -21,6 +21,10 @@ const (
 	checkoutNoAction   = leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_NO_ACTION
 )
 
+// closeReviewConcurrency limits how many checkouts one close reviews at once.
+// Each review walks its files and runs several Git commands in sequence.
+const closeReviewConcurrency = 6
+
 type closeCheckoutGroup struct {
 	registrationErr error
 	info            *gitPathInfo
@@ -40,10 +44,17 @@ type closeCheckoutInspection struct {
 	trackedPaths                         []string
 	trackedPathsErr                      error
 	probe                                *branchInfoProbe
-	prepare, unmatched                   bool
+	prepare, skipTreeWalk, unmatched     bool
 }
 
-func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1.TabIdent, owner userid.UserID, prepare bool) (*leapmuxv1.InspectTabsCloseResponse, error) {
+// closeReviewOptions are the parts of InspectTabsCloseRequest that change what
+// a review of the checkouts does.
+type closeReviewOptions struct {
+	prepare      bool
+	skipTreeWalk bool
+}
+
+func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1.TabIdent, owner userid.UserID, options closeReviewOptions) (*leapmuxv1.InspectTabsCloseResponse, error) {
 	response := &leapmuxv1.InspectTabsCloseResponse{}
 	if len(tabs) == 0 {
 		return response, nil
@@ -94,7 +105,7 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 		}
 		_ = warmG.Wait()
 	}
-	groups := make(map[string]*closeCheckoutGroup)
+	groups := newCloseCheckoutGroups()
 	workingGroups := make(map[*leapmuxv1.TabCloseInspection]*closeCheckoutGroup, len(tabs))
 	unmatched := false
 	added := make(map[ownedTabKey]bool)
@@ -124,7 +135,7 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 			}
 			if err == nil {
 				var group *closeCheckoutGroup
-				group, err = addCloseCheckoutGroup(ctx, groups, info, location, ident, dir)
+				group, err = groups.add(ctx, info, location, ident, dir)
 				if err == nil && dir == location.workingDir {
 					workingGroups[item] = group
 				}
@@ -136,9 +147,9 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 		}
 		added[key] = true
 	}
-	reviewRoots := make([]string, 0, len(groups))
-	ordered := make([]*closeCheckoutGroup, 0, len(groups))
-	for _, group := range groups {
+	reviewRoots := make([]string, 0, len(groups.byIdentity))
+	ordered := make([]*closeCheckoutGroup, 0, len(groups.byIdentity))
+	for _, group := range groups.byIdentity {
 		reviewRoots = append(reviewRoots, group.info.TopLevel)
 		ordered = append(ordered, group)
 	}
@@ -195,17 +206,54 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 		referenceDirs: referenceDirs, referenceErr: referenceErr,
 		trackedPaths: trackedPaths, trackedPathsErr: trackedPathsErr,
 		reviewRoots: reviewRoots,
-		probe:       probe, prepare: prepare, unmatched: unmatched,
+		probe:       probe, prepare: options.prepare, skipTreeWalk: options.skipTreeWalk, unmatched: unmatched,
 	}
+	// Each review writes only to its own group, and reads the shared inspection.
+	var reviews errgroup.Group
+	reviews.SetLimit(closeReviewConcurrency)
 	for _, group := range ordered {
-		svc.reviewCloseCheckout(ctx, group, inspection)
 		response.Checkouts = append(response.Checkouts, group.row)
+		reviews.Go(func() error {
+			svc.reviewCloseCheckout(ctx, group, inspection)
+			return nil
+		})
 	}
+	_ = reviews.Wait()
 	populateCloseCheckoutItems(response.Items, workingGroups)
 	return response, nil
 }
 
-func addCloseCheckoutGroup(ctx context.Context, groups map[string]*closeCheckoutGroup, info *gitPathInfo, location liveWorktreeTab, ident *leapmuxv1.TabIdent, dir string) (*closeCheckoutGroup, error) {
+// closeCheckoutGroups collects the tabs of each checkout.
+type closeCheckoutGroups struct {
+	byIdentity map[string]*closeCheckoutGroup
+	// registrations holds the lookup of each linked checkout. The probe returns
+	// one *gitPathInfo for every tab in a directory, so tabs that share a
+	// directory share one lookup.
+	registrations map[*gitPathInfo]checkoutRegistration
+}
+
+type checkoutRegistration struct {
+	info *gitPathInfo
+	err  error
+}
+
+func newCloseCheckoutGroups() closeCheckoutGroups {
+	return closeCheckoutGroups{
+		byIdentity:    make(map[string]*closeCheckoutGroup),
+		registrations: make(map[*gitPathInfo]checkoutRegistration),
+	}
+}
+
+func (g closeCheckoutGroups) registration(ctx context.Context, info *gitPathInfo) checkoutRegistration {
+	found, ok := g.registrations[info]
+	if !ok {
+		found.info, found.err = registeredCheckoutPath(ctx, info)
+		g.registrations[info] = found
+	}
+	return found
+}
+
+func (g closeCheckoutGroups) add(ctx context.Context, info *gitPathInfo, location liveWorktreeTab, ident *leapmuxv1.TabIdent, dir string) (*closeCheckoutGroup, error) {
 	identity, err := nativeDirectory(info.TopLevel)
 	if err != nil {
 		return nil, errSelectedWorktreeUnproved
@@ -216,14 +264,14 @@ func addCloseCheckoutGroup(ctx context.Context, groups map[string]*closeCheckout
 	}
 	var registrationErr error
 	if info.IsWorktree {
-		registered, err := registeredCheckoutPath(ctx, info)
-		if err != nil {
-			registrationErr = err
+		registration := g.registration(ctx, info)
+		if registration.err != nil {
+			registrationErr = registration.err
 		} else {
-			info = registered
+			info = registration.info
 		}
 	}
-	group := groups[identity]
+	group := g.byIdentity[identity]
 	if group != nil {
 		previous := group.info
 		if previous.IsWorktree != info.IsWorktree || previous.BranchName != info.BranchName || previous.HeadSHA != info.HeadSHA ||
@@ -239,7 +287,7 @@ func addCloseCheckoutGroup(ctx context.Context, groups map[string]*closeCheckout
 				BranchName: branchOrShortSHA(info), HeadSha: info.HeadSHA,
 			},
 		}
-		groups[identity] = group
+		g.byIdentity[identity] = group
 	}
 	if registrationErr != nil {
 		group.registrationErr = registrationErr
@@ -321,7 +369,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 		}
 		row.Disposition = checkoutReview
 		var err error
-		containment, err = svc.observeReviewedCheckoutWithTracked(ctx, info.TopLevel, inspection.referenceDirs, inspection.trackedPaths, inspection.reviewRoots)
+		containment, err = svc.observeReviewedCheckoutWithTracked(ctx, info.TopLevel, inspection.referenceDirs, inspection.trackedPaths, inspection.reviewRoots, !inspection.skipTreeWalk)
 		if err != nil {
 			block(err)
 			return
@@ -449,24 +497,26 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 		}
 	}
 	if row.GitState.GetCanPush() && row.Disposition == checkoutReview {
-		svc.prepareCloseCheckoutPush(ctx, inspection.owner, group)
+		svc.reviewCloseCheckoutPush(ctx, inspection.owner, group)
 	}
 }
 
-func (svc *Service) prepareCloseCheckoutPush(ctx context.Context, owner userid.UserID, group *closeCheckoutGroup) {
+// reviewCloseCheckoutPush reports whether the local checks allow a push. It
+// contacts no remote, because the user waits for this review.
+// PrepareReviewedPush does the rest when the user asks for the push.
+func (svc *Service) reviewCloseCheckoutPush(ctx context.Context, owner userid.UserID, group *closeCheckoutGroup) {
 	row := group.row
-	row.ReviewedPushUnavailableReason = "A live tab in this checkout is required to push"
+	row.PushUnavailableReason = "A live tab in this checkout is required to push"
 	for _, dir := range group.dirs {
 		allowed, err := svc.userOwnsLiveTabInDir(ctx, owner, dir)
 		if err != nil || !allowed {
 			continue
 		}
-		row.ReviewedPush, err = svc.prepareReviewedPush(ctx, owner, dir, group.info)
-		if err != nil {
-			row.ReviewedPushUnavailableReason = reviewedGitDiagnostic(err.Error())
+		if _, err := svc.reviewPushTarget(ctx, owner, dir, group.info); err != nil {
+			row.PushUnavailableReason = reviewedGitDiagnostic(err.Error())
 			continue
 		}
-		row.ReviewedPushUnavailableReason = ""
+		row.PushWorkingDir, row.PushUnavailableReason = dir, ""
 		return
 	}
 }

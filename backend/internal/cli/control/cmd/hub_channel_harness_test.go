@@ -255,6 +255,7 @@ var harnessWorkerProcedures = []string{
 	leapmuxv1connect.WorkerTabServiceOpenNativeAgentTabProcedure,
 	leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure,
 	leapmuxv1connect.WorkerTabServiceCleanupWorkspaceProcedure,
+	leapmuxv1connect.WorkerGitServicePrepareReviewedPushProcedure,
 	leapmuxv1connect.WorkerGitServicePushBranchProcedure,
 	leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure,
 	leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure,
