@@ -1,7 +1,12 @@
 import { style } from '@vanilla-extract/css'
 
 /** A button and the menu of its other forms read as one button. */
-export const split = style({ display: 'inline-flex', flexShrink: 0 })
+export const split = style({
+  display: 'inline-flex',
+  flexShrink: 0,
+  // The menu is inside this element, so a centered panel would center its heading.
+  textAlign: 'start',
+})
 export const splitLabel = style({
   borderStartEndRadius: 0,
   borderEndEndRadius: 0,

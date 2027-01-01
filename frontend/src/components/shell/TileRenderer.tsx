@@ -1276,6 +1276,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
           onInput={termOps.handleTerminalInput}
           onResize={termOps.handleTerminalResize}
           onContentReady={id => metadata.patch(id, { contentReady: true })}
+          onRestart={isWorkspaceArchived(activeWorkspace()?.id ?? '')
+            ? undefined
+            : termOps.restartTerminal}
           startupCloseAction={id => startupCloseAction(props.terminals.find(tab => tab.id === id))}
           presenceActive={opts.terminalPresence?.active() ?? true}
           presenceEpoch={opts.terminalPresence?.epoch() ?? 0}

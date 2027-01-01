@@ -370,6 +370,7 @@ interface TerminalViewMockProps {
   tileFocused?: boolean
   tabEditing?: () => boolean
   startupCloseAction?: (id: string) => StartupCloseAction | undefined
+  onRestart?: ((id: string, shell?: string) => Promise<void>) | undefined
 }
 
 const terminalViewState = vi.hoisted(() => ({
@@ -625,6 +626,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
           handleOpenTerminalWithShell: options.onNewTerminalWithShell ?? (() => {}),
           handleTerminalInput: () => {},
           handleTerminalResize: () => {},
+          restartTerminal: async () => {},
         } as any,
       },
       workspace: {
@@ -1271,11 +1273,12 @@ describe('TileRenderer failed start', () => {
     await waitFor(() => expect(error.queryByRole('button', { name: 'Close Tab' })).toBeNull())
   })
 
-  it('gives the terminal pane a close action for a tab that can be closed', async () => {
+  it('gives the terminal pane a restart and a close action unless the workspace is archived', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
     s.addTerminal('failed', tileId)
-    renderRenderer(s, tileId)
+    const [archived, setArchived] = createSignal(false)
+    renderRenderer(s, tileId, { isWorkspaceArchived: archived })
     await screen.findByTestId('terminal-view')
     const closeAction = (id: string) => terminalViewState.props!.startupCloseAction!(id)
 
@@ -1283,6 +1286,11 @@ describe('TileRenderer failed start', () => {
     expect(closeAction('failed')?.disabled).toBe(false)
     closeAction('failed')!.run()
     expect(s.handleTabClose).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'failed' }))
+
+    expect(terminalViewState.props!.onRestart).toBeTypeOf('function')
+    setArchived(true)
+    expect(terminalViewState.props!.onRestart).toBeUndefined()
+    expect(closeAction('failed')).toBeUndefined()
   })
 })
 

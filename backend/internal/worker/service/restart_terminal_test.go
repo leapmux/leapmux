@@ -932,3 +932,49 @@ func TestRestartTerminalGuardsSelectedWorktree(t *testing.T) {
 		})
 	}
 }
+
+// A terminal whose shell cannot start needs another one. The terminal keeps the
+// choice, also when the chosen shell fails too.
+func TestRestartTerminal_ChoosesAnotherShellAfterAFailedStart(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, w := setupTestService(t)
+	defer drainAllInFlight(svc)
+	missing, otherMissing := filepath.Join(t.TempDir(), "missing-shell"), filepath.Join(t.TempDir(), "other-missing-shell")
+	dir := canonicalRepoDir(t)
+	dispatch(dispatcher, leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, &leapmuxv1.OpenTerminalRequest{
+		WorkingDir: dir, GitSetup: createWorktreeSetup("choose-shell", ""), Shell: missing,
+	}, w)
+	require.Empty(t, w.errors)
+	terminalID := collectTerminalIDs(w)[0]
+	svc.TerminalStartup.WaitForInFlight()
+
+	restart := func(shell string) *leapmuxv1.TerminalInfo {
+		t.Helper()
+		writer := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerTerminalServiceRestartTerminalProcedure, &leapmuxv1.RestartTerminalRequest{
+			TerminalId: terminalID, Cols: 80, Rows: 24, Shell: shell,
+		}, writer)
+		require.Empty(t, writer.errors)
+		svc.TerminalStartup.WaitForInFlight()
+		return listOneTerminal(t, dispatcher, terminalID)
+	}
+	const failed = leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED
+
+	same := restart("")
+	assert.Equal(t, failed, same.GetStatus())
+	assert.Equal(t, missing, same.GetShell())
+	other := restart(otherMissing)
+	assert.Equal(t, failed, other.GetStatus())
+	assert.Equal(t, otherMissing, other.GetShell())
+	assert.Contains(t, restart("").GetStartupError(), "other-missing-shell", "a restart without a choice keeps the last one")
+
+	started := restart(testutil.TestShell())
+	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY, started.GetStatus())
+	assert.Equal(t, testutil.TestShell(), started.GetShell())
+	assert.Empty(t, started.GetStartupError())
+	assert.Equal(t, expectedWorktreePath(t, dir, "choose-shell"), started.GetWorkingDir())
+
+	svc.Terminals.StopTerminal(terminalID)
+	svc.Terminals.WaitForExit(terminalID)
+	assert.Equal(t, testutil.TestShell(), restart("").GetShell())
+}

@@ -1,6 +1,6 @@
 -- name: UpsertTerminal :exec
 -- Initial records retain the existing shell on conflict.
--- A terminal keeps its shell for its entire lifetime.
+-- Only SetTerminalShell changes the shell later.
 -- Later title and exit writes use dedicated UPDATE statements that preserve closed_at.
 INSERT INTO terminals (id, working_dir, shell_start_dir, shell, title, cols, rows, screen, scratch_id, opened_by_agents, opened_by_run, closed_at)
 VALUES (
@@ -83,6 +83,11 @@ SELECT closed_at, title, workspace_archived FROM terminals WHERE id = ?;
 SELECT working_dir, shell_start_dir, shell, cols, rows,
        length(screen) AS screen_length, workspace_archived, opened_by_agents
 FROM terminals WHERE id = ? AND closed_at IS NULL;
+
+-- name: SetTerminalShell :exec
+-- A restart can choose another shell. Later restarts keep it.
+UPDATE terminals SET shell = sqlc.arg(shell)
+WHERE id = sqlc.arg(id) AND closed_at IS NULL;
 
 -- name: CloseTerminal :execresult
 -- closed_at IS NULL keeps this idempotent -- see the note on CloseAgent, which
@@ -198,7 +203,7 @@ LIMIT 1;
 
 -- name: CreateTerminal :exec
 -- Inserts a new terminal record; fails on primary-key conflict.
--- A terminal keeps its shell for its entire lifetime.
+-- Only SetTerminalShell changes the shell later.
 -- Later title and exit writes use dedicated UPDATE statements that preserve closed_at.
 INSERT INTO terminals (id, working_dir, shell_start_dir, shell, title, cols, rows, screen, scratch_id, opened_by_agents, opened_by_run, closed_at)
 VALUES (
