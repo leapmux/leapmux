@@ -1,9 +1,40 @@
 package testutil
 
 import (
+	"errors"
 	"runtime"
+	"sync"
 	"sync/atomic"
+	"testing"
+	"time"
 )
+
+// RunTogether runs count calls of run in goroutines that start at the same moment, and
+// returns their joined errors. The test fails when a call does not return within a minute.
+func RunTogether(t *testing.T, count int, run func(i int) error) error {
+	t.Helper()
+	errs := make([]error, count)
+	start := make(chan struct{})
+	var calls sync.WaitGroup
+	for i := range count {
+		calls.Go(func() {
+			<-start
+			errs[i] = run(i)
+		})
+	}
+	close(start)
+	ended := make(chan struct{})
+	go func() {
+		calls.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(time.Minute):
+		t.Fatal("a concurrent call did not return within a minute")
+	}
+	return errors.Join(errs...)
+}
 
 // TrackPeak records one entry into a concurrent section and returns the exit.
 //

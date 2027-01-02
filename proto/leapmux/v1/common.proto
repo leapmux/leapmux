@@ -28,6 +28,8 @@ enum TabType {
   TAB_TYPE_PREVIOUS_ATTEMPT = 13;
   TAB_TYPE_OVERVIEW = 14;
   TAB_TYPE_SEARCH = 15;
+  // An authorized desktop computer session. See ComputerTabPayload and WorkerComputerService.
+  TAB_TYPE_COMPUTER = 16;
 }
 
 // WorkspaceArchiveState identifies whether a workspace accepts mutations and

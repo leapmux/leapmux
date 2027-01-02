@@ -1015,3 +1015,57 @@ func TestConnectionCancellationEndsAWriteWithoutAGiveUp(t *testing.T) {
 		})
 	}
 }
+
+// Each kind of worker connection has its own pool, and only the pool of the control
+// connection has a setting. An operator therefore needs the endpoint in each record of
+// a full queue.
+//
+// Not parallel: it captures the default logger.
+func TestConnLogsItsEndpointWhenTheQueueIsFull(t *testing.T) {
+	write := func(context.Context, *leapmuxv1.ConnectResponse) error { return nil }
+	for _, tc := range []struct {
+		endpoint string
+		newConn  func(ctx context.Context, cancel context.CancelFunc, onShed func(string)) *Conn
+	}{
+		{endpoint: EndpointWorker, newConn: func(ctx context.Context, cancel context.CancelFunc, onShed func(string)) *Conn {
+			conn, _ := NewConn(ctx, cancel, ConnConfig{
+				WorkerID: "w1", Owner: "u1", Pool: sendq.NewMaxBytesPoolForTest(), Write: write, OnChannelShed: onShed, Hello: testHello(),
+			})
+			return conn
+		}},
+		{endpoint: EndpointWorkerMedia, newConn: func(ctx context.Context, cancel context.CancelFunc, onShed func(string)) *Conn {
+			conn, _ := NewMediaConn(ctx, cancel, MediaConnConfig{
+				WorkerID: "w1", Owner: "u1", Pool: sendq.NewMaxBytesPoolForTest(), Write: write, OnChannelShed: onShed,
+			})
+			return conn
+		}},
+	} {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			logged := testutil.CaptureDefaultLogger(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			shed := make(chan string, 1)
+			conn := tc.newConn(ctx, cancel, func(channelID string) { shed <- channelID })
+			t.Cleanup(conn.Fence)
+			fill := func(channelID string) error {
+				var err error
+				for i := 0; err == nil && i < 40; i++ {
+					err = conn.Send(&leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
+						ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: channelID, Ciphertext: make([]byte, 1<<20)},
+					}})
+				}
+				return err
+			}
+
+			require.ErrorIs(t, fill("ch-1"), ErrChannelShed)
+			require.Equal(t, "ch-1", <-shed)
+			// Frames of no channel can only end the whole connection.
+			require.ErrorIs(t, fill(""), ErrConnectionClosed)
+
+			attribute := " endpoint=" + tc.endpoint + " "
+			for _, message := range []string{"worker connect stream shed a channel", "worker connect stream writer gave up; fencing"} {
+				assert.Regexp(t, message+".*"+attribute, logged.String())
+			}
+		})
+	}
+}

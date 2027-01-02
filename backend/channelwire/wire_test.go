@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -26,6 +28,17 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
+
+// The Hub sizes the memory for the video after the constant of Go, and the companion applies
+// its own one.
+func TestMaxStillPictureBytesIsTheLimitOfTheCompanion(t *testing.T) {
+	t.Parallel()
+	source, err := os.ReadFile(testutil.RepoPath(t, "computer/rust/src/session.rs"))
+	require.NoError(t, err)
+	limit := regexp.MustCompile(`const MAX_STILL_PATCH_BYTES: usize = (\d+) \* 1024 \* 1024;`).FindSubmatch(source)
+	require.NotNil(t, limit, "the constant has another form or another file")
+	assert.Equal(t, strconv.Itoa(MaxStillPictureBytes>>20), string(limit[1]))
+}
 
 // TestCloseReasonsFitTheCloseFrame guards an RFC 6455 constraint the wire
 // format itself imposes: a close reason longer than 123 bytes cannot be sent

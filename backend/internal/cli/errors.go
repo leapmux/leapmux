@@ -62,6 +62,11 @@ const (
 	// the browser commands produce it; every other command reports the same
 	// Worker refusal as CodeConflict.
 	CodeBrowserRefused Code = "browser_refused"
+	// CodeComputerRefused is a `leapmux computer` command that the Worker
+	// refused: policy disabled, local/viewer holds control, session paused
+	// awaiting explicit handback, stale generation, another bound agent, or a
+	// close that needs --force. Exits with code 5 (ExitRefused).
+	CodeComputerRefused Code = "computer_refused"
 	// CodeTimeout is a wait that ended before its condition held.
 	CodeTimeout Code = "timeout"
 	// CodeWorkerOffline is a Worker that the hub cannot reach now.
@@ -101,7 +106,7 @@ func ExitCode(code Code) int {
 		return ExitAuth
 	case CodeNotFound, CodeAmbiguousTarget:
 		return ExitNotFound
-	case CodeSelfTargetRefused, CodeTabBusyRefused, CodeAgentWaiting, CodeBrowserRefused:
+	case CodeSelfTargetRefused, CodeTabBusyRefused, CodeAgentWaiting, CodeBrowserRefused, CodeComputerRefused:
 		return ExitRefused
 	case CodeTimeout:
 		return ExitWaitEnded

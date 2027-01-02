@@ -2,13 +2,16 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/keystore"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,6 +54,56 @@ func TestMigrateDB(t *testing.T) {
 		var count int64
 		err := sqlDB.QueryRow("SELECT count(*) FROM " + table).Scan(&count)
 		assert.NoError(t, err, "table %q does not exist or is not queryable", table)
+	}
+}
+
+// The Hub and `leapmux recover create-admin` can both be the first process that opens a
+// new database. Each of them must wait for the migration of the other.
+func TestOpen_ConcurrentOnOneNewDatabase(t *testing.T) {
+	t.Parallel()
+	for round := range 10 {
+		path := filepath.Join(t.TempDir(), "hub.db")
+		ks := testKeystore(t)
+		require.NoError(t, testutil.RunTogether(t, 4, func(int) error {
+			// A store of its own shares no lock with the others, as in another process.
+			st, err := Open(path, sqlitedb.Config{}, ks)
+			if err != nil {
+				return err
+			}
+			return st.Close()
+		}), "round %d", round)
+	}
+}
+
+func TestMigrator_ChangesNothingWhileAnotherProcessSetsUpTheDatabase(t *testing.T) {
+	t.Parallel()
+	for name, migrate := range map[string]func(context.Context, store.Migrator) error{
+		"Migrate":   func(ctx context.Context, m store.Migrator) error { return m.Migrate(ctx) },
+		"MigrateTo": func(ctx context.Context, m store.Migrator) error { return m.MigrateTo(ctx, m.LatestVersion()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "hub.db")
+			open := func() *sql.DB {
+				sqlDB, err := OpenDB(path, sqlitedb.Config{})
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = sqlDB.Close() })
+				return sqlDB
+			}
+			other, own := open(), open()
+			migrator, err := newMigrator(own)
+			require.NoError(t, err)
+			require.NoError(t, sqlitedb.SetUp(t.Context(), other, func() error {
+				ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+				defer cancel()
+				assert.ErrorIs(t, migrate(ctx, migrator), context.DeadlineExceeded)
+				var tables int
+				assert.NoError(t, other.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_master`).Scan(&tables))
+				assert.Zero(t, tables)
+				return nil
+			}))
+			require.NoError(t, migrate(t.Context(), migrator))
+		})
 	}
 }
 

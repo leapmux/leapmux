@@ -20,6 +20,10 @@ type fileSession struct {
 	mu     sync.Mutex
 }
 
+func newFileSession(ctx context.Context, cancel context.CancelFunc) fileSession {
+	return fileSession{ctx: ctx, cancel: cancel}
+}
+
 func (s *fileSession) requestContext(request context.Context) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	stop := context.AfterFunc(request, cancel)
@@ -32,12 +36,58 @@ func (s *fileSession) requestContext(request context.Context) (context.Context, 
 	}
 }
 
+// chunkSet tracks fixed-size chunks of a transfer by index so requests can
+// arrive in any order while each chunk is accepted at most once.
+type chunkSet struct {
+	total    int
+	received int
+	limit    int64
+	size     int64
+	bits     []uint64
+}
+
+func newChunkSet(size, limit int64) chunkSet {
+	if size <= 0 || limit <= 0 {
+		return chunkSet{limit: limit, size: size}
+	}
+	total := int((size + limit - 1) / limit)
+	return chunkSet{
+		total: total,
+		limit: limit,
+		size:  size,
+		bits:  make([]uint64, (total+63)/64),
+	}
+}
+
+func (s *chunkSet) index(offset int64) (idx int, expectedLen int64, ok bool) {
+	if s.size <= 0 || s.limit <= 0 || offset < 0 || offset >= s.size || offset%s.limit != 0 {
+		return 0, 0, false
+	}
+	idx = int(offset / s.limit)
+	expectedLen = min(s.limit, s.size-offset)
+	return idx, expectedLen, true
+}
+
+func (s *chunkSet) has(idx int) bool {
+	return s.bits[idx/64]&(uint64(1)<<(uint(idx)%64)) != 0
+}
+
+func (s *chunkSet) add(idx int) {
+	s.bits[idx/64] |= uint64(1) << (uint(idx) % 64)
+	s.received++
+}
+
+func (s *chunkSet) complete() bool {
+	return s.received == s.total
+}
+
 type upload struct {
 	fileSession
-	file   *os.File
-	opts   *pb.TransferOptions
-	offset int64
-	done   bool
+	file          *os.File
+	opts          *pb.TransferOptions
+	chunks        chunkSet
+	receivedBytes int64
+	done          bool
 }
 
 func (u *upload) close() {
@@ -73,7 +123,12 @@ func (m *Manager) uploadFiles(ctx context.Context, c channel.Caller, r *pb.Uploa
 			return nil, err
 		}
 		lifetime, cancel := context.WithCancel(m.ctx)
-		u := &upload{ctx: lifetime, cancel: cancel, file: f, opts: o}
+		u := &upload{
+			fileSession: newFileSession(lifetime, cancel),
+			file:        f,
+			opts:        o,
+			chunks:      newChunkSet(o.Size, int64(limit)),
+		}
 		s, err := m.admit(c, u, u.close)
 		if err != nil {
 			u.close()
@@ -101,46 +156,65 @@ func (u *upload) appendChunk(ctx context.Context, r *pb.UploadFilesRequest, publ
 	if err := u.ctx.Err(); err != nil {
 		return nil, err
 	}
-	if u.done || r.Offset != u.offset || int64(len(r.Chunk)) > u.opts.Size-u.offset {
+	if u.done {
 		return nil, errors.New("invalid upload offset")
 	}
-	n, err := u.file.WriteAt(r.Chunk, u.offset)
-	if err != nil {
-		u.done = true
-		return nil, err
+	if len(r.Chunk) == 0 {
+		if !r.Finish || (r.Offset != 0 && r.Offset != u.opts.Size) {
+			return nil, errors.New("invalid upload offset")
+		}
+	} else {
+		idx, expectedLen, ok := u.chunks.index(r.Offset)
+		if !ok || int64(len(r.Chunk)) != expectedLen {
+			return nil, errors.New("invalid upload offset")
+		}
+		if u.chunks.has(idx) {
+			return nil, errors.New("duplicate upload chunk")
+		}
+		n, err := u.file.WriteAt(r.Chunk, r.Offset)
+		if err != nil {
+			u.done = true
+			return nil, err
+		}
+		u.chunks.add(idx)
+		u.receivedBytes += int64(n)
 	}
-	u.offset += int64(n)
-	res := &pb.UploadFilesResponse{Id: r.Id, Size: u.offset}
+	res := &pb.UploadFilesResponse{Id: r.Id, Size: u.receivedBytes}
 	if r.Finish {
 		u.done = true
-		if u.offset != u.opts.Size {
+		if !u.chunks.complete() {
 			return nil, io.ErrUnexpectedEOF
 		}
 		publishCtx, done := u.requestContext(ctx)
 		defer done()
-		res.Files, err = publish(publishCtx, u.opts, io.NewSectionReader(u.file, 0, u.offset))
+		var err error
+		res.Files, err = publish(publishCtx, u.opts, io.NewSectionReader(u.file, 0, u.opts.Size))
+		return res, err
 	}
-	return res, err
+	return res, nil
 }
 
 type download struct {
 	fileSession
-	source *transfer.Source
-	offset int64
+	source      *transfer.Source
+	chunks      chunkSet
+	emptyServed bool
+	done        bool
 }
 
 func (d *download) close() {
 	d.cancel()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.done = true
 	if d.source != nil {
 		_ = d.source.Close()
 	}
 }
 
-func (m *Manager) openDownload(ctx context.Context, c channel.Caller, o *pb.TransferOptions) (*pb.DownloadFilesResponse, error) {
+func (m *Manager) openDownload(ctx context.Context, c channel.Caller, o *pb.TransferOptions, limit int32) (*pb.DownloadFilesResponse, error) {
 	lifetime, cancel := context.WithCancel(m.ctx)
-	d := &download{ctx: lifetime, cancel: cancel}
+	d := &download{fileSession: newFileSession(lifetime, cancel)}
 	d.mu.Lock()
 	s, err := m.admitSession(c, d, d.close, false)
 	if err != nil {
@@ -165,7 +239,8 @@ func (m *Manager) openDownload(ctx context.Context, c channel.Caller, o *pb.Tran
 		return nil, err
 	}
 	src := d.source
-	res := &pb.DownloadFilesResponse{Size: src.Size, Directory: src.Directory, Executable: src.Executable, Files: src.Files}
+	d.chunks = newChunkSet(src.Size, int64(limit))
+	res := &pb.DownloadFilesResponse{Size: src.Size, Directory: src.Directory, Executable: src.Executable, Files: src.Files, ChunkLimit: limit}
 	if o.DryRun {
 		err := src.Close()
 		d.source = nil
@@ -191,7 +266,7 @@ func (m *Manager) DownloadFiles(ctx context.Context, c channel.Caller, r *pb.Dow
 		if !filepath.IsAbs(o.Path) || r.Id != "" || r.Abort || r.Offset != 0 {
 			return nil, errors.New("invalid download parameters")
 		}
-		return m.openDownload(ctx, c, o)
+		return m.openDownload(ctx, c, o, limit)
 	}
 	s, d, err := lookup[download](m, c, r.Id)
 	if err != nil {
@@ -201,26 +276,50 @@ func (m *Manager) DownloadFiles(ctx context.Context, c channel.Caller, r *pb.Dow
 		m.retire(s, 0)
 		return &pb.DownloadFilesResponse{}, nil
 	}
-	res, err := d.read(r.Offset, limit)
-	if err == nil && res.Eof {
+	res, complete, err := d.read(r.Offset, limit)
+	if err == nil && complete {
 		m.retire(s, 0)
 	}
 	return res, err
 }
 
-func (d *download) read(offset int64, limit int32) (*pb.DownloadFilesResponse, error) {
+func (d *download) read(offset int64, budgetLimit int32) (*pb.DownloadFilesResponse, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err := d.ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if d.offset != offset {
-		return nil, errors.New("invalid download offset")
+	if d.done {
+		return nil, false, errors.New("invalid download offset")
 	}
-	buf := make([]byte, min(int64(limit), d.source.Size-d.offset))
-	if _, err := io.ReadFull(d.source.File, buf); err != nil {
-		return nil, err
+	if d.source.Size == 0 {
+		if offset != 0 || d.emptyServed {
+			return nil, false, errors.New("invalid download offset")
+		}
+		d.emptyServed = true
+		d.done = true
+		return &pb.DownloadFilesResponse{Eof: true}, true, nil
 	}
-	d.offset += int64(len(buf))
-	return &pb.DownloadFilesResponse{Chunk: buf, Eof: d.offset == d.source.Size}, nil
+	idx, want, ok := d.chunks.index(offset)
+	if !ok {
+		return nil, false, errors.New("invalid download offset")
+	}
+	if d.chunks.has(idx) {
+		return nil, false, errors.New("duplicate download chunk")
+	}
+	if want > int64(budgetLimit) {
+		return nil, false, errors.New("message budget too small")
+	}
+	buf := make([]byte, want)
+	n, err := d.source.File.ReadAt(buf, offset)
+	if err != nil && (!errors.Is(err, io.EOF) || int64(n) != want) {
+		return nil, false, err
+	}
+	d.chunks.add(idx)
+	eof := offset+want == d.source.Size
+	complete := d.chunks.complete()
+	if complete {
+		d.done = true
+	}
+	return &pb.DownloadFilesResponse{Chunk: buf, Eof: eof}, complete, nil
 }

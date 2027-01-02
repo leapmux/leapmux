@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -192,7 +193,9 @@ func (m *systemdManager) Inspect(ctx context.Context, spec LaunchSpec) (NativeSt
 		return NativeStatus{}, runErr
 	}
 	properties := nativeProperties(out)
-	if properties["LoadState"] == "not-found" && properties["ActiveState"] == "inactive" {
+	// After a failed start, systemd keeps the failure even after the unit
+	// file is removed. It then reports no UnitFileState.
+	if properties["LoadState"] == "not-found" && (properties["ActiveState"] == "inactive" || properties["ActiveState"] == "failed") {
 		status.State, status.DefinitionMatches = "not installed", false
 		return status, nil
 	}
@@ -204,6 +207,12 @@ func (m *systemdManager) Inspect(ctx context.Context, spec LaunchSpec) (NativeSt
 	status.DefinitionMatches = status.DefinitionMatches && properties["LoadState"] == "loaded" && properties["UnitFileState"] == "enabled" && properties["NeedDaemonReload"] == "no" && properties["FragmentPath"] == path
 	if result := properties["Result"]; result != "" && result != "success" {
 		status.Failure = fmt.Sprintf("- systemd result: %s\n- process code: %s\n- process status: %s", result, properties["ExecMainCode"], properties["ExecMainStatus"])
+		if spec.Startup == lifecycle.StartupBoot && result == "exit-code" && properties["ExecMainStatus"] == "203" {
+			status.Failure += "\nsystemd could not execute the program (203/EXEC). Check the path and execute permissions."
+			if spec.Executable != "/usr/local/bin/leapmux" {
+				status.Failure += "\n" + bootInstallHint(spec.Executable)
+			}
+		}
 	}
 	if pid := properties["MainPID"]; pid != "" {
 		status.PID, err = strconv.Atoi(pid)
@@ -212,6 +221,19 @@ func (m *systemdManager) Inspect(ctx context.Context, spec LaunchSpec) (NativeSt
 		}
 	}
 	return status, nil
+}
+
+// A system service can be unable to execute even a Homebrew symlink in a home directory.
+func bootInstallHint(program string) string {
+	const destination = "/usr/local/bin/leapmux"
+	const why = "SELinux can block a boot service in a home directory. If the audit log confirms this, install LeapMux outside it. "
+	const next = "\nRun enable again with " + destination + " and the same options."
+	if strings.Contains(program, "/.linuxbrew/") || strings.Contains(program, "/Homebrew/") {
+		command := shellquote.POSIX.Command("sudo", "install", "-o", "root", "-g", "root", "-m", "0755", program, destination)
+		return why + "This replaces " + destination + ". Repeat the copy after each Homebrew upgrade.\n" + command + next
+	}
+	return why + "This replaces " + destination + " and lmx. Use the same commands for updates.\n" +
+		"curl -fsSL https://leapmux.dev/install.sh | sudo env LEAPMUX_INSTALL_DIR=/usr/local/bin sh" + next
 }
 
 func (m *systemdManager) Install(ctx context.Context, spec LaunchSpec) error {

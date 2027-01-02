@@ -61,7 +61,7 @@ func newManagerFixture(t *testing.T, behavior fakeBehavior, clock quartz.Clock, 
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	m := NewManager(cfg)
+	m := startManager(t, cfg)
 	t.Cleanup(func() { m.Shutdown(5 * time.Second) })
 	return &managerFixture{t: t, m: m, dataDir: dataDir, record: record, clock: clock}
 }
@@ -416,7 +416,9 @@ func TestManagerExplainsASandboxFailure(t *testing.T) {
 		require.ErrorAs(t, err, &unavailable)
 		assert.Contains(t, unavailable.Reason, "--browser-no-sandbox")
 		assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_UNAVAILABLE, s.State().GetStatus())
-		assert.Contains(t, s.State().GetStatusMessage(), "--browser-no-sandbox")
+		assert.NotContains(t, s.State().GetStatusMessage(), "--browser-no-sandbox")
+		assert.Contains(t, s.State().GetStatusMessage(), "https://leapmux.dev/docs/self-hosting/worker-browser/#other-ways-to-run-the-browser")
+		assert.Contains(t, err.Error(), "`--browser-no-sandbox`")
 	}
 }
 
@@ -439,7 +441,7 @@ func TestManagerSharesOneDownloadAcrossCallers(t *testing.T) {
 	writeFakeBehavior(t, dataDir, fakeBehavior{})
 	var progressMu sync.Mutex
 	var progress []int32
-	m := NewManager(ManagerConfig{Locate: LocateConfig{
+	m := startManager(t, ManagerConfig{Locate: LocateConfig{
 		DataDir: dataDir, CacheDir: dataDir, AllowDownload: true, HTTPClient: server.Client(), pin: pinFor(server, archive, "158.0.8127.107"),
 		OnProgress: func(percent int32) {
 			progressMu.Lock()
@@ -490,7 +492,7 @@ func TestManagerStartSweepsLeftovers(t *testing.T) {
 	for _, dir := range keep {
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 	}
-	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: dataDir, CacheDir: dataDir}})
+	m := startManager(t, ManagerConfig{Locate: LocateConfig{DataDir: dataDir, CacheDir: dataDir}})
 	t.Cleanup(func() { m.Shutdown(time.Second) })
 	<-m.sweepDone
 	assert.NoDirExists(t, leftoverRun)
@@ -513,7 +515,7 @@ func TestManagerStartSkipsTheStagingSweepWhileAnInstallRuns(t *testing.T) {
 	require.True(t, locked)
 	t.Cleanup(func() { _ = filelock.Unlock(lock) })
 
-	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: dataDir, CacheDir: dataDir}})
+	m := startManager(t, ManagerConfig{Locate: LocateConfig{DataDir: dataDir, CacheDir: dataDir}})
 	t.Cleanup(func() { m.Shutdown(time.Second) })
 	testutil.Receive(t, m.sweepDone, "the start not to wait for the install's lock")
 	assert.DirExists(t, staging, "an install in progress keeps its staging directory")
@@ -522,7 +524,7 @@ func TestManagerStartSkipsTheStagingSweepWhileAnInstallRuns(t *testing.T) {
 func TestManagerAfterShutdownRefusesEverything(t *testing.T) {
 	t.Parallel()
 	var starts atomic.Int32
-	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
+	m := startManager(t, ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
 	m.startFn = func(context.Context) (*browserProcess, error) {
 		starts.Add(1)
 		return nil, &UnavailableError{Reason: "no start expected"}
@@ -538,7 +540,7 @@ func TestManagerAfterShutdownRefusesEverything(t *testing.T) {
 
 func TestManagerRefusesASessionPastTheLimit(t *testing.T) {
 	t.Parallel()
-	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}, MaxSessions: 2})
+	m := startManager(t, ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}, MaxSessions: 2})
 	t.Cleanup(func() { m.Shutdown(time.Second) })
 	for _, id := range []string{"a", "b"} {
 		_, err := m.Session(t.Context(), SessionKey{UserID: userid.MustNew("user-1"), TabID: id})
@@ -620,7 +622,7 @@ func TestManagerAvailabilityReportsTheExplicitExecutable(t *testing.T) {
 	assert.Empty(t, availability.Reason)
 	assert.Empty(t, f.runs(), "the report starts no browser")
 
-	missing := NewManager(ManagerConfig{Locate: LocateConfig{ExplicitPath: filepath.Join(t.TempDir(), "absent"), DataDir: t.TempDir()}})
+	missing := startManager(t, ManagerConfig{Locate: LocateConfig{ExplicitPath: filepath.Join(t.TempDir(), "absent"), DataDir: t.TempDir()}})
 	t.Cleanup(func() { missing.Shutdown(time.Second) })
 	availability = missing.Availability(t.Context())
 	assert.False(t, availability.Available)
@@ -647,7 +649,7 @@ func TestManagerTellsACallerThatLeavesWhetherTheBrowserDownloads(t *testing.T) {
 			started := make(chan struct{})
 			onStart := sync.OnceFunc(func() { close(started) })
 			var starts atomic.Int32
-			m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
+			m := startManager(t, ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
 			t.Cleanup(func() { m.Shutdown(5 * time.Second) })
 			release := sync.OnceFunc(func() { close(gate) })
 			t.Cleanup(release)
@@ -690,7 +692,7 @@ func TestManagerStartThatWaitsForTheSweepEndsAtTheShutdown(t *testing.T) {
 	listed := make(chan struct{})
 	gate := make(chan struct{})
 	t.Cleanup(func() { close(gate) })
-	m := NewManager(ManagerConfig{
+	m := startManager(t, ManagerConfig{
 		Locate: LocateConfig{DataDir: t.TempDir()},
 		LiveTabIDs: func(context.Context) (map[string]struct{}, error) {
 			close(listed)
@@ -726,7 +728,7 @@ func TestManagerKillsABrowserThatStartedDuringTheShutdown(t *testing.T) {
 	called := make(chan struct{})
 	gate := make(chan struct{})
 	started := make(chan *browserProcess, 1)
-	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
+	m := startManager(t, ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
 	t.Cleanup(func() { m.Shutdown(time.Second) })
 	m.startFn = func(context.Context) (*browserProcess, error) {
 		close(called)
@@ -774,7 +776,7 @@ func TestManagerLocatesAgainAfterAFailedLocate(t *testing.T) {
 	dataDir := t.TempDir()
 	writeFakeBehavior(t, dataDir, fakeBehavior{})
 	explicit := filepath.Join(t.TempDir(), "chrome")
-	m := NewManager(ManagerConfig{Locate: LocateConfig{ExplicitPath: explicit, DataDir: dataDir}, IdleTimeout: time.Minute})
+	m := startManager(t, ManagerConfig{Locate: LocateConfig{ExplicitPath: explicit, DataDir: dataDir}, IdleTimeout: time.Minute})
 	t.Cleanup(func() { m.Shutdown(5 * time.Second) })
 	s, err := m.Session(t.Context(), SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-install", URL: AboutBlank})
 	require.NoError(t, err)
@@ -896,7 +898,7 @@ func TestManagerShutdownEndsAtItsBudgetWhileALoopStillRuns(t *testing.T) {
 			t.Parallel()
 			clock := testutil.NewQuartzMock(t)
 			ctx := testutil.DeadlineContext(t)
-			m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}, Clock: clock})
+			m := startManager(t, ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}, Clock: clock})
 			hung := make(chan struct{})
 			t.Cleanup(func() { close(hung) })
 			// A loop starts as the manager's own do: under mu, before the
@@ -932,12 +934,20 @@ func TestManagerShutdownEndsAtItsBudgetWhileALoopStillRuns(t *testing.T) {
 	}
 }
 
+// Two recorders on one directory would break the shared quota.
+func TestNewManagerNeedsTheRecorderOfTheWorker(t *testing.T) {
+	t.Parallel()
+	m, err := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
+	require.EqualError(t, err, "browser: the configuration has no recorder")
+	assert.Nil(t, m)
+}
+
 // A zero or negative limit in the configuration takes the default.
 func TestNewManagerTakesTheDefaultsForAZeroOrNegativeLimit(t *testing.T) {
 	t.Parallel()
 	for _, cfg := range []ManagerConfig{{}, {IdleTimeout: -time.Second, MaxSessions: -1}} {
 		cfg.Locate.DataDir = t.TempDir()
-		m := NewManager(cfg)
+		m := startManager(t, cfg)
 		t.Cleanup(func() { m.Shutdown(time.Second) })
 		assert.Equal(t, DefaultIdleTimeout, m.cfg.IdleTimeout)
 		assert.Equal(t, DefaultMaxSessions, m.cfg.MaxSessions)
@@ -1100,7 +1110,7 @@ func TestManagerShutdownWaitsForStartupSweepGoroutine(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var enterOnce sync.Once
-	m := NewManager(ManagerConfig{
+	m := startManager(t, ManagerConfig{
 		Locate: LocateConfig{DataDir: t.TempDir()},
 		LiveTabIDs: func(context.Context) (map[string]struct{}, error) {
 			enterOnce.Do(func() { close(entered) })
@@ -1140,7 +1150,7 @@ func TestManagerResetsProgressAfterLocateFailure(t *testing.T) {
 	pin := pinFor(server, archive, "158.0.8127.107")
 	// Wrong SHA-256 makes Locate fail after reporting download progress.
 	pin.SHA256 = strings.Repeat("0", 64)
-	m := NewManager(ManagerConfig{
+	m := startManager(t, ManagerConfig{
 		Locate: LocateConfig{
 			DataDir: t.TempDir(),
 			// Without its own cache, Locate finds a Chrome of this version that

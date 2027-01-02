@@ -28,7 +28,8 @@
   "ws": {
     "routes": {
       "userEvents": "/ws/userevents",
-      "channel": "/ws/channel"
+      "channel": "/ws/channel",
+      "channelMedia": "/ws/channel-media"
     },
     "queryParams": {
       "workspaceIds": "workspace_ids",
@@ -37,7 +38,8 @@
     },
     "subprotocols": {
       "userEventsRelay": "userevents-relay",
-      "channelRelay": "channel-relay"
+      "channelRelay": "channel-relay",
+      "channelMediaRelay": "channel-media-relay"
     }
   },
   "noise": {

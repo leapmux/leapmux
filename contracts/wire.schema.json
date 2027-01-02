@@ -148,7 +148,8 @@
           "additionalProperties": false,
           "required": [
             "userEvents",
-            "channel"
+            "channel",
+            "channelMedia"
           ],
           "properties": {
             "userEvents": {
@@ -156,6 +157,10 @@
               "pattern": "^/ws/[a-z-]+$"
             },
             "channel": {
+              "type": "string",
+              "pattern": "^/ws/[a-z-]+$"
+            },
+            "channelMedia": {
               "type": "string",
               "pattern": "^/ws/[a-z-]+$"
             }
@@ -189,7 +194,8 @@
           "additionalProperties": false,
           "required": [
             "userEventsRelay",
-            "channelRelay"
+            "channelRelay",
+            "channelMediaRelay"
           ],
           "properties": {
             "userEventsRelay": {
@@ -197,6 +203,10 @@
               "pattern": "^[a-z-]+$"
             },
             "channelRelay": {
+              "type": "string",
+              "pattern": "^[a-z-]+$"
+            },
+            "channelMediaRelay": {
               "type": "string",
               "pattern": "^[a-z-]+$"
             }

@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
@@ -76,6 +77,7 @@ type errorSend struct {
 type channelSession struct {
 	encryptionMode leapmuxv1.EncryptionMode
 	ChannelID      string
+	ChannelClass   leapmuxv1.ChannelClass
 	UserID         userid.UserID
 	// Scopes is what the credential that opened this channel was GRANTED, as
 	// the Hub announced it at the handshake. It is fixed for the life of the
@@ -143,17 +145,25 @@ func (sess *channelSession) close() {
 // of associated resources (e.g. removing watchers).
 type CloseCallback func(channelID string)
 
+type pendingOpen struct {
+	generation uint64
+	class      leapmuxv1.ChannelClass
+}
+
 // Manager manages encrypted channel sessions on the Worker side.
 type Manager struct {
 	mu                   sync.RWMutex
 	sessions             map[string]*channelSession // channelID -> session
-	pendingOpens         map[string]uint64          // channelID -> reserved attempt
+	pendingOpens         map[string]pendingOpen     // channelID -> reserved attempt + class
 	nextOpenAttempt      uint64
 	workerID             string
 	compositeKey         *noiseutil.CompositeKeypair // Worker's composite keypair.
 	encryptionMode       leapmuxv1.EncryptionMode    // Encryption mode
-	sendFn               SendFunc                    // Function to send messages to Hub
-	trySendFn            TrySendFunc                 // Non-blocking send for the receive goroutine
+	sendFn               SendFunc                    // Function to send control messages to Hub
+	trySendFn            TrySendFunc                 // Non-blocking control send for the receive goroutine
+	mediaSendFn          SendFunc                    // Function to send media messages to Hub (/ws/worker-media)
+	mediaTrySendFn       TrySendFunc                 // Non-blocking media send for the receive goroutine
+	mediaConnected       bool                        // True while /ws/worker-media is attached and ready
 	dispatcher           *Dispatcher                 // Inner RPC dispatcher
 	closeCallback        CloseCallback               // Called when a channel is closed
 	maxMessageSize       int                         // configured application payload budget (0 resolved to MaxMessageSize)
@@ -219,7 +229,7 @@ func NewManager(
 	}
 	return &Manager{
 		sessions:             make(map[string]*channelSession),
-		pendingOpens:         make(map[string]uint64),
+		pendingOpens:         make(map[string]pendingOpen),
 		workerID:             workerID,
 		compositeKey:         compositeKey,
 		encryptionMode:       encryptionMode,
@@ -231,8 +241,33 @@ func NewManager(
 	}
 }
 
-// ReserveOpen claims channelID before expensive handshake work starts.
+// SetMediaTransport wires the outbound send functions for CHANNEL_CLASS_MEDIA
+// sessions (carried over /ws/worker-media).
+func (m *Manager) SetMediaTransport(sendFn SendFunc, trySendFn TrySendFunc) {
+	m.mu.Lock()
+	m.mediaSendFn = sendFn
+	m.mediaTrySendFn = trySendFn
+	m.mu.Unlock()
+}
+
+// SetMediaConnected updates whether the Worker's /ws/worker-media stream is
+// currently connected and ready to carry CHANNEL_CLASS_MEDIA channels.
+func (m *Manager) SetMediaConnected(connected bool) {
+	m.mu.Lock()
+	m.mediaConnected = connected
+	m.mu.Unlock()
+}
+
+// ReserveOpen claims channelID for a control channel before expensive handshake
+// work starts.
 func (m *Manager) ReserveOpen(channelID string) (OpenAttempt, bool) {
+	return m.ReserveOpenWithClass(channelID, leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL)
+}
+
+// ReserveOpenWithClass claims channelID with its channel class before expensive
+// handshake work starts, so CloseByClass can cancel in-flight opens of a single
+// class without disturbing the other class.
+func (m *Manager) ReserveOpenWithClass(channelID string, class leapmuxv1.ChannelClass) (OpenAttempt, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.sessions[channelID]; exists {
@@ -247,8 +282,8 @@ func (m *Manager) ReserveOpen(channelID string) (OpenAttempt, bool) {
 			continue
 		}
 		collision := false
-		for _, generation := range m.pendingOpens {
-			if generation == m.nextOpenAttempt {
+		for _, pending := range m.pendingOpens {
+			if pending.generation == m.nextOpenAttempt {
 				collision = true
 				break
 			}
@@ -258,14 +293,14 @@ func (m *Manager) ReserveOpen(channelID string) (OpenAttempt, bool) {
 		}
 	}
 	attempt := OpenAttempt{channelID: channelID, generation: m.nextOpenAttempt}
-	m.pendingOpens[channelID] = attempt.generation
+	m.pendingOpens[channelID] = pendingOpen{generation: attempt.generation, class: class}
 	return attempt, true
 }
 
 // CancelOpen invalidates attempt without touching a successor with the same id.
 func (m *Manager) CancelOpen(attempt OpenAttempt) {
 	m.mu.Lock()
-	if m.pendingOpens[attempt.channelID] == attempt.generation {
+	if m.pendingOpens[attempt.channelID].generation == attempt.generation {
 		delete(m.pendingOpens, attempt.channelID)
 	}
 	m.mu.Unlock()
@@ -358,6 +393,18 @@ func rejectChannelReopen(channelID string) *leapmuxv1.ChannelOpenResponse {
 	)
 }
 
+// rejectCanceledOpen builds the response for an open that lost its reservation. The
+// Worker cancels a media open when the media stream disconnects (CloseByClass), so
+// the response reports that cause. It holds even when a replacement stream is
+// already connected.
+func rejectCanceledOpen(req *leapmuxv1.ChannelOpenRequest, message string) *leapmuxv1.ChannelOpenResponse {
+	code := leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_CHANNEL_ALREADY_ACTIVE
+	if req.GetChannelClass() == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA {
+		code = leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_MEDIA_UNAVAILABLE
+	}
+	return channelwire.NewChannelOpenError(req.GetChannelId(), message, code)
+}
+
 // rejectInvalidHubMaxMessageSize logs and builds the structured open reject
 // for an unusable hub max_message_size (overflow or out of bounds).
 func (m *Manager) rejectInvalidHubMaxMessageSize(channelID string, hubMax any, err error) *leapmuxv1.ChannelOpenResponse {
@@ -389,7 +436,7 @@ func rejectRelay(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.ChannelOpenRespon
 // HandleOpen processes a ChannelOpenRequest from the Hub.
 // It performs the Noise_NK responder handshake and returns the response.
 func (m *Manager) HandleOpen(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.ChannelOpenResponse {
-	attempt, ok := m.ReserveOpen(req.GetChannelId())
+	attempt, ok := m.ReserveOpenWithClass(req.GetChannelId(), req.GetChannelClass())
 	if !ok {
 		return rejectChannelReopen(req.GetChannelId())
 	}
@@ -403,15 +450,31 @@ func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt O
 	if attempt.channelID != req.GetChannelId() {
 		return channelwire.NewChannelOpenError(req.GetChannelId(), "channel open reservation does not match the request", leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_CHANNEL_ALREADY_ACTIVE)
 	}
-	m.mu.RLock()
-	current := m.pendingOpens[attempt.channelID] == attempt.generation
-	refusesRelay := m.refusesRelayLocked(req.GetRelayWorkerId())
-	m.mu.RUnlock()
-	if !current {
+	channelClass := req.GetChannelClass()
+	if channelClass != leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL && channelClass != leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA {
+		slog.Warn("rejecting channel open: unspecified or unknown channel class",
+			"channel_id", req.GetChannelId(),
+			"channel_class", channelClass,
+		)
 		return channelwire.NewChannelOpenError(
 			req.GetChannelId(),
-			"channel open was canceled before handshake",
-			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_CHANNEL_ALREADY_ACTIVE,
+			"channel_class must be CHANNEL_CLASS_CONTROL or CHANNEL_CLASS_MEDIA",
+			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED,
+		)
+	}
+	m.mu.RLock()
+	current := m.pendingOpens[attempt.channelID].generation == attempt.generation
+	refusesRelay := m.refusesRelayLocked(req.GetRelayWorkerId())
+	mediaReady := m.mediaConnected && m.mediaSendFn != nil
+	m.mu.RUnlock()
+	if !current {
+		return rejectCanceledOpen(req, "channel open was canceled before handshake")
+	}
+	if channelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA && !mediaReady {
+		return channelwire.NewChannelOpenError(
+			req.GetChannelId(),
+			"worker media stream is not connected",
+			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_MEDIA_UNAVAILABLE,
 		)
 	}
 
@@ -509,18 +572,25 @@ func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt O
 	sendLifetime, stopSends := context.WithCancel(ctx)
 
 	m.mu.Lock()
-	if m.pendingOpens[req.GetChannelId()] != attempt.generation {
+	if m.pendingOpens[req.GetChannelId()].generation != attempt.generation {
+		m.mu.Unlock()
+		stopSends()
+		cancel()
+		session.Zero()
+		return rejectCanceledOpen(req, "channel open was canceled before publication")
+	}
+	delete(m.pendingOpens, req.GetChannelId())
+	if channelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA && (!m.mediaConnected || m.mediaSendFn == nil) {
 		m.mu.Unlock()
 		stopSends()
 		cancel()
 		session.Zero()
 		return channelwire.NewChannelOpenError(
 			req.GetChannelId(),
-			"channel open was canceled before publication",
-			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_CHANNEL_ALREADY_ACTIVE,
+			"worker media stream disconnected during handshake",
+			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_MEDIA_UNAVAILABLE,
 		)
 	}
-	delete(m.pendingOpens, req.GetChannelId())
 	// SetRefuseRelays can run during the handshake. It ends only the sessions that
 	// it finds in the map, so this session must not enter the map after it.
 	if m.refusesRelayLocked(req.GetRelayWorkerId()) {
@@ -554,8 +624,13 @@ func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt O
 		session.Zero()
 		return rejectChannelReopen(req.GetChannelId())
 	}
+	sendFn := m.sendFn
+	if channelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA {
+		sendFn = m.mediaSendFn
+	}
 	sess := &channelSession{
 		ChannelID:     req.GetChannelId(),
+		ChannelClass:  channelClass,
 		UserID:        uid,
 		Scopes:        scopes,
 		RelayWorkerID: req.GetRelayWorkerId(),
@@ -563,7 +638,7 @@ func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt O
 		sender: &channelSender{
 			channelID:      req.GetChannelId(),
 			session:        session,
-			sendFn:         m.sendFn,
+			sendFn:         sendFn,
 			maxPayload:     maxPayload,
 			maxReassembled: reassembledMax,
 			lifetime:       sendLifetime,
@@ -620,12 +695,42 @@ func (m *Manager) getSession(channelID string) (*channelSession, bool) {
 	return sess, ok
 }
 
-// HandleMessage processes an encrypted ChannelMessage from the Hub.
-// It decrypts the message, dispatches the inner RPC, and sends encrypted responses.
+// isMediaAllowedProcedure restricts CHANNEL_CLASS_MEDIA channels to liveness
+// verification and high-bandwidth media watch streams. Control mutations and
+// privileged RPCs must use CHANNEL_CLASS_CONTROL.
+func isMediaAllowedProcedure(method string) bool {
+	switch method {
+	case leapmuxv1connect.WorkerSystemServicePingProcedure,
+		leapmuxv1connect.WorkerBrowserServiceWatchBrowserProcedure,
+		leapmuxv1connect.WorkerComputerServiceWatchComputerProcedure:
+		return true
+	default:
+		return false
+	}
+}
+
+// HandleMessage processes an encrypted ChannelMessage arriving on the control
+// worker stream (/ws/worker).
 func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
+	m.HandleMessageForClass(msg, leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL)
+}
+
+// HandleMessageForClass processes an encrypted ChannelMessage arriving on a
+// socket of socketClass. The class check runs BEFORE touching Noise CipherState
+// so a misrouted frame arriving on the wrong socket can never race decryption
+// on the channel's real receive goroutine.
+func (m *Manager) HandleMessageForClass(msg *leapmuxv1.ChannelMessage, socketClass leapmuxv1.ChannelClass) {
 	sess, ok := m.getSession(msg.GetChannelId())
 	if !ok {
 		slog.Warn("received message for unknown channel", "channel_id", msg.GetChannelId())
+		return
+	}
+	if sess.ChannelClass != socketClass {
+		slog.Warn("dropping channel message received on mismatched transport class",
+			"channel_id", msg.GetChannelId(),
+			"channel_class", sess.ChannelClass,
+			"socket_class", socketClass,
+		)
 		return
 	}
 
@@ -707,6 +812,17 @@ func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
 			"correlation_id", requestID,
 			"method", bs.method,
 		)
+		if sess.ChannelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA && !isMediaAllowedProcedure(bs.method) {
+			isStream := m.dispatcher != nil && m.dispatcher.IsStreaming(bs.method)
+			sess.sender.queueError(errorSend{
+				requestID: requestID,
+				method:    bs.method,
+				code:      int32(codes.PermissionDenied),
+				message:   "method is not permitted on a media channel: " + bs.method,
+				stream:    isStream,
+			})
+			return
+		}
 		if m.dispatcher != nil {
 			// Dispatch on a fresh goroutine so the receive loop isn't
 			// blocked by slow handlers (e.g. WatchEvents with git ops).
@@ -962,8 +1078,14 @@ func (m *Manager) endSession(sess *channelSession) {
 		return
 	}
 	channelID := sess.ChannelID
-	if m.trySendFn != nil {
-		_ = m.trySendFn(&leapmuxv1.ConnectRequest{
+	m.mu.RLock()
+	trySend := m.trySendFn
+	if sess.ChannelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA {
+		trySend = m.mediaTrySendFn
+	}
+	m.mu.RUnlock()
+	if trySend != nil {
+		_ = trySend(&leapmuxv1.ConnectRequest{
 			Payload: &leapmuxv1.ConnectRequest_ChannelMessageResp{
 				ChannelMessageResp: channelwire.CloseNotification(channelID),
 			},
@@ -1003,13 +1125,45 @@ func (m *Manager) HandleClose(channelID string) {
 	slog.Info("channel closed", "channel_id", channelID)
 }
 
+// CloseByClass cancels in-flight opens and closes only sessions belonging to
+// class, invoking onReleasedMaxMessageSize and closeCallback per closed
+// session (never onReleasedAllMaxMessageSizes). Used when /ws/worker-media
+// disconnects so control channels stay unaffected.
+func (m *Manager) CloseByClass(class leapmuxv1.ChannelClass) {
+	m.mu.Lock()
+	for id, pending := range m.pendingOpens {
+		if pending.class == class {
+			delete(m.pendingOpens, id)
+		}
+	}
+	var closed []*channelSession
+	for id, sess := range m.sessions {
+		if sess.ChannelClass == class {
+			closed = append(closed, sess)
+			delete(m.sessions, id)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, sess := range closed {
+		sess.close()
+		if m.onReleasedMaxMessageSize != nil {
+			m.onReleasedMaxMessageSize(sess.ChannelID)
+		}
+		if m.closeCallback != nil {
+			m.closeCallback(sess.ChannelID)
+		}
+		slog.Info("channel closed (transport class reset)", "channel_id", sess.ChannelID, "channel_class", class)
+	}
+}
+
 // CloseAll removes all channel sessions and closes each one after it drops the
 // lock, in the order that channelSession.close states, as HandleClose does.
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
 	sessions := m.sessions
 	m.sessions = make(map[string]*channelSession)
-	m.pendingOpens = make(map[string]uint64)
+	m.pendingOpens = make(map[string]pendingOpen)
 	m.mu.Unlock()
 
 	for _, sess := range sessions {

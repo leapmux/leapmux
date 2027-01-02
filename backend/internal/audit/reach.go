@@ -179,6 +179,8 @@ var registryMethodKinds = map[string]registryMethodKind{
 	"ConnForUser":              registryGuarded,
 	"Register":                 registryConnScoped,
 	"Unregister":               registryConnScoped,
+	"AttachMediaConn":          registryConnScoped,
+	"DetachMediaConn":          registryConnScoped,
 	"NotifyShutdownAndFence":   registryBroadcast,
 	"FenceAll":                 registryBroadcast,
 	"EnableMessagingListeners": registryBroadcast,

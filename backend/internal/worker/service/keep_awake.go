@@ -6,8 +6,18 @@ import (
 	"sync"
 )
 
-// anyAgentWorks is the work check of the sleep lock. It reports whether the
-// computer must stay awake for an agent that writes nothing at this moment.
+// workRuns is the work check of the sleep lock: an agent works, or somebody uses a
+// desktop (computer.Manager.InUse). A person who watches a desktop from another place
+// cannot wake the computer.
+//
+// A Browser tab never counts. Its user often sits at this computer and keeps such tabs
+// open all day, so a laptop would never sleep.
+func (svc *Service) workRuns(ctx context.Context) bool {
+	return svc.Computer != nil && svc.Computer.InUse() || svc.anyAgentWorks(ctx)
+}
+
+// anyAgentWorks reports whether the computer must stay awake for an agent that
+// writes nothing at this moment.
 //
 // It reads the same derivation as the thinking indicator and InspectBusyWork,
 // with two differences. A side chat that answers counts as no work, although

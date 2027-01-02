@@ -184,6 +184,12 @@ func (d *Dispatcher) Methods() []string {
 	return methods
 }
 
+// IsStreaming reports whether method is registered as a server-streaming RPC.
+func (d *Dispatcher) IsStreaming(method string) bool {
+	h, ok := d.handlers[method]
+	return ok && h.streaming
+}
+
 // BindCleanup wires the counter that tracked dispatches Add() on.
 // Pass nil to disable cleanup tracking (e.g. in tests that don't care
 // about Shutdown drain semantics). Must be called before the first

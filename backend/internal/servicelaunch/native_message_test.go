@@ -36,7 +36,7 @@ func TestNativeHelperMessage(t *testing.T) {
 func TestNativeFailureMessage(t *testing.T) {
 	t.Parallel()
 	private := errors.New("private credential or account details")
-	for _, cause := range []error{errStopTaskBeforeRemove, errStopServiceBeforeRemove, errStopTaskBeforeChange, errStopServiceBeforeChange} {
+	for _, cause := range []error{errStopTaskBeforeRemove, errStopServiceBeforeRemove, errStopTaskBeforeChange, errStopServiceBeforeChange, errRestartForPrivileges} {
 		message := nativeFailureMessage("operation", errors.Join(cause, private))
 		require.Contains(t, message, cause.Error())
 		require.NotContains(t, message, private.Error())

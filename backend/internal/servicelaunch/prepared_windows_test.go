@@ -25,7 +25,7 @@ import (
 
 func TestPreparedNativeOperation(t *testing.T) {
 	t.Parallel()
-	for _, op := range []nativeOperation{nativePreparedInstallTask, nativePreparedInstallService, nativeGrantBatchRight, nativeGrantServiceRight} {
+	for _, op := range []nativeOperation{nativePreparedInstallTask, nativePreparedInstallService, nativeInstallTask, nativeGrantServiceRight} {
 		t.Run(string(op), func(t *testing.T) {
 			t.Parallel()
 			startup := lifecycle.StartupLogin
@@ -34,7 +34,7 @@ func TestPreparedNativeOperation(t *testing.T) {
 			}
 			spec := windowsSpec(t, startup)
 			req := nativeOperationRequest{Operation: op, Spec: spec}
-			if op.install() {
+			if op == nativePreparedInstallService {
 				req.Password = []byte("private")
 			}
 			require.NoError(t, validateNativeOperation(req, spec.AccountID))
@@ -46,7 +46,7 @@ func TestPreparedNativeOperation(t *testing.T) {
 			}
 			require.Error(t, validateNativeOperation(req, spec.AccountID))
 			req.Spec = spec
-			if op.install() {
+			if op == nativePreparedInstallService {
 				req.Password = nil
 			} else {
 				req.Password = []byte("private")
@@ -137,8 +137,11 @@ func TestElevatedPreparationComparesTheRegisteredExecutable(t *testing.T) {
 			t.Parallel()
 			spec := windowsSpec(t, tc.startup)
 			spec.Executable = helper
-			install := nativeOperationRequest{Operation: tc.install, Spec: spec, Password: []byte("private")}
+			install := nativeOperationRequest{Operation: tc.install, Spec: spec}
 
+			if tc.startup == lifecycle.StartupBoot {
+				install.Password = []byte("private")
+			}
 			op, err := prepareNativeOperation(t.Context(), respelled, install)
 			require.NoError(t, err)
 			require.NotNil(t, op.local, "an elevated process prepares the operation in-process")
@@ -157,14 +160,22 @@ func TestElevatedPreparationComparesTheRegisteredExecutable(t *testing.T) {
 
 func TestNativeHelperPreparedExchange(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"decline", "EOF", "wrong PID", "wrong start time", "wrong account", "wrong executable", "batched extra", "separate extra", "two commits", "task logon refusal", "service logon refusal"} {
+	for _, scenario := range []string{"decline", "EOF", "wrong PID", "wrong start time", "wrong account", "wrong pipe owner", "wrong executable", "different directory", "invalid state file", "missing handle", "batched extra", "separate extra", "two commits", "task registration refusal", "service logon refusal"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			ctx := testutil.WallClockContext(t)
 			boot := windowsSpec(t, lifecycle.StartupBoot)
 			login := windowsSpec(t, lifecycle.StartupLogin)
-			const parentPID, parentStart = 99, 500
+			parentPID := uint32(os.Getpid())
+			parentStart, err := windowsProcessCreation(windows.CurrentProcess())
+			require.NoError(t, err)
 			checks := nativeHelperChecks{
+				owner: func(net.Conn) (string, error) {
+					if scenario == "wrong pipe owner" {
+						return "other", nil
+					}
+					return login.AccountID, nil
+				},
 				peer: func(net.Conn) (uint32, error) {
 					if scenario == "wrong PID" {
 						return parentPID + 1, nil
@@ -199,13 +210,15 @@ func TestNativeHelperPreparedExchange(t *testing.T) {
 					}
 					return nil
 				},
-				grant:          func(LaunchSpec, string) error { grants.Add(1); return nil },
-				installService: install,
-				installTask: func(ctx context.Context, spec LaunchSpec, password []byte) error {
-					if scenario == "task logon refusal" {
+				grant: func(LaunchSpec, string) error { grants.Add(1); return nil },
+				installService: func(ctx context.Context, spec LaunchSpec, password []byte, _ string) error {
+					return install(ctx, spec, password)
+				},
+				installTask: func(ctx context.Context, spec LaunchSpec, _ string) error {
+					if scenario == "task registration refusal" {
 						return logonRefused
 					}
-					return install(ctx, spec, password)
+					return install(ctx, spec, nil)
 				},
 			}
 			execute := func(ctx context.Context, request nativeOperationRequest) error {
@@ -229,8 +242,15 @@ func TestNativeHelperPreparedExchange(t *testing.T) {
 				}()
 				return client, done
 			}
-			task := nativeOperationRequest{Operation: nativePreparedInstallTask, Spec: login, Password: []byte("fixture-secret")}
-			service := nativeOperationRequest{Operation: nativePreparedInstallService, Spec: boot, Password: task.Password}
+			task := nativeOperationRequest{Operation: nativePreparedInstallTask, Spec: login}
+			service := nativeOperationRequest{Operation: nativePreparedInstallService, Spec: boot, Password: []byte("fixture-secret")}
+			for _, req := range []*nativeOperationRequest{&task, &service} {
+				dir, err := holdDataDirectory(req.Spec.DataDirectory)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = dir.Close() })
+				req.Directory = windows.Handle(dir.Fd())
+				req.setSpecification()
+			}
 			exchange := func(conn net.Conn, request nativeOperationRequest) nativeOperationReply {
 				t.Helper()
 				require.NoError(t, json.NewEncoder(conn).Encode(request))
@@ -249,9 +269,28 @@ func TestNativeHelperPreparedExchange(t *testing.T) {
 			switch scenario {
 			case "wrong PID", "wrong start time":
 				require.Error(t, <-done)
-			case "wrong account", "wrong executable":
+			case "wrong account", "wrong pipe owner":
+				reply := exchange(client, task)
+				require.Equal(t, "the native pipe owner does not match the requesting account", reply.Error)
+				require.NoError(t, <-done)
+			case "wrong executable":
 				require.NoError(t, json.NewEncoder(client).Encode(task))
 				require.Error(t, <-done)
+			case "missing handle", "different directory", "invalid state file":
+				want := errOpenData
+				switch scenario {
+				case "missing handle":
+					service.Directory = 0
+				case "different directory":
+					service.Directory = task.Directory
+					want = errChangedData
+				case "invalid state file":
+					service.Specification = filepath.Join(t.TempDir(), "unexpected.yaml")
+					want = errStateLocation
+				}
+				reply := exchange(client, service)
+				require.Equal(t, want.Error(), reply.Error)
+				require.NoError(t, <-done)
 			case "decline":
 				require.Equal(t, nativeOperationReply{}, exchange(client, task))
 				require.NoError(t, json.NewEncoder(client).Encode(nativeDecision{}))
@@ -287,7 +326,7 @@ func TestNativeHelperPreparedExchange(t *testing.T) {
 				require.Equal(t, nativeOperationReply{}, commit(second))
 				require.NoError(t, <-secondDone)
 				require.EqualValues(t, 2, installs.Load())
-			case "task logon refusal", "service logon refusal":
+			case "task registration refusal", "service logon refusal":
 				request := task
 				if scenario == "service logon refusal" {
 					request = service
@@ -295,7 +334,7 @@ func TestNativeHelperPreparedExchange(t *testing.T) {
 				require.Equal(t, nativeOperationReply{}, exchange(client, request))
 				reply := commit(client)
 				require.EqualValues(t, logonRefused, reply.Code)
-				require.NotContains(t, reply.Error, string(request.Password))
+				require.NotContains(t, reply.Error, "fixture-secret")
 				require.NoError(t, <-done)
 			}
 			if scenario != "two commits" {
@@ -319,7 +358,7 @@ func TestElevatedInstallationRegistersTheHelper(t *testing.T) {
 	spec := windowsSpec(t, lifecycle.StartupLogin)
 	testBinary := spec.Executable
 	spec.Executable = helper
-	req := nativeOperationRequest{Operation: nativePreparedInstallTask, Spec: spec, Password: []byte("private")}
+	req := nativeOperationRequest{Operation: nativePreparedInstallTask, Spec: spec}
 
 	op, err := prepareNativeOperation(t.Context(), helper, req)
 	require.NoError(t, err)
@@ -329,4 +368,30 @@ func TestElevatedInstallationRegistersTheHelper(t *testing.T) {
 	req.Spec.Executable = testBinary
 	_, err = prepareNativeOperation(t.Context(), helper, req)
 	require.ErrorContains(t, err, "must run this LeapMux executable")
+}
+
+// Cancellation and errors must release the pipe even if no directory was opened.
+func TestFailedRemovalReleasesHelper(t *testing.T) {
+	t.Parallel()
+	client, helper := net.Pipe()
+	defer func() { _ = helper.Close() }()
+	ctx := testutil.WallClockContext(t)
+	deadline, _ := ctx.Deadline()
+	require.NoError(t, helper.SetReadDeadline(deadline))
+	op := &preparedNativeOperation{connection: client}
+	done := make(chan error, 1)
+	go func() {
+		var result error
+		func() {
+			defer op.closeOnFailure(&result)
+			result = context.Canceled
+		}()
+		done <- result
+	}()
+	var decision nativeDecision
+	require.NoError(t, json.NewDecoder(helper).Decode(&decision))
+	require.False(t, decision.Commit)
+	require.ErrorIs(t, <-done, context.Canceled)
+	require.Nil(t, op.connection)
+	require.True(t, op.finished)
 }

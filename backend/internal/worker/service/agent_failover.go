@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"google.golang.org/grpc/codes"
@@ -600,21 +599,18 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 	if !ok {
 		return errFailoverOwnerChanged
 	}
-	browserRows, err := svc.Queries.ListWorkerTabPayloadsByUserAndType(ctx, db.ListWorkerTabPayloadsByUserAndTypeParams{
-		UserID: owner.String(), TabType: int64(v1.TabType_TAB_TYPE_BROWSER),
-	})
+	browserTabIDs, err := svc.payloadTabIDsOfKind(ctx, owner, v1.TabType_TAB_TYPE_BROWSER)
 	if err != nil {
 		return err
 	}
-	slices.SortFunc(browserRows, func(a, b db.WorkerTabPayload) int { return cmp.Compare(a.TabID, b.TabID) })
-	browserUnlocks := make([]func(), 0, len(browserRows))
-	defer func() {
-		for _, unlock := range slices.Backward(browserUnlocks) {
-			unlock()
-		}
-	}()
-	for _, browserRow := range browserRows {
-		browserUnlocks = append(browserUnlocks, svc.browserTabs.lock(browserRow.TabID))
+	computerTabIDs, err := svc.payloadTabIDsOfKind(ctx, owner, v1.TabType_TAB_TYPE_COMPUTER)
+	if err != nil {
+		return err
+	}
+	defer svc.lockTabLifetimes(browserTabIDs, computerTabIDs)()
+	computers, err := svc.prepareComputerFailover(ctx, owner, row, computerTabIDs)
+	if err != nil {
+		return err
 	}
 	updatedBrowsers := make(map[string]*v1.TabPayload)
 	var continued runChange
@@ -634,21 +630,15 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 		if continued, err = svc.passRunOn(ctx, q, owner, row); err != nil {
 			return err
 		}
-		for _, candidate := range browserRows {
-			payload, err := mutateBrowserPayloadInTx(ctx, q, owner, candidate.TabID, true, func(_ *db.Queries, browserPayload *v1.BrowserTabPayload) (bool, error) {
-				if browserPayload.GetOwnerTabId() != row.OldAgentID && browserPayload.GetBoundAgentId() != row.OldAgentID {
+		for _, tabID := range browserTabIDs {
+			payload, err := mutateBrowserPayloadInTx(ctx, q, owner, tabID, true, func(_ *db.Queries, browserPayload *v1.BrowserTabPayload) (bool, error) {
+				if !retargetAgent(&browserPayload.OwnerTabId, &browserPayload.BoundAgentId, row) {
 					return false, nil
 				}
-				if session := svc.registeredBrowserSession(owner, candidate.TabID); session != nil {
+				if session := svc.registeredBrowserSession(owner, tabID); session != nil {
 					session.SetController(v1.BrowserController_BROWSER_CONTROLLER_USER)
 				}
-				svc.browserTabs.cancelUses(owner, candidate.TabID, errBrowserClosing, func(use *browserUse) bool { return use.delegated })
-				if browserPayload.GetOwnerTabId() == row.OldAgentID {
-					browserPayload.OwnerTabId = row.NewAgentID
-				}
-				if browserPayload.GetBoundAgentId() == row.OldAgentID {
-					browserPayload.BoundAgentId = row.NewAgentID
-				}
+				svc.browserTabs.cancelUses(owner, tabID, errBrowserClosing, func(use *tabUse) bool { return use.delegated })
 				return true, nil
 			})
 			if errors.Is(err, errBrowserTabGone) {
@@ -658,7 +648,12 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 				return err
 			}
 			if payload != nil {
-				updatedBrowsers[candidate.TabID] = payload
+				updatedBrowsers[tabID] = payload
+			}
+		}
+		for _, change := range computers {
+			if err := expectFailoverWrite(q.UpdateWorkerTabPayload(ctx, change.update)); err != nil {
+				return err
 			}
 		}
 		response.MigratedQueueItems = uint32(transfer.Migrated)
@@ -674,6 +669,13 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 	if err != nil {
 		return err
 	}
+	for _, change := range computers {
+		tabID := change.update.TabID
+		if svc.Computer != nil {
+			svc.Computer.CommitFailoverBinding(tabID, change.payload.GetComputer().GetBoundAgentId())
+		}
+		svc.TabPayloads.publishRegistered(owner, tabID, change.payload)
+	}
 	svc.finishPassingRunOn(ctx, row, continued)
 	for tabID, payload := range updatedBrowsers {
 		if p := payload.GetBrowser(); p.GetProfileId() != "" {
@@ -684,6 +686,93 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 		svc.TabPayloads.publishRegistered(owner, tabID, payload)
 	}
 	return nil
+}
+
+// payloadTabIDsOfKind lists the tabs of an owner before a transfer locks them.
+func (svc *Service) payloadTabIDsOfKind(ctx context.Context, userID userid.UserID, kind v1.TabType) ([]string, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok {
+		return nil, errFailoverOwnerChanged
+	}
+	rows, err := svc.Queries.ListWorkerTabPayloadsByUserAndType(ctx, db.ListWorkerTabPayloadsByUserAndTypeParams{
+		UserID: owner, TabType: int64(kind),
+	})
+	if err != nil {
+		return nil, err
+	}
+	tabIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		tabIDs = append(tabIDs, row.TabID)
+	}
+	return tabIDs, nil
+}
+
+// retargetAgent moves the owner and the bound agent of a tab from the replaced agent to
+// its successor, and reports whether the tab belonged to the replaced one.
+func retargetAgent(ownerTabID, boundAgentID *string, failover db.AgentFailover) bool {
+	changed := false
+	for _, field := range []*string{ownerTabID, boundAgentID} {
+		if *field == failover.OldAgentID {
+			*field = failover.NewAgentID
+			changed = true
+		}
+	}
+	return changed
+}
+
+type computerFailoverChange struct {
+	update  db.UpdateWorkerTabPayloadParams
+	payload *v1.TabPayload
+}
+
+// The list of the tabs predates their locks. Read the current binding under lock,
+// then stop native input and media before opening the queue transaction.
+// Rollback deliberately leaves the original binding paused.
+//
+// A tab that a cancellation closes at this moment moves too, because the Hub can still
+// refuse the cancellation. The tab would then stay bound to the closed agent.
+func (svc *Service) prepareComputerFailover(ctx context.Context, userID userid.UserID, row db.AgentFailover, tabIDs []string) ([]computerFailoverChange, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok {
+		return nil, errFailoverOwnerChanged
+	}
+	var changes []computerFailoverChange
+	for _, tabID := range tabIDs {
+		current, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: tabID})
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if current.TabType != int64(v1.TabType_TAB_TYPE_COMPUTER) {
+			continue
+		}
+		payload, err := decodeTabPayload(current.Payload)
+		if err != nil {
+			return nil, err
+		}
+		c := payload.GetComputer()
+		if c == nil {
+			return nil, fmt.Errorf("missing Computer payload for tab %s", tabID)
+		}
+		if !retargetAgent(&c.OwnerTabId, &c.BoundAgentId, row) {
+			continue
+		}
+		blob, err := proto.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		svc.computerTabs.cancelUses(userID, tabID, errComputerFailover, nil)
+		if svc.Computer != nil {
+			svc.Computer.PauseForFailover(ctx, tabID)
+		}
+		changes = append(changes, computerFailoverChange{
+			update:  db.UpdateWorkerTabPayloadParams{UserID: owner, TabID: tabID, Payload: blob},
+			payload: payload,
+		})
+	}
+	return changes, nil
 }
 
 func (svc *Service) rewriteFailoverChildAncestry(ctx context.Context, q *db.Queries, ownerID userid.UserID, row db.AgentFailover) error {

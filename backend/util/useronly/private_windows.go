@@ -34,6 +34,12 @@ func privateAttributes(directory bool) (*windows.SecurityAttributes, error) {
 	}, nil
 }
 
+// FileAttributes gives a new file the token user's ownership and private access.
+// The default owner of an elevated token can be the Administrators group.
+func FileAttributes() (*windows.SecurityAttributes, error) {
+	return privateAttributes(false)
+}
+
 func verifyHandle(handle windows.Handle, path string) error {
 	descriptor, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
@@ -181,7 +187,7 @@ func MkdirTemp(parent, pattern string) (string, error) {
 
 // CreateTemp creates a temporary file with an explicit account-only descriptor.
 func CreateTemp(parent, pattern string) (*os.File, error) {
-	attributes, err := privateAttributes(false)
+	attributes, err := FileAttributes()
 	if err != nil {
 		return nil, err
 	}

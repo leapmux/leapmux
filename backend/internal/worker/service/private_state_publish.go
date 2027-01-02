@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -812,31 +813,16 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 		return callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_AGENT) ||
 			callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS:
-		return caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_MEMORY_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ)
+		return anyTabType(func(tabType leapmuxv1.TabType) bool {
+			return isPayloadTabType(tabType) && callerHasTabReadScope(caller, tabType)
+		})
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_STATUSES,
 		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_NOTIFICATIONS:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_TERMINAL_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_MEMORY_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ)
+			anyTabType(func(tabType leapmuxv1.TabType) bool { return callerHasTabReadScope(caller, tabType) })
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_TERMINAL_WRITE) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_MEMORY_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) ||
-			caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE)
+			anyTabType(func(tabType leapmuxv1.TabType) bool { return caller.Allows(authscope.TabCloseScope(tabType)) })
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_TUNNELS:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN) &&
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_AGENT) &&
@@ -860,6 +846,17 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 	default:
 		return false
 	}
+}
+
+// anyTabType reports whether a kind of tab matches. The kinds come from the protocol, so
+// a new one opens its domains without a change here.
+func anyTabType(matches func(leapmuxv1.TabType) bool) bool {
+	for ordinal := range leapmuxv1.TabType_name {
+		if matches(leapmuxv1.TabType(ordinal)) {
+			return true
+		}
+	}
+	return false
 }
 
 // privateEventVisible reports whether this stream's caller may see evt.
@@ -1467,7 +1464,7 @@ func (svc *Service) readPrivatePriority(ctx context.Context, caller channel.Call
 		}
 		details, err := svc.TabPayloads.viewerDetails(ctx, caller.UserID, payload)
 		if err == nil {
-			return tabPayloadRegisteredUpdate(id, payload, details.artifact(payload), details.group(payload))
+			return tabPayloadRegisteredUpdate(id, payload, details)
 		}
 	}
 	return nil

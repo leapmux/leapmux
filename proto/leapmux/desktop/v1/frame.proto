@@ -82,6 +82,10 @@ message Request {
     EndDesktopSessionRequest end_desktop_session = 52;
     WakeLocalWorkerReconnectRequest wake_local_worker_reconnect = 53;
     SetLocalWorkerRefuseCallsRequest set_local_worker_refuse_calls = 54;
+    OpenMediaRelayRequest open_media_relay = 55;
+    SendMediaMessageRequest send_media_message = 56;
+    CloseMediaRelayRequest close_media_relay = 57;
+    LauncherPermissionsRequest launcher_permissions = 58;
   }
 }
 
@@ -115,9 +119,39 @@ message CancelRequest {
 message GetConfigRequest {}
 message GetStartupInfoRequest {}
 message CheckFullDiskAccessRequest {}
+
+// Only the local start screen can change the opt-in before solo mode starts.
+message LauncherPermissionsRequest {
+  optional bool enabled = 1;
+  string open_pane = 2;
+  bool connect_after_restart = 3;
+  bool verify_screen = 4;
+}
+
+message LauncherPermissions {
+  bool enabled = 1;
+  bool recording = 2;
+  bool control = 3;
+  repeated string file_steps = 4;
+  repeated string recording_steps = 5;
+  repeated string control_steps = 6;
+  string password = 7;
+  string problem = 8;
+  string file_password = 9;
+  string direct_access = 10;
+}
 message GetSidecarInfoRequest {}
 message OpenFullDiskAccessSettingsRequest {}
 message ConnectSoloRequest {}
+message ConnectSoloResponse {
+  oneof result {
+    SidecarInfo info = 1;
+    SoloAlreadyRunning already_running = 2;
+  }
+}
+message SoloAlreadyRunning {
+  string stop_command = 1;
+}
 // relay_id names WHICH relay the caller means (both for the channel relay below and
 // for the user-events relay further down). The frontend already tracks a
 // per-wrapper id to decide who owns the relay, but that decision was made in JS and
@@ -139,6 +173,16 @@ message OpenChannelRelayRequest {
   uint64 relay_id = 1;
 }
 message CloseChannelRelayRequest {
+  uint64 relay_id = 1;
+}
+message OpenMediaRelayRequest {
+  uint64 relay_id = 1;
+}
+message SendMediaMessageRequest {
+  uint64 relay_id = 1;
+  bytes data = 2;
+}
+message CloseMediaRelayRequest {
   uint64 relay_id = 1;
 }
 message SwitchModeRequest {}
@@ -243,6 +287,10 @@ message RelayReadResponse {
   }
 }
 
+message RelayReadBatchResponse {
+  repeated RelayReadResponse items = 1;
+}
+
 message RelayClose {
   uint32 code = 1;
   string reason = 2;
@@ -300,6 +348,8 @@ message Response {
     EndDesktopSessionResponse end_desktop_session = 35;
     WakeLocalWorkerReconnectResponse wake_local_worker_reconnect = 36;
     SetLocalWorkerRefuseCallsResponse set_local_worker_refuse_calls = 37;
+    LauncherPermissions launcher_permissions = 38;
+    ConnectSoloResponse connect_solo = 39;
   }
 }
 
@@ -333,10 +383,19 @@ message BusySideChatWork {
   string title = 2;
 }
 
+// Stopping the Worker ends a recording and the applications on a virtual desktop.
+message BusyComputerWork {
+  string tab_id = 1;
+  string title = 2;
+  bool recording = 3;
+  bool applications = 4;
+}
+
 message InspectLocalBusyWorkResponse {
   repeated BusyAgentWork agents = 1;
   repeated BusyTerminalWork terminals = 2;
   repeated BusySideChatWork side_chats = 3;
+  repeated BusyComputerWork computers = 4;
 }
 
 message StartBrowserAuthResponse {
@@ -460,6 +519,8 @@ message Event {
     SshAuthPromptEvent ssh_auth_prompt = 10;
     SshAuthPromptClosedEvent ssh_auth_prompt_closed = 11;
     SshAuthStateChangedEvent ssh_auth_state_changed = 12;
+    MediaMessageEvent media_message = 13;
+    MediaCloseEvent media_close = 14;
   }
   // The owner at emission time for a relay frame or close. Zero identifies
   // an event unrelated to a relay.
@@ -481,6 +542,17 @@ message ChannelMessageEvent {
 }
 
 message ChannelCloseEvent {
+  uint32 code = 1;
+  string reason = 2;
+  bool was_clean = 3;
+}
+
+message MediaMessageEvent {
+  bytes data = 1;
+  string channel_id = 2;
+}
+
+message MediaCloseEvent {
   uint32 code = 1;
   string reason = 2;
   bool was_clean = 3;

@@ -46,6 +46,7 @@ func MetadataOnlyLogging(procedure string) bool {
 		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerSearchServiceName+"/") ||
 		procedure == leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure ||
 		procedure == leapmuxv1connect.WorkerFileServiceSearchFilesProcedure ||
+		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerComputerServiceName+"/") ||
 		procedure == leapmuxv1connect.WorkerFileServiceReadFileProcedure ||
 		procedure == leapmuxv1connect.WorkerFileServiceFindFilesProcedure ||
 		procedure == leapmuxv1connect.WorkerAgentServiceListAgentCommandsProcedure ||

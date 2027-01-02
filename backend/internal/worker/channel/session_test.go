@@ -125,6 +125,7 @@ func performHandshake(t *testing.T, mgr *Manager, ck *noiseutil.CompositeKeypair
 		HandshakePayload: msg1,
 		MaxMessageSize:   uint64(contracts.MaxMessageSize),
 		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	require.Empty(t, resp.GetError(), "handshake should succeed")
 	require.NotEmpty(t, resp.GetHandshakePayload())
@@ -272,6 +273,7 @@ func TestHandleOpen_RefusesAHandshakeForAnotherWorker(t *testing.T) {
 		HandshakePayload: message1,
 		MaxMessageSize:   uint64(contracts.MaxMessageSize),
 		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 
 	assert.Equal(t, leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED, resp.GetErrorCode())
@@ -292,6 +294,7 @@ func TestHandleOpen_RefusesAnUnsupportedModePrefix(t *testing.T) {
 	resp := mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 		ChannelId: "ch-wrong-mode", UserId: "user-1",
 		HandshakePayload: message, MaxMessageSize: uint64(contracts.MaxMessageSize), GrantedScopes: testChannelGrant,
+		ChannelClass: leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	assert.Equal(t, leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED, resp.GetErrorCode())
 	assert.Contains(t, resp.GetError(), "encryption mode")
@@ -318,6 +321,7 @@ func TestHandleOpen_NegotiatesMinOfHubAndWorker(t *testing.T) {
 		HandshakePayload: msg1,
 		MaxMessageSize:   uint64(hubMax),
 		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	require.Empty(t, resp.GetError())
 	assert.Equal(t, uint64(workerMax), resp.GetMaxMessageSize(),
@@ -350,6 +354,7 @@ func TestHandleOpen_TakesHubWhenHubSmallerThanWorker(t *testing.T) {
 		HandshakePayload: msg1,
 		MaxMessageSize:   uint64(hubMax),
 		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	require.Empty(t, resp.GetError())
 	assert.Equal(t, uint64(hubMax), resp.GetMaxMessageSize(),
@@ -390,6 +395,7 @@ func TestHandleOpen_NotifiesNegotiatedMaxMessageSize(t *testing.T) {
 		HandshakePayload: msg1,
 		MaxMessageSize:   uint64(hubMax),
 		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	require.Empty(t, resp.GetError())
 	assert.Equal(t, "ch-notify", seenID)
@@ -413,6 +419,7 @@ func TestHandleOpen_ReassembledOverrideClampsMaxPayloadBudget(t *testing.T) {
 		HandshakePayload: msg1,
 		MaxMessageSize:   uint64(contracts.MaxMessageSize),
 		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	require.Empty(t, resp.GetError())
 	mgr.mu.RLock()
@@ -442,6 +449,7 @@ func TestCloseAll_UsesReleasedAllCallback(t *testing.T) {
 			HandshakePayload: msg1,
 			MaxMessageSize:   uint64(contracts.MaxMessageSize),
 			GrantedScopes:    testChannelGrant,
+			ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 		})
 		require.Empty(t, resp.GetError())
 		_, msg1, err = startTestHandshake(t, ck)
@@ -469,6 +477,7 @@ func TestCloseAll_FallsBackToPerIDRelease(t *testing.T) {
 			HandshakePayload: msg1,
 			MaxMessageSize:   uint64(contracts.MaxMessageSize),
 			GrantedScopes:    testChannelGrant,
+			ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 		})
 		require.Empty(t, resp.GetError())
 		_, msg1, err = startTestHandshake(t, ck)
@@ -494,6 +503,7 @@ func TestHandleOpen_RejectsOutOfBoundsHubMax(t *testing.T) {
 			HandshakePayload: msg1,
 			MaxMessageSize:   1,
 			GrantedScopes:    testChannelGrant,
+			ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 		})
 		assert.NotEmpty(t, resp.GetError())
 		assert.Contains(t, resp.GetError(), "max_message_size")
@@ -511,6 +521,7 @@ func TestHandleOpen_RejectsOutOfBoundsHubMax(t *testing.T) {
 			HandshakePayload: msg1,
 			MaxMessageSize:   uint64(contracts.MaxConfigurableMessageSize + 1),
 			GrantedScopes:    testChannelGrant,
+			ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 		})
 		assert.NotEmpty(t, resp.GetError())
 		assert.Contains(t, resp.GetError(), "max_message_size")
@@ -622,6 +633,7 @@ func TestHandleOpen_DuplicateChannelIdRejected(t *testing.T) {
 		HandshakePayload: msg1,
 		MaxMessageSize:   uint64(contracts.MaxMessageSize),
 		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	assert.NotEmpty(t, resp.GetError(), "re-open must return an error response")
 	assert.Contains(t, resp.GetError(), "already active")
@@ -646,6 +658,7 @@ func TestHandleOpenAttemptCannotPublishAfterCloseOrCancelASuccessor(t *testing.T
 	request := &leapmuxv1.ChannelOpenRequest{
 		ChannelId: "ch-held", UserId: "user-1", HandshakePayload: message1,
 		MaxMessageSize: uint64(contracts.MaxMessageSize), GrantedScopes: testChannelGrant,
+		ChannelClass: leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	}
 	attempt, ok := mgr.ReserveOpen(request.GetChannelId())
 	require.True(t, ok)
@@ -671,7 +684,7 @@ func TestHandleOpenAttemptCannotPublishAfterCloseOrCancelASuccessor(t *testing.T
 	current := mgr.pendingOpens[request.GetChannelId()]
 	mgr.mu.RUnlock()
 	assert.False(t, installed)
-	assert.Equal(t, successor.generation, current, "the canceled attempt must not clear its successor")
+	assert.Equal(t, successor.generation, current.generation, "the canceled attempt must not clear its successor")
 	mgr.CancelOpen(successor)
 }
 
@@ -699,6 +712,7 @@ func TestHandleOpen_RefusesRelaysWhenTurnedOff(t *testing.T) {
 			resp := mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 				ChannelId: "ch-1", UserId: "user-1", HandshakePayload: msg1, GrantedScopes: testChannelGrant,
 				MaxMessageSize: uint64(contracts.MaxMessageSize), RelayWorkerId: tc.relay(mgr.workerID),
+				ChannelClass: leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 			})
 			if tc.refused {
 				assert.Equal(t, leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RELAY_REFUSED, resp.GetErrorCode())
@@ -734,6 +748,7 @@ func TestHandleOpen_RefusesEmptyUserID(t *testing.T) {
 		UserId:           "",
 		HandshakePayload: msg1,
 		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	assert.NotEmpty(t, resp.GetError(), "an open naming no user must be refused")
 	assert.Contains(t, resp.GetError(), "no authenticated user id")
@@ -757,6 +772,7 @@ func TestHandleOpen_BadHandshake(t *testing.T) {
 		HandshakePayload: []byte("not a valid handshake message"),
 		MaxMessageSize:   uint64(contracts.MaxMessageSize),
 		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	assert.NotEmpty(t, resp.GetError())
 	assert.Contains(t, resp.GetError(), "handshake failed")
@@ -3407,4 +3423,245 @@ func TestBoundSenderRefusesCanceledStreamPayloadBeforeItsFirstFrame(t *testing.T
 	assert.Zero(t, emitted)
 	require.NoError(t, sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true}))
 	assert.Equal(t, 1, emitted)
+}
+
+// A lost media stream cancels the media opens that wait or run. The code must
+// report that loss and not a conflict with another channel. A replacement stream can connect before the canceled open runs, so the present
+// state of the media stream does not decide the code.
+func TestHandleOpenAttempt_ReportsMediaUnavailableWhenAMediaDropCancelsTheOpen(t *testing.T) {
+	t.Parallel()
+	const media, control = leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA, leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL
+	const mediaUnavailable = leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_MEDIA_UNAVAILABLE
+	const alreadyActive = leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_CHANNEL_ALREADY_ACTIVE
+	for _, tc := range []struct {
+		name            string
+		class           leapmuxv1.ChannelClass
+		duringHandshake bool
+		reconnected     bool
+		want            leapmuxv1.ChannelOpenErrorCode
+	}{
+		{name: "media, before the handshake", class: media, want: mediaUnavailable},
+		{name: "media, before the handshake, with a replacement stream", class: media, reconnected: true, want: mediaUnavailable},
+		{name: "media, during the handshake", class: media, duringHandshake: true, want: mediaUnavailable},
+		{name: "media, during the handshake, with a replacement stream", class: media, duringHandshake: true, reconnected: true, want: mediaUnavailable},
+		{name: "control, before the handshake", class: control, want: alreadyActive},
+		{name: "control, during the handshake", class: control, duringHandshake: true, want: alreadyActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mgr, key, _ := setupTestManager(t)
+			sender := newCollectSender()
+			mgr.SetMediaTransport(sender.send, sender.trySend)
+			mgr.SetMediaConnected(true)
+			handshake, message1, err := startTestHandshake(t, key)
+			require.NoError(t, err)
+			defer handshake.Clear()
+			attempt, ok := mgr.ReserveOpenWithClass("ch-1", tc.class)
+			require.True(t, ok)
+			drop := func() {
+				mgr.SetMediaConnected(false)
+				mgr.CloseByClass(tc.class)
+				mgr.SetMediaConnected(tc.reconnected)
+			}
+			if tc.duringHandshake {
+				original := mgr.responderHandshake
+				mgr.responderHandshake = func(key *noiseutil.CompositeKeypair, workerID string, mode leapmuxv1.EncryptionMode, payload []byte) ([]byte, *noiseutil.Session, error) {
+					drop()
+					return original(key, workerID, mode, payload)
+				}
+			} else {
+				drop()
+			}
+
+			response := mgr.HandleOpenAttempt(&leapmuxv1.ChannelOpenRequest{
+				ChannelId: "ch-1", UserId: "user-1", HandshakePayload: message1,
+				MaxMessageSize: uint64(contracts.MaxMessageSize), GrantedScopes: testChannelGrant,
+				ChannelClass: tc.class,
+			}, attempt)
+
+			assert.Equal(t, tc.want, response.GetErrorCode())
+			assert.NotEmpty(t, response.GetError())
+			assert.Empty(t, mgr.sessions)
+		})
+	}
+}
+
+func TestChannelClass_RejectsUnspecifiedAndUnavailableMediaAndEnforcesIsolation(t *testing.T) {
+	t.Parallel()
+
+	mgr, ck, ctrlSender := setupTestManager(t)
+	mediaSender := newCollectSender()
+	mgr.SetMediaTransport(mediaSender.send, mediaSender.trySend)
+
+	// 1. CHANNEL_CLASS_UNSPECIFIED is rejected.
+	_, msg1, err := startTestHandshake(t, ck)
+	require.NoError(t, err)
+	resp := mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
+		ChannelId:        "ch-unspec",
+		UserId:           "user-1",
+		HandshakePayload: msg1,
+		MaxMessageSize:   uint64(contracts.MaxMessageSize),
+		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_UNSPECIFIED,
+	})
+	assert.Equal(t, leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED, resp.GetErrorCode())
+
+	// 2. CHANNEL_CLASS_MEDIA is rejected with MEDIA_UNAVAILABLE while media stream is disconnected.
+	_, msg1, err = startTestHandshake(t, ck)
+	require.NoError(t, err)
+	resp = mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
+		ChannelId:        "ch-media-offline",
+		UserId:           "user-1",
+		HandshakePayload: msg1,
+		MaxMessageSize:   uint64(contracts.MaxMessageSize),
+		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA,
+	})
+	assert.Equal(t, leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_MEDIA_UNAVAILABLE, resp.GetErrorCode())
+
+	// 3. Mark media connected and open both a control channel and a media channel.
+	mgr.SetMediaConnected(true)
+	ctrlClient := performHandshake(t, mgr, ck, "ch-ctrl", "user-1")
+
+	mediaHS, mediaMsg1, err := startTestHandshake(t, ck)
+	require.NoError(t, err)
+	mediaOpenResp := mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
+		ChannelId:        "ch-media",
+		UserId:           "user-1",
+		HandshakePayload: mediaMsg1,
+		MaxMessageSize:   uint64(contracts.MaxMessageSize),
+		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA,
+	})
+	require.Empty(t, mediaOpenResp.GetError())
+	mediaClient, err := mediaHS.Finish(mediaOpenResp.GetHandshakePayload())
+	require.NoError(t, err)
+
+	dispatcher := NewDispatcher()
+	pingCalled := make(chan struct{}, 1)
+	dispatcher.Handle(leapmuxv1connect.WorkerSystemServicePingProcedure, Registration{}, func(_ context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, s ResponseWriter) {
+		pingCalled <- struct{}{}
+		_ = s.SendResponse(&leapmuxv1.InnerRpcResponse{Result: &leapmuxv1.InnerRpcResponse_Payload{Payload: []byte("pong")}})
+	})
+	forbiddenCalled := make(chan struct{}, 1)
+	dispatcher.Handle(leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, Registration{}, func(_ context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, s ResponseWriter) {
+		forbiddenCalled <- struct{}{}
+		_ = s.SendResponse(&leapmuxv1.InnerRpcResponse{})
+	})
+	mediaMethods := []struct {
+		method  string
+		allowed bool
+	}{
+		{leapmuxv1connect.WorkerComputerServiceWatchComputerProcedure, true},
+		{leapmuxv1connect.WorkerBrowserServiceWatchBrowserProcedure, true},
+		{leapmuxv1connect.WorkerComputerServiceActOnComputerProcedure, false},
+		{leapmuxv1connect.WorkerComputerServiceSetComputerPolicyProcedure, false},
+	}
+	for _, tc := range mediaMethods {
+		dispatcher.Handle(tc.method, Registration{}, func(_ context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, s ResponseWriter) {
+			_ = s.SendResponse(&leapmuxv1.InnerRpcResponse{Result: &leapmuxv1.InnerRpcResponse_Payload{Payload: []byte(tc.method)}})
+		})
+	}
+	controlEntered := make(chan struct{})
+	resumeControl := make(chan struct{})
+	dispatcher.Handle("control-in-flight", Registration{}, func(ctx context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, s ResponseWriter) {
+		close(controlEntered)
+		select {
+		case <-ctx.Done():
+			return
+		case <-resumeControl:
+			_ = s.SendResponse(&leapmuxv1.InnerRpcResponse{Result: &leapmuxv1.InnerRpcResponse_Payload{Payload: []byte("still connected")}})
+		}
+	})
+	mgr.SetDispatcher(dispatcher)
+
+	// 4. Receive-side socket class check runs BEFORE Noise decryption:
+	// passing garbage bytes on the WRONG socket class must NOT corrupt or advance ch-media's Noise cipher.
+	mgr.HandleMessageForClass(&leapmuxv1.ChannelMessage{
+		ChannelId:  "ch-media",
+		Ciphertext: []byte("corrupt-ciphertext-wrong-class"),
+	}, leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL)
+
+	// Valid Ping on the real MEDIA socket still decrypts cleanly and replies over mediaSender (not ctrlSender).
+	pingFrame := sendRequest(t, mediaClient, "ch-media", &leapmuxv1.InnerRpcRequest{
+		Method: leapmuxv1connect.WorkerSystemServicePingProcedure,
+	}, 1, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED)
+	mgr.HandleMessageForClass(pingFrame, leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA)
+	select {
+	case <-pingCalled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Ping on media channel was not dispatched")
+	}
+	require.Eventually(t, func() bool { return len(mediaSender.messages()) == 1 }, 2*time.Second, 10*time.Millisecond)
+	assert.Empty(t, ctrlSender.messages(), "media channel replies must not leak onto control sender")
+	pingResp := decryptInnerResponse(t, mediaClient, mediaSender.messages()[0])
+	assert.Equal(t, []byte("pong"), pingResp.GetPayload())
+
+	// 5. Non-media procedure on a media channel is denied with PermissionDenied and never dispatched.
+	deniedFrame := sendRequest(t, mediaClient, "ch-media", &leapmuxv1.InnerRpcRequest{
+		Method: leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure,
+	}, 2, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED)
+	mgr.HandleMessageForClass(deniedFrame, leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA)
+	require.Eventually(t, func() bool { return len(mediaSender.messages()) == 2 }, 2*time.Second, 10*time.Millisecond)
+	select {
+	case <-forbiddenCalled:
+		t.Fatal("non-media procedure must not execute on a media channel")
+	default:
+	}
+	deniedResp := decryptInnerResponse(t, mediaClient, mediaSender.messages()[1])
+	require.NotNil(t, deniedResp.GetError())
+	assert.Equal(t, int32(codes.PermissionDenied), deniedResp.GetError().GetCode())
+
+	for i, tc := range mediaMethods {
+		frame := sendRequest(t, mediaClient, "ch-media", &leapmuxv1.InnerRpcRequest{Method: tc.method}, uint64(3+i), 0)
+		mgr.HandleMessageForClass(frame, leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA)
+		require.Eventually(t, func() bool { return len(mediaSender.messages()) == i+3 }, 2*time.Second, 10*time.Millisecond)
+		reply := decryptInnerResponse(t, mediaClient, mediaSender.messages()[i+2])
+		if tc.allowed {
+			assert.Equal(t, tc.method, string(reply.GetPayload()))
+		} else {
+			assert.Equal(t, int32(codes.PermissionDenied), reply.GetError().GetCode())
+		}
+	}
+	mgr.HandleMessage(sendRequest(t, ctrlClient, "ch-ctrl", &leapmuxv1.InnerRpcRequest{Method: "control-in-flight"}, 1, 0))
+	select {
+	case <-controlEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("control request did not reach the dispatcher")
+	}
+	// 6. CloseByClass(MEDIA) cancels pending media opens, closes ONLY media sessions,
+	// invokes per-channel release + closeCallback, and never invokes onReleasedAllMaxMessageSizes.
+	pendingMedia, ok := mgr.ReserveOpenWithClass("ch-media-pending", leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA)
+	require.True(t, ok)
+	pendingCtrl, ok := mgr.ReserveOpenWithClass("ch-ctrl-pending", leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL)
+	require.True(t, ok)
+
+	var releasedPerID []string
+	var closedIDs []string
+	allReleased := 0
+	mgr.SetOnReleasedMaxMessageSize(func(id string) { releasedPerID = append(releasedPerID, id) })
+	mgr.SetOnReleasedAllMaxMessageSizes(func() { allReleased++ })
+	mgr.SetOnChannelClose(func(id string) { closedIDs = append(closedIDs, id) })
+
+	mgr.CloseByClass(leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA)
+	assert.Equal(t, 0, allReleased, "CloseByClass must never invoke onReleasedAllMaxMessageSizes")
+	assert.Equal(t, []string{"ch-media"}, releasedPerID)
+	assert.Equal(t, []string{"ch-media"}, closedIDs)
+
+	mgr.mu.RLock()
+	_, mediaExists := mgr.sessions["ch-media"]
+	_, ctrlExists := mgr.sessions["ch-ctrl"]
+	_, pendingMediaExists := mgr.pendingOpens[pendingMedia.channelID]
+	_, pendingCtrlExists := mgr.pendingOpens[pendingCtrl.channelID]
+	mgr.mu.RUnlock()
+	assert.False(t, mediaExists)
+	assert.True(t, ctrlExists, "control channel must stay open after CloseByClass(MEDIA)")
+	assert.False(t, pendingMediaExists, "pending media open must be canceled")
+	assert.True(t, pendingCtrlExists, "pending control open must stay reserved")
+
+	// Control channel still decrypts and responds normally after media teardown.
+	close(resumeControl)
+	require.Eventually(t, func() bool { return len(ctrlSender.messages()) == 1 }, 2*time.Second, 10*time.Millisecond)
+	assert.Equal(t, "still connected", string(decryptInnerResponse(t, ctrlClient, ctrlSender.messages()[0]).GetPayload()))
+	mgr.CancelOpen(pendingCtrl)
 }

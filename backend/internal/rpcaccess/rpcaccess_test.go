@@ -160,6 +160,7 @@ func TestMetadataOnlyLogging_ThePrivateFeatures(t *testing.T) {
 		"/" + leapmuxv1connect.WorkerAutomationServiceName + "/",
 		"/" + leapmuxv1connect.WorkerNotificationChannelServiceName + "/",
 		"/" + leapmuxv1connect.WorkerSearchServiceName + "/",
+		"/" + leapmuxv1connect.WorkerComputerServiceName + "/",
 		// The side chats share their service with calls that are not private.
 		"SideChat",
 	} {

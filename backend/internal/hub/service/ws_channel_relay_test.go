@@ -13,8 +13,11 @@ import (
 
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/sendq"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/coder/websocket"
 	"github.com/leapmux/leapmux/channelwire"
 	"github.com/stretchr/testify/assert"
@@ -23,6 +26,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
@@ -745,7 +749,7 @@ func TestChannelRelay_OverflowThatShedsAnotherChannelDoesNotDeadlock(t *testing.
 	defer cancel()
 	writer := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, func(channelID string) {
 		h.closeShedChannel(userID, connID, channelID)
-	}, userID, connID)
+	}, endpointChannel, userID, connID)
 	cm.BindUser(userID, connID, writer.enqueue, cancel)
 	allow := func(channelmgr.ChannelInfo) bool { return true }
 	for _, channelID := range []string{channelA, channelB} {
@@ -1082,4 +1086,313 @@ func TestChannelRelay_RefusesBeyondThePerUserConnectionCap(t *testing.T) {
 	_, _, err = admitted.Read(readCtx)
 	assert.Equal(t, -1, int(websocket.CloseStatus(err)),
 		"a connection within the cap must be served, not closed")
+}
+
+// detachOnRecheck drops the media link during the first auth check after registration.
+type detachOnRecheck struct {
+	AuthFreshnessChecker
+	calls  int
+	detach func()
+}
+
+func (d *detachOnRecheck) IsAuthContextCurrent(user *auth.UserInfo) bool {
+	d.calls++
+	if d.calls == 2 {
+		d.detach()
+	}
+	return d.AuthFreshnessChecker.IsAuthContextCurrent(user)
+}
+
+func TestMediaChannelRelay_OpenTOCTOUClassEnforcementAndUnregisterByMediaConn(t *testing.T) {
+	t.Parallel()
+
+	st := hubtestutil.OpenTestStore(t)
+	hubtestutil.CreateTestAdmin(t, st)
+	admin, err := st.Users().GetByUsername(context.Background(), "admin")
+	require.NoError(t, err)
+	tv, err := auth.NewTokenValidator(st, []byte("0123456789abcdef0123456789abcdef"))
+	require.NoError(t, err)
+	bearer := mintAdminAPIToken(t, st, tv)
+
+	wMgr := workermgr.New(NewWorkerReachAuthorizer(st))
+	cMgr := channelmgr.New(0)
+	pending := workermgr.NewPendingRequests(func() time.Duration { return 5 * time.Second })
+	contexts := newTestAuthContexts(t)
+
+	// Create an owned worker row so WorkerReachAuthorizer allows admin.
+	workerID := "worker-media-test"
+	require.NoError(t, st.Workers().Create(context.Background(), store.CreateWorkerParams{
+		ID:            workerID,
+		AuthTokenHash: hubtestutil.TestSecretHasher().Hash("worker-secret"),
+		RegisteredBy:  userid.MustNew(admin.ID),
+		PublicKeys:    store.WorkerPublicKeysFromProto(workerkeystest.Keys(workerkeystest.SeededWorkerFill)),
+	}))
+
+	ctrlSent := make(chan *leapmuxv1.ConnectResponse, 16)
+	ctrlCtx, cancelCtrl := context.WithCancel(context.Background())
+	defer cancelCtrl()
+	ctrlConn, ctrlPump := workermgr.NewConn(ctrlCtx, cancelCtrl, workermgr.ConnConfig{
+		WorkerID:      workerID,
+		Owner:         admin.ID,
+		Pool:          sendq.NewMaxBytesPoolForTest(),
+		Write:         func(_ context.Context, m *leapmuxv1.ConnectResponse) error { ctrlSent <- m; return nil },
+		OnChannelShed: func(string) {},
+		Hello: &leapmuxv1.WorkerHello{
+			EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+		},
+	})
+	go func() {
+		for {
+			select {
+			case <-ctrlPump.Ready():
+				if err := ctrlPump.DrainTurn(); err != nil {
+					return
+				}
+			case <-ctrlCtx.Done():
+				return
+			}
+		}
+	}()
+	_, err = wMgr.Register(ctrlConn)
+	require.NoError(t, err)
+	t.Cleanup(func() { wMgr.Unregister(workerID, ctrlConn) })
+
+	channelSvc := NewChannelService(st, wMgr, cMgr, pending, contexts)
+
+	connectSrv := connect.NewServer()
+	leapmuxv1connect.RegisterChannelServiceHandler(connectSrv, channelSvc)
+	rpcMux := http.NewServeMux()
+	connecthttp.Mount(rpcMux, connectSrv)
+	rpcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := auth.WithUser(r.Context(), &auth.UserInfo{
+			ID:         userid.MustNew(admin.ID),
+			Scopes:     authscope.UnscopedGrant(),
+			Credential: auth.SessionCredential("sess-media"),
+		})
+		rpcMux.ServeHTTP(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(rpcSrv.Close)
+
+	rpcClient := leapmuxv1connect.NewChannelServiceClient(connect.NewClient(
+		connecthttp.NewTransport(rpcSrv.Client(), rpcSrv.URL, connecthttp.WithReadMaxBytes(0)),
+	))
+	callOpenMedia := func() (*leapmuxv1.OpenChannelResponse, *connect.Header, error) {
+		ctx, info := connect.NewClientContext(context.Background())
+		resp, err := rpcClient.OpenChannel(ctx, &leapmuxv1.OpenChannelRequest{
+			WorkerId:         workerID,
+			HandshakePayload: []byte("hs"),
+			ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA,
+		})
+		return resp, info.ResponseHeader(), err
+	}
+
+	// 1. OpenChannel(MEDIA) before media Conn attaches returns plain CodeUnavailable with NO workerUnreachableMetaKey header.
+	_, hdr, err := callOpenMedia()
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+	assert.Empty(t, hdr.Get(workerUnreachableMetaKey),
+		"unavailable media stream must not tag the worker as offline")
+
+	// 2. Attach mediaConn1 and verify media relay routes frames ONLY to mediaConn1, while control relay rejects binding it.
+	media1Sent := make(chan *leapmuxv1.ConnectResponse, 16)
+	m1Ctx, cancelM1 := context.WithCancel(context.Background())
+	defer cancelM1()
+	media1, m1Pump := workermgr.NewMediaConn(m1Ctx, cancelM1, workermgr.MediaConnConfig{
+		WorkerID:      workerID,
+		Owner:         admin.ID,
+		Pool:          sendq.NewMaxBytesPoolForTest(),
+		Write:         func(_ context.Context, m *leapmuxv1.ConnectResponse) error { media1Sent <- m; return nil },
+		OnChannelShed: func(string) {},
+	})
+	go func() {
+		for {
+			select {
+			case <-m1Pump.Ready():
+				if err := m1Pump.DrainTurn(); err != nil {
+					return
+				}
+			case <-m1Ctx.Done():
+				return
+			}
+		}
+	}()
+	_, err = wMgr.AttachMediaConn(workerID, ctrlConn.ConnID(), media1)
+	require.NoError(t, err)
+
+	channelSvc.authFreshness = &detachOnRecheck{
+		AuthFreshnessChecker: contexts,
+		detach:               func() { wMgr.DetachMediaConn(workerID, ctrlConn.ConnID(), media1) },
+	}
+	_, hdr, err = callOpenMedia()
+	require.ErrorContains(t, err, "disconnected before channel open")
+	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+	assert.Empty(t, hdr.Get(workerUnreachableMetaKey))
+	require.Empty(t, ctrlSent)
+	_, err = wMgr.AttachMediaConn(workerID, ctrlConn.ConnID(), media1)
+	require.NoError(t, err)
+
+	// Register one control channel and one media channel bound to media1 using the
+	// same bearer credential that the relay WebSockets authenticate with.
+	bearerUser, err := tv.ValidateBearer(context.Background(), bearer)
+	require.NoError(t, err)
+	bearerAuth := channelAuthInfo(bearerUser)
+	require.True(t, cMgr.RegisterForWorkerConnWithClass("ch-ctrl", workerID, ctrlConn.ConnID(), 0, leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL, admin.ID, bearerAuth, nil))
+	require.True(t, cMgr.RegisterForWorkerConnWithClass("ch-media-1", workerID, ctrlConn.ConnID(), media1.ConnID(), leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA, admin.ID, bearerAuth, nil))
+
+	ctrlRelay := NewChannelRelayHandler(st, hubtestutil.TestSecretHasher(), wMgr, cMgr, contexts, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).
+		WithTokenValidator(tv).WithChannelCloseEnqueuer(channelSvc)
+	mediaRelay := NewChannelRelayHandlerForClass(st, hubtestutil.TestSecretHasher(), wMgr, cMgr, contexts, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(), leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA).
+		WithTokenValidator(tv).WithChannelCloseEnqueuer(channelSvc)
+
+	mux := http.NewServeMux()
+	mux.Handle(contracts.WSRouteChannel, ctrlRelay)
+	mux.Handle(contracts.WSRouteChannelMedia, mediaRelay)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+	dialHdr := http.Header{"Authorization": []string{"Bearer " + bearer}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	ctrlWS, _, err := websocket.Dial(ctx, wsBase+contracts.WSRouteChannel, &websocket.DialOptions{
+		HTTPHeader:   dialHdr,
+		Subprotocols: []string{contracts.WSSubprotocolChannelRelay},
+	})
+	require.NoError(t, err)
+	defer func() { _ = ctrlWS.CloseNow() }()
+
+	mediaWS, _, err := websocket.Dial(ctx, wsBase+contracts.WSRouteChannelMedia, &websocket.DialOptions{
+		HTTPHeader:   dialHdr,
+		Subprotocols: []string{contracts.WSSubprotocolChannelMediaRelay},
+	})
+	require.NoError(t, err)
+	defer func() { _ = mediaWS.CloseNow() }()
+
+	// Sending a media channel frame over /ws/channel must be rejected with a close sentinel (cross-class bind refused).
+	require.NoError(t, channelwire.WriteChannelMessage(ctx, ctrlWS, &leapmuxv1.ChannelMessage{
+		ChannelId:  "ch-media-1",
+		Ciphertext: []byte("wrong-socket"),
+	}))
+	reply, err := channelwire.ReadChannelMessage(ctx, ctrlWS)
+	require.NoError(t, err)
+	assert.Equal(t, "ch-media-1", reply.GetChannelId())
+	assert.True(t, channelwire.IsCloseNotification(reply), "cross-class frame on /ws/channel must receive close sentinel")
+
+	// Sending the media channel frame over /ws/channel-media succeeds and lands on media1 (not ctrlConn).
+	require.NoError(t, channelwire.WriteChannelMessage(ctx, mediaWS, &leapmuxv1.ChannelMessage{
+		ChannelId:  "ch-media-1",
+		Ciphertext: []byte("media-payload"),
+	}))
+	select {
+	case got := <-media1Sent:
+		assert.Equal(t, "ch-media-1", got.GetChannelMessage().GetChannelId())
+		assert.Equal(t, []byte("media-payload"), got.GetChannelMessage().GetCiphertext())
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for media frame on media1")
+	}
+
+	// 3. Replace media1 with media2 and register ch-media-2 on media2; UnregisterByMediaConn(media1)
+	// must close ONLY ch-media-1, notify the Worker on ctrlConn, and leave ch-ctrl and ch-media-2 alive.
+	m2Ctx, cancelM2 := context.WithCancel(context.Background())
+	defer cancelM2()
+	media2, _ := workermgr.NewMediaConn(m2Ctx, cancelM2, workermgr.MediaConnConfig{
+		WorkerID:      workerID,
+		Owner:         admin.ID,
+		Pool:          sendq.NewMaxBytesPoolForTest(),
+		Write:         func(context.Context, *leapmuxv1.ConnectResponse) error { return nil },
+		OnChannelShed: func(string) {},
+	})
+	replaced, err := wMgr.AttachMediaConn(workerID, ctrlConn.ConnID(), media2)
+	require.NoError(t, err)
+	assert.Same(t, media1, replaced)
+
+	require.True(t, cMgr.RegisterForWorkerConnWithClass("ch-media-2", workerID, ctrlConn.ConnID(), media2.ConnID(), leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA, admin.ID, bearerAuth, nil))
+
+	// Leave the replacement media pump idle. Even when it sheds a channel,
+	// the control pump must deliver the close below.
+	frame := &leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
+		ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: "saturated", Ciphertext: make([]byte, 64<<10)},
+	}}
+	for range sendq.DefaultMaxBytes/(64<<10) + 1 {
+		if err = media2.Send(frame); err != nil {
+			break
+		}
+	}
+	require.ErrorIs(t, err, workermgr.ErrChannelShed)
+
+	closed := cMgr.UnregisterByMediaConn(workerID, media1.ConnID())
+	require.Len(t, closed, 1)
+	assert.Equal(t, "ch-media-1", closed[0].ChannelID)
+	channelSvc.enqueueChannelCloses(closed)
+
+	assert.True(t, cMgr.Exists("ch-ctrl"), "control channel must survive media1 teardown")
+	assert.True(t, cMgr.Exists("ch-media-2"), "replacement media2 channel must survive media1 teardown")
+	assert.False(t, cMgr.Exists("ch-media-1"))
+
+	// Control stream must receive ChannelCloseNotification for ch-media-1.
+	select {
+	case ctrlMsg := <-ctrlSent:
+		require.NotNil(t, ctrlMsg.GetChannelClose())
+		assert.Equal(t, "ch-media-1", ctrlMsg.GetChannelClose().GetChannelId())
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ChannelCloseNotification on control stream")
+	}
+}
+
+func TestMediaRelayRejectsStaleWorkerConnection(t *testing.T) {
+	t.Parallel()
+	mgr := channelmgr.New(0)
+	const class = leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA
+	require.True(t, mgr.RegisterForWorkerConnWithClass("stream", "worker", 1, 3, class, "user", channelmgr.AuthInfo{}, nil))
+	var delivered []string
+	mgr.BindUserForClass("user", "viewer", class, func(msg *leapmuxv1.ChannelMessage) error {
+		delivered = append(delivered, string(msg.GetCiphertext()))
+		return nil
+	}, func() {})
+	_, bound, err := mgr.UseAuthorizedChannel("stream", "viewer", func(channelmgr.ChannelInfo) bool { return true }, func(channelmgr.ChannelInfo) error { return nil })
+	require.NoError(t, err)
+	require.True(t, bound)
+	handler := &WorkerMediaStreamHandler{connector: &WorkerConnectorService{channelMgr: mgr}}
+	send := func(id uint64, data string) {
+		require.NoError(t, handler.processMediaMessage("worker", id, &leapmuxv1.ConnectRequest{
+			Payload: &leapmuxv1.ConnectRequest_ChannelMessageResp{ChannelMessageResp: &leapmuxv1.ChannelMessage{ChannelId: "stream", Ciphertext: []byte(data)}},
+		}))
+	}
+	send(2, "stale")
+	send(3, "current")
+	assert.Equal(t, []string{"current"}, delivered)
+}
+
+// A close always races with the frames that the Worker already sent, so those
+// frames are ordinary. A frame for a live channel of another connection is not.
+//
+// Not parallel: it captures the default logger.
+func TestMediaRelayWarnsOnlyForAFrameOfALiveForeignChannel(t *testing.T) {
+	logged := testutil.CaptureDefaultLogger(t)
+	mgr := channelmgr.New(0)
+	const class = leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA
+	handler := &WorkerMediaStreamHandler{connector: &WorkerConnectorService{channelMgr: mgr}}
+	send := func(mediaConnID uint64) {
+		require.NoError(t, handler.processMediaMessage("worker", mediaConnID, &leapmuxv1.ConnectRequest{
+			Payload: &leapmuxv1.ConnectRequest_ChannelMessageResp{ChannelMessageResp: &leapmuxv1.ChannelMessage{ChannelId: "stream", Ciphertext: []byte("frame")}},
+		}))
+	}
+	warnings := func() int { return strings.Count(logged.String(), "level=WARN") }
+	require.True(t, mgr.RegisterForWorkerConnWithClass("stream", "worker", 1, 3, class, "user", channelmgr.AuthInfo{}, nil))
+	mgr.BindUserForClass("user", "viewer", class, func(*leapmuxv1.ChannelMessage) error { return nil }, func() {})
+	_, bound, err := mgr.UseAuthorizedChannel("stream", "viewer", func(channelmgr.ChannelInfo) bool { return true }, func(channelmgr.ChannelInfo) error { return nil })
+	require.NoError(t, err)
+	require.True(t, bound)
+
+	send(2)
+	assert.Equal(t, 1, warnings(), "a frame from a media connection that does not own the channel must warn")
+
+	require.Len(t, mgr.UnbindUserAndCleanup("user", "viewer"), 1)
+	logged.Reset()
+	for range 8 {
+		send(3)
+	}
+	assert.Zero(t, warnings(), "the frames in flight after a viewer left are ordinary")
+	assert.Equal(t, 8, strings.Count(logged.String(), "level=DEBUG"))
 }

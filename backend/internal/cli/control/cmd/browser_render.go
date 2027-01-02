@@ -985,7 +985,9 @@ type browserRecordingView struct {
 	// EndUnixMS is absent while the recording runs.
 	EndUnixMS  int64 `json:"end_unix_ms,omitempty"`
 	InProgress bool  `json:"in_progress"`
+	// FrameCount counts the pictures of the video, or the stills when there is no video.
 	FrameCount int32 `json:"frame_count"`
+	StillCount int32 `json:"still_count"`
 	Bytes      int64 `json:"bytes"`
 }
 
@@ -1012,7 +1014,7 @@ func browserRecordingListOf(resp *leapmuxv1.InspectBrowserResponse) browserRecor
 	for _, r := range recordings {
 		out.Recordings = append(out.Recordings, browserRecordingView{
 			RecordingID: r.GetRecordingId(), StartUnixMS: r.GetStartUnixMs(), EndUnixMS: r.GetEndUnixMs(),
-			InProgress: r.GetEndUnixMs() == 0, FrameCount: r.GetFrameCount(), Bytes: r.GetBytes(),
+			InProgress: r.GetEndUnixMs() == 0, FrameCount: r.GetFrameCount(), StillCount: r.GetStillCount(), Bytes: r.GetBytes(),
 		})
 	}
 	return out

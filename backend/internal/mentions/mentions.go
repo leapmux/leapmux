@@ -54,6 +54,16 @@ func IsValidKind(kind string) bool {
 	return ok
 }
 
+// IsTabKind reports whether a mention of kind points at a tab.
+func IsTabKind(kind string) bool {
+	switch kind {
+	case "agent", "terminal", "browser", "computer", "tab":
+		return true
+	default:
+		return false
+	}
+}
+
 // IsPathBearingKind reports whether kind permits unencoded `/` in its ID.
 func IsPathBearingKind(kind string) bool {
 	_, ok := pathBearingKindSet[kind]

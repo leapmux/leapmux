@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/computer"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -45,7 +46,7 @@ var closeIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // The method itself requires only worker:read, because the scope a close needs
 // depends on the tab type, which the method cannot state. Each case below
 // applies, in this order: the scopes (requireCloseScopes), the existence guard,
-// and (for AGENT, TERMINAL, and BROWSER) the archived-workspace refusal. Every
+// and (for AGENT, TERMINAL, BROWSER, and COMPUTER) the archived-workspace refusal. Every
 // check that refuses the request runs before the reply. A quick close (a quake
 // terminal, a child agent, an artifact viewer) finishes before the reply; every
 // other close runs in the background (runTabClose). Each accepted close reports
@@ -68,13 +69,13 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 	tabType := r.GetTab().GetTabType()
 	closeScope := authscope.TabCloseScope(tabType)
 	if closeScope == leapmuxv1.Scope_SCOPE_NEVER {
-		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, BROWSER, USAGE, SIDE_CHATS, MEMORY, AUTOMATION, PREVIOUS_ATTEMPT, OVERVIEW or SEARCH")
+		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, BROWSER, USAGE, SIDE_CHATS, MEMORY, AUTOMATION, PREVIOUS_ATTEMPT, OVERVIEW, SEARCH or COMPUTER")
 		return
 	}
-	// A BROWSER close removes directories named by the tab id, and the id
+	// BROWSER and COMPUTER closes remove directories named by the tab id, and the id
 	// comes from the client, so an id outside the tab-id alphabet (such as
 	// "../..") is refused before any other step.
-	if tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER && !tabcreation.ValidTabID(tabID) {
+	if (tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER || tabType == leapmuxv1.TabType_TAB_TYPE_COMPUTER) && !tabcreation.ValidTabID(tabID) {
 		sendInvalidArgument(sender, "tab.tab_id is not a valid tab id")
 		return
 	}
@@ -119,24 +120,24 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 			return
 		}
 	case isPayloadTabType(tabType):
-		var browserUnlock func()
-		if tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
-			browserUnlock = svc.lockBrowserTabForRetirement(newOwnedTabKey(tabType, tabID, userID))
+		var unlockTab func()
+		if tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER || tabType == leapmuxv1.TabType_TAB_TYPE_COMPUTER {
+			unlockTab = svc.lockTabForRetirement(newOwnedTabKey(tabType, tabID, userID))
 		}
 		// worker_tab_payloads is keyed (user_id, tab_id), so a zero id unwraps
 		// to "" and would MATCH every blank-owner row instead of none.
 		ownerID, ownerOK := userid.OwnerFilter(caller.UserID)
 		if !ownerOK {
-			if browserUnlock != nil {
-				browserUnlock()
+			if unlockTab != nil {
+				unlockTab()
 			}
 			sendInvalidArgument(sender, "caller identity is required")
 			return
 		}
 		row, rowErr := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID, TabID: tabID})
 		if rowErr != nil && !errors.Is(rowErr, sql.ErrNoRows) {
-			if browserUnlock != nil {
-				browserUnlock()
+			if unlockTab != nil {
+				unlockTab()
 			}
 			sendInternalError(sender, rowErr.Error())
 			return
@@ -148,8 +149,8 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 			effectiveType = storedType
 		}
 		if tabcreation.IsArtifactViewerTabType(effectiveType) || tabcreation.IsArtifactViewerTabType(tabType) {
-			if browserUnlock != nil {
-				browserUnlock()
+			if unlockTab != nil {
+				unlockTab()
 			}
 			if effectiveType != tabType || !canWriteArtifactViewer(caller) {
 				sendPermissionDenied(sender, "artifact viewer close requires its exact tab kind and direct owner access")
@@ -166,15 +167,32 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 			svc.reportAndAcknowledge(sender, caller.UserID, r, &leapmuxv1.TabCloseOutcome{})
 			return
 		}
+		if tabType == leapmuxv1.TabType_TAB_TYPE_COMPUTER && effectiveType == tabType && found {
+			if refuseArchivedWrite(sender, closeScope, row.WorkspaceArchived, "computer tab") {
+				unlockTab()
+				return
+			}
+			if err := svc.checkComputerUser(caller, tabID); err != nil {
+				unlockTab()
+				unlockTab = nil
+				unlockCreation()
+				// The user can begin after the check of the client, and before the Hub removed the
+				// tab. The session must then end, because it has no tab.
+				if !svc.isRetiredByHub(ctx, r.GetTab()) {
+					sendComputerError(sender, err)
+					return
+				}
+			}
+		}
 		if effectiveType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 			var closeErr error
-			if browserUnlock != nil {
+			if unlockTab != nil {
 				if found {
 					closeErr = svc.checkBrowserCloseRow(caller, row)
 				}
-				browserUnlock()
+				unlockTab()
 			} else {
-				u := svc.lockBrowserTabForRetirement(newOwnedTabKey(effectiveType, tabID, userID))
+				u := svc.lockTabForRetirement(newOwnedTabKey(effectiveType, tabID, userID))
 				closeErr = svc.checkBrowserClose(ctx, caller, tabID)
 				u()
 			}
@@ -182,8 +200,8 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 				sendBrowserError(sender, closeErr)
 				return
 			}
-		} else if browserUnlock != nil {
-			browserUnlock()
+		} else if unlockTab != nil {
+			unlockTab()
 		}
 		unlockCreation()
 		if found && storedType != tabType {
@@ -221,11 +239,12 @@ func (svc *Service) reportAndAcknowledge(sender channel.ResponseWriter, owner us
 // identity read, proof and reservation, contracts.TabCloseBudget for the stop
 // and the process join, and an attempt for its last two steps.
 //
-// The handler checked the caller's right to close a BROWSER tab before the
+// The handler checked the caller's right to close a Browser tab before the
 // reply. The retirement checks it again under the tab's lock, and a refusal
 // there means the tab changed after the reply, such as the user taking
 // control. That refusal can no longer answer the request, so it becomes a
-// FAILED outcome, and the tab stays open on the Worker.
+// FAILED outcome, and the tab stays open on the Worker. A Computer tab has no
+// second check: once the Hub removed the tab, its session always ends.
 func (svc *Service) runTabClose(caller channel.Caller, tab *leapmuxv1.TabIdent, choice worktreeCloseChoice, closeID string) {
 	var outcome *leapmuxv1.TabCloseOutcome
 	defer func() {
@@ -239,12 +258,12 @@ func (svc *Service) runTabClose(caller channel.Caller, tab *leapmuxv1.TabIdent, 
 	finishAnswer := svc.automations.beginWorktreeAnswer(bgCtx(), caller, tab, choice)
 	confirmed := false
 	defer func() { finishAnswer(confirmed) }()
-	result, browserErr := svc.closeRetiredTabForCaller(bgCtx(), caller, tab, choice)
-	if browserErr != nil {
+	result, closeErr := svc.closeRetiredTabForCaller(bgCtx(), caller, tab, choice)
+	if closeErr != nil {
 		result = &leapmuxv1.TabCloseOutcome{
 			TeardownState:  teardownFailed,
 			FailureMessage: dbCloseFailureMessage(tab.GetTabType()),
-			FailureDetail:  browserErr.Error(),
+			FailureDetail:  closeErr.Error(),
 		}
 	}
 	confirmed = result.GetTeardownState() == teardownConfirmed
@@ -411,16 +430,17 @@ func closeWorktreeDispositionFor(choice worktreeCloseChoice) closeWorktreeDispos
 // carries it, so closing an IMAGE tab as FILE would leave the link standing.
 func (svc *Service) closePayloadTabCommon(userID, tabID string, tabType leapmuxv1.TabType, choice worktreeCloseChoice) *leapmuxv1.TabCloseOutcome {
 	key := newOwnedTabKey(tabType, tabID, userID)
-	unlock := svc.lockBrowserTabForRetirement(key)
+	unlock := svc.lockTabForRetirement(key)
 	workingDir := svc.payloadTabWorkingDir(userID, tabID)
-	return svc.closePayloadTabWithLifetimeLock(userID, tabID, tabType, choice, workingDir, unlock)
+	return svc.closePayloadTabWithLifetimeLock(userID, tabID, tabType, choice, workingDir, computer.Actor{}, unlock)
 }
 
 // closePayloadTabWithLifetimeLock releases the lock after retirement and
 // its effects, before worktree cleanup. payloadWorkingDir is read under the
 // lifetime lock before row deletion so the quake reap knows its directory
-// without repeating GetWorkerTabPayload.
-func (svc *Service) closePayloadTabWithLifetimeLock(userID, tabID string, tabType leapmuxv1.TabType, choice worktreeCloseChoice, payloadWorkingDir string, unlock func()) *leapmuxv1.TabCloseOutcome {
+// without repeating GetWorkerTabPayload. closedBy goes to the audit log of a
+// COMPUTER tab.
+func (svc *Service) closePayloadTabWithLifetimeLock(userID, tabID string, tabType leapmuxv1.TabType, choice worktreeCloseChoice, payloadWorkingDir string, closedBy computer.Actor, unlock func()) *leapmuxv1.TabCloseOutcome {
 	return svc.closeTabCommon(
 		tabType,
 		tabID,
@@ -431,6 +451,7 @@ func (svc *Service) closePayloadTabWithLifetimeLock(userID, tabID string, tabTyp
 			key := newOwnedTabKey(tabType, tabID, userID)
 			defer unlock()
 			retirement, err := svc.retireTabResource(bgCtx(), svc.Queries, key)
+			retirement.closedBy = closedBy
 			if err == nil || tabType != leapmuxv1.TabType_TAB_TYPE_BROWSER {
 				err = errors.Join(err, svc.applyTabCloseEffects(bgCtx(), key, retirement))
 			}
@@ -948,6 +969,8 @@ func dbCloseFailureMessage(tabType leapmuxv1.TabType) string {
 		return "Failed to close usage tab"
 	case leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 		return "Failed to close side chats tab"
+	case leapmuxv1.TabType_TAB_TYPE_COMPUTER:
+		return "Failed to close computer tab"
 	case leapmuxv1.TabType_TAB_TYPE_MEMORY:
 		return "Failed to close the Memory tab"
 	case leapmuxv1.TabType_TAB_TYPE_AUTOMATION:

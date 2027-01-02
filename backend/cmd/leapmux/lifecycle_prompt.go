@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/cli"
@@ -41,12 +42,15 @@ func promptStartupChoice(ctx context.Context, out io.Writer, in io.Reader, login
 		question = "Your account has no active desktop session, so choice 1 does not work here now.\n" +
 			"Choose [2]: "
 	}
+	login := "Runs as your account.\n     Stops after your last applicable login session ends."
+	boot := "Runs as your account even while you are logged out."
+	if runtime.GOOS == "windows" {
+		login = "Runs on your desktop without a password. Stops when you sign out of that session."
+		boot = "Requires your Windows password. Runs while you are signed out. Computer Use cannot reach the desktop."
+	}
 	if err := writeSetupText(out, "\nWhen should LeapMux start automatically?\n\n"+
-		"  1. When you log in\n"+
-		"     Runs as your account.\n"+
-		"     Stops after your last applicable login session ends.\n\n"+
-		"  2. When the computer starts\n"+
-		"     Runs as your account even while you are logged out.\n\n"+
+		"  1. When you log in\n     "+login+"\n\n"+
+		"  2. When the computer starts\n     "+boot+"\n\n"+
 		question); err != nil {
 		return "", err
 	}

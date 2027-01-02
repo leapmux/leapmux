@@ -67,6 +67,7 @@ func TestMyAPITokenToProto(t *testing.T) {
 	assert.Equal(t, []string{
 		"account:read", "account:write", "agent:read", "agent:write",
 		"artifact:read", "artifact:write", "automation:deposit", "automation:fire", "automation:read", "automation:write", "browser:read", "browser:write",
+		"computer:admin", "computer:read", "computer:write",
 		"file:read", "file:write", "git:read", "git:write", "memory:read", "memory:write", "terminal:read", "terminal:write",
 		"tunnel:open", "worker:admin", "worker:exec", "worker:read", "worker:setup",
 		"workspace:read", "workspace:write",

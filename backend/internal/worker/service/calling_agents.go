@@ -173,6 +173,11 @@ var userOnlyProcedures = map[string]string{
 	leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure:    msgNotificationSettingsByAgent,
 	leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure:      msgNotificationSettingsByAgent,
 	leapmuxv1connect.WorkerSearchServiceManageSearchIndexProcedure:                      msgManageSearchIndex,
+
+	leapmuxv1connect.WorkerComputerServiceSendComputerInputProcedure:  msgComputerUserOnly,
+	leapmuxv1connect.WorkerComputerServiceSetComputerControlProcedure: msgComputerUserOnly,
+	leapmuxv1connect.WorkerComputerServiceSetComputerPickerProcedure:  msgComputerUserOnly,
+	leapmuxv1connect.WorkerComputerServiceSetComputerPolicyProcedure:  msgComputerPolicyUserOnly,
 }
 
 // relayOnlyProcedures lists procedures that accept only an authenticated sibling
@@ -262,13 +267,24 @@ var agentRules = map[string]agentRule{
 	leapmuxv1connect.WorkerAutomationServiceRunAutomationProcedure:         {callers: anyAgent},
 	leapmuxv1connect.WorkerAutomationServiceStopAutomationRunProcedure:     {callers: anyAgent},
 	leapmuxv1connect.WorkerAutomationServiceTestAutomationCommandProcedure: {callers: anyAgent},
+
+	leapmuxv1connect.WorkerComputerServiceActOnComputerProcedure:        {callers: anyAgent},
+	leapmuxv1connect.WorkerComputerServiceHandOffComputerProcedure:      {callers: anyAgent},
+	leapmuxv1connect.WorkerComputerServiceSetComputerRecordingProcedure: {callers: anyAgent},
+	leapmuxv1connect.WorkerComputerServiceBindComputerTabProcedure:      {callers: anyAgent},
+	leapmuxv1connect.WorkerComputerServiceCheckComputerCloseProcedure:   {callers: anyAgent},
 }
 
 // needsAgentRule reports whether a procedure that requires scope must stand in agentRules or in
 // userOnlyProcedures.
 func needsAgentRule(scope leapmuxv1.Scope) bool {
 	switch scope {
-	case leapmuxv1.Scope_SCOPE_AGENT_WRITE, leapmuxv1.Scope_SCOPE_TERMINAL_WRITE, leapmuxv1.Scope_SCOPE_MEMORY_WRITE, leapmuxv1.Scope_SCOPE_AUTOMATION_WRITE:
+	case leapmuxv1.Scope_SCOPE_AGENT_WRITE,
+		leapmuxv1.Scope_SCOPE_TERMINAL_WRITE,
+		leapmuxv1.Scope_SCOPE_MEMORY_WRITE,
+		leapmuxv1.Scope_SCOPE_AUTOMATION_WRITE,
+		leapmuxv1.Scope_SCOPE_COMPUTER_WRITE,
+		leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN:
 		return true
 	default:
 		return false

@@ -101,7 +101,9 @@ func ParseWorkerColor(raw string) (leapmuxv1.WorkerColor, error) {
 	return leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED, fmt.Errorf("unknown worker color %q; expected one of %s", raw, contracts.WorkerColorAcceptedTokens)
 }
 
-func withMigratedSettingsDB(ctx context.Context, dbPath, op string, fn func(*workerdbqueries.Queries) error) (result error) {
+// withMigratedDB runs fn on the Worker database at dbPath, for a command that needs no
+// running Worker. op says in an error what the command wanted to do.
+func withMigratedDB(ctx context.Context, dbPath, op string, fn func(*sql.DB) error) (result error) {
 	sqlDB, err := Open(dbPath, sqlitedb.Config{})
 	if err != nil {
 		return fmt.Errorf("open worker db to %s: %w", op, err)
@@ -114,13 +116,14 @@ func withMigratedSettingsDB(ctx context.Context, dbPath, op string, fn func(*wor
 	if err := Migrate(ctx, sqlDB); err != nil {
 		return fmt.Errorf("migrate worker db to %s: %w", op, err)
 	}
-	return fn(workerdbqueries.New(sqlDB))
+	return fn(sqlDB)
 }
 
 // SaveDisplayName opens and migrates the Worker SQLite database at dbPath and
 // persists name in worker_settings.display_name without disturbing icon or color.
 func SaveDisplayName(ctx context.Context, dbPath, name string) error {
-	return withMigratedSettingsDB(ctx, dbPath, "save name", func(q *workerdbqueries.Queries) error {
+	return withMigratedDB(ctx, dbPath, "save name", func(sqlDB *sql.DB) error {
+		q := workerdbqueries.New(sqlDB)
 		if err := q.SetWorkerDisplayName(ctx, name); err != nil {
 			return fmt.Errorf("save worker display name: %w", err)
 		}
@@ -137,7 +140,8 @@ func ClearDisplayName(ctx context.Context, dbPath string) error {
 	} else if err != nil {
 		return fmt.Errorf("stat worker db before clearing name: %w", err)
 	}
-	return withMigratedSettingsDB(ctx, dbPath, "clear name", func(q *workerdbqueries.Queries) error {
+	return withMigratedDB(ctx, dbPath, "clear name", func(sqlDB *sql.DB) error {
+		q := workerdbqueries.New(sqlDB)
 		if err := q.ClearWorkerDisplayName(ctx); err != nil {
 			return fmt.Errorf("clear worker display name: %w", err)
 		}
@@ -154,7 +158,8 @@ func SaveRegistrationSettings(ctx context.Context, dbPath, displayName, icon str
 	if err := ValidateWorkerColor(color); err != nil {
 		return err
 	}
-	return withMigratedSettingsDB(ctx, dbPath, "save registration settings", func(q *workerdbqueries.Queries) error {
+	return withMigratedDB(ctx, dbPath, "save registration settings", func(sqlDB *sql.DB) error {
+		q := workerdbqueries.New(sqlDB)
 		c := color
 		if err := q.SetWorkerRegistrationSettings(ctx, workerdbqueries.SetWorkerRegistrationSettingsParams{
 			DisplayName: displayName,
@@ -182,7 +187,8 @@ func EnsureRegistrationSettings(ctx context.Context, dbPath, goos, explicitName,
 			return "", WorkerAppearance{}, err
 		}
 	}
-	err = withMigratedSettingsDB(ctx, dbPath, "ensure registration settings", func(q *workerdbqueries.Queries) error {
+	err = withMigratedDB(ctx, dbPath, "ensure registration settings", func(sqlDB *sql.DB) error {
+		q := workerdbqueries.New(sqlDB)
 		row, getErr := q.GetWorkerSettings(ctx)
 		if getErr != nil && !errors.Is(getErr, sql.ErrNoRows) {
 			return fmt.Errorf("read worker registration settings: %w", getErr)

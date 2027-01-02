@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -38,11 +39,13 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/computer"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
+	"github.com/leapmux/leapmux/internal/worker/mediarecord"
 	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/internal/worker/notify/messaging"
 	"github.com/leapmux/leapmux/internal/worker/service"
@@ -129,6 +132,11 @@ type Params struct {
 	// Browser holds the browser flags; Wire builds the browser manager from
 	// them.
 	Browser browser.Settings
+	// DisableComputerIPCListener skips binding the local Unix/Named-Pipe IPC
+	// socket in Wire. Production workers leave this false; synctest tests set
+	// it true because a real OS listener Accept goroutine is not durably
+	// blocked inside a testing/synctest bubble.
+	DisableComputerIPCListener bool
 	// ModelCatalog decides whether and from where the Worker downloads the model
 	// catalog. The zero value never downloads.
 	ModelCatalog  modelcatalog.Settings
@@ -172,6 +180,9 @@ type Wiring struct {
 	// reconciler. Kept so a wiring test can prove that Wire binds it, as
 	// Resumer is.
 	reconcileNow *triggerRelay
+	// browserMgr is retained so wiring tests can inspect the shared
+	// mediarecord.Recorder wiring without leaking it into callers.
+	browserMgr *browser.Manager
 }
 
 // triggerRelay forwards Trigger to the orphan reconciler. Wire hands its
@@ -258,9 +269,13 @@ func (w *Wiring) Shutdown() {
 //
 // Ordering here is load-bearing, and each step says why:
 //
-//	channel manager -> service -> cross-Worker client -> browser manager
-//	  -> dispatcher -> remote IPC -> register
+//	channel manager -> service -> cross-Worker client -> media recorder
+//	  -> browser manager -> Computer manager -> dispatcher -> remote IPC -> register
 //	  -> publish the manager to the connect loop
+//
+// The media recorder comes before both managers, because they share its one
+// quota. The Computer manager comes last, because it then gives its video encoder
+// and its decoder to the browser manager.
 //
 // Nothing the connect loop can reach is published until every handler is
 // registered behind it.
@@ -422,7 +437,39 @@ func Wire(p Params) *Wiring {
 	// http.ProxyFromEnvironment caches them per process too.
 	egress := browser.NewEgressDialer(httpproxy.FromEnvironment().ProxyFunc())
 	svc.BrowserEgress = egress
-	svc.SetBrowserManager(newBrowserManager(p, svc, egress, siblings.client))
+	// Construct ONE Worker-wide mediarecord.Recorder (500 MB quota) shared by
+	// both Browser and Computer Use tabs. Reap orphaned directories for each
+	// tab type, then load the recordings once. The load runs before the handlers
+	// register, so no read finds a recording absent and no close loses its
+	// deletion. It reads only the structure of each file: a store at its quota
+	// needs less than 0.2 s on an SSD.
+	var sharedRecorder *mediarecord.Recorder
+	if p.DataDir != "" {
+		sharedRecorder = mediarecord.NewRecorder(mediarecord.Config{
+			RootDir: filepath.Join(p.DataDir, "recordings"),
+			Quota:   mediarecord.DefaultQuotaBytes,
+			Clock:   p.Client.Clock(),
+		})
+		reapOrphanMediaRecordings(p.Ctx, svc.Queries, sharedRecorder)
+		sharedRecorder.Load(p.Ctx)
+	} else {
+		sharedRecorder = mediarecord.NewRecorder(mediarecord.Config{
+			Quota: mediarecord.DefaultQuotaBytes,
+			Clock: p.Client.Clock(),
+		})
+	}
+	browserMgr := newBrowserManager(p, svc, egress, siblings.client, sharedRecorder)
+	svc.SetBrowserManager(browserMgr)
+	if err := svc.StartComputerManager(computer.ManagerConfig{
+		DataDir:                   p.DataDir,
+		DeferListener:             p.DisableComputerIPCListener,
+		EnableCompanionSupervisor: !p.DisableComputerIPCListener,
+		Recorder:                  sharedRecorder,
+	}); err != nil {
+		slog.Warn("computer use manager unavailable", "error", err)
+	} else {
+		browserMgr.SetTranscoder(svc.Computer.BrowserFrameTranscoder())
+	}
 	agents.SetModelFactsLookup(func(provider leapmuxv1.AgentProvider, model string) agent.ModelFacts {
 		catalog := svc.ModelCatalog.Catalog()
 		return agent.ModelFacts{
@@ -528,6 +575,7 @@ func Wire(p Params) *Wiring {
 		controlIPC:            controlIPC,
 		endControlIPCLifetime: endControlIPCLifetime,
 		reconcileNow:          reconcileNow,
+		browserMgr:            browserMgr,
 	}
 }
 
@@ -1024,6 +1072,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
 		leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
 		leapmuxv1.TabType_TAB_TYPE_SEARCH,
+		leapmuxv1.TabType_TAB_TYPE_COMPUTER,
 		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 	} {
 		var ids []string
@@ -1050,7 +1099,8 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 			leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
 			leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
 			leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
-			leapmuxv1.TabType_TAB_TYPE_SEARCH:
+			leapmuxv1.TabType_TAB_TYPE_SEARCH,
+			leapmuxv1.TabType_TAB_TYPE_COMPUTER:
 			// Worker publication supplies the canonical worker_id for payload tabs.
 			// The validator requires it on live tabs, so layout_tabs includes
 			// them and ListOwnedByWorker returns them across tab types. Omitting this
@@ -1125,13 +1175,13 @@ func encryptionModeString(mode leapmuxv1.EncryptionMode) string {
 // browser flags. egress is the Worker's one browser egress dialer. siblings
 // opens the route of a session whose tab specifies a network Worker. Without
 // a pin store, routed sessions are unavailable.
-func newBrowserManager(p Params, svc *service.Service, egress *browser.EgressDialer, siblings *crossworker.Client) *browser.Manager {
+func newBrowserManager(p Params, svc *service.Service, egress *browser.EgressDialer, siblings *crossworker.Client, sharedRecorder *mediarecord.Recorder) *browser.Manager {
 	settings := p.Browser
 	var openRoute browser.OpenRouteFunc
 	if siblings != nil {
 		openRoute = openTunnelRoute(siblings)
 	}
-	return browser.NewManager(browser.ManagerConfig{
+	m, err := browser.NewManager(browser.ManagerConfig{
 		Locate: browser.LocateConfig{
 			ExplicitPath:  settings.Executable,
 			DataDir:       p.DataDir,
@@ -1150,7 +1200,12 @@ func newBrowserManager(p Params, svc *service.Service, egress *browser.EgressDia
 		// The service notifies the user of a handoff and clears it when it ends.
 		OnHandoff:      svc.BrowserHandoffRequested,
 		OnHandoffEnded: svc.BrowserHandoffEnded,
+		Recorder:       sharedRecorder,
 	})
+	if err != nil {
+		panic(fmt.Sprintf("bootstrap: browser manager: %v", err))
+	}
+	return m
 }
 
 // openTunnelRoute opens the route of a routed browser session: one tunnel
@@ -1235,14 +1290,42 @@ func newMessagingActionResolver(selfWorkerID string, svc *service.Service, sibli
 // other tab.
 func browserLiveTabIDs(queries *db.Queries) func(ctx context.Context) (map[string]struct{}, error) {
 	return func(ctx context.Context) (map[string]struct{}, error) {
-		tabIDs, err := queries.ListWorkerTabPayloadIDsByType(ctx, int64(leapmuxv1.TabType_TAB_TYPE_BROWSER))
+		return liveTabIDs(ctx, queries, leapmuxv1.TabType_TAB_TYPE_BROWSER)
+	}
+}
+
+// liveTabIDs returns the IDs of the tabs that have a payload row of tabType.
+func liveTabIDs(ctx context.Context, queries *db.Queries, tabType leapmuxv1.TabType) (map[string]struct{}, error) {
+	tabIDs, err := queries.ListWorkerTabPayloadIDsByType(ctx, int64(tabType))
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]struct{}, len(tabIDs))
+	for _, tabID := range tabIDs {
+		live[tabID] = struct{}{}
+	}
+	return live, nil
+}
+
+// reapOrphanMediaRecordings removes recordings whose kind and tab ID have no
+// matching Worker tab payload. Preserve both kinds if either query fails.
+func reapOrphanMediaRecordings(ctx context.Context, queries *db.Queries, recorder *mediarecord.Recorder) {
+	liveByKind := make(map[mediarecord.Kind]map[string]struct{})
+	for _, kind := range []struct {
+		kind    mediarecord.Kind
+		tabType leapmuxv1.TabType
+	}{
+		{mediarecord.BrowserKind, leapmuxv1.TabType_TAB_TYPE_BROWSER},
+		{mediarecord.ComputerKind, leapmuxv1.TabType_TAB_TYPE_COMPUTER},
+	} {
+		live, err := liveTabIDs(ctx, queries, kind.tabType)
 		if err != nil {
-			return nil, err
+			slog.Warn("mediarecord: list live tabs for recording cleanup", "tab_type", kind.tabType, "error", err)
+			return
 		}
-		live := make(map[string]struct{}, len(tabIDs))
-		for _, tabID := range tabIDs {
-			live[tabID] = struct{}{}
-		}
-		return live, nil
+		liveByKind[kind.kind] = live
+	}
+	for kind, live := range liveByKind {
+		recorder.ReapOrphans(kind, live)
 	}
 }

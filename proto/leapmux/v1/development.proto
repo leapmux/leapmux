@@ -134,6 +134,7 @@ message DownloadFilesResponse {
   int64 files = 5;
   bool directory = 6;
   bool executable = 7;
+  int32 chunk_limit = 8;
 }
 message InspectWorktreeActivityRequest {
   string path = 1;

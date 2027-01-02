@@ -129,5 +129,9 @@ func ProtectedIdentityVariables() []string {
 // definition NEVER invokes `start` -- a managed start that reached back
 // into the controller could recurse.
 func (s LaunchSpec) RunArguments() []string {
-	return []string{"daemon", string(s.Mode), "run", "--data-dir", s.DataDirectory, "--service-spec", lifecycle.PathsOf(s.DataDirectory).ServiceSpec}
+	return s.runArgumentsAt(lifecycle.PathsOf(s.DataDirectory).ServiceSpec)
+}
+
+func (s LaunchSpec) runArgumentsAt(specification string) []string {
+	return []string{"daemon", string(s.Mode), "run", "--data-dir", s.DataDirectory, "--service-spec", specification}
 }

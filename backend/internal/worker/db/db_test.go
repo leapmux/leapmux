@@ -2,11 +2,15 @@ package db_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/db"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,25 +109,55 @@ func TestMigrate_ConcurrentOnDistinctDBs(t *testing.T) {
 	t.Parallel()
 
 	const concurrency = 8
-	errs := make([]error, concurrency)
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	for i := range concurrency {
+	var databases [concurrency]*sql.DB
+	for i := range databases {
 		sqlDB, err := db.Open(":memory:", sqlitedb.Config{})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sqlDB.Close() })
-
-		wg.Go(func() {
-			<-start // release together so the migrations actually overlap
-			errs[i] = db.Migrate(context.Background(), sqlDB)
-		})
+		databases[i] = sqlDB
 	}
-	close(start)
-	wg.Wait()
+	require.NoError(t, testutil.RunTogether(t, concurrency, func(i int) error {
+		return db.Migrate(t.Context(), databases[i])
+	}))
+}
 
-	for i, err := range errs {
-		assert.NoError(t, err, "concurrent migration %d failed", i)
+// `leapmux daemon worker computer enable` can migrate a new database while the Worker of
+// the first start does the same. Each of them must wait for the other.
+func TestMigrate_ConcurrentOnOneNewDatabase(t *testing.T) {
+	t.Parallel()
+	for round := range 10 {
+		path := filepath.Join(t.TempDir(), "worker.db")
+		require.NoError(t, testutil.RunTogether(t, 4, func(int) error {
+			// A handle of its own shares no lock with the others, as in another process.
+			sqlDB, err := db.Open(path, sqlitedb.Config{})
+			if err != nil {
+				return err
+			}
+			return errors.Join(db.Migrate(t.Context(), sqlDB), sqlDB.Close())
+		}), "round %d", round)
 	}
+}
+
+func TestMigrate_ChangesNothingWhileAnotherProcessSetsUpTheDatabase(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "worker.db")
+	open := func() *sql.DB {
+		sqlDB, err := db.Open(path, sqlitedb.Config{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+		return sqlDB
+	}
+	other, own := open(), open()
+	require.NoError(t, sqlitedb.SetUp(t.Context(), other, func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		assert.ErrorIs(t, db.Migrate(ctx, own), context.DeadlineExceeded)
+		var tables int
+		assert.NoError(t, other.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_master`).Scan(&tables))
+		assert.Zero(t, tables)
+		return nil
+	}))
+	require.NoError(t, db.Migrate(t.Context(), own))
 }
 
 // Migrating an already-migrated database is a no-op, not an error: the worker

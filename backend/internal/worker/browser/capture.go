@@ -18,6 +18,7 @@ import (
 	cdppage "github.com/chromedp/cdproto/page"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
@@ -70,6 +71,8 @@ type captureClipOptions struct {
 	minScaledSide    float64
 	pauseMode        screencastPauseMode
 	fullPage         bool
+	// endLimit limits the wait for the end of a capture (Page.capture).
+	endLimit time.Duration
 	// withinViewport omits CaptureBeyondViewport so Chromium keeps the current
 	// scrollbars and position:fixed layout intact when the clip lies inside the
 	// visible viewport.
@@ -80,13 +83,35 @@ type captureClipOptions struct {
 // waits for any more, before it changes its metrics anyway.
 const captureEndLimit = 5 * time.Second
 
-// capture runs one Page.captureScreenshot. The caller holds castMu.
+// captureNavigationLimit is how long a page waits for a capture after it opened
+// another document. Chromium never ends a capture that lost its page to the new
+// document. One that still ends needs less time.
+const captureNavigationLimit = 500 * time.Millisecond
+
+// errCaptureLost reports a capture that Chromium did not end in time.
+var errCaptureLost = &ActionError{Message: "the browser did not finish the capture, for example because the page opened another document; try again"}
+
+// runningCapture is a capture that Chromium did not end yet.
+type runningCapture struct {
+	ended chan struct{}
+	// navigated is closed when the page opens another document during the capture.
+	navigated <-chan struct{}
+	cancel    context.CancelFunc
+}
+
+// capture runs one Page.captureScreenshot. The caller holds castMu, and gives a clip:
+// without one, Chromium scales the page during the capture, and each click then misses
+// its target.
 //
 // Chromium ends a capture by giving the page the metrics that it had when the
 // capture started. It does so even when ctx ended or a dialog opened, and
-// capture returned early. So the page remembers the capture until its real
-// end, and waitForCapture keeps each later change of the metrics behind it.
-func (p *Page) capture(ctx context.Context, params *cdppage.CaptureScreenshotParams) ([]byte, error) {
+// capture returned early. So the page remembers the capture, and waitForCapture
+// keeps each later change of the metrics behind its real end.
+//
+// A caller that captures while the screencast runs sets endLimit. After that time,
+// capture fails with errCaptureLost. Input waits for castMu during the capture, and
+// without the limit it waits again for its end. Zero sets no limit.
+func (p *Page) capture(ctx context.Context, params *cdppage.CaptureScreenshotParams, endLimit time.Duration) ([]byte, error) {
 	if err := p.waitForCapture(ctx); err != nil {
 		return nil, err
 	}
@@ -98,50 +123,141 @@ func (p *Page) capture(ctx context.Context, params *cdppage.CaptureScreenshotPar
 		return nil, ctx.Err()
 	default:
 	}
+	var limit <-chan time.Time
+	if endLimit > 0 {
+		timer := p.s.m.clock.NewTimer(endLimit, "browser", "live-capture")
+		defer timer.Stop()
+		limit = timer.C
+	}
+	captureCtx, cancel := context.WithCancel(p.ctx)
+	running := &runningCapture{ended: make(chan struct{}), navigated: p.navigationSignal(), cancel: cancel}
+	p.running = running
+	if hook := p.onCaptureStart.Load(); hook != nil {
+		(*hook)()
+	}
 	var shot cdppage.CaptureScreenshotResult
 	var err error
-	ended := make(chan struct{})
-	p.captureEnded = ended
 	go func() {
-		defer close(ended)
-		err = p.callDirect(p.ctx, cdppage.CommandCaptureScreenshot, params, &shot)
+		defer cancel()
+		defer close(running.ended)
+		err = p.callDirect(captureCtx, cdppage.CommandCaptureScreenshot, params, &shot)
 	}()
-	select {
-	case <-ended:
-		return shot.Data, err
-	case <-dialog:
-		return nil, errDialogOpen
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	if waitErr := p.awaitCapture(ctx, dialog, limit); waitErr != nil {
+		return nil, waitErr
 	}
+	return shot.Data, err
 }
 
 // waitForCapture waits until Chromium ended the last capture of the page, at
 // most for captureEndLimit. It fails when ctx ends or a dialog opens first: a
 // dialog can hold a capture back until it closes. The caller holds castMu.
 func (p *Page) waitForCapture(ctx context.Context) error {
-	if p.captureEnded == nil {
+	if p.running == nil {
 		return nil
 	}
 	select {
-	case <-p.captureEnded:
-		p.captureEnded = nil
+	case <-p.running.ended:
+		p.running = nil
 		return nil
 	default:
 	}
 	limit := p.s.m.clock.NewTimer(captureEndLimit, "browser", "capture-end")
 	defer limit.Stop()
-	select {
-	case <-p.captureEnded:
-	case <-p.openDialogSignal():
-		return errDialogOpen
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-limit.C:
-		slog.Warn("browser: a capture did not end in time", "tab_id", p.s.tabID, "page_id", p.id)
+	if err := p.awaitCapture(ctx, p.openDialogSignal(), limit.C); err != nil && !errors.Is(err, errCaptureLost) {
+		return err
 	}
-	p.captureEnded = nil
 	return nil
+}
+
+// lockLayout waits for the running capture of the page, and keeps the next one away
+// until unlock runs. A capture beyond the viewport hides the scrollbars, which moves the
+// content. So input at a point needs the lock from the measurement of the point to the
+// last event there. It fails with errDialogOpen when a dialog holds the capture back.
+// Lock it after actionMu, and call nothing that locks castMu before unlock.
+//
+// The next still patch waits until the pointer rests for pointerRestDelay, and unlock starts
+// this time. The lock also notes the input, so a still that waits for castMu at the same
+// time lets the input go first.
+func (p *Page) lockLayout(ctx context.Context) (unlock func(), err error) {
+	p.s.notePointer()
+	if err := p.s.castMu.Lock(ctx); err != nil {
+		return nil, err
+	}
+	if err := p.waitForCapture(ctx); err != nil {
+		p.s.castMu.Unlock()
+		return nil, err
+	}
+	return func() {
+		p.s.notePointer()
+		p.s.castMu.Unlock()
+	}, nil
+}
+
+func (s *Session) notePointer() {
+	s.mu.Lock()
+	s.pointerAt = s.m.clock.Now()
+	s.mu.Unlock()
+}
+
+// awaitCapture waits for the end of the running capture. After limit, it gives the
+// capture up and returns errCaptureLost. The caller holds castMu.
+func (p *Page) awaitCapture(ctx context.Context, dialog <-chan struct{}, limit <-chan time.Time) error {
+	navigated := p.running.navigated
+	for {
+		select {
+		case <-p.running.ended:
+			p.running = nil
+			return nil
+		case <-navigated:
+			navigated = nil
+			timer := p.s.m.clock.NewTimer(captureNavigationLimit, "browser", "capture-navigation")
+			defer timer.Stop()
+			limit = timer.C
+		case <-limit:
+			p.abandonCapture()
+			return errCaptureLost
+		case <-dialog:
+			p.deferViewport()
+			return errDialogOpen
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// deferViewport makes the page set its viewport again when its dialog closes. The answer
+// to the dialog can open another document, and the capture that the dialog interrupted
+// then never ends. Chromium keeps the metrics of such a capture.
+func (p *Page) deferViewport() {
+	p.deferMetrics(func() {
+		if p.pendingViewport == nil {
+			p.pendingViewport = proto.CloneOf(p.s.viewport)
+		}
+	})
+}
+
+// abandonCapture gives up the running capture, and sets the metrics of the page
+// again. Chromium changes them for a capture, and a capture that never ends would
+// keep them: each click then misses its target. A later change of the metrics can
+// overlap a capture that ends after all. The caller holds castMu.
+func (p *Page) abandonCapture() {
+	slog.Warn("browser: a capture did not end in time", "tab_id", p.s.tabID, "page_id", p.id)
+	p.running.cancel()
+	p.running = nil
+	p.s.mu.Lock()
+	metrics := p.metricsOverride
+	p.s.mu.Unlock()
+	if metrics == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
+	defer cancel()
+	err := p.call(ctx, emulation.CommandSetDeviceMetricsOverride, metrics, nil)
+	if errors.Is(err, errDialogOpen) {
+		p.deferViewport()
+	} else if err != nil {
+		slog.Warn("browser: restore the size of the page after a lost capture", "tab_id", p.s.tabID, "page_id", p.id, "error", err)
+	}
 }
 
 // overrideMetrics changes the device metrics of an open page after the last
@@ -202,7 +318,7 @@ func (p *Page) captureClip(ctx context.Context, opts captureClipOptions) ([]byte
 			Quality:               opts.quality,
 			Clip:                  &clip,
 			CaptureBeyondViewport: captureBeyondViewport,
-		})
+		}, opts.endLimit)
 		if err != nil {
 			return nil, image.Config{}, err
 		}
@@ -529,10 +645,45 @@ func (s *Session) CaptureViewportMatrixImages(
 	return result, nil
 }
 
+// captureViewport captures the visible part of the page for a still patch, as the
+// screencast shows it. The result is a PNG, which has no loss. A page with photos can
+// reach channelwire.MaxStillPictureBytes with it, and the result is then a JPEG, which
+// can reach the limit also. The caller holds castMu, and the screencast goes on.
+func (p *Page) captureViewport(ctx context.Context) ([]byte, leapmuxv1.StillImageFormat, error) {
+	measureCtx, cancel := context.WithTimeout(ctx, captureEndLimit)
+	defer cancel()
+	// The position comes from the page, because the scroll position that Chromium sends
+	// with a picture can be an old one.
+	clip, _, err := p.measureClip(measureCtx, &leapmuxv1.BrowserScreenshotQuery{}, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	// The picture of the screencast includes the scrollbars, and the measured clip does not.
+	metrics := p.currentMetricsOverride()
+	clip.Width, clip.Height = float64(metrics.Width), float64(metrics.Height)
+	opts := captureClipOptions{
+		clip:           clip,
+		format:         cdppage.CaptureScreenshotFormatPng,
+		pauseMode:      captureDuringScreencast,
+		endLimit:       captureEndLimit,
+		withinViewport: true,
+	}
+	data, _, err := p.captureClip(ctx, opts)
+	if err != nil || len(data) < channelwire.MaxStillPictureBytes {
+		return data, leapmuxv1.StillImageFormat_STILL_IMAGE_FORMAT_PNG, err
+	}
+	opts.format, opts.quality = cdppage.CaptureScreenshotFormatJpeg, new(stillJPEGQuality)
+	data, _, err = p.captureClip(ctx, opts)
+	return data, leapmuxv1.StillImageFormat_STILL_IMAGE_FORMAT_JPEG, err
+}
+
 // captureWindowFrame captures the same visible region the user sees, limited
-// to the requested screencast dimensions.
-func (p *Page) captureWindowFrame(ctx context.Context, maxWidth, maxHeight int64) (*leapmuxv1.BrowserFrame, error) {
-	clip, withinViewport, err := p.measureClip(ctx, &leapmuxv1.BrowserScreenshotQuery{}, nil)
+// to the requested screencast dimensions. The capture gets the full time of a page
+// call, because it can be the only picture that a static page gives to a viewer.
+func (p *Page) captureWindowFrame(ctx context.Context, maxWidth, maxHeight int64) (*leapmuxv1.BrowserMediaFrame, error) {
+	measureCtx, cancel := context.WithTimeout(ctx, pageCallTimeout)
+	defer cancel()
+	clip, withinViewport, err := p.measureClip(measureCtx, &leapmuxv1.BrowserScreenshotQuery{}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -548,6 +699,7 @@ func (p *Page) captureWindowFrame(ctx context.Context, maxWidth, maxHeight int64
 		maxAttempts:      1,
 		decodeDimensions: true,
 		pauseMode:        captureDuringScreencast,
+		endLimit:         pageCallTimeout,
 		withinViewport:   withinViewport,
 	})
 	if err != nil {
@@ -556,9 +708,14 @@ func (p *Page) captureWindowFrame(ctx context.Context, maxWidth, maxHeight int64
 		}
 		return nil, err
 	}
-	return &leapmuxv1.BrowserFrame{
-		PageId: p.id, Jpeg: data, DeviceWidth: clip.Width, DeviceHeight: clip.Height,
-		PageScaleFactor: 1, ScrollOffsetX: clip.X, ScrollOffsetY: clip.Y,
+	return &leapmuxv1.BrowserMediaFrame{
+		PageId:          p.id,
+		Packet:          newJPEGPacket(data, p.s.m.clock.Now().UnixMicro(), clip.Width, clip.Height),
+		DeviceWidth:     clip.Width,
+		DeviceHeight:    clip.Height,
+		PageScaleFactor: 1,
+		ScrollOffsetX:   clip.X,
+		ScrollOffsetY:   clip.Y,
 	}, nil
 }
 

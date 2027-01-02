@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +71,7 @@ func run(ctx context.Context, root *cobra.Command, args []string, stdin io.Reade
 	if err != nil {
 		return opts, err
 	}
+	expanded = separateSignedArgs(root, expanded)
 	root.SetArgs(expanded)
 	root.SetIn(stdin)
 	root.SetErr(stderr)
@@ -163,8 +166,9 @@ func filterCompletionOutput(raw []byte, disallowed map[string]bool) []byte {
 func prepare(root *cobra.Command) {
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		e := Usagef("%s", err.Error())
-		if cmd.HasSubCommands() && !commandRuns(cmd) && strings.HasPrefix(err.Error(), "unknown") {
+		message := FlagErrorMessage(cmd, err)
+		e := Usagef("%s", message)
+		if cmd.HasSubCommands() && !commandRuns(cmd) && strings.HasPrefix(message, "unknown") {
 			// A group takes no flag of its own beyond --help, so the flag
 			// almost always belongs to a command of the group, typed before
 			// the name of that command.
@@ -175,7 +179,7 @@ func prepare(root *cobra.Command) {
 			// complaint is about a letter the user never meant as a flag.
 			e = e.WithHint(`a long flag takes two dashes, as in "--version"; one dash takes a single letter`)
 		}
-		if strings.HasPrefix(err.Error(), "unknown") {
+		if strings.HasPrefix(message, "unknown") {
 			// The token may be a value, such as a message that starts with a
 			// dash: only "--" stops the flags.
 			e = e.WithHint(`a value that starts with "-" goes after "--", as in: -- -v`)
@@ -245,6 +249,73 @@ func prepare(root *cobra.Command) {
 			cmd.Args = cobra.ArbitraryArgs
 		}
 	})
+}
+
+// FlagErrorMessage returns the message of err, which ParseFlags of cmd returned.
+// For a command with private input, it omits what the user typed. It gives only
+// the name of a flag that cmd declares.
+func FlagErrorMessage(cmd *cobra.Command, err error) string {
+	if !hasPrivateInput(cmd) {
+		return err.Error()
+	}
+	if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok {
+		return fmt.Sprintf("the value of --%s is not valid", invalid.GetFlag().Name)
+	}
+	if missing, ok := errors.AsType[*pflag.ValueRequiredError](err); ok {
+		return fmt.Sprintf("--%s needs a value", missing.GetFlag().Name)
+	}
+	return "unknown flag"
+}
+
+// signedNumberStart matches an argument that starts with a negative number.
+var signedNumberStart = regexp.MustCompile(`^-\.?[0-9]`)
+
+// SeparateSignedArgs puts the positional arguments of a command with
+// Leaf.SignedArgs after "--" when one of them starts with a negative number,
+// because the flag parser reads "-120,40" as short flags. args holds what
+// follows the name of cmd, and it stays as it is in every other case.
+func SeparateSignedArgs(cmd *cobra.Command, args []string) []string {
+	if !readCommandMeta(cmd, func(m *commandMeta) bool { return m.signedArgs }) {
+		return args
+	}
+	var flags, positional []string
+	signed := false
+	for i := 0; i < len(args); i++ {
+		token := args[i]
+		if token == "--" {
+			positional = append(positional, args[i+1:]...)
+			break
+		}
+		number := signedNumberStart.MatchString(token)
+		signed = signed || number
+		if number || token == "-" || !strings.HasPrefix(token, "-") {
+			positional = append(positional, token)
+			continue
+		}
+		flags = append(flags, token)
+		if consumesNext, _ := scanFlag(cmd, token); consumesNext && i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
+		}
+	}
+	if !signed {
+		return args
+	}
+	return slices.Concat(flags, []string{"--"}, positional)
+}
+
+// separateSignedArgs applies SeparateSignedArgs to a complete command line.
+func separateSignedArgs(root *cobra.Command, args []string) []string {
+	cmd, rest, err := root.Find(args)
+	if err != nil {
+		return args
+	}
+	separated := SeparateSignedArgs(cmd, rest)
+	if slices.Equal(separated, rest) {
+		return args
+	}
+	path := strings.Fields(strings.TrimPrefix(cmd.CommandPath(), root.CommandPath()))
+	return append(path, separated...)
 }
 
 const groupHelpAnnotation = "leapmux-group-help"
@@ -549,7 +620,11 @@ func matchCommandToken(cmd *cobra.Command, token string, acceptArgument bool) (*
 	for i, m := range matches {
 		names[i] = m.Name()
 	}
-	return nil, Usagef("ambiguous command %q for %q; it matches: %s", token, cmd.CommandPath(), strings.Join(names, ", ")).
+	quoted := " " + strconv.Quote(token)
+	if hasPrivateInput(cmd) {
+		quoted = ""
+	}
+	return nil, Usagef("ambiguous command%s for %q; it matches: %s", quoted, cmd.CommandPath(), strings.Join(names, ", ")).
 		WithHint("type more letters of the command name")
 }
 
@@ -557,6 +632,9 @@ const destructiveIntentThreshold = 1
 
 func unknownCommand(cmd *cobra.Command, token string) error {
 	e := Usagef("unknown command %q for %q", token, cmd.CommandPath())
+	if hasPrivateInput(cmd) {
+		e = Usagef("unknown command for %q", cmd.CommandPath())
+	}
 	raw := cmd.SuggestionsFor(token)
 	var suggestions []string
 	for _, name := range raw {

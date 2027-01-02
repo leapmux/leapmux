@@ -471,14 +471,14 @@ CREATE TABLE layout_tabs (
     tab_id             TEXT NOT NULL CHECK (tab_id <> ''),
     workspace_id       TEXT NOT NULL CHECK (workspace_id <> ''),
     tile_id            TEXT NOT NULL CHECK (tile_id <> ''),
-    -- TabType ordinal (1..15).
-    tab_type           INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 15),
+    -- TabType ordinal (1..16).
+    tab_type           INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 16),
     worker_id          TEXT NOT NULL DEFAULT '',
     position           TEXT NOT NULL,
     parent_tab_id      TEXT NOT NULL DEFAULT '',
     parent_rev         BIGINT NOT NULL DEFAULT 0 CHECK (parent_rev >= 0),
     created_rev        BIGINT NOT NULL DEFAULT 0 CHECK (typeof(created_rev) = 'integer' AND created_rev >= 0),
-    -- Internal Hub sync rev stamped on every insert/update for Worker inventory admission checks.
+    -- Layout revision used for Worker inventory admission checks.
     updated_rev        BIGINT NOT NULL DEFAULT 0 CHECK (updated_rev >= 0),
     -- TabDisplayMode ordinal (1..3, FILE only).
     display_mode       INTEGER CHECK (display_mode IS NULL OR typeof(display_mode) = 'integer') CHECK (display_mode BETWEEN 1 AND 3),

@@ -29,6 +29,7 @@ func TestExitCode(t *testing.T) {
 		CodeTabBusyRefused:    ExitRefused,
 		CodeAgentWaiting:      ExitRefused,
 		CodeBrowserRefused:    ExitRefused,
+		CodeComputerRefused:   ExitRefused,
 		CodeTimeout:           ExitWaitEnded,
 		CodeWorkerOffline:     ExitUnavailable,
 		CodeUnavailable:       ExitUnavailable,

@@ -32,7 +32,7 @@ func (l Listing) byMentionURI(ctx context.Context, kind Kind, raw string) (Targe
 func mentionKindMatches(kind Kind, m mentions.Mention) bool {
 	switch kind {
 	case KindTab:
-		return m.Kind == "tab" || m.Kind == "agent" || m.Kind == "terminal" || m.Kind == "browser"
+		return mentions.IsTabKind(m.Kind)
 	case KindAgent:
 		return m.Kind == "agent" || (m.Kind == "tab" && m.Params["kind"] == "agent")
 	case KindTerminal:

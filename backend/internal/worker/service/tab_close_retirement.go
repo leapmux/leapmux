@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/computer"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
@@ -26,6 +27,9 @@ type tabCloseRetirement struct {
 	RetiredAgentIDs []string
 	PayloadRevoked  bool
 	PayloadKind     leapmuxv1.TabType
+
+	// closedBy is who closed a COMPUTER tab. Its zero value is the Worker itself.
+	closedBy computer.Actor
 
 	replacementOwner userid.UserID
 	replacementID    string
@@ -47,11 +51,15 @@ func (svc *Service) retireAgentTree(ctx context.Context, key ownedTabKey) (tabCl
 	return retirement, nil
 }
 
-// lockBrowserTabForRetirement keeps Browser row deletion and its close
-// effects in one critical section with registration and upload staging.
-func (svc *Service) lockBrowserTabForRetirement(key ownedTabKey) func() {
+// lockTabForRetirement keeps the deletion of a BROWSER or COMPUTER row and its
+// close effects in one critical section with the calls that use the tab, such as
+// its registration. Every other kind of tab has no such lock.
+func (svc *Service) lockTabForRetirement(key ownedTabKey) func() {
 	if key.tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 		return svc.browserTabs.lock(key.tabID)
+	}
+	if key.tabType == leapmuxv1.TabType_TAB_TYPE_COMPUTER {
+		return svc.computerTabs.lock(key.tabID)
 	}
 	return func() {}
 }
@@ -188,6 +196,16 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 		}
 		cleanupErr = errors.Join(cleanupErr, svc.releaseRetiredBrowserProfile(ctx, key.userID, key.tabID))
 	}
+	if key.tabType == leapmuxv1.TabType_TAB_TYPE_COMPUTER {
+		if owner, ok := userid.New(key.userID); ok {
+			svc.computerTabs.cancelUses(owner, key.tabID, errComputerClosed, nil)
+		}
+		if svc.Computer != nil {
+			if err := svc.Computer.CloseSession(ctx, key.tabID, retirement.closedBy); err != nil {
+				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("close computer session %s: %w", key.tabID, err))
+			}
+		}
+	}
 	return cleanupErr
 }
 
@@ -275,12 +293,27 @@ func (svc *Service) closeRetiredTab(ctx context.Context, userID string, tab *lea
 	return result
 }
 
-// closeRetiredTabForCaller closes a retired tab for the caller of CloseTab. The
-// error is the refusal of a BROWSER close that the caller may not make; the
-// outcome is nil then.
+// closeRetiredTabForCaller checks the caller's Browser close permission before
+// admitting retirement. A refusal has no close outcome.
 func (svc *Service) closeRetiredTabForCaller(ctx context.Context, caller channel.Caller, tab *leapmuxv1.TabIdent, choice worktreeCloseChoice) (*leapmuxv1.TabCloseOutcome, error) {
-	result, _, browserErr := svc.closeRetiredTabWithCaller(ctx, caller.UserID.String(), tab, choice, nil, requireHubRetirement, false, &caller)
-	return result, browserErr
+	result, _, err := svc.closeRetiredTabWithCaller(ctx, caller.UserID.String(), tab, choice, nil, requireHubRetirement, false, &caller)
+	return result, err
+}
+
+// isRetiredByHub reports whether the Hub proves that the tab is gone from the layout.
+// Without an answer of the Hub, it reports false.
+func (svc *Service) isRetiredByHub(ctx context.Context, tab *leapmuxv1.TabIdent) bool {
+	if svc.CheckTabRetirement == nil {
+		return false
+	}
+	ctx, cancel := svc.clockTimeout(ctx, svc.creationAttemptTimeout(), closeAttemptTimerTag)
+	defer cancel()
+	proofs, err := svc.CheckTabRetirement(ctx, []*leapmuxv1.TabIdent{tab})
+	return err == nil && provesRetirement(proofs, tab)
+}
+
+func provesRetirement(proofs []*leapmuxv1.TabIdent, tab *leapmuxv1.TabIdent) bool {
+	return slices.ContainsFunc(proofs, func(proof *leapmuxv1.TabIdent) bool { return proto.Equal(proof, tab) })
 }
 
 type retirementDisposition uint8
@@ -321,7 +354,7 @@ func (svc *Service) closeRetiredTabWithPreproof(ctx context.Context, userID stri
 	return result, disposition
 }
 
-func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string, tab *leapmuxv1.TabIdent, choice worktreeCloseChoice, stillCurrent func() bool, proofKind retirementProof, preproved bool, browserCloseCaller *channel.Caller) (*leapmuxv1.TabCloseOutcome, retirementDisposition, error) {
+func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string, tab *leapmuxv1.TabIdent, choice worktreeCloseChoice, stillCurrent func() bool, proofKind retirementProof, preproved bool, caller *channel.Caller) (*leapmuxv1.TabCloseOutcome, retirementDisposition, error) {
 	owner := svc.RegisteredBy()
 	validatedOwner, ownerOK := userid.OwnerFilter(owner)
 	if !ownerOK || validatedOwner != userID {
@@ -412,7 +445,7 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 				unlock()
 				return teardownResult(teardownPending, "The Worker could not verify tab retirement"), retirementRetry, nil
 			}
-			if !finishedBefore && !slices.ContainsFunc(proofs, func(proof *leapmuxv1.TabIdent) bool { return proto.Equal(proof, tab) }) {
+			if !finishedBefore && !provesRetirement(proofs, tab) {
 				unlock()
 				if row.TeardownPending {
 					return teardownResult(teardownPending, "The Hub has not confirmed this tab's retirement"), retirementRetry, nil
@@ -444,14 +477,19 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 		c.mu.Unlock()
 	}()
 
-	var browserUnlock func()
+	var unlockTab func()
 	var browserWorkingDir string
-	if tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
-		browserUnlock = svc.lockBrowserTabForRetirement(newOwnedTabKey(tabType, tabID, userID))
-		if browserCloseCaller != nil {
-			row, found, err := svc.readAndCheckBrowserClose(attemptCtx, *browserCloseCaller, tabID)
+	var closedBy computer.Actor
+	if caller != nil {
+		closedBy = computerActor(*caller)
+	}
+	switch tabType {
+	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		unlockTab = svc.lockTabForRetirement(newOwnedTabKey(tabType, tabID, userID))
+		if caller != nil {
+			row, found, err := svc.readAndCheckBrowserClose(attemptCtx, *caller, tabID)
 			if err != nil {
-				browserUnlock()
+				unlockTab()
 				unlock()
 				return nil, retirementExcluded, err
 			}
@@ -461,12 +499,15 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 		} else {
 			browserWorkingDir = svc.payloadTabWorkingDir(userID, tabID)
 		}
+	case leapmuxv1.TabType_TAB_TYPE_COMPUTER:
+		unlockTab = svc.lockTabForRetirement(newOwnedTabKey(tabType, tabID, userID))
+	default:
 	}
 	params := db.SetTabTeardownPendingParams{UserID: userID, WorkerID: svc.WorkerID, TabID: tabID, TabType: int64(tabType)}
 	if !finishedBefore {
 		if err := svc.reserveOrdinaryTabTeardown(attemptCtx, params, row); err != nil {
-			if browserUnlock != nil {
-				browserUnlock()
+			if unlockTab != nil {
+				unlockTab()
 			}
 			unlock()
 			return teardownResult(teardownFailed, err.Error()), retirementRetry, nil
@@ -496,8 +537,8 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 		result = svc.closeAgentTabCommon(userID, tabID, choice, waitForProcess)
 	case tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		result = svc.closeTerminalTabCommon(userID, tabID, choice, waitForProcess)
-	case tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER:
-		result = svc.closePayloadTabWithLifetimeLock(userID, tabID, tabType, choice, browserWorkingDir, browserUnlock)
+	case tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER, tabType == leapmuxv1.TabType_TAB_TYPE_COMPUTER:
+		result = svc.closePayloadTabWithLifetimeLock(userID, tabID, tabType, choice, browserWorkingDir, closedBy, unlockTab)
 	case isPayloadTabType(tabType) && !tabcreation.IsArtifactViewerTabType(tabType):
 		result = svc.closePayloadTabCommon(userID, tabID, tabType, choice)
 	default:

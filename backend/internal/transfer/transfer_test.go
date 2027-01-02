@@ -561,3 +561,168 @@ func TestTransferOverwritesSubstitutedLinkWithoutFollowingIt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "keep", string(data))
 }
+
+// staleDirEntryFS wraps an fs.FS and returns stale ModTime values from
+// DirEntry.Info(), matching Windows NTFS where FindFirstFile directory listings
+// can lag behind a subdirectory's MFT record right after files are written.
+type staleDirEntryFS struct {
+	base fs.FS
+}
+
+func (f staleDirEntryFS) Open(name string) (fs.File, error) {
+	return f.base.Open(name)
+}
+
+func (f staleDirEntryFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := fs.ReadDir(f.base, name)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]fs.DirEntry, len(entries))
+	for i, entry := range entries {
+		out[i] = staleDirEntry{DirEntry: entry}
+	}
+	return out, nil
+}
+
+type staleDirEntry struct {
+	fs.DirEntry
+}
+
+func (e staleDirEntry) Info() (fs.FileInfo, error) {
+	info, err := e.DirEntry.Info()
+	if err != nil {
+		return nil, err
+	}
+	return staleFileInfo{FileInfo: info}, nil
+}
+
+type staleFileInfo struct {
+	fs.FileInfo
+}
+
+func (i staleFileInfo) ModTime() time.Time {
+	return i.FileInfo.ModTime().Add(-5 * time.Second)
+}
+
+func TestTransferCaptureUsesLstatInsteadOfStaleDirEntryInfo(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	src := filepath.Join(dir, "fresh")
+	require.NoError(t, os.MkdirAll(filepath.Join(src, "sub1"), 0700))
+	require.NoError(t, os.MkdirAll(filepath.Join(src, "sub2"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "sub1", "a.txt"), []byte("alpha"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "sub2", "b.txt"), []byte("beta"), 0600))
+
+	root, err := os.OpenRoot(src)
+	require.NoError(t, err)
+	defer func() { _ = root.Close() }()
+	rootInfo, err := root.Lstat(".")
+	require.NoError(t, err)
+
+	var archive bytes.Buffer
+	files, err := captureDirectory(root, rootInfo, staleDirEntryFS{base: root.FS()}, &archive)
+	require.NoError(t, err, "stale DirEntry.Info() ModTime must not cause a false change error when Lstat is unchanged")
+	require.Equal(t, int64(4), files)
+
+	// Confirm the archive round-trips cleanly.
+	dst := filepath.Join(dir, "restored")
+	count, err := Publish(t.Context(), &pb.TransferOptions{
+		Path: dst, Directory: true, Recursive: true, Size: int64(archive.Len()),
+	}, &archive)
+	require.NoError(t, err)
+	require.Equal(t, int64(4), count)
+	gotA, err := os.ReadFile(filepath.Join(dst, "sub1", "a.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "alpha", string(gotA))
+	gotB, err := os.ReadFile(filepath.Join(dst, "sub2", "b.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "beta", string(gotB))
+}
+
+func TestTransferCaptureRefusesLiveMutationOrLinkReplacement(t *testing.T) {
+	t.Parallel()
+	t.Run("subdirectory modified during capture", func(t *testing.T) {
+		t.Parallel()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		src := filepath.Join(dir, "fresh")
+		sub1 := filepath.Join(src, "sub1")
+		require.NoError(t, os.MkdirAll(sub1, 0700))
+		body := []byte("capture-trigger-body")
+		require.NoError(t, os.WriteFile(filepath.Join(sub1, "a.txt"), body, 0600))
+
+		var mutated bool
+		writer := captureWriter(func(p []byte) (int, error) {
+			if !mutated && bytes.Equal(p, body) {
+				mutated = true
+				future := time.Now().Add(10 * time.Second)
+				require.NoError(t, os.Chtimes(sub1, future, future))
+			}
+			return len(p), nil
+		})
+		err = (&Source{}).capture(&pb.TransferOptions{Path: src, Recursive: true}, writer)
+		require.True(t, mutated)
+		require.ErrorContains(t, err, `entry "sub1" changed during capture`)
+	})
+
+	t.Run("file replaced with symlink during capture", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("requires symlink creation without Windows privileges")
+		}
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		src := filepath.Join(dir, "fresh")
+		sub1 := filepath.Join(src, "sub1")
+		require.NoError(t, os.MkdirAll(sub1, 0700))
+		outside := filepath.Join(dir, "outside.txt")
+		require.NoError(t, os.WriteFile(outside, []byte("secret"), 0600))
+		target := filepath.Join(sub1, "a.txt")
+		body := []byte("replace-with-symlink")
+		require.NoError(t, os.WriteFile(target, body, 0600))
+
+		var replaced bool
+		writer := captureWriter(func(p []byte) (int, error) {
+			if !replaced && bytes.Equal(p, body) {
+				replaced = true
+				require.NoError(t, os.Remove(target))
+				require.NoError(t, os.Symlink(outside, target))
+			}
+			return len(p), nil
+		})
+		err = (&Source{}).capture(&pb.TransferOptions{Path: src, Recursive: true}, writer)
+		require.True(t, replaced)
+		require.ErrorContains(t, err, "changed during capture")
+	})
+
+	t.Run("subdirectory replaced with symlink during capture", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("requires symlink creation without Windows privileges")
+		}
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		src := filepath.Join(dir, "fresh")
+		sub1 := filepath.Join(src, "sub1")
+		require.NoError(t, os.MkdirAll(sub1, 0700))
+		outside := filepath.Join(dir, "outside-dir")
+		require.NoError(t, os.MkdirAll(outside, 0700))
+		body := []byte("replace-dir-with-symlink")
+		require.NoError(t, os.WriteFile(filepath.Join(sub1, "a.txt"), body, 0600))
+
+		var replaced bool
+		writer := captureWriter(func(p []byte) (int, error) {
+			if !replaced && bytes.Equal(p, body) {
+				replaced = true
+				require.NoError(t, os.RemoveAll(sub1))
+				require.NoError(t, os.Symlink(outside, sub1))
+			}
+			return len(p), nil
+		})
+		err = (&Source{}).capture(&pb.TransferOptions{Path: src, Recursive: true}, writer)
+		require.True(t, replaced)
+		require.ErrorContains(t, err, "changed during capture")
+	})
+}

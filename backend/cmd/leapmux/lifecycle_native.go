@@ -120,10 +120,11 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
-	executable, err := currentExecutable()
+	executable, err := deps.executable()
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
+	executable, publish := selectServiceExecutable(configuration.dataDirectory, executable)
 	spec, err := commandServiceSpec(configuration, options, selection.startup, selection.saved, executable)
 	if err != nil {
 		return lifecycleActionResult{}, err
@@ -144,10 +145,13 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 	}
 	if !held {
 		directory, err := lifecycle.AcquireDirectory(lifecycle.NewDirectoryOwner(configuration.role, configuration.dataDirectory), configuration.role, configuration.dataDirectory)
-		if err != nil {
+		if err == nil {
+			defer func() { result = errors.Join(result, directory.Close()) }()
+		} else if publish != nil && errors.Is(err, lifecycle.ErrDirectoryInUse) && desktopOwnsSolo(configuration) {
+			held = true
+		} else {
 			return lifecycleActionResult{}, err
 		}
-		defer func() { result = errors.Join(result, directory.Close()) }()
 	}
 	change, err := controller.Preview(ctx, spec)
 	if err != nil {
@@ -168,6 +172,18 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 	if err := validateNativeConfiguration(launch); err != nil {
 		return lifecycleActionResult{}, err
 	}
+	if publish != nil {
+		// Desktop holds the data directory but runs its own sidecar. Its
+		// service copy may not exist yet. Never replace a live executable.
+		_, statErr := os.Stat(executable)
+		if !held || errors.Is(statErr, os.ErrNotExist) {
+			if err := publish(); err != nil {
+				return lifecycleActionResult{}, err
+			}
+		} else if statErr != nil {
+			return lifecycleActionResult{}, statErr
+		}
+	}
 	// An interrupt never stops a change halfway: the change completes, and
 	// the command ends after it.
 	if err := controller.Apply(context.WithoutCancel(ctx), spec); err != nil {
@@ -181,6 +197,30 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 		nextSelection: new(serviceSelection(spec)),
 		nextVerbs:     []string{"start", "status", "disable"},
 	}, nil
+}
+
+// Desktop acquires the Solo storage leases without a CLI runtime. An
+// ownership conflict in one component must not pass for a busy Solo root.
+func desktopOwnsSolo(cfg *lifecycleConfiguration) bool {
+	if cfg.role != lifecycle.RoleSolo {
+		return false
+	}
+	root := cfg.dataDirectory
+	busy, err := lifecycle.ProbeLockAt(lifecycle.PathsOf(root).DataLock)
+	if err != nil || !busy {
+		return false
+	}
+	for _, role := range []lifecycle.Role{cfg.role, lifecycle.RoleWorker, lifecycle.RoleHub} {
+		dir := root
+		if role != cfg.role {
+			dir = filepath.Join(root, role.String())
+		}
+		record, err := lifecycle.VerifyOwnership(dir)
+		if err != nil || record.AccountID != lifecycle.CurrentAccountID() || record.OwnerMode != cfg.role || record.Mode != role || record.OwnerDataDir != root {
+			return false
+		}
+	}
+	return true
 }
 
 // disableLifecycleService removes the native startup configuration. It
@@ -422,6 +462,7 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
+	executable, publish := selectServiceExecutable(configuration.dataDirectory, executable)
 	program := serviceProgram{path: executable}
 	if selection.saved != nil {
 		program = reviewServiceProgram(selection.saved.Executable, executable)
@@ -482,6 +523,11 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 	}
 	if needsConfiguration {
 		if err := verify(); err != nil {
+			return lifecycleActionResult{}, err
+		}
+	}
+	if publish != nil && program.path == executable && (directory != nil || verb == "restart") {
+		if err := publish(); err != nil {
 			return lifecycleActionResult{}, err
 		}
 	}

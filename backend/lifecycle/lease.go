@@ -112,6 +112,9 @@ func (l *DirectoryLease) Close() error {
 // Startup takes those same leases through TakeComponent; Close releases any
 // component that did not transfer.
 //
+// The lease of a Worker directory also records where that directory is (see
+// WorkerDirectories).
+//
 // owner identifies the containing instance; componentMode identifies this storage
 // component. A direct launcher passes itself as both.
 //
@@ -158,6 +161,14 @@ func AcquireDirectory(owner DirectoryOwner, componentMode Role, dataDirectory st
 	if err := ensureOwnershipRecord(paths, owner, componentMode, canonical); err != nil {
 		_ = lease.Close()
 		return nil, err
+	}
+	if componentMode == RoleWorker {
+		// The record only helps a command to find this Worker, so the Worker also
+		// starts without one.
+		if err := recordWorkerDirectory(canonical); err != nil {
+			slog.Warn("could not record the data directory of this Worker; without --data-dir, `leapmux daemon worker computer` can miss this Worker",
+				"data_dir", canonical, "error", err)
+		}
 	}
 	if componentMode == RoleSolo || componentMode == RoleDev {
 		if err := lease.acquireComponents(); err != nil {

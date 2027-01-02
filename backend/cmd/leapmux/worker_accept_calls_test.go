@@ -32,6 +32,7 @@ func TestWorkerForegroundAppliesAcceptWorkerCalls(t *testing.T) {
 				}
 				if stream.Send(ctx, &leapmuxv1.ConnectResponse{RequestId: "open", Payload: &leapmuxv1.ConnectResponse_ChannelOpen{ChannelOpen: &leapmuxv1.ChannelOpenRequest{
 					ChannelId: "relayed", UserId: "owner", RelayWorkerId: "another-worker",
+					ChannelClass:   leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 					MaxMessageSize: uint64(contracts.MaxMessageSize), GrantedScopes: []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_ALL},
 				}}}) != nil {
 					return

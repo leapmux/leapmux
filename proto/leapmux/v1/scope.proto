@@ -176,4 +176,13 @@ enum Scope {
   SCOPE_AUTOMATION_WRITE = 32;
   SCOPE_AUTOMATION_FIRE = 33;
   SCOPE_AUTOMATION_DEPOSIT = 34;
+
+  // --- Computer Use --------------------------------------------------------
+
+  // View desktop screens, accessibility trees, recordings, and audit logs on an opted-in Worker.
+  SCOPE_COMPUTER_READ = 35;
+  // Control authorized user-session desktops and applications on an opted-in Worker.
+  SCOPE_COMPUTER_WRITE = 36;
+  // Configure Computer Use policy within the Worker owner's local opt-in ceiling.
+  SCOPE_COMPUTER_ADMIN = 37;
 }

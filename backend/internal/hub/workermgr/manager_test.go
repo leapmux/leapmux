@@ -528,3 +528,94 @@ func TestManager_ConnForUser_AuthorizedReturnsConn(t *testing.T) {
 	assert.Equal(t, []string{"w1", "not-connected"}, allow.asked,
 		"both lookups are authorized before the map is read")
 }
+
+func newTestMediaConn(t *testing.T, workerID string) *Conn {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	conn, _ := NewMediaConn(ctx, cancel, MediaConnConfig{
+		WorkerID:      workerID,
+		Owner:         "owner-1",
+		Pool:          sendq.NewMaxBytesPoolForTest(),
+		Write:         func(context.Context, *leapmuxv1.ConnectResponse) error { return nil },
+		OnChannelShed: func(string) {},
+	})
+	return conn
+}
+
+func TestManager_AttachDetachAndTeardownMediaConn(t *testing.T) {
+	t.Parallel()
+
+	m := New(DenyAllReach())
+	m.SetMaxWorkersPerUser(1)
+
+	ctrl1, _ := newTestConn(t, "w1", nil, nil)
+	_, err := m.Register(ctrl1)
+	require.NoError(t, err)
+
+	// Stale workerConnID is rejected and fenced.
+	staleMedia := newTestMediaConn(t, "w1")
+	replaced, err := m.AttachMediaConn("w1", ctrl1.ConnID()+999, staleMedia)
+	require.ErrorIs(t, err, ErrMediaControlConnMismatch)
+	assert.Nil(t, replaced)
+	select {
+	case <-staleMedia.Done():
+	default:
+		t.Fatal("rejected media conn must be fenced")
+	}
+
+	// Valid attach succeeds without consuming maxWorkersPerUser (which is 1).
+	media1 := newTestMediaConn(t, "w1")
+	replaced, err = m.AttachMediaConn("w1", ctrl1.ConnID(), media1)
+	require.NoError(t, err)
+	assert.Nil(t, replaced)
+	assert.Same(t, media1, ctrl1.MediaConn())
+
+	// Replacement media conn fences media1 and swaps in media2.
+	media2 := newTestMediaConn(t, "w1")
+	replaced, err = m.AttachMediaConn("w1", ctrl1.ConnID(), media2)
+	require.NoError(t, err)
+	assert.Same(t, media1, replaced)
+	assert.Same(t, media2, ctrl1.MediaConn())
+	select {
+	case <-media1.Done():
+	default:
+		t.Fatal("replaced media conn must be fenced")
+	}
+
+	// Stale DetachMediaConn on media1 must not detach media2.
+	assert.False(t, m.DetachMediaConn("w1", ctrl1.ConnID(), media1))
+	assert.Same(t, media2, ctrl1.MediaConn())
+
+	// Control replacement automatically fences media2.
+	ctrl2, _ := newTestConn(t, "w1", nil, nil)
+	replacedCtrl, err := m.Register(ctrl2)
+	require.NoError(t, err)
+	assert.Same(t, ctrl1, replacedCtrl)
+	select {
+	case <-media2.Done():
+	default:
+		t.Fatal("control replacement must fence the attached media conn")
+	}
+	assert.Nil(t, ctrl1.MediaConn())
+
+	// Attach media3 to ctrl2, then FenceAll must fence media3 and reject further attaches.
+	media3 := newTestMediaConn(t, "w1")
+	_, err = m.AttachMediaConn("w1", ctrl2.ConnID(), media3)
+	require.NoError(t, err)
+	m.FenceAll()
+	select {
+	case <-media3.Done():
+	default:
+		t.Fatal("FenceAll must fence attached media conn")
+	}
+
+	media4 := newTestMediaConn(t, "w1")
+	_, err = m.AttachMediaConn("w1", ctrl2.ConnID(), media4)
+	require.ErrorIs(t, err, ErrRegistryFenced)
+	select {
+	case <-media4.Done():
+	default:
+		t.Fatal("media conn rejected by fenced registry must be fenced")
+	}
+}

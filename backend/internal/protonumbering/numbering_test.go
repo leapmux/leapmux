@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	// Imported for their registration in protoregistry.GlobalFiles.
+	_ "github.com/leapmux/leapmux/generated/proto/leapmux/computer_ipc/v1"
 	_ "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	_ "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
@@ -38,6 +39,10 @@ func TestProtoNumberingFollowsProjectRules(t *testing.T) {
 		return true
 	})
 	protoregistry.GlobalFiles.RangeFilesByPackage("leapmux.desktop.v1", func(file protoreflect.FileDescriptor) bool {
+		checked += checkFile(t, file)
+		return true
+	})
+	protoregistry.GlobalFiles.RangeFilesByPackage("leapmux.computer_ipc.v1", func(file protoreflect.FileDescriptor) bool {
 		checked += checkFile(t, file)
 		return true
 	})

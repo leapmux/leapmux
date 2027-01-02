@@ -212,9 +212,10 @@ type fakeBrowserSession struct {
 	picks           []*leapmuxv1.BrowserPick
 	pickSubscribers []chan *leapmuxv1.BrowserPick
 	activity        []*leapmuxv1.BrowserActivityEntry
-	recordings      []*leapmuxv1.BrowserRecording
+	recordings      []*leapmuxv1.MediaRecordingSummary
 	recordingReads  []string
-	recordingFrames map[string][]*leapmuxv1.BrowserRecordedFrame
+	recordingFrames map[string][]*leapmuxv1.MediaRecordedStill
+	recordingClips  map[string][]byte
 	userRecording   bool
 	downloads       []*leapmuxv1.BrowserDownload
 	downloadBodies  map[string][]byte
@@ -350,7 +351,7 @@ func (s *fakeBrowserSession) EnsureOpen(context.Context) error {
 }
 
 func (s *fakeBrowserSession) Watch(view browser.ViewSize) browserViewer {
-	v := &fakeBrowserViewer{frames: make(chan *leapmuxv1.BrowserFrame, 4), view: view}
+	v := &fakeBrowserViewer{frames: make(chan *leapmuxv1.BrowserMediaFrame, 4), view: view}
 	s.mu.Lock()
 	s.viewers = append(s.viewers, v)
 	s.mu.Unlock()
@@ -566,32 +567,64 @@ func (s *fakeBrowserSession) LogRefusal(actor browser.Actor, req *leapmuxv1.ActO
 	s.activity = append(s.activity, &leapmuxv1.BrowserActivityEntry{Seq: uint64(len(s.activity) + 1), AgentId: actor.AgentTabID, Verb: fmt.Sprintf("%T", req.GetAction()), Result: err.Error()})
 }
 
-func (s *fakeBrowserSession) Recordings(context.Context) (*leapmuxv1.BrowserRecordingsResult, error) {
+func (s *fakeBrowserSession) Recordings() *leapmuxv1.BrowserRecordingsResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return &leapmuxv1.BrowserRecordingsResult{Recordings: append([]*leapmuxv1.BrowserRecording(nil), s.recordings...)}, nil
+	return &leapmuxv1.BrowserRecordingsResult{Recordings: slices.Clone(s.recordings)}
+}
+
+// readStills reads each still of a recording.
+func readStills(recordingID string) *leapmuxv1.MediaRecordingRead {
+	return &leapmuxv1.MediaRecordingRead{RecordingId: recordingID, Range: &leapmuxv1.MediaRecordingRead_Stills{Stills: &leapmuxv1.MediaRecordingStillRange{}}}
+}
+
+// stillAt selects one still of a recording.
+func stillAt(recordingID string, index uint32) *leapmuxv1.MediaRecordingFrameQuery {
+	return &leapmuxv1.MediaRecordingFrameQuery{RecordingId: recordingID, Frame: &leapmuxv1.MediaRecordingFrameQuery_StillIndex{StillIndex: index}}
 }
 
 // ReadRecording answers any id with the end of an empty recording; the
 // lookup rules are the real session's, which its own tests check.
-func (s *fakeBrowserSession) ReadRecording(_ context.Context, req *leapmuxv1.ReadBrowserRecordingRequest) (*leapmuxv1.ReadBrowserRecordingResponse, error) {
+func (s *fakeBrowserSession) ReadRecording(_ context.Context, read *leapmuxv1.MediaRecordingRead) (*leapmuxv1.MediaRecordingPage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.recordingReads = append(s.recordingReads, req.GetRecordingId())
-	return &leapmuxv1.ReadBrowserRecordingResponse{End: true}, nil
+	s.recordingReads = append(s.recordingReads, read.GetRecordingId())
+	return &leapmuxv1.MediaRecordingPage{StillsEnd: true}, nil
 }
 
-func (s *fakeBrowserSession) ReadRecordingFrame(_ context.Context, recordingID string, frameIndex uint32) (*leapmuxv1.BrowserRecordedFrame, error) {
+func (s *fakeBrowserSession) ReadRecordingFrame(_ context.Context, query *leapmuxv1.MediaRecordingFrameQuery) (*leapmuxv1.MediaRecordedStill, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	recordingID, frameIndex := query.GetRecordingId(), query.GetStillIndex()
 	frames, ok := s.recordingFrames[recordingID]
 	if !ok {
 		return nil, &browser.NotFoundError{Message: fmt.Sprintf("this browser tab has no recording %s", recordingID)}
+	}
+	if at, ok := query.GetFrame().(*leapmuxv1.MediaRecordingFrameQuery_OffsetMs); ok {
+		for _, f := range frames {
+			if f.GetOffsetMs() == at.OffsetMs {
+				return f, nil
+			}
+		}
+		return nil, &browser.NotFoundError{Message: fmt.Sprintf("recording %s has no frame at offset %d", recordingID, at.OffsetMs)}
 	}
 	if int(frameIndex) >= len(frames) {
 		return nil, &browser.NotFoundError{Message: fmt.Sprintf("recording %s has no frame %d", recordingID, frameIndex)}
 	}
 	return frames[frameIndex], nil
+}
+
+// fakeRecordingStart is the start of each recording of a fakeBrowserSession.
+const fakeRecordingStart = 1_765_110_000_000
+
+func (s *fakeBrowserSession) ExtractRecordingClip(recordingID string, _, _ int64, _ int) (clip []byte, startUnixMs int64, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clip, ok := s.recordingClips[recordingID]
+	if !ok {
+		return nil, 0, &browser.RefusedError{Message: "recording has no fMP4 video track"}
+	}
+	return append([]byte(nil), clip...), fakeRecordingStart, nil
 }
 
 func (s *fakeBrowserSession) UserIsRecording() bool {
@@ -817,22 +850,45 @@ func (s *fakeBrowserSession) setUserRecording(recording bool) {
 	s.userRecording = recording
 }
 
-// fakeBrowserViewer records what a WatchBrowser stream asks of its viewer.
-type fakeBrowserViewer struct {
-	frames chan *leapmuxv1.BrowserFrame
-
-	mu     sync.Mutex
-	view   browser.ViewSize
-	acks   []uint64
-	closed bool
+// browserViewerUpdate is one call of ApplyUpdate.
+type browserViewerUpdate struct {
+	config   *leapmuxv1.MediaStreamConfig
+	feedback *leapmuxv1.MediaFeedback
 }
 
-func (v *fakeBrowserViewer) Frames() <-chan *leapmuxv1.BrowserFrame { return v.frames }
+// fakeBrowserViewer records what a WatchBrowser stream asks of its viewer.
+type fakeBrowserViewer struct {
+	frames chan *leapmuxv1.BrowserMediaFrame
+
+	mu      sync.Mutex
+	view    browser.ViewSize
+	acks    []uint64
+	applied []browserViewerUpdate
+	closed  bool
+}
+
+func (v *fakeBrowserViewer) Frames() <-chan *leapmuxv1.BrowserMediaFrame { return v.frames }
 
 func (v *fakeBrowserViewer) Ack(seq uint64) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.acks = append(v.acks, seq)
+}
+
+func (v *fakeBrowserViewer) ApplyUpdate(config *leapmuxv1.MediaStreamConfig, feedback *leapmuxv1.MediaFeedback) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.applied = append(v.applied, browserViewerUpdate{config, feedback})
+	if seq := feedback.GetLastDecodedSeq(); seq != 0 {
+		v.acks = append(v.acks, seq)
+	}
+}
+
+// updates returns what the stream applied, in its order.
+func (v *fakeBrowserViewer) updates() []browserViewerUpdate {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Clone(v.applied)
 }
 
 func (v *fakeBrowserViewer) Resize(view browser.ViewSize) {

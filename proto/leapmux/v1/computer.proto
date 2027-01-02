@@ -1,0 +1,879 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "google/protobuf/empty.proto";
+import "leapmux/v1/access.proto";
+import "leapmux/v1/media.proto";
+import "leapmux/v1/storage.proto";
+
+enum ComputerSessionMode {
+  COMPUTER_SESSION_MODE_UNSPECIFIED = 0;
+  COMPUTER_SESSION_MODE_PHYSICAL = 1;
+  COMPUTER_SESSION_MODE_VIRTUAL = 2;
+}
+
+enum ComputerController {
+  COMPUTER_CONTROLLER_UNSPECIFIED = 0;
+  COMPUTER_CONTROLLER_AGENT = 1;
+  COMPUTER_CONTROLLER_VIEWER = 2;
+  // The person at the machine. Only for a physical desktop.
+  COMPUTER_CONTROLLER_LOCAL = 3;
+  // Only for a virtual desktop: nobody sits in front of it. The agent of the tab takes
+  // control with its first action, unless it asked a user for help.
+  COMPUTER_CONTROLLER_NOBODY = 4;
+}
+
+enum ComputerPolicyMode {
+  COMPUTER_POLICY_MODE_UNSPECIFIED = 0;
+  COMPUTER_POLICY_MODE_OFF = 1;
+  COMPUTER_POLICY_MODE_OBSERVE = 2;
+  COMPUTER_POLICY_MODE_CONTROL = 3;
+}
+
+enum ComputerSessionStatus {
+  COMPUTER_SESSION_STATUS_UNSPECIFIED = 0;
+  COMPUTER_SESSION_STATUS_OFFLINE = 1;
+  COMPUTER_SESSION_STATUS_PREFLIGHT = 2;
+  COMPUTER_SESSION_STATUS_READY = 3;
+  COMPUTER_SESSION_STATUS_ACTIVE = 4;
+  COMPUTER_SESSION_STATUS_AWAITING_HANDBACK = 5;
+}
+
+enum ComputerBlockedReason {
+  COMPUTER_BLOCKED_REASON_UNSPECIFIED = 0;
+  COMPUTER_BLOCKED_REASON_POLICY_DISABLED = 1;
+  COMPUTER_BLOCKED_REASON_SESSION_AUTHORITY_LOST = 2;
+  COMPUTER_BLOCKED_REASON_COMPANION_DISCONNECTED = 3;
+  COMPUTER_BLOCKED_REASON_LOCAL_KILL_SWITCH = 4;
+  // Another viewer began Private Entry, or the Worker starts a new capture after one.
+  COMPUTER_BLOCKED_REASON_PRIVATE_ENTRY = 5;
+}
+
+enum ComputerActionEffectStatus {
+  COMPUTER_ACTION_EFFECT_STATUS_UNSPECIFIED = 0;
+  COMPUTER_ACTION_EFFECT_STATUS_CONFIRMED = 1;
+  COMPUTER_ACTION_EFFECT_STATUS_UNVERIFIED = 2;
+  COMPUTER_ACTION_EFFECT_STATUS_NONE = 3;
+}
+
+enum ComputerMouseButton {
+  // The left button.
+  COMPUTER_MOUSE_BUTTON_UNSPECIFIED = 0;
+  COMPUTER_MOUSE_BUTTON_LEFT = 1;
+  COMPUTER_MOUSE_BUTTON_MIDDLE = 2;
+  COMPUTER_MOUSE_BUTTON_RIGHT = 3;
+}
+
+enum ComputerModifier {
+  // The companion refuses it.
+  COMPUTER_MODIFIER_UNSPECIFIED = 0;
+  COMPUTER_MODIFIER_CONTROL = 1;
+  COMPUTER_MODIFIER_ALT = 2;
+  COMPUTER_MODIFIER_SHIFT = 3;
+  COMPUTER_MODIFIER_META = 4;
+}
+
+// A rectangle in the desktop space.
+//
+// The desktop space holds all displays of a session. Its origin and its unit are
+// those of the input API of the host, so the companion injects a point without a
+// conversion:
+//   - macOS: points, from the top left corner of the main display.
+//   - Windows: physical pixels of the virtual desktop, at every display scale.
+//   - Linux: pixels of the X11 screen, or of the output of an isolated desktop.
+//
+// A display covers logical_width x logical_height units from its origin
+// (ComputerDisplay). A viewer therefore converts a position in a picture with
+// origin + fraction of the picture * logical size, with the display of that picture
+// (MediaVideoFrame.display_id).
+//
+// Every point and rectangle of the Computer messages uses this space. The exceptions
+// are `shot` and `normalized` of ComputerTarget, which the companion converts.
+message ComputerRect {
+  double x = 1;
+  double y = 2;
+  double width = 3;
+  double height = 4;
+}
+
+// A point in the desktop space (see ComputerRect), unless its field states another one.
+message ComputerPosition {
+  double x = 1;
+  double y = 2;
+}
+
+// A point in pixels of the image of a screenshot.
+message ComputerShotPosition {
+  string shot_id = 1;
+  double x = 2;
+  double y = 3;
+}
+
+// Where an action of the pointer acts.
+message ComputerTarget {
+  oneof target {
+    // An element of a snapshot, of a text recognition, or of a pick.
+    string ref_id = 1;
+    ComputerPosition desktop = 2;
+    ComputerShotPosition shot = 3;
+    // From 0 to 1000 on each axis of the active display.
+    ComputerPosition normalized = 4;
+    ComputerLinePart line_part = 5;
+  }
+}
+
+// A part of a line that the text recognition found, such as one word. The companion
+// knows the place of each character.
+message ComputerLinePart {
+  // The ref of a ComputerTextBlock.
+  string ref_id = 1;
+  // Compared as ComputerTextQuery.text. The companion refuses a text that the line does
+  // not hold, or that it holds more than once.
+  string text = 2;
+}
+
+message ComputerDisplay {
+  string display_id = 1;
+  string name = 2;
+  bool primary = 3;
+  // The top left corner in the desktop space (see ComputerRect). It can be negative.
+  int32 origin_x = 4;
+  int32 origin_y = 5;
+  // The size of a full capture in pixels.
+  int32 physical_width = 6;
+  int32 physical_height = 7;
+  // The size in units of the desktop space. It equals the physical size on Windows
+  // and Linux.
+  double logical_width = 8;
+  double logical_height = 9;
+  // The scale of the display on the host, such as 2 for a Retina display or 1.5 for
+  // 150 %. Information only: no conversion of a point uses it.
+  double scale_factor = 10;
+  // The short name that the toolbar and the title of the tab show, such as "Display 1".
+  // The Worker sets it, and LeapMux Computer Use leaves it empty.
+  string label = 11;
+}
+
+message ComputerWindow {
+  string window_id = 1;
+  string app_id = 2;
+  string app_name = 3;
+  int32 pid = 4;
+  string title = 5;
+  string display_id = 6;
+  ComputerRect bounds = 7;
+  bool focused = 8;
+  // The agent whose process tree holds pid. Set by the Worker, for a list of windows.
+  string attributed_agent_id = 9;
+}
+
+message ComputerApp {
+  string app_id = 1;
+  string name = 2;
+  int32 pid = 3;
+  bool frontmost = 4;
+}
+
+message ComputerElement {
+  // An action and the query `element` accept it until the next snapshot or search. A
+  // ref of the text recognition is valid until the next recognition.
+  string ref_id = 1;
+  string app_id = 2;
+  string app_name = 3;
+  string role = 4;
+  string name = 5;
+  // Empty for a password field.
+  string value = 6;
+  ComputerRect bounds = 7;
+  // The element is a password field, and its value does not leave the companion.
+  bool redacted = 8;
+  bool value_available = 9;
+  string parent = 10;
+  // Only refs from an explicit offscreen search may request native scrolling.
+  bool offscreen = 11;
+}
+
+// One line of text that the text recognition found. A wide gap ends a line, such as the
+// one between two buttons.
+message ComputerTextBlock {
+  string ref_id = 1;
+  string text = 2;
+  // From 0 to 1. Absent when the engine reports none.
+  optional float confidence = 3;
+  ComputerRect bounds = 4;
+}
+
+message ComputerState {
+  string tab_id = 1;
+  ComputerSessionMode mode = 2;
+  ComputerSessionStatus status = 3;
+  ComputerController controller = 4;
+  uint64 session_generation = 5;
+  ComputerBlockedReason blocked_reason = 6;
+  string blocked_message = 7;
+  bool private_entry = 8;
+  bool recording = 9;
+  string active_recording_id = 10;
+  string active_display_id = 11;
+  repeated ComputerDisplay displays = 12;
+  string lease_holder_id = 13;
+  string bound_agent_id = 14;
+  string picker_activation_id = 15;
+  string handoff_message = 16;
+  ComputerPolicyMode effective_policy = 17;
+  ComputerPolicyMode local_opt_in_ceiling = 18;
+  string recording_status = 19;
+  // The seq of the newest ComputerAuditEntry of this Worker; 0 when it has none. An
+  // open Activity panel reads the log again when the value changes.
+  int64 audit_seq = 20;
+  // Why the system gives no picture or takes no input now; empty otherwise. The session
+  // stays active, and it continues without a handback.
+  string interruption = 21;
+}
+
+message ComputerClearFrameEvent {
+  uint64 session_generation = 1;
+  ComputerBlockedReason reason = 2;
+  string message = 3;
+}
+
+message ComputerKeycapEvent {
+  uint64 session_generation = 1;
+  // A named key, such as "Enter", or a chord with Ctrl, Alt or Meta. The Worker
+  // redacts every other key, because it does not know which field has the focus.
+  string label = 2;
+  bool redacted = 3;
+  int64 occurred_unix_ms = 4;
+}
+
+message ComputerPick {
+  // Set by the Worker, and unique within the tab. The companion leaves it empty.
+  string pick_id = 1;
+  string display_id = 2;
+  string app_id = 3;
+  string app_name = 4;
+  string role = 5;
+  // The label of the element, also for a password field. Never its value.
+  string name = 6;
+  // A ref that ComputerTarget accepts. Empty for a region.
+  string ref_id = 7;
+  string breadcrumb = 8;
+  ComputerRect bounds = 9;
+  bool region_pick = 10;
+  string ocr_text = 11;
+  uint64 session_generation = 12;
+  // When the Worker read the element, or when the viewer selected the region.
+  int64 captured_at_unix_ms = 13;
+  // The pick as the agent receives it: a fenced text block that the Worker formats
+  // from the fields above. Its fence is one backtick longer than the longest run of
+  // backticks in its content, and every field takes one line, so text from the
+  // desktop cannot end the block. Empty in a reply of the companion and while the
+  // viewer waits for text recognition.
+  string block = 14;
+}
+
+message ComputerEvent {
+  oneof event {
+    ComputerState state = 1;
+    MediaPacket media = 2;
+    ComputerKeycapEvent keycap = 3;
+    ComputerClearFrameEvent clear_frame = 4;
+  }
+}
+
+message ComputerActionEffect {
+  // NONE: the screen did not change, or the action did not run. UNVERIFIED: the
+  // action can have an effect, but nothing confirms it.
+  ComputerActionEffectStatus status = 1;
+  double changed_percent = 2;
+  // The changed area. Absent when nothing changed, or when nothing compared the
+  // screen.
+  ComputerRect changed_rect = 3;
+  // What the companion could not confirm, also for an action that did not fail. The
+  // Worker sets it when the action failed and stop_on_error is false: with NONE, the
+  // companion refused the action, and with UNVERIFIED, the result is unknown, such as
+  // after a timeout.
+  string error_message = 4;
+}
+
+// One event of the pointer or of the keyboard. A viewer can send nothing else. The log
+// of the Worker shows an event by the name of its field.
+message ComputerInput {
+  oneof event {
+    // The companion drags with the buttons that are down.
+    ComputerTarget move = 1;
+    ComputerButtonInput mouse_down = 2;
+    ComputerButtonInput mouse_up = 3;
+    ComputerScroll scroll = 4;
+    // Presses and releases the key.
+    ComputerKeyInput press = 5;
+    // No client of LeapMux sends key_down and key_up. The tests hold a key with them.
+    ComputerKeyInput key_down = 6;
+    ComputerKeyInput key_up = 7;
+    // The text to type. Never in a log, a recording or the audit log.
+    string type = 8;
+  }
+}
+
+message ComputerButtonInput {
+  ComputerTarget target = 1;
+  ComputerMouseButton button = 2;
+  repeated ComputerModifier modifiers = 3;
+}
+
+message ComputerScroll {
+  // Absent scrolls at the pointer.
+  ComputerTarget target = 1;
+  // The wheel distance, with the signs of a DOM WheelEvent: a positive value scrolls
+  // to the right or down. The unit is the one of the desktop space. A host that
+  // accepts only wheel notches counts 40 units as one notch.
+  double delta_x = 2;
+  double delta_y = 3;
+  repeated ComputerModifier modifiers = 4;
+}
+
+message ComputerKeyInput {
+  // One key: a name of KeyboardEvent.key, such as Enter, or one character. Never a
+  // chord such as Ctrl+S.
+  string key = 1;
+  repeated ComputerModifier modifiers = 2;
+}
+
+message ComputerClick {
+  ComputerTarget target = 1;
+  ComputerMouseButton button = 2;
+  repeated ComputerModifier modifiers = 3;
+  // 0 selects 1; the maximum is 3.
+  uint32 click_count = 4;
+}
+
+message ComputerDrag {
+  ComputerTarget from = 1;
+  ComputerTarget to = 2;
+  ComputerMouseButton button = 3;
+  repeated ComputerModifier modifiers = 4;
+}
+
+message ComputerFill {
+  ComputerTarget target = 1;
+  // Never in a log, a recording or the audit log.
+  string text = 2;
+}
+
+message ComputerMenuPath {
+  // Each level of the menu, such as "File" and "Save".
+  repeated string items = 1;
+}
+
+message ComputerCommand {
+  // The program and its arguments. The logs hold only the name of the program.
+  repeated string args = 1;
+}
+
+message ComputerWindowMove {
+  string window_id = 1;
+  // The new top left corner of the window.
+  ComputerPosition position = 2;
+}
+
+message ComputerWindowResize {
+  string window_id = 1;
+  // In units of the desktop space.
+  double width = 2;
+  double height = 3;
+}
+
+// One action of an agent, or of a command of the user. The companion performs each one.
+// The log of the Worker shows an action by the name of its field.
+message ComputerAction {
+  // A text that the name or the ID of the focused application must contain, without
+  // regard to case. The companion checks it directly before the action, and refuses
+  // the action with COMPUTER_EXPECTATION_MISMATCH.
+  string expect_app = 1;
+  // The same rule for the title of the focused window.
+  string expect_window = 2;
+  oneof action {
+    ComputerInput input = 3;
+    ComputerClick click = 4;
+    ComputerDrag drag = 5;
+    // Replaces the text of a field.
+    ComputerFill fill = 6;
+    // The new text of the clipboard. Never in a log, a recording or the audit log.
+    string clipboard_write = 7;
+    ComputerMenuPath menu = 8;
+    // The name or the ID of an application.
+    string app_open = 9;
+    string app_focus = 10;
+    string app_quit = 11;
+    // Starts a program. Only a Linux desktop permits it.
+    ComputerCommand app_run = 12;
+    // The ID of a window.
+    string window_focus = 13;
+    ComputerWindowMove window_move = 14;
+    ComputerWindowResize window_resize = 15;
+    string window_close = 16;
+  }
+}
+
+message ComputerAuditEntry {
+  int64 seq = 1;
+  int64 occurred_unix_ms = 2;
+  ComputerAuditActorKind actor_kind = 3;
+  string actor_id = 4;
+  ComputerAuditEventKind event_kind = 5;
+  string surface_app = 6;
+  string detail = 7; // Redacted summary only; never contains raw text/secrets.
+  uint64 session_generation = 8;
+  // Empty for an event that concerns no tab, such as a change of the policy.
+  string tab_id = 9;
+}
+
+message ComputerAvailability {
+  string os = 1; // darwin, linux, windows
+  bool companion_installed = 2;
+  bool companion_connected = 3;
+  bool screen_recording_granted = 4;
+  bool accessibility_granted = 5;
+  bool worker_has_macos_tcc_warning = 6;
+  bool virtual_mode_available = 7;
+  string virtual_backend = 8; // sway, xvfb, fake; empty when no virtual mode is available
+  // Each label ends with its codec, such as "vaapi-h264". The Worker looks for that
+  // suffix.
+  repeated string hw_encoders = 9;
+  bool openh264_available = 10;
+  bool openh264_download_allowed = 11;
+  ComputerPolicyMode effective_policy = 12;
+  ComputerPolicyMode local_opt_in_ceiling = 13;
+  repeated string diagnostics = 14;
+  string physical_unavailable_reason = 15;
+  // The companion can decode the H.264 video of a recording to images now.
+  bool h264_decode_available = 16;
+  // The command `leapmux daemon worker computer enable` for this Worker, with the data
+  // directory when it is not the default one. A client appends the options, such as
+  // `--mode control`. The owner runs it on the machine of the Worker. Set by the Worker;
+  // the companion leaves it empty.
+  string enable_command = 17;
+  // macOS: what the user must do in System Settings for a permission that LeapMux Computer Use
+  // does not have. Empty for a permission that it has, and without a connected companion.
+  // Only the companion writes these texts, because the name of a permission and its
+  // buttons differ between the versions of macOS.
+  string screen_recording_help = 18;
+  string accessibility_help = 19;
+  // Only when the companion found a local X11 display but no readable keyboard.
+  // The Worker supplies the instructions for its account.
+  LinuxInputSetup linux_input_setup = 20;
+}
+
+message LinuxInputSetup {
+  string command = 1;
+  repeated string steps = 2;
+}
+
+message ComputerScreenshotQuery {
+  // Empty selects the active display.
+  string display_id = 1;
+  // UNSPECIFIED selects PNG.
+  StillImageFormat format = 2;
+}
+
+// A query whose reply gives each element a new ref.
+message ComputerRefsQuery {
+  // Empty selects the active display.
+  string display_id = 1;
+  // Do not replace the refs that the session keeps. The refs of the reply then resolve
+  // in no action. A wait sets it, because an agent that waits still holds the refs of
+  // its last snapshot.
+  bool preserve_refs = 2;
+  bool interactive = 3;
+  string within = 4;
+}
+
+// Searches the elements of the focused window, also the ones for which a snapshot has no
+// room. At least one of text and role is set.
+message ComputerFindQuery {
+  // Empty selects the active display.
+  string display_id = 1;
+  // A part of the name or of the value of an element, without regard to case.
+  string text = 2;
+  // The role, such as "button". The forms of each system are equal: "AXButton", "Button"
+  // and "push button".
+  string role = 3;
+  // 0 selects 20; the maximum is 200.
+  uint32 limit = 4;
+  // As in ComputerRefsQuery.
+  bool preserve_refs = 5;
+  // Match visible labels only. Retain existing refs for the other end of a drag.
+  bool by_name = 6;
+  // During find --wait, a busy application can answer on the next check.
+  bool waiting = 7;
+  bool context = 8;
+  bool offscreen = 9;
+}
+
+// Recognizes the text of a display.
+message ComputerTextQuery {
+  // Empty selects the active display.
+  string display_id = 1;
+  // Only the lines that hold this text. Empty selects each line. The comparison ignores
+  // the case, the form of a quote and of a dash, the width of a letter, and a space that
+  // only this text has. A space or the end of a line on the screen separates two words,
+  // so "Saved" is not in "Save" above "Delete". Chinese and Japanese have no such
+  // spaces, and a Korean word can continue in the next line. At the start of a word, "l"
+  // and "I" are equal, because they look alike. A text can continue in the line below,
+  // and the reply then holds both lines.
+  string text = 2;
+  // As in ComputerRefsQuery.
+  bool preserve_refs = 3;
+  // Crop to this part of the display in desktop coordinates before recognition.
+  ComputerRect region = 4;
+}
+
+message GetComputerAvailabilityRequest {}
+
+message ListComputerSessionsRequest {
+  // Absent lists all open Computer tabs of the caller. Present reads one tab. An
+  // empty value selects the newest Computer tab that the calling tab opened or that
+  // is bound to the calling tab.
+  optional string tab_id = 1;
+}
+
+message ListComputerSessionsResponse {
+  // One state for each tab. A tab without a live session has the status OFFLINE and
+  // session_generation 0.
+  repeated ComputerState sessions = 1;
+  // The listed tabs that have a recording. The close of a tab deletes its recordings, so a
+  // client asks the user first. The list does not depend on the policy, because the close
+  // deletes them also while Computer Use is off.
+  repeated string recorded_tab_ids = 2;
+}
+
+// Opens the stream, and also revises an open one. A revision changes only what it
+// states: an empty display_id and an absent config keep the present values.
+message WatchComputerRequest {
+  string tab_id = 1;
+  string display_id = 2;
+  MediaStreamConfig config = 3;
+  MediaFeedback feedback = 4;
+  uint64 expected_session_generation = 5;
+  string viewer_id = 6;
+}
+
+message InspectComputerRequest {
+  string tab_id = 1;
+  uint64 expected_session_generation = 2;
+  // The reply holds the result with the same name.
+  oneof query {
+    google.protobuf.Empty displays = 3;
+    google.protobuf.Empty windows = 4;
+    google.protobuf.Empty apps = 5;
+    // The elements of the accessibility tree.
+    ComputerRefsQuery snapshot = 6;
+    ComputerFindQuery find = 7;
+    // The ref of one element that the session keeps. It reads no screen and changes no
+    // ref.
+    string element = 8;
+    ComputerScreenshotQuery screenshot = 9;
+    // The recognized text.
+    ComputerTextQuery ocr = 10;
+    google.protobuf.Empty clipboard = 11;
+  }
+}
+
+message InspectComputerResponse {
+  uint64 session_generation = 1;
+  // The Worker refuses a reply of the companion whose result has another name than the
+  // query, so an absent result never means an empty one.
+  oneof result {
+    ComputerDisplayList displays = 2;
+    ComputerWindowList windows = 3;
+    ComputerAppList apps = 4;
+    ComputerSnapshot snapshot = 5;
+    // The elements that match.
+    ComputerSnapshot find = 6;
+    ComputerElement element = 7;
+    ComputerScreenshot screenshot = 8;
+    ComputerRecognizedText ocr = 9;
+    string clipboard = 10;
+  }
+}
+
+message ComputerDisplayList {
+  repeated ComputerDisplay displays = 1;
+}
+
+message ComputerWindowList {
+  repeated ComputerWindow windows = 1;
+}
+
+message ComputerAppList {
+  repeated ComputerApp apps = 1;
+}
+
+message ComputerSnapshot {
+  repeated ComputerElement elements = 1;
+  // The reply can miss an element: the window holds more of them than the limit, or the
+  // companion stopped before it saw each one.
+  bool truncated = 2;
+  // One line for each element, for an agent to read.
+  string text = 3;
+  // Why elements are missing, and what helps, such as for an application that shows its
+  // elements only after another start. Empty otherwise.
+  string notice = 4;
+}
+
+message ComputerRecognizedText {
+  repeated ComputerTextBlock blocks = 1;
+  // One line for each block, for an agent to read.
+  string text = 2;
+  // The time was over before the last line. The blocks are the lines from the top. Without a
+  // block, no line was ready in time, which says nothing about the text of the screen.
+  bool truncated = 3;
+}
+
+message ComputerScreenshot {
+  // An action accepts points of the image with this ID (see ComputerShotPosition).
+  string shot_id = 1;
+  string display_id = 2;
+  int32 width = 3;
+  int32 height = 4;
+  bytes image = 5;
+}
+
+// Only the pixels that the viewer selected. Recognize them in memory without
+// taking another picture. The desktop may have changed since the selection.
+message ComputerRegionPick {
+  ComputerRect bounds = 1;
+  bytes png = 2;
+}
+
+message HitTestComputerElementRequest {
+  string tab_id = 1;
+  // The display of the picture that the point comes from. Empty selects the active
+  // display.
+  string display_id = 2;
+  // In the desktop space (see ComputerRect), not relative to display_id.
+  double x = 3;
+  double y = 4;
+  uint64 expected_session_generation = 5;
+  // When present, read the selected region instead of looking up a point.
+  ComputerRegionPick region = 6;
+}
+
+message HitTestComputerElementResponse {
+  ComputerPick pick = 1;
+}
+
+message WaitForComputerRequest {
+  string tab_id = 1;
+  uint64 expected_session_generation = 2;
+  // 0 selects 10000; the maximum is 120000.
+  uint32 timeout_ms = 3;
+  // Restrict app and window conditions to the focused window.
+  bool focused = 12;
+  // Each text is a part of the compared text, without regard to case.
+  oneof condition {
+    // The name or the value of an element holds the text.
+    string text = 4;
+    // No element holds the text, and the companion saw each one.
+    string text_gone = 5;
+    // The recognized text holds the text.
+    string ocr = 6;
+    // The name or the ID of the application of a visible window holds the text.
+    string app = 7;
+    // The title of a visible window holds the text.
+    string window = 8;
+    // The bound agent has control, or it asks itself and takes control with its next action.
+    // A pause and Private Entry do not end this wait.
+    google.protobuf.Empty agent_control = 9;
+    // The time passes.
+    uint32 delay_ms = 10;
+    ComputerFindQuery find = 11;
+  }
+}
+
+message WaitForComputerResponse {
+  // The focused window in the last app or window check.
+  ComputerWindow focused_window = 4;
+  bool matched = 1;
+  uint64 session_generation = 2;
+  // Only for the condition ocr, and only when matched is false: the last check did not read
+  // the complete screen in time, so the text can still be on it.
+  bool truncated = 3;
+  ComputerSnapshot find = 5;
+}
+
+message SendComputerInputRequest {
+  string tab_id = 1;
+  string viewer_id = 2;
+  uint64 session_generation = 3;
+  repeated ComputerInput events = 4;
+}
+
+message SendComputerInputResponse {}
+
+message ActOnComputerRequest {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  repeated ComputerAction actions = 3;
+  // When true, the first action that fails ends the call with an error. When false,
+  // an action that the companion refuses gets the effect NONE, and the next action
+  // runs. An action that failed with an unknown result gets UNVERIFIED and is the last
+  // one, because the next one would act on an unknown state. An action that did not
+  // fail can get UNVERIFIED too, and the next action then runs. An action whose
+  // expect_app or expect_window does not match always ends the call with an error.
+  bool stop_on_error = 4;
+}
+
+message ActOnComputerResponse {
+  // One for each action in order. Shorter than actions when an action ended the
+  // batch.
+  repeated ComputerActionEffect effects = 1;
+  uint64 session_generation = 2;
+}
+
+// Ends the control of the agent, because it needs the help of a user. The agent then waits
+// until a user gives control back, also on a virtual desktop.
+message HandOffComputerRequest {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  // What the user should do. Each viewer sees it.
+  string reason = 3;
+}
+
+// Starts or stops the recording of the tab. A user needs no control for it.
+message SetComputerRecordingRequest {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  bool active = 3;
+}
+
+message SetComputerControlRequest {
+  string tab_id = 1;
+  ComputerController controller = 2;
+  bool private_entry = 3;
+  bool explicit_handback = 4;
+  uint64 session_generation = 5;
+  string viewer_id = 6;
+}
+
+message BindComputerTabRequest {
+  string tab_id = 1;
+  string bound_agent_id = 2;
+}
+
+message SetComputerPickerRequest {
+  string tab_id = 1;
+  bool active = 2;
+  string activation_id = 3;
+}
+
+message ListComputerRecordingsRequest {
+  string tab_id = 1;
+}
+
+message ListComputerRecordingsResponse {
+  // Oldest first.
+  repeated MediaRecordingSummary recordings = 1;
+}
+
+message ReadComputerRecordingRequest {
+  string tab_id = 1;
+  MediaRecordingRead read = 2;
+}
+
+message ListComputerAuditLogRequest {
+  int32 limit = 1;
+  int64 before_seq = 2;
+  // Absent lists the entries of every tab. Present lists the entries of this tab, and
+  // those that concern no tab.
+  optional string tab_id = 3;
+}
+
+message ListComputerAuditLogResponse {
+  repeated ComputerAuditEntry entries = 1;
+}
+
+// Changes only what it states.
+message SetComputerPolicyRequest {
+  // UNSPECIFIED keeps the present mode.
+  ComputerPolicyMode policy_mode = 1;
+  // Empty keeps the present shortcut.
+  string panic_hotkey = 2;
+  // Absent keeps the present consent.
+  optional bool allow_openh264_download = 3;
+}
+
+// A client asks whether a close would interrupt somebody, before the Hub removes the tabs.
+// Once the Hub removed a tab, the Worker always ends its session.
+message CheckComputerCloseRequest {
+  repeated string tab_ids = 1;
+  // Permit a close that interrupts a use. A request of an agent never ends the control,
+  // Private Entry or a recording of the user.
+  bool force = 2;
+}
+
+message CheckComputerCloseResponse {
+  // The tabs whose close needs force.
+  repeated string active_tab_ids = 1;
+  // The reason for each of these tabs, with the ID of the tab.
+  string refusal_reason = 2;
+}
+
+service WorkerComputerService {
+  option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+  rpc GetComputerAvailability(GetComputerAvailabilityRequest) returns (ComputerAvailability) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_READ };
+  }
+  rpc ListComputerSessions(ListComputerSessionsRequest) returns (ListComputerSessionsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_READ };
+  }
+  // Server-streaming matching WatchBrowser; client MediaFeedback and display revisions travel via InnerStreamRequest + BindStream.
+  rpc WatchComputer(WatchComputerRequest) returns (stream ComputerEvent) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_READ };
+  }
+  rpc InspectComputer(InspectComputerRequest) returns (InspectComputerResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_READ };
+  }
+  rpc HitTestComputerElement(HitTestComputerElementRequest) returns (HitTestComputerElementResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_READ };
+  }
+  rpc WaitForComputer(WaitForComputerRequest) returns (WaitForComputerResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_READ };
+  }
+  rpc SendComputerInput(SendComputerInputRequest) returns (SendComputerInputResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_WRITE };
+  }
+  rpc ActOnComputer(ActOnComputerRequest) returns (ActOnComputerResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_WRITE };
+  }
+  rpc HandOffComputer(HandOffComputerRequest) returns (ComputerState) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_WRITE };
+  }
+  rpc SetComputerRecording(SetComputerRecordingRequest) returns (ComputerState) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_WRITE };
+  }
+  rpc SetComputerControl(SetComputerControlRequest) returns (ComputerState) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_WRITE };
+  }
+  rpc BindComputerTab(BindComputerTabRequest) returns (ComputerState) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_WRITE };
+  }
+  rpc SetComputerPicker(SetComputerPickerRequest) returns (ComputerState) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_WRITE };
+  }
+  rpc ListComputerRecordings(ListComputerRecordingsRequest) returns (ListComputerRecordingsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_READ };
+  }
+  rpc ReadComputerRecording(ReadComputerRecordingRequest) returns (MediaRecordingPage) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_READ };
+  }
+  rpc ListComputerAuditLog(ListComputerAuditLogRequest) returns (ListComputerAuditLogResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_READ };
+  }
+  rpc SetComputerPolicy(SetComputerPolicyRequest) returns (ComputerAvailability) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_ADMIN };
+  }
+  rpc CheckComputerClose(CheckComputerCloseRequest) returns (CheckComputerCloseResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_COMPUTER_WRITE };
+  }
+}

@@ -436,12 +436,15 @@ func AdminScopes() []leapmuxv1.Scope {
 }
 
 // DefaultGrant returns the permissions a credential receives when its request omits scopes.
-// Shell setup, external webhooks, and Hub administration require explicit consent.
+// Shell setup, external webhooks, Computer Use, and Hub administration require explicit consent.
 func DefaultGrant(ceiling ScopeSet) ScopeSet {
 	return NonAdminGrant().Without(
 		leapmuxv1.Scope_SCOPE_WORKER_SETUP,
 		leapmuxv1.Scope_SCOPE_AUTOMATION_FIRE,
 		leapmuxv1.Scope_SCOPE_AUTOMATION_DEPOSIT,
+		leapmuxv1.Scope_SCOPE_COMPUTER_READ,
+		leapmuxv1.Scope_SCOPE_COMPUTER_WRITE,
+		leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN,
 	).NarrowTo(ceiling)
 }
 
@@ -495,6 +498,8 @@ var delegationCeiling = MustNew(
 	leapmuxv1.Scope_SCOPE_MEMORY_WRITE,
 	leapmuxv1.Scope_SCOPE_AUTOMATION_READ,
 	leapmuxv1.Scope_SCOPE_AUTOMATION_WRITE,
+	leapmuxv1.Scope_SCOPE_COMPUTER_READ,
+	leapmuxv1.Scope_SCOPE_COMPUTER_WRITE,
 )
 
 // DelegationCeiling returns the scope ceiling enforced on Worker-minted

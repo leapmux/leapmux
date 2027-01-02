@@ -19,6 +19,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
+	"github.com/leapmux/leapmux/util/ctxutil"
 )
 
 const (
@@ -62,11 +63,14 @@ type Session struct {
 	// session. Each action checks the controller under it, so an agent action
 	// never runs under USER. A control change does not take it: taking control
 	// cancels the agent's action in flight, which holds it. Reads also run independently.
-	actionMu sync.Mutex
+	// An action can run for a long time, so a caller whose context can end locks it
+	// with that context.
+	actionMu ctxutil.Mutex
 
 	mu                 sync.Mutex
 	status             leapmuxv1.BrowserSessionStatus
 	statusMessage      string
+	installCommand     string
 	restartID          string
 	suspensions        int // Detached browser contexts whose release is still running.
 	closed             bool
@@ -332,6 +336,9 @@ func (s *Session) State() *leapmuxv1.BrowserState {
 		ProfileSessionId: s.profileSessionID,
 		BoundAgentId:     s.boundAgentID,
 	}
+	if s.status == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_UNAVAILABLE {
+		state.InstallCommand = s.installCommand
+	}
 	state.Pages = s.pageInfosLocked()
 	if active := s.selectablePageLocked(s.active); active != nil && active.dialog != nil {
 		state.Dialog = proto.CloneOf(active.dialog)
@@ -526,6 +533,10 @@ func (s *Session) EnsureOpen(ctx context.Context) error {
 		s.changed()
 		err := s.open(openCtx, flight)
 		cancel()
+		failure, unavailableBrowser := errors.AsType[*UnavailableError](err)
+		if unavailableBrowser && failure.InstallCommand != "" {
+			slog.Warn("The Worker browser needs setup", "reason", failure.Reason)
+		}
 		s.mu.Lock()
 		if invalid := s.openErrorLocked(flight); invalid != nil {
 			err = invalid
@@ -534,12 +545,24 @@ func (s *Session) EnsureOpen(ctx context.Context) error {
 			}
 		} else if err != nil {
 			s.status = sessionStatusOf(err)
-			if failure, ok := errors.AsType[*RouteError](err); ok {
-				s.routeError = failure
+			s.installCommand = ""
+			if unavailableBrowser {
+				s.installCommand = failure.InstallCommand
+			}
+			if route, ok := errors.AsType[*RouteError](err); ok {
+				s.routeError = route
 				s.statusMessage = ""
 			} else {
 				s.routeError = nil
 				s.statusMessage = err.Error()
+				if unavailableBrowser {
+					switch {
+					case failure.tabReason != "":
+						s.statusMessage = failure.tabReason
+					case failure.InstallCommand != "":
+						s.statusMessage = failure.Reason
+					}
+				}
 			}
 		}
 		s.openFlight = nil
@@ -1146,9 +1169,7 @@ func (s *Session) detachForSuspension(proc *browserProcess, message string) func
 	s.suspensions++
 	s.mu.Unlock()
 	return func() {
-		if s.m.recorder != nil {
-			s.m.recorder.stopSession(s)
-		}
+		s.m.recorder.stopSession(s)
 		if endedHandoffID != "" {
 			s.reportHandoffEnded(endedHandoffID)
 		}

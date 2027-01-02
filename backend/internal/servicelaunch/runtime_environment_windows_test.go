@@ -28,9 +28,9 @@ func windowsRuntimeValidationManager(startup lifecycle.StartupKind) (Manager, *[
 		manager.stopService = func(context.Context, LaunchSpec) error { calls = append(calls, "stop"); return nil }
 		return manager, &calls
 	}
-	manager := newWindowsTaskManager(credential)
+	manager := newWindowsTaskManager()
 	manager.inspectTask, manager.elevate, manager.startTask = inspect, elevate, start
-	manager.upsertTask = func(context.Context, LaunchSpec, []byte) error { calls = append(calls, "upsert"); return nil }
+	manager.upsertTask = func(context.Context, LaunchSpec) error { calls = append(calls, "upsert"); return nil }
 	manager.removeTask = func(context.Context, LaunchSpec) error { calls = append(calls, "remove"); return nil }
 	manager.stopRuntime = func(context.Context, lifecycle.Role, string) (bool, error) {
 		calls = append(calls, "stop runtime")

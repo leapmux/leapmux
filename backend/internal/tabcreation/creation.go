@@ -128,7 +128,8 @@ func TabTypeParticipatesInGit(tt leapmuxv1.TabType) bool {
 		leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
 		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
 		leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
-		leapmuxv1.TabType_TAB_TYPE_SEARCH:
+		leapmuxv1.TabType_TAB_TYPE_SEARCH,
+		leapmuxv1.TabType_TAB_TYPE_COMPUTER:
 		return false
 	}
 	return false

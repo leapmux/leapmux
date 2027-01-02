@@ -50,6 +50,24 @@ func TestMessagingListenerLease(t *testing.T) {
 	clock.Advance(MessagingLeaseDuration).MustWait(t.Context())
 	first, err := renew(two, owner, "b", "", 1)
 	require.NoError(t, err) // b can be the preferred Worker.
+	media, _ := newOwnedTestConn(t, "b", owner, nil, nil)
+	replaced, err := mgr.AttachMediaConn("b", two.conn.ConnID(), media)
+	require.NoError(t, err)
+	require.Nil(t, replaced)
+	checkMembership := func() {
+		t.Helper()
+		for _, sibling := range []*worker{one, two} {
+			require.NoError(t, sibling.pump.Drain())
+			require.Equal(t, first.Generation, sibling.membership.GetGeneration())
+			require.Equal(t, []string{"a", "b"}, sibling.membership.GetOnlineWorkerIds())
+		}
+		renewed, err := renew(two, owner, "b", first.LeaseID, 1)
+		require.NoError(t, err)
+		require.Equal(t, first.LeaseID, renewed.LeaseID)
+	}
+	checkMembership()
+	require.True(t, mgr.DetachMediaConn("b", two.conn.ConnID(), media))
+	checkMembership()
 	_, err = renew(one, owner, "a", "", 1)
 	require.ErrorIs(t, err, ErrMessagingLeaseUnavailable)
 	_, err = renew(two, owner, "b", first.LeaseID, 2)

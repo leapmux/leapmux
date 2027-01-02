@@ -150,7 +150,7 @@ esac
 		require.Len(t, res.Diagnostic.GetExecutables(), 1)
 		assert.Equal(t, filepath.Join(binDir, binName), res.Diagnostic.GetExecutables()[0].GetPath())
 		assert.False(t, res.Diagnostic.GetExecutables()[0].GetSelected())
-		assert.Contains(t, res.Diagnostic.GetHint(), "The shell of this Worker does not find "+binName+", although ")
+		assert.Contains(t, res.Diagnostic.GetHint(), "The shell of this Worker does not find `"+binName+"`, although ")
 		assert.Contains(t, res.Diagnostic.GetHint(), "Check the startup files of the shell.")
 	})
 

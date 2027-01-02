@@ -129,35 +129,35 @@ func TestUnixPeerAcceptRefusesForeignThenAcceptsCurrentAccount(t *testing.T) {
 	}
 }
 
-func TestUnixPeerCredentialFailureClosesTheConnectionAndReturnsTheCause(t *testing.T) {
+// An error of Accept ends http.Server.Serve, and one peer must not end the listener of
+// all the others. A peer that is already gone has no credentials, for example.
+func TestUnixPeerWithoutReadableCredentialsClosesAloneAndAcceptContinues(t *testing.T) {
 	listener, path := verifiedPeerListener(t)
-	fault := errors.New("native credential lookup fault")
-	listener.readPeerUID = func(*net.UnixConn) (uint32, error) { return uint32(os.Geteuid()), fault }
+	var queries atomic.Int64
+	listener.readPeerUID = func(connection *net.UnixConn) (uint32, error) {
+		if queries.Add(1) == 1 {
+			return uint32(os.Geteuid()), errors.New("native credential lookup fault")
+		}
+		return peerUID(connection)
+	}
+	refused := dialPeerClient(t, path)
 	results := make(chan peerAcceptResult, 1)
 	go func() { connection, err := listener.Accept(); results <- peerAcceptResult{connection, err} }()
-	client := dialPeerClient(t, path)
-	result := waitPeerAccept(t, results)
-	if result.connection != nil {
-		t.Cleanup(func() { _ = result.connection.Close() })
-	}
-	require.Nil(t, result.connection)
-	require.ErrorIs(t, result.err, fault)
-	assert.ErrorContains(t, result.err, "read peer credentials")
 	var data [1]byte
-	_, err := client.Read(data[:])
+	_, err := refused.Read(data[:])
 	require.Error(t, err)
 	if timeout, ok := errors.AsType[net.Error](err); ok {
-		assert.False(t, timeout.Timeout())
+		assert.False(t, timeout.Timeout(), "the listener closes a peer whose account it does not know")
 	}
-	// The caller receives an operational error. A caller that deliberately retries
-	// still reaches the native listener, rather than a detached replacement.
-	listener.readPeerUID = peerUID
-	go func() { connection, err := listener.Accept(); results <- peerAcceptResult{connection, err} }()
-	dialPeerClient(t, path)
-	result = waitPeerAccept(t, results)
+	current := dialPeerClient(t, path)
+	_, err = current.Write([]byte("C"))
+	require.NoError(t, err)
+	result := waitPeerAccept(t, results)
 	require.NoError(t, result.err)
-	require.NotNil(t, result.connection)
-	require.NoError(t, result.connection.Close())
+	t.Cleanup(func() { _ = result.connection.Close() })
+	_, err = io.ReadFull(result.connection, data[:])
+	require.NoError(t, err)
+	assert.Equal(t, byte('C'), data[0])
 }
 
 func TestUnixPeerListenerCloseUnblocksAccept(t *testing.T) {

@@ -58,7 +58,7 @@ func TestBrowserRecordingsQueryAndRead(t *testing.T) {
 	registerStoredBrowserTab(t, svc, "b-rec", "agent-tab")
 	session := openBrowserSession(t, d, fake, "b-rec")
 	session.mu.Lock()
-	session.recordings = []*leapmuxv1.BrowserRecording{{RecordingId: "abc123", FrameCount: 2}}
+	session.recordings = []*leapmuxv1.MediaRecordingSummary{{RecordingId: "abc123", FrameCount: 2}}
 	session.mu.Unlock()
 
 	resp := inspectBrowser(t, d, browserAgentCaller("agent-tab"), &leapmuxv1.InspectBrowserRequest{
@@ -68,13 +68,13 @@ func TestBrowserRecordingsQueryAndRead(t *testing.T) {
 	require.Len(t, resp.GetRecordings().GetRecordings(), 1)
 	assert.Equal(t, "abc123", resp.GetRecordings().GetRecordings()[0].GetRecordingId())
 
-	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure, &leapmuxv1.ReadBrowserRecordingRequest{TabId: "b-rec", RecordingId: "abc123"})
+	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure, &leapmuxv1.ReadBrowserRecordingRequest{TabId: "b-rec", Read: readStills("abc123")})
 	requireBrowserAllowed(t, w, "a user's read")
-	var read leapmuxv1.ReadBrowserRecordingResponse
+	var read leapmuxv1.MediaRecordingPage
 	require.NoError(t, proto.Unmarshal(w.responsesSnapshot()[0].GetPayload(), &read))
-	assert.True(t, read.GetEnd())
+	assert.True(t, read.GetStillsEnd())
 
-	request := &leapmuxv1.ReadBrowserRecordingRequest{TabId: "b-rec", RecordingId: "abc123"}
+	request := &leapmuxv1.ReadBrowserRecordingRequest{TabId: "b-rec", Read: readStills("abc123")}
 	method := leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure
 	requireNoRejection(t, callBrowser(t, d, browserAgentCaller("other-agent"), method, request))
 	foreign := channel.NewCaller(userid.MustNew("another-user"), mustScopes("browser:read"))

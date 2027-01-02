@@ -128,8 +128,12 @@ func validateSpecGroup(cmd *cobra.Command, specs []ArgSpec, minArgs, maxArgs int
 			WithHint(`run "%s --help" for usage`, cmd.CommandPath())
 	}
 	if maxArgs >= 0 && len(args) > maxArgs {
-		return Usagef("unexpected argument %q", args[maxArgs]).
-			WithHint(`run "%s --help" for usage`, cmd.CommandPath())
+		e := Usagef("unexpected argument %q", args[maxArgs])
+		if hasPrivateInput(cmd) {
+			e = Usagef("too many arguments: %s takes at most %d, and this command line has %d", cmd.CommandPath(), maxArgs, len(args)).
+				WithHint("put quotes around an argument that contains spaces")
+		}
+		return e.WithHint(`run "%s --help" for usage`, cmd.CommandPath())
 	}
 	return nil
 }

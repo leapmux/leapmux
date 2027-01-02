@@ -835,7 +835,7 @@ func TestEnsureTrackedWorktree_BackfillsExistingFileTab(t *testing.T) {
 	// otherwise a sibling close could `git worktree remove` the dir while
 	// that editor is still open.
 	svc, _, _ := setupTestService(t)
-	svc.TabPayloads = NewTabPayloadStore(svc.Queries, nil, &svc.worktreeLifecycle)
+	svc.TabPayloads = NewTabPayloadStore(svc.Queries, nil, &svc.worktreeLifecycle, svc.DisplayName)
 
 	repoDir := initRepo(t)
 	wtDir := filepath.Join(t.TempDir(), "adopt-wt")

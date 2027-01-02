@@ -70,7 +70,7 @@ func (e *channelOpenExecutor) response(requestID string, response *leapmuxv1.Cha
 }
 
 func (e *channelOpenExecutor) enqueue(requestID string, req *leapmuxv1.ChannelOpenRequest) {
-	attempt, ok := e.manager.ReserveOpen(req.GetChannelId())
+	attempt, ok := e.manager.ReserveOpenWithClass(req.GetChannelId(), req.GetChannelClass())
 	if !ok {
 		e.response(requestID, rejectChannelOpen(req.GetChannelId(), "channel id already active", leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_CHANNEL_ALREADY_ACTIVE))
 		return

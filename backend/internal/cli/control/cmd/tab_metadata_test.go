@@ -180,6 +180,7 @@ func TestViewerTabTitleDistinguishesEmptyAndUnknownPayloads(t *testing.T) {
 	image := &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{}}}
 	artifact := &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Artifact{Artifact: &leapmuxv1.ArtifactAddress{}}}
 	group := &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_ArtifactGroup{ArtifactGroup: &leapmuxv1.ArtifactGroupAddress{}}}
+	computerPayload := &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Computer{Computer: &leapmuxv1.ComputerTabPayload{Place: "Display 1"}}}
 	browserAt := func(url string) *leapmuxv1.TabPayload {
 		return &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: url}}}
 	}
@@ -192,6 +193,7 @@ func TestViewerTabTitleDistinguishesEmptyAndUnknownPayloads(t *testing.T) {
 		payload      *leapmuxv1.TabPayload
 		details      *leapmuxv1.ArtifactTabDetails
 		groupDetails *leapmuxv1.ArtifactGroupTabDetails
+		computer     *leapmuxv1.ComputerTabDetails
 		title        string
 		known        bool
 	}{
@@ -219,9 +221,12 @@ func TestViewerTabTitleDistinguishesEmptyAndUnknownPayloads(t *testing.T) {
 		{name: "browser URL that does not parse", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("http://[::1"), title: "Browser", known: true},
 		{name: "browser kind with no payload", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: &leapmuxv1.TabPayload{}},
 		{name: "browser kind with a file payload", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: file},
+		{name: "computer title of its Worker", kind: leapmuxv1.TabType_TAB_TYPE_COMPUTER, payload: computerPayload, computer: &leapmuxv1.ComputerTabDetails{Title: "imac · Display 1"}, title: "imac · Display 1", known: true},
+		{name: "computer without its details", kind: leapmuxv1.TabType_TAB_TYPE_COMPUTER, payload: computerPayload},
+		{name: "computer kind with a file payload", kind: leapmuxv1.TabType_TAB_TYPE_COMPUTER, payload: file, computer: &leapmuxv1.ComputerTabDetails{Title: "imac · Display 1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			title, known := viewerTabTitle(tc.kind, &leapmuxv1.GetTabPayloadResponse{Payload: tc.payload, ArtifactDetails: tc.details, ArtifactGroupDetails: tc.groupDetails})
+			title, known := viewerTabTitle(tc.kind, &leapmuxv1.GetTabPayloadResponse{Payload: tc.payload, ArtifactDetails: tc.details, ArtifactGroupDetails: tc.groupDetails, ComputerDetails: tc.computer})
 			assert.Equal(t, tc.title, title)
 			assert.Equal(t, tc.known, known)
 		})

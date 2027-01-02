@@ -63,8 +63,8 @@ type loadedArtifactRevision struct {
 	snapPreview       []byte
 	snapPreviewComp   leapmuxv1.ContentCompression
 	snapPreviewSize   int
-	// fromBrowser means that a browser capture made the snapshot, so it can hold the text of a web page.
-	fromBrowser bool
+	// fromCapture marks browser and desktop snapshots that can contain untrusted text.
+	fromCapture bool
 }
 
 type loadedArtifactGroup struct {
@@ -98,6 +98,7 @@ func (svc *Service) loadArtifactRevisionRow(ctx context.Context, owner, revision
 		       s.kind, s.file_name, s.source, s.content_compression, s.uncompressed_size,
 		       s.markdown_preview, s.markdown_preview_compression, s.markdown_preview_size,
 		       EXISTS (SELECT 1 FROM artifact_snapshot_provenance p WHERE p.snapshot_id = s.id)
+               OR EXISTS (SELECT 1 FROM artifact_snapshot_computer_provenance c WHERE c.snapshot_id = s.id)
 		FROM artifact_revisions r
 		JOIN artifact_families f ON f.id = r.artifact_id
 		JOIN artifact_snapshots s ON s.id = r.snapshot_id
@@ -106,7 +107,7 @@ func (svc *Service) loadArtifactRevisionRow(ctx context.Context, owner, revision
 		&row.authorAgentID, &row.authorTerminalID, &row.sourcePath, &row.workingDir, &row.createdAtStr,
 		&row.familyOwner, &row.familyLatestID, &row.familyHiddenAt, &row.familyParentGrpID, &row.familyRootGrpID, &row.familyGrpPath,
 		&snapKind, &row.snapFileName, &row.snapSource, &snapComp, &row.snapSize,
-		&row.snapPreview, &snapPreviewComp, &row.snapPreviewSize, &row.fromBrowser)
+		&row.snapPreview, &snapPreviewComp, &row.snapPreviewSize, &row.fromCapture)
 	if err != nil || row.familyOwner != owner {
 		return nil, false
 	}

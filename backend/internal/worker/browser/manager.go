@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
+	"github.com/leapmux/leapmux/internal/worker/mediarecord"
 )
 
 const (
@@ -80,6 +81,14 @@ type ManagerConfig struct {
 	// sweep removes the per-tab directories of every other tab. Nil, or a
 	// call that fails, skips that sweep.
 	LiveTabIDs func(ctx context.Context) (map[string]struct{}, error)
+	// Transcoder optionally encodes live screencast frames and separate
+	// recording streams to H.264/HEVC/AV1. `leapmux-computer-use` supplies it.
+	// Nil defaults to direct MEDIA_CODEC_JPEG live streaming and MJPEG recording.
+	Transcoder FrameTranscoder
+	// Recorder stores the recordings of every tab of the Worker. It is required,
+	// because Browser and Computer tabs share one recorder, and so one quota. Its
+	// owner loads the recordings on disk before it builds a manager.
+	Recorder *mediarecord.Recorder
 }
 
 // SessionKey identifies a session and carries what the caller read from the
@@ -153,12 +162,8 @@ type Manager struct {
 
 	locate   singleflight.Group
 	progress atomic.Int32
-	// dirsSwept closes once leftover run, staging, and dead per-tab directories
-	// have been removed. Browser launches and WaitReady wait only on this so
-	// Chromium startup never blocks behind recording index recovery.
-	dirsSwept chan struct{}
-	// sweepDone closes when the start's sweep and the load of the recordings
-	// on disk end.
+	// sweepDone closes once leftover run, staging, and dead per-tab directories
+	// have been removed.
 	sweepDone chan struct{}
 	// recorder owns the recordings of every session and their quota.
 	recorder *recorder
@@ -178,6 +183,22 @@ type Manager struct {
 	onBeforeDownloadRename func()
 	onDownloadRead         func()
 }
+
+// SetTranscoder installs or replaces the optional live/recording frame transcoder.
+func (m *Manager) SetTranscoder(t FrameTranscoder) {
+	m.mu.Lock()
+	m.cfg.Transcoder = t
+	m.mu.Unlock()
+}
+
+func (m *Manager) transcoder() FrameTranscoder {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cfg.Transcoder
+}
+
+// MediaRecorder returns the underlying mediarecord.Recorder backing Browser recordings.
+func (m *Manager) MediaRecorder() *mediarecord.Recorder { return m.cfg.Recorder }
 
 type downloadReadTracker struct {
 	mu     sync.Mutex
@@ -221,7 +242,7 @@ func (t *downloadReadTracker) wait(tabID string) {
 // newly created tab directories cannot race with removeDeadTabDirs.
 func (m *Manager) WaitReady(ctx context.Context) error {
 	select {
-	case <-m.dirsSwept:
+	case <-m.sweepDone:
 		return nil
 	case <-m.ctx.Done():
 		return ErrShutdown
@@ -253,9 +274,11 @@ type sharedStop struct {
 // NewManager builds the manager and sweeps what an earlier Worker left: every
 // run directory, every staging directory of an interrupted install when no
 // install runs, and every per-tab directory of a tab that has no payload row.
-// Then it loads the recordings that remain. All of this runs in the
-// background; the first start, and every use of the recordings, waits for it.
-func NewManager(cfg ManagerConfig) *Manager {
+// All of this runs in the background, and the first start waits for it.
+func NewManager(cfg ManagerConfig) (*Manager, error) {
+	if cfg.Recorder == nil {
+		return nil, errors.New("browser: the configuration has no recorder")
+	}
 	if cfg.Clock == nil {
 		cfg.Clock = quartz.NewReal()
 	}
@@ -283,34 +306,26 @@ func NewManager(cfg ManagerConfig) *Manager {
 		profileProcs: map[string]*profileProcessSlot{},
 		holds:        map[string]int{},
 
-		dirsSwept: make(chan struct{}),
 		sweepDone: make(chan struct{}),
 		window:    newWindowMode(cfg.Window, platform),
 	}
-	m.recorder = newRecorder(m, cfg.Locate.DataDir)
+	m.recorder = newRecorder(m)
 	m.loops.Go(func() {
 		defer close(m.sweepDone)
-		func() {
-			defer close(m.dirsSwept)
-			if m.ctx.Err() != nil {
-				return
-			}
-			m.sweep()
-			if m.ctx.Err() != nil {
-				return
-			}
-			m.sweepTabDirs()
-		}()
 		if m.ctx.Err() != nil {
 			return
 		}
-		m.recorder.load()
+		m.sweep()
+		if m.ctx.Err() != nil {
+			return
+		}
+		m.sweepTabDirs()
 	})
-	return m
+	return m, nil
 }
 
-// sweepTabDirs removes the per-tab directories (recordings, downloads,
-// uploads, documents) of every tab that has no payload row, such as a tab that
+// sweepTabDirs removes the per-tab directories of every tab that has no
+// payload row, such as a tab that
 // closed while the Worker was down. A failure to list the live tabs skips it.
 func (m *Manager) sweepTabDirs() {
 	if m.cfg.Locate.DataDir == "" || m.cfg.LiveTabIDs == nil {
@@ -698,7 +713,7 @@ func (m *Manager) runStart(flight *startFlight) {
 
 func (m *Manager) startProcess() (*browserProcess, error) {
 	select {
-	case <-m.dirsSwept:
+	case <-m.sweepDone:
 	case <-m.ctx.Done():
 		return nil, ErrShutdown
 	}

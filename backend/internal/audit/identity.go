@@ -44,13 +44,13 @@ var identityComparisonSites = map[string]string{
 	"internal/worker/service.(*Service).resumeTabCreation": "TestCreationRecovery_RejectsZeroAndForeignStoredOwners",
 	// The account store shows and sends only the objects of the present owner.
 	"internal/worker/accountstore.sameOwner": "TestStore_BeforeItKnowsItsOwner",
-	// Browser call cancellation requires a matching, nonzero owner.
-	"internal/worker/service.(*browserTabState).cancelUses": "TestBrowserCancellationRequiresMatchingOwner",
+	// The cancellation of a Browser or Computer call requires a matching, nonzero owner.
+	"internal/worker/service.(*tabLifetime).cancelUses": "TestBrowserCancellationRequiresMatchingOwner",
 	// The interactive-input fast path validates the cached row owner before it
 	// registers a write use, so a zero caller must not reach a tab owned by
 	// nobody or by someone else.
-	"internal/worker/service.(*browserTabState).beginFastInputUse": "TestBrowserInputRequiresMatchingOwner",
-	"internal/worker/service.browserSessionOwnedBy":                "TestBrowserSessionRequiresMatchingOwner",
+	"internal/worker/service.(*tabLifetime).beginFastInputUse": "TestBrowserInputRequiresMatchingOwner",
+	"internal/worker/service.browserSessionOwnedBy":            "TestBrowserSessionRequiresMatchingOwner",
 	// Persistent browser profile management requires a live direct owner matching the Worker's registered owner.
 	"internal/worker/service.(*Service).isBrowserProfileOwner": "TestBrowserProfileLifecycle",
 	// Live direct account procedures require the live direct owner matching the Worker's registered owner before decoding.
@@ -60,6 +60,8 @@ var identityComparisonSites = map[string]string{
 	"internal/worker/notify/messaging.(*Manager).reconcile":                 "TestMessagingCandidateAndActionRouting",
 	"internal/worker/service.(*Service).isNotificationAdmin":                "TestNotificationChannel_AccessControlEnforcesLiveDirectAdmin",
 	"internal/worker/service.(*Service).requireAuthenticatedListenerOrigin": "TestNotificationChannel_ResolveMessagingActionAuthorizationAndLeaseLock",
+	// Computer tab agent binding checks Worker ownership before verifying the target agent.
+	"internal/worker/service.(*Service).checkComputerBinding": "TestComputer_BindingAndDelegatedActorSecurity",
 	// ---- hub/service: grant polarity (false means "deny") ----
 
 	// Workspace access is owner-only, and this is the single door onto it.

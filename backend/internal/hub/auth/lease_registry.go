@@ -9,8 +9,28 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 )
 
+// LeaseBucket partitions per-user concurrent connection caps between control
+// sockets (/ws/channel, /ws/userevents) and media sockets (/ws/channel-media).
+// Both buckets share revocation and credential-expiry indices so credential
+// teardown closes every socket together while preventing dial-order races
+// between control and media connections.
+type LeaseBucket int
+
+const (
+	LeaseBucketControl LeaseBucket = iota
+	LeaseBucketMedia
+)
+
+func (b LeaseBucket) String() string {
+	if b == LeaseBucketMedia {
+		return "media"
+	}
+	return "control"
+}
+
 type authenticatedLease struct {
 	user   UserInfo
+	bucket LeaseBucket
 	cancel context.CancelFunc
 	timer  *time.Timer
 	// expiryEpoch is bumped whenever the expiry timer is (re)armed. A fired
@@ -55,8 +75,8 @@ const (
 	// has to re-authenticate; retrying the same connection cannot help.
 	LeaseRefusedCredential
 	// LeaseRefusedTooManyConnections: this user already holds MaxConnectionsPerUser
-	// long-lived connections. Nothing is wrong with the credential, and the
-	// condition clears the moment any of them closes.
+	// long-lived connections in the LeaseBucket of the new one. Nothing is wrong with
+	// the credential, and the condition clears the moment any of them closes.
 	LeaseRefusedTooManyConnections
 )
 
@@ -84,9 +104,10 @@ func (o LeaseOutcome) Label() string {
 	}
 }
 
-// SetMaxConnectionsPerUser bounds how many long-lived authenticated connections
-// one user may hold at once. Zero (the default) is unlimited. Call once at
-// startup before serving requests.
+// SetMaxConnectionsPerUser limits how many long-lived authenticated connections
+// one user may hold at once in each LeaseBucket. A user can therefore hold n
+// control connections and n media connections. Zero (the default) is unlimited.
+// Call once at startup before serving requests.
 //
 // A setter rather than a constructor argument for the same reason
 // SetChannelExpiryRescheduler is one: the two interceptor constructors have
@@ -100,11 +121,18 @@ func (c *AuthContextRegistry) SetMaxConnectionsPerUser(n int64) {
 	c.state.maxConnectionsPerUser.Store(n)
 }
 
-// RegisterAuthenticatedLease ties a long-lived connection to the concrete
-// credential that authenticated it. Registration and revocation checks share
-// one lock with mark publication, closing the upgrade/revocation race. The
-// returned release function removes the lease without canceling the caller.
+// RegisterAuthenticatedLease ties a long-lived control connection to the
+// concrete credential that authenticated it. Registration and revocation checks
+// share one lock with mark publication, closing the upgrade/revocation race.
+// The returned release function removes the lease without canceling the caller.
 func (c *AuthContextRegistry) RegisterAuthenticatedLease(ctx context.Context, user *UserInfo, cancel context.CancelFunc) (func(), LeaseOutcome) {
+	return c.RegisterAuthenticatedLeaseInBucket(ctx, user, LeaseBucketControl, cancel)
+}
+
+// RegisterAuthenticatedLeaseInBucket registers an authenticated lease whose
+// per-user connection cap is counted in bucket (control or media) while still
+// indexing the lease in the shared revocation and credential-expiry indices.
+func (c *AuthContextRegistry) RegisterAuthenticatedLeaseInBucket(ctx context.Context, user *UserInfo, bucket LeaseBucket, cancel context.CancelFunc) (func(), LeaseOutcome) {
 	noop := func() {}
 	if c == nil || c.state == nil {
 		return noop, LeaseGranted
@@ -140,25 +168,24 @@ func (c *AuthContextRegistry) RegisterAuthenticatedLease(ctx context.Context, us
 		cancel()
 		return noop, LeaseRefusedCredential
 	}
-	// The cap is tested against leasesByUser and committed by addLeaseLocked
-	// inside ONE critical section, which is what makes it a bound rather than a
-	// suggestion: a check taken before the lock would let every connection in a
-	// burst read the same under-cap count and all of them register.
+	// The cap is tested against this bucket's per-user count and committed by
+	// addLeaseLocked inside ONE critical section, which is what makes it a limit
+	// rather than a suggestion: a check taken before the lock would let every
+	// connection in a burst read the same under-cap count and all of them register.
+	// Control and media sockets have independent per-user caps with no dial-order
+	// dependency, and they share the revocation and credential-expiry sweeps.
 	//
 	// AFTER the credential guards on purpose. A user at the cap whose session has
 	// also expired is told the credential is the problem, because that is the one
 	// they must act on -- closing tabs would not get them back in.
 	//
-	// The count is taken ONCE, into a local the branch and the log line share. A
-	// second len() is a second observation even under the same lock, so the
-	// number an operator reads has to be the one that actually gated the
-	// decision -- and this is the process-wide lock every connect and every
-	// revocation serializes on, so the map lookup and the user-id formatting it
-	// needs happen once instead of twice. Nested inside the cap check rather than
-	// hoisted above it so an unlimited registry -- the zero value, which every
-	// embedder that never calls the setter gets -- does neither.
+	// The count is taken ONCE, into a local the branch and the log line share, so
+	// the number an operator reads is the one that decided. This is the
+	// process-wide lock that every connect and every revocation serializes on, so an
+	// unlimited registry -- the zero value, which every embedder that never calls the
+	// setter gets -- does not count at all.
 	if maxPerUser := c.state.maxConnectionsPerUser.Load(); maxPerUser > 0 {
-		if held := int64(len(c.state.leasesByUser[user.ID.String()])); held >= maxPerUser {
+		if held := int64(c.state.heldLocked(user.ID.String(), bucket)); held >= maxPerUser {
 			c.state.revocationMu.Unlock()
 			cancel()
 			// Logged where the count and the cap are both in hand, and at Warn
@@ -166,11 +193,11 @@ func (c *AuthContextRegistry) RegisterAuthenticatedLease(ctx context.Context, us
 			// sockets or the cap is under what this fleet's users legitimately hold.
 			// After the unlock, so a slow log handler cannot hold the auth lock.
 			slog.Warn("refusing connection: user is at its concurrent-connection cap",
-				"user_id", user.ID, "held", held, "limit", maxPerUser)
+				"user_id", user.ID, "bucket", bucket.String(), "held", held, "limit", maxPerUser)
 			return noop, LeaseRefusedTooManyConnections
 		}
 	}
-	lease := &authenticatedLease{user: *user, cancel: cancel}
+	lease := &authenticatedLease{user: *user, bucket: bucket, cancel: cancel}
 	lease.user.CredentialExpiresAt = effectiveExpiry
 	id := c.state.addLeaseLocked(lease)
 	if at, ok := effectiveExpiry.At(); ok {
@@ -337,6 +364,19 @@ func removeLeaseIndex[K comparable](index map[K]map[uint64]struct{}, key K, id u
 	if len(ids) == 0 {
 		delete(index, key)
 	}
+}
+
+// heldLocked counts the leases that userID holds in bucket. It reads the user index
+// instead of a counter, so no insert or removal can make the count wrong. The
+// connection limit keeps that index short. Caller holds revocationMu.
+func (r *authenticatedLeaseRegistry) heldLocked(userID string, bucket LeaseBucket) int {
+	held := 0
+	for id := range r.leasesByUser[userID] {
+		if r.leases[id].bucket == bucket {
+			held++
+		}
+	}
+	return held
 }
 
 // addLeaseLocked inserts lease under a fresh id and populates every reverse

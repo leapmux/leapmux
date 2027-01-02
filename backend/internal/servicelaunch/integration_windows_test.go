@@ -32,7 +32,7 @@ func nativeIntegrationManager(_ *testing.T, fixture servicefixture.Account, bina
 	service := newWindowsServiceManager()
 	service.credential = provider
 	service.elevate = elevate
-	task := newWindowsTaskManager(provider)
+	task := newWindowsTaskManager()
 	task.elevate = elevate
 	return &windowsAdapter{task: task, service: service}
 }

@@ -102,6 +102,9 @@ SELECT sqlc.embed(f), sqlc.embed(r),
     s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size,
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
     p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height,
+    cp.capture_kind AS computer_capture_kind, cp.computer_tab_id, cp.display_id, cp.app_name, cp.window_title,
+    cp.element_label AS computer_element_label, cp.captured_at_unix_ms AS computer_captured_at_unix_ms,
+    cp.image_width AS computer_image_width, cp.image_height AS computer_image_height,
     CAST(CASE
         WHEN CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 THEN f.revision_count
         ELSE (
@@ -124,6 +127,7 @@ JOIN artifact_revisions AS r ON r.id = CASE
 END
 JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
 LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = s.id
+LEFT JOIN artifact_snapshot_computer_provenance AS cp ON cp.snapshot_id = s.id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND f.parent_group_id IS NOT NULL
     AND f.root_group_id IN (sqlc.slice('root_group_ids'))
 ORDER BY f.root_group_id, f.group_sort_order, f.id;

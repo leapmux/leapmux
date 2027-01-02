@@ -64,6 +64,10 @@
     "TAB_TYPE_SEARCH": {
       "wireToken": "search",
       "parseAliases": []
+    },
+    "TAB_TYPE_COMPUTER": {
+      "wireToken": "computer",
+      "parseAliases": []
     }
   }
 }

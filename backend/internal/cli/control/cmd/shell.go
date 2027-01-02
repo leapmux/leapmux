@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/coder/quartz"
@@ -397,6 +398,15 @@ func closeShellTabBestEffort(c control.Peer, workspaceID, terminalID string, cal
 		return
 	}
 	lc := &layoutCall{ctx: closeCtx, c: c, bs: bs}
+	// The shell ended, but its close also closes the tabs that it opened. Only the use of a
+	// Computer tab keeps them open: its session ends with the tab, and a Browser tab opens again.
+	computers := slices.DeleteFunc(slices.Clone(topology.ordinary), func(tab layoutTabRef) bool {
+		return tab.TabType != leapmuxv1.TabType_TAB_TYPE_COMPUTER
+	})
+	if _, err := guardBulkCloseTabsWithOptions(nil, lc, computers, bulkCloseGuardOptions{allowBusy: true}); err != nil {
+		writeShellCloseWarning(errOut, terminalID, err)
+		return
+	}
 	if err := lc.submitCloseCommand(topology.closeTabsCommand(), topology.all()); err != nil {
 		writeShellCloseWarning(errOut, terminalID, err)
 		return

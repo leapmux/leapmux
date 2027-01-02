@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/mediarecord"
 )
 
 func TestBrowserProfileLifecycle(t *testing.T) {
@@ -335,7 +336,11 @@ func TestBrowserProfileProtectionsRefusals(t *testing.T) {
 	requireBrowserCode(t, callBrowser(t, d, localAgent, cdpProc, browserRequest(cdpProc, tabID)), codes.PermissionDenied, "handed back")
 
 	// Runtime NavigateUrl refusal on a profile-backed tab through the real browser.Manager URL validator (no live Chromium needed).
-	realMgr := browser.NewManager(browser.ManagerConfig{Locate: browser.LocateConfig{DataDir: svc.DataDir}})
+	realMgr, err := browser.NewManager(browser.ManagerConfig{
+		Locate:   browser.LocateConfig{DataDir: svc.DataDir},
+		Recorder: mediarecord.NewRecorder(mediarecord.Config{}),
+	})
+	require.NoError(t, err)
 	t.Cleanup(func() { realMgr.Shutdown(0) })
 	svc.SetBrowserManager(realMgr)
 	for _, badURL := range []string{

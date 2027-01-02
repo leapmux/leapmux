@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -345,6 +347,29 @@ func TestArtifactPublicationPreservesPerRevisionWorkingDirAndDigestParity(t *tes
 	}
 }
 
+// The Worker compares a repeated request with the stored digest, so the digest of a
+// request must not change.
+func TestArtifactCaptureDigestKeepsItsValue(t *testing.T) {
+	t.Parallel()
+	request := &leapmuxv1.PublishArtifactRequest{
+		Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, MediaType: "image/png", FileName: "shot.png", Title: "Shot", Summary: "A shot",
+		Base:            &leapmuxv1.ArtifactAddress{Ref: &leapmuxv1.ArtifactRef{ArtifactId: "artifact"}},
+		BrowserCapture:  &leapmuxv1.ArtifactBrowserCapture{Capture: &leapmuxv1.ArtifactBrowserCapture_PickId{PickId: "pick"}},
+		ComputerCapture: &leapmuxv1.ArtifactComputerCapture{TabId: "tab", Capture: &leapmuxv1.ArtifactComputerCapture_Screenshot{Screenshot: &leapmuxv1.ComputerScreenshotQuery{}}},
+	}
+	for tag, tc := range map[string]struct {
+		capture proto.Message
+		want    string
+	}{
+		"browser_capture:v1":  {request.GetBrowserCapture(), "f83db334eeeff40d918cf023b7b9f48d3f953a5c5fa5c8664c9045fb56853d8a"},
+		"computer_capture:v1": {request.GetComputerCapture(), "48832e8cb2df6a5f5b4494a61175f91b0ba3120debe14be238e05a920e0d1aa1"},
+	} {
+		digest, err := artifactCaptureDigest(request, "/work", tag, tc.capture)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, hex.EncodeToString(digest), tag)
+	}
+}
+
 func TestArtifactBrowserCaptureDigestCoversPlacement(t *testing.T) {
 	t.Parallel()
 	request := &leapmuxv1.PublishArtifactRequest{
@@ -352,7 +377,7 @@ func TestArtifactBrowserCaptureDigestCoversPlacement(t *testing.T) {
 			Capture: &leapmuxv1.ArtifactBrowserCapture_PickId{PickId: "pick"},
 		},
 	}
-	original, err := artifactBrowserCaptureDigest(request, "/work")
+	original, err := artifactCaptureDigest(request, "/work", "browser_capture:v1", request.GetBrowserCapture())
 	require.NoError(t, err)
 	for name, change := range map[string]func(*leapmuxv1.PublishArtifactRequest){
 		"fork":  func(r *leapmuxv1.PublishArtifactRequest) { r.Fork = true },
@@ -362,10 +387,23 @@ func TestArtifactBrowserCaptureDigestCoversPlacement(t *testing.T) {
 	} {
 		changed := proto.CloneOf(request)
 		change(changed)
-		digest, err := artifactBrowserCaptureDigest(changed, "/work")
+		digest, err := artifactCaptureDigest(changed, "/work", "browser_capture:v1", changed.GetBrowserCapture())
 		require.NoError(t, err)
 		assert.NotEqual(t, original, digest, name)
 	}
+}
+
+func TestPublishArtifactRefusesTwoCapturesInOneRequest(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, agentCaller, _ := artifactPublicationFixture(t)
+	for name, caller := range map[string]channel.Caller{"the user": artifactTestCaller(t, svc), "an agent": agentCaller} {
+		refusal := requireRejection(t, callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
+			RequestId: "two-captures", ComputerCapture: screenshotCapture(),
+			BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{Capture: &leapmuxv1.ArtifactBrowserCapture_PickId{PickId: "pick"}},
+		}, nil), codes.InvalidArgument)
+		assert.Contains(t, refusal.message, "mutually exclusive", name)
+	}
+	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 0})
 }
 
 func TestArtifactPublicationRefusesAnArchivedTurn(t *testing.T) {
@@ -658,8 +696,11 @@ func TestPublishArtifactBrowserCaptureHappyPathsAndIdempotency(t *testing.T) {
 	fs.picks = []*leapmuxv1.BrowserPick{
 		{PickId: "pick-1", PageId: "p1", Url: "http://localhost:5173/settings?x=1", Role: "button", Name: "Save", Ref: "e12", CropPng: pngBytes, TimeUnixMs: 1765110000000},
 	}
-	fs.recordingFrames = map[string][]*leapmuxv1.BrowserRecordedFrame{
-		"rec-1": {{Index: 0, TimeUnixMs: 1765110001000, Jpeg: jpegBytes}},
+	fs.recordingFrames = map[string][]*leapmuxv1.MediaRecordedStill{
+		"rec-1": {{Index: 0, OffsetMs: 0, TimeUnixMs: 1765110001000, MediaType: "image/jpeg", Image: jpegBytes}},
+	}
+	fs.recordingClips = map[string][]byte{
+		"rec-clip": []byte("ftypisommoov"),
 	}
 
 	const pubProc = leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
@@ -803,7 +844,7 @@ func TestPublishArtifactBrowserCaptureHappyPathsAndIdempotency(t *testing.T) {
 		RequestId: "frame-1",
 		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
 			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
-			Capture: &leapmuxv1.ArtifactBrowserCapture_RecordingFrame{RecordingFrame: &leapmuxv1.BrowserRecordingFrameQuery{RecordingId: "rec-1", FrameIndex: 0}},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_RecordingFrame{RecordingFrame: stillAt("rec-1", 0)},
 		},
 	}, &frameView)
 	assert.Equal(t, "image/jpeg", frameView.GetRevision().GetMediaType())
@@ -946,6 +987,21 @@ func TestPublishArtifactBrowserCaptureNegativeSecurityAndErrorMapping(t *testing
 
 	seedBrowserTabForArtifactTest(t, svc, svc.RegisteredBy(), "b-live", agentCaller.SourceTabID, t.TempDir(), false)
 	seedBrowserTabForArtifactTest(t, svc, svc.RegisteredBy(), "b-arch", agentCaller.SourceTabID, t.TempDir(), true)
+
+	// A recording frame needs a selection, because the first picture is rarely the wanted one.
+	for message, query := range map[string]*leapmuxv1.MediaRecordingFrameQuery{
+		"requires still_index or offset_ms": {RecordingId: "rec-1"},
+		"must not be negative":              {RecordingId: "rec-1", Frame: &leapmuxv1.MediaRecordingFrameQuery_OffsetMs{OffsetMs: -1}},
+	} {
+		refused := callArtifactRPC(t, dispatcher, agentCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+			RequestId: "no-selection",
+			BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+				Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+				Capture: &leapmuxv1.ArtifactBrowserCapture_RecordingFrame{RecordingFrame: query},
+			},
+		}, nil)
+		assert.Contains(t, requireRejection(t, refused, codes.InvalidArgument).message, message)
+	}
 
 	// 2. Missing SCOPE_BROWSER_READ -> PermissionDenied; missing SCOPE_ARTIFACT_WRITE -> PermissionDenied.
 	noReadScope := channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE))
@@ -1149,7 +1205,7 @@ func TestPublishArtifactBrowserCaptureNegativeSecurityAndErrorMapping(t *testing
 
 	// 6b. Mid-flight workspace archive cancels in-flight browser capture with FailedPrecondition (not Canceled).
 	fs.onScreenshot = func(capCtx context.Context, _ string, _ *leapmuxv1.BrowserScreenshotQuery, _ browser.Actor) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error) {
-		svc.browserTabs.cancelUses(svc.RegisteredBy(), "b-live", errBrowserArchived, func(use *browserUse) bool {
+		svc.browserTabs.cancelUses(svc.RegisteredBy(), "b-live", errBrowserArchived, func(use *tabUse) bool {
 			return use.cancelOnArchive
 		})
 		<-capCtx.Done()
@@ -1339,20 +1395,20 @@ func TestPublishArtifactDiagnosticReportAndViewportMatrix(t *testing.T) {
 		matrixView.GetRevision().GetProvenance().GetBrowser().GetCaptureKind())
 }
 
-func TestBrowserCaptureKindTokenCoversEveryEnumValue(t *testing.T) {
+func TestCaptureKindTokenCoversEveryEnumValue(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "", browserCaptureKindToken(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_UNSPECIFIED))
-	seen := make(map[string]leapmuxv1.ArtifactBrowserCaptureKind)
-	for num := range leapmuxv1.ArtifactBrowserCaptureKind_name {
-		kind := leapmuxv1.ArtifactBrowserCaptureKind(num)
-		if kind == leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_UNSPECIFIED {
-			continue
+	tokens := func(kind protoreflect.Enum) []string {
+		var tokens []string
+		values := kind.Descriptor().Values()
+		for i := range values.Len() {
+			tokens = append(tokens, captureKindToken(kind.Type().New(values.Get(i).Number())))
 		}
-		tok := browserCaptureKindToken(kind)
-		require.NotEmpty(t, tok, "missing token for %v", kind)
-		assert.NotContains(t, seen, tok, "duplicate token %q for %v and %v", tok, seen[tok], kind)
-		seen[tok] = kind
+		return append(tokens, captureKindToken(kind.Type().New(99)))
 	}
+	assert.Equal(t, []string{"", "screenshot", "download", "pick_crop", "recording_frame", "diagnostic_report", "viewport_matrix", "recording_clip", ""},
+		tokens(leapmuxv1.ArtifactBrowserCaptureKind(0)))
+	assert.Equal(t, []string{"", "screenshot", "pick_crop", "recording_frame", "recording_clip", ""},
+		tokens(leapmuxv1.ArtifactComputerCaptureKind(0)))
 }
 
 func TestSendPayloadCreationError_ContextErrorsDoNotSayArtifact(t *testing.T) {
@@ -1484,8 +1540,8 @@ func TestPublishArtifactBrowserCapture_PrevalidatesBaseAndPersistsImageDimension
 	fs.picks = []*leapmuxv1.BrowserPick{
 		{PickId: "pick-dims", PageId: "p1", Url: "http://localhost:5173/dashboard", Role: "button", Name: "Go", CropPng: pngBytes, TimeUnixMs: 1765110000000},
 	}
-	fs.recordingFrames = map[string][]*leapmuxv1.BrowserRecordedFrame{
-		"rec-dims": {{Index: 0, TimeUnixMs: 1765110000000, Jpeg: jpegBytes}},
+	fs.recordingFrames = map[string][]*leapmuxv1.MediaRecordedStill{
+		"rec-dims": {{Index: 0, OffsetMs: 0, TimeUnixMs: 1765110000000, MediaType: "image/jpeg", Image: jpegBytes}},
 	}
 
 	const pubProc = leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
@@ -1520,12 +1576,50 @@ func TestPublishArtifactBrowserCapture_PrevalidatesBaseAndPersistsImageDimension
 		RequestId: "dims-frame-1",
 		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
 			Target:  &leapmuxv1.BrowserTarget{TabId: "b-preval"},
-			Capture: &leapmuxv1.ArtifactBrowserCapture_RecordingFrame{RecordingFrame: &leapmuxv1.BrowserRecordingFrameQuery{RecordingId: "rec-dims", FrameIndex: 0}},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_RecordingFrame{RecordingFrame: stillAt("rec-dims", 0)},
 		},
 	}, &frameView)
 	require.Empty(t, w.errors)
 	assert.Equal(t, int32(36), frameView.GetRevision().GetProvenance().GetBrowser().GetImageWidth())
 	assert.Equal(t, int32(18), frameView.GetRevision().GetProvenance().GetBrowser().GetImageHeight())
+
+	// 1b. Publish RecordingClip succeeds for FMP4 recordings and returns FailedPrecondition on MJPEG.
+	fs.recordingClips = map[string][]byte{"rec-fmp4": []byte("ftypisommoov")}
+	var clipView leapmuxv1.ArtifactRevisionView
+	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "clip-fmp4-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target: &leapmuxv1.BrowserTarget{TabId: "b-preval"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_RecordingClip{
+				RecordingClip: &leapmuxv1.MediaRecordingClipQuery{
+					RecordingId:   "rec-fmp4",
+					StartOffsetMs: 300,
+					EndOffsetMs:   2000,
+				},
+			},
+		},
+	}, &clipView)
+	require.Empty(t, w.errors)
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, clipView.GetRevision().GetKind())
+	assert.Equal(t, "video/mp4", clipView.GetRevision().GetMediaType())
+	assert.Equal(t, leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_RECORDING_CLIP, clipView.GetRevision().GetProvenance().GetBrowser().GetCaptureKind())
+	assert.EqualValues(t, fakeRecordingStart+300, clipView.GetRevision().GetProvenance().GetBrowser().GetCapturedAtUnixMs(), "the time of the clip, and not of its publication")
+
+	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "clip-mjpeg-fail",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target: &leapmuxv1.BrowserTarget{TabId: "b-preval"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_RecordingClip{
+				RecordingClip: &leapmuxv1.MediaRecordingClipQuery{
+					RecordingId:   "rec-mjpeg",
+					StartOffsetMs: 0,
+					EndOffsetMs:   2000,
+				},
+			},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.FailedPrecondition, w.errors[0].code)
 
 	// Advance shotV1 to v2 so shotV1 becomes a stale base.
 	var shotV2 leapmuxv1.ArtifactRevisionView
@@ -1684,6 +1778,137 @@ func TestPublishArtifact_OptionalBrowserProvenanceAndCrossWorkerCaptureRPCs(t *t
 		},
 		BrowserProvenance: &leapmuxv1.ArtifactBrowserProvenance{
 			CaptureKind: leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT,
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, w.errors[0].code)
+}
+
+func TestPublishArtifactComputerProvenanceAndMutualExclusion(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _, _ := artifactPublicationFixture(t)
+	pubProc := leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+
+	directWithComp := channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(
+		leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE,
+		leapmuxv1.Scope_SCOPE_ARTIFACT_READ,
+		leapmuxv1.Scope_SCOPE_BROWSER_READ,
+		leapmuxv1.Scope_SCOPE_COMPUTER_READ,
+	))
+	directWithComp.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	directNoComp := channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(
+		leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE,
+		leapmuxv1.Scope_SCOPE_ARTIFACT_READ,
+	))
+	directNoComp.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	registerTestComputerTab(t, svc, "comp-tab-1", "")
+
+	// 1. Computer provenance persists via artifact_snapshot_computer_provenance and roundtrips cleanly.
+	var pngBuf bytes.Buffer
+	require.NoError(t, png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 1, 1))))
+	var compView leapmuxv1.ArtifactRevisionView
+	w := callArtifactRPC(t, dispatcher, directWithComp, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "comp-prov-1",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE,
+		MediaType: "image/png",
+		Title:     "Desktop Screenshot",
+		Source:    pngBuf.Bytes(),
+		ComputerProvenance: &leapmuxv1.ArtifactComputerProvenance{
+			CaptureKind:      leapmuxv1.ArtifactComputerCaptureKind_ARTIFACT_COMPUTER_CAPTURE_KIND_SCREENSHOT,
+			TabId:            "comp-tab-1",
+			DisplayId:        "disp-1",
+			AppName:          "Terminal",
+			WindowTitle:      "zsh — workspace",
+			ElementLabel:     "Run Button",
+			CapturedAtUnixMs: 1700000000000,
+			ImageWidth:       1280,
+			ImageHeight:      720,
+		},
+	}, &compView)
+	require.Empty(t, w.errors)
+	gotComp := compView.GetRevision().GetProvenance().GetComputer()
+	require.NotNil(t, gotComp)
+	assert.Equal(t, leapmuxv1.ArtifactComputerCaptureKind_ARTIFACT_COMPUTER_CAPTURE_KIND_SCREENSHOT, gotComp.GetCaptureKind())
+	assert.Equal(t, "comp-tab-1", gotComp.GetTabId())
+	assert.Equal(t, "disp-1", gotComp.GetDisplayId())
+	assert.Equal(t, "Terminal", gotComp.GetAppName())
+	assert.Equal(t, "zsh — workspace", gotComp.GetWindowTitle())
+	assert.Equal(t, "Run Button", gotComp.GetElementLabel())
+	assert.Equal(t, int32(1280), gotComp.GetImageWidth())
+	assert.Equal(t, int32(720), gotComp.GetImageHeight())
+
+	// 2. JSON projection emits kind:"computer" with displayId/appName/windowTitle.
+	jsonProv := artifactPublicationProvenanceFromProto(compView.GetRevision().GetProvenance())
+	require.NotNil(t, jsonProv)
+	assert.Equal(t, "computer", jsonProv.Kind)
+	assert.Equal(t, "disp-1", jsonProv.DisplayID)
+	assert.Equal(t, "Terminal", jsonProv.AppName)
+	assert.Equal(t, "zsh — workspace", jsonProv.WindowTitle)
+
+	// 3. Domain-tagged digest separates browser_provenance:v1 from computer_provenance:v1.
+	browserReq := &leapmuxv1.PublishArtifactRequest{
+		RequestId: "digest-sep",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE,
+		Title:     "Same",
+		Source:    []byte("img"),
+		BrowserProvenance: &leapmuxv1.ArtifactBrowserProvenance{
+			CaptureKind: leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_SCREENSHOT,
+			TabId:       "t1",
+		},
+	}
+	computerReq := &leapmuxv1.PublishArtifactRequest{
+		RequestId: "digest-sep",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE,
+		Title:     "Same",
+		Source:    []byte("img"),
+		ComputerProvenance: &leapmuxv1.ArtifactComputerProvenance{
+			CaptureKind: leapmuxv1.ArtifactComputerCaptureKind_ARTIFACT_COMPUTER_CAPTURE_KIND_SCREENSHOT,
+			TabId:       "t1",
+		},
+	}
+	dBrowser, err := artifactPublicationDigest(browserReq, leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, "shot.png", "", "", []byte("img"))
+	require.NoError(t, err)
+	dComputer, err := artifactPublicationDigest(computerReq, leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, "shot.png", "", "", []byte("img"))
+	require.NoError(t, err)
+	assert.NotEqual(t, dBrowser, dComputer)
+
+	// 4. Missing SCOPE_COMPUTER_READ is rejected with PermissionDenied (COMPUTER domain).
+	w = callArtifactRPC(t, dispatcher, directNoComp, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "comp-prov-noscope",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE,
+		Title:     "Denied",
+		Source:    []byte("img"),
+		ComputerProvenance: &leapmuxv1.ArtifactComputerProvenance{
+			CaptureKind: leapmuxv1.ArtifactComputerCaptureKind_ARTIFACT_COMPUTER_CAPTURE_KIND_SCREENSHOT,
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, w.errors[0].code)
+	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_COMPUTER, w.errors[0].domain)
+
+	// 5. Mutual-exclusion: browser_provenance + computer_provenance is rejected.
+	w = callArtifactRPC(t, dispatcher, directWithComp, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "comp-prov-both",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE,
+		Title:     "Both",
+		Source:    []byte("img"),
+		BrowserProvenance: &leapmuxv1.ArtifactBrowserProvenance{
+			CaptureKind: leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_SCREENSHOT,
+		},
+		ComputerProvenance: &leapmuxv1.ArtifactComputerProvenance{
+			CaptureKind: leapmuxv1.ArtifactComputerCaptureKind_ARTIFACT_COMPUTER_CAPTURE_KIND_SCREENSHOT,
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, w.errors[0].code)
+
+	// 6. Mutual-exclusion: computer_capture + source is rejected.
+	w = callArtifactRPC(t, dispatcher, directWithComp, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "comp-cap-and-src",
+		Source:    []byte("img"),
+		ComputerCapture: &leapmuxv1.ArtifactComputerCapture{
+			TabId:   "comp-tab-1",
+			Capture: &leapmuxv1.ArtifactComputerCapture_Screenshot{Screenshot: &leapmuxv1.ComputerScreenshotQuery{}},
 		},
 	}, nil)
 	require.Len(t, w.errors, 1)

@@ -37,6 +37,9 @@ func defaultCLIRunners() cliRunners {
 }
 
 func main() {
+	if runFileAccessProbe() {
+		return
+	}
 	launch := takeWorkerLaunch()
 	if len(os.Args) > 1 && os.Args[1] == "--worker-preflight" {
 		if err := runWorkerPreflight(os.Args[2:], os.Stdout); err != nil {

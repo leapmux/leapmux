@@ -45,6 +45,7 @@ func TestFailoverRecoversFromDurablePhases(t *testing.T) {
 
 			first, dispatcher := newRecoveryService(t, cfg)
 			seedFailoverSource(t, hub, first, directory, nil)
+			seedFailoverComputer(t, first, "phase-tab", failoverFixtureSource, failoverFixtureSource)
 			first.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
 				first.Agents.PutAgentForTest(opts.AgentID, agenttest.NewRunningAgent("replacement-session"))
 				return nil, nil
@@ -73,6 +74,11 @@ func TestFailoverRecoversFromDurablePhases(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, scenario.phase, before.State)
 			assert.Equal(t, scenario.savedTransfer, len(before.ResponsePayload) != 0)
+			expectedBinding := failoverFixtureSource
+			if scenario.savedTransfer {
+				expectedBinding = before.NewAgentID
+			}
+			assertFailoverComputer(t, first, "phase-tab", expectedBinding, expectedBinding)
 			assert.Len(t, hub.tabs(t), 1)
 			if scenario.phase == failoverReplaced {
 				assert.Contains(t, hub.tabs(t), before.NewAgentID)
@@ -96,6 +102,7 @@ func TestFailoverRecoversFromDurablePhases(t *testing.T) {
 				wantAgent, wantClosed, wantPhase = failoverFixtureSource, before.NewAgentID, failoverRolledBack
 			}
 			assert.Equal(t, wantPhase, final.State)
+			assertFailoverComputer(t, resumed, "phase-tab", wantAgent, wantAgent)
 			assert.Len(t, hub.tabs(t), 1)
 			assert.Contains(t, hub.tabs(t), wantAgent)
 			closed, err := resumed.Queries.GetAgentByID(t.Context(), wantClosed)

@@ -93,6 +93,7 @@ func (svc *Service) renameDisplayName(ctx context.Context, name, clientID string
 	}
 	svc.setDisplayName(cleaned)
 	svc.publishWorkerIdentityLocked(clientID, clientSeq)
+	svc.publishComputerTitles()
 	return cleaned, nil
 }
 

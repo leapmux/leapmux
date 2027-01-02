@@ -206,6 +206,7 @@ func TestWorkerSetupChannelLogsMetadataAndDiagnosticErrors(t *testing.T) {
 	opened := manager.HandleOpen(&pb.ChannelOpenRequest{
 		ChannelId: channelID, UserId: "user-1", HandshakePayload: first,
 		MaxMessageSize: uint64(contracts.MaxMessageSize), GrantedScopes: testChannelGrant,
+		ChannelClass: pb.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	require.Empty(t, opened.GetError())
 	initiator, err := handshake.Finish(opened.GetHandshakePayload())

@@ -544,8 +544,13 @@ func TestLifecycleCommandHelpIdentifiesTheCommand(t *testing.T) {
 		t.Run(tc.mode+" "+tc.verb, func(t *testing.T) {
 			result := invokeLifecycleCLI(t, t.TempDir(), tc.mode, tc.verb, "--help")
 			require.Equal(t, 0, result.exitCode, result.stderr)
-			header := lifecycleSummary(tc.mode, tc.verb) + "\n\nUsage:\n  leapmux daemon " + tc.mode + " " + tc.verb + " [flags]\n"
-			assert.True(t, strings.HasPrefix(result.stdout, header), result.stdout)
+			intro := lifecycleSummary(tc.mode, tc.verb)
+			if tc.mode != "hub" && (tc.verb == "start" || tc.verb == "enable") {
+				intro += ".\n\nOn macOS,"
+				assert.Contains(t, result.stdout, "Full Disk Access")
+			}
+			assert.True(t, strings.HasPrefix(result.stdout, intro), result.stdout)
+			assert.Contains(t, result.stdout, "\n\nUsage:\n  leapmux daemon "+tc.mode+" "+tc.verb+" [flags]\n")
 			assert.Contains(t, result.stdout, "  --data-dir string")
 			for _, text := range tc.absent {
 				assert.NotContains(t, result.stdout, text)
@@ -616,7 +621,7 @@ func TestModeCommandListsEachCommandOnce(t *testing.T) {
 		}
 		want := slices.Clone(lifecycleVerbs)
 		if mode == "worker" {
-			want = append(want, "register", "deregister", "cross-worker-pins", "browser")
+			want = append(want, "register", "deregister", "cross-worker-pins", "browser", "computer")
 		}
 		assert.Equal(t, want, names)
 		for _, command := range group.Commands()[:len(lifecycleVerbs)] {
@@ -747,4 +752,17 @@ func TestModeDependenciesFallbacks(t *testing.T) {
 		assert.Equal(t, "worker", gotMode)
 		assert.True(t, deps.interactive())
 	})
+}
+
+func TestStartupHelpExplainsWindowsLoginInTheSharedCommandReference(t *testing.T) {
+	t.Parallel()
+	for _, verb := range []string{"enable", "start", "restart"} {
+		flags := pflag.NewFlagSet(verb, pflag.ContinueOnError)
+		_, err := registerLifecycleFlags("worker", verb, flags)
+		require.NoError(t, err)
+		help := flags.Lookup("startup").Usage
+		assert.Contains(t, help, "Windows")
+		assert.Contains(t, help, "without a password")
+		assert.Contains(t, help, "without a desktop")
+	}
 }

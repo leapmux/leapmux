@@ -751,6 +751,14 @@ message WorkerIdentity {
   string registered_by_username = 2;
   // Stable identity of the registering Hub, independent of its address.
   string hub_authority_id = 3;
+  // Hub-issued connection ID for this control stream; presented on /ws/worker-media
+  // so the media socket attaches strictly to this active Conn and never races a replacement.
+  uint64 worker_conn_id = 4;
+}
+
+// First frame sent by Worker on /ws/worker-media immediately after WebSocket upgrade.
+message WorkerMediaHello {
+  uint64 worker_conn_id = 1;
 }
 
 // --- Notification messages (used in bidi stream) ---

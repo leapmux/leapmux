@@ -796,7 +796,9 @@ func (s *Session) ProvideFiles(ctx context.Context, req *leapmuxv1.ProvideBrowse
 	if err != nil {
 		return err
 	}
-	s.actionMu.Lock()
+	if err := s.actionMu.Lock(ctx); err != nil {
+		return context.Cause(ctx)
+	}
 	defer s.actionMu.Unlock()
 	s.mu.Lock()
 	if s.controller != leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {

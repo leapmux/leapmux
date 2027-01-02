@@ -21,12 +21,12 @@ func TestTaskSnapshotRequiresPrivateAccess(t *testing.T) {
 	spec, err := LaunchSpecFromService(testSpec())
 	require.NoError(t, err)
 	spec.AccountID = "S-1-5-21-1001"
-	data, err := taskDefinitionXML(spec, strings.Join(spec.RunArguments(), " "))
+	data, err := taskDefinitionXML(spec, strings.Join(taskArguments(spec, spec.RunArguments()), " "))
 	require.NoError(t, err)
 	var snapshot windowsTaskSnapshot
 	require.NoError(t, xml.Unmarshal(data, &snapshot.Definition))
 	snapshot.Enabled = true
-	snapshot.Identity = windowsTaskIdentity{Arguments: spec.RunArguments(), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}
+	snapshot.Identity = windowsTaskIdentity{Arguments: taskArguments(spec, spec.RunArguments()), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}
 	snapshot.Access = installedTaskAccess(spec.AccountID)
 	require.True(t, snapshot.matches(spec))
 	snapshot.Access.Entries = append(snapshot.Access.Entries, windowsTaskAccessEntry{SID: "S-1-1-0", Mask: windowsTaskFullAccess})

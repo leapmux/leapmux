@@ -127,7 +127,7 @@ func TestBrowserUpload_OutsideATabRefusesARelativePath(t *testing.T) {
 	h := startBrowserHub(t, w)
 
 	f := runControl(t, "browser", "upload", "e11", "fixture.png", "--tab", testBrowserTabID, "--hub", h.url).requireFailure(t, cli.CodeUsage)
-	assert.Equal(t, `"fixture.png" is not an absolute path`, f.Message)
+	assert.Equal(t, "a path is not absolute", f.Message)
 	assert.Empty(t, w.methods())
 }
 

@@ -162,7 +162,7 @@ func browserWaitRequest(inv *cli.Invocation) (*leapmuxv1.WaitForBrowserRequest, 
 	case "--load":
 		state, ok := browserLoadStates[stringFlag(inv, "load")]
 		if !ok {
-			return nil, 0, cli.Usagef("--load must be one of dom, load, idle; got %q", stringFlag(inv, "load"))
+			return nil, 0, cli.Usagef("--load must be one of dom, load, idle")
 		}
 		req.Condition = &leapmuxv1.WaitForBrowserRequest_Load{Load: state}
 	case "--agent-control":

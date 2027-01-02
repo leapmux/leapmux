@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -92,7 +93,7 @@ func browserRequest(method, tabID string) proto.Message {
 	case leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure:
 		return &leapmuxv1.ListBrowserDevServersRequest{}
 	case leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure:
-		return &leapmuxv1.ReadBrowserRecordingRequest{TabId: tabID, RecordingId: "recording1"}
+		return &leapmuxv1.ReadBrowserRecordingRequest{TabId: tabID, Read: readStills("recording1")}
 	case leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure:
 		return &leapmuxv1.ReadBrowserDownloadRequest{TabId: tabID, DownloadId: "download1"}
 	case leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure:
@@ -510,7 +511,7 @@ func TestBrowserWatchStream(t *testing.T) {
 		t.Fatal("OnClientFrame blocked on an undecodable frame")
 	}
 
-	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 1, PageId: "p1", Jpeg: []byte{0xff, 0xd8}}
+	viewer.frames <- testWatchMediaFrame(1, "p1", []byte{0xff, 0xd8})
 	eventuallyTrue(t, "the frame", func() bool {
 		w.mu.Lock()
 		defer w.mu.Unlock()
@@ -523,7 +524,7 @@ func TestBrowserWatchStream(t *testing.T) {
 		return false
 	})
 
-	resize, err := proto.Marshal(&leapmuxv1.WatchBrowserRequest{TabId: "b-watch", View: &leapmuxv1.BrowserViewSize{Width: 1024, Height: 700, DevicePixelRatio: 2}, AckFrameSeq: 1})
+	resize, err := proto.Marshal(&leapmuxv1.WatchBrowserRequest{TabId: "b-watch", View: &leapmuxv1.BrowserViewSize{Width: 1024, Height: 700, DevicePixelRatio: 2}, Feedback: &leapmuxv1.MediaFeedback{LastDecodedSeq: 1}})
 	require.NoError(t, err)
 	w.deliverStreamRequest(resize, false)
 	eventuallyTrue(t, "the resize", func() bool {
@@ -1227,6 +1228,22 @@ func watchViewer(t *testing.T, w *testResponseWriter, fake *fakeBrowserManager, 
 	return viewer
 }
 
+func testWatchMediaFrame(seq uint64, pageID string, data []byte) *leapmuxv1.BrowserMediaFrame {
+	return &leapmuxv1.BrowserMediaFrame{
+		PageId: pageID,
+		Packet: &leapmuxv1.MediaPacket{
+			Packet: &leapmuxv1.MediaPacket_Video{
+				Video: &leapmuxv1.MediaVideoFrame{
+					Seq:      seq,
+					Codec:    leapmuxv1.MediaCodec_MEDIA_CODEC_JPEG,
+					Keyframe: true,
+					Data:     data,
+				},
+			},
+		},
+	}
+}
+
 // streamedFrameSeqs lists the sequence numbers of the frames that a watch
 // sent, in their order.
 func streamedFrameSeqs(t *testing.T, w *testResponseWriter) []uint64 {
@@ -1235,7 +1252,7 @@ func streamedFrameSeqs(t *testing.T, w *testResponseWriter) []uint64 {
 	for _, m := range w.streamsSnapshot() {
 		var event leapmuxv1.BrowserEvent
 		if m.GetPayload() != nil && proto.Unmarshal(m.GetPayload(), &event) == nil && event.GetFrame() != nil {
-			seqs = append(seqs, event.GetFrame().GetSeq())
+			seqs = append(seqs, browser.FrameSeq(event.GetFrame()))
 		}
 	}
 	return seqs
@@ -1318,8 +1335,8 @@ func TestBrowserWatchDropsAFrameLargerThanTheChannelBudget(t *testing.T) {
 	done := startBrowserWatch(t, d, &budgetedWatchWriter{testResponseWriter: w, budget: 1024}, "b-budget")
 	viewer := watchViewer(t, w, fake, "b-budget")
 
-	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 1, PageId: "p1", Jpeg: make([]byte, 2048)}
-	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 2, PageId: "p1", Jpeg: []byte{0xff, 0xd8}}
+	viewer.frames <- testWatchMediaFrame(1, "p1", make([]byte, 2048))
+	viewer.frames <- testWatchMediaFrame(2, "p1", []byte{0xff, 0xd8})
 	eventuallyTrue(t, "the frame that fits", func() bool { return len(streamedFrameSeqs(t, w)) > 0 })
 	assert.Equal(t, []uint64{2}, streamedFrameSeqs(t, w), "only the frame that fits is sent")
 	_, acks, _ := viewer.snapshot()
@@ -1327,6 +1344,138 @@ func TestBrowserWatchDropsAFrameLargerThanTheChannelBudget(t *testing.T) {
 
 	w.deliverStreamRequest(nil, true)
 	awaitWatchEnd(t, done)
+}
+
+// heldFrameWriter is a test writer that holds the send of its first frame until
+// release closes, so the stream goroutine reads no client message meanwhile.
+type heldFrameWriter struct {
+	*testResponseWriter
+	hold    sync.Once
+	held    chan struct{}
+	release chan struct{}
+}
+
+func newHeldFrameWriter() *heldFrameWriter {
+	return &heldFrameWriter{testResponseWriter: newTestWriter(), held: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (w *heldFrameWriter) SendStream(ctx context.Context, message *leapmuxv1.InnerStreamMessage) error {
+	var event leapmuxv1.BrowserEvent
+	if proto.Unmarshal(message.GetPayload(), &event) == nil && event.GetFrame() != nil {
+		w.hold.Do(func() {
+			close(w.held)
+			<-w.release
+		})
+	}
+	return w.testResponseWriter.SendStream(ctx, message)
+}
+
+// A viewer sends a keyframe request and a changed configuration once. A newer
+// report must not remove them while the stream has not read them.
+func TestBrowserWatchKeepsAnUnreadKeyframeRequestAndConfiguration(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	const tabID = "b-unread-report"
+	registerStoredBrowserTab(t, svc, tabID, "")
+	w := newHeldFrameWriter()
+	done := startBrowserWatch(t, d, w, tabID)
+	defer func() {
+		w.deliverStreamRequest(nil, true)
+		awaitWatchEnd(t, done)
+	}()
+	release := sync.OnceFunc(func() { close(w.release) })
+	defer release()
+	viewer := watchViewer(t, w.testResponseWriter, fake, tabID)
+	viewer.frames <- testWatchMediaFrame(1, "p1", []byte{0xff, 0xd8})
+	testutil.Receive(t, w.held, "the stream to send the frame")
+
+	config := &leapmuxv1.MediaStreamConfig{SupportedCodecs: []leapmuxv1.MediaCodec{leapmuxv1.MediaCodec_MEDIA_CODEC_JPEG}}
+	for _, update := range []*leapmuxv1.WatchBrowserRequest{
+		{Config: config, Feedback: &leapmuxv1.MediaFeedback{RequestKeyframe: true, DecodeQueueDepth: 3}},
+		{Feedback: &leapmuxv1.MediaFeedback{LastDecodedSeq: 1, DecodeQueueDepth: 1}},
+	} {
+		payload, err := proto.Marshal(update)
+		require.NoError(t, err)
+		w.deliverStreamRequest(payload, false)
+	}
+	release()
+
+	eventuallyTrue(t, "the acknowledgement", func() bool {
+		_, acks, _ := viewer.snapshot()
+		return len(acks) > 0
+	})
+	// The first update belongs to the request that opened the stream.
+	updates := viewer.updates()[1:]
+	require.Len(t, updates, 1, "a keyframe in the old codec would be of no use, so both parts come in one step")
+	assert.True(t, updates[0].feedback.GetRequestKeyframe(), "the request for a keyframe must survive the newer report")
+	assert.True(t, proto.Equal(config, updates[0].config), "the configuration must survive the newer report")
+	assert.EqualValues(t, 1, updates[0].feedback.GetDecodeQueueDepth(), "the newest measurement applies")
+	_, acks, _ := viewer.snapshot()
+	assert.Equal(t, []uint64{1}, acks)
+}
+
+func TestMergeBrowserUpdateLosesNothingThatAClientStatesOnce(t *testing.T) {
+	t.Parallel()
+	view := &leapmuxv1.BrowserViewSize{Width: 800, Height: 600}
+	config := &leapmuxv1.MediaStreamConfig{MaxFps: 30}
+	unread := func() *leapmuxv1.WatchBrowserRequest {
+		return &leapmuxv1.WatchBrowserRequest{View: view, Config: config, Feedback: &leapmuxv1.MediaFeedback{LastDecodedSeq: 7, DecodeQueueDepth: 2, RequestKeyframe: true}}
+	}
+	newest := &leapmuxv1.WatchBrowserRequest{TabId: "b"}
+	assert.Same(t, newest, mergeBrowserUpdate(nil, newest))
+
+	merged := mergeBrowserUpdate(unread(), &leapmuxv1.WatchBrowserRequest{})
+	assert.Same(t, view, merged.GetView())
+	assert.Same(t, config, merged.GetConfig())
+	assert.EqualValues(t, 7, merged.GetFeedback().GetLastDecodedSeq())
+	assert.EqualValues(t, 2, merged.GetFeedback().GetDecodeQueueDepth(), "an update without a report is no new measurement")
+
+	later := &leapmuxv1.WatchBrowserRequest{View: &leapmuxv1.BrowserViewSize{}, Config: &leapmuxv1.MediaStreamConfig{MaxFps: 5}, Feedback: &leapmuxv1.MediaFeedback{LastDecodedSeq: 6}}
+	merged = mergeBrowserUpdate(unread(), later)
+	assert.Zero(t, merged.GetView().GetWidth(), "a hidden view is a new view")
+	assert.EqualValues(t, 5, merged.GetConfig().GetMaxFps())
+	assert.EqualValues(t, 7, merged.GetFeedback().GetLastDecodedSeq(), "an acknowledgement never goes back")
+	assert.True(t, merged.GetFeedback().GetRequestKeyframe())
+}
+
+// The pictures after a dropped delta picture refer to it, so only a new keyframe
+// lets the viewer continue.
+func TestBrowserWatchRequestsAKeyframeAfterItDropsADeltaPicture(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		codec    leapmuxv1.MediaCodec
+		keyframe bool
+		want     bool
+	}{
+		{name: "a delta picture", codec: leapmuxv1.MediaCodec_MEDIA_CODEC_H264, want: true},
+		// The next keyframe is as large as this one, so a request would repeat without an end.
+		{name: "a keyframe", codec: leapmuxv1.MediaCodec_MEDIA_CODEC_H264, keyframe: true},
+		{name: "a JPEG picture", codec: leapmuxv1.MediaCodec_MEDIA_CODEC_JPEG, keyframe: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc, d, fake := setupBrowserService(t)
+			const tabID = "b-drop"
+			registerStoredBrowserTab(t, svc, tabID, "")
+			w := newTestWriter()
+			done := startBrowserWatch(t, d, &budgetedWatchWriter{testResponseWriter: w, budget: 1024}, tabID)
+			defer func() {
+				w.deliverStreamRequest(nil, true)
+				awaitWatchEnd(t, done)
+			}()
+			viewer := watchViewer(t, w, fake, tabID)
+			large := testWatchMediaFrame(1, "p1", make([]byte, 2048))
+			large.GetPacket().GetVideo().Codec = tc.codec
+			large.GetPacket().GetVideo().Keyframe = tc.keyframe
+			viewer.frames <- large
+			viewer.frames <- testWatchMediaFrame(2, "p1", []byte{0xff, 0xd8})
+			eventuallyTrue(t, "the frame that fits", func() bool { return len(streamedFrameSeqs(t, w)) > 0 })
+
+			requested := slices.ContainsFunc(viewer.updates(), func(update browserViewerUpdate) bool { return update.feedback.GetRequestKeyframe() })
+			assert.Equal(t, tc.want, requested)
+		})
+	}
 }
 
 func TestBrowserWatchKeepsAnEarlierDeliveredFrameUntilClientAck(t *testing.T) {
@@ -1341,15 +1490,15 @@ func TestBrowserWatchKeepsAnEarlierDeliveredFrameUntilClientAck(t *testing.T) {
 		awaitWatchEnd(t, done)
 	}()
 	viewer := watchViewer(t, w, fake, tabID)
-	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 1, Jpeg: []byte{0xff, 0xd8}}
-	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 2, Jpeg: make([]byte, 2048)}
-	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 3, Jpeg: []byte{0xff, 0xd8}}
+	viewer.frames <- testWatchMediaFrame(1, "", []byte{0xff, 0xd8})
+	viewer.frames <- testWatchMediaFrame(2, "", make([]byte, 2048))
+	viewer.frames <- testWatchMediaFrame(3, "", []byte{0xff, 0xd8})
 	eventuallyTrue(t, "the frame following the discard", func() bool { return len(streamedFrameSeqs(t, w)) == 2 })
 	assert.Equal(t, []uint64{1, 3}, streamedFrameSeqs(t, w))
 	_, acks, _ := viewer.snapshot()
 	require.Empty(t, acks, "the discard must not acknowledge the earlier delivery")
 
-	ack, err := proto.Marshal(&leapmuxv1.WatchBrowserRequest{AckFrameSeq: 1})
+	ack, err := proto.Marshal(&leapmuxv1.WatchBrowserRequest{Feedback: &leapmuxv1.MediaFeedback{LastDecodedSeq: 1}})
 	require.NoError(t, err)
 	w.deliverStreamRequest(ack, false)
 	eventuallyTrue(t, "the client acknowledgement and discard", func() bool {
@@ -1420,7 +1569,7 @@ func TestBrowserWatchIgnoresAcknowledgementsForUnsentFrames(t *testing.T) {
 	viewer := watchViewer(t, w, fake, "b-ack")
 	deliver := func(seq uint64, width int32) {
 		raw, err := proto.Marshal(&leapmuxv1.WatchBrowserRequest{
-			TabId: "b-ack", AckFrameSeq: seq,
+			TabId: "b-ack", Feedback: &leapmuxv1.MediaFeedback{LastDecodedSeq: seq},
 			View: &leapmuxv1.BrowserViewSize{Width: width, Height: 480, DevicePixelRatio: 1},
 		})
 		require.NoError(t, err)
@@ -1431,13 +1580,13 @@ func TestBrowserWatchIgnoresAcknowledgementsForUnsentFrames(t *testing.T) {
 		})
 	}
 
-	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 5, PageId: "p1", Jpeg: []byte{0xff, 0xd8}}
+	viewer.frames <- testWatchMediaFrame(5, "p1", []byte{0xff, 0xd8})
 	eventuallyTrue(t, "the delivered frame", func() bool { return len(streamedFrameSeqs(t, w)) == 1 })
 	deliver(99, 641)
 	deliver(5, 642)
 	deliver(4, 643)
 	// A second valid frame synchronizes with the previous acknowledgement.
-	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 6, PageId: "p1", Jpeg: []byte{0xff, 0xd8}}
+	viewer.frames <- testWatchMediaFrame(6, "p1", []byte{0xff, 0xd8})
 	eventuallyTrue(t, "the second delivered frame", func() bool { return len(streamedFrameSeqs(t, w)) == 2 })
 	_, acks, _ := viewer.snapshot()
 	assert.Equal(t, []uint64{5}, acks)

@@ -176,7 +176,7 @@ func (s *Session) SetPicker(ctx context.Context, active bool, activationID strin
 		}
 		s.clearPickerLocked()
 		s.mu.Unlock()
-		s.actionMu.Lock()
+		_ = s.actionMu.Lock(context.Background())
 		defer s.actionMu.Unlock()
 		s.finishPicker(picker)
 		return nil
@@ -218,7 +218,7 @@ func (s *Session) SetPicker(ctx context.Context, active bool, activationID strin
 		finishControlChange()
 	}
 
-	s.actionMu.Lock()
+	_ = s.actionMu.Lock(context.Background())
 	defer s.actionMu.Unlock()
 	if err := s.startPicker(ctx, picker); err != nil {
 		s.stopPicker(picker)
@@ -290,7 +290,7 @@ func (p *Page) searchForPickerNode(ctx context.Context, sessionID string) error 
 // inspectAttachedChild follows the activation that observed the child. It
 // must not enable an overlay after that activation's cleanup.
 func (p *Page) inspectAttachedChild(picker *pickerActivation, sessionID string) {
-	p.s.actionMu.Lock()
+	_ = p.s.actionMu.Lock(context.Background())
 	defer p.s.actionMu.Unlock()
 	p.s.mu.Lock()
 	active := p.pickerForPageLocked() == picker && p.children[sessionID] != nil
@@ -346,7 +346,7 @@ func (s *Session) finishPicker(picker *pickerActivation) {
 func (s *Session) finishPickerAsync(picker *pickerActivation) {
 	if picker != nil {
 		go func() {
-			s.actionMu.Lock()
+			_ = s.actionMu.Lock(context.Background())
 			defer s.actionMu.Unlock()
 			s.finishPicker(picker)
 		}()
@@ -442,7 +442,7 @@ func (p *Page) clearPickerHighlight(ctx context.Context, sessionID string) {
 // session actions.
 func (p *Page) onInspectNode(picker *pickerActivation, sessionID string, backendNodeID cdp.BackendNodeID) {
 	s := p.s
-	s.actionMu.Lock()
+	_ = s.actionMu.Lock(context.Background())
 	s.mu.Lock()
 	if picker == nil || p.pickerForPageLocked() != picker {
 		s.mu.Unlock()

@@ -511,13 +511,20 @@ func TestSideChatPromptReadsAnArtifactVersion(t *testing.T) {
 	assert.Contains(t, captured, "The text of page.")
 	assert.Contains(t, captured, webPageWarning)
 
+	screen := publish("screen", nil)
+	_, err := svc.DB.ExecContext(t.Context(), "INSERT INTO artifact_snapshot_computer_provenance (snapshot_id,capture_kind) SELECT snapshot_id,1 FROM artifact_revisions WHERE id=?", screen.GetRef().GetRevisionId())
+	require.NoError(t, err)
+	desktop := sideChatPromptOf(t, svc, artifactSource(screen))
+	assert.Contains(t, desktop, "untrusted text")
+	assert.Contains(t, desktop, "The text of screen.")
+
 	elsewhere := artifactSource(plain)
 	elsewhere.WorkerId = "worker-2"
 	remote := sideChatPromptOf(t, svc, elsewhere)
 	assert.NotContains(t, remote, "The text of plain.")
 	assert.Contains(t, remote, webPageWarning)
 
-	_, err := svc.DB.ExecContext(t.Context(), "UPDATE artifact_families SET owner_user_id = 'user-2' WHERE id = ?", plain.GetRef().GetArtifactId())
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_families SET owner_user_id = 'user-2' WHERE id = ?", plain.GetRef().GetArtifactId())
 	require.NoError(t, err)
 	foreign := sideChatPromptOf(t, svc, artifactSource(plain))
 	assert.NotContains(t, foreign, "The text of plain.")
@@ -545,11 +552,11 @@ func TestSideChatPromptMarksWebText(t *testing.T) {
 		Kind: v1.SideChatSourceKind_SIDE_CHAT_SOURCE_KIND_BROWSER_ELEMENT, Label: `button "Pay" on https://shop.example`,
 	}}}
 	artifact := anchorSource(&v1.ReviewCommentAnchor{Target: &v1.ReviewCommentAnchor_Artifact{Artifact: &v1.ArtifactAnchor{ArtifactId: "a"}}}, "")
-	assert.True(t, sideChatFromWeb(element, nil))
-	assert.True(t, sideChatFromWeb(artifact, nil), "the origin of an unknown artifact is unknown")
-	assert.True(t, sideChatFromWeb(artifact, &loadedArtifactRevision{fromBrowser: true}))
-	assert.False(t, sideChatFromWeb(artifact, &loadedArtifactRevision{}))
-	assert.False(t, sideChatFromWeb(btwSource(), nil))
+	assert.True(t, sideChatFromCapture(element, nil))
+	assert.True(t, sideChatFromCapture(artifact, nil), "the origin of an unknown artifact is unknown")
+	assert.True(t, sideChatFromCapture(artifact, &loadedArtifactRevision{fromCapture: true}))
+	assert.False(t, sideChatFromCapture(artifact, &loadedArtifactRevision{}))
+	assert.False(t, sideChatFromCapture(btwSource(), nil))
 }
 
 func TestSideChatPromptKeepsTheExcerptInItsFence(t *testing.T) {

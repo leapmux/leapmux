@@ -41,6 +41,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/automation"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/computer"
 	"github.com/leapmux/leapmux/internal/worker/config"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	"github.com/leapmux/leapmux/internal/worker/development"
@@ -287,6 +288,13 @@ type Service struct {
 	// browserTabs is the per-tab state of the BROWSER tabs: their locks and
 	// their pending page metadata updates. Always non-nil after New.
 	browserTabs *browserTabState
+	// Computer manages host-local Computer Use sessions and the leapmux-computer-use
+	// companion IPC server. Bootstrap sets it before RegisterAll; nil disables
+	// Computer Use in tests that build Service without one.
+	Computer *computer.Manager
+	// computerTabs is the per-tab state of TAB_TYPE_COMPUTER tabs: locks,
+	// active uses, and close-retirement exclusion. Always non-nil after New.
+	computerTabs *computerTabState
 	// startedAt is when this Service was built. A BROWSER tab whose row is
 	// older was restored across a restart, so its session reports SUSPENDED
 	// until it opens.
@@ -1025,8 +1033,9 @@ func New(cfg Config) *Service {
 		svc.SetRegisteredBy(seed)
 		svc.inspectScratchInventory(setupContext)
 	}
-	svc.TabPayloads = NewTabPayloadStore(svc.Queries, svc.PrivateEvents, &svc.worktreeLifecycle)
+	svc.TabPayloads = NewTabPayloadStore(svc.Queries, svc.PrivateEvents, &svc.worktreeLifecycle, svc.DisplayName)
 	svc.browserTabs = newBrowserTabState()
+	svc.computerTabs = newComputerTabState()
 	svc.discoveryUploads.label = "artifact discovery"
 	svc.groupUploads.label = "artifact group upload"
 	svc.thumbnailCache = newArtifactThumbnailCache()
@@ -1096,7 +1105,7 @@ func New(cfg Config) *Service {
 		}
 	})
 	svc.Output.SetUntrustedFolderFunc(svc.automations.noteUntrustedFolder)
-	cfg.WakeLock.SetWorkCheck(svc.anyAgentWorks)
+	cfg.WakeLock.SetWorkCheck(svc.workRuns)
 	svc.Output.SetAutomaticAnswerFuncs(func() bool { return svc.sharedMemoryOn(bgCtx()) }, svc.startAutomaticAnswer)
 	svc.Output.SetPrivateEventCallbacks(
 		func(agentID string) {
@@ -1724,6 +1733,21 @@ func (svc *Service) shutdown() {
 	// sweep labels them 'interrupted' (a truthful "worker restart" label)
 	// rather than MarkAgentBackgroundTasksExited stamping them 'stopped'.
 	svc.Output.SetShuttingDown()
+	// The control of a desktop ends at once, and it waits for none of the drains below: a
+	// key or a mouse button that an agent or a viewer holds would stay pressed until then.
+	// The companion stays connected, because a Browser recording encodes its last frames
+	// with it. It ends after the browser, further below.
+	//
+	// computerStopTimeout limits each of the two steps.
+	const computerStopTimeout = 10 * time.Second
+	svc.computerTabs.stopUses()
+	computersSuspended := make(chan struct{})
+	go func() {
+		defer close(computersSuspended)
+		if svc.Computer != nil {
+			svc.Computer.SuspendAll(svc.ShutdownDeadline.Cap(computerStopTimeout))
+		}
+	}()
 	// The end of the Worker is no end of an Automation run, so the engine must not see one in the steps below.
 	svc.automations.stop()
 	// Close queue admission before any blocking shutdown work. The background
@@ -1887,6 +1911,7 @@ func (svc *Service) shutdown() {
 	})
 	// The browser closes its sessions, asks Chromium to close, and kills its
 	// process tree after the grace.
+	browsersStopped := make(chan struct{})
 	stops.Go(func() {
 		if svc.devServers != nil {
 			svc.devServers.shutdown()
@@ -1895,12 +1920,22 @@ func (svc *Service) shutdown() {
 		if svc.Browsers != nil {
 			svc.Browsers.Shutdown(svc.ShutdownDeadline.Cap(browserStopTimeout))
 		}
+		close(browsersStopped)
 		// Chromium can commit a navigation while shutdown starts. The
 		// sessions still hold their final URLs after Chromium stops.
 		for _, session := range sessions {
 			unlock := svc.browserTabs.lock(session.TabID())
 			svc.rewriteBrowserPageLocked(bgCtx(), session)
 			unlock()
+		}
+	})
+	// The companion ends when no Browser recording needs its encoder any more. The
+	// recordings are on the disk when the stop of the browser returns.
+	stops.Go(func() {
+		<-computersSuspended
+		<-browsersStopped
+		if svc.Computer != nil {
+			svc.Computer.ShutdownWithin(svc.ShutdownDeadline.Cap(computerStopTimeout))
 		}
 	})
 	stops.Wait()
@@ -2512,6 +2547,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerSshHostHandlers(ownerOnly, svc)
 	registerBrowserHandlers(ownerOnly, svc)
 	registerNotificationChannelHandlers(ownerOnly, svc)
+	registerComputerHandlers(ownerOnly, svc)
 	tunnels := registerTunnelHandlers(ownerOnly, svc.BrowserEgress)
 	// Swap in the new manager and Stop the prior one it displaced. A
 	// re-registration (a future reconnect flow, or a test re-running RegisterAll

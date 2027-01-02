@@ -1,5 +1,7 @@
 package channelmgr
 
+import leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+
 // channelBind is the ConnID protocol for useChannel.
 // bindModeNone leaves ConnID untouched; bindModeConn reuses or writes connID.
 type channelBind struct {
@@ -82,7 +84,7 @@ func (m *Manager) peekBindDecision(
 		// (no cleanup) cannot keep feeding FE→worker on a dead binding. Empty
 		// ConnID equality is the Ready shortcut for holding opMu without
 		// writing a binding.
-		if bind.mode == bindModeConn && bind.connID != "" && !m.hasUserConnLocked(ch.UserID, bind.connID) {
+		if bind.mode == bindModeConn && bind.connID != "" && !m.hasMatchingUserConnLocked(ch.UserID, bind.connID, ch.ChannelClass) {
 			return rejectBindPeek()
 		}
 		info, ok := m.liveAndAuthorizeLocked(channelID, ch, authorize)
@@ -112,10 +114,11 @@ func (m *Manager) bindConnWithWriteLock(
 	if _, ok := m.liveAndAuthorizeLocked(channelID, ch, authorize); !ok {
 		return ChannelInfo{}, false
 	}
-	// Never write ConnID unless that user conn is currently registered. Covers
-	// the RUnlock→Lock upgrade gap and any earlier Unbind that left the channel
-	// alive because another user conn was still present.
-	if !m.hasUserConnLocked(ch.UserID, bindConnID) {
+	// Never write ConnID unless that user conn is currently registered with a
+	// matching channel class. Covers the RUnlock→Lock upgrade gap, cross-class
+	// bind attempts, and any earlier Unbind that left the channel alive because
+	// another user conn was still present.
+	if !m.hasMatchingUserConnLocked(ch.UserID, bindConnID, ch.ChannelClass) {
 		return ChannelInfo{}, false
 	}
 	if ch.ConnID != bindConnID {
@@ -128,10 +131,13 @@ func (m *Manager) bindConnWithWriteLock(
 	return channelInfo(ch), true
 }
 
-// hasUserConnLocked reports whether userID has a registered connID entry.
-// Caller holds m.mu. Unlike getConnSender, this is presence-only and does not
-// treat a nil SendFunc as "missing" — bind policy keys off registration.
-func (m *Manager) hasUserConnLocked(userID, connID string) bool {
+// hasMatchingUserConnLocked reports whether userID has a registered connID
+// entry whose channel class matches class. Caller holds m.mu.
+func (m *Manager) hasMatchingUserConnLocked(userID, connID string, class leapmuxv1.ChannelClass) bool {
 	conns := m.userSenders[userID]
-	return conns != nil && conns[connID] != nil
+	if conns == nil {
+		return false
+	}
+	uc := conns[connID]
+	return uc != nil && uc.class == class
 }

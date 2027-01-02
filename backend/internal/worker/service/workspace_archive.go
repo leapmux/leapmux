@@ -21,16 +21,20 @@ import (
 type archiveTabSet struct {
 	agents    []string
 	terminals []string
-	// payloads holds FILE, IMAGE, ARTIFACT, and BROWSER tabs as (owner, id) pairs.
+	// payloads holds tabs with Worker payloads as (owner, id) pairs.
 	//
 	// worker_tab_payloads uses (user_id, tab_id) as its primary key, so both
 	// fields identify the row to exclude. An ID alone could match another
 	// account's payload. Agent and terminal tables use global ID primary keys.
 	//
-	// Archiving suspends Browser sessions, excludes file, image, and browser
+	// Archiving suspends Browser and Computer sessions, excludes file, image, and browser
 	// tabs from quake reference counts, and disallows creating new artifact
 	// viewers from archived sources.
 	payloads []payloadTabRef
+}
+
+func (tabs archiveTabSet) empty() bool {
+	return len(tabs.agents) == 0 && len(tabs.terminals) == 0 && len(tabs.payloads) == 0
 }
 
 // payloadTabRef addresses one payload-backed tab. See archiveTabSet.payloads.
@@ -64,7 +68,7 @@ func (svc *Service) applyObservedTabArchiveState(
 	}
 
 	changed, err := svc.writeArchiveFlagsAndTearDown(ctx, state, flag, requested, observation)
-	if err != nil {
+	if err != nil && changed.empty() {
 		return nil, err
 	}
 	for _, agentID := range changed.agents {
@@ -116,9 +120,9 @@ func (svc *Service) applyObservedTabArchiveState(
 	svc.closeUnusedQuakeTerminals(ctx, changed)
 
 	if state == leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED {
-		return nil, nil
+		return nil, err
 	}
-	return changed.agents, nil
+	return changed.agents, err
 }
 
 // writeArchiveFlagsAndTearDown writes the flags and runs the per-tab teardown
@@ -151,8 +155,8 @@ func (svc *Service) writeArchiveFlagsAndTearDown(
 		finish := svc.semanticEvents.agentMutations.begin(rootID)
 		defer finish()
 	}
-	changed, err := svc.persistArchiveFlagsAndSuspendBrowsers(ctx, flag, requested)
-	if err != nil {
+	changed, err := svc.persistArchiveFlagsAndSuspendPayloads(ctx, flag, requested)
+	if err != nil && changed.empty() {
 		return archiveTabSet{}, err
 	}
 	if state == leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED {
@@ -166,7 +170,7 @@ func (svc *Service) writeArchiveFlagsAndTearDown(
 			}
 		}
 		svc.stopArchivedTabs(changed)
-		return changed, nil
+		return changed, err
 	}
 	for _, agentID := range requested.agents {
 		for _, queueAgentID := range svc.agentSubtreeIDs(agentID) {
@@ -198,37 +202,44 @@ func (svc *Service) lockArchiveTabs(tabs archiveTabSet) func() {
 	}
 }
 
-// persistArchiveFlagsAndSuspendBrowsers excludes first registration from
+// persistArchiveFlagsAndSuspendPayloads excludes first registration from
 // the archive write and teardown. An admitted write is canceled before the
 // session suspends, so it cannot start a new open afterward.
-func (svc *Service) persistArchiveFlagsAndSuspendBrowsers(ctx context.Context, flag bool, requested archiveTabSet) (archiveTabSet, error) {
+func (svc *Service) persistArchiveFlagsAndSuspendPayloads(ctx context.Context, flag bool, requested archiveTabSet) (archiveTabSet, error) {
 	tabIDs := make([]string, 0, len(requested.payloads))
 	for _, ref := range requested.payloads {
 		tabIDs = append(tabIDs, ref.tabID)
 	}
-	slices.Sort(tabIDs)
-	for _, tabID := range slices.Compact(tabIDs) {
-		defer svc.browserTabs.lock(tabID)()
-	}
+	// The request does not state the kind of each row, so it takes both locks of a tab.
+	defer svc.lockTabLifetimes(tabIDs, tabIDs)()
 	changed, err := svc.persistArchiveFlags(ctx, flag, requested)
 	if err != nil {
 		return changed, err
 	}
+	var suspendErr error
 	for _, ref := range changed.payloads {
-		svc.browserTabs.invalidateInputMeta(ref.tabID)
+		svc.browserTabs.forgetInput(ref.tabID)
 		if !flag {
 			continue
 		}
 		svc.browserTabs.cancelRewrite(ref.tabID)
-		svc.browserTabs.cancelUses(ref.owner, ref.tabID, errBrowserArchived, func(use *browserUse) bool {
+		svc.browserTabs.cancelUses(ref.owner, ref.tabID, errBrowserArchived, func(use *tabUse) bool {
 			return use.cancelOnArchive
 		})
 		svc.browserTabs.waitMutations(ref.tabID)
 		if svc.Browsers != nil && svc.registeredBrowserSession(ref.owner, ref.tabID) != nil {
 			svc.Browsers.SuspendSession(ref.tabID)
 		}
+		svc.computerTabs.cancelUses(ref.owner, ref.tabID, errComputerArchived, func(use *tabUse) bool {
+			return use.cancelOnArchive
+		})
+		if svc.Computer != nil {
+			if err := svc.Computer.SuspendSession(ctx, ref.tabID); err != nil {
+				suspendErr = errors.Join(suspendErr, fmt.Errorf("suspend Computer tab %s: %w", ref.tabID, err))
+			}
+		}
 	}
-	return changed, nil
+	return changed, suspendErr
 }
 
 // persistArchiveFlags writes the flag for every requested tab in one

@@ -8,6 +8,8 @@ import (
 	"io/fs"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 )
 
 //go:embed migrations/*.sql
@@ -28,6 +30,9 @@ var migrations embed.FS
 // making its own: worker.Run holds a cancellable one, and a migration
 // that rewrites a large table on a busy worker DB would otherwise be
 // uninterruptible -- Ctrl-C would be ignored until it finished.
+//
+// It waits while another process migrates the same database: a command of `leapmux
+// daemon worker` can open the database that a Worker creates at that moment.
 func Migrate(ctx context.Context, db *sql.DB) error {
 	sub, err := fs.Sub(migrations, "migrations")
 	if err != nil {
@@ -39,9 +44,10 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("create goose provider: %w", err)
 	}
 
-	if _, err := provider.Up(ctx); err != nil {
-		return fmt.Errorf("run migrations: %w", err)
-	}
-
-	return nil
+	return sqlitedb.SetUp(ctx, db, func() error {
+		if _, err := provider.Up(ctx); err != nil {
+			return fmt.Errorf("run migrations: %w", err)
+		}
+		return nil
+	})
 }

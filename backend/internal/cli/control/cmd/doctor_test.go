@@ -16,6 +16,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -23,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/controltest"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
@@ -992,4 +994,159 @@ func TestDoctorRenderText_SshWorkerUpdateHint(t *testing.T) {
 	assert.Contains(t, out.String(), `run "leapmux ssh update devbox" to update and restart this SSH Worker`)
 	assert.Contains(t, out.String(), `run "leapmux ssh update 'GPU Box'" to update and restart this SSH Worker`)
 	assert.Contains(t, out.String(), `upgrade Worker or CLI so versions match`)
+}
+
+func TestDoctorComputer_MacOSTCCWarningAndTimeoutLimit(t *testing.T) {
+	t.Run("reports macOS Worker TCC warning and availability details", func(t *testing.T) {
+		w := newFakeComputerWorker()
+		w.answers[leapmuxv1connect.WorkerComputerServiceGetComputerAvailabilityProcedure] = func([]byte) (proto.Message, error) {
+			return &leapmuxv1.ComputerAvailability{
+				Os:                       "darwin",
+				CompanionInstalled:       true,
+				CompanionConnected:       true,
+				ScreenRecordingGranted:   true,
+				AccessibilityGranted:     true,
+				WorkerHasMacosTccWarning: true,
+				HwEncoders:               []string{"videotoolbox-h264"},
+				EffectivePolicy:          leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_CONTROL,
+				LocalOptInCeiling:        leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_CONTROL,
+			}, nil
+		}
+		w.answers[leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure] = func([]byte) (proto.Message, error) {
+			return &leapmuxv1.GetWorkerSystemInfoResponse{Name: "mac-studio"}, nil
+		}
+		startComputerIPC(t, w)
+
+		data := runControl(t, "doctor", "--computer").Data(t)
+		assert.Equal(t, true, data["healthy"])
+		workers := data["workers"].([]any)
+		require.Len(t, workers, 1)
+		wk := workers[0].(map[string]any)
+		assert.Equal(t, "warn", wk["status"])
+		assert.Equal(t, true, wk["worker_has_macos_tcc_warning"])
+		warns := wk["warnings"].([]any)
+		require.NotEmpty(t, warns)
+		assert.Contains(t, warns[0].(string), "macOS TCC")
+	})
+
+	t.Run("ends the probe of a Worker that never answers", func(t *testing.T) {
+		w := newFakeComputerWorker()
+		release := make(chan struct{})
+		w.answers[leapmuxv1connect.WorkerComputerServiceGetComputerAvailabilityProcedure] = func([]byte) (proto.Message, error) {
+			<-release
+			return &leapmuxv1.ComputerAvailability{Os: "linux"}, nil
+		}
+		startComputerIPC(t, w)
+		// This runs before the server stops, which waits for the answer.
+		t.Cleanup(func() { close(release) })
+
+		root := cli.Group("leapmux", "")
+		root.AddCommand(newDoctorCommand(80 * time.Millisecond))
+		attachControlPersistentFlags(root)
+
+		var out, errBuf strings.Builder
+		ctx := testutil.WallClockContext(t)
+		code := cli.Execute(ctx, root, []string{"doctor", "--computer", "--json"}, strings.NewReader(""), &out, &errBuf)
+		assert.Equal(t, cli.ExitFailure, code)
+		require.NoError(t, ctx.Err(), "doctor --computer must end the probe itself")
+		assert.Contains(t, out.String(), `"healthy":false`)
+	})
+}
+
+func TestDoctorComputerReportsPhysicalWaylandLimit(t *testing.T) {
+	const reason = "Physical Wayland sessions are unavailable."
+	w := newFakeComputerWorker()
+	w.answers[leapmuxv1connect.WorkerComputerServiceGetComputerAvailabilityProcedure] = func([]byte) (proto.Message, error) {
+		return &leapmuxv1.ComputerAvailability{
+			Os: "linux", CompanionInstalled: true, CompanionConnected: true,
+			EffectivePolicy:      leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_CONTROL,
+			VirtualModeAvailable: true, VirtualBackend: "sway", PhysicalUnavailableReason: reason,
+		}, nil
+	}
+	startComputerIPC(t, w)
+	report := runControl(t, "doctor", "--computer").Data(t)
+	wk := report["workers"].([]any)[0].(map[string]any)
+	assert.Equal(t, "warn", wk["status"])
+	assert.Contains(t, wk["warnings"], reason)
+	text := runControlText(t, "doctor", "--computer")
+	assert.Contains(t, text.Stdout, reason)
+	assert.Contains(t, text.Stdout, "virtual=sway")
+	assert.Contains(t, runControlText(t, "computer", "status", "--availability").Stdout, reason)
+}
+
+func TestDoctorComputerReportsMissingMacOSPermissions(t *testing.T) {
+	w := newFakeComputerWorker()
+	startComputerIPC(t, w)
+	availability := &leapmuxv1.ComputerAvailability{
+		Os: "darwin", CompanionInstalled: true, CompanionConnected: true,
+		EffectivePolicy:     leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_CONTROL,
+		ScreenRecordingHelp: "synthetic help for the screen", AccessibilityHelp: "synthetic help for the control",
+	}
+	w.setAnswer(leapmuxv1connect.WorkerComputerServiceGetComputerAvailabilityProcedure, func([]byte) (proto.Message, error) {
+		return availability, nil
+	})
+	check := func() map[string]any {
+		t.Helper()
+		return runControl(t, "doctor", "--computer").Data(t)["workers"].([]any)[0].(map[string]any)
+	}
+	missing := check()
+	assert.Equal(t, "warn", missing["status"])
+	warnings := missing["warnings"].([]any)
+	assert.Equal(t, []any{"synthetic help for the screen", "synthetic help for the control"}, warnings)
+	status := runControlText(t, "computer", "status", "--availability").Stdout
+	assert.Contains(t, status, "note: synthetic help for the screen")
+	assert.Contains(t, status, "note: synthetic help for the control")
+
+	availability.ScreenRecordingHelp, availability.AccessibilityHelp = "", ""
+	assert.Equal(t, "ok", check()["status"])
+
+	// Without a connected companion, nothing states the permissions.
+	availability.CompanionConnected = false
+	warnings = check()["warnings"].([]any)
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0], "companion not connected")
+}
+
+// The Worker writes the command, because only the Worker knows its data directory. The
+// tests of the package computer cover the content.
+func TestDoctorComputerShowsTheEnableCommandOfTheWorker(t *testing.T) {
+	const enable = "leapmux daemon worker computer enable"
+	w := newFakeComputerWorker()
+	startComputerIPC(t, w)
+	availability := &leapmuxv1.ComputerAvailability{
+		Os: "windows", CompanionInstalled: true, CompanionConnected: true,
+		EffectivePolicy: leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_OFF,
+	}
+	w.setAnswer(leapmuxv1connect.WorkerComputerServiceGetComputerAvailabilityProcedure, func([]byte) (proto.Message, error) {
+		return availability, nil
+	})
+	for given, shown := range map[string]string{
+		enable + " --data-dir '/srv/my data/worker'": enable + " --data-dir '/srv/my data/worker' --mode control",
+		"": enable + " --mode control",
+	} {
+		availability.EnableCommand = given
+		want := `Computer Use is disabled by local opt-in policy; run "` + shown + `" on the host`
+		check := runControl(t, "doctor", "--computer").Data(t)["workers"].([]any)[0].(map[string]any)
+		assert.Equal(t, []any{want}, check["warnings"])
+		assert.Contains(t, runControlText(t, "doctor", "--computer").Stdout, want)
+	}
+
+	availability.EnableCommand = enable + " --data-dir '/srv/my data/worker'"
+	availability.EffectivePolicy = leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_OBSERVE
+	assert.NotContains(t, runControlText(t, "doctor", "--computer").Stdout, enable, "a Worker that permits Computer Use needs no command")
+}
+
+func TestDoctorComputerReportsAWorkerThatItDidNotCheck(t *testing.T) {
+	w := newFakeComputerWorker()
+	hub := startComputerIPC(t, w)
+	unlisted, offline := fullTestID("unlisted"), fullTestID("offline")
+	hub.workers = append(hub.workers, &leapmuxv1.Worker{Id: offline})
+	runControl(t, "doctor", "--computer", "--worker", unlisted).requireFailure(t, cli.CodeNotFound)
+	runControl(t, "doctor", "--computer", "--worker", offline).requireFailure(t, cli.CodeWorkerOffline)
+
+	workers := runControl(t, "doctor", "--computer").Data(t)["workers"].([]any)
+	require.Len(t, workers, 2)
+	assert.Contains(t, workers[0], "companion_installed")
+	assert.Equal(t, map[string]any{"id": offline, "online": false, "status": "warn"}, workers[1])
+	assert.Equal(t, cli.ExitOK, runControlText(t, "doctor", "--computer", "--format", "tsv").Code)
 }

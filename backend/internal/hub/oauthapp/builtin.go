@@ -39,16 +39,13 @@ const DesktopGrantTypes = GrantTypeAuthorizationCode
 const DesktopScopes = ""
 
 // ControlCLIScopes is the ceiling the control CLI's seeded registration
-// carries. It is a constant of the build for the same reason the redirect
-// address is: a credential minted for the built-in CLI authenticates against
-// exactly this set, and a migration that edits one dialect's copy without the
-// others drifts silently -- the store test pins the seeded rows to these
-// constants so it cannot.
-const ControlCLIScopes = "account:read account:write workspace:read workspace:write " +
-	"worker:read worker:admin worker:setup agent:read agent:write artifact:read artifact:write terminal:read terminal:write " +
-	"file:read git:read git:write tunnel:open admin:read admin:users admin:settings admin:workers admin:apps " +
-	"browser:read browser:write worker:exec file:write memory:read memory:write " +
-	"automation:read automation:write automation:fire automation:deposit"
+// carries: every shared built-in scope plus interactive Computer Use scopes.
+// It is a constant of the build for the same reason the redirect address is:
+// a credential minted for the built-in CLI authenticates against exactly this
+// set, and a migration that edits one dialect's copy without the others drifts
+// silently -- the store test pins the seeded rows to these constants so it
+// cannot.
+const ControlCLIScopes = ServiceAccountScopes + " computer:read computer:write computer:admin"
 
 // ControlCLIGrantTypes is the flow set the CLI's seeded registration runs.
 // See ControlCLIScopes for why it is a constant.
@@ -65,10 +62,14 @@ const (
 )
 
 // ServiceAccountScopes is the ceiling the administrator-issued credential's
-// seeded registration carries: the whole grantable vocabulary, so an
-// out-of-band mint is limited by the issuing administrator alone. See
-// ControlCLIScopes for why it is a constant.
-const ServiceAccountScopes = ControlCLIScopes
+// seeded registration carries: every grantable scope except computer:*, because
+// Computer Use requires interactive user-session opt-in rather than out-of-band
+// service-account tokens. See ControlCLIScopes for why it is a constant.
+const ServiceAccountScopes = "account:read account:write workspace:read workspace:write " +
+	"worker:read worker:admin worker:setup agent:read agent:write artifact:read artifact:write terminal:read terminal:write " +
+	"file:read git:read git:write tunnel:open admin:read admin:users admin:settings admin:workers admin:apps " +
+	"browser:read browser:write worker:exec file:write memory:read memory:write " +
+	"automation:read automation:write automation:fire automation:deposit"
 
 // ControlCLIRedirectURI is the loopback redirect the control CLI registers.
 // The port is absent on purpose; see MatchRedirectURI.

@@ -139,7 +139,9 @@ func registerLifecycleFlagsWithEnvironment(mode, verb string, fs *pflag.FlagSet,
 	}
 	switch verb {
 	case "start", "restart", "enable":
-		fs.StringVar(&f.startup, "startup", "", "when the service starts by itself: login is when you log in, and boot is when the computer starts, before anybody logs in (default: the saved choice, or else a question)")
+		const startupHelp = "login starts the service when you sign in. Boot starts it when the computer starts. " +
+			"On Windows, login runs on your desktop without a password and ends at sign-out. Boot requires your Windows password and runs without a desktop"
+		fs.StringVar(&f.startup, "startup", "", startupHelp+" (default: the saved choice, or else a question)")
 		cli.SetEnum(fs, "startup", string(lifecycle.StartupLogin), string(lifecycle.StartupBoot))
 		fs.BoolVar(&f.options.yes, "yes", false, "apply the service configuration without a question")
 		fs.StringVar(&f.options.environmentFile, "environment-file", "", "absolute path of a YAML file with a map of environment variables for the service")

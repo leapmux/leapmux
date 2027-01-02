@@ -76,6 +76,7 @@ These are the causes of `5`:
 - **A guard** protects your own tab (`self_target_refused`) or work in progress (`tab_busy_refused`).
 - **The agent waits for an answer** (`agent_waiting`). Run `leapmux agent requests <agent>`.
 - **The browser tab takes no command now** (`browser_refused`), for example because the user controls it.
+- **The Computer tab takes no command now** (`computer_refused`), for example because a user has control or must hand it back.
 - **A deletion would lose work:** `git branch delete` or `worktree remove` needs `--force`.
 - **A file exists already:** the destination of `file put` or `file get`, or the status file of `worker exec`.
 - **`worktree preview` or `worktree verify` needs a decision:** a checkout has uncommitted changes, or changed after the preview, or a transfer needs `--allow-transfer`.

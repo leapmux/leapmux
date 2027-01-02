@@ -165,6 +165,21 @@
       "token": "automation:deposit",
       "description": "Queue a sealed external event for an automation.",
       "consentSentence": "Send sealed events to your automations."
+    },
+    "SCOPE_COMPUTER_READ": {
+      "token": "computer:read",
+      "description": "View desktop screens, accessibility trees, recordings, and audit logs on an opted-in Worker.",
+      "consentSentence": "See your desktop screens, window and accessibility metadata, recordings, and Computer Use audit logs on opted-in Workers."
+    },
+    "SCOPE_COMPUTER_WRITE": {
+      "token": "computer:write",
+      "description": "Control authorized user-session desktops and applications on an opted-in Worker.",
+      "consentSentence": "Click and type, start programs, and control applications on opted-in Workers."
+    },
+    "SCOPE_COMPUTER_ADMIN": {
+      "token": "computer:admin",
+      "description": "Configure Computer Use policy within the Worker owner's local opt-in ceiling.",
+      "consentSentence": "Change Computer Use policy settings, such as mode restrictions and the stop shortcut, within your local opt-in limit."
     }
   },
   "categories": [
@@ -253,6 +268,14 @@
       "scopes": [
         "SCOPE_BROWSER_READ",
         "SCOPE_BROWSER_WRITE"
+      ]
+    },
+    {
+      "label": "Computer",
+      "scopes": [
+        "SCOPE_COMPUTER_READ",
+        "SCOPE_COMPUTER_WRITE",
+        "SCOPE_COMPUTER_ADMIN"
       ]
     },
     {
@@ -358,6 +381,18 @@
       "SCOPE_WORKER_READ",
       "SCOPE_AUTOMATION_READ",
       "SCOPE_WORKER_EXEC"
+    ],
+    "SCOPE_COMPUTER_READ": [
+      "SCOPE_WORKER_READ"
+    ],
+    "SCOPE_COMPUTER_WRITE": [
+      "SCOPE_WORKER_READ",
+      "SCOPE_COMPUTER_READ"
+    ],
+    "SCOPE_COMPUTER_ADMIN": [
+      "SCOPE_WORKER_READ",
+      "SCOPE_COMPUTER_READ",
+      "SCOPE_COMPUTER_WRITE"
     ]
   }
 }

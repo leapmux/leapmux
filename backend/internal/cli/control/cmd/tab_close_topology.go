@@ -268,13 +268,13 @@ func closePlannedTabs(s *session, lc *layoutCall, topology tabCloseTopology, nat
 		return nil, cli.Usagef("closing this tab also closes its child tabs").
 			WithHint("pass --worktree keep and use the Git commands for individual checkouts")
 	}
-	allBrowser := len(topology.ordinary) > 0 && !slices.ContainsFunc(topology.ordinary, func(ref layoutTabRef) bool {
-		return ref.TabType != leapmuxv1.TabType_TAB_TYPE_BROWSER
+	allBrowserOrComputer := len(topology.ordinary) > 0 && !slices.ContainsFunc(topology.ordinary, func(ref layoutTabRef) bool {
+		return ref.TabType != leapmuxv1.TabType_TAB_TYPE_BROWSER && ref.TabType != leapmuxv1.TabType_TAB_TYPE_COMPUTER
 	})
 	review, err := guardBulkCloseTabsWithOptions(s.inv.Printer, lc, topology.ordinary, bulkCloseGuardOptions{
 		allowBusy:      allowBusy,
 		keep:           true,
-		skipGitInspect: action == closeWorktreeKeep && allBrowser,
+		skipGitInspect: action == closeWorktreeKeep && allBrowserOrComputer,
 	})
 	if err != nil {
 		return nil, err

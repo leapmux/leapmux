@@ -16,7 +16,11 @@ func (snapshot windowsTaskSnapshot) active() bool {
 	return snapshot.Instances > 0 || snapshot.State == 2 || snapshot.State == 4
 }
 func (snapshot windowsTaskSnapshot) matches(spec LaunchSpec) bool {
-	return snapshot.Enabled && snapshot.Definition.matches(spec, snapshot.Identity) && snapshot.Access.matches(spec.AccountID)
+	return snapshot.matchesArguments(spec, spec.RunArguments())
+}
+
+func (snapshot windowsTaskSnapshot) matchesArguments(spec LaunchSpec, arguments []string) bool {
+	return snapshot.Enabled && snapshot.Definition.matchesArguments(spec, snapshot.Identity, arguments) && snapshot.Access.matches(spec.AccountID)
 }
 
 func startTaskSnapshot(snapshot windowsTaskSnapshot, spec LaunchSpec, run func() error) error {

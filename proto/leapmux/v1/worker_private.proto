@@ -8,6 +8,7 @@ import "leapmux/v1/agent.proto";
 import "leapmux/v1/artifact.proto";
 import "leapmux/v1/automation.proto";
 import "leapmux/v1/common.proto";
+import "leapmux/v1/computer.proto";
 import "leapmux/v1/model_catalog.proto";
 import "leapmux/v1/ssh_types.proto";
 import "leapmux/v1/tab_creation.proto";
@@ -80,7 +81,7 @@ service WorkerPrivateService {
   // Each event on the stream is filtered by the caller's per-kind scope
   // (file:read for FILE tabs and quake directories, agent:read for AGENT/IMAGE,
   // artifact:read for ARTIFACT/ARTIFACT_GROUP/ARTIFACTS, browser:read for BROWSER,
-  // terminal:read for TERMINAL, etc.).
+  // computer:read for COMPUTER, terminal:read for TERMINAL, etc.).
   rpc WatchWorkerPrivateEvents(WatchWorkerPrivateEventsRequest) returns (stream WorkerPrivateEvent) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
@@ -91,8 +92,8 @@ service WorkerPrivateService {
   // The method requires worker:read; the handler then requires workspace:write
   // plus the tab kind's own scope (file:read for FILE, agent:read for IMAGE,
   // artifact:read for ARTIFACTS, artifact:write for ARTIFACT/ARTIFACT_GROUP, browser:write
-  // for BROWSER, and tunnel:open when a BROWSER tab routes through another
-  // Worker).
+  // for BROWSER, computer:write for COMPUTER, and tunnel:open when a BROWSER tab
+  // routes through another Worker).
   rpc RegisterTabPayload(RegisterTabPayloadRequest) returns (RegisterTabPayloadResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
@@ -695,7 +696,23 @@ message TabPayload {
     PreviousAttemptTabPayload previous_attempt = 12;
     OverviewTabPayload        overview         = 13;
     SearchTabPayload          search           = 14;
+    ComputerTabPayload        computer         = 15;
   }
+}
+
+message ComputerTabPayload {
+  string worker_id = 1;
+  ComputerSessionMode mode = 2;
+  string display_id = 3;
+  // The agent or terminal tab that opened this tab; empty when a user opened it.
+  // The Worker sets it. A request must leave it empty.
+  string owner_tab_id = 4;
+  string bound_agent_id = 5;
+  // What the title of the tab shows after the name of the Worker: the label of the
+  // selected display, or "Virtual" with a number from the second one on. Empty
+  // until a physical desktop shows a display. The Worker sets it, and ignores the value
+  // of a request.
+  string place = 6;
 }
 
 // UsageTabPayload marks a multi-Worker Usage explorer tab.
@@ -844,6 +861,14 @@ message ArtifactGroupTabDetails {
   string origin_agent_id = 4;
 }
 
+// ComputerTabDetails labels a COMPUTER tab. The Worker makes the title from its present
+// name and the place in the payload for each event and reply, and never stores it with the
+// payload. So a new name of the Worker changes the title of each tab.
+message ComputerTabDetails {
+  // Never empty.
+  string title = 1;
+}
+
 message TabPayloadRegistered {
   string tab_id = 1;
   TabPayload payload = 2;
@@ -851,6 +876,8 @@ message TabPayloadRegistered {
   ArtifactTabDetails artifact_details = 3;
   // Set for an ARTIFACT_GROUP payload only.
   ArtifactGroupTabDetails artifact_group_details = 4;
+  // Set for a COMPUTER payload only.
+  ComputerTabDetails computer_details = 5;
 }
 
 message ArtifactRevisionsChanged {
@@ -895,6 +922,8 @@ message GetTabPayloadResponse {
   ArtifactTabDetails artifact_details = 2;
   // Set for an ARTIFACT_GROUP payload only.
   ArtifactGroupTabDetails artifact_group_details = 3;
+  // Set for a COMPUTER payload only.
+  ComputerTabDetails computer_details = 4;
 }
 
 message SetQuakePanelRequest {

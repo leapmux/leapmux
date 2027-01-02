@@ -39,6 +39,18 @@ func seedPendingCreation(t *testing.T, svc *Service, owner, id string) db.GetTab
 	return key
 }
 
+// seedPendingPayloadTab stores a FILE tab whose creation has no publication yet. The
+// payload comes first, because a recovery in the background cancels a creation without
+// its payload. The Worker commits both in one transaction.
+func seedPendingPayloadTab(t *testing.T, svc *Service, tabID string) db.GetTabCreationParams {
+	t.Helper()
+	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{
+		UserID: "user-1", TabID: tabID,
+		Payload: &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_File{File: &leapmuxv1.FileTabPayload{FilePath: filepath.Join(t.TempDir(), "file.txt")}}},
+	}))
+	return seedPendingCreation(t, svc, "user-1", tabID)
+}
+
 func TestCreationRecovery_SkipsAnotherOwnerBeforeInventory(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
@@ -252,14 +264,9 @@ func TestCreationRecovery_InventoryResolvesLaterPublicationWhileRejectedCleanupW
 	dispatch(dispatcher, method, create, writer)
 	require.Len(t, writer.rejections(), 1)
 
-	later := seedPendingCreation(t, svc, "user-1", laterID)
-	row, err := svc.Queries.GetTabCreation(ctx, later)
-	require.NoError(t, err)
-	var request leapmuxv1.RegisterTabPayloadRequest
-	require.NoError(t, proto.Unmarshal(row.RequestPayload, &request))
-	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{UserID: later.UserID, TabID: later.TabID, Payload: request.Payload}))
+	later := seedPendingPayloadTab(t, svc, laterID)
 	require.NoError(t, svc.PrepareTabInventory(ctx))
-	row, err = svc.Queries.GetTabCreation(ctx, later)
+	row, err := svc.Queries.GetTabCreation(ctx, later)
 	require.NoError(t, err)
 	assert.Equal(t, creationCommitted, row.State)
 	assert.EqualValues(t, 1, published.Load())

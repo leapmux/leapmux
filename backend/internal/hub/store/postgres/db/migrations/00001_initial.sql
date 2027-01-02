@@ -447,7 +447,7 @@ CREATE TABLE layout_tabs (
     tab_id             TEXT COLLATE "C" NOT NULL CHECK (tab_id <> ''),
     workspace_id       TEXT COLLATE "C" NOT NULL CHECK (workspace_id <> ''),
     tile_id            TEXT COLLATE "C" NOT NULL CHECK (tile_id <> ''),
-    tab_type           INTEGER NOT NULL CHECK (tab_type BETWEEN 1 AND 15),
+    tab_type           INTEGER NOT NULL CHECK (tab_type BETWEEN 1 AND 16),
     worker_id          TEXT COLLATE "C" NOT NULL DEFAULT '',
     position           TEXT COLLATE "C" NOT NULL,
     parent_tab_id      TEXT COLLATE "C" NOT NULL DEFAULT '',

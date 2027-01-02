@@ -216,12 +216,18 @@ func TestWindowKeepsTheModeWhenTheHeadlessStartFailsToo(t *testing.T) {
 func newWindowFixture(t *testing.T, configure ...func(*ManagerConfig)) *sessionFixture {
 	t.Helper()
 	f := newSessionFixture(t, nil, configure...)
+	f.startWithWindows()
+	return f
+}
+
+// startWithWindows makes the next start of the browser a windowed one. A test sets it
+// before the start, because the session reads windowed without a lock.
+func (f *sessionFixture) startWithWindows() {
 	f.m.startFn = func(context.Context) (*browserProcess, error) {
-		proc := inProcessBrowser(t, f.server, f.clock)
+		proc := inProcessBrowser(f.t, f.server, f.clock)
 		proc.windowed = true
 		return proc, nil
 	}
-	return f
 }
 
 var (
@@ -479,7 +485,7 @@ func TestWindowShowWhileAnAgentControls(t *testing.T) {
 	f := newWindowFixture(t)
 	s := f.session("tab-watch-agent", "agent-tab")
 	f.open(s)
-	s.actionMu.Lock()
+	_ = s.actionMu.Lock(context.Background())
 	unlocked := false
 	defer func() {
 		if !unlocked {

@@ -850,14 +850,14 @@ func TestBrowserLeaves_RefuseALocatorThatDoesNotParse(t *testing.T) {
 		args    []string
 		message string
 	}{
-		{[]string{"click", "10,"}, `"10," is not a point; give "<x>,<y>" with two numbers of 0 or more`},
+		{[]string{"click", "10,"}, `give "<x>,<y>" with two numbers of 0 or more`},
 		{[]string{"click", "css="}, `"css=" needs a CSS selector after the "="`},
-		{[]string{"fill", "e", "x"}, `"e" is not an element; give a ref such as "e5", "css=<selector>", or "<x>,<y>"`},
+		{[]string{"fill", "e", "x"}, `give an element: a ref such as "e5", "css=<selector>", or "<x>,<y>"`},
 		{[]string{"type", "x", "--into", "css="}, `--into: "css=" needs a CSS selector after the "="`},
-		{[]string{"press", "Enter", "--on", "-1,5"}, `--on: "-1,5" is not a point`},
-		{[]string{"drag", "e1", "10,"}, `"10," is not a point`},
-		{[]string{"get", "text", "css=a"}, `"css=a" is not a ref; give one from a snapshot`},
-		{[]string{"snapshot", "--ref", "10,20"}, `"10,20" is not a ref; give one from a snapshot`},
+		{[]string{"press", "Enter", "--on", "-1,5"}, `--on: give "<x>,<y>" with two numbers of 0 or more`},
+		{[]string{"drag", "e1", "10,"}, `give "<x>,<y>" with two numbers of 0 or more`},
+		{[]string{"get", "text", "css=a"}, "give a ref from a snapshot"},
+		{[]string{"snapshot", "--ref", "10,20"}, "give a ref from a snapshot"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			w := &fakeBrowserWorker{}
@@ -913,7 +913,7 @@ func TestBrowserWait_RefusesAnInvalidCondition(t *testing.T) {
 		{[]string{"--text", "a", "--timeout", "0s"}, "--timeout must be from 1ms to 2m0s; got 0s"},
 		{[]string{"--text", "a", "--timeout", "-1s"}, "--timeout must be from 1ms to 2m0s; got -1s"},
 		{[]string{"--agent-control=false"}, "--agent-control=false states no condition"},
-		{[]string{"--load", "never"}, `--load must be one of dom, load, idle; got "never"`},
+		{[]string{"--load", "never"}, "--load must be one of dom, load, idle"},
 		{[]string{"--delay-ms", "-1"}, "--delay-ms must be 0 or more"},
 		{[]string{"--text", "a", "--page", " "}, "--page is empty"},
 	} {
@@ -1411,7 +1411,7 @@ func TestBrowserScreenshot_RefusesConflictingFlags(t *testing.T) {
 		{[]string{"--jpeg", "--quality", "-1"}, "--quality must be 0 or more"},
 		{[]string{"--max-width", "-1"}, "--max-width must be 0 or more"},
 		{[]string{"--out", " "}, "--out is empty"},
-		{[]string{"css=main"}, `"css=main" is not a ref`},
+		{[]string{"css=main"}, "give a ref from a snapshot"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			w := &fakeBrowserWorker{}

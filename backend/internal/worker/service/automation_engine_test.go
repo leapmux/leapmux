@@ -822,6 +822,7 @@ func TestEngine_AFaultLosesNoRun(t *testing.T) {
 		}, "the reader took the note about the other run")
 		f.turn(t, "own", false)
 		fails.Store(true)
+		f.engine().note("own") // The reader can have all earlier notes already, so one more must meet the fault.
 		f.engine().mu.Unlock()
 		f.quiet(t)
 		require.False(t, fails.Load())

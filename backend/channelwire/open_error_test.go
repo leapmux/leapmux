@@ -10,6 +10,7 @@ import (
 )
 
 func TestConnectCodeFromChannelOpenError(t *testing.T) {
+	covered := map[int32]bool{}
 	for _, tc := range []struct {
 		code leapmuxv1.ChannelOpenErrorCode
 		want connect.Code
@@ -21,11 +22,16 @@ func TestConnectCodeFromChannelOpenError(t *testing.T) {
 		{leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED, connect.CodeInvalidArgument},
 		{leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RESOURCE_EXHAUSTED, connect.CodeResourceExhausted},
 		{leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RELAY_REFUSED, connect.CodePermissionDenied},
+		{leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_MEDIA_UNAVAILABLE, connect.CodeUnavailable},
 		{leapmuxv1.ChannelOpenErrorCode(99), connect.CodeInternal},
 	} {
+		covered[int32(tc.code)] = true
 		t.Run(tc.code.String(), func(t *testing.T) {
 			assert.Equal(t, tc.want, ConnectCodeFromChannelOpenError(tc.code))
 		})
+	}
+	for number, name := range leapmuxv1.ChannelOpenErrorCode_name {
+		assert.True(t, covered[number], "%s has no expected Connect status", name)
 	}
 }
 

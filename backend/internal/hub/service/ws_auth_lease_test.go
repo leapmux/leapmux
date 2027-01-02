@@ -1,13 +1,20 @@
 package service
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 // The close reason is the ONLY thing that tells a refused client which of the
@@ -59,5 +66,79 @@ func TestLeaseOutcomeLabelIsSendableAsACloseReason(t *testing.T) {
 		assert.False(t, seen[label],
 			"outcome %d shares a close token with another outcome, so a client cannot tell them apart", notTheCap)
 		seen[label] = true
+	}
+}
+
+func TestWebSocketAuthLeaseMediaAndControlBucketsAreIndependent(t *testing.T) {
+	t.Parallel()
+
+	registry := newTestAuthContexts(t)
+	registry.SetMaxConnectionsPerUser(1)
+	user := &auth.UserInfo{
+		ID:         userid.MustNew("u-ws-buckets"),
+		Credential: auth.SessionCredential("sess-1"),
+	}
+
+	mediaLease := newWebSocketAuthLeaseForBucket(registry, auth.LeaseBucketMedia)
+	ctrlLease := newWebSocketAuthLeaseForBucket(registry, auth.LeaseBucketControl)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Spin up an echo-only upgrade server to produce real *websocket.Conn handles.
+	serverConns := make(chan *websocket.Conn, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConns <- c
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	dialPair := func() (client *websocket.Conn, server *websocket.Conn) {
+		c, _, err := websocket.Dial(ctx, wsURL, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.CloseNow() })
+		s := <-serverConns
+		t.Cleanup(func() { _ = s.CloseNow() })
+		return c, s
+	}
+
+	// Bind media first, then control: both succeed at cap=1.
+	_, mediaSrvConn := dialPair()
+	mediaCtx, cleanupMedia, mediaOutcome := mediaLease.bind(ctx, user, mediaSrvConn)
+	require.Equal(t, auth.LeaseGranted, mediaOutcome)
+	defer cleanupMedia()
+
+	_, ctrlSrvConn := dialPair()
+	ctrlCtx, cleanupCtrl, ctrlOutcome := ctrlLease.bind(ctx, user, ctrlSrvConn)
+	require.Equal(t, auth.LeaseGranted, ctrlOutcome)
+	defer cleanupCtrl()
+
+	// A second media bind exceeds the media cap and closes with StatusPolicyViolation.
+	extraClient, extraSrv := dialPair()
+	bindDone := make(chan auth.LeaseOutcome, 1)
+	go func() {
+		_, _, out := mediaLease.bind(ctx, user, extraSrv)
+		bindDone <- out
+	}()
+	_, _, readErr := extraClient.Read(ctx)
+	assert.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(readErr))
+	require.Equal(t, auth.LeaseRefusedTooManyConnections, <-bindDone)
+
+	// Revoking the session cancels both media and control contexts.
+	registry.Evict("sess-1")
+	select {
+	case <-mediaCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("revocation did not cancel media lease context")
+	}
+	select {
+	case <-ctrlCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("revocation did not cancel control lease context")
 	}
 }

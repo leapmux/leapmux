@@ -26,6 +26,8 @@ func ConnectCodeFromChannelOpenError(code leapmuxv1.ChannelOpenErrorCode) connec
 		return connect.CodeResourceExhausted
 	case leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RELAY_REFUSED:
 		return connect.CodePermissionDenied
+	case leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_MEDIA_UNAVAILABLE:
+		return connect.CodeUnavailable
 	default:
 		return connect.CodeInternal
 	}

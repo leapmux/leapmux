@@ -19,7 +19,7 @@ func registerBrowserEvidenceHandlers(o ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure, dispatchTracked, svc.handleProvideBrowserFiles)
 }
 
-// handleReadBrowserRecording reads frames of one of the resolved tab's
+// handleReadBrowserRecording reads one page of one of the resolved tab's
 // recordings. The session looks the recording up only among the tab's own,
 // so the id of another tab's recording reads nothing.
 func (svc *Service) handleReadBrowserRecording(ctx context.Context, caller channel.Caller, req *leapmuxv1.ReadBrowserRecordingRequest, sender channel.ResponseWriter) {
@@ -28,7 +28,7 @@ func (svc *Service) handleReadBrowserRecording(ctx context.Context, caller chann
 		return
 	}
 	defer call.release()
-	resp, err := call.session.ReadRecording(call.ctx, req)
+	resp, err := call.session.ReadRecording(call.ctx, req.GetRead())
 	if err != nil {
 		call.sendError(sender, err)
 		return

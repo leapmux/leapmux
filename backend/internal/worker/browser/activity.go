@@ -73,7 +73,11 @@ func (s *Session) finishActivity(entry *leapmuxv1.BrowserActivityEntry, err erro
 	}
 	s.mu.Lock()
 	s.appendActivityLocked(entry)
+	rec := s.recording
 	s.mu.Unlock()
+	if rec != nil {
+		s.m.recorder.recordAction(rec, entry)
+	}
 	s.changed()
 }
 

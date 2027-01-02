@@ -550,24 +550,33 @@ const fileInputFn = `function() {
 // two reads 50 ms apart, the element itself at its center, and not
 // disabled. It retries every 100 ms for up to 5 s, and its error reports the
 // last failed check.
-func (e *element) actionablePoint(ctx context.Context) (point, []iframePlacement, error) {
+//
+// The layout of the page stays locked until the caller runs the returned function
+// (lockLayout), so the point stays correct until the input there. Between two tries,
+// the layout is free.
+func (e *element) actionablePoint(ctx context.Context) (point, []iframePlacement, func(), error) {
 	clock := e.p.s.m.clock
 	deadline := clock.Now().Add(actionabilityTimeout)
 	var last string
 	for {
-		pt, placements, reason, err := e.checkActionable(ctx)
+		unlock, err := e.p.lockLayout(ctx)
 		if err != nil {
-			return point{}, nil, err
+			return point{}, nil, nil, err
 		}
-		if reason == "" {
-			return pt, placements, nil
+		pt, placements, reason, err := e.checkActionable(ctx)
+		if err == nil && reason == "" {
+			return pt, placements, unlock, nil
+		}
+		unlock()
+		if err != nil {
+			return point{}, nil, nil, err
 		}
 		last = reason
 		if !clock.Now().Before(deadline) {
-			return point{}, nil, &ActionError{Message: "the element is not actionable: " + last}
+			return point{}, nil, nil, &ActionError{Message: "the element is not actionable: " + last}
 		}
 		if err := sleep(ctx, clock, actionabilityInterval, "browser", "actionability"); err != nil {
-			return point{}, nil, err
+			return point{}, nil, nil, err
 		}
 	}
 }

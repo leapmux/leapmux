@@ -17,6 +17,11 @@ import (
 	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
+// SetupCommand prepares the managed browser on the Worker machine.
+const SetupCommand = "leapmux daemon worker browser setup"
+
+const installCommand = "leapmux daemon worker browser install"
+
 // Executable is the browser that the Worker runs.
 type Executable struct {
 	Path string
@@ -66,11 +71,19 @@ type Availability struct {
 
 // UnavailableError is a Worker that cannot run a browser.
 type UnavailableError struct {
+	tabReason      string // Replaces Reason when the Browser tab needs different instructions.
 	Reason         string
 	InstallCommand string
 }
 
-func (e *UnavailableError) Error() string { return e.Reason }
+// A terminal needs the command in the message. The Browser tab shows it
+// separately, between the first line of Reason and the technical details.
+func (e *UnavailableError) Error() string {
+	if e.InstallCommand == "" {
+		return e.Reason
+	}
+	return e.Reason + " Run `" + e.InstallCommand + "` on the Worker machine."
+}
 
 // DefaultChromeDir returns the account-wide cache directory for pinned Chrome
 // for Testing installs: <CacheRoot>/browser/chrome (XDG_CACHE_HOME).
@@ -117,7 +130,7 @@ func Locate(ctx context.Context, cfg LocateConfig) (Executable, error) {
 	exe, ok := installedExecutable(dir, pin)
 	if !ok {
 		if !cfg.AllowDownload {
-			return Executable{}, &UnavailableError{Reason: downloadOffMessage(pin)}
+			return Executable{}, downloadOff(pin)
 		}
 		exe, err = Install(ctx, InstallOptions{Dir: dir, Pin: &pin, HTTPClient: cfg.HTTPClient, OnProgress: cfg.OnProgress, Prune: PruneUnused})
 		if err != nil {
@@ -152,7 +165,7 @@ func Probe(ctx context.Context, cfg LocateConfig) Availability {
 	exe, ok := installedExecutable(ChromeDir(cfg.CacheDir), pin)
 	if !ok {
 		if !cfg.AllowDownload {
-			return Availability{Reason: downloadOffMessage(pin)}
+			return unavailable(downloadOff(pin))
 		}
 		// The Worker would download it at the first use.
 		return Availability{Available: true, Version: pin.Version}
@@ -211,18 +224,19 @@ func hostPinOrUnavailable() (Pin, error) {
 }
 
 const alpineMessage = "Chrome for Testing has no build for Alpine Linux, whose C library is musl. " +
-	"Install Chromium with `apk add chromium`, then run the Worker with --browser-executable /usr/bin/chromium, " +
-	"or run a -browser image of LeapMux."
+	"Install Chromium with `apk add chromium`, then run the Worker with `--browser-executable /usr/bin/chromium`, " +
+	"or run a `-browser` image of LeapMux."
 
 func unsupportedPlatformMessage(goos, goarch string) string {
-	return fmt.Sprintf("Chrome for Testing has no build for %s/%s. Install Chromium or Chrome, then run the Worker with --browser-executable <path>.", goos, goarch)
+	return fmt.Sprintf("Chrome for Testing has no build for %s/%s. Install Chromium or Chrome, then run the Worker with `--browser-executable <path>`.", goos, goarch)
 }
 
-// downloadOffMessage is the reason of a Worker that has no browser and may
-// not download one.
-func downloadOffMessage(pin Pin) string {
-	return fmt.Sprintf("No browser is installed, and --browser-download=false forbids the download of Chrome for Testing %s for %s. "+
-		"Run `leapmux daemon worker browser install`, or run the Worker with --browser-executable <path>.", pin.Version, pin.Platform)
+func downloadOff(pin Pin) *UnavailableError {
+	return &UnavailableError{
+		Reason: fmt.Sprintf("No browser is installed.\n`--browser-download=false` blocks the automatic download of Chrome for Testing `%s` for `%s`. "+
+			"To use an existing browser, run the Worker with `--browser-executable <path>`.", pin.Version, pin.Platform),
+		InstallCommand: installCommand,
+	}
 }
 
 // isMuslLinux reports whether this Linux uses musl, as Alpine does. Chrome
@@ -281,10 +295,10 @@ func explicitExecutable(ctx context.Context, path string) (Executable, error) {
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable %s does not exist: %v", path, err)}
+		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable `%s` does not exist: %v", path, err)}
 	}
 	if info.IsDir() {
-		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable %s is a directory.", path)}
+		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable `%s` is a directory.", path)}
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
@@ -300,7 +314,7 @@ func explicitExecutable(ctx context.Context, path string) (Executable, error) {
 		if cmdCtx.Err() != nil {
 			return Executable{}, cmdCtx.Err()
 		}
-		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable %s could not start: %v", path, err)}
+		return Executable{}, &UnavailableError{Reason: fmt.Sprintf("The browser executable `%s` could not start: %v", path, err)}
 	}
 	// A browser can start even if its version command exits unsuccessfully.
 	_ = cmd.Wait()

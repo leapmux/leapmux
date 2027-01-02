@@ -505,6 +505,10 @@ func (h *hubChannelHarness) OpenChannel(ctx context.Context, req *leapmuxv1.Open
 	if h.relayFromWorkerA.Load() {
 		relayWorkerID = "worker-A"
 	}
+	chClass := req.GetChannelClass()
+	if chClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_UNSPECIFIED {
+		chClass = leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL
+	}
 	opened := manager.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 		ChannelId:        channelID,
 		UserId:           hubChannelUser,
@@ -512,6 +516,7 @@ func (h *hubChannelHarness) OpenChannel(ctx context.Context, req *leapmuxv1.Open
 		MaxMessageSize:   uint64(contracts.MaxMessageSize),
 		RelayWorkerId:    relayWorkerID,
 		GrantedScopes:    authscope.ScopesToWire(h.granted),
+		ChannelClass:     chClass,
 	})
 	if reason := opened.GetError(); reason != "" {
 		return nil, connect.NewError(connect.CodeInternal, reason)

@@ -80,6 +80,8 @@ var (
 //     generated images from memory. The markdown pipeline already refuses a
 //     remote image, so no host is listed.
 //
+//   - media-src adds blob: so the recording player can use a local fMP4 URL.
+//
 //   - font-src 'self': Hack NF ships with the app.
 //
 //   - worker-src 'self' blob:. The app's own workers (markdown, highlight,
@@ -128,6 +130,7 @@ var cspDirectives = []string{
 	"connect-src " + strings.Join(append([]string{"'self'"}, captchaConnectSources...), " "),
 	"style-src 'self' 'unsafe-inline'",
 	"img-src 'self' data: blob:",
+	"media-src 'self' blob:",
 	"font-src 'self'",
 	"worker-src 'self' blob:",
 	"object-src 'none'",

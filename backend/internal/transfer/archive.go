@@ -43,27 +43,39 @@ func (s *Source) capture(opts *pb.TransferOptions, out io.Writer) error {
 		return err
 	}
 	defer func() { _ = dir.Close() }()
+	files, err := captureDirectory(dir, info, dir.FS(), out)
+	if err != nil {
+		return err
+	}
+	s.Files = files
+	return checkSourcePath(root, name, info)
+}
+
+func captureDirectory(dir *os.Root, rootInfo fs.FileInfo, walkFS fs.FS, out io.Writer) (int64, error) {
 	tw := tar.NewWriter(out)
 	type observation struct {
 		path string
 		info fs.FileInfo
 	}
-	observed := []observation{{path: ".", info: info}}
+	observed := []observation{{path: ".", info: rootInfo}}
 	seen := archiveNames{}
-	err = fs.WalkDir(dir.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(walkFS, ".", func(path string, _ fs.DirEntry, walkErr error) error {
 		if walkErr != nil || path == "." {
 			return walkErr
 		}
-		info, err := entry.Info()
+		name, err := seen.add(path)
+		if err != nil {
+			return err
+		}
+		// Read the entry directly through dir.Lstat rather than entry.Info(): on
+		// Windows NTFS, FindFirstFile directory listings can lag behind a newly
+		// written subdirectory's MFT record and disagree with the post-capture Lstat.
+		info, err := dir.Lstat(name)
 		if err != nil {
 			return err
 		}
 		if !info.IsDir() && !info.Mode().IsRegular() {
 			return fmt.Errorf("unsupported entry %q", path)
-		}
-		name, err := seen.add(path)
-		if err != nil {
-			return err
 		}
 		h, err := tar.FileInfoHeader(info, "")
 		if err != nil {
@@ -80,19 +92,18 @@ func (s *Source) capture(opts *pb.TransferOptions, out io.Writer) error {
 		return copyRegular(dir, name, info, tw)
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := tw.Close(); err != nil {
-		return err
+		return 0, err
 	}
 	for _, entry := range observed {
 		now, err := dir.Lstat(entry.path)
 		if err != nil || !unchanged(entry.info, now) {
-			return fmt.Errorf("entry %q changed during capture", entry.path)
+			return 0, fmt.Errorf("entry %q changed during capture", entry.path)
 		}
 	}
-	s.Files = int64(len(seen))
-	return checkSourcePath(root, name, info)
+	return int64(len(seen)), nil
 }
 
 func checkSourcePath(root *os.Root, name string, before fs.FileInfo) error {

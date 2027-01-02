@@ -386,3 +386,21 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "SearchDirtyKind"
+          - column: "computer_policy.local_opt_in_ceiling"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "ComputerPolicyMode"
+          - column: "computer_policy.policy_mode"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "ComputerPolicyMode"
+          - column: "computer_policy.allow_openh264_download"
+            go_type: "bool"
+          - column: "computer_audit_log.actor_kind"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "ComputerAuditActorKind"
+          - column: "computer_audit_log.event_kind"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "ComputerAuditEventKind"

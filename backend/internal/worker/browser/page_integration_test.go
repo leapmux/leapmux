@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/chromedp/cdproto/emulation"
+	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -204,6 +207,26 @@ body{margin:0;background:#fff}
 	}
 }
 
+// A page chooses its layout for a phone or a computer also by the size of the screen. A
+// browser without a window has a screen of 800 by 600.
+func TestTheScreenOfARealPageHasTheSizeOfItsViewport(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": "<!doctype html><title>Screen</title>"})
+	s := h.open("tab-real-screen", srv.URL+"/")
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	for _, viewport := range []*leapmuxv1.BrowserViewport{
+		{Width: 1300, Height: 900, DeviceScaleFactor: 2},
+		{Width: 390, Height: 844, DeviceScaleFactor: 3},
+	} {
+		_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: viewport}}, ActionOptions{})
+		require.NoError(t, err)
+		assert.JSONEq(t, fmt.Sprintf("[%[1]d, %[2]d, %[1]d, %[2]d]", viewport.GetWidth(), viewport.GetHeight()),
+			evalJSONOn(t, ctx, s, "[screen.width, screen.height, innerWidth, innerHeight]"))
+	}
+}
+
 // The scrollbars return also when the viewport has the size that the browser
 // gives the view without an override. Clearing the override changes no size
 // then, so it causes no layout that could show them.
@@ -346,6 +369,111 @@ func TestViewportChangeAfterACancelledScreenshotOfARealPageStays(t *testing.T) {
 			<-time.After(200 * time.Millisecond)
 			assert.JSONEq(t, fmt.Sprintf("[%d, 700, %d]", width, before[2]), evalJSONOn(t, ctx, s, state), "%s, cancelled after %v", name, limit)
 		}
+	}
+}
+
+// evalOnPage gives the JSON of an expression. Unlike evalJSONOn, it runs no action, so it
+// waits for no effects. It is empty after an error, as while a document opens.
+func evalOnPage(ctx context.Context, p *Page, expression string) string {
+	var out runtime.EvaluateResult
+	if err := p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: expression, ReturnByValue: new(true)}, &out); err != nil || out.Result == nil {
+		return ""
+	}
+	return string(out.Result.Value)
+}
+
+// Chromium never ends a capture that starts directly before the page opens another
+// document, and it keeps the metrics of the capture. A click must reach its target
+// also then, and it must not wait for the full time of a capture.
+func TestClicksOfARealPageArriveAfterACaptureDuringANavigation(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	const form = `<title>form</title><input id="email" style="position:absolute;left:50px;top:200px;width:200px;height:40px">`
+	srv := servePages(t, map[string]string{"/": form})
+	// Another site gives the page another process, as most navigations do.
+	sites := []string{srv.URL, strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)}
+	// A run stops when it has enough lost captures, and fails when it has none. A busy host
+	// loses fewer of them, so a run without one goes on for longer.
+	const maxRounds, maxRoundsWithoutLoss, enough = 12, 60, 4
+	for name, capture := range map[string]func(ctx context.Context, s *Session, p *Page) error{
+		// Without a clip, Chromium scales the page, so a metric that stays moves the click.
+		"a capture that scales the page": func(ctx context.Context, s *Session, p *Page) error {
+			if err := s.castMu.Lock(ctx); err != nil {
+				return err
+			}
+			defer s.castMu.Unlock()
+			_, err := p.capture(ctx, &cdppage.CaptureScreenshotParams{Format: cdppage.CaptureScreenshotFormatPng}, captureEndLimit)
+			return err
+		},
+		"a full-page screenshot": func(ctx context.Context, s *Session, _ *Page) error {
+			_, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, Actor{User: true})
+			return err
+		},
+		"a viewport matrix": func(ctx context.Context, s *Session, _ *Page) error {
+			_, err := s.CaptureViewportMatrixImages(ctx, "", Actor{User: true}, &leapmuxv1.BrowserViewportMatrixQuery{Viewports: []*leapmuxv1.BrowserViewport{{Width: 1440, Height: 900, DeviceScaleFactor: 1}}})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := h.open("tab-capture-navigation-"+strings.ReplaceAll(name, " ", "-"), sites[0]+"/")
+			ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+			defer cancel()
+			require.NoError(t, s.setViewport(ctx, &leapmuxv1.BrowserViewport{Width: 390, Height: 600, DeviceScaleFactor: 3}))
+			p := pageOf(t, s, "")
+			captureStarted := make(chan struct{}, 1)
+			hook := func() {
+				select {
+				case captureStarted <- struct{}{}:
+				default:
+				}
+			}
+			p.onCaptureStart.Store(&hook)
+			t.Cleanup(func() { p.onCaptureStart.Store(nil) })
+			lost, rounds := 0, 0
+			for lost < enough && (rounds < maxRounds || (lost == 0 && rounds < maxRoundsWithoutLoss)) {
+				rounds++
+				// Drain any stale signal before launching the next capture.
+				select {
+				case <-captureStarted:
+				default:
+				}
+				captured := make(chan error, 1)
+				started := time.Now()
+				go func() { captured <- capture(ctx, s, p) }()
+				// Wait until Page.captureScreenshot is about to run so extra setup calls
+				// (such as resizing a viewport matrix) cannot push capture past the navigation.
+				var err error
+				var finishedEarly bool
+				select {
+				case <-captureStarted:
+					time.Sleep(time.Duration(2*(rounds%4)) * time.Millisecond)
+				case err = <-captured:
+					finishedEarly = true
+				case <-ctx.Done():
+					require.NoError(t, ctx.Err())
+				}
+				site := sites[rounds%2]
+				require.NoError(t, p.call(ctx, cdppage.CommandNavigate, &cdppage.NavigateParams{URL: site + "/"}, nil))
+				// Chromium can also refuse a capture while the page changes its process.
+				if !finishedEarly {
+					err = <-captured
+				}
+				if errors.Is(err, errCaptureLost) {
+					lost++
+					assert.Less(t, time.Since(started), captureEndLimit, "a navigation ends the wait sooner")
+				}
+				integrationEventually(t, "the page to load", func() bool {
+					return evalOnPage(ctx, p, "document.readyState === 'complete' && !!document.getElementById('email') && location.origin") == `"`+site+`"`
+				})
+				require.NoError(t, s.ApplyInput(ctx, "viewer", uint64(rounds), append(mouseClickBatch(150, 220),
+					&leapmuxv1.BrowserInputEvent{Event: &leapmuxv1.BrowserInputEvent_InsertText{InsertText: "hi"}})))
+				require.Equal(t, `"hi"`, evalOnPage(ctx, p, "document.getElementById('email').value"), "navigation %d, %d lost captures", rounds, lost)
+				assert.Equal(t, "[390,600,3]", evalOnPage(ctx, p, "[innerWidth, innerHeight, devicePixelRatio]"), "the page has its own viewport")
+			}
+			t.Logf("%d of %d captures were lost", lost, rounds)
+			require.Positive(t, lost, "no capture lost its page in %d navigations, so this run shows nothing about lost captures", rounds)
+		})
 	}
 }
 

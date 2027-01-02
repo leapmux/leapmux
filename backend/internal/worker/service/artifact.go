@@ -132,55 +132,90 @@ func artifactTabSource(tabID string) *leapmuxv1.ArtifactSource {
 }
 
 type artifactProvenanceColumns struct {
-	captureKind      sql.NullInt64
-	browserTabID     sql.NullString
-	pageID           sql.NullString
-	sanitizedURL     sql.NullString
-	pageTitle        sql.NullString
-	viewportWidth    sql.NullInt64
-	viewportHeight   sql.NullInt64
-	elementLabel     sql.NullString
-	capturedAtUnixMs sql.NullInt64
-	imageWidth       sql.NullInt64
-	imageHeight      sql.NullInt64
+	captureKind              sql.NullInt64
+	browserTabID             sql.NullString
+	pageID                   sql.NullString
+	sanitizedURL             sql.NullString
+	pageTitle                sql.NullString
+	viewportWidth            sql.NullInt64
+	viewportHeight           sql.NullInt64
+	elementLabel             sql.NullString
+	capturedAtUnixMs         sql.NullInt64
+	imageWidth               sql.NullInt64
+	imageHeight              sql.NullInt64
+	computerCaptureKind      sql.NullInt64
+	computerTabID            sql.NullString
+	displayID                sql.NullString
+	appName                  sql.NullString
+	windowTitle              sql.NullString
+	computerElementLabel     sql.NullString
+	computerCapturedAtUnixMs sql.NullInt64
+	computerImageWidth       sql.NullInt64
+	computerImageHeight      sql.NullInt64
 }
 
 func artifactProvenanceFromColumns(cols artifactProvenanceColumns) *leapmuxv1.ArtifactProvenance {
-	if !cols.captureKind.Valid {
-		return nil
-	}
-	return &leapmuxv1.ArtifactProvenance{
-		Source: &leapmuxv1.ArtifactProvenance_Browser{
-			Browser: &leapmuxv1.ArtifactBrowserProvenance{
-				CaptureKind:      leapmuxv1.ArtifactBrowserCaptureKind(cols.captureKind.Int64),
-				TabId:            cols.browserTabID.String,
-				PageId:           cols.pageID.String,
-				SanitizedUrl:     cols.sanitizedURL.String,
-				PageTitle:        cols.pageTitle.String,
-				ViewportWidth:    int32(cols.viewportWidth.Int64),
-				ViewportHeight:   int32(cols.viewportHeight.Int64),
-				ElementLabel:     cols.elementLabel.String,
-				CapturedAtUnixMs: cols.capturedAtUnixMs.Int64,
-				ImageWidth:       int32(cols.imageWidth.Int64),
-				ImageHeight:      int32(cols.imageHeight.Int64),
+	if cols.captureKind.Valid {
+		return &leapmuxv1.ArtifactProvenance{
+			Source: &leapmuxv1.ArtifactProvenance_Browser{
+				Browser: &leapmuxv1.ArtifactBrowserProvenance{
+					CaptureKind:      leapmuxv1.ArtifactBrowserCaptureKind(cols.captureKind.Int64),
+					TabId:            cols.browserTabID.String,
+					PageId:           cols.pageID.String,
+					SanitizedUrl:     cols.sanitizedURL.String,
+					PageTitle:        cols.pageTitle.String,
+					ViewportWidth:    int32(cols.viewportWidth.Int64),
+					ViewportHeight:   int32(cols.viewportHeight.Int64),
+					ElementLabel:     cols.elementLabel.String,
+					CapturedAtUnixMs: cols.capturedAtUnixMs.Int64,
+					ImageWidth:       int32(cols.imageWidth.Int64),
+					ImageHeight:      int32(cols.imageHeight.Int64),
+				},
 			},
-		},
+		}
 	}
+	if cols.computerCaptureKind.Valid {
+		return &leapmuxv1.ArtifactProvenance{
+			Source: &leapmuxv1.ArtifactProvenance_Computer{
+				Computer: &leapmuxv1.ArtifactComputerProvenance{
+					CaptureKind:      leapmuxv1.ArtifactComputerCaptureKind(cols.computerCaptureKind.Int64),
+					TabId:            cols.computerTabID.String,
+					DisplayId:        cols.displayID.String,
+					AppName:          cols.appName.String,
+					WindowTitle:      cols.windowTitle.String,
+					ElementLabel:     cols.computerElementLabel.String,
+					CapturedAtUnixMs: cols.computerCapturedAtUnixMs.Int64,
+					ImageWidth:       int32(cols.computerImageWidth.Int64),
+					ImageHeight:      int32(cols.computerImageHeight.Int64),
+				},
+			},
+		}
+	}
+	return nil
 }
 
 func artifactMetadataRevision(row db.GetArtifactRevisionMetadataRow, direct bool) *leapmuxv1.ArtifactRevision {
 	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
-		captureKind:      row.CaptureKind,
-		browserTabID:     row.BrowserTabID,
-		pageID:           row.PageID,
-		sanitizedURL:     row.SanitizedUrl,
-		pageTitle:        row.PageTitle,
-		viewportWidth:    row.ViewportWidth,
-		viewportHeight:   row.ViewportHeight,
-		elementLabel:     row.ElementLabel,
-		capturedAtUnixMs: row.CapturedAtUnixMs,
-		imageWidth:       row.ImageWidth,
-		imageHeight:      row.ImageHeight,
+		captureKind:              row.CaptureKind,
+		browserTabID:             row.BrowserTabID,
+		pageID:                   row.PageID,
+		sanitizedURL:             row.SanitizedUrl,
+		pageTitle:                row.PageTitle,
+		viewportWidth:            row.ViewportWidth,
+		viewportHeight:           row.ViewportHeight,
+		elementLabel:             row.ElementLabel,
+		capturedAtUnixMs:         row.CapturedAtUnixMs,
+		imageWidth:               row.ImageWidth,
+		imageHeight:              row.ImageHeight,
+		computerCaptureKind:      row.ComputerCaptureKind,
+		computerTabID:            row.ComputerTabID,
+		displayID:                row.DisplayID,
+		appName:                  row.AppName,
+		windowTitle:              row.WindowTitle,
+		computerElementLabel:     row.ComputerElementLabel,
+		computerCapturedAtUnixMs: row.ComputerCapturedAtUnixMs,
+		computerImageWidth:       row.ComputerImageWidth,
+		computerImageHeight:      row.ComputerImageHeight,
 	})
 	return revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
 		row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID,
@@ -190,17 +225,26 @@ func artifactMetadataRevision(row db.GetArtifactRevisionMetadataRow, direct bool
 func artifactRevisionFromGetRow(row db.GetArtifactRevisionRow, direct bool) *leapmuxv1.ArtifactRevision {
 	snapshot := row.ArtifactSnapshot
 	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
-		captureKind:      row.CaptureKind,
-		browserTabID:     row.BrowserTabID,
-		pageID:           row.PageID,
-		sanitizedURL:     row.SanitizedUrl,
-		pageTitle:        row.PageTitle,
-		viewportWidth:    row.ViewportWidth,
-		viewportHeight:   row.ViewportHeight,
-		elementLabel:     row.ElementLabel,
-		capturedAtUnixMs: row.CapturedAtUnixMs,
-		imageWidth:       row.ImageWidth,
-		imageHeight:      row.ImageHeight,
+		captureKind:              row.CaptureKind,
+		browserTabID:             row.BrowserTabID,
+		pageID:                   row.PageID,
+		sanitizedURL:             row.SanitizedUrl,
+		pageTitle:                row.PageTitle,
+		viewportWidth:            row.ViewportWidth,
+		viewportHeight:           row.ViewportHeight,
+		elementLabel:             row.ElementLabel,
+		capturedAtUnixMs:         row.CapturedAtUnixMs,
+		imageWidth:               row.ImageWidth,
+		imageHeight:              row.ImageHeight,
+		computerCaptureKind:      row.ComputerCaptureKind,
+		computerTabID:            row.ComputerTabID,
+		displayID:                row.DisplayID,
+		appName:                  row.AppName,
+		windowTitle:              row.WindowTitle,
+		computerElementLabel:     row.ComputerElementLabel,
+		computerCapturedAtUnixMs: row.ComputerCapturedAtUnixMs,
+		computerImageWidth:       row.ComputerImageWidth,
+		computerImageHeight:      row.ComputerImageHeight,
 	})
 	return revisionMeta(row.ArtifactRevision, snapshot.Kind, snapshot.SchemaVersion,
 		snapshot.MediaType, snapshot.FileName, snapshot.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID,
@@ -567,17 +611,26 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	var used int64
 	for _, row := range pageRows {
 		prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
-			captureKind:      row.CaptureKind,
-			browserTabID:     row.BrowserTabID,
-			pageID:           row.PageID,
-			sanitizedURL:     row.SanitizedUrl,
-			pageTitle:        row.PageTitle,
-			viewportWidth:    row.ViewportWidth,
-			viewportHeight:   row.ViewportHeight,
-			elementLabel:     row.ElementLabel,
-			capturedAtUnixMs: row.CapturedAtUnixMs,
-			imageWidth:       row.ImageWidth,
-			imageHeight:      row.ImageHeight,
+			captureKind:              row.CaptureKind,
+			browserTabID:             row.BrowserTabID,
+			pageID:                   row.PageID,
+			sanitizedURL:             row.SanitizedUrl,
+			pageTitle:                row.PageTitle,
+			viewportWidth:            row.ViewportWidth,
+			viewportHeight:           row.ViewportHeight,
+			elementLabel:             row.ElementLabel,
+			capturedAtUnixMs:         row.CapturedAtUnixMs,
+			imageWidth:               row.ImageWidth,
+			imageHeight:              row.ImageHeight,
+			computerCaptureKind:      row.ComputerCaptureKind,
+			computerTabID:            row.ComputerTabID,
+			displayID:                row.DisplayID,
+			appName:                  row.AppName,
+			windowTitle:              row.WindowTitle,
+			computerElementLabel:     row.ComputerElementLabel,
+			computerCapturedAtUnixMs: row.ComputerCapturedAtUnixMs,
+			computerImageWidth:       row.ComputerImageWidth,
+			computerImageHeight:      row.ComputerImageHeight,
 		})
 		meta := revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
 			row.MediaType, row.FileName, row.UncompressedSize, row.DerivedFromRevisionID,
@@ -880,17 +933,26 @@ func artifactRowPositionTime(row db.ListArtifactFamiliesRow, direct bool) sqltim
 // creator can be archived.
 func artifactSummary(row db.ListArtifactFamiliesRow, direct bool, source *leapmuxv1.ArtifactSource, origin *leapmuxv1.ArtifactOrigin) *leapmuxv1.ArtifactSummary {
 	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
-		captureKind:      row.CaptureKind,
-		browserTabID:     row.BrowserTabID,
-		pageID:           row.PageID,
-		sanitizedURL:     row.SanitizedUrl,
-		pageTitle:        row.PageTitle,
-		viewportWidth:    row.ViewportWidth,
-		viewportHeight:   row.ViewportHeight,
-		elementLabel:     row.ElementLabel,
-		capturedAtUnixMs: row.CapturedAtUnixMs,
-		imageWidth:       row.ImageWidth,
-		imageHeight:      row.ImageHeight,
+		captureKind:              row.CaptureKind,
+		browserTabID:             row.BrowserTabID,
+		pageID:                   row.PageID,
+		sanitizedURL:             row.SanitizedUrl,
+		pageTitle:                row.PageTitle,
+		viewportWidth:            row.ViewportWidth,
+		viewportHeight:           row.ViewportHeight,
+		elementLabel:             row.ElementLabel,
+		capturedAtUnixMs:         row.CapturedAtUnixMs,
+		imageWidth:               row.ImageWidth,
+		imageHeight:              row.ImageHeight,
+		computerCaptureKind:      row.ComputerCaptureKind,
+		computerTabID:            row.ComputerTabID,
+		displayID:                row.DisplayID,
+		appName:                  row.AppName,
+		windowTitle:              row.WindowTitle,
+		computerElementLabel:     row.ComputerElementLabel,
+		computerCapturedAtUnixMs: row.ComputerCapturedAtUnixMs,
+		computerImageWidth:       row.ComputerImageWidth,
+		computerImageHeight:      row.ComputerImageHeight,
 	})
 	summary := &leapmuxv1.ArtifactSummary{
 		Latest: &leapmuxv1.ArtifactRevisionView{

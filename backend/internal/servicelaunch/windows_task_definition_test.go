@@ -10,26 +10,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTaskDefinitionUsesPasswordAndOneAccount(t *testing.T) {
+func TestTaskDefinitionUsesInteractiveTokenAndOneAccount(t *testing.T) {
 	spec, err := LaunchSpecFromService(testSpec())
 	require.NoError(t, err)
 	spec.AccountID = "S-1-5-21-1001"
 	spec.Executable = `C:\Program Files\LeapMux & Tools\leapmux.exe`
 	spec.WorkingDirectory = `C:\Users\A User`
 	spec.RuntimeEnvironment = map[string]string{"API_TOKEN": "private-password"}
-	data, err := taskDefinitionXML(spec, strings.Join(spec.RunArguments(), " "))
+	data, err := taskDefinitionXML(spec, strings.Join(taskArguments(spec, spec.RunArguments()), " "))
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "private-password")
 	assert.Contains(t, string(data), "LeapMux &amp; Tools")
 	var definition windowsTaskDefinition
 	require.NoError(t, xml.Unmarshal(data, &definition))
 	require.Len(t, definition.Principals.Items, 1)
-	assert.Equal(t, "Password", definition.Principals.Items[0].LogonType)
+	assert.Equal(t, "InteractiveToken", definition.Principals.Items[0].LogonType)
+	assert.Equal(t, "IgnoreNew", definition.Settings.MultipleInstances)
+	assert.Contains(t, definition.Actions.Items[0].Command, "conhost.exe")
+	assert.True(t, strings.HasPrefix(definition.Actions.Items[0].Arguments, "--headless "))
 	require.NotNil(t, definition.Principals.Items[0].RunLevel)
 	assert.Equal(t, "LeastPrivilege", *definition.Principals.Items[0].RunLevel)
 	require.Len(t, definition.Triggers.Items, 1)
 	assert.Equal(t, spec.AccountID, definition.Triggers.Items[0].UserID)
-	assert.True(t, definition.matches(spec, windowsTaskIdentity{Arguments: spec.RunArguments(), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}))
+	assert.True(t, definition.matches(spec, windowsTaskIdentity{Arguments: taskArguments(spec, spec.RunArguments()), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}))
 }
 
 func TestTaskDefinitionCarriesEveryLaunchField(t *testing.T) {
@@ -40,7 +43,7 @@ func TestTaskDefinitionCarriesEveryLaunchField(t *testing.T) {
 		// upsertWindowsTask composes RunArguments with
 		// windows.ComposeCommandLine, which builds only on Windows. Both
 		// spellings read the same fields.
-		definition, err := taskDefinitionXML(spec, strings.Join(spec.RunArguments(), " "))
+		definition, err := taskDefinitionXML(spec, strings.Join(taskArguments(spec, spec.RunArguments()), " "))
 		require.NoError(t, err)
 		return append([]byte(taskName(spec)+"\n"), definition...)
 	}
@@ -52,9 +55,7 @@ func TestTaskDefinitionCarriesEveryLaunchField(t *testing.T) {
 		// startup, and validateWindowsLaunch refuses any other kind.
 		"Startup":   false,
 		"AccountID": true,
-		// The task identifies the account by AccountID. RegisterTask takes
-		// AccountName only to log on with the password, and
-		// verifyWindowsAccount requires AccountName to resolve to AccountID.
+		// The task identifies the account by SID. verifyWindowsAccount verifies the account name.
 		"AccountName":      false,
 		"Executable":       true,
 		"WorkingDirectory": true,
@@ -66,7 +67,7 @@ func TestTaskDefinitionDetectsEffectiveLaunchDrift(t *testing.T) {
 	spec, err := LaunchSpecFromService(testSpec())
 	require.NoError(t, err)
 	spec.AccountID = "S-1-5-21-1001"
-	data, err := taskDefinitionXML(spec, strings.Join(spec.RunArguments(), " "))
+	data, err := taskDefinitionXML(spec, strings.Join(taskArguments(spec, spec.RunArguments()), " "))
 	require.NoError(t, err)
 	for name, mutate := range map[string]func(*windowsTaskDefinition, *windowsTaskIdentity){
 		"account": func(value *windowsTaskDefinition, identity *windowsTaskIdentity) {
@@ -77,8 +78,8 @@ func TestTaskDefinitionDetectsEffectiveLaunchDrift(t *testing.T) {
 			value.Triggers.Items[0].UserID = "S-1-5-21-1002"
 			identity.TriggerSID = "S-1-5-21-1002"
 		},
-		"interactive token": func(value *windowsTaskDefinition, _ *windowsTaskIdentity) {
-			value.Principals.Items[0].LogonType = "InteractiveToken"
+		"old password task": func(value *windowsTaskDefinition, _ *windowsTaskIdentity) {
+			value.Principals.Items[0].LogonType = "Password"
 		},
 		"S4U": func(value *windowsTaskDefinition, _ *windowsTaskIdentity) {
 			value.Principals.Items[0].LogonType = "S4U"
@@ -117,7 +118,7 @@ func TestTaskDefinitionDetectsEffectiveLaunchDrift(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var definition windowsTaskDefinition
 			require.NoError(t, xml.Unmarshal(data, &definition))
-			identity := windowsTaskIdentity{Arguments: spec.RunArguments(), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}
+			identity := windowsTaskIdentity{Arguments: taskArguments(spec, spec.RunArguments()), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}
 			mutate(&definition, &identity)
 			assert.False(t, definition.matches(spec, identity))
 		})
@@ -127,14 +128,14 @@ func TestTaskDefinitionDetectsEffectiveLaunchDrift(t *testing.T) {
 func TestTaskDefinitionMatchesEquivalentNamespacePrefix(t *testing.T) {
 	spec, err := LaunchSpecFromService(testSpec())
 	require.NoError(t, err)
-	data, err := taskDefinitionXML(spec, strings.Join(spec.RunArguments(), " "))
+	data, err := taskDefinitionXML(spec, strings.Join(taskArguments(spec, spec.RunArguments()), " "))
 	require.NoError(t, err)
 	prefixed := strings.ReplaceAll(string(data), "xmlns=", "xmlns:t=")
 	prefixed = strings.ReplaceAll(prefixed, "</", "</t:")
 	prefixed = regexp.MustCompile(`<([A-Za-z])`).ReplaceAllString(prefixed, `<t:$1`)
 	var definition windowsTaskDefinition
 	require.NoError(t, xml.Unmarshal([]byte(prefixed), &definition))
-	assert.True(t, definition.matches(spec, windowsTaskIdentity{Arguments: spec.RunArguments(), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}))
+	assert.True(t, definition.matches(spec, windowsTaskIdentity{Arguments: taskArguments(spec, spec.RunArguments()), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}))
 }
 
 func TestTaskDefinitionParsesDecodedCOMUnicodeText(t *testing.T) {
@@ -143,7 +144,7 @@ func TestTaskDefinitionParsesDecodedCOMUnicodeText(t *testing.T) {
 	spec.AccountID = "S-1-5-21-1001"
 	spec.Executable = `C:\工具 & Scripts\leapmux.exe`
 	spec.WorkingDirectory = `C:\Users\例子`
-	data, err := taskDefinitionXML(spec, strings.Join(spec.RunArguments(), " "))
+	data, err := taskDefinitionXML(spec, strings.Join(taskArguments(spec, spec.RunArguments()), " "))
 	require.NoError(t, err)
 	for _, encoding := range []string{"", "UTF-8", "UTF-16", "utf-16"} {
 		name := encoding
@@ -158,9 +159,10 @@ func TestTaskDefinitionParsesDecodedCOMUnicodeText(t *testing.T) {
 			definition, err := parseWindowsTaskDefinition(document)
 			require.NoError(t, err)
 			require.Len(t, definition.Actions.Items, 1)
-			assert.Equal(t, spec.Executable, definition.Actions.Items[0].Command)
+			assert.Equal(t, taskConsoleHost, definition.Actions.Items[0].Command)
+			assert.Contains(t, definition.Actions.Items[0].Arguments, spec.Executable)
 			assert.Equal(t, spec.WorkingDirectory, definition.Actions.Items[0].WorkingDirectory)
-			assert.True(t, definition.matches(spec, windowsTaskIdentity{Arguments: spec.RunArguments(), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}))
+			assert.True(t, definition.matches(spec, windowsTaskIdentity{Arguments: taskArguments(spec, spec.RunArguments()), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}))
 		})
 	}
 }
@@ -176,7 +178,7 @@ func TestTaskDefinitionMatchesNativeOmittedDefaults(t *testing.T) {
 	spec, err := LaunchSpecFromService(testSpec())
 	require.NoError(t, err)
 	spec.AccountID = "S-1-5-21-1001"
-	data, err := taskDefinitionXML(spec, strings.Join(spec.RunArguments(), " "))
+	data, err := taskDefinitionXML(spec, strings.Join(taskArguments(spec, spec.RunArguments()), " "))
 	require.NoError(t, err)
 	document := string(data)
 	for _, element := range []string{
@@ -193,7 +195,7 @@ func TestTaskDefinitionMatchesNativeOmittedDefaults(t *testing.T) {
 	}
 	definition, err := parseWindowsTaskDefinition(`<?xml version="1.0" encoding="UTF-16"?>` + document)
 	require.NoError(t, err)
-	identity := windowsTaskIdentity{Arguments: spec.RunArguments(), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}
+	identity := windowsTaskIdentity{Arguments: taskArguments(spec, spec.RunArguments()), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID}
 	assert.True(t, definition.matches(spec, identity), "native omission of effective defaults preserves the installed policy")
 	for _, invalid := range []string{"", "HighestAvailable", "Unknown", " LeastPrivilege "} {
 		changed := strings.Replace(string(data), "<RunLevel>LeastPrivilege</RunLevel>", "<RunLevel>"+invalid+"</RunLevel>", 1)

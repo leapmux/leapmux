@@ -18,10 +18,10 @@ func validCreation() *leapmuxv1.TabCreation {
 }
 func TestValidate(t *testing.T) {
 	t.Parallel()
-	for kind := leapmuxv1.TabType_TAB_TYPE_AGENT; kind <= leapmuxv1.TabType_TAB_TYPE_SEARCH; kind++ {
+	for kind := leapmuxv1.TabType_TAB_TYPE_AGENT; kind <= leapmuxv1.TabType_TAB_TYPE_COMPUTER; kind++ {
 		require.NoError(t, Validate(validCreation(), kind))
 	}
-	for _, kind := range []leapmuxv1.TabType{0, -1, 999, leapmuxv1.TabType_TAB_TYPE_SEARCH + 1} {
+	for _, kind := range []leapmuxv1.TabType{0, -1, 999, leapmuxv1.TabType_TAB_TYPE_COMPUTER + 1} {
 		require.Error(t, Validate(validCreation(), kind))
 	}
 	require.Error(t, Validate(nil, leapmuxv1.TabType_TAB_TYPE_FILE))

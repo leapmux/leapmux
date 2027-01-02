@@ -70,11 +70,11 @@ func TestBrowserCancellationRequiresMatchingOwner(t *testing.T) {
 
 	owner := userid.MustNew("owner")
 	foreignOwner := userid.MustNew("foreign-owner")
-	ownerCall, releaseOwner := state.beginUse(t.Context(), owner, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false, false)
+	ownerCall, releaseOwner := state.beginUse(t.Context(), tabID, tabUse{owner: owner})
 	defer releaseOwner()
-	foreignCall, releaseForeign := state.beginUse(t.Context(), foreignOwner, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false, false)
+	foreignCall, releaseForeign := state.beginUse(t.Context(), tabID, tabUse{owner: foreignOwner})
 	defer releaseForeign()
-	unownedCall, releaseUnowned := state.beginUse(t.Context(), userid.UserID{}, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false, false)
+	unownedCall, releaseUnowned := state.beginUse(t.Context(), tabID, tabUse{owner: userid.UserID{}})
 	defer releaseUnowned()
 
 	state.cancelUses(userid.UserID{}, tabID, errBrowserArchived, nil)
@@ -93,7 +93,7 @@ func TestBrowserInputRequiresMatchingOwner(t *testing.T) {
 	const tabID = "browser-input-owner"
 	state := newBrowserTabState()
 	owner := userid.MustNew("owner")
-	state.rememberInputMeta(tabID, browserInputMeta{owner: owner})
+	state.rememberInput(tabID, tabInputMeta{owner: owner})
 
 	_, _, releaseOwner, ok := state.beginFastInputUse(t.Context(), owner, tabID)
 	require.True(t, ok)
@@ -105,7 +105,7 @@ func TestBrowserInputRequiresMatchingOwner(t *testing.T) {
 	_, _, _, ok = state.beginFastInputUse(t.Context(), userid.UserID{}, tabID)
 	assert.False(t, ok, "a zero caller must not reach the tab")
 
-	state.rememberInputMeta(tabID+"-nobody", browserInputMeta{})
+	state.rememberInput(tabID+"-nobody", tabInputMeta{})
 	_, _, _, ok = state.beginFastInputUse(t.Context(), owner, tabID+"-nobody")
 	assert.False(t, ok, "a selection stored for no owner authorizes nobody")
 	_, _, _, ok = state.beginFastInputUse(t.Context(), userid.UserID{}, tabID+"-nobody")
@@ -584,7 +584,7 @@ func (w *backpressuredStreamWriter) SendStream(ctx context.Context, _ *leapmuxv1
 	}
 }
 
-// Reproduces WRAPPERS-24: browserWatchSender must not block indefinitely sending
+// Reproduces WRAPPERS-24: watchSender must not block indefinitely sending
 // {End: true} through context.Background() on a backpressured channel.
 func TestBrowserWatchSender_FinalEndDoesNotBlockOnBackpressuredChannel(t *testing.T) {
 	t.Parallel()
@@ -592,7 +592,7 @@ func TestBrowserWatchSender_FinalEndDoesNotBlockOnBackpressuredChannel(t *testin
 	cancel()
 	unblock := make(chan struct{})
 	defer close(unblock)
-	sender := browserWatchSender{
+	sender := watchSender{
 		ResponseWriter: &backpressuredStreamWriter{ResponseWriter: newTestWriter(), unblock: unblock},
 		ctx:            ctx,
 	}
@@ -604,14 +604,14 @@ func TestBrowserWatchSender_FinalEndDoesNotBlockOnBackpressuredChannel(t *testin
 	select {
 	case <-done:
 	case <-time.After(1 * time.Second):
-		t.Fatal("browserWatchSender blocked indefinitely sending final End frame on a backpressured channel")
+		t.Fatal("watchSender blocked indefinitely sending final End frame on a backpressured channel")
 	}
 }
 
 func TestBrowserWatchSender_PreservesErrorDomain(t *testing.T) {
 	t.Parallel()
 	inner := newTestWriter()
-	sender := browserWatchSender{
+	sender := watchSender{
 		ResponseWriter: inner,
 		ctx:            t.Context(),
 	}

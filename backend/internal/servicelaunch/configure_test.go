@@ -351,7 +351,7 @@ func TestPreviewDescribesSelectedNativeMechanism(t *testing.T) {
 	}{
 		{"darwin", lifecycle.StartupLogin, "LaunchAgent"}, {"darwin", lifecycle.StartupBoot, "LaunchDaemon"},
 		{"linux", lifecycle.StartupLogin, "systemd user service"}, {"linux", lifecycle.StartupBoot, "systemd system service"},
-		{"windows", lifecycle.StartupLogin, "noninteractive scheduled task"}, {"windows", lifecycle.StartupBoot, "Windows service"},
+		{"windows", lifecycle.StartupLogin, "interactive scheduled task"}, {"windows", lifecycle.StartupBoot, "Windows service"},
 		{"plan9", lifecycle.StartupLogin, "native startup mechanism"},
 	} {
 		t.Run(test.platform+"/"+string(test.startup), func(t *testing.T) {
@@ -369,7 +369,9 @@ func TestPreviewDescribesSelectedNativeMechanism(t *testing.T) {
 			if test.platform == "windows" {
 				assert.Contains(t, preview, "password")
 				if test.startup == lifecycle.StartupLogin {
-					assert.Contains(t, preview, "batch")
+					assert.Contains(t, preview, "without a password")
+					assert.NotContains(t, preview, "batch")
+					assert.False(t, change.RequiresElevation)
 				} else {
 					assert.Contains(t, change.ElevationReason, "service")
 				}
@@ -405,7 +407,7 @@ func TestApplyFailureIdentifiesTheSelectedMechanism(t *testing.T) {
 		{"darwin", lifecycle.StartupLogin, "install the launchd LaunchAgent"},
 		{"darwin", lifecycle.StartupBoot, "install the launchd LaunchDaemon"},
 		{"linux", lifecycle.StartupBoot, "install the systemd system service"},
-		{"windows", lifecycle.StartupLogin, "install the Windows noninteractive scheduled task"},
+		{"windows", lifecycle.StartupLogin, "install the Windows interactive scheduled task"},
 	} {
 		t.Run(test.platform+"/"+string(test.startup), func(t *testing.T) {
 			controller, _ := newTestController(t, &recordingManager{installErr: errors.New("authorization denied")})
@@ -561,7 +563,11 @@ func TestWindowsCredentialRefreshRequiresStoppedInstance(t *testing.T) {
 			spec := testSpec()
 			spec.Startup = startup
 			require.NoError(t, c.SaveSpec(spec))
-			require.ErrorContains(t, c.Apply(t.Context(), spec), "stop the instance")
+			if startup == lifecycle.StartupBoot {
+				require.ErrorContains(t, c.Apply(t.Context(), spec), "stop the instance")
+			} else {
+				require.NoError(t, c.Apply(t.Context(), spec))
+			}
 			require.NotContains(t, manager.recorded(), "install")
 			manager.inspectResult.Running = false
 			require.NoError(t, c.Apply(t.Context(), spec))

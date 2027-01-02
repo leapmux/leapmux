@@ -1,0 +1,262 @@
+syntax = "proto3";
+package leapmux.v1;
+
+enum MediaCodec {
+  MEDIA_CODEC_UNSPECIFIED = 0;
+  MEDIA_CODEC_H264 = 1;
+  MEDIA_CODEC_H264_CONSTRAINED_BASELINE = 2;
+  MEDIA_CODEC_HEVC_444 = 3;
+  MEDIA_CODEC_AV1 = 4;
+  MEDIA_CODEC_JPEG = 5;
+}
+
+enum StillImageFormat {
+  STILL_IMAGE_FORMAT_UNSPECIFIED = 0;
+  STILL_IMAGE_FORMAT_PNG = 1;
+  STILL_IMAGE_FORMAT_JPEG = 2;
+}
+
+enum AudioCodec {
+  AUDIO_CODEC_UNSPECIFIED = 0;
+  AUDIO_CODEC_OPUS = 1;
+}
+
+enum MediaRecordingFormat {
+  MEDIA_RECORDING_FORMAT_UNSPECIFIED = 0;
+  MEDIA_RECORDING_FORMAT_FMP4 = 1;
+  MEDIA_RECORDING_FORMAT_MJPEG = 2;
+}
+
+message MediaStreamConfig {
+  repeated MediaCodec supported_codecs = 1;
+  // The size of the view in CSS pixels; 0 while the view is hidden. The encoder
+  // multiplies it by device_pixel_ratio, and it never enlarges the source.
+  int32 max_width = 2;
+  int32 max_height = 3;
+  double device_pixel_ratio = 4;
+  int32 max_fps = 5;
+  bool enable_still_patches = 6;
+  bool separate_cursor = 7;
+  bool enable_audio = 8;
+}
+
+message MediaFeedback {
+  // The newest sequence that the decoder took from its queue, drawn or not. The
+  // sender can then send later frames. 0 acknowledges nothing.
+  uint64 last_decoded_seq = 1;
+  uint32 decode_queue_depth = 2;
+  uint32 estimated_rtt_ms = 3;
+  bool request_keyframe = 4;
+}
+
+message MediaVideoFrame {
+  uint64 seq = 1;
+  int64 captured_unix_us = 2;
+  MediaCodec codec = 3;
+  bool keyframe = 4;
+  int32 encoded_width = 5;
+  int32 encoded_height = 6;
+  int32 source_width = 7;
+  int32 source_height = 8;
+  // The size of the picture in the units of its input: units of the desktop space
+  // (see ComputerRect) for a Computer display, CSS pixels for a Browser page.
+  double logical_width = 9;
+  double logical_height = 10;
+  // One encoded picture. H.264 and HEVC: an access unit in Annex B form, with start
+  // codes. AV1: a temporal unit in the low-overhead form. JPEG: a JPEG file. A
+  // keyframe holds its parameter sets, so a decoder needs only this field.
+  bytes data = 11;
+  // The parameter sets of an H.264 or HEVC keyframe, also in Annex B form. Only the
+  // recorder reads it, for the header of the MP4 file.
+  bytes codec_config = 12;
+  uint64 session_generation = 13;
+  // The display that this picture shows. A viewer adds the origin of this display
+  // to a position in the picture, and not the origin of the display that the
+  // session shows now. Set for the live stream of a Computer session, else empty.
+  string display_id = 14;
+}
+
+message MediaStillPatch {
+  uint64 seq = 1;
+  uint64 base_video_seq = 2;
+  StillImageFormat format = 3;
+  int32 x = 4;
+  int32 y = 5;
+  int32 width = 6;
+  int32 height = 7;
+  int32 frame_width = 8;
+  int32 frame_height = 9;
+  bytes image = 10;
+  uint64 session_generation = 11;
+}
+
+// The pointer of the host, or the pointer of the agent (agent_cursor). The two are
+// separate: an update of one does not move or hide the other.
+message MediaCursorUpdate {
+  bool visible = 1;
+  // The position of the hotspot in the desktop space (see ComputerRect).
+  double x = 2;
+  double y = 3;
+  // Identifies the shape. A stream carries rgba only with the first update of each
+  // shape, so a viewer keeps the image by this ID.
+  string cursor_id = 4;
+  // The hotspot and the size, in pixels of rgba.
+  int32 hotspot_x = 5;
+  int32 hotspot_y = 6;
+  int32 width = 7;
+  int32 height = 8;
+  bytes rgba = 9;
+  // The point that an action of the agent used. The Worker sends it after the
+  // action, without an image.
+  bool agent_cursor = 10;
+  string agent_label = 11;
+  uint64 session_generation = 12;
+  // With agent_cursor: the action clicked at this point. A viewer draws one click
+  // ripple for it, and none for a move.
+  bool agent_click = 13;
+  // The number of rgba pixels in one unit of the desktop space, such as 2 for a
+  // Retina cursor. 0 means 1.
+  double image_scale = 14;
+}
+
+message MediaAudioPacket {
+  uint64 seq = 1;
+  int64 pts_us = 2;
+  AudioCodec codec = 3;
+  uint32 sample_rate = 4;
+  uint32 channels = 5;
+  uint32 duration_us = 6;
+  bytes data = 7;
+  uint64 session_generation = 8;
+}
+
+message MediaPacket {
+  oneof packet {
+    MediaVideoFrame video = 1;
+    MediaStillPatch still_patch = 2;
+    MediaCursorUpdate cursor = 3;
+    MediaAudioPacket audio = 4;
+  }
+}
+
+// A rectangle as shares of the picture, from 0 to 1, from its top left corner.
+message MediaPictureArea {
+  double x = 1;
+  double y = 2;
+  double width = 3;
+  double height = 4;
+}
+
+message MediaTimelineEvent {
+  int64 offset_ms = 1;
+  string kind = 2;
+  // Redacted summary only; never stores raw typed text, passwords, or clipboard contents.
+  string label = 3;
+  string detail = 4;
+  // The point that an action of the pointer used, as shares of the picture. Absent for
+  // every other event.
+  optional double x = 5;
+  optional double y = 6;
+  bool redacted = 7;
+  double changed_percent = 8;
+  // The area of the picture that the action changed. Absent when nothing changed, or
+  // when nothing compared the screen.
+  MediaPictureArea changed_area = 9;
+}
+
+message MediaRecordedStill {
+  int32 index = 1;
+  int64 offset_ms = 2;
+  int64 time_unix_ms = 3;
+  string media_type = 4; // "image/jpeg" or "image/png"
+  bytes image = 5;
+}
+
+message MediaRecordingSummary {
+  string recording_id = 1;
+  int64 start_unix_ms = 2;
+  // 0 while the recording runs.
+  int64 end_unix_ms = 3;
+  // The number of pictures: the video samples, or the stills when the recording
+  // holds no video.
+  int32 frame_count = 4;
+  // The number of stills. MediaRecordingFrameQuery.still_index is below it.
+  int32 still_count = 5;
+  int64 bytes = 6;
+  MediaRecordingFormat format = 7;
+}
+
+// Selects one picture of a recording.
+message MediaRecordingFrameQuery {
+  string recording_id = 1;
+  // Required.
+  oneof frame {
+    // The 0-based index of a still, also for a recording that holds video.
+    uint32 still_index = 2;
+    // The exact time of a picture. A time without a still needs a companion that can
+    // decode the video.
+    int64 offset_ms = 3;
+  }
+}
+
+message MediaRecordingClipQuery {
+  string recording_id = 1;
+  int64 start_offset_ms = 2;
+  int64 end_offset_ms = 3;
+}
+
+message MediaRecordingRead {
+  string recording_id = 1;
+  bool include_timeline = 2;
+  // Required.
+  oneof range {
+    MediaRecordingVideoRange video = 3;
+    MediaRecordingStillRange stills = 4;
+    MediaRecordingDecodedRange decoded = 5;
+  }
+}
+
+// Bytes of the fMP4 file. An MJPEG recording has none.
+message MediaRecordingVideoRange {
+  uint64 byte_offset = 1;
+  // 0 selects 1 MiB; a value above 4 MiB selects 4 MiB.
+  uint32 max_bytes = 2;
+}
+
+// The indexed stills of an FMP4 recording, or every picture of an MJPEG one.
+message MediaRecordingStillRange {
+  uint32 from_index = 1;
+  // 0 selects 30; the maximum is 120.
+  uint32 limit = 2;
+}
+
+// Pictures that the companion decodes from an FMP4 recording.
+message MediaRecordingDecodedRange {
+  int64 from_offset_ms = 1;
+  // 0 selects 30; the maximum is 120.
+  uint32 limit = 2;
+  // 0 selects 15; a value above 30 selects 30.
+  uint32 target_fps = 3;
+}
+
+message MediaRecordingPage {
+  MediaRecordingFormat format = 1;
+  int64 duration_ms = 2;
+  // The size of the complete video; 0 for an MJPEG recording.
+  int64 video_bytes = 3;
+  // True when the FMP4 recording holds video, and a connected companion can decode
+  // it to paced frames.
+  bool companion_decode_available = 4;
+  // Only the reply to a read with include_timeline carries these two fields.
+  repeated MediaTimelineEvent timeline = 5;
+  // Monotonic offset_ms for each indexed still (FMP4) or full-cadence frame (MJPEG).
+  repeated int64 still_offsets_ms = 6;
+  // For `video`. Empty from the end of the video on.
+  bytes mp4_bytes = 7;
+  // For `stills` and `decoded`. It stops before the response passes 8 MiB.
+  repeated MediaRecordedStill stills = 8;
+  // True when no picture follows the ones of this page.
+  bool stills_end = 9;
+  // For `decoded`, while stills_end is false: the from_offset_ms of the next page.
+  int64 next_offset_ms = 10;
+}

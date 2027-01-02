@@ -176,6 +176,7 @@ func TestDeviceMetricsFallsBackToAScaleOfOne(t *testing.T) {
 		got := deviceMetrics(tc.v)
 		assert.Equal(t, tc.width, got.Width, tc.name)
 		assert.Equal(t, int64(tc.v.GetHeight()), got.Height, tc.name)
+		assert.Equal(t, []int64{got.Width, got.Height}, []int64{got.ScreenWidth, got.ScreenHeight}, tc.name)
 		assert.InDelta(t, tc.scale, got.DeviceScaleFactor, 0, tc.name)
 		assert.False(t, got.Mobile, tc.name)
 	}

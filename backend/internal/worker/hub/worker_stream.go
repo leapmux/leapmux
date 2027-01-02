@@ -15,7 +15,8 @@ import (
 
 const workerStreamHandshakeTimeout = 10 * time.Second
 
-// WorkerStream carries the worker's framed protobuf messages over a WebSocket.
+// WorkerStream carries the worker's framed protobuf messages over a WebSocket. It is the
+// control stream, and the part that WorkerMediaStream shares with it.
 type WorkerStream struct {
 	conn         *websocket.Conn
 	pings        chan struct{}
@@ -46,10 +47,11 @@ func (e *UpgradeRefusedError) Unwrap() error { return e.Err }
 
 // DialWorkerStream opens the worker stream through the endpoint's WebSocket client.
 func DialWorkerStream(ctx context.Context, httpClient *http.Client, baseURL, authToken string) (*WorkerStream, error) {
-	return dialWorkerStream(ctx, httpClient, baseURL, authToken, workerStreamHandshakeTimeout)
+	return dialHubStream(ctx, httpClient, channelwire.WorkerStreamURL(baseURL), channelwire.WSSubprotocolWorkerStream, authToken, workerStreamHandshakeTimeout)
 }
 
-func dialWorkerStream(ctx context.Context, httpClient *http.Client, baseURL, authToken string, timeout time.Duration) (*WorkerStream, error) {
+// dialHubStream opens one of the two streams to the Hub. url and subprotocol select it.
+func dialHubStream(ctx context.Context, httpClient *http.Client, url, subprotocol, authToken string, timeout time.Duration) (*WorkerStream, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	pings := make(chan struct{}, 1)
@@ -57,10 +59,10 @@ func dialWorkerStream(ctx context.Context, httpClient *http.Client, baseURL, aut
 	if authToken != "" {
 		headers.Set("Authorization", "Bearer "+authToken)
 	}
-	conn, resp, err := websocket.Dial(ctx, channelwire.WorkerStreamURL(baseURL), &websocket.DialOptions{
+	conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPClient:   httpClient,
 		HTTPHeader:   headers,
-		Subprotocols: []string{channelwire.WSSubprotocolWorkerStream},
+		Subprotocols: []string{subprotocol},
 		OnPingReceived: func(context.Context, []byte) bool {
 			select {
 			case pings <- struct{}{}:
@@ -78,7 +80,7 @@ func dialWorkerStream(ctx context.Context, httpClient *http.Client, baseURL, aut
 			}
 			return nil, &UpgradeRefusedError{StatusCode: resp.StatusCode, Body: string(body), Err: err}
 		}
-		return nil, fmt.Errorf("dial the hub's worker stream: %w", err)
+		return nil, fmt.Errorf("dial the hub's %s: %w", subprotocol, err)
 	}
 	conn.SetReadLimit(channelwire.WorkerStreamReadLimit)
 	return &WorkerStream{conn: conn, pings: pings, hubAuthority: resp.Header.Get(channelwire.WorkerHubAuthorityHeader)}, nil

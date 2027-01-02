@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	goruntime "runtime"
+	"slices"
 	"sync"
 	"time"
 	"unicode"
@@ -169,7 +170,9 @@ func (s *Session) waitForTurn(ctx context.Context, vi *viewerInput, seq uint64) 
 // dispatchInput sends a batch's events to the active page under the action
 // lock, so no agent action runs between them.
 func (s *Session) dispatchInput(ctx context.Context, viewerID string, events []*leapmuxv1.BrowserInputEvent) error {
-	s.actionMu.Lock()
+	if err := s.actionMu.Lock(ctx); err != nil {
+		return err
+	}
 	defer s.actionMu.Unlock()
 	if s.Controller() != leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
 		return &RefusedError{Message: msgTakeControl}
@@ -177,15 +180,29 @@ func (s *Session) dispatchInput(ctx context.Context, viewerID string, events []*
 	if err := s.EnsureOpen(ctx); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	userControls := s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER
-	p := s.readyPageLocked(s.active)
-	s.mu.Unlock()
-	if !userControls {
-		return &RefusedError{Message: msgTakeControl}
+	p, err := s.pageForInput()
+	if err != nil {
+		return err
 	}
-	if p == nil {
-		return &NotFoundError{Message: msgNoPage}
+	// Only batches that use page coordinates wait for a capture. The wait can last for
+	// all captures of a full-page screenshot, so it ends with ctx.
+	usesCoordinates := slices.ContainsFunc(events, func(event *leapmuxv1.BrowserInputEvent) bool {
+		return event.GetMouse() != nil || event.GetWheel() != nil
+	})
+	if usesCoordinates {
+		unlock, err := p.lockLayout(ctx)
+		if errors.Is(err, errDialogOpen) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		// The user can lose the control during the wait, and the page can close. The
+		// coordinates belong to that page, so no other page gets them.
+		if current, err := s.pageForInput(); err != nil || current != p {
+			return err
+		}
 	}
 	for _, event := range events {
 		err := p.dispatchInputEvent(ctx, viewerID, event)
@@ -198,6 +215,21 @@ func (s *Session) dispatchInput(ctx context.Context, viewerID string, events []*
 		}
 	}
 	return nil
+}
+
+// pageForInput is the active page, which takes the input of a viewer while the user
+// controls the tab.
+func (s *Session) pageForInput() (*Page, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.controller != leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
+		return nil, &RefusedError{Message: msgTakeControl}
+	}
+	p := s.readyPageLocked(s.active)
+	if p == nil {
+		return nil, &NotFoundError{Message: msgNoPage}
+	}
+	return p, nil
 }
 
 func (p *Page) dispatchInputEvent(ctx context.Context, viewerID string, event *leapmuxv1.BrowserInputEvent) error {

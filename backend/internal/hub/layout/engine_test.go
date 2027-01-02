@@ -4776,3 +4776,28 @@ func TestWriteLocationsWorkerRejectionOrderIsDeterministic(t *testing.T) {
 		})
 	}
 }
+
+// The Worker of a Computer tab can be off for a long time, so the Hub asks it nothing.
+func TestAComputerTabClosesWithoutItsWorker(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	publication := agentPublication(f.ws1, "computer-close")
+	publication.TabType = leapmuxv1.TabType_TAB_TYPE_COMPUTER
+	published, err := f.engine.PublishTab(t.Context(), f.owner, f.worker1, publication, nil)
+	require.NoError(t, err)
+	tab := published.GetPublished().GetTab()
+
+	response, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+		Owner: f.owner, PrincipalID: f.owner.String(),
+		Commands: []*leapmuxv1.LayoutCommandEnvelope{env(1, "close", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_CloseTabs{CloseTabs: &leapmuxv1.CloseTabsCommand{Tabs: []*leapmuxv1.TabIdent{tab}}},
+		})},
+	})
+	require.NoError(t, err)
+	require.Len(t, response.GetResults(), 1)
+	require.NotNil(t, response.GetResults()[0].GetCommitted(), response.GetResults()[0].GetRejected().GetMessage())
+
+	retired, err := f.engine.CheckTabRetirement(t.Context(), f.owner, f.worker1, []*leapmuxv1.TabIdent{tab})
+	require.NoError(t, err)
+	require.Len(t, retired, 1, "the Worker can prove the close when it connects again")
+}

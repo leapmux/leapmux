@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	"github.com/leapmux/leapmux/internal/worker/mediarecord"
 )
 
 // The browser commands work on local files and processes alone, as the pin
@@ -47,6 +49,7 @@ the Worker does, to check that it runs.`
 		newWorkerBrowserInstallCommand(deps),
 		newWorkerBrowserDepsCommand(),
 		newWorkerBrowserCheckCommand(deps),
+		newWorkerBrowserSetupCommand(deps),
 	)
 	return group
 }
@@ -199,6 +202,49 @@ func linkExecutable(target, path string) error {
 	return nil
 }
 
+func newWorkerBrowserSetupCommand(deps modeDependencies) *cobra.Command {
+	var dir string
+	return newWorkerBrowserLeaf(cli.Leaf{
+		Use:   "setup",
+		Short: "Install Chrome for Testing, prepare its sandbox and check that it starts",
+		Long: `Prepare the browser on the Worker machine. On Debian and Ubuntu, review the
+system packages and AppArmor profile before sudo runs. Without a terminal or
+if you decline, the command prints the steps. A profile also lets other programs
+placed at its matching browser paths create user namespaces.
+
+Use --dir for an installation made with browser install --dir. An explicit
+browser executable in the Worker settings is checked without changing it.`,
+		Mutates:  true,
+		Examples: []cli.Example{{Command: browser.SetupCommand}},
+	}, func(fs *pflag.FlagSet) {
+		fs.StringVar(&dir, "dir", "", "the directory used with browser install --dir")
+	}, func(inv *cli.Invocation, cfg *config.Config) (any, error) {
+		if dir == "" && cfg.BrowserExecutable != "" {
+			return checkSetupBrowser(inv.Context, cfg.BrowserExecutable)
+		}
+		opts := browser.InstallOptions{Dir: browser.DefaultChromeDir(), HTTPClient: deps.browserHTTPClient, Pin: deps.browserInstallPin, Prune: browser.PruneUnused}
+		if dir != "" {
+			target, err := absolutePath(dir)
+			if err != nil {
+				return nil, err
+			}
+			opts.Dir, opts.Prune = target, browser.PruneNone
+		}
+		exe, err := browser.Install(inv.Context, opts)
+		if err != nil {
+			return nil, browserUnavailable(err)
+		}
+		return prepareBrowser(inv, opts.Dir, exe)
+	})
+}
+
+func checkSetupBrowser(ctx context.Context, exe string) (any, error) {
+	check, cancel := context.WithTimeout(ctx, browserCheckTimeout)
+	defer cancel()
+	// Setup never disables the sandbox, even when the Worker has opted out.
+	return checkBrowser(check, exe, false, false, 0, nil)
+}
+
 func newWorkerBrowserDepsCommand() *cobra.Command {
 	var exe string
 	return newWorkerBrowserLeaf(cli.Leaf{
@@ -318,11 +364,15 @@ anywhere else by itself.`,
 		}
 		availability := browser.Probe(inv.Context, browser.LocateConfig{ExplicitPath: explicit, DataDir: cfg.DataDir, AllowDownload: cfg.BrowserDownload})
 		if !availability.Available {
-			return nil, cli.Newf(cli.CodeUnavailable, "%s", availability.Reason)
+			failure := &browser.UnavailableError{Reason: availability.Reason, InstallCommand: availability.InstallCommand}
+			return nil, cli.Newf(cli.CodeUnavailable, "%s", failure)
 		}
 		if availability.Executable == "" {
-			return nil, cli.Newf(cli.CodeNotFound, "no browser is installed yet: the Worker downloads Chrome for Testing %s at the first browser tab", availability.Version).
-				WithHint(`run "leapmux daemon worker browser install" to install it now, then check again`)
+			hint := `run "leapmux daemon worker browser install" to install it now, then check again`
+			if runtime.GOOS == "linux" {
+				hint = "run " + browser.SetupCommand + " to install and check the browser"
+			}
+			return nil, cli.Newf(cli.CodeNotFound, "no browser is installed yet: the Worker downloads Chrome for Testing %s at the first browser tab", availability.Version).WithHint("%s", hint)
 		}
 		ctx, cancel := context.WithTimeout(inv.Context, browserCheckTimeout)
 		defer cancel()
@@ -363,10 +413,15 @@ func checkBrowser(ctx context.Context, exe string, noSandbox, strayTraffic bool,
 		return nil, fmt.Errorf("create a directory for the browser: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dataDir) }()
-	m := browser.NewManager(browser.ManagerConfig{
+	m, err := browser.NewManager(browser.ManagerConfig{
 		Locate:    browser.LocateConfig{ExplicitPath: exe, DataDir: dataDir},
 		NoSandbox: noSandbox,
+		// The check records nothing.
+		Recorder: mediarecord.NewRecorder(mediarecord.Config{}),
 	})
+	if err != nil {
+		return nil, err
+	}
 	defer m.Shutdown(browserCheckStopBudget)
 	version, err := m.Start(ctx)
 	if err != nil {

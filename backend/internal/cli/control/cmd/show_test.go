@@ -226,6 +226,8 @@ func TestShowSuggestionsUseDeclaredCommands(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ uri, want string }{
 		{"leapmux:browser/page", "leapmux browser snapshot -i --tab page"},
+		{"leapmux:computer/desk", "leapmux computer snapshot --tab desk"},
+		{"leapmux:computer/desk", "leapmux tab get desk"},
 		{"leapmux:automation/test,worker=w", "leapmux automation get test"},
 		{"leapmux:worktree//repo,worker=w", "leapmux worktree get path:/repo --worker w"},
 		{"leapmux:file/app.ts,dir=/repo", "leapmux file read /repo/app.ts"},

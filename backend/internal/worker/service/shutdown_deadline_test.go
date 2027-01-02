@@ -3,15 +3,19 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	computeripcv1 "github.com/leapmux/leapmux/generated/proto/leapmux/computer_ipc/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/computer"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/drain"
 )
@@ -145,4 +149,84 @@ func TestNewInstallsAnUnstartedShutdownDeadline(t *testing.T) {
 	require.NotNil(t, svc.ShutdownDeadline)
 	assert.Equal(t, lifecycle.ShutdownDrainTimeout+1, svc.ShutdownDeadline.Cap(lifecycle.ShutdownDrainTimeout+1),
 		"an unstarted deadline must leave every limit as it is")
+}
+
+// A key that an agent holds must not stay pressed while the Worker waits for its drains.
+func TestShutdownEndsTheControlOfADesktopBeforeItsDrains(t *testing.T) {
+	ctx := testutil.DeadlineContext(t)
+	svc, d, fake := setupComputerServiceTest(t, true)
+	registerTestComputerTab(t, svc, "comp-held-key", "")
+	ensureComputer(t, svc, "comp-held-key", physicalMode, "")
+	giveComputerControl(t, svc, "comp-held-key", viewerController, "owner", false)
+	requests := make(chan string, 8)
+	fake.interceptRequests(func(request *computeripcv1.IpcEnvelope, _ func()) bool {
+		switch {
+		case request.GetReleaseHeldInputs() != nil:
+			requests <- "release"
+		case request.GetStopSession() != nil:
+			requests <- "stop"
+		}
+		return false
+	})
+	d.CloseAdmission()
+	svc.Cleanup.Add()
+	t.Cleanup(svc.Cleanup.Done)
+	passDeadline := installMockShutdownDeadline(t, svc)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		svc.Shutdown()
+	}()
+	assert.Equal(t, "release", testutil.Receive(t, requests, "the release of the held inputs"))
+	assert.Equal(t, "stop", testutil.Receive(t, requests, "the end of the session"))
+	select {
+	case <-done:
+		t.Fatal("the drain must still wait")
+	default:
+	}
+	passDeadline(ctx)
+	awaitClosed(t, ctx, done, "Shutdown did not return after its deadline")
+}
+
+// The companion encodes the last frames of a Browser recording.
+func TestShutdownKeepsTheCompanionUntilTheBrowserStopped(t *testing.T) {
+	t.Parallel()
+	svc, d, browsers := setupBrowserService(t)
+	fake := installTestComputerManager(t, svc, true)
+	d.CloseAdmission()
+	connected := false
+	browsers.onShutdown = func() {
+		// The sessions end before this point, and the connection must survive them.
+		eventuallyTrue(t, "the end of the Computer sessions", func() bool {
+			_, err := svc.Computer.OpenSession(context.Background(), computer.SessionOptions{TabID: "comp-late", Mode: physicalMode})
+			return err != nil
+		})
+		select {
+		case <-fake.disconnected:
+		case <-time.After(200 * time.Millisecond):
+			connected = true
+		}
+	}
+	svc.Shutdown()
+	assert.True(t, connected, "the companion must stay connected while the browser stops")
+	awaitClosed(t, testutil.DeadlineContext(t), fake.disconnected, "the companion was not disconnected after the browser stopped")
+}
+
+func TestShutdownPassesItsDeadlineForNoComputerCall(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupComputerServiceTest(t, true)
+	registerTestComputerTab(t, svc, "comp-stuck", "")
+	held, release := fake.holdReplies(func(request *computeripcv1.IpcEnvelope) bool { return request.GetStartSession() != nil })
+	defer release()
+	stuck := startComputerCall(d, computerDirectCaller(), inspectComputer, computerQuery("comp-stuck", "windows"))
+	testutil.Receive(t, held, "the start of the session")
+	const budget = 2 * time.Second
+	svc.ShutdownDeadline = drain.NewDeadline(quartz.NewReal(), budget)
+	svc.ShutdownDeadline.Start()
+	begin := time.Now()
+	svc.Shutdown()
+	assert.Less(t, time.Since(begin), budget+3*time.Second, "a companion that does not answer must not hold the shutdown")
+	refusal := testutil.Receive(t, stuck, "the held call to end").rejections()
+	require.Len(t, refusal, 1)
+	assert.Contains(t, refusal[0].message, "shutting down")
 }

@@ -825,7 +825,7 @@ func TestTabTypeReadScopeOfBrowser(t *testing.T) {
 	assert.Equal(t, leapmuxv1.Scope_SCOPE_BROWSER_READ, scope)
 }
 
-// payloadEvents records the TabPayloadRegistered events of BROWSER tabs
+// payloadEvents records the TabPayloadRegistered events of BROWSER and COMPUTER tabs
 // that the service publishes after the subscription starts.
 type payloadEvents struct {
 	svc      *Service
@@ -854,7 +854,7 @@ func recordPayloadEvents(t *testing.T, svc *Service) *payloadEvents {
 				return PrivateSnapshotResult{}, nil
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
-				if registered := evt.GetStateUpdate().GetTabPayloadRegistered(); registered.GetPayload().GetBrowser() != nil {
+				if registered := evt.GetStateUpdate().GetTabPayloadRegistered(); registered.GetPayload().GetBrowser() != nil || registered.GetPayload().GetComputer() != nil {
 					r.mu.Lock()
 					r.events = append(r.events, registered)
 					r.mu.Unlock()
@@ -2177,7 +2177,7 @@ func TestSendBrowserInput_FastPathInvalidatesOnArchiveAndClose(t *testing.T) {
 		&leapmuxv1.SendBrowserInputRequest{TabId: tabID, ViewerId: "v1", Seq: 1})
 	requireBrowserAllowed(t, w, "first input succeeds on fast path")
 
-	// Archiving invalidates inputMeta so subsequent input falls through to SQLite and fails.
+	// Archiving removes the input entry, so subsequent input falls through to SQLite and fails.
 	_, err := svc.ApplyTabArchiveState(t.Context(), leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, testTabOwner,
 		[]*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: tabID}})
 	require.NoError(t, err)

@@ -257,7 +257,7 @@ func TestBrowserRecord_StopOfTheUsersRecordingExitsWithFive(t *testing.T) {
 
 // answerRecordings makes a fake Worker answer the recordings query with
 // recordings.
-func answerRecordings(recordings ...*leapmuxv1.BrowserRecording) func([]byte) (proto.Message, error) {
+func answerRecordings(recordings ...*leapmuxv1.MediaRecordingSummary) func([]byte) (proto.Message, error) {
 	return func([]byte) (proto.Message, error) {
 		return &leapmuxv1.InspectBrowserResponse{Target: testBrowserTarget(), Result: &leapmuxv1.InspectBrowserResponse_Recordings{
 			Recordings: &leapmuxv1.BrowserRecordingsResult{Recordings: recordings},
@@ -272,8 +272,8 @@ func TestBrowserRecordList_PrintsEachRecording(t *testing.T) {
 	start := time.Date(2026, 12, 4, 9, 30, 0, 0, time.Local).UnixMilli()
 	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
 		leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure: answerRecordings(
-			&leapmuxv1.BrowserRecording{RecordingId: "r1finished000000", StartUnixMs: start, EndUnixMs: start + 12340, FrameCount: 45, Bytes: 123456},
-			&leapmuxv1.BrowserRecording{RecordingId: "r2running0000000", StartUnixMs: start + 60000, FrameCount: 3, Bytes: 900},
+			&leapmuxv1.MediaRecordingSummary{RecordingId: "r1finished000000", StartUnixMs: start, EndUnixMs: start + 12340, FrameCount: 45, StillCount: 3, Bytes: 123456},
+			&leapmuxv1.MediaRecordingSummary{RecordingId: "r2running0000000", StartUnixMs: start + 60000, FrameCount: 3, Bytes: 900},
 		),
 	}}
 	startBrowserIPC(t, &recordingHub{}, w)
@@ -293,11 +293,11 @@ func TestBrowserRecordList_PrintsEachRecording(t *testing.T) {
 	require.Len(t, recordings, 2)
 	assert.Equal(t, map[string]any{
 		"recording_id": "r1finished000000", "start_unix_ms": float64(start), "end_unix_ms": float64(start + 12340),
-		"in_progress": false, "frame_count": float64(45), "bytes": float64(123456),
+		"in_progress": false, "frame_count": float64(45), "still_count": float64(3), "bytes": float64(123456),
 	}, recordings[0])
 	assert.Equal(t, map[string]any{
 		"recording_id": "r2running0000000", "start_unix_ms": float64(start + 60000),
-		"in_progress": true, "frame_count": float64(3), "bytes": float64(900),
+		"in_progress": true, "frame_count": float64(3), "still_count": float64(0), "bytes": float64(900),
 	}, recordings[1], "a recording that runs has no end")
 
 	quiet := runControlText(t, "browser", "record", "list", "-q")
@@ -327,9 +327,9 @@ func TestBrowserActionLeaves_RefuseAnInvalidCommandLine(t *testing.T) {
 		message string
 	}{
 		{[]string{"goto", " "}, "the URL is empty"},
-		{[]string{"click", "e5", "--button", "up"}, `--button must be one of left, middle, right; got "up"`},
-		{[]string{"click", "e5", "--modifiers", "ctrl,hyper"}, `--modifiers takes alt, ctrl, meta, and shift; got "hyper"`},
-		{[]string{"hover", "e5", "--button", "left"}, "unknown flag: --button"},
+		{[]string{"click", "e5", "--button", "up"}, "--button must be one of left, middle, right"},
+		{[]string{"click", "e5", "--modifiers", "ctrl,hyper"}, "--modifiers takes alt, ctrl, meta, and shift"},
+		{[]string{"hover", "e5", "--button", "left"}, "unknown flag"},
 		{[]string{"click", "e5", "--page", " "}, "--page is empty"},
 		{[]string{"fill", "e3", "x", "--stdin"}, "give the text as an argument or with --stdin, not both"},
 		{[]string{"fill", "e3"}, "give the text to fill"},
@@ -338,7 +338,7 @@ func TestBrowserActionLeaves_RefuseAnInvalidCommandLine(t *testing.T) {
 		{[]string{"press", " "}, "the keys are empty"},
 		{[]string{"eval", " \n"}, "the expression is empty"},
 		{[]string{"viewport", "390x844", "--scale", "-0.5"}, "--scale must be 0 or more"},
-		{[]string{"viewport", "wide"}, `"wide" is not a size`},
+		{[]string{"viewport", "wide"}, `give "<width>x<height>" in CSS pixels`},
 		{[]string{"page", "select", " "}, "the page is empty"},
 		{[]string{"page", "close", ""}, "the page is empty"},
 		{[]string{"upload", "e11", " "}, "a path is empty"},
@@ -397,7 +397,7 @@ func TestParseBrowserRef(t *testing.T) {
 		require.Error(t, err, raw)
 		e := cli.FromError(err)
 		assert.Equal(t, cli.CodeUsage, e.Code, raw)
-		assert.Contains(t, e.Message, "is not a ref", raw)
+		assert.Equal(t, `give a ref from a snapshot, such as "e5" or "@e5"`, e.Message, raw)
 	}
 }
 
@@ -417,7 +417,7 @@ func TestBrowserUploadPaths(t *testing.T) {
 		_, err = browserUploadPaths([]string{abs, "fixture.png"})
 		e := cli.FromError(err)
 		assert.Equal(t, cli.CodeUsage, e.Code)
-		assert.Equal(t, `"fixture.png" is not an absolute path`, e.Message)
+		assert.Equal(t, "a path is not absolute", e.Message)
 		assert.Equal(t, []string{"outside a LeapMux tab, give absolute paths on the Worker"}, e.Hints)
 	})
 
@@ -451,7 +451,7 @@ func TestBrowserUploadPaths(t *testing.T) {
 		_, err = browserUploadPaths([]string{`C:relative.png`})
 		e := cli.FromError(err)
 		assert.Equal(t, cli.CodeUsage, e.Code)
-		assert.Contains(t, e.Message, "is not an absolute path")
+		assert.Equal(t, "a path is not absolute", e.Message)
 	})
 }
 

@@ -1388,6 +1388,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			Payload:              payload,
 			ArtifactDetails:      details.artifact(payload),
 			ArtifactGroupDetails: details.group(payload),
+			ComputerDetails:      details.computer(payload),
 		})
 	})
 
@@ -5654,7 +5655,7 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 // carries, and whether a scope applies.
 //
 // The read scope of a viewer also permits closing it, except for IMAGE,
-// BROWSER and the artifact viewers. Each search RPC checks its own scope.
+// BROWSER, COMPUTER and the artifact viewers. Each search RPC checks its own scope.
 // The switch lists every kind and has no default, so `exhaustive` fails the
 // build when a new TabType arrives without an answer here. A default would
 // silently let the next payload-backed kind slip past per-kind access checks.
@@ -5672,6 +5673,8 @@ func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 		return leapmuxv1.Scope_SCOPE_TERMINAL_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		return leapmuxv1.Scope_SCOPE_BROWSER_READ, true
+	case leapmuxv1.TabType_TAB_TYPE_COMPUTER:
+		return leapmuxv1.Scope_SCOPE_COMPUTER_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_FILE:
 		return leapmuxv1.Scope_SCOPE_FILE_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
@@ -5686,6 +5689,10 @@ func callerReadsTabType(caller channel.Caller, tabType leapmuxv1.TabType) bool {
 	if tabcreation.IsArtifactViewerTabType(tabType) && !isDirectArtifactCaller(caller) {
 		return false
 	}
+	return callerHasTabReadScope(caller, tabType)
+}
+
+func callerHasTabReadScope(caller channel.Caller, tabType leapmuxv1.TabType) bool {
 	scope, governed := tabTypeReadScope(tabType)
 	return governed && caller.Allows(scope)
 }

@@ -477,7 +477,12 @@ func browserOutputName(tabID string, now time.Time) string {
 // writes without a chosen path: tmp/browser in the LeapMux directory of the
 // current directory, which is .leapmux under the top level of its git
 // repository, or under the current directory outside a repository.
-func browserOutputDir() (string, error) {
+func browserOutputDir() (string, error) { return commandOutputDir("browser") }
+
+// commandOutputDir returns the directory of the files that a command of group
+// writes without a chosen path: tmp/<group> in the LeapMux directory of the
+// current directory.
+func commandOutputDir(group string) (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return "", cli.Wrap(cli.CodeInternal, err, "read the current directory")
@@ -486,24 +491,30 @@ func browserOutputDir() (string, error) {
 	if !ok {
 		return "", cli.Wrap(cli.CodeInternal, fmt.Errorf("%s is not a directory", dir), "find the LeapMux directory")
 	}
-	return filepath.Join(root, repopaths.CategoryTmp, "browser"), nil
+	return filepath.Join(root, repopaths.CategoryTmp, group), nil
 }
 
-// browserOutputAttempts limits the names that writeBrowserOutput tries when
+// browserOutputAttempts limits the names that placeNewFile tries when
 // the files of the same millisecond already exist.
 const browserOutputAttempts = 100
 
-// writeBrowserOutput writes data to a file and returns its absolute path. A
+// writeBrowserOutput writes data to a file with the rules of writeCommandOutput
+// and returns its absolute path.
+func writeBrowserOutput(inv *cli.Invocation, chosen, base, ext string, data []byte) (string, error) {
+	return writeCommandOutput(inv, "browser", chosen, base, ext, data)
+}
+
+// writeCommandOutput writes data to a file and returns its absolute path. A
 // non-empty chosen path is the file, replaced when it exists. Otherwise the
-// file is a new one in browserOutputDir, named base followed by ext, or by a
-// number and ext when that name exists; an existing file is never replaced.
+// file is a new one in commandOutputDir(group), named base followed by ext, or
+// by a number and ext when that name exists; an existing file is never replaced.
 //
-// A page can show what only a signed-in user may read, so the file is readable
-// by its owner only. When the file lies under .leapmux/tmp of a git
+// A page or a desktop can show what only a signed-in user may read, so the file
+// is readable by its owner only. When the file lies under .leapmux/tmp of a git
 // repository, LeapMux adds the excluded categories of .leapmux, tmp among
 // them, to .git/info/exclude.
-func writeBrowserOutput(inv *cli.Invocation, chosen, base, ext string, data []byte) (string, error) {
-	path, err := placeBrowserOutput(chosen, base, ext, data)
+func writeCommandOutput(inv *cli.Invocation, group, chosen, base, ext string, data []byte) (string, error) {
+	path, err := placeCommandOutput(group, chosen, base, ext, data)
 	if err != nil {
 		return "", err
 	}
@@ -537,6 +548,12 @@ func excludeBrowserOutput(inv *cli.Invocation, path string) {
 // placeBrowserOutput writes data as writeBrowserOutput states and returns the
 // absolute path of the file.
 func placeBrowserOutput(chosen, base, ext string, data []byte) (string, error) {
+	return placeCommandOutput("browser", chosen, base, ext, data)
+}
+
+// placeCommandOutput writes data as writeCommandOutput states and returns the
+// absolute path of the file.
+func placeCommandOutput(group, chosen, base, ext string, data []byte) (string, error) {
 	if chosen != "" {
 		path, err := chosenBrowserOutput(chosen)
 		if err != nil {
@@ -547,7 +564,11 @@ func placeBrowserOutput(chosen, base, ext string, data []byte) (string, error) {
 		}
 		return path, nil
 	}
-	return placeInBrowserOutputDir(base, ext, func(path string) error {
+	dir, err := commandOutputDir(group)
+	if err != nil {
+		return "", err
+	}
+	return placeNewFile(dir, base, ext, func(path string) error {
 		return atomicfile.CreateFileDurable(path, data, 0o600)
 	})
 }
@@ -612,15 +633,21 @@ func chosenBrowserOutput(chosen string) (string, error) {
 	return path, nil
 }
 
-// placeInBrowserOutputDir writes a new file in browserOutputDir with place,
-// and returns its absolute path. It tries the name base followed by ext, then
-// base, a number, and ext, while place reports that the name exists, so it
-// never replaces a file.
+// placeInBrowserOutputDir writes a new file in browserOutputDir with
+// placeNewFile.
 func placeInBrowserOutputDir(base, ext string, place func(path string) error) (string, error) {
 	dir, err := browserOutputDir()
 	if err != nil {
 		return "", err
 	}
+	return placeNewFile(dir, base, ext, place)
+}
+
+// placeNewFile writes a new file in dir with place, and returns its absolute
+// path. It creates dir when it is absent. It tries the name base followed by
+// ext, then base, a number, and ext, while place reports that the name exists,
+// so it never replaces a file.
+func placeNewFile(dir, base, ext string, place func(path string) error) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", cli.Wrap(cli.CodeInternal, err, "create "+dir)
 	}
@@ -652,7 +679,7 @@ func parseBrowserConsoleLevelFlag(inv *cli.Invocation, flagName string, levels [
 	}
 	level, ok := parseEnumToken(leapmuxv1.BrowserConsoleLevel_BROWSER_CONSOLE_LEVEL_UNSPECIFIED, raw)
 	if !ok {
-		return leapmuxv1.BrowserConsoleLevel_BROWSER_CONSOLE_LEVEL_UNSPECIFIED, cli.Usagef("--%s must be one of %s; got %q", flagName, strings.Join(levels, ", "), raw)
+		return leapmuxv1.BrowserConsoleLevel_BROWSER_CONSOLE_LEVEL_UNSPECIFIED, cli.Usagef("--%s must be one of %s", flagName, strings.Join(levels, ", "))
 	}
 	return leapmuxv1.BrowserConsoleLevel(level), nil
 }

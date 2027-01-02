@@ -95,7 +95,8 @@ func openRelayedTestChannel(ctx context.Context, stream *fakehubtest.Stream, hel
 		return err
 	}
 	return stream.Send(ctx, &v1.ConnectResponse{RequestId: channelID, Payload: &v1.ConnectResponse_ChannelOpen{ChannelOpen: &v1.ChannelOpenRequest{
-		ChannelId: channelID, UserId: managedTestOwner, HandshakePayload: offer, RelayWorkerId: "another-worker",
+		ChannelClass: v1.ChannelClass_CHANNEL_CLASS_CONTROL,
+		ChannelId:    channelID, UserId: managedTestOwner, HandshakePayload: offer, RelayWorkerId: "another-worker",
 		MaxMessageSize: uint64(contracts.MaxMessageSize), GrantedScopes: []v1.Scope{v1.Scope_SCOPE_ALL},
 	}}})
 }

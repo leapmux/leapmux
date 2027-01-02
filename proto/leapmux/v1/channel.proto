@@ -63,9 +63,17 @@ enum EncryptionMode {
   ENCRYPTION_MODE_POST_QUANTUM = 1;   // Signed hybrid Noise_NK with P-521, ML-KEM-1024, and SLH-DSA.
 }
 
+enum ChannelClass {
+  CHANNEL_CLASS_UNSPECIFIED = 0;
+  CHANNEL_CLASS_CONTROL = 1;
+  CHANNEL_CLASS_MEDIA = 2;
+}
+
 message OpenChannelRequest {
   string worker_id = 1;
   bytes handshake_payload = 2; // Mode ID (uint32 big-endian) followed by Noise_NK message 1.
+  // UNSPECIFIED defaults to CHANNEL_CLASS_CONTROL at the Hub boundary.
+  ChannelClass channel_class = 3;
 }
 
 message OpenChannelResponse {
@@ -128,6 +136,8 @@ message ChannelOpenRequest {
   // as user_id, so the Worker trusts an InnerRpcRequest.source on such a
   // channel and refuses one on any other.
   string relay_worker_id = 6;
+  // Hub always populates CONTROL or MEDIA explicitly; Worker rejects UNSPECIFIED.
+  ChannelClass channel_class = 7;
 }
 
 // Worker -> Hub: response to channel open request.
@@ -164,6 +174,8 @@ enum ChannelOpenErrorCode {
   CHANNEL_OPEN_ERROR_CODE_RESOURCE_EXHAUSTED = 5;
   // The Worker accepts no calls that the owner's other Workers relay.
   CHANNEL_OPEN_ERROR_CODE_RELAY_REFUSED = 6;
+  // Worker's outbound media stream is not currently attached to the Hub.
+  CHANNEL_OPEN_ERROR_CODE_MEDIA_UNAVAILABLE = 7;
 }
 
 // Hub -> Worker: notification that a channel was closed.
@@ -324,6 +336,7 @@ enum RpcErrorDomain {
   RPC_ERROR_DOMAIN_UNSPECIFIED = 0;
   RPC_ERROR_DOMAIN_ARTIFACT = 1;
   RPC_ERROR_DOMAIN_BROWSER = 2;
+  RPC_ERROR_DOMAIN_COMPUTER = 3;
 }
 
 // RpcErrorReason gives a machine-readable reason for a refusal when callers
@@ -345,6 +358,15 @@ enum RpcErrorReason {
   RPC_ERROR_REASON_FORCE_REQUIRED = 10;
   // The removal would delete the last machine with the titles and the shared memory.
   RPC_ERROR_REASON_LAST_ACCOUNT_COPY = 11;
+  RPC_ERROR_REASON_COMPUTER_EXPECTATION_MISMATCH = 12;
+  RPC_ERROR_REASON_COMPUTER_LEASE_HELD = 13;
+  RPC_ERROR_REASON_COMPUTER_HOST_PAUSED = 14;
+  RPC_ERROR_REASON_COMPUTER_UNAVAILABLE = 15;
+  RPC_ERROR_REASON_COMPUTER_POLICY_DISABLED = 16;
+  RPC_ERROR_REASON_COMPUTER_GENERATION_STALE = 17;
+  RPC_ERROR_REASON_COMPUTER_AWAITING_HANDBACK = 18;
+  // The system gives no picture or takes no input for a time. The same call can succeed later.
+  RPC_ERROR_REASON_COMPUTER_INTERRUPTED = 19;
 }
 
 // The error an inner RPC answered with. `code` is a google.rpc.Code value;

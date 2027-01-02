@@ -44,7 +44,7 @@ func (m *windowsAdapter) forSpec(spec LaunchSpec) Manager {
 
 // newPlatformManager builds the Windows adapter pair.
 func newPlatformManager() Manager {
-	return &windowsAdapter{task: newWindowsTaskManager(nil), service: newWindowsServiceManager()}
+	return &windowsAdapter{task: newWindowsTaskManager(), service: newWindowsServiceManager()}
 }
 
 func newPlatformSessionMonitor() SessionMonitor { return newWindowsSessionMonitor() }
