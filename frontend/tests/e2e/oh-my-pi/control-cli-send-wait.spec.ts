@@ -11,12 +11,14 @@ import { expectSteerAccepted, steerButton } from '../helpers/steer'
 import { inputQueue, userBubbles, waitForAgentIdle, waitForControlBanner } from '../helpers/ui'
 import { ohMyPiTest } from '../ohmypi-fixtures'
 
+// The tests steer with the button of the queue, so each message must wait there.
 function keyedSend(agentId: string, prompt: string, requestId: string): string[] {
   return [
     'agent',
     'send',
     agentId,
     prompt,
+    '--queue',
     '--request-id',
     requestId,
   ]

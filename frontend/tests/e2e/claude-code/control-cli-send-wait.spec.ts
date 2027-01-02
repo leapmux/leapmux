@@ -53,6 +53,7 @@ claudeTest('returns the exact reply when a queued steer starts the next native t
     'send',
     agentId,
     modelScript.prompt(steerPrompt),
+    '--queue',
     '--request-id',
     'claude-cli-steer',
   ]
@@ -147,10 +148,10 @@ claudeTest('returns the shared reply when a steer reaches the same native tool t
   await withCleanup(async () => {
     await runCLI(cli, lead)
     await modelScript.waitForGate(gate)
-    const queued = await runCLI(cli, steer) as { input_id: string }
-    const row = queuedInputRow(page, prompt)
-    await steerButton(row).click()
-    await expectSteerAccepted(page, row)
+    // Without a delivery option, the message goes into the running turn by itself.
+    const queued = await runCLI(cli, steer) as { input_id: string, delivery: string }
+    expect(queued.delivery).toBe('delivered')
+    await expectSteerAccepted(page, queuedInputRow(page, prompt))
     await modelScript.releaseGate(gate)
     await modelScript.waitForSteps(start + 2)
     await expect(assistantBubbles(page).filter({ hasText: answer })).toHaveCount(1)
@@ -191,6 +192,7 @@ claudeTest('says that a message waits for the turn, and gives the steer that bri
       'send',
       agentId,
       modelScript.prompt(prompt),
+      '--queue',
       '--request-id',
       'claude-cli-delivery',
     ])

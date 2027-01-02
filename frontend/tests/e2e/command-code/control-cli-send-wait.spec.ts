@@ -42,6 +42,7 @@ commandCodeTest('returns exact replies to identical steers read in one native dr
     'send',
     agentId,
     modelScript.prompt(steerPrompt),
+    '--queue',
   ]
 
   await withCleanup(async () => {

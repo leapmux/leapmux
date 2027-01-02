@@ -147,6 +147,7 @@ ohMyPiTest('returns the exact keyed reply after the steered child closes', async
       'send',
       child.childId,
       modelScript.prompt(prompt),
+      '--queue',
       '--request-id',
       'omp-child-exact-steer',
     ]

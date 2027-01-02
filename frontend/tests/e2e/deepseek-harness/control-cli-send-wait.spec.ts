@@ -214,6 +214,7 @@ deepseekHarnessTest('keeps the original CLI request when a stop removes an unrea
     'send',
     agentId,
     modelScript.prompt(steerText),
+    '--queue',
     '--request-id',
     'deepseek-requeue-steer',
   ]

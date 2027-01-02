@@ -11,12 +11,14 @@ import { opencodeTest } from '../opencode-fixtures'
 import { OPENCODE_CHILD, openCodeChildReportRule } from './childScenario'
 import { outsideRemovalCommand, projectBesideProbe, withOutsideProjectAgent } from './outsideProject'
 
+// The tests steer with the button of the queue, so each message must wait there.
 function keyedSend(agentId: string, prompt: string, requestId: string): string[] {
   return [
     'agent',
     'send',
     agentId,
     prompt,
+    '--queue',
     '--request-id',
     requestId,
   ]
