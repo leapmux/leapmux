@@ -1,8 +1,9 @@
-import type { ComponentProps, JSX } from 'solid-js'
+import type { Accessor, ComponentProps, JSX } from 'solid-js'
 import type { ImageRenderActions } from '../renderContext'
 import type { RenderReadiness } from '../renderReadiness'
 import type { ArtifactInlineContext } from '~/components/artifacts/artifactInlineContext'
 import type { InspectedArtifactRaster } from '~/components/artifacts/artifactRasterSource'
+import type { OpeningPinch } from '~/components/common/panZoomController'
 import type { ImageResultSource, ImageSkipReason } from '~/lib/imageBlocks'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js'
@@ -18,6 +19,7 @@ import { decodeImageBytes, imageRenderInfo, imageSkipPlaceholder, parseDataImage
 import { sniffImageDimensionsFromBase64, sniffImageDimensionsFromDataUrl } from '~/lib/imageDimensions'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { useChatImageExpansion } from '../ChatExpansion'
+import { attachImagePinch } from '../imagePinch'
 import { useRequestReadiness } from '../renderReadiness'
 import { TOOL_IMAGE_MAX_HEIGHT_PX, toolImage, toolImageBox, toolImageBoxFailed, toolImageButton, toolImageRow, toolInputSummary } from '../toolStyles.css'
 import { createFileImageHeaderSize } from './fileImageHeaderSize'
@@ -35,6 +37,7 @@ function openImageResult(
   { index = 0, title, actions, source }: ComponentProps<typeof ImageResultView>,
   preview: string | InspectedArtifactRaster,
   expand: ReturnType<typeof useChatImageExpansion>,
+  pinch?: Accessor<OpeningPinch>,
 ): void {
   const { filePath } = source
   const open = actions?.openImage
@@ -44,7 +47,7 @@ function openImageResult(
     ...(title === undefined ? {} : { title }),
   }))
   if (expand)
-    expand({ source: preview, fileName: filePath, alt: source.description || title || 'Image', openInTab })
+    expand({ source: preview, fileName: filePath, alt: source.description || title || 'Image', openInTab }, pinch)
   else
     openInTab?.()
 }
@@ -348,10 +351,10 @@ export function ImageResultView(props: {
   ))
 
   const expand = useChatImageExpansion()
-  const open = () => {
+  const open = (pinch?: Accessor<OpeningPinch>) => {
     const src = info().src
     if (src)
-      openImageResult({ ...props, source: source() }, src, expand)
+      openImageResult({ ...props, source: source() }, src, expand, pinch)
   }
   const openable = () => Boolean(expand || props.actions?.openImage)
 
@@ -419,7 +422,16 @@ export function ImageResultView(props: {
       <Match when={info().src && !display().decodeError}>
         <div class={toolImageRow}>
           <Show when={openable()} fallback={image()}>
-            <button type="button" class={toolImageButton} onClick={open} aria-label="Open Image">
+            <button
+              type="button"
+              class={toolImageButton}
+              onClick={() => open()}
+              aria-label="Open Image"
+              ref={(el) => {
+                if (expand)
+                  attachImagePinch(el, () => open)
+              }}
+            >
               {image()}
             </button>
           </Show>

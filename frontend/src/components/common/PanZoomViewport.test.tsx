@@ -31,6 +31,35 @@ describe('PanZoomViewport', () => {
     vi.restoreAllMocks()
   })
 
+  it('applies the last pinch after decode, caps the scale and never replays it after Fit', async () => {
+    installControllableResizeObserver()
+    vi.stubGlobal('devicePixelRatio', 2)
+    const [size, setSize] = createSignal<Size2D | null>(null)
+    const [factor, setFactor] = createSignal(2)
+    const view = render(() => (
+      <PanZoomViewport
+        contentSize={size()}
+        openingPinch={{ anchor: { x: 0.25, y: 0.5 }, center: { x: 166, y: 244 }, factor: factor() }}
+      >
+        <div />
+      </PanZoomViewport>
+    ))
+    const viewport = view.container.firstElementChild as HTMLElement
+    const surface = view.container.querySelector<HTMLElement>('[data-panzoom-surface]')!
+    emitResize(viewport, 432, 460)
+    setFactor(1000)
+    setSize({ w: 5000, h: 5000 })
+    await flushAnimationFrames()
+    // At 2x DPR, 50% zoom on this square reaches the 25 MP limit.
+    // Its left quarter should sit 50 px left of the stage center.
+    expect(parseTransform(surface)).toEqual({ scale: 0.5, x: 1150, y: 0 })
+    expect(view.getByTestId('panzoom-label')).toHaveTextContent('50%')
+    fireEvent.click(view.getByRole('button', { name: 'Fit to View' }))
+    emitResize(viewport, 332, 460)
+    await flushAnimationFrames()
+    expect(parseTransform(surface)).toEqual({ scale: 0.06, x: 0, y: 0 })
+  })
+
   it('restores pan after the viewport first becomes measurable', async () => {
     installControllableResizeObserver()
     const state = {

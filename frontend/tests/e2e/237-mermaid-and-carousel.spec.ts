@@ -148,6 +148,62 @@ const longDeck = [
 test.describe('carousel touch navigation', () => {
   test.use(PHONE_METRICS)
 
+  test('continues a pinch over a slide image in the viewer and preserves the reading position', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    const answer = [
+      ...Array.from({ length: 24 }, (_, i) => `Section ${i}.\n`),
+      '```carousel',
+      '![Report](./docs/report.png)',
+      '<!-- slide -->',
+      'Next slide',
+      '```',
+      '',
+      ...Array.from({ length: 24 }, (_, i) => `Paragraph ${i}.\n`),
+    ].join('\n')
+    await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show a report in the middle of a long reply.', answer })
+    const deck = assistantBubbles(page).locator('[data-carousel-block]')
+    const image = deck.locator('img')
+    await image.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const box = await stableBox(image)
+    const before = await chatScrollTop(page)
+    expect(before).toBeGreaterThan(0)
+    const viewer = page.getByTestId('image-expand-dialog')
+    const enlarged = viewer.locator('[data-panzoom-surface] img')
+    const x = box.x + box.width * 0.4
+    const y = box.y + box.height * 0.6
+    const contacts = (radius: number, dx = 0) => [
+      { id: 1, x: x + dx - radius, y },
+      { id: 2, x: x + dx + radius, y },
+    ]
+    const cdp = await page.context().newCDPSession(page)
+    try {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: contacts(36) })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: contacts(54) })
+      await expect(viewer).toBeVisible()
+      const first = await stableBox(enlarged)
+      expect(first.width).toBeGreaterThan(box.width)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: contacts(90, 18) })
+      await expect.poll(async () => (await enlarged.boundingBox())?.width).toBeGreaterThan(first.width * 1.5)
+      const zoomed = await stableBox(enlarged)
+      expect(Math.abs(zoomed.x + zoomed.width * 0.4 - (x + 18))).toBeLessThan(2)
+      expect(Math.abs(zoomed.y + zoomed.height * 0.6 - y)).toBeLessThan(2)
+      expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1)
+    }
+    finally {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await cdp.detach()
+    }
+    await viewer.getByRole('button', { name: 'Fit to View' }).tap()
+    await expect.poll(async () => (await enlarged.boundingBox())?.width).toBeLessThan(PHONE_METRICS.viewport.width)
+    await viewer.getByRole('button', { name: 'Close', exact: true }).tap()
+    await expect(viewer).toBeHidden()
+    await expectSlide(deck, 1)
+    expect(await chatScrollTop(page)).toBe(before)
+    await touchSwipe(page, { from: { x: x + 80, y }, to: { x: x - 70, y } })
+    await expectSlide(deck, 2)
+    await expect(viewer).toBeHidden()
+  })
+
   test('scrolls over an image without expanding it and opens it on a tap', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
     const answer = [

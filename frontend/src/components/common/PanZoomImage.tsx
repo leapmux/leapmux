@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js'
-import type { PanState } from './panZoomController'
+import type { OpeningPinch, PanState } from './panZoomController'
 import type { Size2D, ZoomMode } from './panZoomMath'
 import { batch, createMemo, createRenderEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { ImageViewerActions } from './ImageViewerActions'
@@ -22,6 +22,7 @@ export type PanZoomImageProps = ({
   mimeType: string
 }) & {
   panState?: PanState | undefined
+  openingPinch?: OpeningPinch | undefined
   extraActions?: JSX.Element
   fileName?: string | undefined
   downloadInHeader?: boolean | undefined
@@ -200,6 +201,7 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
       </Show>
       <PanZoomViewport
         panState={props.panState}
+        openingPinch={props.openingPinch}
         contentSize={naturalSize()}
         zoom={props.zoom}
         onZoomChange={props.onZoomChange}

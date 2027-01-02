@@ -337,7 +337,18 @@ export interface PanZoomControllerOptions {
   onInteract?: (() => void) | undefined
 }
 
+/** A pinch that began on a preview before the viewer mounted. */
+export interface OpeningPinch {
+  /** Point on the preview as fractions of its width and height. */
+  anchor: Point2D
+  /** Current midpoint of the fingers in client coordinates. */
+  center: Point2D
+  /** Current distance between the fingers relative to their initial separation. */
+  factor: number
+}
+
 export interface PanZoomController {
+  applyOpeningPinch: (pinch: OpeningPinch) => void
   setZoom: (mode: ZoomMode, opts?: { forceRefit?: boolean }) => void
   zoomIn: () => void
   zoomOut: () => void
@@ -893,6 +904,26 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
   }
 
   return {
+    applyOpeningPinch: ({ anchor, center, factor }) => {
+      if (!pz || !contentSize || currentFitScale === null)
+        return
+      const scale = clampScale(currentFitScale * factor)
+      const rect = viewportEl.getBoundingClientRect()
+      const originX = rect.left + (rect.width + stagePadding.left - stagePadding.right) / 2
+      const originY = rect.top + (rect.height + stagePadding.top - stagePadding.bottom) / 2
+      // Panzoom translates before scaling. Keep the pixel that started
+      // between the fingers at their current midpoint, even at the zoom limit.
+      const pan = clampPanCoords({
+        x: (center.x - originX) / scale - (anchor.x - 0.5) * contentSize.w,
+        y: (center.y - originY) / scale - (anchor.y - 0.5) * contentSize.h,
+      }, scale, contentSize, viewportSize, stagePadding)
+      // Panzoom reads these again in its deferred initial pan.
+      pz.setOptions({ startX: pan.x, startY: pan.y })
+      pz.zoom(scale, { animate: false, force: true })
+      pz.pan(pan.x, pan.y, { animate: false, force: true })
+      notifyNumericScale(scale)
+      syncTouchAction()
+    },
     setZoom: (mode, opts) => {
       if (destroyed)
         return

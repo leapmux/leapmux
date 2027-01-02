@@ -1,4 +1,5 @@
 import type { JSX } from 'solid-js'
+import type { ExpandedImage } from './ChatExpansion'
 import type { MarkdownLocalLinkContextValue } from './markdownLocalLinks'
 import type { SkillMentionPopoverState } from './markdownMentionChips'
 import type { MarkdownRenderContext } from './renderContext'
@@ -42,6 +43,7 @@ import { MARKDOWN_DETAILS_ATTRIBUTE, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownS
 import { MENTION_CHIP_ATTRIBUTE, MENTION_UNAVAILABLE_ATTRIBUTE } from '~/lib/mentions/mentionUri'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { useChatImageExpansion } from './ChatExpansion'
+import { attachImagePinch } from './imagePinch'
 import { syncMarkdownLinkIcon } from './markdownLinkIcons'
 import { createMarkdownLinkTooltip } from './markdownLinkTooltip'
 import { useMarkdownLocalLinks } from './markdownLocalLinks'
@@ -946,6 +948,35 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
     }
   })
 
+  function expandableImage(img: HTMLImageElement): ExpandedImage | undefined {
+    if (img.getAttribute('role') === 'button')
+      return { source: img.src, alt: img.alt || 'Image' }
+    const span = img.parentElement
+    const path = span?.getAttribute(LOCAL_IMAGE_ATTRIBUTE)
+    if (!localLinks || !path || !span?.hasAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE))
+      return undefined
+    return {
+      source: img.src,
+      original: localMarkdownImageBlob(img.src),
+      fileName: path,
+      alt: img.alt || path,
+      openInTab: () => localLinks.onActivate(path),
+    }
+  }
+
+  createEffect(() => {
+    const el = opts.bodyEl()
+    const { hasImages, hasInlineImages } = markupFeatures()
+    if (!el || !expand || !documentInteractive() || !(hasImages || hasInlineImages))
+      return
+    attachImagePinch(el, (img) => {
+      if (isInsideNestedRichBlock(img, el))
+        return undefined
+      const image = expandableImage(img)
+      return image && (pinch => expand(image, pinch))
+    })
+  })
+
   const { handleClick, handleKeyDown } = createDelegatedLinkHandlers<HTMLElement>({
     rootEl: opts.bodyEl,
     enabled: () =>
@@ -962,9 +993,14 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       })
     },
     onActivate: (target) => {
-      if (expand && target instanceof HTMLImageElement) {
-        expand({ source: target.src, alt: target.alt || 'Image' })
-        return
+      if (expand) {
+        const img = target instanceof HTMLImageElement ? target : target.firstElementChild
+        const image = img instanceof HTMLImageElement && expandableImage(img)
+        if (image) {
+          linkTooltip.dismiss()
+          expand(image)
+          return
+        }
       }
       if (target.hasAttribute(MENTION_CHIP_ATTRIBUTE)) {
         const parsed = parseMentionChipElement(target)
@@ -1028,17 +1064,6 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       if (!rawHref || !localLinks)
         return
       linkTooltip.dismiss()
-      const img = target.firstElementChild
-      if (expand && target.hasAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE) && img instanceof HTMLImageElement) {
-        expand({
-          source: img.src,
-          original: localMarkdownImageBlob(img.src),
-          fileName: rawHref,
-          alt: img.alt || rawHref,
-          openInTab: () => localLinks.onActivate(rawHref),
-        })
-        return
-      }
       localLinks.onActivate(rawHref)
     },
   })

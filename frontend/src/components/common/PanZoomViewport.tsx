@@ -1,7 +1,7 @@
 import type { JSX } from 'solid-js'
-import type { PanState, PanZoomController } from './panZoomController'
+import type { OpeningPinch, PanState, PanZoomController } from './panZoomController'
 import type { Size2D, ViewportPadding, ZoomMode, ZoomRange } from './panZoomMath'
-import { createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js'
 import { joinClassNames } from '~/lib/classNames'
 import { floatingToolbarClearancePx } from '~/styles/tokens'
 import { createPanZoomController, PANZOOM_EXCLUDE_CLASS } from './panZoomController'
@@ -20,6 +20,7 @@ const DEFAULT_VIEWPORT_PADDING: ViewportPadding = {
 
 export interface PanZoomViewportProps {
   panState?: PanState | undefined
+  openingPinch?: OpeningPinch | undefined
   contentSize: Size2D | null
   /** Number of full-stage stacked composited layers scaled together (e.g. 2 for swipe/overlay comparison). */
   layerCount?: number | undefined
@@ -98,6 +99,18 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
 
   createEffect(() => {
     controller?.setContentSize(props.contentSize)
+  })
+
+  // A fast pinch can finish before the image decodes. Apply the latest
+  // position once the stage has a fit scale. Resizing must never replay it.
+  const openingPinch = createMemo(() => props.openingPinch)
+  let appliedPinch: OpeningPinch | undefined
+  createEffect(() => {
+    const pinch = openingPinch()
+    if (pinch && pinch !== appliedPinch && fitScale() !== null) {
+      controller?.applyOpeningPinch(pinch)
+      appliedPinch = pinch
+    }
   })
 
   createEffect(() => {
