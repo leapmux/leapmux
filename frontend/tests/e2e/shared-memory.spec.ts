@@ -15,7 +15,7 @@ import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
-import { clickRowMenuItem, clickWorkspaceMenuItem, openAgentInfoCard, openAppAs, openPreferencesDialog, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, tabById, workspaceRow } from './helpers/ui'
+import { clickRowMenuItem, clickWorkspaceMenuItem, openAgentInfoCard, openAppAs, openPreferencesDialog, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, stableBox, tabById, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo, git } from './helpers/worktree'
 
@@ -550,8 +550,19 @@ test('keeps the repository name readable when the Memory actions need another ro
   await expect(incorporate).toBeInViewport({ ratio: 1 })
   await expect(add).toBeInViewport({ ratio: 1 })
   await expect(more).toBeInViewport({ ratio: 1 })
+  const [addBox, moreBox] = await Promise.all([stableBox(add), stableBox(more)])
+  expect(moreBox.x).toBeGreaterThanOrEqual(addBox.x + addBox.width)
+  expect(moreBox.y + moreBox.height / 2).toBeCloseTo(addBox.y + addBox.height / 2, 0)
+
+  // Resizing the same tab must keep its repository when the list becomes a menu and back.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(tab.getByTestId('memory-level-trigger')).toContainText('acme/payments-api')
+  await expect(incorporate).toBeHidden()
+  await expect(entry(tab, 'Test database')).toBeVisible()
 
   await page.setViewportSize({ width: 1720, height: 940 })
+  await expect(title).toBeVisible()
+  await expect(incorporate).toBeVisible()
   await expect.poll(belowDescription).toBe(false)
 })
 

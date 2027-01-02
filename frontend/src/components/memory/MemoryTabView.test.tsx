@@ -229,7 +229,12 @@ describe('MemoryTabView', () => {
 
   it('opens a review from the level menu in compact Memory without changing the selected level', async () => {
     const machine = memoryMachine('a')
-    machine.give('a', { title: 'Alpha' })
+    const repo = 'github.com/acme/payments-api'
+    machine.give('a', { title: 'Alpha', level: levels.repository(repo) })
+    machine.giveNotice('defaults', {
+      kind: MemoryNoticeKind.CHANGED,
+      target: { target: { case: 'launchDefaults', value: {} } },
+    })
     machine.giveNotice('settings', {
       kind: MemoryNoticeKind.CHANGED,
       target: { target: { case: 'settings', value: {} } },
@@ -239,14 +244,26 @@ describe('MemoryTabView', () => {
     const width = window.innerWidth
     try {
       window.innerWidth = 390
-      await mount()
-      fireEvent.click(screen.getByTestId('memory-level-trigger'))
+      const tab = await mount({ level: `repository:${repo}` })
+      const trigger = screen.getByTestId('memory-level-trigger')
+      fireEvent.click(trigger)
       await idle()
+      expect(screen.getByRole('menuitemradio', { name: 'Changed Launch Defaults' })).toBeVisible()
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'Changed Memory Settings' }))
       await idle()
       await press('Close', screen.getByRole('region', { name: 'Changed Memory Settings' }))
+      expect(trigger).toHaveTextContent('acme/payments-api')
       expect(card('Alpha')).toBeVisible()
       expect(machine.notices.has('settings')).toBe(true)
+
+      // Another client reviews one notice while the tab stays open.
+      machine.notices.delete('settings')
+      machine.position++
+      await tab.push()
+      fireEvent.click(trigger)
+      await idle()
+      expect(screen.queryByRole('menuitemradio', { name: 'Changed Memory Settings' })).toBeNull()
+      expect(screen.getByRole('menuitemradio', { name: 'Changed Launch Defaults' })).toBeVisible()
     }
     finally {
       window.innerWidth = width

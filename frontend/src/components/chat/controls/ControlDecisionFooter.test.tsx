@@ -145,17 +145,18 @@ describe('ControlDecisionFooter', () => {
         additionalActions={() => [{ label: 'Reject Always', testId: 'reject-always', onSelect: send }]}
       />
     ))
-    const row = screen.getByTestId('control-footer')
-    const names = () => [...row.querySelectorAll('button[data-testid="deny"], button[data-testid="allow"]')].map(button => button.getAttribute('aria-label') ?? button.textContent)
+    const names = () => screen.getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent)
+    expect(names()).toEqual(['Send Feedback'])
     fireEvent.click(screen.getByRole('button', { name: 'Send Feedback' }))
     expect(names()).toEqual(['Sending your answer…'])
 
     setPending(false)
     setTyped(false)
-    expect(names()).toEqual(['Deny', 'Allow'])
-    fireEvent.click(screen.getByTestId('reject-always'))
+    expect(names()).toEqual(['Deny', 'Allow', 'More Actions'])
+    fireEvent.click(screen.getByRole('button', { name: 'More Actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reject Always', hidden: true }))
     expect(send).toHaveBeenCalledTimes(2)
-    expect(names()).toEqual(['Deny', 'Allow'])
+    expect(names()).toEqual(['Deny', 'Allow', 'More Actions'])
   })
 
   it('keeps primary decisions compact and puts additional decisions in the menu', () => {
