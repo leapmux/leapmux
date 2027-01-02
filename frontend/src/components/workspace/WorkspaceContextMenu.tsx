@@ -219,6 +219,10 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
           {startItem(startLabel('New Agent'), 'workspace-repo-new-agent', a => props.startActions?.onNewAgentAt(a))}
           {startItem(startLabel('New Terminal'), 'workspace-repo-new-terminal', a => props.startActions?.onNewTerminalAt(a))}
           {startItem(startLabel('New Browser'), 'workspace-repo-new-browser', a => props.startActions?.onNewBrowserAt(a))}
+          <Show when={props.startActions?.onNewComputerAt}>
+            {/* A Computer tab has no folder, so its item names no repository. */}
+            {startItem('New Computer…', 'workspace-repo-new-computer', a => props.startActions?.onNewComputerAt?.(a))}
+          </Show>
           <hr />
         </Show>
         <RepositoryMenuItems
@@ -273,6 +277,9 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
               {menuItem('New Agent…', () => props.startActions?.onNewAgentAt(startAtWorkspace()), 'workspace-new-agent')}
               {menuItem('New Terminal…', () => props.startActions?.onNewTerminalAt(startAtWorkspace()), 'workspace-new-terminal')}
               {menuItem('New Browser…', () => props.startActions?.onNewBrowserAt(startAtWorkspace()), 'workspace-new-browser')}
+              <Show when={props.startActions?.onNewComputerAt}>
+                {menuItem('New Computer…', () => props.startActions?.onNewComputerAt?.(startAtWorkspace()), 'workspace-new-computer')}
+              </Show>
             </Show>
 
             <RepositoryTargetMenu

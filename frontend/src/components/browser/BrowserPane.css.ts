@@ -1,10 +1,9 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText, overlineProperties } from '~/styles/shared.css'
 
-// One stylesheet for every part of a Browser tab's pane: the toolbar, the
-// control banner, the viewport, the activity drawer, the
-// recording player, and the status views. The parts render only inside the
-// pane, and their layout is one layout.
+// One stylesheet for every part of a Browser tab's pane, such as the toolbar,
+// the control banner, the viewport, the activity drawer, and the status views.
+// The parts render only inside the pane, and their layout is one layout.
 
 /** The pane: the toolbar and the banner on top, the page below them. */
 export const pane = style({
@@ -69,7 +68,8 @@ export const menuTrigger = style({
 
 /** The To: menu's trigger, which clips a long agent name. */
 export const bindTrigger = style({
-  maxWidth: '240px',
+  // Room for the provider and a title of two words, such as `Claude Code · Billing Agent`.
+  maxWidth: '280px',
   minWidth: 0,
 })
 
@@ -222,61 +222,7 @@ export const tapAction = style({
   touchAction: 'manipulation',
 })
 
-// --- The pick popover ---
-
-/**
- * The popover of a pick: a floating card in the page area, at the element.
- * The pane's script places it; its size follows the area, so a small tile
- * scrolls it rather than cutting it off.
- */
-export const pickPopover = style({
-  position: 'absolute',
-  zIndex: 2,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-2)',
-  width: 'min(420px, calc(100% - 2 * var(--space-2)))',
-  maxHeight: 'calc(100% - 2 * var(--space-2))',
-  overflowY: 'auto',
-  padding: 'var(--space-3)',
-  borderRadius: 'var(--radius-large)',
-  border: '1px solid var(--border)',
-  backgroundColor: 'var(--card)',
-  boxShadow: 'var(--shadow-large)',
-  color: 'var(--foreground)',
-  fontSize: 'var(--text-7)',
-})
-
-export const pickHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-})
-
-export const pickTitle = style({
-  ...overlineProperties,
-})
-
-/** The element line: the role and name, then the ref. */
-export const pickElement = style({
-  display: 'flex',
-  alignItems: 'baseline',
-  gap: 'var(--space-3)',
-  minWidth: 0,
-})
-
-export const pickElementText = style({
-  fontWeight: 600,
-  overflowWrap: 'anywhere',
-  minWidth: 0,
-})
-
-export const pickRef = style({
-  flexShrink: 0,
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-})
+// --- The source line of a pick, in its popover ---
 
 export const pickSource = style({
   display: 'flex',
@@ -297,47 +243,6 @@ export const pickApproximate = style({
 export const pickSourceFile = style({
   minWidth: 0,
   overflowWrap: 'anywhere',
-})
-
-export const pickCrop = style({
-  alignSelf: 'flex-start',
-  maxWidth: '100%',
-  maxHeight: '160px',
-  objectFit: 'contain',
-  borderRadius: 'var(--radius-small)',
-  border: '1px solid var(--border)',
-  backgroundColor: 'var(--background)',
-})
-
-export const pickNote = style({
-  width: '100%',
-  minHeight: '64px',
-  resize: 'vertical',
-})
-
-export const pickActions = style({
-  display: 'flex',
-  alignItems: 'center',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-})
-
-/**
- * Queue, Steer, and Send: one group at the end of the row. When To: leaves no
- * room, the group wraps to the next line as a whole, so no button sits alone.
- */
-export const pickSendButtons = style({
-  display: 'flex',
-  flexShrink: 0,
-  gap: 'var(--space-2)',
-  marginLeft: 'auto',
-})
-
-export const pickHeaderActions = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  flexShrink: 0,
 })
 
 // --- Downloads menu ---
@@ -577,60 +482,6 @@ export const recordingLabel = style({
   overflowWrap: 'anywhere',
 })
 
-// --- The recording player ---
-
-/**
- * The player: it replaces the live page until it closes. The page area under
- * it keeps its last picture but decodes no frame meanwhile.
- */
-export const player = style({
-  position: 'absolute',
-  inset: 0,
-  zIndex: 3,
-  display: 'flex',
-  flexDirection: 'column',
-  backgroundColor: 'var(--muted)',
-})
-
-/** Play, the scrubber, the time, and Close player. */
-export const playerBar = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  padding: 'var(--space-1) var(--space-2)',
-  borderBottom: '1px solid var(--border)',
-  backgroundColor: 'var(--card)',
-  minWidth: 0,
-})
-
-export const playerScrubber = style({
-  flex: 1,
-  minWidth: '64px',
-})
-
-export const playerTime = style({
-  flexShrink: 0,
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  fontVariantNumeric: 'tabular-nums',
-  color: 'var(--muted-foreground)',
-  whiteSpace: 'nowrap',
-})
-
-/** The area where the recorded frames are drawn, scaled to fit and letterboxed. */
-export const playerStage = style({
-  position: 'relative',
-  flex: 1,
-  minHeight: 0,
-})
-
-/** The place of a failed read, under the bar; `errorText` gives its color. */
-export const playerError = style({
-  margin: 0,
-  padding: 'var(--space-1) var(--space-3)',
-  overflowWrap: 'anywhere',
-})
-
 // --- File chooser ---
 
 /** The place of a refusal, under the request; `errorText` gives its color. */
@@ -757,7 +608,7 @@ export const statusOverlay = style({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'center',
-  justifyContent: 'center',
+  justifyContent: 'safe center',
   gap: 'var(--space-3)',
   padding: 'var(--space-6)',
   backgroundColor: 'var(--muted)',
@@ -771,7 +622,7 @@ export const unavailable = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-2)',
-  maxWidth: '640px',
+  width: 'min(640px, 100%)',
   textAlign: 'start',
   color: 'var(--foreground)',
 })
@@ -791,25 +642,11 @@ export const statusMessage = style({
   overflowWrap: 'anywhere',
 })
 
-export const commandRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-})
-
-export const command = style({
-  flex: 1,
-  minWidth: 0,
+export const details = style({
   margin: 0,
-  padding: 'var(--space-2) var(--space-3)',
-  borderRadius: 'var(--radius-medium)',
-  border: '1px solid var(--border)',
-  backgroundColor: 'var(--card)',
-  color: 'var(--foreground)',
-  fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-8)',
-  overflowX: 'auto',
-  userSelect: 'all',
+  color: 'var(--muted-foreground)',
+  overflowWrap: 'anywhere',
 })
 
 export const statusActions = style({

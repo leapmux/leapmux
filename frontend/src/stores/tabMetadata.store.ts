@@ -7,6 +7,7 @@ import type { OverviewSelection } from '~/components/shell/OverviewOverlay'
 import type { AgentActivityState, AgentGoalSnapshot, AgentStartupPrompt, AvailableOptionGroup, BackgroundTaskStatus, PermissionPreset, PermissionPresetKind, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import type { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import type { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { AgentStateLevel, TabAttentionState, TerminalStateLevel } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
@@ -307,6 +308,13 @@ export interface BrowserMeta {
   browserPayloadRevision?: bigint | undefined
 }
 
+export interface ComputerMeta {
+  computerMode?: ComputerSessionMode | undefined
+  computerDisplayId?: string | undefined
+  computerOwnerTabId?: string | undefined
+  computerBoundAgentId?: string | undefined
+}
+
 export interface UsageModeRequest {
   mode: UsageViewMode
   nonce: number
@@ -346,7 +354,7 @@ export interface ArtifactGroupLeafTarget {
  * `patch` accepts, so a caller may still write any field -- see `SharedMeta`
  * for why that laxity is deliberate rather than an oversight.
  */
-export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta & UsageMeta & SideChatsMeta & {
+export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta & ComputerMeta & UsageMeta & SideChatsMeta & {
   automationId?: string | undefined
   attemptAgentId?: string | undefined
   /** Window-local navigation. The Worker payload contains only the identity. */
@@ -386,8 +394,8 @@ export type { FileDiffBase, FileViewMode }
  * Empty proto strings of a FILE or an IMAGE payload map to ABSENCE (via
  * assignDefined) rather than `''` because they arrive as proto3 fields: an
  * absent one is `''`, and `mergeDefined` treats a real `''` as a CLEARING write
- * rather than as "no opinion". A BROWSER payload is the exception, and its case
- * below says why.
+ * rather than as "no opinion". The BROWSER and COMPUTER payloads are the
+ * exceptions, and the case of BROWSER below says why.
  */
 export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
   const shared: TabMetadata = { hydrated: true }
@@ -444,6 +452,15 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
       shared.browserProfileId = payload.profileId
       assignDefined(shared, 'browserOffline', payload.offline || undefined)
       assignDefined(shared, 'browserPayloadRevision', payload.revision)
+      return shared
+    case 'computer':
+      // The real values also, for the reason that the case of `browser` gives. Only a
+      // payload of the Worker has a title.
+      assignDefined(shared, 'title', payload.title)
+      shared.computerMode = payload.mode
+      shared.computerDisplayId = payload.displayId
+      shared.computerOwnerTabId = payload.ownerTabId
+      shared.computerBoundAgentId = payload.boundAgentId
       return shared
     default:
       return assertNever(payload)

@@ -1,14 +1,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { MENTION_MAX_LABEL_LENGTH, MENTION_MAX_URI_LENGTH } from '~/generated/contracts/mentions'
+import { MENTION_KINDS, MENTION_MAX_LABEL_LENGTH, MENTION_MAX_URI_LENGTH } from '~/generated/contracts/mentions'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   formatLeapMuxMentionHref,
   formatMentionMarkdown,
   formatPathMentionMarkdown,
+  isTabMentionKind,
   parseLeapMuxMentionHref,
   sanitizeMentionLabel,
   scanBareMentionUris,
+  tabMentionKind,
 } from './mentionUri'
 
 interface ConformanceFixture {
@@ -53,6 +56,25 @@ describe('mentionUri conformance (shared with Go)', () => {
 
   it.each(fixture.labels)('sanitizes label: $name', (tc) => {
     expect(sanitizeMentionLabel(tc.raw)).toBe(tc.expected)
+  })
+})
+
+describe('mentions of tabs', () => {
+  it.each([
+    [TabType.AGENT, 'agent'],
+    [TabType.TERMINAL, 'terminal'],
+    [TabType.BROWSER, 'browser'],
+    [TabType.COMPUTER, 'computer'],
+    [TabType.FILE, 'tab'],
+    [TabType.ARTIFACT, 'tab'],
+    [TabType.USAGE, 'tab'],
+  ] as const)('gives tab type %s the kind %s', (type, kind) => {
+    expect(tabMentionKind(type)).toBe(kind)
+    expect(isTabMentionKind(kind)).toBe(true)
+  })
+
+  it('takes no other kind for a tab', () => {
+    expect(MENTION_KINDS.filter(isTabMentionKind).sort()).toEqual(['agent', 'browser', 'computer', 'tab', 'terminal'])
   })
 })
 

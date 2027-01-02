@@ -3,6 +3,7 @@ import type { ChannelDelivery } from './channelSessionProtocol'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  ChannelClass,
   ChannelMessageFlags,
   ChannelMessageSchema,
   InnerRpcResponseSchema,
@@ -16,6 +17,7 @@ function makeChannel(overrides?: Partial<InboundChannel>): InboundChannel {
   return {
     channelId: 'ch-1',
     workerId: 'w1',
+    channelClass: ChannelClass.CONTROL,
     pendingRequests: new Map(),
     streamListeners: new Map(),
     nextRequestId: 1,
@@ -78,7 +80,7 @@ describe('ChannelInbound handleMessage', () => {
     inbound.handleMessage('ch-1', create(ChannelMessageSchema, {
       channelId: 'ch-1',
       flags: ChannelMessageFlags.CLOSE,
-    }))
+    }), ChannelClass.CONTROL)
 
     expect(closedByPeer).toHaveBeenCalledExactlyOnceWith('ch-1')
     expect(forwardInbound).not.toHaveBeenCalled()
@@ -88,7 +90,7 @@ describe('ChannelInbound handleMessage', () => {
     const { inbound, forwardInbound, closedByPeer } = makeInbound(makeChannel())
     const withPayload = frame(ChannelMessageFlags.CLOSE)
 
-    inbound.handleMessage('ch-1', withPayload)
+    inbound.handleMessage('ch-1', withPayload, ChannelClass.CONTROL)
 
     expect(forwardInbound).toHaveBeenCalledExactlyOnceWith('ch-1', withPayload)
     expect(closedByPeer).not.toHaveBeenCalled()
@@ -98,11 +100,11 @@ describe('ChannelInbound handleMessage', () => {
     const ch = makeChannel()
     const { inbound, forwardInbound, closedByPeer } = makeInbound(ch)
 
-    inbound.handleMessage('missing', frame(ChannelMessageFlags.UNSPECIFIED, 'missing'))
+    inbound.handleMessage('missing', frame(ChannelMessageFlags.UNSPECIFIED, 'missing'), ChannelClass.CONTROL)
     inbound.handleMessage('missing', create(ChannelMessageSchema, {
       channelId: 'missing',
       flags: ChannelMessageFlags.CLOSE,
-    }))
+    }), ChannelClass.CONTROL)
 
     expect(forwardInbound).not.toHaveBeenCalled()
     expect(closedByPeer).not.toHaveBeenCalled()
@@ -114,13 +116,29 @@ describe('ChannelInbound handleMessage', () => {
     const more = frame(ChannelMessageFlags.MORE)
     const final = frame(ChannelMessageFlags.UNSPECIFIED)
 
-    inbound.handleMessage('ch-1', more)
-    inbound.handleMessage('ch-1', final)
+    inbound.handleMessage('ch-1', more, ChannelClass.CONTROL)
+    inbound.handleMessage('ch-1', final, ChannelClass.CONTROL)
 
     expect(forwardInbound.mock.calls).toEqual([
       ['ch-1', more],
       ['ch-1', final],
     ])
+  })
+
+  it.each([
+    { own: ChannelClass.CONTROL, source: ChannelClass.MEDIA },
+    { own: ChannelClass.MEDIA, source: ChannelClass.CONTROL },
+  ] as const)('drops the data and the CLOSE of a class $own channel that arrive on the relay of class $source', ({ own, source }) => {
+    const { inbound, forwardInbound, closedByPeer } = makeInbound(makeChannel({ channelClass: own }))
+
+    inbound.handleMessage('ch-1', frame(ChannelMessageFlags.UNSPECIFIED), source)
+    inbound.handleMessage('ch-1', create(ChannelMessageSchema, {
+      channelId: 'ch-1',
+      flags: ChannelMessageFlags.CLOSE,
+    }), source)
+
+    expect(forwardInbound).not.toHaveBeenCalled()
+    expect(closedByPeer).not.toHaveBeenCalled()
   })
 })
 

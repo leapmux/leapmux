@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import type { ContextMenuTargetProps, DropdownMenuProps } from '~/components/common/DropdownMenu'
 import type { SelectionSource } from '~/components/common/selectionDestination'
+import type { TabMentionKind } from '~/lib/mentions/mentionUri'
 import type { AgentRestartAction, Tab, TabDestination, TabItemOps, TabRoleMenu, TabRoleMenuGroup } from '~/stores/tab.types'
 import Bell from 'lucide-solid/icons/bell'
 import BellOff from 'lucide-solid/icons/bell-off'
@@ -12,10 +13,9 @@ import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuDivider, DropdownM
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { SubMenu } from '~/components/common/SubMenu'
 import { NO_ROLE, repositoryRoleName } from '~/components/memory/roleMenu'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
-import { formatMentionMarkdown } from '~/lib/mentions/mentionUri'
+import { formatMentionMarkdown, tabMentionKind } from '~/lib/mentions/mentionUri'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
 import { isSubagentTab, tabDisplayLabel } from '~/stores/tab.helpers'
@@ -36,7 +36,7 @@ export interface TabPopAction {
 
 export interface TabMentionDescriptor {
   id: string
-  kind: 'agent' | 'terminal' | 'browser' | 'tab'
+  kind: TabMentionKind
   label: string
   workerId?: string | undefined
   source?: SelectionSource | undefined
@@ -82,26 +82,13 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'data-testid'?: string
 }
 
-function tabMentionKind(tab: Tab): 'agent' | 'terminal' | 'browser' | 'tab' {
-  switch (tab.type) {
-    case TabType.AGENT:
-      return 'agent'
-    case TabType.TERMINAL:
-      return 'terminal'
-    case TabType.BROWSER:
-      return 'browser'
-    default:
-      return 'tab'
-  }
-}
-
 // Both menus act on the clicked tab, which may belong to an inactive workspace.
 export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, archived: boolean | undefined): TabContextMenuProps {
   if (archived)
     return {}
   const mention: TabMentionDescriptor = {
     id: tab.id,
-    kind: tabMentionKind(tab),
+    kind: tabMentionKind(tab.type),
     label: tabDisplayLabel(tab),
     ...(tab.workerId ? { workerId: tab.workerId } : {}),
     ...(tab.workerId || tab.workingDir

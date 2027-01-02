@@ -49,7 +49,7 @@ import { pinnedCloseBlockers } from '~/lib/layout/reducer'
 import { createLogger } from '~/lib/logger'
 import { sameKeys } from '~/lib/sameKeys'
 import { claimSoftKeyboardTransfer, isCoarsePointerDevice, isSoftKeyboardVisible, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
-import { browserTabPayload } from '~/lib/tabPayload'
+import { browserTabPayload, computerTabPayload } from '~/lib/tabPayload'
 import { beginTabSwitchTrace, finishTabSwitchPaint, markTabSwitchStage } from '~/lib/tabSwitchPerf'
 import { MAX_BACKGROUND_CHAT_MESSAGES, MAX_TOTAL_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { closedTabItemFromTab } from '~/stores/closedTabs.store'
@@ -57,6 +57,7 @@ import { contentYieldsFocus, endFocusRequest, keepFocusElsewhere, requestPromptF
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isArtifactViewerTab, isPayloadBackedTabType, tabScratchId } from '~/stores/tab.types'
 import { emitRemoveTab, emitSetTabPinned, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
+import { computerSessionMode } from './computerLaunch'
 import { lastTabStatus } from './lastTabStatus'
 import { closeState, commitTabTopology, refreshCloseState, refusePinnedClose, tabParticipatesInCheckoutClose } from './tabCloseTopology'
 import { focusTile, removeEmptyFloatingWindow } from './tileLifecycle'
@@ -103,6 +104,7 @@ interface UseTabOperationsOpts {
   workerOnlineState: (workerId: string) => boolean | undefined
   onlineWorkerIds?: (() => ReadonlySet<string>) | undefined
   openBrowserDraft: (target: NewTabTarget) => void
+  openComputerDraft: (target: NewTabTarget) => void
   onScratchClosed?: (workspaceId: string, workerId: string, path: string) => void
   /** Answers "would closing this tab interrupt running work". */
   busyProbe: Pick<TabBusyProbe, 'probe' | 'checkMany'>
@@ -925,9 +927,10 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
 
     // Decide phase (checkout-backed tabs only): the tab stays visible (with a
     // spinner) while we await the worker's last-tab inspection and, if needed,
-    // the user's dialog choice. Viewer-only tabs skip
-    // this phase and flow straight into the shared Hub-retirement + Worker-close
-    // commit tail below.
+    // the user's dialog choice. A tab without a checkout (`tabParticipatesInCheckoutClose`)
+    // skips this phase and flows straight into the shared Hub-retirement + Worker-close
+    // commit tail below. Of those, only a Computer tab asks here, when its close
+    // ends work. A utility tab with unsaved edits asks later, through `closeGuard`.
     //
     // Unreachable-worker fallback: when the worker referenced by the tab no
     // longer exists, isn't reachable, or is merely OFFLINE, the inspection RPC
@@ -1040,6 +1043,20 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         // Dead-link cleanup never deletes the worktree directory or branch.
         warnWorktreeUnreachable(worktree.action)
         worktree = NO_WORKTREE_CHOICE
+      }
+      finally {
+        removeClosingTabKey(key)
+      }
+    }
+    else if (tab.type === TabType.COMPUTER && !closeOpts?.skipBusyConfirm) {
+      addClosingTabKey(key)
+      try {
+        const busyReason = await opts.busyProbe.probe(tab)
+        if (busyReason) {
+          hadDialog = true
+          if (!await askBusyTabConfirmation(tab, busyReason))
+            return false
+        }
       }
       finally {
         removeClosingTabKey(key)
@@ -1228,6 +1245,20 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   }
 
   const requestBrowserOpen = (target: NewTabTarget = {}) => opts.openBrowserDraft(target)
+  const requestComputerOpen = (target: NewTabTarget = {}) => opts.openComputerDraft(target)
+
+  const submitComputerDraft = (draft: DraftTab, origin: TabCreationOrigin) => {
+    const form = draft.forms.computer
+    return opts.creation.registerPayload({
+      ...origin,
+      request: {
+        payload: computerTabPayload({
+          workerId: form.workerId,
+          mode: computerSessionMode(form),
+        }),
+      },
+    })
+  }
 
   const submitBrowserDraft = (draft: DraftTab, origin: TabCreationOrigin) => {
     const form = draft.forms.browser
@@ -1291,6 +1322,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     requestBrowserOpen,
     handleBrowserOpen,
     submitBrowserDraft,
+    requestComputerOpen,
+    submitComputerDraft,
     setIsTabEditing: (fn: () => boolean): (() => void) => {
       const registration = { isEditing: fn }
       tabEditingRegistrations.add(registration)

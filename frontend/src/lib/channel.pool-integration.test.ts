@@ -346,8 +346,8 @@ describe('ChannelManager getOrOpenChannel', () => {
     const base = createMockTransport(driftWs)
     const transport: ChannelTransport = {
       ...base,
-      async openChannel(workerId: string, handshakePayload: Uint8Array) {
-        const r = await base.openChannel(workerId, handshakePayload)
+      async openChannel(workerId, handshakePayload, channelClass) {
+        const r = await base.openChannel(workerId, handshakePayload, channelClass)
         return { ...r, userId: hubUserId }
       },
     }

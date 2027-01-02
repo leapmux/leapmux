@@ -70,6 +70,7 @@ const BUSY_WORK: LocalBusyWork = {
       totalCount: 1,
     },
   ],
+  computers: [],
   sideChats: [],
 }
 
@@ -158,7 +159,7 @@ describe('LocalStopConfirmHost', () => {
     emitQuitEvent({ promptId: 14, busyWork: {} })
     emitQuitEvent({
       promptId: 15,
-      busyWork: { agents: [], terminals: [], sideChats: [] },
+      busyWork: { agents: [], terminals: [], computers: [], sideChats: [] },
     })
     await settle()
 
@@ -188,6 +189,7 @@ describe('LocalStopConfirmHost', () => {
             ],
           },
         ],
+        computers: [],
         sideChats: [],
       },
     })

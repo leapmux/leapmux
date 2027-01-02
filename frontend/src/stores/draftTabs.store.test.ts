@@ -1,7 +1,9 @@
+import type { Tab } from './tab.types'
 import { create } from '@bufbuild/protobuf'
 import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import { LayoutCommandCommittedSchema, LayoutCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import { projectLayoutCommand, setLayoutBridge } from '~/lib/layout'
@@ -773,6 +775,20 @@ describe('draftTabs', () => {
     expect(getAttachments(draftAttachmentKey(d.id))).toEqual([])
   })
 
+  // The launcher selects the only online Worker by itself when the Worker of the tab in front is offline.
+  it.each([
+    ['an automatic choice of the Worker', false, 1],
+    ['a choice of the user', true, 2],
+  ])('opens the Computer launcher again after %s', (_name, user, launchers) => {
+    const drafts = createDraftTabStore()
+    const seed = { workspaceId: 'ws', tileId: 'tile-1', mode: 'computer', workerId: 'offline', workingDir: '/repo' } as const
+    const inFront = { type: TabType.AGENT, id: 'in-front', workspaceId: 'ws', tileId: 'tile-1', workerId: 'offline' } as Tab
+    const first = drafts.openDraft(seed, [inFront], inFront.id)
+    drafts.editForm(first.id, 'computer', { workerId: 'online' }, user)
+    drafts.openDraft(seed, [inFront], inFront.id)
+    expect(drafts.all()).toHaveLength(launchers)
+  })
+
   it('distinguishes authored content from configuration in hasAuthoredFormContent and labels attachment-only drafts', () => {
     const drafts = createDraftTabStore()
     const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
@@ -827,6 +843,14 @@ describe('draftTabs', () => {
     expect(hasAuthoredFormContent(d.forms, d.origin, 'browser')).toBe(false)
     drafts.editForm(d.id, 'browser', { url: 'localhost:3000' })
     expect(hasAuthoredFormContent(d.forms, d.origin, 'browser')).toBe(true)
+
+    expect(d.forms.computer.mode).toBeUndefined()
+    expect(hasMeaningfulFormContent(d.forms, d.origin, 'computer')).toBe(false)
+    drafts.editForm(d.id, 'computer', { mode: ComputerSessionMode.PHYSICAL })
+    expect(hasMeaningfulFormContent(d.forms, d.origin, 'computer')).toBe(true)
+    drafts.editForm(d.id, 'computer', { mode: ComputerSessionMode.VIRTUAL })
+    expect(hasMeaningfulFormContent(d.forms, d.origin, 'computer')).toBe(true)
+    expect(hasAuthoredFormContent(d.forms, d.origin, 'computer')).toBe(false)
 
     // Whitespace-only values and untouched seeded initialCommand do not count as authored.
     const seeded = drafts.openDraft({

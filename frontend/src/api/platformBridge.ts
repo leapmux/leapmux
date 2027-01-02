@@ -1,6 +1,6 @@
 import type { DescMessage, MessageInitShape } from '@bufbuild/protobuf'
 import type { WorkerTrustScope } from '~/context/AuthContext'
-import type { TunnelBindFailure } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
+import type { RelayReadResponse, TunnelBindFailure } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import type { BuildInfo } from '~/lib/buildEnv'
 import type { TrailingDebounced } from '~/lib/debounce'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
@@ -62,6 +62,7 @@ import {
   EndDesktopSessionRequestSchema,
   EndDesktopSessionResponseSchema,
   BrowserAuthKind as ProtoBrowserAuthKind,
+  RelayReadBatchResponseSchema,
   RelayReadResponseSchema,
   TunnelBindFailureReason,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
@@ -231,9 +232,14 @@ export interface DesktopRuntimeState {
   capabilities: PlatformCapabilities
 }
 
+export type ConnectSoloResult
+  = | { status: 'connected' }
+    | { status: 'already_running', stopCommand: string }
+
 /** Current relay ID high-water marks held by the Desktop Rust shell. */
 export interface RelaySeqFloors {
   channel: number
+  media: number
   userEvents: number
 }
 
@@ -486,18 +492,26 @@ export interface BusySideChatWork {
   title: string
 }
 
+export interface BusyComputerWork {
+  tabId: string
+  title: string
+  recording: boolean
+  applications: boolean
+}
+
 export interface LocalBusyWork {
+  computers: BusyComputerWork[]
   agents: BusyAgentWork[]
   terminals: BusyTerminalWork[]
   sideChats: BusySideChatWork[]
 }
 
 function noBusyWork(): LocalBusyWork {
-  return { agents: [], terminals: [], sideChats: [] }
+  return { agents: [], terminals: [], computers: [], sideChats: [] }
 }
 
 export function isLocalBusyWorkEmpty(busy: LocalBusyWork): boolean {
-  return busy.agents.length === 0 && busy.terminals.length === 0 && busy.sideChats.length === 0
+  return busy.agents.length === 0 && busy.terminals.length === 0 && busy.sideChats.length === 0 && busy.computers.length === 0
 }
 
 export interface QuitConfirmEvent {
@@ -601,7 +615,20 @@ function normalizeLocalBusyWork(raw: unknown): LocalBusyWork {
         ]
       })
     : []
-  return { agents, terminals, sideChats }
+  const computers: BusyComputerWork[] = Array.isArray(record.computers)
+    ? record.computers.flatMap((entry) => {
+        const tab = asRecord(entry)
+        if (!tab || (tab.recording !== true && tab.applications !== true))
+          return []
+        return [{
+          tabId: asString(tab.tabId),
+          title: asString(tab.title),
+          recording: tab.recording === true,
+          applications: tab.applications === true,
+        }]
+      })
+    : []
+  return { agents, terminals, sideChats, computers }
 }
 
 /**
@@ -619,7 +646,7 @@ export function parseQuitConfirmEvent(raw: unknown): QuitConfirmEvent | null {
   const rawBusy = asRecord(record.busyWork)
   if (!rawBusy)
     return null
-  if (!Array.isArray(rawBusy.agents) || !Array.isArray(rawBusy.terminals) || !Array.isArray(rawBusy.sideChats))
+  if (!Array.isArray(rawBusy.agents) || !Array.isArray(rawBusy.terminals) || !Array.isArray(rawBusy.sideChats) || !Array.isArray(rawBusy.computers))
     return null
   const busyWork = normalizeLocalBusyWork(rawBusy)
   if (isLocalBusyWorkEmpty(busyWork))
@@ -2270,9 +2297,12 @@ export const platformBridge = {
   fileSaveAbort,
   revealInFileManager,
   openExternalUrl,
-  async connectSolo(): Promise<void> {
-    await tauriInvoke('connect_solo')
+  async connectSolo(): Promise<ConnectSoloResult> {
+    const result = await tauriInvoke<ConnectSoloResult | undefined>('connect_solo')
+    if (result?.status === 'already_running')
+      return result
     await refreshRuntimeState()
+    return { status: 'connected' }
   },
   async connectDistributed(hubUrl: string): Promise<void> {
     await tauriInvoke('connect_distributed', { hubUrl })
@@ -2338,15 +2368,19 @@ export const platformBridge = {
     return openRelay({ kind: 'channel', receiver }, relayId)
   },
   async sendChannelMessage(relayId: number, data: ArrayBuffer | Uint8Array): Promise<void> {
-    await tauriInvoke('send_channel_message', data, {
-      headers: {
-        [TAURI_IPC_HEADER_RELAY_ID]: String(relayId),
-        [TAURI_IPC_HEADER_REQUEST_ID]: crypto.randomUUID(),
-      },
-    })
+    await sendRelayMessage('send_channel_message', relayId, data)
   },
   async closeChannelRelay(relayId: number): Promise<void> {
     await tauriInvoke('close_channel_relay', { relayId })
+  },
+  async openMediaRelay(relayId: number, receiver: ChannelRelayReceiver): Promise<boolean> {
+    return openRelay({ kind: 'media', receiver }, relayId)
+  },
+  async sendMediaMessage(relayId: number, data: ArrayBuffer | Uint8Array): Promise<void> {
+    await sendRelayMessage('send_media_message', relayId, data)
+  },
+  async closeMediaRelay(relayId: number): Promise<void> {
+    await tauriInvoke('close_media_relay', { relayId })
   },
   // The Go sidecar opens the user-events WebSocket on behalf of the
   // webview. Each attempt replaces the prior subscription so the Hub sends
@@ -2383,6 +2417,20 @@ export const platformBridge = {
       launchVisibility: parseLaunchVisibility(wire.launch_visibility),
     }
   },
+  async launcherPermissions(request: { enabled?: boolean, openPane?: 'recording' | 'control', connectAfterRestart?: boolean, verifyScreen?: boolean } = {}) {
+    return tauriInvoke<{
+      enabled: boolean
+      recording: boolean
+      control: boolean
+      file_steps: string[]
+      recording_steps: string[]
+      control_steps: string[]
+      password: string
+      file_password: string
+      direct_access: string
+      problem: string
+    }>('launcher_permissions', request)
+  },
   async checkFullDiskAccess(): Promise<boolean> {
     if (!isTauriApp() || !getCapabilities().systemPermissions)
       return true
@@ -2410,10 +2458,13 @@ export const platformBridge = {
     const channel = typeof record.channel === 'number' && Number.isSafeInteger(record.channel) && record.channel >= 0
       ? record.channel
       : 0
+    const media = typeof record.media === 'number' && Number.isSafeInteger(record.media) && record.media >= 0
+      ? record.media
+      : 0
     const userEvents = typeof record.userEvents === 'number' && Number.isSafeInteger(record.userEvents) && record.userEvents >= 0
       ? record.userEvents
       : 0
-    return { channel, userEvents }
+    return { channel, media, userEvents }
   },
   async openFullDiskAccessSettings(): Promise<void> {
     await tauriInvoke('open_full_disk_access_settings')
@@ -2706,7 +2757,7 @@ export interface RelayReceiver {
   onMessage: (message: RelayMessage) => void
 }
 
-/** The receiver of the channel relay, which carries many channels. */
+/** The receiver of the control relay or the media relay, each of which carries many channels. */
 export interface ChannelRelayReceiver extends RelayReceiver {
   /**
    * The native relay shed this channel because the renderer fell behind: it
@@ -2718,7 +2769,27 @@ export interface ChannelRelayReceiver extends RelayReceiver {
 
 type NativeRelay
   = | { kind: 'channel', receiver: ChannelRelayReceiver }
+    | { kind: 'media', receiver: ChannelRelayReceiver }
     | { kind: 'userEvents', receiver: RelayReceiver }
+
+interface NativeRelayCommands {
+  open: string
+  read: string
+  /** The items of one read, in cursor order. */
+  decodeRead: (bytes: Uint8Array) => RelayReadResponse[]
+}
+
+const decodeSingleRead = (bytes: Uint8Array): RelayReadResponse[] => [fromBinary(RelayReadResponseSchema, bytes)]
+
+const NATIVE_RELAY_COMMANDS: Record<NativeRelay['kind'], NativeRelayCommands> = {
+  channel: { open: 'open_channel_relay', read: 'read_channel_relay', decodeRead: decodeSingleRead },
+  media: {
+    open: 'open_media_relay',
+    read: 'read_media_relay_batch',
+    decodeRead: bytes => fromBinary(RelayReadBatchResponseSchema, bytes).items,
+  },
+  userEvents: { open: 'open_userevents_relay', read: 'read_userevents_relay', decodeRead: decodeSingleRead },
+}
 
 async function openRelay(
   relay: NativeRelay,
@@ -2729,62 +2800,81 @@ async function openRelay(
   if (relay.receiver.isAbandoned())
     return false
 
-  const command = relay.kind === 'channel'
-    ? 'open_channel_relay'
-    : 'open_userevents_relay'
-  await invoke(command, { ...args, relayId })
+  await invoke(NATIVE_RELAY_COMMANDS[relay.kind].open, { ...args, relayId })
   void pumpRelay(relay, relayId, invoke)
   return true
 }
 
+/** Send one frame as the raw body of a relay command, which needs no base64 copy. */
+async function sendRelayMessage(command: string, relayId: number, data: ArrayBuffer | Uint8Array): Promise<void> {
+  await tauriInvoke(command, data, {
+    headers: {
+      [TAURI_IPC_HEADER_RELAY_ID]: String(relayId),
+      [TAURI_IPC_HEADER_REQUEST_ID]: crypto.randomUUID(),
+    },
+  })
+}
+
+function relayBytesToBuffer(data: Uint8Array): ArrayBuffer {
+  return data.byteOffset === 0 && data.byteLength === data.buffer.byteLength && data.buffer instanceof ArrayBuffer
+    ? data.buffer
+    : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
+}
+
+/**
+ * Read a native relay until it closes or its receiver abandons it, and hand each
+ * item to the receiver in cursor order. A failed read, or a reply that breaks the
+ * protocol, reaches the receiver as a close with 1006.
+ */
 async function pumpRelay(
   relay: NativeRelay,
   relayId: number,
   invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>,
 ): Promise<void> {
   const { receiver } = relay
-  const command = relay.kind === 'channel'
-    ? 'read_channel_relay'
-    : 'read_userevents_relay'
+  const { read, decodeRead } = NATIVE_RELAY_COMMANDS[relay.kind]
   let cursor = 0n
   try {
     while (!receiver.isAbandoned()) {
-      const payload = await invoke<unknown>(command, {
+      const payload = await invoke<unknown>(read, {
         relayId,
         afterCursor: cursor.toString(),
       })
       const bytes = ipcBytes(payload)
       if (bytes === null)
         throw new Error('native relay read returned no byte response')
-      const delivery = fromBinary(RelayReadResponseSchema, new Uint8Array(bytes))
-      if (delivery.cursor <= cursor)
-        throw new Error('native relay cursor did not advance')
-      cursor = delivery.cursor
-      if (delivery.item.case === 'data') {
-        const data = delivery.item.value
-        const buffer = data.byteOffset === 0 && data.byteLength === data.buffer.byteLength && data.buffer instanceof ArrayBuffer
-          ? data.buffer
-          : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
-        receiver.onMessage(buffer)
-        continue
+      const deliveries = decodeRead(new Uint8Array(bytes))
+      if (deliveries.length === 0)
+        throw new Error('native relay read returned no items')
+      for (const { cursor: next, item } of deliveries) {
+        // An earlier item of the batch can make the receiver abandon the relay.
+        if (receiver.isAbandoned())
+          return
+        if (next <= cursor)
+          throw new Error('native relay cursor did not advance')
+        cursor = next
+        if (item.case === 'data') {
+          receiver.onMessage(relayBytesToBuffer(item.value))
+          continue
+        }
+        if (item.case === 'channelOverflow') {
+          // Only the control and media relays carry channels. A shed on the
+          // user-events relay is a protocol error, which closes it like any other.
+          if (relay.kind === 'userEvents')
+            throw new Error('native relay shed a channel on a relay that carries none')
+          relay.receiver.onChannelOverflow(item.value)
+          continue
+        }
+        if (item.case === 'close') {
+          receiver.onMessage({
+            code: item.value.code,
+            reason: item.value.reason,
+            wasClean: item.value.wasClean,
+          })
+          return
+        }
+        throw new Error('native relay read returned no item')
       }
-      if (delivery.item.case === 'channelOverflow') {
-        // Only the channel relay carries channels. A shed on any other relay
-        // is a protocol error, which closes it like any other.
-        if (relay.kind !== 'channel')
-          throw new Error('native relay shed a channel on a relay that carries none')
-        relay.receiver.onChannelOverflow(delivery.item.value)
-        continue
-      }
-      if (delivery.item.case === 'close') {
-        receiver.onMessage({
-          code: delivery.item.value.code,
-          reason: delivery.item.value.reason,
-          wasClean: delivery.item.value.wasClean,
-        })
-        return
-      }
-      throw new Error('native relay read returned no item')
     }
   }
   catch (err) {

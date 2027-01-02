@@ -53,6 +53,34 @@ describe('tabParticipatesInCheckoutClose', () => {
 })
 
 describe('commitTabTopology', () => {
+  // The user answered before this. After the Hub removed a tab, its Worker always ends the session.
+  it('closes a Computer tab without a question to its Worker', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestLayoutBridge({ rootTileId: 'tile-1' })
+        const stores = createTestTabStores(harness.workspaceId)
+        const commit = vi.fn(async () => ({ kind: 'committed' as const, value: create(LayoutCommandCommittedSchema, {}) }))
+        harness.onCommit = commit
+        const ordinary = [makeLayoutTab({ tabType: TabType.COMPUTER, tabId: 'computer-1', workerId: 'worker-1', tileId: 'tile-1', workspaceId: harness.workspaceId })]
+        const closeTabWithAction = vi.fn(async () => undefined)
+        const outcome = await commitTabTopology({
+          view: stores.view,
+          layoutStore: stores.layoutStore,
+          retireAgentTabLocally: vi.fn(),
+          ownerWorkspaceFor: () => harness.workspaceId,
+          migrateFocusAfterTabClose: vi.fn(),
+          closeTabWithAction,
+        }, { ordinary, native: [], guards: [] }, [{ type: TabType.COMPUTER, id: 'computer-1', workspaceId: harness.workspaceId, tileId: 'tile-1', workerId: 'worker-1' }])
+        expect(outcome.status).toBe('committed')
+        expect(commit).toHaveBeenCalledOnce()
+        expect(closeTabWithAction).toHaveBeenCalledOnce()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
   // The local cleanup of a native view runs after the Hub committed the close.
   // Nothing awaits its promise but the caller that reads `results`, so a throw
   // there must become the warning that an ordinary close's failure shows, not

@@ -8,6 +8,17 @@ import { SideChatBusyDetails, TabBusyDetails } from './TabBusyDetails'
 afterEach(cleanup)
 
 describe('TabBusyDetails', () => {
+  it.each([
+    ['a recording that runs', { recordings: 'running' }, 'The recording stops, and LeapMux deletes the recordings of this tab.'],
+    ['saved recordings', { recordings: 'saved' }, 'LeapMux deletes the recordings of this tab.'],
+    ['a virtual desktop', { applications: true }, 'The applications on this virtual desktop end, and unsaved work is lost.'],
+    // The loss of work comes first.
+    ['both', { recordings: 'running', applications: true }, 'The applications on this virtual desktop end, and unsaved work is lost. The recording stops, and LeapMux deletes the recordings of this tab.'],
+  ] as const)('says in one text what the user loses with a Computer tab with %s', (_name, ends, text) => {
+    const { container } = render(() => <TabBusyDetails reason={{ kind: 'computer-use', recordings: false, applications: false, ...ends }} />)
+    expect([...container.querySelectorAll('p')].map(line => line.textContent)).toEqual([text])
+  })
+
   it('renders action-specific wording for close-tab, quit, switch-mode, stop-worker, and logout', () => {
     const cases: Array<{ action?: TabBusyAction, phrase: string }> = [
       { phrase: 'Closing the tab' },

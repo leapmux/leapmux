@@ -12,6 +12,7 @@ import {
   P521_PUBLIC_KEY_SIZE,
 } from '~/generated/contracts/wire'
 import {
+  ChannelClass,
   EncryptionMode,
   InnerMessageSchema,
 } from '~/generated/proto/leapmux/v1/channel_pb'
@@ -442,8 +443,8 @@ describe('ChannelManager openChannel', () => {
     const closed: string[] = []
     const transport: ChannelTransport = {
       ...base,
-      async openChannel(workerId, handshakePayload) {
-        const r = await base.openChannel(workerId, handshakePayload)
+      async openChannel(workerId, handshakePayload, channelClass) {
+        const r = await base.openChannel(workerId, handshakePayload, channelClass)
         return { ...r, userId: '' }
       },
       async closeChannel(channelId) {
@@ -826,8 +827,8 @@ describe('ChannelManager openChannel', () => {
     const base = createMockTransport(omittedWs)
     const transport: ChannelTransport = {
       ...base,
-      async openChannel(workerId, handshakePayload) {
-        const r = await base.openChannel(workerId, handshakePayload)
+      async openChannel(workerId, handshakePayload, channelClass) {
+        const r = await base.openChannel(workerId, handshakePayload, channelClass)
         return { ...r, userId: '' } // Hub omitted the identity
       },
     }
@@ -1273,6 +1274,48 @@ describe('ChannelManager key pinning across concurrent opens', () => {
       await Promise.all([p1, p2])
 
       expect(Object.keys((await readKeyPinState()).pins).sort()).toEqual(['w1', 'w2'])
+    }
+    finally {
+      cm.closeAll()
+    }
+  })
+
+  // The control and media opens of one Worker run at the same time, because the open
+  // dedup is keyed by class too. Both see the same changed key, so the user must
+  // decide once, and the decision must serve both.
+  it('asks once about a changed key when the control and media channels of a Worker open together', async () => {
+    const sockets = new Map<ChannelClass, AutoOpenMockWebSocket>()
+    const confirmKeyPin = vi.fn().mockResolvedValue('accept' as KeyPinDecision)
+    const transport = makeKeyedTransport(() => new AutoOpenMockWebSocket(), new Map([
+      ['w1', 2],
+    ]))
+    transport.createWebSocket = (channelClass) => {
+      const ws = new AutoOpenMockWebSocket()
+      sockets.set(channelClass, ws)
+      return ws
+    }
+    transport.openChannel = async (_workerId, _handshakePayload, channelClass) => ({
+      channelId: `ch-class-${channelClass}`,
+      handshakePayload: new Uint8Array(48),
+      userId: 'user-1',
+      maxMessageSize: DEFAULT_MAX_MESSAGE_SIZE,
+    })
+    const cm = makeIdentityCipherManager(transport, {
+      keyPins: acceptingKeyPins(confirmKeyPin),
+    })
+    await seedKeyPin('w1', { publicKeyHex: testKeyPinHex('01'), firstSeen: 1 })
+    try {
+      const opens = Promise.all([cm.getOrOpenChannel('w1'), cm.getOrOpenMediaChannel('w1')])
+      for (const channelClass of [ChannelClass.CONTROL, ChannelClass.MEDIA]) {
+        const channelId = `ch-class-${channelClass}`
+        await waitForPendingChannel(cm, channelId)
+        await simulatePingAcceptOnWs(sockets.get(channelClass)!, channelId)
+      }
+      const ids = await opens
+
+      expect(new Set(ids).size).toBe(2)
+      expect(confirmKeyPin).toHaveBeenCalledOnce()
+      expect((await readKeyPinState()).pins.w1?.publicKeyHex).toBe(testKeyPinHex('02'))
     }
     finally {
       cm.closeAll()

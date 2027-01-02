@@ -7,6 +7,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show
 import { TunnelKeyApprovalExpiredError, TunnelKeyPinMissingError } from '~/api/workerRpc'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
+import { CommandSnippet } from '~/components/common/CommandSnippet'
 import { Dialog } from '~/components/common/Dialog'
 import { Spinner } from '~/components/common/Spinner'
 import { useTunnel } from '~/context/TunnelContext'
@@ -14,9 +15,10 @@ import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { useDialogSubmit } from '~/hooks/useDialogSubmit'
 import { formatErrorMessage } from '~/lib/errors'
 import { isLoopbackAddress, isValidPort, normalizeBindAddr } from '~/lib/ipAddress'
+import { WORKER_KEY_COMMAND, WORKER_KEY_LINE } from '~/lib/workerKeyStatus'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './AddTunnelDialog.css'
-import { TUNNEL_KEY_MISMATCH_ADVICE, TUNNEL_KEY_MISMATCH_LEAD } from './tunnelKeyMismatch'
+import { TUNNEL_KEY_MISMATCH_LEAD } from './tunnelKeyMismatch'
 import { trustWorkerOnFirstContact, verifyWorkerKey, WorkerKeyPinMissingError, WorkerKeyPinPresentError } from './verifyWorkerKey'
 
 export interface AddTunnelTarget {
@@ -317,7 +319,8 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
             <Alert variant="danger" class={styles.trustNotice} data-testid="tunnel-key-mismatch">
               <div class={styles.trustNoticeContent}>
                 <strong>{TUNNEL_KEY_MISMATCH_LEAD}</strong>
-                <div>{TUNNEL_KEY_MISMATCH_ADVICE}</div>
+                <div>{`Run this command directly on the Worker machine. Compare the ${WORKER_KEY_LINE} line with the key that the Hub presented.`}</div>
+                <CommandSnippet command={WORKER_KEY_COMMAND} testId="tunnel-key-check" />
               </div>
             </Alert>
           </Show>

@@ -4,7 +4,7 @@ import type { DraftTab } from '~/stores/draftTabs.store'
 import type { BrowserHistoryStepOutcome, FocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import type { FileTab, Tab } from '~/stores/tab.types'
 import { createEffect, createRoot, createSignal } from 'solid-js'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { GO_BACK_MENU_ID, GO_FORWARD_MENU_ID } from '~/api/platformBridge'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
@@ -15,6 +15,7 @@ import {
   storageAccountId,
 } from '~/lib/browserStorage'
 import { executeCommand, registerCommand, resetCommands } from '~/lib/shortcuts/commands'
+import { COMPUTER_PANE_ATTRIBUTE, getFocusedComputerPane, registerComputerPane } from '~/stores/focusedComputerPane.store'
 import { endFocusRequest, keepsFocusElsewhere, wantsPromptFocus } from '~/stores/focusRequest.store'
 import { loadNavigationHistory, saveNavigationHistory } from '~/stores/navigationHistory.persistence'
 import { PROVISIONAL_AUTO_ACK_SETTLE_MS } from '~/stores/navigationHistory.types'
@@ -120,7 +121,7 @@ function createHarness(options: HarnessOptions = {}) {
   const focusTile = vi.fn((tileId: string) => setFocusedTileId(tileId))
   const focusEditor = vi.fn()
   const focusTerminal = vi.fn()
-  const focusBrowser = vi.fn()
+  const focusTabPane = vi.fn()
   const bringToFront = vi.fn()
   const setLocationStatus = vi.fn()
   const syncMenuItemEnabled = vi.fn(async () => {})
@@ -202,7 +203,7 @@ function createHarness(options: HarnessOptions = {}) {
         focusTile,
         focusEditor,
         focusTerminal,
-        focusBrowser,
+        focusTabPane,
         setLocationStatus,
         ...actionOverrides,
       },
@@ -270,7 +271,7 @@ function createHarness(options: HarnessOptions = {}) {
     focusTile,
     focusEditor,
     focusTerminal,
-    focusBrowser,
+    focusTabPane,
     bringToFront,
     setLocationStatus,
     syncMenuItemEnabled,
@@ -302,6 +303,41 @@ describe('useNavigationHistory', () => {
     sessionStorageClearForTests()
     resetStorageAccountForTests()
     vi.useRealTimers()
+  })
+
+  it('focuses the pane of a Computer tab, at once and after the modifier of a keyboard step lifts', () => {
+    const toggleElementPicker = vi.fn()
+    const pane = document.createElement('div')
+    pane.setAttribute(COMPUTER_PANE_ATTRIBUTE, '')
+    pane.tabIndex = -1
+    document.body.append(pane)
+    onTestFinished(registerComputerPane(pane, {
+      toggleElementPicker,
+      focusPane: () => {
+        pane.focus()
+        return true
+      },
+    }, 'computer-1'))
+    const h = createHarness({ actions: { focusTabPane: undefined } })
+    const computer = makeTab('computer-1', TabType.COMPUTER)
+    const agent = makeTab('agent-1', TabType.AGENT)
+    h.addTab(computer)
+    h.addTab(agent)
+    h.setDisplayedItem({ kind: 'crdt', tab: computer })
+    h.setDisplayedItem({ kind: 'crdt', tab: agent })
+
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(document.activeElement).toBe(pane)
+    getFocusedComputerPane()?.toggleElementPicker()
+    expect(toggleElementPicker).toHaveBeenCalledOnce()
+
+    expect(h.controller.goForward('titlebar')).toBe(true)
+    pane.blur()
+    expect(h.controller.goBack('keyboard', new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true }))).toBe(true)
+    expect(document.activeElement).not.toBe(pane)
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false }))
+    expect(document.activeElement).toBe(pane)
+    h.dispose()
   })
 
   it('defers auto-ack atomically in batch for multi-tile split workspaces, retains still-visible keys, prunes hidden ones, and pauses on blur', () => {
@@ -435,11 +471,11 @@ describe('useNavigationHistory', () => {
     expect(h.controller.goBack('keyboard', new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true }))).toBe(true)
     expect(h.revealTab).toHaveBeenLastCalledWith(browser, { focusElsewhere: true })
     expect(keepsFocusElsewhere(browser.id)).toBe(true)
-    expect(h.focusBrowser).not.toHaveBeenCalled()
+    expect(h.focusTabPane).not.toHaveBeenCalled()
 
     // Releasing ArrowLeft while Alt stays held keeps the modifier hold armed.
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', altKey: true }))
-    expect(h.focusBrowser).not.toHaveBeenCalled()
+    expect(h.focusTabPane).not.toHaveBeenCalled()
     expect(keepsFocusElsewhere(browser.id)).toBe(true)
 
     // Step 2 (while Alt is STILL held): second Alt+ArrowLeft lands on blocking-prompt agent.
@@ -461,7 +497,7 @@ describe('useNavigationHistory', () => {
     // Rapid multi-step Alt+ArrowRight -> Alt+ArrowRight onto terminal, lifting Alt after ArrowRight.
     expect(h.controller.goForward('keyboard', new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true }))).toBe(true)
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', altKey: true }))
-    expect(h.focusBrowser).not.toHaveBeenCalled()
+    expect(h.focusTabPane).not.toHaveBeenCalled()
 
     expect(h.controller.goForward('keyboard', new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true }))).toBe(true)
     expect(h.revealTab).toHaveBeenLastCalledWith(term, { focusElsewhere: true })
@@ -479,12 +515,12 @@ describe('useNavigationHistory', () => {
     expect(keepsFocusElsewhere(browser.id)).toBe(true)
     window.dispatchEvent(new Event('blur'))
     expect(keepsFocusElsewhere(browser.id)).toBe(false)
-    expect(h.focusBrowser).not.toHaveBeenCalled()
+    expect(h.focusTabPane).not.toHaveBeenCalled()
 
-    // Non-modifier traversal onto BROWSER calls focusBrowser immediately.
+    // Non-modifier traversal onto BROWSER calls focusTabPane immediately.
     expect(h.controller.goBack('titlebar')).toBe(true)
     expect(h.controller.goForward('titlebar')).toBe(true)
-    expect(h.focusBrowser).toHaveBeenCalledWith(browser.id)
+    expect(h.focusTabPane).toHaveBeenCalledWith(TabType.BROWSER, browser.id)
 
     h.dispose()
   })
@@ -1405,7 +1441,7 @@ describe('useNavigationHistory', () => {
     h3.dispose()
   })
 
-  it('handles live failover fallback, post-account-switch persistence, mouse hover scoping, modifier release during await, unfocused chat jump capture, browserFocusRaf guard, chat cycling non-settling, draft tile highlight, restore echo, and cross-tab chat dedup', async () => {
+  it('handles live failover fallback, post-account-switch persistence, mouse hover scoping, modifier release during await, unfocused chat jump capture, paneFocusRaf guard, chat cycling non-settling, draft tile highlight, restore echo, and cross-tab chat dedup', async () => {
     // 1. SCAN-2: retired live-workspace Agent tab still reaches locateReplacement on Back.
     const locateReplacement = vi.fn(async () => 'agent-live-succ')
     const h2 = createHarness({ actions: { locateReplacement } })
@@ -1676,7 +1712,7 @@ describe('useNavigationHistory', () => {
     expect(h9.controller.resolvedHistoryEntries().current?.entry.subLocation).toBeUndefined()
     h9.dispose()
 
-    // 10. WRAPPERS-3: deferred browserFocusRaf skips focusing if another tab or overlay took over on the same frame.
+    // 10. WRAPPERS-3: deferred paneFocusRaf skips focusing if another tab or overlay took over on the same frame.
     const rafCallbacks: FrameRequestCallback[] = []
     const origRaf = globalThis.requestAnimationFrame
     const origCancelRaf = globalThis.cancelAnimationFrame
@@ -1695,12 +1731,12 @@ describe('useNavigationHistory', () => {
       hRaf.setDisplayedItem({ kind: 'crdt', tab: browserTab })
       hRaf.setDisplayedItem({ kind: 'crdt', tab: agentTab })
       expect(hRaf.controller.goBack('titlebar')).toBe(true)
-      expect(hRaf.focusBrowser).toHaveBeenCalledTimes(1)
-      // Opening Overview or switching away before rAF runs prevents the second focusBrowser call.
+      expect(hRaf.focusTabPane).toHaveBeenCalledTimes(1)
+      // Opening Overview or switching away before rAF runs prevents the second focusTabPane call.
       setBlocked(true)
       for (const cb of rafCallbacks)
         cb(0)
-      expect(hRaf.focusBrowser).toHaveBeenCalledTimes(1)
+      expect(hRaf.focusTabPane).toHaveBeenCalledTimes(1)
       hRaf.dispose()
     }
     finally {

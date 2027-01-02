@@ -11,11 +11,15 @@
  * orders events, or dedups registrations, this wrapper must too.
  */
 
+import type { ChannelRelayReceiver } from '~/api/platformBridge'
+import type { ChannelRelayClass } from '~/lib/channelPool'
 import type { ChannelOverflowEvent } from '~/lib/channelRelay'
+import type { RelayClaim } from '~/lib/relayClaim'
 import { platformBridge } from '~/api/platformBridge'
+import { ChannelClass } from '~/generated/proto/leapmux/v1/channel_pb'
 import { CHANNEL_OVERFLOW_EVENT } from '~/lib/channelRelay'
 import { createLogger } from '~/lib/logger'
-import { relayClaim } from '~/lib/relayClaim'
+import { mediaRelayClaim, relayClaim } from '~/lib/relayClaim'
 
 const log = createLogger('tauriRelaySocket')
 
@@ -23,6 +27,29 @@ const log = createLogger('tauriRelaySocket')
 // native relay shed one channel, and the socket stays open for the others.
 type WSEventType = 'open' | 'close' | 'message' | 'error' | typeof CHANNEL_OVERFLOW_EVENT
 interface WSListener { handler: EventListener, once: boolean }
+
+/** The native relay of one channel class: its claim, and its commands of the bridge. */
+interface NativeChannelRelay {
+  claim: RelayClaim
+  open: (relayId: number, receiver: ChannelRelayReceiver) => Promise<boolean>
+  send: (relayId: number, data: ArrayBuffer | Uint8Array) => Promise<void>
+  close: (relayId: number) => Promise<void>
+}
+
+const NATIVE_RELAYS: Record<ChannelRelayClass, NativeChannelRelay> = {
+  [ChannelClass.CONTROL]: {
+    claim: relayClaim,
+    open: (relayId, receiver) => platformBridge.openChannelRelay(relayId, receiver),
+    send: (relayId, data) => platformBridge.sendChannelMessage(relayId, data),
+    close: relayId => platformBridge.closeChannelRelay(relayId),
+  },
+  [ChannelClass.MEDIA]: {
+    claim: mediaRelayClaim,
+    open: (relayId, receiver) => platformBridge.openMediaRelay(relayId, receiver),
+    send: (relayId, data) => platformBridge.sendMediaMessage(relayId, data),
+    close: relayId => platformBridge.closeMediaRelay(relayId),
+  },
+}
 
 export class TauriRelayWebSocket {
   readyState: number = WebSocket.CONNECTING
@@ -37,33 +64,36 @@ export class TauriRelayWebSocket {
   private sendQueue: Promise<void> = Promise.resolve()
   // Frames sent before OPEN are buffered here and flushed once the relay opens,
   // matching native WebSocket semantics; without this a send that races
-  // openChannelRelay() is dispatched to a not-yet-open relay and silently
+  // the open of the relay is dispatched to a not-yet-open relay and silently
   // dropped, which would lose a Noise handshake message.
   private pendingSends: (ArrayBuffer | Uint8Array)[] = []
+  private readonly relay: NativeChannelRelay
   // Claims the singleton relay synchronously, at construction and so before any
   // await, so a predecessor's in-flight teardown can see it has been superseded
-  // (see relayClaim).
-  private readonly wrapperId = relayClaim.claim()
+  // (see relayClaim / mediaRelayClaim).
+  private readonly wrapperId: number
   // Whether this wrapper has already settled its relay claim (released the
   // installed relay or abandoned a claim whose open never landed). Close can race
   // the open chain -- close() schedules releaseRelay on the send chain's tail
   // while the open chain's post-open CLOSED-check calls it too -- and
   // releaseIfClaimable treats an unowned relay as claimable, so without this flag
-  // the second call would fire closeChannelRelay again (idempotent at the sidecar
+  // the second call would close the relay again (idempotent at the sidecar
   // today, but a double-count hazard for any future relay-lifecycle logic).
   private relayReleased = false
   private sendFailed = false
   private sendFailTimer: ReturnType<typeof setTimeout> | null = null
   private static readonly SEND_FAIL_CLOSE_GRACE_MS = 50
 
-  constructor() {
+  constructor(channelClass: ChannelRelayClass) {
+    this.relay = NATIVE_RELAYS[channelClass]
+    this.wrapperId = this.relay.claim.claim()
     void this.open()
   }
 
   private async open(): Promise<void> {
     let installed = false
     try {
-      installed = await platformBridge.openChannelRelay(this.wrapperId, {
+      installed = await this.relay.open(this.wrapperId, {
         isAbandoned: () => this.readyState === WebSocket.CLOSED,
         onMessage: (message) => {
           // The Rust slot clears asynchronously, so an in-flight message can
@@ -228,7 +258,7 @@ export class TauriRelayWebSocket {
     this.sendQueue = this.sendQueue.then(() => {
       if (this.sendFailed)
         return
-      return platformBridge.sendChannelMessage(this.wrapperId, data)
+      return this.relay.send(this.wrapperId, data)
     }).catch((err: unknown) => {
       this.failSend(err)
     })
@@ -310,12 +340,12 @@ export class TauriRelayWebSocket {
     if (this.relayReleased)
       return
     this.relayReleased = true
-    relayClaim.releaseIfClaimable(this.wrapperId)
+    this.relay.claim.releaseIfClaimable(this.wrapperId)
     // If the close fails, the sidecar may keep its Hub WebSocket open.
     // Go checks this wrapper id, so a successor that already adopted the relay
     // remains untouched. Sending even while a successor only CLAIMS ownership
     // reaps this predecessor if that successor later fails before adoption.
-    platformBridge.closeChannelRelay(this.wrapperId).catch((err: unknown) => {
+    this.relay.close(this.wrapperId).catch((err: unknown) => {
       log.warn('channel relay close failed; leaving relay for successor adoption', {
         error: String(err),
       })
@@ -324,12 +354,12 @@ export class TauriRelayWebSocket {
 
   // abandonRelayClaim drops this wrapper's claim when its open never landed, marking
   // the relay UNOWNED so a predecessor still driving a live one can reap it (see
-  // relayClaim).
+  // relayClaim / mediaRelayClaim).
   private abandonRelayClaim(): void {
     if (this.relayReleased)
       return
     this.relayReleased = true
-    relayClaim.abandon(this.wrapperId)
+    this.relay.claim.abandon(this.wrapperId)
   }
 
   // The sidecar's channel callback delivers the close after earlier frames.

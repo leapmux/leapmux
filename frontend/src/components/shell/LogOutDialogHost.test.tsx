@@ -36,6 +36,7 @@ const BUSY_WORK: LocalBusyWork = {
       totalCount: 1,
     },
   ],
+  computers: [],
   sideChats: [],
 }
 
@@ -128,7 +129,7 @@ describe('LogOutDialogHost', () => {
   })
 
   it('asks when only a side chat still answers', async () => {
-    mocks.busyWork = { agents: [], terminals: [], sideChats: [
+    mocks.busyWork = { agents: [], terminals: [], computers: [], sideChats: [
       { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
     ] }
     const { dialog } = await open('keep')

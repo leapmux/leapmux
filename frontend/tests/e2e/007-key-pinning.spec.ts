@@ -4,11 +4,12 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect } from '@playwright/test'
 import { MLKEM_PUBLIC_KEY_SIZE, P521_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE } from '../../src/generated/contracts/wire'
-import { ChannelService } from '../../src/generated/proto/leapmux/v1/channel_pb'
+import { ChannelService, OpenChannelRequestSchema } from '../../src/generated/proto/leapmux/v1/channel_pb'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../../src/lib/browserStorage'
 import { procedureOf } from '../../src/lib/rpcProcedure'
 import { testKeyPinHex } from '../../src/test-support/keyPins'
 import { test } from './fixtures'
+import { requestMessage } from './helpers/connectCodec'
 import { readEntry, writeEntry } from './helpers/storage'
 import { expectKeyMaterialPresentation, loginViaToken, openTerminalLauncher, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
 
@@ -171,7 +172,7 @@ test.describe('Key Pinning', () => {
     const openRequests: Request[] = []
     const openPath = procedureOf(ChannelService.method.openChannel)
     page.on('request', (request) => {
-      if (new URL(request.url()).pathname === openPath && request.postDataJSON()?.workerId === workerId)
+      if (new URL(request.url()).pathname === openPath && requestMessage(OpenChannelRequestSchema, request).workerId === workerId)
         openRequests.push(request)
     })
     await page.reload()

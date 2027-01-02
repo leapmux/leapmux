@@ -350,6 +350,7 @@ test.describe('Quote and Mention', () => {
       await mention.click()
       await expect(editor).toBeFocused()
       await expect(editor.locator(':scope > p')).toHaveText('Review this file example.ts')
+      await expect(fileMentions(editor)).toHaveText(['example.ts'])
 
       await tabById(page, recent).click()
       await expect(editor.locator(':scope > p')).toHaveText('Draft on the other checkout')
@@ -357,6 +358,7 @@ test.describe('Quote and Mention', () => {
       await clickTreeContextItem(treeRow(page, 'example.ts'), 'tree-mention-button')
       await expect(editor).toBeFocused()
       await expect(editor.locator(':scope > p')).toHaveText('Review this file example.ts example.ts')
+      await expect(fileMentions(editor)).toHaveText(['example.ts', 'example.ts'])
 
       await tabById(page, recent).click()
       await expect(editor.locator(':scope > p')).toHaveText('Draft on the other checkout')
@@ -537,8 +539,8 @@ test.describe('Quote and Mention', () => {
     await expect(selectedAgentTab(page)).toBeVisible()
 
     // Verify the editor still contains the draft text AND the mention
-    await expect(editor).toContainText('my draft text')
-    await expect(fileMentions(editor)).toHaveText('package.json')
+    await expect(editor.locator(':scope > p')).toHaveText('my draft text package.json')
+    await expect(fileMentions(editor)).toHaveText(['package.json'])
   })
 
   test('multiple tree mentions are space-separated', async ({ page, authenticatedWorkspace }) => {
@@ -562,8 +564,8 @@ test.describe('Quote and Mention', () => {
     await clickTreeContextItem(treeRow(page, 'tsconfig.json'), 'tree-mention-button')
 
     // Both mentions should be present and space-separated (not double-newline separated)
+    await expect(editor.locator(':scope > p')).toHaveText('package.json tsconfig.json')
     await expect(fileMentions(editor)).toHaveText(['package.json', 'tsconfig.json'])
-    await expect(editor).toContainText('package.json tsconfig.json')
   })
 
   test('text selection quote in file view inserts with file path and line numbers', async ({ page, authenticatedWorkspace }) => {

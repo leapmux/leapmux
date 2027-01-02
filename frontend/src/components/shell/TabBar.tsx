@@ -90,6 +90,7 @@ interface TabBarNewTabProps {
   onNewTerminalAdvanced?: () => void
   onNewBrowser?: () => void
   onOpenSideChats?: () => void
+  onNewComputer?: () => void
   onReopenClosedTab?: () => void
   canReopenClosedTab?: boolean
   /** The browser part of the target Worker's system info; see `NewTabMenuItems`. */
@@ -745,6 +746,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
         onNewTerminalWithShell={shell => props.newTab.onNewTerminalWithShell?.(shell)}
         onNewTerminalAdvanced={() => props.newTab.onNewTerminalAdvanced?.()}
         onNewBrowser={() => props.newTab.onNewBrowser?.()}
+        onNewComputer={() => props.newTab.onNewComputer?.()}
         browserInfo={props.newTab.browserInfo}
       />
       <Show when={props.newTab.onOpenSideChats}>
@@ -868,7 +870,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
             </div>
 
             <Show when={props.newTab.showAddButton}>
-              {/* Full: draft-tab buttons (Agent, Terminal, Browser) + dropdown menu */}
+              {/* Full: draft-tab buttons (Agent, Terminal, Browser, Computer) + dropdown menu */}
               <div class={styles.newTabWrapper}>
                 <IconButton
                   icon={LAUNCH_MODE_ICONS.agent}
@@ -899,6 +901,15 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   aria-label="New Browser"
                   data-testid="new-browser-button"
                   onClick={() => props.newTab.onNewBrowser?.()}
+                />
+                <IconButton
+                  icon={LAUNCH_MODE_ICONS.computer}
+                  iconSize="md"
+                  size="md"
+                  title={shortcutHint('New Computer', 'app.configureComputerTab')}
+                  aria-label="New Computer"
+                  data-testid="new-computer-button"
+                  onClick={() => props.newTab.onNewComputer?.()}
                 />
                 <DropdownMenu
                   onToggle={onNewTabMenuToggle}

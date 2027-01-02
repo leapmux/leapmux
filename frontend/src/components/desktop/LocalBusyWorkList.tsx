@@ -9,7 +9,7 @@ import { pluralize } from '~/lib/plural'
 
 /** The count of each kind of work, such as "2 tabs and 1 side chat". */
 export function countBusyWork(busyWork: LocalBusyWork): string {
-  const tabs = busyWork.agents.length + busyWork.terminals.length
+  const tabs = busyWork.agents.length + busyWork.terminals.length + busyWork.computers.length
   const sideChats = busyWork.sideChats.length
   if (sideChats === 0)
     return pluralize(tabs, 'tab')
@@ -40,6 +40,14 @@ export const LocalBusyWorkList: Component<{ busyWork: LocalBusyWork, action: Tab
         kind: 'terminal-processes',
         processes: terminal.processes,
         totalCount: terminal.totalCount,
+      },
+    })),
+    ...props.busyWork.computers.map((tab): BusyTabEntry => ({
+      title: tab.title || 'Computer',
+      reason: {
+        kind: 'computer-use',
+        recordings: tab.recording && 'running',
+        applications: tab.applications,
       },
     })),
   ])

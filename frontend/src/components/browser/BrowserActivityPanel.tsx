@@ -1,17 +1,20 @@
 import type { Component } from 'solid-js'
-import type { BrowserActivityEntry, BrowserRecording } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserActivityEntry } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { MediaRecordingSummary } from '~/generated/proto/leapmux/v1/media_pb'
 import ClipboardList from 'lucide-solid/icons/clipboard-list'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { workerBrowser } from '~/api/workerRpc'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
-import { Tooltip } from '~/components/common/Tooltip'
 import { BROWSER_ACTIVITY_MAX_ENTRIES } from '~/generated/contracts/browser-activity'
 import { formatErrorMessage } from '~/lib/errors'
+import { createSerialRead } from '~/lib/serialRead'
 import { extractUrlHost } from '~/lib/url'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './BrowserPane.css'
-import { formatPlayerTime } from './browserRecordingReader'
+import { formatClockTime } from './clockTime'
+import { pickHeaderActions } from './PickPopover.css'
+import { RecordingsSection } from './RecordingsSection'
 
 function hostOfOrigin(origin: string): string {
   return extractUrlHost(origin) || origin
@@ -37,45 +40,12 @@ export interface BrowserActivityPanelProps {
   /** The name of an agent tab; undefined when this client does not know the tab. */
   agentName: (agentId: string) => string | undefined
   /** Play a finished recording. */
-  onPlay: (recording: BrowserRecording) => void
+  onPlay: (recording: MediaRecordingSummary) => void
   /** Whether a diagnostic report can be saved right now. */
   canSaveDiagnosticReport?: boolean | undefined
   /** Save a diagnostic report artifact for the active page. */
   onSaveDiagnosticReport?: (() => void) | undefined
   onClose: () => void
-}
-
-/**
- * A read that runs one call at a time. A request while a call runs asks for
- * one more call after it, so a burst of changes costs at most two calls, and
- * the last call reads the newest state. `read` reports its own failure.
- */
-function createSerialRead(read: () => Promise<void>, isDisposed: () => boolean): () => void {
-  let running = false
-  let again = false
-  const run = async () => {
-    running = true
-    try {
-      while (!isDisposed()) {
-        again = false
-        await read()
-        if (!again)
-          break
-      }
-    }
-    finally {
-      running = false
-    }
-  }
-  return () => {
-    if (isDisposed())
-      return
-    if (running) {
-      again = true
-      return
-    }
-    void run().catch(() => {})
-  }
 }
 
 /**
@@ -100,35 +70,6 @@ function mergeSortedEntries(
   return merged
 }
 
-/** A time of day as `HH:MM:SS`, in this client's time zone, on a 24-hour clock. */
-export function formatClockTime(unixMs: bigint): string {
-  const time = new Date(Number(unixMs))
-  return [
-    time.getHours(),
-    time.getMinutes(),
-    time.getSeconds(),
-  ]
-    .map(part => String(part).padStart(2, '0'))
-    .join(':')
-}
-
-/** Why a recording cannot play; undefined when it can. */
-function unplayableReason(recording: BrowserRecording): string | undefined {
-  if (recording.endUnixMs === 0n)
-    return 'The recording still runs. Stop it to play it.'
-  if (recording.frameCount === 0)
-    return 'The recording holds no frame.'
-  return undefined
-}
-
-/** A recording's line: when it started, and how long it ran. */
-function recordingLabel(recording: BrowserRecording): string {
-  const start = formatClockTime(recording.startUnixMs)
-  if (recording.endUnixMs === 0n)
-    return `${start} · recording now`
-  return `${start} · ${formatPlayerTime(Number(recording.endUnixMs - recording.startUnixMs))}`
-}
-
 /**
  * The activity drawer of a Browser tab, on the right of the page area: the
  * tab's recordings, then its activity log, newest last.
@@ -143,7 +84,7 @@ export const BrowserActivityPanel: Component<BrowserActivityPanelProps> = (props
   // Undefined until the first read answers.
   const [entries, setEntries] = createSignal<readonly BrowserActivityEntry[]>()
   const [logError, setLogError] = createSignal<string>()
-  const [recordings, setRecordings] = createSignal<readonly BrowserRecording[]>([])
+  const [recordings, setRecordings] = createSignal<readonly MediaRecordingSummary[]>([])
   const [recordingsError, setRecordingsError] = createSignal<string>()
   let logEl!: HTMLDivElement
   let disposed = false
@@ -275,7 +216,7 @@ export const BrowserActivityPanel: Component<BrowserActivityPanelProps> = (props
     <aside class={styles.activityPanel} aria-label="Activity" data-testid="browser-activity-panel">
       <div class={styles.activityHeader}>
         <h2 class={styles.activityHeading}>Activity</h2>
-        <div class={styles.pickHeaderActions}>
+        <div class={pickHeaderActions}>
           <Show when={props.onSaveDiagnosticReport}>
             {saveReport => (
               <IconButton
@@ -293,34 +234,12 @@ export const BrowserActivityPanel: Component<BrowserActivityPanelProps> = (props
           <IconButton icon={X} size="md" title="Close Activity" data-testid="browser-activity-close" onClick={() => props.onClose()} />
         </div>
       </div>
-      <Show when={recordings().length > 0 || recordingsError()}>
-        <section class={styles.recordingsSection} data-testid="browser-recordings">
-          <h3 class={styles.activityHeading}>Recordings</h3>
-          <Show when={recordingsError()}>
-            {message => <p class={`${errorText} ${styles.activityNote}`} role="alert">{message()}</p>}
-          </Show>
-          <ul class={styles.activityList}>
-            <For each={recordings()}>
-              {recording => (
-                <li class={styles.recordingRow} data-testid="browser-recording" data-recording-id={recording.recordingId}>
-                  <span class={styles.recordingLabel}>{recordingLabel(recording)}</span>
-                  <Tooltip text={unplayableReason(recording) ?? ''}>
-                    <button
-                      type="button"
-                      class={`outline small ${styles.labeledButton}`}
-                      data-testid="browser-recording-play"
-                      disabled={unplayableReason(recording) !== undefined}
-                      onClick={() => props.onPlay(recording)}
-                    >
-                      Play
-                    </button>
-                  </Tooltip>
-                </li>
-              )}
-            </For>
-          </ul>
-        </section>
-      </Show>
+      <RecordingsSection
+        recordings={recordings()}
+        error={recordingsError()}
+        testIdPrefix="browser"
+        onPlay={recording => props.onPlay(recording)}
+      />
       <div ref={logEl} class={styles.activityLog} data-testid="browser-activity-log">
         <Show when={logError()}>
           {message => <p class={`${errorText} ${styles.activityNote}`} role="alert">{message()}</p>}

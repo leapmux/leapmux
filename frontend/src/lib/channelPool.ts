@@ -12,16 +12,26 @@ import type { StorageAccount } from './browserStorage'
  * See https://github.com/leapmux/leapmux/issues/292.
  */
 import type { WorkerTrustScope } from '~/context/AuthContext'
+import { ChannelClass } from '~/generated/proto/leapmux/v1/channel_pb'
 import { ChannelError } from './channelError'
 import { createLogger } from './logger'
 
 const log = createLogger('channel')
+
+/**
+ * The classes that have a relay. The type leaves out CHANNEL_CLASS_UNSPECIFIED,
+ * so a class that somebody forgot does not compile. A default would send media
+ * through the control relay without an error.
+ */
+export type ChannelRelayClass = ChannelClass.CONTROL | ChannelClass.MEDIA
 
 export interface ChannelOpenScope {
   identity: WorkerTrustScope | undefined
   accountId: StorageAccount | null
   signal: AbortSignal
   poolGeneration: number
+  /** The class of each channel that this scope opens. */
+  channelClass: ChannelRelayClass
   assertCurrent: () => void
 }
 
@@ -78,6 +88,7 @@ export interface PooledChannel {
   workerId: string
   userId: string
   scope: ChannelOpenScope
+  channelClass: ChannelRelayClass
   state: 'opening' | 'verified' | 'closed'
 }
 
@@ -92,26 +103,44 @@ export interface ChannelPoolGetOrOpenDeps<T extends PooledChannel> {
   ensureReady: (ch: T) => Promise<void>
 }
 
+interface ClassPoolState {
+  openingChannels: WeakMap<ChannelOpenScope, ReturnType<typeof createWorkerOpenFlights>>
+  /**
+   * Bumped by closeAll, by the loss of the session worker, and by a close of
+   * this class's relay that no successor dial follows. An open that was parked
+   * on an await when the close snapshotted `channels` then cannot register
+   * afterward and slip past the close. Only bumpCloseGeneration changes it, so
+   * callers cannot corrupt the fence.
+   */
+  closeGeneration: number
+  closeController: AbortController
+}
+
+function createClassPoolState(): ClassPoolState {
+  return {
+    openingChannels: new WeakMap(),
+    closeGeneration: 0,
+    closeController: new AbortController(),
+  }
+}
+
 /**
- * Owns the live-channel map, open single-flight cache, and closeGeneration fence.
+ * Owns the live-channel map, per-class open single-flight cache, and
+ * per-class closeGeneration fences.
  */
 export class ChannelPool<T extends PooledChannel = PooledChannel> {
   private channels = new Map<string, T>()
-  private openingChannels = new WeakMap<ChannelOpenScope, ReturnType<typeof createWorkerOpenFlights>>()
-  /**
-   * Bumped by closeAll so an open that was parked on an await when closeAll
-   * snapshotted `channels` cannot register afterward and slip past the close.
-   * Private + getter so callers cannot corrupt the fence by assignment.
-   */
-  private _closeGeneration = 0
-  private closeController = new AbortController()
-
-  get closeGeneration(): number {
-    return this._closeGeneration
+  private readonly classState: Record<ChannelRelayClass, ClassPoolState> = {
+    [ChannelClass.CONTROL]: createClassPoolState(),
+    [ChannelClass.MEDIA]: createClassPoolState(),
   }
 
-  get closeSignal(): AbortSignal {
-    return this.closeController.signal
+  closeGenerationFor(channelClass: ChannelRelayClass): number {
+    return this.classState[channelClass].closeGeneration
+  }
+
+  closeSignalFor(channelClass: ChannelRelayClass): AbortSignal {
+    return this.classState[channelClass].closeController.signal
   }
 
   get(channelId: string): T | undefined {
@@ -151,16 +180,21 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
     return this.channels
   }
 
-  clearOpening(): void {
-    this.openingChannels = new WeakMap()
+  clearOpening(channelClass?: ChannelRelayClass): void {
+    if (channelClass !== undefined) {
+      this.classState[channelClass].openingChannels = new WeakMap()
+      return
+    }
+    this.classState[ChannelClass.CONTROL].openingChannels = new WeakMap()
+    this.classState[ChannelClass.MEDIA].openingChannels = new WeakMap()
   }
 
   /**
-   * Single-flight an open factory for `workerId` without consulting the
-   * verified-channel cache. Used by ChannelManager.openChannel so parallel
-   * direct opens cannot register two Hub IDs for one worker, while still
-   * allowing a forced reopen (e.g. after the user accepts a changed key) when a verified
-   * channel already exists.
+   * Single-flight an open factory for `(workerId, scope.channelClass)` without
+   * consulting the verified-channel cache. Used by ChannelManager.openChannel so
+   * parallel direct opens cannot register two Hub IDs for one Worker and class,
+   * while still allowing a forced reopen (e.g. after the user accepts a changed
+   * key) when a verified channel already exists.
    */
   dedupeOpen(
     workerId: string,
@@ -170,10 +204,11 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
     shareSameMode = true,
   ): Promise<string> {
     scope.assertCurrent()
-    let flights = this.openingChannels.get(scope)
+    const state = this.classState[scope.channelClass]
+    let flights = state.openingChannels.get(scope)
     if (flights === undefined) {
       flights = createWorkerOpenFlights()
-      this.openingChannels.set(scope, flights)
+      state.openingChannels.set(scope, flights)
     }
     // Different policies serialize but never share a result. Each one must
     // read trust again after the preceding policy finishes. Calls with the
@@ -206,13 +241,20 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
   /** Retire the current generation before allowing successor opens. */
   bumpCloseGeneration(
     reason = new ChannelError('transport', 'open channel: superseded by a concurrent closeAll'),
+    channelClass?: ChannelRelayClass,
   ): number {
-    const previous = this.closeController
-    this.closeController = new AbortController()
-    const generation = ++this._closeGeneration
-    this.clearOpening()
-    previous.abort(reason)
-    return generation
+    if (channelClass !== undefined) {
+      const state = this.classState[channelClass]
+      const previous = state.closeController
+      state.closeController = new AbortController()
+      const generation = ++state.closeGeneration
+      this.clearOpening(channelClass)
+      previous.abort(reason)
+      return generation
+    }
+    const controlGen = this.bumpCloseGeneration(reason, ChannelClass.CONTROL)
+    this.bumpCloseGeneration(reason, ChannelClass.MEDIA)
+    return controlGen
   }
 
   /**
@@ -229,7 +271,9 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
   }
 
   private canReuse(ch: T, scope: ChannelOpenScope): boolean {
-    return ch.scope === scope && !this.identityMismatch(scope.identity?.userId ?? undefined, ch.userId)
+    return ch.scope === scope
+      && ch.channelClass === scope.channelClass
+      && !this.identityMismatch(scope.identity?.userId ?? undefined, ch.userId)
   }
 
   /** Check if a channel is open (present and not mid-teardown). */
@@ -294,11 +338,13 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
 
   /** Get an open channel for a worker, or open a new one via deps.openChannel. */
   async getOrOpenChannel(workerId: string, scope: ChannelOpenScope, deps: ChannelPoolGetOrOpenDeps<T>): Promise<string> {
+    const { channelClass } = scope
+    const state = this.classState[channelClass]
     // After any await (close / ensureReady), re-scan: a concurrent open may have
     // registered another verified channel for this worker while we were parked.
     for (;;) {
       scope.assertCurrent()
-      const pending = this.openingChannels.get(scope)?.ordinary.get(workerId)
+      const pending = state.openingChannels.get(scope)?.ordinary.get(workerId)
       if (pending !== undefined) {
         const channelId = await pending.promise
         scope.assertCurrent()
@@ -312,7 +358,7 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
         // below, which dedups this caller onto the very same in-flight open -- so a
         // racer waits for the ping instead of being handed the channel the ping might
         // yet reject.
-        if (ch.workerId === workerId && ch.state === 'verified') {
+        if (ch.workerId === workerId && ch.channelClass === channelClass && ch.state === 'verified') {
           if (!this.canReuse(ch, scope)) {
             log.debug('reopening pooled channel after identity drift', { channel_id: channelId, worker_id: workerId })
             await deps.closeChannel(channelId)
@@ -336,7 +382,7 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
             break
           }
           scope.assertCurrent()
-          if (this.channels.get(channelId) !== ch || ch.state !== 'verified' || this.openingChannels.get(scope)?.ordinary.has(workerId)) {
+          if (this.channels.get(channelId) !== ch || ch.state !== 'verified' || state.openingChannels.get(scope)?.ordinary.has(workerId)) {
             rescan = true
             break
           }

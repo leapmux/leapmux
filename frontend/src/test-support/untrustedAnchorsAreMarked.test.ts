@@ -25,6 +25,8 @@ import { collectFiles, frontendRoot, posixRelative } from '~/test-support/source
 
 /** Surfaces whose anchor text the APP writes. No prompt belongs on these. */
 const FIRST_PARTY: ReadonlySet<string> = new Set([
+  'src/components/browser/BrowserStatusView.tsx',
+  'src/components/settings/desktop/LocalWorkerSettingRow.tsx',
   'src/components/shell/AboutDialog.tsx',
   'src/components/shell/LauncherFooter.tsx',
   'src/components/shell/TipOfTheDay.tsx',

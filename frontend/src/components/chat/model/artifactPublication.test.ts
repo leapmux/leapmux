@@ -104,4 +104,55 @@ describe('readArtifactPublication', () => {
       })).toBeUndefined()
     }
   })
+
+  it('parses valid computer provenance and rejects malformed computer provenance', () => {
+    const valid = {
+      artifactPublication: {
+        ...publication('image').artifactPublication,
+        provenance: {
+          kind: 'computer',
+          captureKind: 'pick_crop',
+          tabId: 'cu-tab-1',
+          displayId: 'display-1',
+          appName: 'Xcode',
+          windowTitle: 'LeapMux.xcodeproj',
+          elementLabel: 'button "Run"',
+          capturedAtUnixMs: 1765110000000,
+          imageWidth: 320,
+          imageHeight: 180,
+        },
+      },
+    }
+    expect(readArtifactPublication(valid)?.provenance).toEqual({
+      kind: 'computer',
+      captureKind: 'pick_crop',
+      tabId: 'cu-tab-1',
+      displayId: 'display-1',
+      appName: 'Xcode',
+      windowTitle: 'LeapMux.xcodeproj',
+      elementLabel: 'button "Run"',
+      capturedAtUnixMs: 1765110000000,
+      imageWidth: 320,
+      imageHeight: 180,
+    })
+
+    for (const bad of [
+      { kind: 'computer', captureKind: 'unknown' },
+      { kind: 'computer', captureKind: 'screenshot', imageWidth: -1 },
+      { kind: 'computer', captureKind: 'screenshot', imageHeight: 1.5 },
+      { kind: 'computer', captureKind: 'screenshot', capturedAtUnixMs: -5 },
+      { kind: 'computer', captureKind: 'screenshot', tabId: 'x'.repeat(129) },
+      { kind: 'computer', captureKind: 'screenshot', displayId: 'd'.repeat(65) },
+      { kind: 'computer', captureKind: 'screenshot', appName: 'a'.repeat(257) },
+      { kind: 'computer', captureKind: 'screenshot', windowTitle: 'w'.repeat(257) },
+      { kind: 'computer', captureKind: 'screenshot', elementLabel: 'e'.repeat(257) },
+    ]) {
+      expect(readArtifactPublication({
+        artifactPublication: {
+          ...publication('image').artifactPublication,
+          provenance: bad,
+        },
+      })).toBeUndefined()
+    }
+  })
 })

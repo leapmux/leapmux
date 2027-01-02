@@ -667,6 +667,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         openAgentDraft: options.onNewAgentAdvanced ?? (() => {}),
         openTerminalDraft: options.onNewTerminalAdvanced ?? (() => {}),
         openBrowser: options.onNewBrowser ?? (() => {}),
+        openComputer: () => {},
         ...(options.onlineWorkerIds
           ? { onlineWorkerIds: options.onlineWorkerIds }
           : {}),
@@ -2424,6 +2425,7 @@ describe('TileRenderer close-tile flow', () => {
         selectTab: vi.fn(),
         openChildFile: vi.fn(),
         browser: vi.fn(),
+        computer: vi.fn(),
       })
     })
     let renderer!: ReturnType<typeof createTileRenderer>

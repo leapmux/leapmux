@@ -65,6 +65,17 @@ export const SideChatBusyDetails: Component<{ action: TabBusyAction }> = props =
   <p>{`This side chat is still answering. ${actionPhraseFor(props.action)} stops the answer.`}</p>
 )
 
+/** What the user loses with a Computer tab, the loss of work first. */
+function computerEnds({ recordings, applications }: Extract<TabBusyReason, { kind: 'computer-use' }>, action: TabBusyAction): string {
+  return [
+    applications && 'The applications on this virtual desktop end, and unsaved work is lost.',
+    recordings === 'running' && (action === 'close-tab'
+      ? 'The recording stops, and LeapMux deletes the recordings of this tab.'
+      : 'The recording stops.'),
+    recordings === 'saved' && 'LeapMux deletes the recordings of this tab.',
+  ].filter(Boolean).join(' ')
+}
+
 /**
  * One busy tab's reason and the work it would interrupt.
  *
@@ -117,6 +128,12 @@ export const TabBusyDetails: Component<{ reason: TabBusyReason, action?: TabBusy
             </>
           )
         }}
+      </Match>
+      <Match when={props.reason.kind === 'computer-use'
+        ? props.reason
+        : null}
+      >
+        {reason => <p>{computerEnds(reason(), props.action ?? 'close-tab')}</p>}
       </Match>
     </Switch>
   )

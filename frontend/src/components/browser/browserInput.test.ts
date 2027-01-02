@@ -61,7 +61,7 @@ function describeEvent(event: BrowserInputEvent): string {
 }
 
 /** A queue whose frames and sends the test runs by hand. */
-function setupQueue(ids: string[] = ['viewer-1', 'viewer-2', 'viewer-3']) {
+function setupQueue(ids: string[] = ['viewer-1', 'viewer-2', 'viewer-3'], isStreamOpen?: () => boolean) {
   const frames: Array<() => void> = []
   const sends: Array<{ batch: BrowserInputBatch, result: ReturnType<typeof deferred<void>> }> = []
   const send = vi.fn((batch: BrowserInputBatch) => {
@@ -71,6 +71,7 @@ function setupQueue(ids: string[] = ['viewer-1', 'viewer-2', 'viewer-3']) {
   })
   let next = 0
   const queue = createBrowserInputQueue(send, {
+    ...(isStreamOpen && { isStreamOpen }),
     scheduleFrame: (cb) => {
       frames.push(cb)
       return () => {
@@ -108,6 +109,46 @@ describe('createBrowserInputQueue', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  // The stream of the page runs on the media channel, and input on the control channel. The control
+  // channel can fail alone, and then no reconnect of the stream follows.
+  it('sends a failed batch again while the stream stays open, and then the events after it', async () => {
+    const { queue, runFrame, sentAt, send } = setupQueue(undefined, () => true)
+    queue.push(press(1))
+    runFrame()
+    sentAt(0).result.reject(new ChannelError('transport', 'channel disconnected'))
+    await flush()
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(sentAt(1).batch).toMatchObject({ viewerId: 'viewer-1', seq: 1n })
+
+    // A second failure in a row waits for the next event of the user, so a broken channel gets no endless retry.
+    sentAt(1).result.reject(new ChannelError('transport', 'channel disconnected'))
+    await flush()
+    expect(send).toHaveBeenCalledTimes(2)
+    queue.push(press(2))
+    runFrame()
+    expect(send).toHaveBeenCalledTimes(3)
+    expect(sentAt(2).batch).toMatchObject({ viewerId: 'viewer-1', seq: 1n })
+    sentAt(2).result.resolve()
+    await flush()
+    expect(sentAt(3).batch.seq).toBe(2n)
+    expect(sentAt(3).batch.events.map(describeEvent)).toEqual(['DOWN@2'])
+  })
+
+  it('keeps a failed batch for the reconnect while the stream is down', async () => {
+    let open = false
+    const { queue, runFrame, sentAt, send } = setupQueue(undefined, () => open)
+    queue.push(press(1))
+    runFrame()
+    sentAt(0).result.reject(new ChannelError('transport', 'channel disconnected'))
+    await flush()
+    queue.push(press(2))
+    runFrame()
+    expect(send).toHaveBeenCalledOnce()
+    open = true
+    queue.streamReconnected()
+    expect(sentAt(1).batch.seq).toBe(1n)
   })
 
   it('merges ten pointer moves in one frame into the newest one', () => {

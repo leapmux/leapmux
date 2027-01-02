@@ -1,4 +1,3 @@
-import type { Page } from '@playwright/test'
 import { realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -10,6 +9,7 @@ import { EPISODE_HEADER, jumpToOutlineEpisode, OUTLINE, OUTLINE_CLOSE } from './
 import { RAIL, RAIL_FILLER_MESSAGE, seedOverflowingConversation } from './helpers/chatScrollRail'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
+import { historyKeys } from './helpers/historyKeys'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
@@ -30,15 +30,6 @@ import {
   waitForControlBanner,
 } from './helpers/ui'
 import { openProviderAgent, withTestWorkspace } from './helpers/workspace'
-
-async function navigationChordsForPage(page: Page): Promise<{ backKey: string, forwardKey: string }> {
-  // Playwright's Desktop Chrome device uses a Windows user agent even on macOS hosts,
-  // so shortcut `when` clauses evaluate `platform` from `navigator.userAgent` rather than `process.platform`.
-  const browserIsMac = await page.evaluate(() => /Mac|iPod|iPhone|iPad/.test(navigator.userAgent))
-  return browserIsMac
-    ? { backKey: `${PLATFORM_MOD}+BracketLeft`, forwardKey: `${PLATFORM_MOD}+BracketRight` }
-    : { backKey: 'Alt+ArrowLeft', forwardKey: 'Alt+ArrowRight' }
-}
 
 const test = base.extend({
   agentWorkingDir: async ({}, use) => {
@@ -83,6 +74,7 @@ test.describe('global history navigation', () => {
     modelScript,
   }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const { backKey, forwardKey } = await historyKeys(page)
     const { workspaceId: wsA, agentId: agentA } = authenticatedWorkspace
 
     // Open a second agent in Workspace A so provisional Back traversal can skip across a non-blocking unread badge.
@@ -153,12 +145,20 @@ test.describe('global history navigation', () => {
       await expect(attentionEntry(page, unreadAgentA)).toBeVisible()
       await expect(attentionEntry(page, unreadAgentA)).toHaveAttribute('data-tier', 'ready')
 
-      // Step back rapidly through unreadAgentA to sample.ts#L32-L35: both unread and approval badges survive provisional traversal.
-      const { backKey, forwardKey } = await navigationChordsForPage(page)
-      await page.keyboard.press(backKey)
-      await expect(activeWorkspaceRow(page)).toHaveAttribute('data-testid', `workspace-item-${wsA}`)
-      await expect(tabById(page, unreadAgentA)).toHaveAttribute('aria-selected', 'true')
-      await page.keyboard.press(backKey)
+      // The traversal must be faster than the one-second delay before the app marks a tab read.
+      // Keep the browser clock still while Playwright checks the intermediate workspace and tab.
+      const start = Date.now()
+      await page.clock.install({ time: start })
+      await page.clock.pauseAt(start + 60_000)
+      try {
+        await page.keyboard.press(backKey)
+        await expect(activeWorkspaceRow(page)).toHaveAttribute('data-testid', `workspace-item-${wsA}`)
+        await expect(tabById(page, unreadAgentA)).toHaveAttribute('aria-selected', 'true')
+        await page.keyboard.press(backKey)
+      }
+      finally {
+        await page.clock.resume()
+      }
       await expect(tabById(page, fileTabId)).toHaveAttribute('aria-selected', 'true')
       await expect(selectedLines).toHaveCount(4)
       await expect(selectedLines.nth(0)).toHaveAttribute('data-line-num', '32')
@@ -197,6 +197,7 @@ test.describe('global history navigation', () => {
   }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const { workspaceId, agentId } = authenticatedWorkspace
+    const { backKey } = await historyKeys(page)
     const termId = await openTerminalCLI(cli, workspaceId, leapmuxServer.workerId, 'Split Shell')
     const thirdId = await openTerminalCLI(cli, workspaceId, leapmuxServer.workerId, 'Third Shell')
 
@@ -292,7 +293,6 @@ test.describe('global history navigation', () => {
     await runCLI(cli, ['tab', 'move', thirdId, '--tile', secondTileId])
     const movedThirdTab = secondTile.locator(`[data-testid="tab"][data-tab-id="${cssAttributeValue(thirdId)}"]`)
     await expect(movedThirdTab).toBeVisible()
-    const { backKey } = await navigationChordsForPage(page)
     await page.keyboard.press(backKey)
     await expect(movedThirdTab).toHaveAttribute('aria-selected', 'true')
     await expect(secondTile.and(page.locator('[class*="tileFocused"]'))).toHaveCount(1)
@@ -485,6 +485,7 @@ test.describe('global history navigation', () => {
     await tabById(page, agentId).click()
     await expect(tabById(page, agentId)).toHaveAttribute('aria-selected', 'true')
 
+    const { backKey, forwardKey } = await historyKeys(page)
     // Open the Browser tab at form.html (Chromium starts at about:blank then navigates to form.html).
     await openNewBrowserTabMenu(page)
     const launcher = visibleLauncher(page)
@@ -503,7 +504,6 @@ test.describe('global history navigation', () => {
     await expect(pane.getByTestId('browser-back')).toBeEnabled()
 
     // Focus the Browser pane root (without focusing the URL input) and step Back through page history to its boundary.
-    const { backKey, forwardKey } = await navigationChordsForPage(page)
     await pane.focus()
     await page.keyboard.press(backKey)
     await expect(urlInput).toHaveValue(testPages.url('form.html'))

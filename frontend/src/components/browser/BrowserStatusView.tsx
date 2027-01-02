@@ -1,29 +1,34 @@
 import type { Component } from 'solid-js'
 import type { BrowserConnection } from '~/stores/browser.store'
-import Check from 'lucide-solid/icons/check'
-import Copy from 'lucide-solid/icons/copy'
 import Globe from 'lucide-solid/icons/globe'
 import Info from 'lucide-solid/icons/info'
 import X from 'lucide-solid/icons/x'
 import { createEffect, Match, on, onCleanup, Show, Switch } from 'solid-js'
+import { CommandSnippet } from '~/components/common/CommandSnippet'
+import { HintText } from '~/components/common/HintText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
 import { BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
-import { useCopyButton } from '~/hooks/useCopyButton'
 import * as styles from './BrowserPane.css'
+
+// Only this exact manual URL on its own final line becomes a link. Browser
+// output can contain arbitrary text and must never supply a destination.
+const sandboxHelp = 'https://leapmux.dev/docs/self-hosting/worker-browser/#other-ways-to-run-the-browser'
 
 /** How long the restart notice stays before it dismisses itself. */
 export const RESTART_NOTICE_MS = 8_000
 
 export interface BrowserStatusViewProps {
+  workerId?: string
+  tabId?: string
   /** The session's status; undefined before the stream answers. */
   status: BrowserSessionStatus | undefined
   /** The Worker's own words for the status, such as how to install a browser. */
   statusMessage: string
   profileName?: string | undefined
   connection: BrowserConnection
-  /** Why the stream failed, while `connection` is `error`. */
+  /** Why the stream failed, while `connection` is `error`, and what the user can do while it is `refused`. */
   connectionError: string | undefined
   /**
    * The command that installs what the Worker's browser lacks, from its system
@@ -46,33 +51,12 @@ export interface BrowserStatusViewProps {
   onDismissRestartNotice: (restartId: string) => void
 }
 
-/** The install command with its Copy button. */
-const InstallCommand: Component<{ command: string }> = (props) => {
-  const { copied, copy } = useCopyButton(() => props.command)
-  return (
-    <div class={styles.commandRow}>
-      <pre class={styles.command} data-testid="browser-install-command">{props.command}</pre>
-      <button type="button" class="outline small" data-testid="browser-install-command-copy" onClick={() => void copy()}>
-        <Icon
-          icon={copied()
-            ? Check
-            : Copy}
-          size="xs"
-        />
-        {copied()
-          ? 'Copied'
-          : 'Copy'}
-      </button>
-    </div>
-  )
-}
-
 /**
  * Everything the page area says instead of the page, or over it:
  *
  * - STARTING: a spinner, while Chromium starts or the tab's context opens.
  * - UNAVAILABLE: why this Worker cannot run a browser, in the Worker's words,
- *   the command that installs what is missing (with **Copy**) when one applies,
+ *   the setup command when one applies,
  *   and **Check Again**.
  * - SUSPENDED: the browser stopped, or the network Worker of the tab's route
  *   is offline; **Start Again** opens the stream, which is a use that starts
@@ -80,6 +64,8 @@ const InstallCommand: Component<{ command: string }> = (props) => {
  * - READY with a status message, such as a route that cannot open again: one
  *   line over the page, which stays usable.
  * - The stream is connecting or failed, before any state arrived.
+ * - The Hub refused the stream: what the user can do, with **Reload LeapMux**.
+ *   It covers each state, because the last one is out of date.
  * - The notice, once per restart, that the page was reloaded. It mentions
  *   lost sign-ins for a fresh context and dismisses itself after 8 s.
  */
@@ -93,6 +79,22 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
       ? `The network Worker ${props.networkWorkerName} is offline or unreachable.`
       : props.statusMessage
   }
+
+  const summary = () => props.statusMessage.split('\n', 1)[0] ?? ''
+  const showSandboxHelp = () => props.statusMessage.endsWith(`\n${sandboxHelp}`)
+  const details = () => props.statusMessage.slice(summary().length, showSandboxHelp() ? -sandboxHelp.length : undefined).trim()
+  const setup = () => props.installCommand === 'leapmux daemon worker browser setup'
+    || props.installCommand === 'leapmux daemon worker browser install'
+
+  // A check opens the stream again, so it runs only while the browser is unavailable.
+  const checkWhileUnavailable = () => {
+    if (props.status === BrowserSessionStatus.UNAVAILABLE)
+      props.onCheckAgain()
+  }
+  createEffect(on(() => props.onScreen, (visible) => {
+    if (visible)
+      checkWhileUnavailable()
+  }, { defer: true }))
 
   const canShowRestart = () => props.onScreen && props.status === BrowserSessionStatus.READY
   const signInStatus = () => props.profileName === undefined
@@ -124,18 +126,44 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
   return (
     <>
       <Switch>
+        <Match when={props.connection === 'refused'}>
+          <div class={styles.statusOverlay} role="status" data-testid="browser-status-refused">
+            <p class={styles.statusMessage}>{`Cannot reach the browser. ${props.connectionError ?? ''}`}</p>
+            {/* The Reload button of the toolbar reloads the page in the browser, not LeapMux. */}
+            <button type="button" class="outline" onClick={() => window.location.reload()}>
+              Reload LeapMux
+            </button>
+          </div>
+        </Match>
         <Match when={props.status === BrowserSessionStatus.UNAVAILABLE}>
           <div class={styles.statusOverlay} data-testid="browser-status-unavailable">
-            <div class={styles.unavailable}>
+            <div class={styles.unavailable} data-command-context>
               <h3 class={styles.unavailableTitle}>
                 <Icon icon={Globe} size="md" />
                 This Worker cannot run a browser
               </h3>
               <Show when={props.statusMessage}>
-                <p class={styles.statusMessage} data-testid="browser-status-message">{props.statusMessage}</p>
+                <p class={styles.statusMessage} data-testid="browser-status-message"><HintText text={summary()} /></p>
               </Show>
               <Show when={props.installCommand}>
-                {command => <InstallCommand command={command()} />}
+                {command => (
+                  <CommandSnippet
+                    command={command()}
+                    testId="browser-install-command"
+                    target={setup() && props.workerId ? { workerId: props.workerId, tabId: props.tabId, title: 'Browser Setup' } : undefined}
+                    onSettled={checkWhileUnavailable}
+                  />
+                )}
+              </Show>
+              <Show when={details()}>
+                <p class={styles.details}><HintText text={details()} /></p>
+              </Show>
+              <Show when={showSandboxHelp()}>
+                <p class={styles.details}>
+                  {setup() ? 'If the command does not help, see ' : 'See '}
+                  <a href={sandboxHelp} target="_blank" rel="noopener noreferrer">Other ways to run the browser</a>
+                  .
+                </p>
               </Show>
               <div class={styles.statusActions}>
                 <button type="button" class="outline" data-testid="browser-check-again" onClick={() => props.onCheckAgain()}>

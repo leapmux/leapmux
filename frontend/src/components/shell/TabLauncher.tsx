@@ -26,6 +26,8 @@ import { accountStore } from '~/stores/accountStore.store'
 import { draftFormError, draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { srOnly } from '~/styles/shared.css'
 import { AgentLaunchFields } from './AgentLaunchFields'
+import { computerHostIssue, computerSessionMode } from './computerLaunch'
+import { ComputerLaunchFields } from './ComputerLaunchFields'
 import { draftGreeting } from './draftGreeting'
 import { ForkLaunchFields } from './ForkLaunchFields'
 import { LauncherFooter } from './LauncherFooter'
@@ -331,12 +333,20 @@ export const TabLauncher: Component<{
       // The prompt takes over from its wrapper when the editor is ready.
       agent: '[data-testid="launcher-editor"]',
       browser: 'input[aria-label="URL"]',
+      computer: '[data-testid="computer-launch-action"]:enabled',
       file: '[data-testid="file-launch-action"]:enabled',
     }[draft.mode]
+    const fallbackSelector = {
+      agent: undefined,
+      browser: WORKER_SETUP_FOCUS_SELECTOR,
+      // The action waits for the choice of a Worker.
+      computer: '[data-testid="computer-launch-worker-trigger"]:enabled',
+      file: undefined,
+    }[draft.mode]
     const target = container.querySelector<HTMLElement>(selector)
-      ?? (draft.mode === 'browser'
-        ? container.querySelector<HTMLElement>(WORKER_SETUP_FOCUS_SELECTOR)
-        : undefined)
+      ?? (fallbackSelector === undefined
+        ? undefined
+        : container.querySelector<HTMLElement>(fallbackSelector))
     target?.focus()
   }
   const restoreFocus = () => {
@@ -358,7 +368,7 @@ export const TabLauncher: Component<{
       return
     const mode = draft.mode
     const workersLoaded = registry?.loaded()
-    if ((mode === 'terminal' || mode === 'browser') && workersLoaded === false)
+    if ((mode === 'terminal' || mode === 'browser' || mode === 'computer') && workersLoaded === false)
       return
     queueMicrotask(() => untrack(() => {
       if (!container?.isConnected || draft.phase !== 'editing' || compactView() || expandedInOverlay() || props.closing
@@ -388,6 +398,7 @@ export const TabLauncher: Component<{
           ? 'tab-launcher-closing'
           : 'tab-launcher'}
       data-menu-container=""
+      data-command-page
       data-full={isOverlay()}
       data-draft-id={draft.id}
       onCompositionStart={() => setComposing(true)}
@@ -699,6 +710,29 @@ export const TabLauncher: Component<{
                           return browserEndpointIssue(readOnlineWorkers(), choice.hostWorkerId, choice.networkWorkerId)
                             ?? (changed
                               ? 'The Browser settings changed. Review them before opening the tab.'
+                              : undefined)
+                        }))
+                      }}
+                    />
+                  </Match>
+                  <Match when={draft.mode === 'computer'}>
+                    <Show when={blocked()}>{reason => <p class={css.alertBanner} role="alert">{reason()}</p>}</Show>
+                    <ComputerLaunchFields
+                      launch={launcher.bind(draft, 'computer')}
+                      selected={isOverlay() || (!expandedInOverlay() && (draft.implicit || drafts.selected(drafts.effectiveTileId(draft)) === draft))}
+                      workers={online}
+                      blocked={!!blocked()}
+                      submitRef={(fn) => { submitForeground = fn }}
+                      refreshRef={(fn) => { refreshFields = fn }}
+                      onPickerClose={restoreFocus}
+                      onOpen={() => {
+                        const { workerId } = draft.forms.computer
+                        const mode = computerSessionMode(draft.forms.computer)
+                        void launcher.submit(draft, undefined, () => untrack(() => {
+                          const current = draft.forms.computer
+                          return computerHostIssue(readOnlineWorkers(), workerId)
+                            ?? (current.workerId !== workerId || computerSessionMode(current) !== mode
+                              ? 'The Computer settings changed. Review them before opening the tab.'
                               : undefined)
                         }))
                       }}

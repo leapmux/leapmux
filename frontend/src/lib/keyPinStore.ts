@@ -160,13 +160,29 @@ export interface ResolvedKeyPin {
   commit: () => Promise<WorkerKeyPinSnapshot>
 }
 
+/** The decisions of the user in one identity lifetime, which later opens reuse. */
+interface SessionDecisions {
+  rejectedWorkers: Set<string>
+  /** The accepted changes, by keyChangeId. */
+  acceptedChanges: Set<string>
+}
+
 function createConfirmation(confirm: KeyPinConfirmFn) {
   return {
     confirm,
     lifetime: new AbortController(),
-    rejectedWorkers: new WeakMap<AbortSignal, Set<string>>(),
-    rejectedWorkersByAccount: new Map<string | null, Set<string>>(),
+    decisions: new WeakMap<AbortSignal, SessionDecisions>(),
+    decisionsByAccount: new Map<string | null, SessionDecisions>(),
   }
+}
+
+/**
+ * Identifies one observed key change: the pin that `resolve` read, the removal
+ * revision that it read with the pin, and the key that the Worker presents. The
+ * change is a new one as soon as any of them differs.
+ */
+function keyChangeId(workerId: string, { pin, removalRevision }: WorkerKeyPinSnapshot, publicKeyHex: string): string {
+  return JSON.stringify([workerId, pin?.publicKeyHex, pin?.firstSeen, removalRevision, publicKeyHex])
 }
 
 /** The browser's durable TOFU policy and its in-memory mismatch prompt queue. */
@@ -290,24 +306,32 @@ export class KeyPinStore {
       ? registration.lifetime.signal
       : AbortSignal.any([signal, registration.lifetime.signal])
     promptSignal.throwIfAborted()
-    let refused = identitySignal === undefined
-      ? registration.rejectedWorkersByAccount.get(accountId)
-      : registration.rejectedWorkers.get(identitySignal)
-    if (refused === undefined) {
-      refused = new Set<string>()
+    let decided = identitySignal === undefined
+      ? registration.decisionsByAccount.get(accountId)
+      : registration.decisions.get(identitySignal)
+    if (decided === undefined) {
+      decided = { rejectedWorkers: new Set(), acceptedChanges: new Set() }
       if (identitySignal === undefined)
-        registration.rejectedWorkersByAccount.set(accountId, refused)
+        registration.decisionsByAccount.set(accountId, decided)
       else
-        registration.rejectedWorkers.set(identitySignal, refused)
+        registration.decisions.set(identitySignal, decided)
     }
-    const rejectedWorkers = refused
+    const { rejectedWorkers, acceptedChanges } = decided
+    const changeId = keyChangeId(workerId, { pin, removalRevision }, publicKeyHex)
     if (!explicitReview && rejectedWorkers.has(workerId))
       throw new KeyPinRejectedError()
 
     await this.enqueueConfirm(promptSignal, async () => {
       assertCurrent?.()
-      if (!explicitReview && rejectedWorkers.has(workerId))
-        throw new KeyPinRejectedError()
+      // The control and media opens of one Worker resolve at the same time. The
+      // queue runs one prompt at a time, so the second one finds the decision of
+      // the first one here. An explicit review always asks.
+      if (!explicitReview) {
+        if (rejectedWorkers.has(workerId))
+          throw new KeyPinRejectedError()
+        if (acceptedChanges.has(changeId))
+          return
+      }
       const decision = await waitWithAbort(
         registration.confirm(workerId, expectedPublicKeyHex, publicKeyHex, promptSignal, expectedSource),
         promptSignal,
@@ -318,6 +342,7 @@ export class KeyPinStore {
         rejectedWorkers.add(workerId)
         throw new KeyPinRejectedError()
       }
+      acceptedChanges.add(changeId)
     })
     promptSignal.throwIfAborted()
     assertCurrent?.()

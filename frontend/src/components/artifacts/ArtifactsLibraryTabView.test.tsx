@@ -9,10 +9,12 @@ import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import {
   ArtifactAddressSchema,
+  ArtifactComputerCaptureKind,
   ArtifactGroupAddressSchema,
   ArtifactGroupNodeSchema,
   ArtifactGroupSummarySchema,
   ArtifactKind,
+  ArtifactProvenanceSchema,
   ArtifactSummarySchema,
   GetArtifactGroupArchiveResponseSchema,
   GetArtifactGroupTreeResponseSchema,
@@ -918,6 +920,32 @@ describe('ArtifactsLibraryTabView', () => {
       />
     ))
     await screen.findByText('No online Worker is connected to this workspace.')
+  })
+
+  it.each([
+    [{ appName: 'Xcode', displayId: 'display-1' }, 'Computer · Xcode'],
+    [{ appName: '', displayId: 'display-1' }, 'Computer · display-1'],
+    [{ appName: '', displayId: '' }, 'Computer'],
+  ])('states the origin %j of a desktop capture as "%s"', async (origin, label) => {
+    const item = summary({ id: 'a-computer', title: 'Build Window', kind: ArtifactKind.IMAGE })
+    item.latest!.revision!.provenance = create(ArtifactProvenanceSchema, {
+      source: { case: 'computer', value: { tabId: 'c-1', captureKind: ArtifactComputerCaptureKind.SCREENSHOT, ...origin } },
+    })
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
+      artifacts: [item],
+      nextCursor: '',
+    }))
+    render(() => (
+      <ArtifactsLibraryTabView
+        workers={[
+          { workerId: 'w-1', workerName: 'Laptop' },
+        ]}
+        workspaceId="ws-1"
+        visible
+        onOpenArtifact={vi.fn()}
+      />
+    ))
+    expect(await screen.findByText(label)).toBeVisible()
   })
 
   it('displays Browser host in the Source column for browser-captured artifacts', async () => {

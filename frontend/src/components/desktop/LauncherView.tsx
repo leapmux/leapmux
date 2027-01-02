@@ -1,12 +1,18 @@
 import type { Component } from 'solid-js'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import CircleCheck from 'lucide-solid/icons/circle-check'
 import Globe from 'lucide-solid/icons/globe'
 import Laptop from 'lucide-solid/icons/laptop'
 import Lock from 'lucide-solid/icons/lock'
-import { createSignal, onCleanup, onMount, Show } from 'solid-js'
+import Monitor from 'lucide-solid/icons/monitor'
+import { createSignal, For, Index, onCleanup, onMount, Show } from 'solid-js'
 import { getRuntimeState, platformBridge, restoreWindowGeometry } from '~/api/platformBridge'
+import { CommandSnippet } from '~/components/common/CommandSnippet'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { DesktopLogFile } from '~/components/desktop/DesktopLogFile'
+import { ToggleControl } from '~/components/settings/controls/ToggleControl'
 import { formatErrorMessage } from '~/lib/errors'
 import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { createLogger } from '~/lib/logger'
@@ -14,6 +20,27 @@ import { setPageTitle } from '~/lib/pageTitle'
 import { formatVersionLine } from '~/lib/systemInfo'
 import { motion } from '~/styles/tokens'
 import * as styles from './LauncherView.css'
+
+type Permissions = Awaited<ReturnType<typeof platformBridge.launcherPermissions>>
+
+const Steps: Component<{ lines: string[] }> = props => (
+  <ol class={styles.fdaSteps}>
+    <For each={props.lines}>
+      {line => (
+        <li class={styles.fdaStep}>
+          <Index each={line.split('*')}>{(part, i) => i % 2 === 1 ? <strong>{part()}</strong> : <>{part()}</>}</Index>
+        </li>
+      )}
+    </For>
+  </ol>
+)
+
+const Granted: Component = () => (
+  <span class={styles.granted}>
+    <Icon icon={CircleCheck} size="sm" />
+    Granted
+  </span>
+)
 
 const log = createLogger('launcher')
 
@@ -27,12 +54,28 @@ const httpSchemeRegex = /^https?:\/\//i
 export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
   const launchURL = new URL(window.location.href)
   const cleanupWarning = launchURL.searchParams.get('cleanup_error') ?? ''
-  const [mode, setMode] = createSignal<'solo' | 'distributed'>('solo')
+  const [page, setPage] = createSignal<'choose' | 'solo' | 'distributed'>('choose')
+  let soloCard: HTMLButtonElement | undefined
+  let distributedCard: HTMLButtonElement | undefined
+  let heading: HTMLHeadingElement | undefined
+  let address: HTMLInputElement | undefined
+  let disposed = false
   const [hubUrl, setHubUrl] = createSignal('')
   const [loading, setLoading] = createSignal(false)
   const [error, setError] = createSignal('')
+  const [alreadyRunningCommand, setAlreadyRunningCommand] = createSignal('')
   const [versionLine, setVersionLine] = createSignal('')
   const [fdaGranted, setFdaGranted] = createSignal(true)
+  const [setup, setSetup] = createSignal<Permissions>()
+  const [pending, setPending] = createSignal<boolean>()
+  const [permissionError, setPermissionError] = createSignal('')
+  let pageGeneration = 0
+  let restartNeeded = false
+  const [requested, setRequested] = createSignal(false)
+  const [capture, setCapture] = createSignal<'idle' | 'checking' | 'denied' | 'granted'>('idle')
+  const [optedInHere, setOptedInHere] = createSignal(false)
+  let refreshing = false
+  let generation = 0
   const [visible, setVisible] = createSignal(false)
   let fdaPollTimer: ReturnType<typeof setInterval> | null = null
   let containerRef: HTMLDivElement | undefined
@@ -52,14 +95,12 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
     }
   }
 
-  const needsFullDiskAccess = () => mode() === 'solo' && !fdaGranted()
-
   const canConnect = () => {
     if (loading())
       return false
-    if (mode() === 'distributed')
+    if (page() === 'distributed')
       return isValidHubUrl(hubUrl())
-    return !needsFullDiskAccess()
+    return page() === 'solo' && fdaGranted()
   }
 
   const stopFDAPoll = () => {
@@ -69,41 +110,137 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
     }
   }
 
-  const checkFDA = async () => {
+  const verifyScreen = async () => {
+    const request = generation
+    setCapture('checking')
     try {
-      const granted = await platformBridge.checkFullDiskAccess()
-      const wasBlocked = !fdaGranted()
-      setFdaGranted(granted)
-      if (granted && wasBlocked) {
-        stopFDAPoll()
-        await platformBridge.restart()
+      const result = await platformBridge.launcherPermissions({ verifyScreen: true })
+      if (generation === request) {
+        setPermissionError('')
+        setCapture(result.enabled && !result.problem ? 'granted' : 'denied')
       }
     }
     catch {
-      setFdaGranted(true)
+      if (generation === request)
+        setCapture('denied')
     }
   }
 
-  const startFDAPoll = () => {
+  const refreshSetup = async (enabled?: boolean) => {
+    if (enabled === undefined && (pending() !== undefined || refreshing || capture() === 'checking'))
+      return
+    const request = ++generation
+    refreshing = true
+    if (enabled !== undefined)
+      setPending(enabled)
+    try {
+      const result = await platformBridge.launcherPermissions(enabled === undefined ? {} : { enabled })
+      if (generation !== request)
+        return
+      const prev = setup()
+      const next = result.problem && prev?.enabled && result.enabled
+        ? { ...result, recording: prev.recording, control: prev.control }
+        : result
+      setSetup(next)
+      setPermissionError('')
+      if (!result.problem && !next.recording)
+        setCapture('idle')
+      if (enabled !== undefined) {
+        setOptedInHere(next.enabled)
+        setCapture('idle')
+        setRequested(enabled && !next.recording && !next.problem)
+      }
+      if (optedInHere() && next.enabled && next.recording && !next.problem && capture() === 'idle' && page() === 'solo' && !loading())
+        void verifyScreen()
+    }
+    catch (err) {
+      if (generation === request) {
+        // A rejected disable invalidated the pending check. Its late reply
+        // cannot finish verification, so the user needs a fresh attempt.
+        if (capture() === 'checking')
+          setCapture('denied')
+        setPermissionError(formatErrorMessage(err))
+      }
+    }
+    finally {
+      if (generation === request) {
+        refreshing = false
+        setPending(undefined)
+      }
+    }
+  }
+
+  const granted = (pane: 'recording' | 'control') => {
+    const state = setup()
+    if (!state?.[pane])
+      return false
+    return pane === 'control' || (!optedInHere() && capture() === 'idle') || capture() === 'granted'
+  }
+
+  const openSettings = async (pane: 'files' | 'recording' | 'control') => {
+    const current = pageGeneration
+    try {
+      if (pane === 'files')
+        await platformBridge.openFullDiskAccessSettings()
+      else
+        await platformBridge.launcherPermissions({ openPane: pane })
+      if (current === pageGeneration)
+        setPermissionError('')
+    }
+    catch (err) {
+      if (current === pageGeneration)
+        setPermissionError(formatErrorMessage(err))
+    }
+  }
+
+  const pollAccess = async () => {
+    const current = pageGeneration
+    try {
+      const granted = await platformBridge.checkFullDiskAccess()
+      if (disposed || current !== pageGeneration || page() !== 'solo' || loading())
+        return
+      setFdaGranted(granted)
+      const state = setup()
+      if (!state || (state.enabled && (!state.recording || !state.control || Boolean(state.problem) || Boolean(permissionError()))))
+        void refreshSetup()
+    }
+    catch (err) {
+      if (current === pageGeneration && page() === 'solo')
+        setPermissionError(formatErrorMessage(err))
+    }
+  }
+
+  const onFocus = () => {
+    if (page() === 'solo' && !loading())
+      void refreshSetup()
+  }
+
+  const back = () => {
+    if (loading() || page() === 'choose')
+      return
+    const solo = page() === 'solo'
     stopFDAPoll()
-    fdaPollTimer = setInterval(checkFDA, 1000)
+    pageGeneration++
+    generation++
+    refreshing = false
+    setPending(undefined)
+    setSetup(undefined)
+    setPermissionError('')
+    if (capture() === 'checking')
+      setCapture('idle')
+    setError('')
+    setAlreadyRunningCommand('')
+    setPage('choose')
+    queueMicrotask(() => (solo ? soloCard : distributedCard)?.focus())
   }
 
-  const selectMode = async (m: 'solo' | 'distributed') => {
-    setMode(m)
-    setError('')
-    if (m === 'solo') {
-      await checkFDA()
-      if (!fdaGranted())
-        startFDAPoll()
-    }
-    else {
-      stopFDAPoll()
-    }
+  const escape = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !isImeKeyEvent(event))
+      back()
   }
 
   const fadeOut = (): Promise<void> => {
-    if (!containerRef)
+    if (!containerRef || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
       return Promise.resolve()
     setVisible(false)
     return new Promise((resolve) => {
@@ -114,11 +251,25 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
   }
 
   const connect = async () => {
+    if (loading())
+      return
     setLoading(true)
     setError('')
+    setAlreadyRunningCommand('')
     try {
-      if (mode() === 'solo') {
-        await platformBridge.connectSolo()
+      if (page() !== 'distributed') {
+        if (restartNeeded) {
+          await platformBridge.launcherPermissions({ connectAfterRestart: true })
+          await platformBridge.restart()
+          return
+        }
+        const result = await platformBridge.connectSolo()
+        if (result?.status === 'already_running') {
+          setVisible(true)
+          setAlreadyRunningCommand(result.stopCommand)
+          setLoading(false)
+          return
+        }
       }
       else {
         await platformBridge.connectDistributed(hubUrl().trim())
@@ -128,9 +279,46 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
     }
     catch (err) {
       setVisible(true)
-      setError(formatErrorMessage(err))
+      const reason = formatErrorMessage(err)
+      setError(page() === 'distributed' ? reason : `Could not launch LeapMux Desktop. ${reason}`)
       setLoading(false)
     }
+  }
+
+  const solo = async () => {
+    setError('')
+    setAlreadyRunningCommand('')
+    setLoading(true)
+    try {
+      const granted = await platformBridge.checkFullDiskAccess()
+      if (disposed)
+        return
+      setFdaGranted(granted)
+      setLoading(false)
+      if (granted && !restartNeeded) {
+        await connect()
+        return
+      }
+      restartNeeded = true
+      setPage('solo')
+      setVisible(true)
+      queueMicrotask(() => heading?.focus())
+      void refreshSetup()
+      stopFDAPoll()
+      fdaPollTimer = setInterval(pollAccess, 1000)
+    }
+    catch (err) {
+      setLoading(false)
+      setVisible(true)
+      setError(`Could not check Full Disk Access. ${formatErrorMessage(err)}`)
+    }
+  }
+
+  const distributed = () => {
+    setError('')
+    setAlreadyRunningCommand('')
+    setPage('distributed')
+    queueMicrotask(() => address?.focus())
   }
 
   const handleHubUrlKeyDown = (e: KeyboardEvent) => {
@@ -144,6 +332,8 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
 
   onMount(async () => {
     setPageTitle('')
+    window.addEventListener('keydown', escape)
+    window.addEventListener('focus', onFocus)
     try {
       const [, { config, buildInfo, launchVisibility }] = await Promise.all([
         getRuntimeState(),
@@ -166,30 +356,19 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
         setHubUrl(config.hub_url)
       }
       if (config.mode) {
-        setMode(config.mode as 'solo' | 'distributed')
-      }
-
-      // Auto-connect if user has previously connected.
-      if (config.mode) {
-        if (config.mode === 'solo') {
-          await checkFDA()
-          if (!fdaGranted()) {
-            startFDAPoll()
-            setVisible(true)
-            return
-          }
-        }
-
-        // Auto-connect silently — don't fade in unless it takes > 1s.
         const showTimer = setTimeout(setVisible, 1000, true)
-        await connect()
+        if (config.mode === 'solo') {
+          await solo()
+        }
+        else {
+          distributed()
+          await connect()
+          if (error())
+            address?.focus()
+        }
         clearTimeout(showTimer)
       }
       else {
-        // First launch or returning from Switch Mode — show launcher.
-        await checkFDA()
-        if (!fdaGranted())
-          startFDAPoll()
         setVisible(true)
       }
     }
@@ -199,7 +378,8 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
       setVisible(true)
     }
     if (cleanupWarning) {
-      setError(cleanupWarning)
+      if (!error() && !alreadyRunningCommand())
+        setError(cleanupWarning)
       // Scrub the one-shot warning from the URL so a manual reload does not
       // re-surface it. Done here in onMount rather than the component body so
       // the global history mutation is a lifecycle side effect, not a
@@ -209,7 +389,14 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
     }
   })
 
-  onCleanup(() => stopFDAPoll())
+  onCleanup(() => {
+    disposed = true
+    pageGeneration++
+    window.removeEventListener('keydown', escape)
+    window.removeEventListener('focus', onFocus)
+    generation++
+    stopFDAPoll()
+  })
 
   return (
     <div
@@ -222,62 +409,49 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
       }}
     >
       <div class={styles.header}>
-        <h1 class={styles.title}>LeapMux</h1>
-        <p class={styles.subtitle}>Choose how to use LeapMux</p>
+        <Show when={page() !== 'choose'}>
+          <button type="button" class={`outline small ${styles.back}`} disabled={loading()} onClick={back}>
+            <Icon icon={ChevronLeft} size="sm" />
+            Back
+          </button>
+        </Show>
+        <h1 ref={heading} class={styles.title} tabIndex={-1} aria-live="polite">
+          {page() === 'choose' ? 'LeapMux' : page() === 'solo' ? 'Solo' : 'Distributed'}
+        </h1>
+        <p class={styles.subtitle}>
+          {page() === 'choose' ? 'Choose how to use LeapMux' : page() === 'solo' ? 'Let your agents work on this Mac' : 'Connect to a LeapMux Hub'}
+        </p>
       </div>
 
-      <div class={styles.modeCards}>
-        <button
-          type="button"
-          class={`${styles.modeCard} ${mode() === 'solo'
-            ? styles.modeCardSelected
-            : ''}`}
-          onClick={() => selectMode('solo')}
-        >
-          <div class={styles.modeHeader}>
-            <span class={styles.modeIcon}><Icon icon={Laptop} size="lg" /></span>
-            <h3 class={styles.modeTitle}>Solo</h3>
-          </div>
-          <p class={styles.modeDescription}>
-            Run LeapMux on this computer. It needs no server, no network setup, and
-            no account, and it stores your work on this computer. Choose this when
-            you use one computer, or when you want to try LeapMux.
-          </p>
-        </button>
+      <Show when={page() === 'choose'}>
+        <div class={styles.modeCards}>
+          <button ref={soloCard} type="button" class={styles.modeCard} disabled={loading()} onClick={solo}>
+            <span class={styles.modeHeader}>
+              <Icon icon={Laptop} size="lg" />
+              <span class={styles.modeTitle}>Solo</span>
+              <Show when={loading()} fallback={<Icon icon={ChevronRight} size="sm" />}>
+                <Spinner />
+                Launching…
+              </Show>
+            </span>
+            <span class={styles.modeDescription}>Run LeapMux on this computer without a server, network setup, or account.</span>
+          </button>
+          <button ref={distributedCard} type="button" class={styles.modeCard} disabled={loading()} onClick={distributed}>
+            <span class={styles.modeHeader}>
+              <Icon icon={Globe} size="lg" />
+              <span class={styles.modeTitle}>Distributed</span>
+              <Icon icon={ChevronRight} size="sm" />
+            </span>
+            <span class={styles.modeDescription}>Connect to a LeapMux Hub on another computer and use the agents on all its machines.</span>
+          </button>
+        </div>
+      </Show>
 
-        <button
-          type="button"
-          class={`${styles.modeCard} ${mode() === 'distributed'
-            ? styles.modeCardSelected
-            : ''}`}
-          onClick={() => selectMode('distributed')}
-        >
-          <div class={styles.modeHeader}>
-            <span class={styles.modeIcon}><Icon icon={Globe} size="lg" /></span>
-            <h3 class={styles.modeTitle}>Distributed</h3>
-          </div>
-          <p class={styles.modeDescription}>
-            Connect to a LeapMux Hub on another computer. The Hub connects your
-            machines, so you can use the agents on all of them from here. Several
-            people can share one Hub, and each person sees only their own
-            workspaces. The Hub must already run, and you need its address.
-          </p>
-        </button>
-      </div>
-
-      {/*
-        Collapsible hub URL input — animated height via grid 0fr → 1fr. A
-        collapsed section is inert, so the Tab key does not reach its controls.
-      */}
-      <div
-        class={`${styles.collapsible} ${mode() === 'distributed'
-          ? styles.collapsibleVisible
-          : ''}`}
-        inert={mode() !== 'distributed'}
-      >
-        <div class={styles.collapsibleInner}>
+      <Show when={page() === 'distributed'}>
+        <div class={styles.panel}>
           <label class={styles.label} for="hubUrl">Hub URL</label>
           <input
+            ref={address}
             id="hubUrl"
             class={styles.input}
             type="text"
@@ -293,72 +467,113 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
             autocapitalize="off"
             spellcheck={false}
           />
+          <p class={styles.hint}>The Hub must already run. Ask the person who set it up for its address.</p>
         </div>
-      </div>
-
-      {/* Collapsible Full Disk Access notice */}
-      <div
-        class={`${styles.collapsible} ${needsFullDiskAccess()
-          ? styles.collapsibleVisible
-          : ''}`}
-        inert={!needsFullDiskAccess()}
-      >
-        <div class={styles.collapsibleInner}>
-          <div class={styles.fdaCard}>
-            <div class={styles.fdaHeader}>
-              <span class={styles.fdaIcon}><Icon icon={Lock} size="md" /></span>
-              <h4 class={styles.fdaTitle}>Full Disk Access required</h4>
-            </div>
-            <div class={styles.fdaBody}>
-              <p class={styles.fdaText}>
-                Solo mode needs Full Disk Access to read the files in your home
-                folder. Grant the access in System Settings. LeapMux then restarts by
-                itself.
-              </p>
-              <button
-                type="button"
-                class={`outline ${styles.fdaButton}`}
-                onClick={() => platformBridge.openFullDiskAccessSettings()}
-              >
-                Open System Settings
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class={styles.connectSection}>
-        <button
-          type="button"
-          class={styles.connectBtn}
-          disabled={!canConnect()}
-          onClick={connect}
-        >
-          {loading() && <Spinner />}
-          Connect
-        </button>
-        {/* Collapsible error message */}
-        <div
-          class={`${styles.collapsible} ${error()
-            ? styles.collapsibleVisible
-            : ''}`}
-          style={{ 'margin-top': 0 }}
-        >
-          <div class={styles.collapsibleInner}>
-            <div class={styles.errorText}>{error()}</div>
-            {/* The log states more than the message, and the user needs both for a report. */}
-            <Show when={error()}>
-              <div class={styles.logFile}>
-                <DesktopLogFile />
+      </Show>
+      <Show when={page() === 'solo'}>
+        <div class={styles.panel}>
+          <Show when={setup()}>
+            {state => (
+              <div class={styles.fdaCard}>
+                <div class={styles.fdaHeader}>
+                  <span class={styles.fdaIcon}><Icon icon={Lock} size="md" /></span>
+                  <h4 class={styles.fdaTitle}>Full Disk Access</h4>
+                  <Show when={!fdaGranted()} fallback={<Granted />}>
+                    <span class="badge compact" data-variant="secondary">Required</span>
+                    <button type="button" class={`outline ${styles.fdaButton}`} onClick={() => openSettings('files')}>
+                      Open System Settings
+                    </button>
+                  </Show>
+                </div>
+                <Show when={!fdaGranted()}>
+                  <p class={styles.fdaText}>Your agents need access to protected files in your home folder.</p>
+                  <Steps lines={state().file_steps} />
+                  <p class={styles.fdaText}>{state().file_password}</p>
+                </Show>
+                <div class={styles.permission}>
+                  <div class={styles.fdaHeader}>
+                    <span class={styles.fdaIcon}><Icon icon={Monitor} size="md" /></span>
+                    <h4 class={styles.fdaTitle}>Computer Use</h4>
+                    <span class="badge compact" data-variant="secondary">Optional</span>
+                    <div class={styles.toggle}>
+                      <ToggleControl
+                        ariaLabel="Computer Use"
+                        value={pending() ?? state().enabled}
+                        disabled={pending() !== undefined || loading()}
+                        onChange={enabled => void refreshSetup(enabled)}
+                      />
+                    </div>
+                  </div>
+                  <p class={styles.fdaText}>Let your agents see your screen and use the mouse and keyboard, including in password prompts.</p>
+                </div>
+                <Show when={state().enabled}>
+                  <For each={['recording', 'control'] as const}>
+                    {pane => (
+                      <div class={styles.permission}>
+                        <div class={styles.fdaHeader}>
+                          <strong>{pane === 'recording' ? 'Record the screen' : 'Control all apps'}</strong>
+                          <Show when={granted(pane)}><Granted /></Show>
+                          <Show when={!state()[pane]}>
+                            <button type="button" class={`outline ${styles.fdaButton}`} onClick={() => openSettings(pane)}>
+                              {pane === 'recording' && requested() ? 'No Dialog? Open Settings' : 'Open System Settings'}
+                            </button>
+                          </Show>
+                        </div>
+                        <Show when={pane === 'recording' && state().recording && !granted('recording')}>
+                          <p class={styles.fdaText} role="status">{state().direct_access}</p>
+                          <Show when={capture() === 'denied'}>
+                            <button type="button" class="outline small" onClick={() => void verifyScreen()}>Check Again</button>
+                          </Show>
+                        </Show>
+                        <Show when={fdaGranted() && !state()[pane] && (pane === 'recording' || granted('recording'))}>
+                          <Steps lines={pane === 'recording' ? state().recording_steps : state().control_steps} />
+                          <Show when={pane === 'control'}>
+                            <p class={styles.fdaText}>{state().password}</p>
+                          </Show>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </Show>
+                <Show when={state().problem}><p class={styles.errorText}>{state().problem}</p></Show>
               </div>
-            </Show>
-          </div>
+            )}
+          </Show>
         </div>
-      </div>
+      </Show>
 
-      <div class={styles.versionText}>
-        {versionLine() || '\u00A0'}
-      </div>
+      <Show when={page() !== 'choose'}>
+        <div class={styles.connectSection}>
+          <button type="button" class={styles.connectBtn} disabled={!canConnect()} onClick={connect}>
+            {loading() && <Spinner />}
+            {page() === 'solo' ? (loading() ? 'Launching…' : 'Launch') : (loading() ? 'Connecting…' : 'Connect')}
+          </button>
+          <Show when={page() === 'solo' && fdaGranted()}>
+            <p class={styles.fdaText}>LeapMux restarts once when you launch it.</p>
+          </Show>
+        </div>
+      </Show>
+      <Show when={alreadyRunningCommand() || error() || permissionError()}>
+        <Show
+          when={alreadyRunningCommand()}
+          fallback={<div class={styles.errorText} role="alert">{error() || permissionError()}</div>}
+        >
+          {command => (
+            <div class={`${styles.errorText} ${styles.alreadyRunningAlert}`} role="alert" data-testid="solo-already-running">
+              <p class={styles.alreadyRunningMessage}>
+                {page() === 'solo'
+                  ? 'LeapMux already runs in the background on this computer. Stop it with this command, then click Launch again.'
+                  : 'LeapMux already runs in the background on this computer. Stop it with this command, then click Solo again.'}
+              </p>
+              <CommandSnippet command={command()} testId="solo-stop-command" />
+            </div>
+          )}
+        </Show>
+        <div class={styles.logFile}><DesktopLogFile /></div>
+      </Show>
+      <Show when={page() === 'choose'}>
+        <div class={styles.versionText}>{versionLine() || '\u00A0'}</div>
+      </Show>
     </div>
   )
 }

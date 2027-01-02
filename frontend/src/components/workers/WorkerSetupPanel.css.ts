@@ -158,33 +158,6 @@ export const disclosureBody = style({
   borderTop: '1px solid var(--border)',
 })
 
-export const cliRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-})
-
-export const command = style({
-  flex: 1,
-  minWidth: 0,
-  margin: 0,
-  padding: 'var(--space-2) var(--space-3)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--muted)',
-  border: '1px solid var(--border)',
-  color: 'var(--foreground)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  lineHeight: 1.45,
-  overflowX: 'auto',
-  userSelect: 'all',
-})
-
-export const copyButtonCopied = style({
-  color: 'var(--success-text)',
-  borderColor: 'var(--success)',
-})
-
 export const competingRow = style({
   display: 'flex',
   alignItems: 'center',

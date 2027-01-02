@@ -1,20 +1,33 @@
 import type { BrowserFrameDelivery } from './browserStream'
 import type { BrowserEvent, BrowserPick, WatchBrowserRequestSchema } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { FakeStreamChannel } from '~/test-support/channelStreamFake'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CLOSE_REASON_TOO_MANY_CONNECTIONS } from '~/generated/contracts/wire'
 import { BrowserEventSchema, BrowserSessionStatus, WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
+import { ChannelClass } from '~/generated/proto/leapmux/v1/channel_pb'
+import { MediaCodec } from '~/generated/proto/leapmux/v1/media_pb'
+import { fatalCloseError, fatalCloseMessage } from '~/lib/fatalCloseMessage'
+import { probeMediaCodecs } from '~/lib/media/codecProbe'
 import { STREAM_HEALTHY_AFTER_MS } from '~/lib/retry'
 import { WORKER_STREAM_RECONNECT_BACKOFF } from '~/lib/workerPrivateEvents'
 import { createBrowserStore } from '~/stores/browser.store'
 import { deferred } from '~/test-support/async'
 import { fakeStreamChannel } from '~/test-support/channelStreamFake'
 
+vi.mock('~/lib/media/codecProbe', () => ({
+  probeMediaCodecs: vi.fn(async () => ({ videoCodecs: [MediaCodec.H264, MediaCodec.JPEG], audioCodecs: [] })),
+}))
+
 type WatchBrowserChannel = FakeStreamChannel<typeof WatchBrowserRequestSchema, typeof BrowserEventSchema>
 
 // The E2EE channel, driven from the test: each `stream` call opens a fake
 // stream that the test feeds events to, fails, and ends.
-const fixture = vi.hoisted(() => ({ current: undefined as WatchBrowserChannel | undefined }))
+const fixture = vi.hoisted(() => ({
+  current: undefined as WatchBrowserChannel | undefined,
+  fatalCloseInfo: vi.fn((_channelClass?: ChannelClass): FatalCloseInfo | null => null),
+}))
 
 function testChannel(): WatchBrowserChannel {
   if (!fixture.current)
@@ -24,7 +37,11 @@ function testChannel(): WatchBrowserChannel {
 
 vi.mock('~/api/workerRpc', () => ({
   channelManager: {
+    fatalCloseInfo: fixture.fatalCloseInfo,
+    registerMediaStream: vi.fn(),
+    unregisterMediaStream: vi.fn(),
     getOrOpenChannel: (workerId: string) => testChannel().channel.getOrOpenChannel(workerId),
+    getOrOpenMediaChannel: (workerId: string) => testChannel().channel.getOrOpenChannel(workerId),
     stream: (...args: Parameters<WatchBrowserChannel['channel']['stream']>) => testChannel().channel.stream(...args),
   },
 }))
@@ -47,9 +64,18 @@ function frameEvent(seq: bigint): BrowserEvent {
     event: {
       case: 'frame',
       value: {
-        seq,
         pageId: 'p1',
-        jpeg: new Uint8Array([0xFF, 0xD8]),
+        packet: {
+          packet: {
+            case: 'video',
+            value: {
+              seq,
+              codec: MediaCodec.JPEG,
+              keyframe: true,
+              data: new Uint8Array([0xFF, 0xD8]),
+            },
+          },
+        },
         deviceWidth: 1280,
         deviceHeight: 800,
       },
@@ -73,6 +99,19 @@ function pickEvent(pickId: string): BrowserEvent {
 
 describe('openBrowserStream', () => {
   let channel: WatchBrowserChannel
+  const mediaChannels: MessageChannel[] = []
+
+  /** The decoder of a pane, which gives each stream a new media port. */
+  function decoder(acceptsCodec: (codec: MediaCodec) => boolean = () => true) {
+    return {
+      openPort: vi.fn((_attemptId: number) => {
+        const media = new MessageChannel()
+        mediaChannels.push(media)
+        return media.port1
+      }),
+      acceptsCodec,
+    }
+  }
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -84,6 +123,11 @@ describe('openBrowserStream', () => {
 
   afterEach(() => {
     fixture.current = undefined
+    fixture.fatalCloseInfo.mockReset()
+    for (const { port1, port2 } of mediaChannels.splice(0)) {
+      port1.close()
+      port2.close()
+    }
     vi.restoreAllMocks()
     vi.useRealTimers()
   })
@@ -104,9 +148,171 @@ describe('openBrowserStream', () => {
     expect(channel.at(0).request).toEqual({
       tabId: 'b1',
       view: { width: 800, height: 600, devicePixelRatio: 2 },
-      ackFrameSeq: 0n,
     })
     handle.close()
+  })
+
+  it('keeps the inline stream on JPEG when the media port is unavailable', async () => {
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: vi.fn(),
+      mediaDecoder: () => ({ openPort: () => undefined, acceptsCodec: () => true }),
+    }, createBrowserStore())
+    await tick()
+    expect(channel.at(0).request.config).toBeUndefined()
+    expect(channel.at(0).send).not.toHaveBeenCalled()
+    handle.close()
+  })
+
+  it('states the codecs of the decoder in the request that opens each stream', async () => {
+    const { channelManager } = await import('~/api/workerRpc')
+    const mediaDecoder = decoder()
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: vi.fn(),
+      mediaDecoder: () => mediaDecoder,
+    }, createBrowserStore())
+    await tick()
+    channel.at(0).error(new Error('gone'))
+    await tick(WORKER_STREAM_RECONNECT_BACKOFF.initialMs)
+
+    for (const index of [0, 1]) {
+      expect(channel.at(index).request).toMatchObject({
+        view: VIEW,
+        config: {
+          supportedCodecs: [MediaCodec.H264, MediaCodec.JPEG],
+          maxWidth: 800,
+          maxHeight: 600,
+          devicePixelRatio: 2,
+          enableStillPatches: true,
+        },
+      })
+      expect(channel.at(index).request.feedback).toBeUndefined()
+      expect(channel.at(index).send).not.toHaveBeenCalled()
+      expect(channelManager.registerMediaStream).toHaveBeenNthCalledWith(
+        index + 1,
+        'native-channel',
+        channel.at(index).handle.requestId,
+        'browser',
+        mediaDecoder.openPort.mock.calls[index]![0],
+        mediaChannels[index]!.port1,
+      )
+    }
+    handle.close()
+  })
+
+  it('opens the stream with JPEG when the probe is slower than the channel, and adds the codecs later', async () => {
+    const probe = deferred<Awaited<ReturnType<typeof probeMediaCodecs>>>()
+    vi.mocked(probeMediaCodecs).mockReturnValueOnce(probe.promise)
+    const mediaDecoder = decoder()
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: vi.fn(),
+      mediaDecoder: () => mediaDecoder,
+    }, createBrowserStore())
+    await tick()
+    expect(channel.at(0).request.config?.supportedCodecs).toEqual([MediaCodec.JPEG])
+    probe.resolve({ videoCodecs: [MediaCodec.AV1, MediaCodec.JPEG], audioCodecs: [] })
+    await tick()
+    expect(channel.at(0).send).toHaveBeenCalledExactlyOnceWith({
+      tabId: 'b1',
+      config: expect.objectContaining({ supportedCodecs: [MediaCodec.AV1, MediaCodec.JPEG] }),
+    })
+    handle.close()
+  })
+
+  it('sends no second configuration when a slow probe finds only JPEG', async () => {
+    const probe = deferred<Awaited<ReturnType<typeof probeMediaCodecs>>>()
+    vi.mocked(probeMediaCodecs).mockReturnValueOnce(probe.promise)
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: vi.fn(),
+      mediaDecoder: () => decoder(),
+    }, createBrowserStore())
+    await tick()
+    probe.resolve({ videoCodecs: [MediaCodec.JPEG], audioCodecs: [] })
+    await tick()
+    expect(channel.at(0).send).not.toHaveBeenCalled()
+    handle.close()
+  })
+
+  it('closes the media port when the stream cannot open', async () => {
+    const port = { close: vi.fn() } as unknown as MessagePort
+    channel.channel.stream.mockImplementationOnce(() => {
+      throw new Error('The channel is not open.')
+    })
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: vi.fn(),
+      mediaDecoder: () => ({ openPort: () => port, acceptsCodec: () => true }),
+    }, createBrowserStore())
+    await tick()
+    expect(port.close).toHaveBeenCalledOnce()
+    handle.close()
+  })
+
+  it('asks for a keyframe on the open stream without the codec that the decoder gave up', async () => {
+    let failed: MediaCodec | undefined
+    const mediaDecoder = decoder(codec => codec !== failed)
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: vi.fn(),
+      mediaDecoder: () => mediaDecoder,
+    }, createBrowserStore())
+    await tick()
+    const attemptId = mediaDecoder.openPort.mock.calls[0]![0]
+    failed = MediaCodec.H264
+    handle.sendFeedback({ lastDecodedSeq: 0n, decodeQueueDepth: 0, requestKeyframe: true }, attemptId)
+    // One update carries both. The Worker then makes the keyframe in a codec that the page decodes.
+    expect(channel.at(0).send).toHaveBeenCalledExactlyOnceWith({
+      tabId: 'b1',
+      feedback: { lastDecodedSeq: 0n, decodeQueueDepth: 0, requestKeyframe: true },
+      config: expect.objectContaining({ supportedCodecs: [MediaCodec.JPEG] }),
+    })
+
+    // The Worker has the shorter list now, so the next report does not repeat it.
+    handle.sendFeedback({ lastDecodedSeq: 3n, decodeQueueDepth: 0, requestKeyframe: false }, attemptId)
+    expect(channel.at(0).send.mock.lastCall![0]).not.toHaveProperty('config')
+    expect(channel.streams).toHaveLength(1)
+    expect(channel.at(0).cancel).not.toHaveBeenCalled()
+    handle.close()
+  })
+
+  it('opens the stream again at once with a new media port, and reports no failure', async () => {
+    const mediaDecoder = decoder()
+    const store = createBrowserStore()
+    const onReconnected = vi.fn()
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: vi.fn(),
+      onReconnected,
+      mediaDecoder: () => mediaDecoder,
+    }, store)
+    await tick()
+    channel.at(0).message(stateEvent())
+    handle.reopen()
+    await tick()
+    expect(channel.at(0).cancel).toHaveBeenCalledOnce()
+    expect(channel.streams).toHaveLength(2)
+    const attempts = mediaDecoder.openPort.mock.calls.map(([attemptId]) => attemptId)
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1]).toBeGreaterThan(attempts[0]!)
+    expect(store.connectionError('b1')).toBeFalsy()
+    channel.at(1).message(stateEvent())
+    expect(store.connection('b1')).toBe('open')
+    expect(onReconnected).not.toHaveBeenCalled()
+    handle.close()
+  })
+
+  it('opens no second stream when it reopens while it waits to reconnect or after it closes', async () => {
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: vi.fn(),
+    }, createBrowserStore())
+    await tick()
+    channel.at(0).error(new Error('gone'))
+    await tick()
+    handle.reopen()
+    await tick()
+    expect(channel.streams).toHaveLength(1)
+    await tick(WORKER_STREAM_RECONNECT_BACKOFF.initialMs)
+    expect(channel.streams).toHaveLength(2)
+    handle.close()
+    handle.reopen()
+    await tick(WORKER_STREAM_RECONNECT_BACKOFF.maxMs)
+    expect(channel.streams).toHaveLength(2)
   })
 
   it('passes state events to the store and frames to the handler, and no frame to the store', async () => {
@@ -121,7 +327,7 @@ describe('openBrowserStream', () => {
 
     expect(store.state('b1')?.status).toBe(BrowserSessionStatus.READY)
     expect(store.connection('b1')).toBe('open')
-    expect(frames.map(delivery => delivery.frame.seq)).toEqual([1n])
+    expect(frames.map(delivery => delivery.seq)).toEqual([1n])
     handle.close()
   })
 
@@ -154,9 +360,7 @@ describe('openBrowserStream', () => {
     handle.close()
   })
 
-  // Every follow-up states the whole request, so the Worker never reads a
-  // missing view as a pane of 0x0.
-  it('sends an acknowledgement as a follow-up with the same tab and the current view', async () => {
+  it('sends an acknowledgement without the view and the configuration', async () => {
     const frames: BrowserFrameDelivery[] = []
     const handle = openBrowserStream('w-1', 'b1', VIEW, {
       onFrame: frame => frames.push(frame),
@@ -165,15 +369,33 @@ describe('openBrowserStream', () => {
     for (let seq = 1n; seq <= 4n; seq++)
       channel.at(0).message(frameEvent(seq))
     frames[3]!.acknowledge()
-    expect(channel.at(0).send).toHaveBeenLastCalledWith({
-      tabId: 'b1',
-      view: { width: 800, height: 600, devicePixelRatio: 2 },
-      ackFrameSeq: 4n,
-    })
+    expect(channel.at(0).send).toHaveBeenLastCalledWith({ tabId: 'b1', feedback: { lastDecodedSeq: 4n, decodeQueueDepth: 0 } })
     handle.close()
   })
 
-  it('sends a new size as a follow-up with the same tab and the newest acknowledgement', async () => {
+  // The Worker measures the room of the decoder by this depth, so a depth of 0 would bring more frames.
+  it('repeats the depth of the last report in each acknowledgement, until the stream starts again', async () => {
+    const frames: BrowserFrameDelivery[] = []
+    const mediaDecoder = decoder()
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: frame => frames.push(frame),
+      mediaDecoder: () => mediaDecoder,
+    }, createBrowserStore())
+    await tick()
+    channel.at(0).message(frameEvent(6n))
+    handle.sendFeedback({ lastDecodedSeq: 5n, decodeQueueDepth: 3, requestKeyframe: false }, mediaDecoder.openPort.mock.calls[0]![0])
+    frames[0]!.acknowledge()
+    expect(channel.at(0).send).toHaveBeenLastCalledWith({ tabId: 'b1', feedback: { lastDecodedSeq: 6n, decodeQueueDepth: 3 } })
+
+    channel.at(0).error(new Error('gone'))
+    await tick(WORKER_STREAM_RECONNECT_BACKOFF.initialMs)
+    channel.at(1).message(frameEvent(1n))
+    frames[1]!.acknowledge()
+    expect(channel.at(1).send).toHaveBeenLastCalledWith({ tabId: 'b1', feedback: { lastDecodedSeq: 1n, decodeQueueDepth: 0 } })
+    handle.close()
+  })
+
+  it('sends a new size as a follow-up with the same tab, and without a report', async () => {
     const frames: BrowserFrameDelivery[] = []
     const handle = openBrowserStream('w-1', 'b1', VIEW, {
       onFrame: frame => frames.push(frame),
@@ -186,7 +408,6 @@ describe('openBrowserStream', () => {
     expect(channel.at(0).send).toHaveBeenLastCalledWith({
       tabId: 'b1',
       view: { width: 1024, height: 701, devicePixelRatio: 1 },
-      ackFrameSeq: 2n,
     })
     handle.close()
   })
@@ -223,7 +444,7 @@ describe('openBrowserStream', () => {
     frames[0]!.acknowledge()
     expect(channel.at(1).send).not.toHaveBeenCalled()
     frames[1]!.acknowledge()
-    expect(channel.at(1).send).toHaveBeenLastCalledWith(expect.objectContaining({ ackFrameSeq: 1n }))
+    expect(channel.at(1).send).toHaveBeenLastCalledWith({ tabId: 'b1', feedback: { lastDecodedSeq: 1n, decodeQueueDepth: 0 } })
     handle.close()
   })
 
@@ -247,7 +468,7 @@ describe('openBrowserStream', () => {
     expect(channel.streams).toHaveLength(2)
     expect(store.connection('b1')).toBe('connecting')
     // A new stream numbers its frames from 1 again.
-    expect(channel.at(1).request.ackFrameSeq).toBe(0n)
+    expect(channel.at(1).request.feedback).toBeUndefined()
     handle.close()
   })
 
@@ -393,7 +614,6 @@ describe('openBrowserStream', () => {
     expect(channel.at(0).send).toHaveBeenCalledExactlyOnceWith({
       tabId: 'b1',
       view: { width: 800, height: 600, devicePixelRatio: 3 },
-      ackFrameSeq: 0n,
     })
     handle.close()
   })
@@ -410,7 +630,6 @@ describe('openBrowserStream', () => {
     expect(channel.at(1).request).toEqual({
       tabId: 'b1',
       view: { width: 500, height: 400, devicePixelRatio: 1 },
-      ackFrameSeq: 0n,
     })
     handle.close()
   })
@@ -424,7 +643,8 @@ describe('openBrowserStream', () => {
     channel.at(0).message(frameEvent(3n))
     channel.at(0).message(frameEvent(2n))
     frames[0]!.acknowledge()
-    expect(channel.at(0).send).toHaveBeenLastCalledWith(expect.objectContaining({ ackFrameSeq: 3n }))
+    frames[1]!.acknowledge()
+    expect(channel.at(0).send).toHaveBeenCalledExactlyOnceWith({ tabId: 'b1', feedback: { lastDecodedSeq: 3n, decodeQueueDepth: 0 } })
     handle.close()
   })
 
@@ -609,5 +829,73 @@ describe('openBrowserStream', () => {
     expect(secondFrames).toHaveLength(1)
     expect(secondFrames[0]!.attemptId).toBeGreaterThan(firstFrames[2]!.attemptId)
     second.close()
+  })
+
+  it('sends the report of the decoder without the view and the configuration', async () => {
+    const mediaDecoder = decoder()
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: vi.fn(),
+      mediaDecoder: () => mediaDecoder,
+    }, createBrowserStore())
+    await tick()
+    const feedback = { lastDecodedSeq: 7n, decodeQueueDepth: 1, requestKeyframe: false }
+    handle.sendFeedback(feedback, mediaDecoder.openPort.mock.calls[0]![0])
+    expect(channel.at(0).send).toHaveBeenCalledExactlyOnceWith({ tabId: 'b1', feedback })
+    handle.close()
+  })
+
+  it('drops the report of a decoder whose stream ended', async () => {
+    const mediaDecoder = decoder()
+    const handle = openBrowserStream('w-1', 'b1', VIEW, {
+      onFrame: vi.fn(),
+      mediaDecoder: () => mediaDecoder,
+    }, createBrowserStore())
+    await tick()
+    const report = () => handle.sendFeedback({ lastDecodedSeq: 7n, decodeQueueDepth: 0, requestKeyframe: false }, mediaDecoder.openPort.mock.calls[0]![0])
+    channel.at(0).error(new Error('gone'))
+    await tick()
+    report()
+    await tick(WORKER_STREAM_RECONNECT_BACKOFF.initialMs)
+    report()
+    expect(channel.at(0).send).not.toHaveBeenCalled()
+    expect(channel.at(1).send).not.toHaveBeenCalled()
+    expect(channel.at(1).request.feedback).toBeUndefined()
+    handle.close()
+  })
+
+  describe('when the Hub refuses the media connection', () => {
+    const refusal = { code: 1008, reason: CLOSE_REASON_TOO_MANY_CONNECTIONS }
+    const refuse = () => {
+      fixture.fatalCloseInfo.mockImplementation(channelClass => channelClass === ChannelClass.MEDIA ? refusal : null)
+      channel.channel.getOrOpenChannel.mockRejectedValue(fatalCloseError(refusal))
+    }
+
+    it('stops after one attempt, and states what the user can do', async () => {
+      refuse()
+      const store = createBrowserStore()
+      const handle = openBrowserStream('w-1', 'b1', VIEW, { onFrame: vi.fn() }, store)
+      await tick()
+      expect(store.connection('b1')).toBe('refused')
+      expect(store.connectionError('b1')).toBe(fatalCloseMessage(refusal))
+      await tick(WORKER_STREAM_RECONNECT_BACKOFF.maxMs * 3)
+      expect(channel.channel.getOrOpenChannel).toHaveBeenCalledOnce()
+      handle.close()
+      expect(store.connection('b1')).toBe('idle')
+    })
+
+    it('stops when the refusal ends a stream that was open', async () => {
+      const store = createBrowserStore()
+      const handle = openBrowserStream('w-1', 'b1', VIEW, { onFrame: vi.fn() }, store)
+      await tick()
+      channel.at(0).message(stateEvent())
+      refuse()
+      channel.at(0).error(new Error('The channel closed.'))
+      await tick(WORKER_STREAM_RECONNECT_BACKOFF.maxMs * 3)
+      expect(store.connection('b1')).toBe('refused')
+      expect(store.connectionError('b1')).toBe(fatalCloseMessage(refusal))
+      expect(channel.streams).toHaveLength(1)
+      expect(channel.channel.getOrOpenChannel).toHaveBeenCalledOnce()
+      handle.close()
+    })
   })
 })

@@ -8,11 +8,12 @@ import { Code } from '@connectrpc/connect'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, Suspense } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { workerGit, workerTerminal } from '~/api/workerRpc'
+import { workerAgent, workerComputer, workerGit, workerTerminal } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { createTabBusyProbe } from '~/components/shell/tabBusyProbe'
+import { InspectAgentActivityResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetGitInfoResponseSchema, GitCheckoutDiscovery, PushBranchResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { InspectTerminalProcessesResponseSchema, TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { ChannelError } from '~/lib/channelError'
@@ -24,6 +25,12 @@ import { reasonOf } from '~/test-support/tooltipReason'
 import { DeleteBranchDialog } from './DeleteBranchDialog'
 
 vi.mock('~/api/workerRpc', () => ({
+  workerAgent: {
+    inspectAgentActivity: vi.fn(),
+  },
+  workerComputer: {
+    listComputerSessions: vi.fn(),
+  },
   workerTerminal: {
     inspectTerminalProcesses: vi.fn(),
   },
@@ -348,6 +355,31 @@ describe('DeleteBranchDialog', () => {
     expect(screen.getByTestId('branch-delete-busy')).toHaveTextContent('Busy agent')
     expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBe(dialog)
     expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  // The Computer tab under the agent has no folder, so its Worker says nothing about this worktree.
+  it.each([
+    ['Delete Worktree', ''],
+    ['Close Tabs, Keep Worktree', 'Worktree is locked'],
+  ])('permits %s while the Worker of a Computer tab that closes with it is offline', async (button, worktreeRemovalBlockedReason) => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({ isWorktree: true, worktreeRemovalBlockedReason }))
+    vi.mocked(workerAgent.inspectAgentActivity).mockResolvedValue(create(InspectAgentActivityResponseSchema, {
+      verdicts: [{ tabId: 'agent', status: TabHydrationStatus.ABSENT }],
+    }))
+    vi.mocked(workerComputer.listComputerSessions).mockRejectedValue(new Error('worker is offline'))
+    renderDialog({
+      tabs: [
+        makeAgentTab('agent'),
+        { type: TabType.COMPUTER, id: 'computer', title: 'Computer', tileId: 'tile-1', position: '1', workerId: 'w2' } as Tab,
+      ],
+      checkActivity: createTabBusyProbe({
+        tasksFor: () => [],
+        seedActivity: vi.fn(),
+      }).checkMany,
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: button })).toBeEnabled())
+    expect(workerComputer.listComputerSessions).toHaveBeenCalledWith('w2', {})
+    expect(screen.queryByText('worker is offline')).toBeNull()
   })
 
   it('keeps Delete disabled when a Worker activity RPC fails', async () => {

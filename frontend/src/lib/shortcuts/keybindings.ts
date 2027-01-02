@@ -370,22 +370,31 @@ function recomputeActiveBindings(): void {
   setActiveBindings(all)
 }
 
-let suspensions = 0
+/** Each suspension that did not end, with the condition under which it applies. */
+const suspensions = new Set<{ isActive: () => boolean }>()
 
 /**
- * Stop every shortcut until the returned function runs.
+ * Stop every shortcut while `isActive` holds, until the returned function runs.
  *
  * The recorder of the shortcut editor needs this: a person records a key that a
- * command already has, and the key must not also run the command.
+ * command already has, and the key must not also run the command. A pane that
+ * sends each key to a remote desktop needs it also, while it does so.
  */
-export function suspendBindings(): () => void {
-  suspensions++
-  let suspended = true
+export function suspendBindings(isActive: () => boolean = () => true): () => void {
+  const suspension = { isActive }
+  suspensions.add(suspension)
   return () => {
-    if (suspended)
-      suspensions--
-    suspended = false
+    suspensions.delete(suspension)
   }
+}
+
+/** Whether no shortcut may run now. Each dispatcher of a shortcut must test this first. */
+export function bindingsSuspended(): boolean {
+  for (const suspension of suspensions) {
+    if (suspension.isActive())
+      return true
+  }
+  return false
 }
 
 export function activateBindings(bindings: readonly Keybinding[], slot: BindingSlot): void {
@@ -407,7 +416,7 @@ export function activateBindings(bindings: readonly Keybinding[], slot: BindingS
         return
       // One key press runs one command. The listener of the other slot is on
       // `window` also, where `stopPropagation` does not stop it.
-      if (suspensions > 0 || e.defaultPrevented)
+      if (e.defaultPrevented || bindingsSuspended())
         return
       const commandId = resolve(group.bindings, group.key)
       if (commandId) {

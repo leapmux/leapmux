@@ -1,6 +1,6 @@
 import type { DraftPlacement, StripItem } from './draftStrip'
 import type { MemoryTask } from './memoryTask'
-import type { Tab } from './tab.types'
+import type { ComputerSessionModeChoice, Tab } from './tab.types'
 import type { TilePlacement } from './tilePlacement'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -16,8 +16,8 @@ import { draftStrip, isDraftPublication } from './draftStrip'
 import { withoutTaskText } from './memoryTask'
 import { createTilePlacement } from './tilePlacement'
 
-export type LaunchMode = 'agent' | 'terminal' | 'browser' | 'file'
-export type FormLaunchMode = 'agent' | 'terminal' | 'browser'
+export type LaunchMode = 'agent' | 'terminal' | 'browser' | 'computer' | 'file'
+export type FormLaunchMode = 'agent' | 'terminal' | 'browser' | 'computer'
 export type CheckoutLaunchMode = 'agent' | 'terminal'
 export type TabPlacement = 'top-level' | 'child'
 
@@ -167,13 +167,22 @@ export interface BrowserDraftForm {
   error: string
 }
 
+/** A Computer tab shows a desktop, so its form has neither a folder nor a checkout pin. */
+export interface ComputerDraftForm {
+  workerId: string
+  /** The session mode that the user selected. Undefined before a choice, when the operating system of the Worker decides. */
+  mode?: ComputerSessionModeChoice | undefined
+  error: string
+}
+
 export interface DraftForms {
   agent: AgentDraftForm
   terminal: TerminalDraftForm
   browser: BrowserDraftForm
+  computer: ComputerDraftForm
 }
 
-export type DraftFormPatch = Partial<AgentDraftForm> | Partial<TerminalDraftForm> | Partial<BrowserDraftForm>
+export type DraftFormPatch = Partial<AgentDraftForm> | Partial<TerminalDraftForm> | Partial<BrowserDraftForm> | Partial<ComputerDraftForm>
 
 export interface DraftTab extends DraftPlacement {
   generation: number
@@ -203,7 +212,7 @@ export interface DraftTab extends DraftPlacement {
 }
 
 const DRAFT_LABEL_MAX_CHARS = 28
-export const FORM_LAUNCH_MODES: readonly FormLaunchMode[] = ['agent', 'terminal', 'browser']
+export const FORM_LAUNCH_MODES: readonly FormLaunchMode[] = ['agent', 'terminal', 'browser', 'computer']
 
 export function draftFormError(draft: DraftTab): string {
   return draft.mode === 'file'
@@ -212,7 +221,7 @@ export function draftFormError(draft: DraftTab): string {
 }
 
 export function draftCheckoutPinId(draft: DraftTab): string {
-  return draft.mode === 'file'
+  return draft.mode === 'file' || draft.mode === 'computer'
     ? ''
     : draft.forms[draft.mode].checkoutPinId
 }
@@ -279,6 +288,8 @@ export function draftTabLabel(draft: DraftTab): string {
     if (snippet)
       return snippet
   }
+  if (draft.mode === 'computer')
+    return 'Computer'
   if (draft.mode === 'agent' || draft.mode === 'terminal') {
     const activeForm = draft.forms[draft.mode]
     const hasExplicitDir = activeForm.directoryChoice === 'selected' || activeForm.directoryChoice === 'retained'
@@ -311,6 +322,8 @@ export function hasAuthoredFormContent(forms: DraftForms, origin: DraftSeed, mod
       return forms.terminal.initialCommand.trim() !== (origin.initialCommand ?? '').trim()
     case 'browser':
       return forms.browser.url.trim() !== ''
+    case 'computer':
+      return false
   }
 }
 
@@ -343,6 +356,8 @@ export function hasMeaningfulFormContent(forms: DraftForms, origin: DraftSeed, m
       return f.url.trim() !== ''
         || (f.networkWorkerId !== '' && f.networkWorkerId !== f.workerId)
     }
+    case 'computer':
+      return forms.computer.mode !== undefined
   }
 }
 
@@ -436,6 +451,13 @@ function browserForm(seed: DraftSeed): BrowserDraftForm {
   }
 }
 
+function computerForm(seed: DraftSeed): ComputerDraftForm {
+  return {
+    workerId: seed.workerId ?? '',
+    error: '',
+  }
+}
+
 /** Whether both seeds ask for the same launch, apart from its location and its mode. */
 function isSameLaunch(a: DraftSeed, b: DraftSeed): boolean {
   return a.workspaceId === b.workspaceId
@@ -458,12 +480,18 @@ function isSameLocation(
   return (a.workerId ?? '') === (b.workerId ?? '') && (a.workingDir ?? '') === (b.workingDir ?? '')
 }
 
-/** Whether the user selected another Worker in the launcher. `isDraftDirty` does not count this choice. */
-function hasSwitchedWorker(draft: DraftTab): boolean {
+/**
+ * Whether the user selected another Worker in the launcher. `isDraftDirty` does not count this
+ * choice. The Computer launcher also selects a Worker by itself, so there the choice counts only
+ * after an edit of the user.
+ */
+function hasSwitchedWorker(draft: DraftTab, userEdited: boolean): boolean {
   if (draft.mode === 'file')
     return false
   if (draft.mode === 'browser')
     return !!draft.origin.workerId && draft.forms.browser.workerId !== draft.origin.workerId
+  if (draft.mode === 'computer')
+    return userEdited && !!draft.origin.workerId && draft.forms.computer.workerId !== draft.origin.workerId
   return Object.keys(draft.forms[draft.mode].stateByWorker).length > 0
 }
 
@@ -489,6 +517,7 @@ export function newDraft(seed: DraftSeed, generation: number): DraftTab {
       agent: agentForm(seed),
       terminal: terminalForm(seed),
       browser: browserForm(seed),
+      computer: computerForm(seed),
     },
   }
 }
@@ -620,7 +649,7 @@ export function createDraftTabStore(opts?: {
     // A draft shows the location of its seed until the user or a fallback
     // changes it, so compare both.
     const existing = untouched.find(d => (d.mode !== 'file' && isSameLocation(d.forms[d.mode], seed))
-      || (!hasSwitchedWorker(d) && isSameLocation(d.origin, seed)))
+      || (!hasSwitchedWorker(d, editVersion(d.id) > 0) && isSameLocation(d.origin, seed)))
     if (existing) {
       batch(() => {
         update(existing.id, { implicit: false })
@@ -636,7 +665,7 @@ export function createDraftTabStore(opts?: {
       // user. Move it to the new location instead of adding one for each tab.
       const stale = seed.exact
         ? undefined
-        : untouched.find(d => !hasSwitchedWorker(d))
+        : untouched.find(d => !hasSwitchedWorker(d, editVersion(d.id) > 0))
       const tileDrafts = state.items.filter(d => effectiveTileId(d) === seed.tileId)
       const sole = tabs.length === 0 && tileDrafts.length === 1
         ? tileDrafts[0]
@@ -750,8 +779,11 @@ export function createDraftTabStore(opts?: {
           nextPatch.initialShell = nextPatch.shell
         set('items', item => item.id === id, 'forms', 'terminal', nextPatch)
       }
-      else {
+      else if (mode === 'browser') {
         set('items', item => item.id === id, 'forms', 'browser', { ...patch as Partial<BrowserDraftForm> })
+      }
+      else {
+        set('items', item => item.id === id, 'forms', 'computer', { ...patch as Partial<ComputerDraftForm> })
       }
     })
   }

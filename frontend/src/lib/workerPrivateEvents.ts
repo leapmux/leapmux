@@ -513,7 +513,7 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                 break
               case 'tabPayloadRegistered': {
                 const r = u.value
-                const payload = tabPayloadView(r.payload, r.artifactDetails, r.artifactGroupDetails)
+                const payload = tabPayloadView(r.payload, r)
                 if (!payload || !r.tabId || (payload.kind === 'file' && !payload.filePath))
                   throw new Error('Invalid private tab registration')
                 opts.onTabPayloadRegistered?.({ tabId: r.tabId, payload }, meta)

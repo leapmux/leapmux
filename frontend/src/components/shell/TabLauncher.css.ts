@@ -491,13 +491,13 @@ export const subtleNote = style({
 
 export const newWorkspaceNote = style([subtleNote, {
   display: 'flex',
-  alignItems: 'baseline',
+  alignItems: 'flex-start',
   gap: 'var(--space-2)',
 }])
 
 export const newWorkspaceNoteIcon = style({
   flexShrink: 0,
-  alignSelf: 'center',
+  marginTop: 'calc((1.45em - 12px) / 2)',
   color: 'var(--primary)',
 })
 
@@ -766,7 +766,6 @@ export const actions = style([
   {
     justifyContent: 'flex-end',
     paddingBlock: 'var(--space-1)',
-    backgroundColor: 'var(--background)',
   },
 ])
 

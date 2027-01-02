@@ -9,7 +9,7 @@
  *   daemon dev run|status|logs|stop|disable|enable|start|restart,
  *   daemon worker register|run|status|logs|stop|deregister|disable|enable|start|restart,
  *   daemon worker cross-worker-pins list|get|remove,
- *   daemon worker browser install|deps|check,
+ *   daemon worker browser install|setup|deps|check,
  *   up, down.
  *
  * Native OS service installation (`enable|start|restart|up`) is exercised via
@@ -610,6 +610,30 @@ test.describe('control CLI daemons and recover commands', () => {
         ? readdirSync(installDir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name)
         : []
       expect(leftovers).toEqual([])
+
+      // `setup --dir` downloads Chrome for Testing first and leaves no partial directory on failure.
+      const setupDir = join(workerDir, 'browser-setup')
+      await expect(runCLILocal([
+        'daemon',
+        'worker',
+        'browser',
+        'setup',
+        '--dir',
+        setupDir,
+        ...selection,
+      ], {
+        env: {
+          ...env,
+          HTTPS_PROXY: proxyURL,
+          https_proxy: proxyURL,
+          NO_PROXY: '',
+          no_proxy: '',
+        },
+      })).rejects.toThrow(/download Chrome for Testing \S+ for \S+/)
+      const setupLeftovers = existsSync(setupDir)
+        ? readdirSync(setupDir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name)
+        : []
+      expect(setupLeftovers).toEqual([])
     }
     finally {
       await closeServer(proxy)

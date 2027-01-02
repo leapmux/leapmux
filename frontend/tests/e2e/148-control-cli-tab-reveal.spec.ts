@@ -35,9 +35,8 @@ test.describe('control CLI tab reveal', () => {
         leapmuxServer.workerId,
       ]) as OpenedTerminal
 
-      // A window ignores a reveal of a tab that it does not know yet, so the
-      // tab must reach this window first. The window stays on its own
-      // workspace meanwhile.
+      // The tab reaches this window first, and the window stays on its own
+      // workspace. So only the reveal below can change what it shows.
       await expect.poll(() => sidebarLeafIds(page, other), { message: 'the sidebar lists the new terminal' }).toContain(opened.id)
       expect(await activeWorkspaceId(page)).toBe(home)
 

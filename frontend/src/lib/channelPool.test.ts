@@ -1,5 +1,6 @@
 import type { ChannelOpenScope, PooledChannel } from './channelPool'
 import { describe, expect, it, vi } from 'vitest'
+import { ChannelClass } from '~/generated/proto/leapmux/v1/channel_pb'
 import { deferred } from '~/test-support/async'
 import { storageAccountFor, TEST_HUB } from './browserStorage'
 import { ChannelPool } from './channelPool'
@@ -18,6 +19,7 @@ function openScope(userId?: string, signal = new AbortController().signal): Chan
       ? null
       : storageAccountFor(TEST_HUB, userId),
     poolGeneration: 0,
+    channelClass: ChannelClass.CONTROL,
     signal,
     assertCurrent: () => signal.throwIfAborted(),
   }
@@ -30,6 +32,7 @@ function ch(partial: Partial<PooledChannel> & Pick<PooledChannel, 'channelId' | 
     userId: 'user-a',
     state: 'verified',
     scope: defaultScope,
+    channelClass: ChannelClass.CONTROL,
     ...partial,
   }
 }
@@ -287,14 +290,24 @@ describe('channelPool', () => {
 
   it('increments the fence through bumpCloseGeneration', () => {
     const pool = new ChannelPool()
-    expect(pool.closeGeneration).toBe(0)
+    expect(pool.closeGenerationFor(ChannelClass.CONTROL)).toBe(0)
+    expect(pool.closeGenerationFor(ChannelClass.MEDIA)).toBe(0)
     expect(pool.bumpCloseGeneration()).toBe(1)
-    expect(pool.closeGeneration).toBe(1)
-    // Getter-only: assignment must not corrupt the fence.
-    expect(() => {
-      ;(pool as { closeGeneration: number }).closeGeneration = 0
-    }).toThrow(TypeError)
-    expect(pool.closeGeneration).toBe(1)
+    expect(pool.closeGenerationFor(ChannelClass.CONTROL)).toBe(1)
+    expect(pool.closeGenerationFor(ChannelClass.MEDIA)).toBe(1)
+  })
+
+  it('keeps the control fence as it is when only the media class closes', () => {
+    const pool = new ChannelPool()
+    const controlSignal = pool.closeSignalFor(ChannelClass.CONTROL)
+    const mediaSignal = pool.closeSignalFor(ChannelClass.MEDIA)
+
+    expect(pool.bumpCloseGeneration(undefined, ChannelClass.MEDIA)).toBe(1)
+
+    expect(mediaSignal.aborted).toBe(true)
+    expect(controlSignal.aborted).toBe(false)
+    expect(pool.closeGenerationFor(ChannelClass.CONTROL)).toBe(0)
+    expect(pool.closeSignalFor(ChannelClass.CONTROL)).toBe(controlSignal)
   })
 
   it('re-scans after close in getOrOpenChannel so a concurrent verified channel is reused', async () => {

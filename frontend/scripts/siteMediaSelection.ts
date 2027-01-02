@@ -58,6 +58,7 @@ export type ScreenshotGroup
     | 'launcher-view'
     | 'ssh-hosts'
     | 'browser-tab'
+    | 'computer-tab'
     | 'memory'
     | 'memory-proposals'
     | 'branch-review'
@@ -161,6 +162,13 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'browser-tab-agent-control',
     'browser-pick-popover',
   ],
+  'computer-tab': [
+    'computer-agent-control',
+    'computer-user-control',
+    'computer-pick-popover',
+    'computer-recording-player',
+    'computer-setup-card',
+  ],
   'memory': [
     'memory',
     'role-dialog',
@@ -237,6 +245,7 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'launcher-view': false,
   'ssh-hosts': false,
   'browser-tab': false,
+  'computer-tab': false,
   'memory': false,
   'memory-proposals': false,
   'branch-review': false,

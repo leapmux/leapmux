@@ -11,6 +11,7 @@ import {
   ZCODE_RECORD,
 } from '~/generated/contracts/zcode-protocol'
 import { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { asSentence } from '~/lib/asSentence'
 import { pickCounter, pickObject, pickString } from '~/lib/jsonPick'
 import { retryEntry } from '../../../model/notification'
 import { turnEndDivider, turnOutcomeOf } from '../../../turnEndLabel'
@@ -199,13 +200,6 @@ function withDetail(head: string, detail: string): string {
   return detail
     ? `${head} — ${detail}`
     : head
-}
-
-/** The text with a full stop at its end, unless it already ends a sentence. */
-function asSentence(text: string): string {
-  return /[.!?]$/.test(text)
-    ? text
-    : `${text}.`
 }
 
 /** The goal check's own row, from its lifecycle state and its verdict. */

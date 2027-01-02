@@ -522,6 +522,8 @@ describe('AddTunnelDialog key trust', () => {
 
     await vi.runOnlyPendingTimersAsync()
     expect(screen.getByTestId('tunnel-key-mismatch')).toHaveTextContent('The Hub reported a different Worker key.')
+    expect(screen.getByTestId('tunnel-key-check-copy')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Run in Terminal' })).toBeNull()
     expect(screen.getByTestId('tunnel-verify-key').closest('footer')).toContainElement(screen.getByTestId('tunnel-cancel'))
     expect(onCreated).not.toHaveBeenCalled()
     expect(screen.queryByTestId('tunnel-create')).not.toBeInTheDocument()

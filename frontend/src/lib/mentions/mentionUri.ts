@@ -1,5 +1,6 @@
 import type { MentionKind } from '~/generated/contracts/mentions'
 import { MENTION_ALLOWED_PARAMS, MENTION_KINDS, MENTION_MAX_LABEL_LENGTH, MENTION_MAX_URI_LENGTH, MENTION_NEUTRALIZED_LABEL_CHARS, MENTION_PARAM_SEPARATOR, MENTION_PATH_BEARING_KINDS, MENTION_SCHEME } from '~/generated/contracts/mentions'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { detectFlavor, toPosixSeparators } from '~/lib/paths'
 
 export type { MentionKind }
@@ -93,6 +94,30 @@ const utf8Encoder = new TextEncoder()
 
 export function isMentionKind(kind: string): kind is MentionKind {
   return VALID_KINDS.has(kind)
+}
+
+const TAB_MENTION_KINDS = ['agent', 'terminal', 'browser', 'computer', 'tab'] as const satisfies readonly MentionKind[]
+/** The kinds of a mention that points at a tab. */
+export type TabMentionKind = typeof TAB_MENTION_KINDS[number]
+
+export function isTabMentionKind(kind: MentionKind): kind is TabMentionKind {
+  return (TAB_MENTION_KINDS as readonly MentionKind[]).includes(kind)
+}
+
+/** The kind of a mention of a tab. `tab` is for the types that have no kind of their own. */
+export function tabMentionKind(type: TabType): TabMentionKind {
+  switch (type) {
+    case TabType.AGENT:
+      return 'agent'
+    case TabType.TERMINAL:
+      return 'terminal'
+    case TabType.BROWSER:
+      return 'browser'
+    case TabType.COMPUTER:
+      return 'computer'
+    default:
+      return 'tab'
+  }
 }
 
 export function isPathBearingMentionKind(kind: MentionKind): boolean {

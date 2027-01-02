@@ -8,12 +8,13 @@ import { Code } from '@connectrpc/connect'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
+import { workerAgent, workerComputer, workerGit, workerTerminal } from '~/api/workerRpc'
 import { usePreferences } from '~/context/PreferencesContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AccountStoreLevelSchema, AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
 import { AgentActivityState, AgentProvider, AgentStatus, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, DefaultPermission, LaunchDefaultSchema, LaunchDefaultsSchema, ListAgentsResponseSchema, ListAvailableProvidersResponseSchema, PermissionPresetKind, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerAvailabilitySchema, ComputerPolicyMode, ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import { GetGitFileStatusResponseSchema, GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { ListAvailableShellsResponseSchema, ListTerminalsResponseSchema, OpenTerminalRequestSchema, OpenTerminalResponseSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
@@ -53,11 +54,12 @@ async function waitForPromptEditor(): Promise<HTMLElement> {
   return el!
 }
 
+const workerOs = vi.hoisted(() => new Map<string, string>())
 vi.mock('~/stores/workerInfo.store', () => ({
   workerInfoStore: {
     fetchWorkerInfo: vi.fn(),
     workerInfo: vi.fn(),
-    getOs: () => '',
+    getOs: (id: string) => workerOs.get(id),
     getHomeDir: () => undefined,
     getName: (id: string) => id,
     getAppearance: () => null,
@@ -66,7 +68,10 @@ vi.mock('~/stores/workerInfo.store', () => ({
   resetOnlinePrefetch: vi.fn(),
 }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  workerOs.clear()
+})
 
 function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], parentTabId?: string, online = true, targetSeed?: Pick<NewTabTarget, 'workerId' | 'workingDir' | 'shellStartDir'> & { forkId?: string, initialPrompt?: string }, multiTile = false) {
   const [ready, setReady] = createSignal(true)
@@ -95,6 +100,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
   const repoGitStore = createRepoGitStore()
   const drafts = createDraftTabStore()
   const browser = vi.fn(async (_draft: DraftTab, _origin: TabCreationOrigin) => true)
+  const computer = vi.fn(async (_draft: DraftTab, _origin: TabCreationOrigin) => true)
   const launcher = useLauncher({
     metadata: stores.metadata,
     drafts,
@@ -107,6 +113,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
     retry: vi.fn(),
     creation: createTestTabCreation(stores),
     browser,
+    computer,
     selectWorkspace: vi.fn(),
     selectTab: vi.fn(),
     openChildFile,
@@ -173,6 +180,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
     drafts,
     closedTabs,
     browser,
+    computer,
     launcher,
     tileId,
     openChildFile,
@@ -938,6 +946,7 @@ describe('launcher lifetime', () => {
       retry: vi.fn(),
       creation: createTestTabCreation(stores),
       browser: vi.fn(async () => true),
+      computer: vi.fn(async () => true),
       selectWorkspace: vi.fn(),
       selectTab: vi.fn(),
       openChildFile: vi.fn(),
@@ -1135,6 +1144,91 @@ describe('launcher lifetime', () => {
     expect(drafts.selected(tileId)).toBe(next)
     expect(next.forms.browser.workingDir).toBe('/new')
   }))
+
+  describe('the Computer form', () => {
+    const openButton = () => screen.getByTestId('computer-launch-action')
+
+    it('offers the local command before a first Computer tab and drops it on Worker change', () => withTestLayoutBridge(async () => {
+      const enableCommand = 'leapmux daemon worker computer enable --data-dir /tmp/demo'
+      using _availability = vi.spyOn(workerComputer, 'getComputerAvailability').mockImplementation(async workerId => create(ComputerAvailabilitySchema, {
+        effectivePolicy: workerId === 'host' ? ComputerPolicyMode.OFF : ComputerPolicyMode.CONTROL,
+        enableCommand,
+      }))
+      setup('computer')
+      expect(await screen.findByTestId('computer-launch-enable')).toHaveTextContent(`${enableCommand} --mode control`)
+      pickMenuValue('computer-launch-worker', 'network')
+      await waitFor(() => expect(screen.queryByTestId('computer-launch-enable')).toBeNull())
+    }))
+
+    const modePill = (label: string) => screen.getByRole('radio', { name: label })
+
+    it('clears an inherited Worker that is offline and leaves the choice between several online Workers to the user', () => withTestLayoutBridge(async () => {
+      const { computer, draft } = setup('computer', true, [], undefined, true, { workerId: 'offline' })
+      await waitFor(() => expect(menuOptionLabels('computer-launch-worker')).toEqual(['host', 'network']))
+      expect(draft.forms.computer.workerId).toBe('')
+      expect(openButton()).toBeDisabled()
+      fireEvent.keyDown(screen.getByTestId('tab-launcher'), { key: 'Enter', ctrlKey: true })
+      expect(computer).not.toHaveBeenCalled()
+      expect(isDraftDirty(draft)).toBe(false)
+
+      pickMenuValue('computer-launch-worker', 'network')
+      expect(openButton()).toBeEnabled()
+      fireEvent.click(openButton())
+      expect(computer).toHaveBeenCalledOnce()
+      expect(computer.mock.calls[0]![0].forms.computer.workerId).toBe('network')
+    }))
+
+    it('keeps an offline Worker that a menu gave, and refuses to open on it', () => withTestLayoutBridge(async () => {
+      const { computer, draft } = setup('computer', true, [], undefined, true, { workerId: 'offline', workingDir: '/checkout' })
+      await waitFor(() => expect(openButton()).toBeDisabled())
+      expect(draft.forms.computer.workerId).toBe('offline')
+      fireEvent.click(openButton())
+      expect(computer).not.toHaveBeenCalled()
+    }))
+
+    it('selects the only online Worker', () => withTestLayoutBridge(async () => {
+      const { draft, setWorkers } = setup('computer', true, [], undefined, true, { workerId: '' })
+      expect(openButton()).toBeDisabled()
+      setWorkers([create(WorkerSchema, { id: 'network', online: true }), create(WorkerSchema, { id: 'offline', online: false })])
+      await waitFor(() => expect(openButton()).toBeEnabled())
+      expect(draft.forms.computer.workerId).toBe('network')
+    }))
+
+    it('opens the tab with Mod+Enter', () => withTestLayoutBridge(async () => {
+      const { computer } = setup('computer')
+      await waitFor(() => expect(openButton()).toBeEnabled())
+      fireEvent.keyDown(screen.getByTestId('tab-launcher'), { key: 'Enter', ctrlKey: true })
+      await waitFor(() => expect(computer).toHaveBeenCalledOnce())
+    }))
+
+    it('uses the default session mode of the operating system without a change of the draft', () => withTestLayoutBridge(async () => {
+      workerOs.set('host', 'linux')
+      workerOs.set('network', 'darwin')
+      const { draft } = setup('computer')
+      await waitFor(() => expect(modePill('Virtual')).toBeChecked())
+      expect(isDraftDirty(draft)).toBe(false)
+
+      pickMenuValue('computer-launch-worker', 'network')
+      expect(modePill('Physical')).toBeChecked()
+      expect(draft.forms.computer.mode).toBeUndefined()
+
+      fireEvent.click(modePill('Virtual'))
+      expect(draft.forms.computer.mode).toBe(ComputerSessionMode.VIRTUAL)
+      expect(isDraftDirty(draft)).toBe(true)
+    }))
+
+    it('salvages no draft for a session mode that the user selected before another launch', () => withTestLayoutBridge(async () => {
+      const { computer, browser, draft, launcher, onDraftClosed } = setup('computer')
+      await waitFor(() => expect(openButton()).toBeEnabled())
+      fireEvent.click(modePill('Virtual'))
+      launcher.changeMode(draft, 'browser')
+      fireEvent.click(await screen.findByRole('button', { name: 'Open' }))
+      await waitFor(() => expect(browser).toHaveBeenCalledOnce())
+      browser.mock.calls[0]![1].onObserved?.()
+      expect(onDraftClosed).not.toHaveBeenCalled()
+      expect(computer).not.toHaveBeenCalled()
+    }))
+  })
 
   it('formats the Agent send hint per platform and updates live with the enterKeyMode preference', () => withTestLayoutBridge(async () => {
     expect(formatLauncherSendHint(false, 'mac')).toBe('⌘⏎ to send · ⏎ for a new line')
@@ -1378,6 +1472,7 @@ describe('launcher lifetime', () => {
         ready: () => true,
         retry: vi.fn(),
         browser: vi.fn(async () => false),
+        computer: vi.fn(async () => false),
         selectWorkspace: vi.fn(),
         selectTab: vi.fn(),
         openChildFile: vi.fn(),
@@ -1691,6 +1786,7 @@ describe('launcher lifetime', () => {
       selectTab: vi.fn(),
       openChildFile: vi.fn(),
       browser: vi.fn(async () => true),
+      computer: vi.fn(async () => true),
     })
     render(withPreferences(() => (
       <TabLauncher
@@ -1999,6 +2095,7 @@ describe('launcher lifetime', () => {
       retry: vi.fn(),
       creation: createTestTabCreation(stores),
       browser: vi.fn(async () => true),
+      computer: vi.fn(async () => true),
       selectWorkspace: vi.fn(),
       selectTab: vi.fn(),
       openChildFile: vi.fn(),

@@ -2,6 +2,7 @@ import type { SetupNote, SetupShellStatus, SetupSkillDiff } from '~/generated/pr
 import type { CapabilityKey, SetupMachine } from '~/lib/devtoolsRepair'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
 import { Alert } from '~/components/common/Alert'
+import { CommandSnippet } from '~/components/common/CommandSnippet'
 import { WorkerRef } from '~/components/common/EntityRef'
 import { Spinner } from '~/components/common/Spinner'
 import { SetupCapabilityState, SetupCliCommandState, SetupNoteKind } from '~/generated/proto/leapmux/v1/setup_pb'
@@ -9,7 +10,6 @@ import { capabilityLabels, isReplacement, repairPlan, selectionKey, skillSummary
 import { formatErrorMessage, isAbortError } from '~/lib/errors'
 import { formatMachineOS } from '~/lib/machineOs'
 import { flavorFromOs, tildify } from '~/lib/paths'
-import { CommandSnippet } from './CommandSnippet'
 import * as styles from './Devtools.css'
 import { RepairButton, RepairTrigger } from './RepairButton'
 import { SetupDiffView } from './SetupDiffView'
@@ -62,6 +62,14 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
   })
 
   const status = () => props.machine.status
+  // A Desktop row omits `workerId` so it stays distinct from remote Worker routes,
+  // while its local Worker ID (Solo or local Distributed Worker) rides in
+  // `status.workerId` or the deduplicated local alias list.
+  const terminalWorkerId = () =>
+    props.machine.workerId
+    || props.machine.status?.workerId
+    || props.machine.localWorkerAliasIds?.[0]
+    || props.machine.aliasWorkerIds?.[0]
   function diffKey(note: SetupNote) {
     const machine = props.machine
     if (!note.canDiff || !note.skillName || !note.skillTarget || !note.path || !verifiedMachine(machine))
@@ -291,6 +299,7 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
       id={`setup-${props.machine.route}`}
       aria-label={`Details for ${props.machine.label}`}
       data-testid="devtools-detail"
+      data-command-context
     >
       <div class={styles.detailHeader}>
         <div class={styles.detailHeaderMain}>
@@ -326,6 +335,17 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
 
       <Show when={!props.machine.online}>
         <p class={styles.mutedState}>This Worker is offline. Bring it online to view or change its developer tools.</p>
+      </Show>
+
+      <Show when={verifiedMachine(props.machine)}>
+        <CommandSnippet
+          command="leapmux setup"
+          target={terminalWorkerId() ? { workerId: terminalWorkerId()!, title: 'Developer Tools' } : undefined}
+          onSettled={() => {
+            if (props.machine.online && !props.machine.loading)
+              props.onRefresh()
+          }}
+        />
       </Show>
 
       <Show when={status()}>

@@ -85,6 +85,17 @@ describe('resolveArtifactQuoteContext', () => {
     expect(context?.isCurrent()).toBe(false)
   })
 
+  it('keeps the origin of a desktop capture and no origin that it does not know', () => {
+    const surface = addArtifact('r4')
+    surface.dataset.artifactOriginKind = 'computer'
+    const text = addRow(surface, 'section 1')
+    const resolve = () => resolveArtifactQuoteContext([range(text, text)])
+    expect(resolve()).toMatchObject({ originKind: 'computer' })
+    expect(resolve()).not.toHaveProperty('originUrl')
+    surface.dataset.artifactOriginKind = 'constructor'
+    expect(resolve()).not.toHaveProperty('originKind')
+  })
+
   it('returns artifactId and elementId from data attributes and invalidates if elementId changes', () => {
     const surface = addArtifact('rev-4')
     surface.dataset.artifactId = 'art-99'

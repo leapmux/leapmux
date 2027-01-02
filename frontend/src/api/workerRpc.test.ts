@@ -4,14 +4,23 @@ import type { ChannelManagerOpts, ChannelTransport } from '~/lib/channel'
 import { create, getOption } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MLKEM_PUBLIC_KEY_SIZE, P521_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
+import {
+  MLKEM_PUBLIC_KEY_SIZE,
+  P521_PUBLIC_KEY_SIZE,
+  SLHDSA_PUBLIC_KEY_SIZE,
+  WS_CHANNEL_MEDIA_ROUTE,
+  WS_CHANNEL_ROUTE,
+  WS_SUBPROTOCOL_CHANNEL_MEDIA_RELAY,
+  WS_SUBPROTOCOL_CHANNEL_RELAY,
+} from '~/generated/contracts/wire'
 import { host, ServiceHost } from '~/generated/proto/leapmux/v1/access_pb'
 import { AgentInputProcessRecoverySchema, AgentProvider, WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { WorkerAutomationService } from '~/generated/proto/leapmux/v1/automation_pb'
 import { WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
-import { EncryptionMode, GetWorkerHandshakeParamsResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
+import { ChannelClass, EncryptionMode, GetWorkerHandshakeParamsResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { WorkerComputerService } from '~/generated/proto/leapmux/v1/computer_pb'
 import { WorkerDevelopmentService } from '~/generated/proto/leapmux/v1/development_pb'
 import { WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
 import { WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
@@ -468,13 +477,14 @@ function isService(value: unknown): value is DescService {
 
 describe('worker service clients', () => {
   async function clientsByService(): Promise<ReadonlyArray<[string, DescService, Record<string, unknown>]>> {
-    const { workerAgent, workerAgentInput, workerArtifact, workerAutomation, workerBrowser, workerDevelopment, workerFile, workerGit, workerMemory, workerNotificationChannel, workerPrivate, workerSearch, workerSshHost, workerSystem, workerTab, workerTerminal } = await import('./workerRpc')
+    const { workerAgent, workerAgentInput, workerArtifact, workerAutomation, workerBrowser, workerComputer, workerDevelopment, workerFile, workerGit, workerMemory, workerNotificationChannel, workerPrivate, workerSearch, workerSshHost, workerSystem, workerTab, workerTerminal } = await import('./workerRpc')
     return [
       ['workerAgent', WorkerAgentService, workerAgent],
       ['workerAgentInput', WorkerAgentInputService, workerAgentInput],
       ['workerArtifact', WorkerArtifactService, workerArtifact],
       ['workerAutomation', WorkerAutomationService, workerAutomation],
       ['workerBrowser', WorkerBrowserService, workerBrowser],
+      ['workerComputer', WorkerComputerService, workerComputer],
       ['workerDevelopment', WorkerDevelopmentService, workerDevelopment],
       ['workerFile', WorkerFileService, workerFile],
       ['workerGit', WorkerGitService, workerGit],
@@ -841,9 +851,34 @@ describe('BrowserChannelTransport createWebSocket', () => {
   it('returns a TauriRelayWebSocket under Tauri in distributed mode', async () => {
     await import('./workerRpc')
 
-    const socket = (seams.channelTransport as ChannelTransport).createWebSocket()
+    const socket = (seams.channelTransport as ChannelTransport).createWebSocket(ChannelClass.CONTROL)
 
     expect(socket).toBeInstanceOf(TauriRelayWebSocket)
+  })
+
+  it.each([
+    { channelClass: ChannelClass.CONTROL, route: WS_CHANNEL_ROUTE, subprotocol: WS_SUBPROTOCOL_CHANNEL_RELAY },
+    { channelClass: ChannelClass.MEDIA, route: WS_CHANNEL_MEDIA_ROUTE, subprotocol: WS_SUBPROTOCOL_CHANNEL_MEDIA_RELAY },
+  ] as const)('dials $route in a browser for the channel class $channelClass', async ({ channelClass, route, subprotocol }) => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+    const dialed: Array<{ url: string, protocols: string[] }> = []
+    vi.stubGlobal('WebSocket', class {
+      constructor(url: string, protocols: string[]) {
+        dialed.push({ url, protocols })
+      }
+    })
+    try {
+      await import('./workerRpc')
+
+      ;(seams.channelTransport as ChannelTransport).createWebSocket(channelClass)
+
+      expect(dialed).toHaveLength(1)
+      expect(new URL(dialed[0]!.url).pathname).toBe(route)
+      expect(dialed[0]!.protocols).toEqual([subprotocol])
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

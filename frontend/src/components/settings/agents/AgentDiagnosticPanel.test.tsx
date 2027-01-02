@@ -2,6 +2,7 @@ import type { AgentCheckEntry } from '~/lib/agentReadiness'
 import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CommandTerminalContext } from '~/context/CommandTerminalContext'
 import {
   AgentEnvironmentVariableSchema,
   AgentExecutableSchema,
@@ -50,6 +51,7 @@ describe('AgentDiagnosticPanel', () => {
         diagnostic: create(AgentProviderDiagnosticSchema, {
           provider: AgentProvider.CODEX,
           readiness: AgentProviderReadiness.SIGNED_OUT,
+          commands: ['codex'],
           hint: 'Open a terminal, run `codex`, and sign in.',
         }),
       }],
@@ -109,21 +111,26 @@ describe('AgentDiagnosticPanel', () => {
       }],
     ])
 
+    const checkAgent = vi.fn()
+    const open = vi.fn()
     render(() => (
-      <AgentDiagnosticPanel
-        workerName="build-box"
-        workerVersion="0.9.1"
-        workerOs="linux"
-        environment={create(AgentLaunchEnvironmentSchema, {
-          shell: '/usr/bin/zsh',
-          loginShell: true,
-          path: ['~/.local/bin', '/usr/bin'],
-        })}
-        diagnostics={diagnostics}
-        checking={false}
-        onCheckWorker={() => {}}
-        onCheckAgent={() => {}}
-      />
+      <CommandTerminalContext.Provider value={{ canOpen: () => true, open }}>
+        <AgentDiagnosticPanel
+          workerId="worker"
+          workerName="build-box"
+          workerVersion="0.9.1"
+          workerOs="linux"
+          environment={create(AgentLaunchEnvironmentSchema, {
+            shell: '/usr/bin/zsh',
+            loginShell: true,
+            path: ['~/.local/bin', '/usr/bin'],
+          })}
+          diagnostics={diagnostics}
+          checking={false}
+          onCheckWorker={() => {}}
+          onCheckAgent={checkAgent}
+        />
+      </CommandTerminalContext.Provider>
     ))
 
     expect(screen.getByText('Ready')).toBeTruthy()
@@ -144,6 +151,11 @@ describe('AgentDiagnosticPanel', () => {
 
     // Backticked command in hint renders as <code> without backticks, and fault alerts override Oat's flex layout so label, error, and stacked hint render inline/block as in the mockup.
     const codexRow = screen.getByTestId(`agent-diagnostic-row-${AgentProvider.CODEX}`)
+    fireEvent.click(within(codexRow).getByRole('button', { name: 'Run in Terminal' }))
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ workerId: 'worker' }), 'codex', expect.objectContaining({ onSettled: expect.any(Function) }))
+    // The sign-in beside a floating terminal checks this agent again once the terminal is done.
+    open.mock.calls[0]![2].onSettled()
+    expect(checkAgent).toHaveBeenCalledExactlyOnceWith(AgentProvider.CODEX)
     const codexAlert = within(codexRow).getByRole('alert')
     const codeEl = codexAlert.querySelector('code')
     expect(codeEl?.textContent).toBe('codex')

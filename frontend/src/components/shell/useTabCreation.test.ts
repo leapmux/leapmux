@@ -19,8 +19,10 @@ import { getLayoutBridge } from '~/lib/layout'
 import { getCachedSettingsLabel } from '~/lib/settingsLabelCache'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
+import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { tabKey } from '~/stores/tab.helpers'
 import { deferred, settle } from '~/test-support/async'
 import { installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createManualFrames } from '~/test-support/manualFrames'
@@ -2155,5 +2157,41 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
     expect(await s.coordinator.openAgent({ ...s.origin, select: false, request: { ...s.request, title: 'bg-tab' } })).toBe(true)
     expect(setActiveSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('activates a tab in an empty destination tile when persistence records it before the Worker replies', async () => {
+    const s = setup()
+    let floatingWindowStore!: ReturnType<typeof createFloatingWindowStore>
+    createRoot((dispose) => {
+      disposers.push(dispose)
+      floatingWindowStore = createFloatingWindowStore({
+        placement: s.layoutStore.placement,
+        getWorkspaceId: () => 'ws',
+        projection: s.projection,
+      })
+    })
+    const existing = s.publisher.publish(TabType.COMPUTER, 'comp-1', { workerId: 'worker', workspaceId: 'ws', tileId: s.harness.rootTileId })
+    const compTab = s.view.getById(TabType.COMPUTER, existing.tab!.tabId)!
+    s.selection.setActive(compTab)
+    s.layoutStore.setFocusedTile(s.harness.rootTileId, 'ws')
+
+    const createdWindow = floatingWindowStore.addWindow({ x: 0.4, y: 0.5, width: 0.5, height: 0.4 })!
+    const emptyTileId = createdWindow.tileId
+
+    mockOpenTerminal.mockImplementationOnce(() => {
+      const tabId = sentCreation('terminal').tabId
+      s.publisher.publish(TabType.TERMINAL, tabId, { workerId: 'worker', workspaceId: 'ws', tileId: emptyTileId })
+      // Mirror useTabPersistence backfilling activeByTile when the Hub layout arrives ahead of the RPC reply.
+      s.selection.restore('ws', null, { [emptyTileId]: tabKey({ type: TabType.TERMINAL, id: tabId }) })
+      return replyFor(s, 'terminal')
+    })
+
+    expect(await s.coordinator.openTerminal({
+      ...s.origin,
+      tileId: emptyTileId,
+      request: { title: 'Computer Setup', cols: 80, rows: 24 },
+    })).toBe(true)
+    expect(s.layoutStore.focusedTileIdFor('ws')).toBe(emptyTileId)
+    expect(s.selection.activeKeyForWorkspace('ws')).toBe(tabKey({ type: TabType.TERMINAL, id: sentCreation('terminal').tabId }))
   })
 })

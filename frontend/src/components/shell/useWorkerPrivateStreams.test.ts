@@ -10,7 +10,7 @@ import type { UserNotificationContent } from '~/lib/userNotification'
 import type { WorkerNotification, WorkerPrivateEventMeta, WorkerTabTunnel } from '~/lib/workerPrivateEvents'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal, on } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
 import { AccountStoreLevelSchema, AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
@@ -2445,33 +2445,36 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     })
   })
 
-  // The Worker gives a browser handoff notification the tab as its
-  // destination, and clears the notification when the handoff ends.
-  it('reveals the browser tab of a handoff notification, and dismisses the notification that the worker clears', async () => {
+  // A handoff opens the desktop or page, even when the sender is a known agent.
+  it.each([
+    [TabType.BROWSER, 'Browser'],
+    [TabType.COMPUTER, 'Computer'],
+  ] as const)('reveals the explicit tab of a %i handoff and clears the %s notification', async (type, label) => {
+    const noticeId = `${label}-handoff-b1-handoff-1`
     await createRoot(async (dispose) => {
       try {
         const s = mountTwoWorkers()
-        s.publisher.publish(TabType.BROWSER, 'b1', { workerId: 'w1' })
+        s.publisher.publish(type, 'b1', { workerId: 'w1' })
         await flush()
         s.streamOf('w1').onUserNotification({
-          id: 'browser-handoff-b1-handoff-1',
-          title: 'Claude Code handed you a browser tab',
+          id: noticeId,
+          title: `Claude Code handed you a ${label} tab`,
           body: 'Sign in, then hand the tab back.',
           sourceTabId: 'a1',
           destination: create(NotificationDestinationSchema, {
             target: {
               case: 'tab',
-              value: { tabId: 'b1', tabType: TabType.BROWSER },
+              value: { tabId: 'b1', tabType: type },
             },
           }),
         })
         const content = showUserNotification.mock.calls[0]?.[0] as UserNotificationContent | undefined
-        expect(content?.destination?.label).toBe('Open Browser')
+        expect(content?.destination?.label).toBe(`Open ${label}`)
         content?.destination?.run()
-        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1', type: TabType.BROWSER, workerId: 'w1' }))
+        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1', type, workerId: 'w1' }))
 
-        s.streamOf('w1').onUserNotificationCleared('browser-handoff-b1-handoff-1')
-        expect(dismissNotificationToast).toHaveBeenCalledExactlyOnceWith('browser-handoff-b1-handoff-1')
+        s.streamOf('w1').onUserNotificationCleared(noticeId)
+        expect(dismissNotificationToast).toHaveBeenCalledExactlyOnceWith(noticeId)
       }
       finally { dispose() }
     })
@@ -2592,6 +2595,83 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
       }
       finally { dispose() }
     })
+  })
+
+  // `leapmux computer open --focus` reveals the tab directly after its creation, which can beat the
+  // CRDT operation that adds the tab.
+  it('reveals a tab that arrives after the command, once', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        // The shell sets the cause of a history entry during the call of `revealTab`, and an effect of the
+        // history reads it. So the call must not run inside another effect, which delays that one.
+        const [active, setActive] = createSignal('')
+        let cause = 'visit'
+        const causes: string[] = []
+        createEffect(on(active, id => causes.push(`${id}:${cause}`), { defer: true }))
+        s.revealTab.mockImplementation((tab) => {
+          cause = 'external'
+          setActive(tab.id)
+          cause = 'visit'
+        })
+        await flush()
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'later' })
+        expect(s.revealTab).not.toHaveBeenCalled()
+        s.publisher.publish(TabType.TERMINAL, 'later', { workerId: 'w1' })
+        await flush()
+        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'later', workerId: 'w1' }))
+        expect(causes).toEqual(['later:external'])
+        s.publisher.publish(TabType.TERMINAL, 'other', { workerId: 'w1' })
+        await flush()
+        expect(s.revealTab).toHaveBeenCalledOnce()
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('reveals a late tab also when the load of the archive failed before', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers({ loadArchivedWorkspaceOfTab: () => Promise.reject(new Error('unavailable')) })
+        await flush()
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'later' })
+        await flush()
+        s.publisher.publish(TabType.TERMINAL, 'later', { workerId: 'w1' })
+        await flush()
+        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'later' }))
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('reveals no late tab after a newer reveal, after the time limit, or after the end of the shell', async () => {
+    vi.useFakeTimers()
+    try {
+      await createRoot(async (dispose) => {
+        const s = mountTwoWorkers()
+        await vi.advanceTimersByTimeAsync(0)
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'replaced' })
+        s.streamOf('w2').onTabRevealCommand({ tabId: 'a2' })
+        s.publisher.publish(TabType.TERMINAL, 'replaced', { workerId: 'w1' })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a2' }))
+
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'expired' })
+        await vi.advanceTimersByTimeAsync(5_000)
+        s.publisher.publish(TabType.TERMINAL, 'expired', { workerId: 'w1' })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(s.revealTab).toHaveBeenCalledOnce()
+
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'orphan' })
+        await vi.advanceTimersByTimeAsync(0)
+        dispose()
+        expect(vi.getTimerCount()).toBe(0)
+        expect(s.revealTab).toHaveBeenCalledOnce()
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   // The Hub sends no archived workspace to a client, so the tab arrives only after a load.

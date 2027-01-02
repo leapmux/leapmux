@@ -151,6 +151,8 @@ export const quakeClose = style({
 /** The terminal fills whatever the panel's chrome leaves. */
 export const quakeBody = style({
   position: 'relative',
+  // Keep xterm's scrollbar below the Hide button even when the scrollbar is visible.
+  isolation: 'isolate',
   flex: 1,
   minHeight: 0,
   minWidth: 0,

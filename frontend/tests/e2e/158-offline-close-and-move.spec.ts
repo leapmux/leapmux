@@ -1,6 +1,8 @@
 import { expect } from '@playwright/test'
 import { openAgentViaAPI } from './helpers/api'
-import { withCleanup } from './helpers/cleanup'
+import { finishCleanupInOrder, withCleanup } from './helpers/cleanup'
+import { mintInteractiveOAuthCLI } from './helpers/cli'
+import { computerCLI, openComputerTabViaUI, setWorkerComputerPolicy, startFakeComputerCompanion, waitForComputerFrame } from './helpers/computerTabs'
 import { dragSidebarLeafTo } from './helpers/drag'
 import { openLocalDraft } from './helpers/localDraft'
 import { nativeAgentsByIds } from './helpers/nativeScenario'
@@ -8,7 +10,7 @@ import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabbarLabels } from './helpers/tabLabels'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { clearRecordedToasts, expectToastRecorded } from './helpers/toast'
-import { expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeafIds, sidebarLeaves, tabById, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { expandSidebarSection, expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeafIds, sidebarLeaves, sidebarSectionHeader, tabById, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 import { ensureWorkerOnline, restartWorker, stopWorker, processTest as test, waitForWorkerOffline } from './process-control-fixtures'
 
@@ -141,5 +143,44 @@ test.describe('Offline close and cross-workspace move', () => {
         }, () => ensureWorkerOnline(separateHubWorker))
       })
     })
+  })
+
+  // A Worker that is offline cannot say whether an agent uses the desktop, so the close asks the user nothing.
+  test('closes a Computer tab with the worker offline, and the tab stays away after the reconnect', async ({ separateHubWorker, page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    const cli = await mintInteractiveOAuthCLI(separateHubWorker)
+    let stopCompanion = async () => {}
+    await withCleanup(async () => {
+      await setWorkerComputerPolicy(separateHubWorker, 'control')
+      stopCompanion = (await startFakeComputerCompanion(separateHubWorker, cli)).stop
+      const tabId = await openComputerTabViaUI(page)
+      await waitForComputerFrame(page, tabId)
+      const computerTabIds = async () => (await computerCLI(cli, ['list']) as { sessions: { tab_id: string }[] }).sessions.map(session => session.tab_id)
+      expect(await computerTabIds(), 'the Worker has the tab before it stops').toContain(tabId)
+
+      const workers = sidebarSectionHeader(page, 'workers')
+      await expandSidebarSection(workers)
+      await stopWorker(separateHubWorker)
+      await waitForWorkerOffline(separateHubWorker)
+      // Wait until the page knows it too, because this test is about a Worker that the page sees as offline.
+      await expect(workers.locator('[data-status="disconnected"]')).toBeVisible()
+      const tab = tabById(page, tabId)
+      await tab.getByTestId('tab-close').click()
+      await expect(tab).toHaveCount(0)
+
+      await restartWorker(separateHubWorker)
+      await expect(workers.locator('[data-status="connected"]')).toBeVisible()
+      // The Worker still has the row of the tab until its reconciler learns that the Hub closed it.
+      await retryUntilPass(async () => expect(await computerTabIds(), 'the Worker removes the closed tab').not.toContain(tabId))
+      await expect(tab).toHaveCount(0)
+      await page.reload()
+      await waitForWorkspaceReady(page)
+      await expectAgentTabCount(page, 1)
+      await expect(tab).toHaveCount(0)
+    }, () => finishCleanupInOrder([
+      () => stopCompanion(),
+      () => ensureWorkerOnline(separateHubWorker),
+      () => setWorkerComputerPolicy(separateHubWorker, 'off'),
+    ]))
   })
 })

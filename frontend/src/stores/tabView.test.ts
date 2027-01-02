@@ -10,6 +10,7 @@ import { createComputed, createEffect, createRoot, createSignal } from 'solid-js
 import { describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import { LayoutCommandSchema, NodeKind, SetTabAttentionModeCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TabAttentionKind, TabAttentionStateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -18,8 +19,8 @@ import { getLayoutBridge } from '~/lib/layout'
 import { addTestTab, installTestLayoutBridge, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores, projectionMemo } from '~/test-support/tabStores'
 import { createAgentActivityStore } from './agentActivity.store'
-import { tabKey } from './tab.helpers'
-import { createTabMetadataStore, liveTabIds } from './tabMetadata.store'
+import { tabDisplayLabel, tabKey } from './tab.helpers'
+import { createTabMetadataStore, liveTabIds, tabPayloadMetadata } from './tabMetadata.store'
 import { createTabStatusStore } from './tabStatus.store'
 import { createTabView } from './tabView'
 import { buildCloseTileCommand } from './tileOps'
@@ -127,6 +128,41 @@ function mountView() {
   })
   return { view, metadata }
 }
+
+describe('tabView title of a Computer tab', () => {
+  it('shows the title of the Worker, and until then the name of the Worker when this client knows it', () => {
+    withTestLayoutBridge((harness) => {
+      createRoot((dispose) => {
+        const [name, setName] = createSignal('')
+        const metadata = createTabMetadataStore()
+        const { state, projection } = projectionMemo()
+        const view = createTabView({ projection, state, metadata, statuses: createTabStatusStore(), workerName: id => id === 'w1' ? name() : '' })
+        addTestTab({ type: TabType.COMPUTER, id: 'c1', tileId: harness.rootTileId, position: 'a', workerId: 'w1' })
+        const title = () => tabDisplayLabel(view.getComputerTab('c1')!)
+        expect(title()).toBe('Computer')
+        setName('imac')
+        expect(title()).toBe('imac · Computer')
+        const fromWorker = (title: string) => metadata.patchPayload('c1', tabPayloadMetadata({
+          kind: 'computer',
+          workingDir: '',
+          workerId: 'w1',
+          mode: ComputerSessionMode.PHYSICAL,
+          displayId: '',
+          ownerTabId: '',
+          boundAgentId: '',
+          title,
+        }))
+        fromWorker('imac · Display 1')
+        expect(title()).toBe('imac · Display 1')
+        fromWorker('studio · Display 2')
+        expect(title()).toBe('studio · Display 2')
+        // The metadata goes away with the Worker. The last title stays, also when the name of the Worker is known.
+        expect(metadata.getCachedTitle('c1')).toBe('studio · Display 2')
+        dispose()
+      })
+    })
+  })
+})
 
 // The companion shells behind the quake panels. They exist on a worker but not
 // in the Hub layout, so they must be reachable by the terminal DATA path and by

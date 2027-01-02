@@ -57,6 +57,8 @@ function activity(row: AffectedTab) {
   }
   if (row.type === TabType.BROWSER)
     return row.live ? 'Browser · Open' : 'Browser · Saved'
+  if (row.type === TabType.COMPUTER)
+    return row.live ? 'Computer · Open' : 'Computer · Saved'
   if (row.type === TabType.ARTIFACT_GROUP)
     return 'Artifact group · Saved'
   if (row.type === TabType.SIDE_CHATS)
@@ -228,7 +230,7 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
                   </Show>
                 </section>
                 <div class={dialog.warning}>
-                  All work on this Worker will stop, including new work. Agents and shells will end. Browser sessions and tunnels will close. You may lose unsaved work.
+                  All work on this Worker will stop, including new work. Agents and shells will end. Browser and Computer sessions and tunnels will close. You may lose unsaved work.
                 </div>
                 <Show when={target()?.desktop}>
                   <strong>This turns off “Run local Worker on this device” for this Hub account. LeapMux Desktop locks saved SSH credentials.</strong>

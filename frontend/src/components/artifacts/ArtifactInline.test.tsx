@@ -1236,4 +1236,37 @@ describe('ArtifactInline floating table of contents', () => {
       globalThis.ResizeObserver = originalObserver
     }
   })
+
+  it('renders the computer provenance badge when publication carries computer provenance', () => {
+    render(() => (
+      <ArtifactInline
+        publication={{
+          ...publication,
+          artifactKind: ArtifactKind.IMAGE,
+          title: 'Desktop screenshot',
+          mediaType: 'image/png',
+          fileName: 'desktop.png',
+          inline: false,
+          provenance: {
+            kind: 'computer',
+            captureKind: 'screenshot',
+            tabId: 'cu-1',
+            displayId: 'display-1',
+            appName: 'Xcode',
+            windowTitle: 'Build Settings',
+            elementLabel: '',
+            capturedAtUnixMs: 1765110000000,
+            imageWidth: 1440,
+            imageHeight: 900,
+          },
+        }}
+        measure
+      />
+    ))
+
+    const card = screen.getByRole('region', { name: 'Desktop screenshot' })
+    expect(card).toHaveAttribute('data-artifact-origin-kind', 'computer')
+    expect(screen.getByTestId('artifact-inline-computer-provenance')).toHaveTextContent('Xcode')
+    expect(screen.queryByTestId('artifact-inline-browser-provenance')).toBeNull()
+  })
 })

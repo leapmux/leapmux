@@ -1,13 +1,14 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { BrowserActivityPanelProps } from './BrowserActivityPanel'
-import type { BrowserActivityEntrySchema, BrowserRecordingSchema } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserActivityEntrySchema } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { MediaRecordingSummarySchema } from '~/generated/proto/leapmux/v1/media_pb'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flush } from '~/test-support/async'
 
 type EntryInit = MessageInitShape<typeof BrowserActivityEntrySchema>
-type RecordingInit = MessageInitShape<typeof BrowserRecordingSchema>
+type RecordingInit = MessageInitShape<typeof MediaRecordingSummarySchema>
 
 const rpc = vi.hoisted(() => ({
   inspectBrowser: vi.fn(),
@@ -19,7 +20,7 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
-const { BrowserActivityPanel, formatClockTime } = await import('./BrowserActivityPanel')
+const { BrowserActivityPanel } = await import('./BrowserActivityPanel')
 const styles = await import('./BrowserPane.css')
 
 /** A local time on a fixed day, in unix ms, so a test reads the clock it states. */
@@ -86,14 +87,6 @@ function renderPanel(overrides: Partial<BrowserActivityPanelProps> = {}) {
   render(() => <BrowserActivityPanel {...props} activitySeq={activitySeq()} recordingId={recordingId()} />)
   return { props, setActivitySeq, setRecordingId }
 }
-
-describe('formatClockTime', () => {
-  it('states a time of day on a 24-hour clock, with two digits each', () => {
-    expect(formatClockTime(at(10, 42, 3))).toBe('10:42:03')
-    expect(formatClockTime(at(0, 5, 9))).toBe('00:05:09')
-    expect(formatClockTime(at(23, 59, 59))).toBe('23:59:59')
-  })
-})
 
 describe('BrowserActivityPanel', () => {
   it('reads the newest entries of the log when it opens, and lists them newest last', async () => {

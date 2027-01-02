@@ -275,9 +275,9 @@ export function leafMetaText(node: ArtifactGroupLeafNode, folder: string): strin
   if (!revision)
     return ''
   const age = formatArtifactAge(revision.createdAt)
-  const provenance = revision.provenance?.source
-  const dimensions = provenance?.case === 'browser' && provenance.value.imageWidth > 0 && provenance.value.imageHeight > 0
-    ? `${provenance.value.imageWidth}×${provenance.value.imageHeight}`
+  const capture = revision.provenance?.source.value
+  const dimensions = capture && capture.imageWidth > 0 && capture.imageHeight > 0
+    ? `${capture.imageWidth}×${capture.imageHeight}`
     : ''
   return [
     folder

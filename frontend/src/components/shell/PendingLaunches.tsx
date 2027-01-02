@@ -1,6 +1,8 @@
 import type { Launcher } from './useLauncher'
 import { createUniqueId, For, Show } from 'solid-js'
+import { assertNever } from '~/lib/assertNever'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { COMPUTER_SESSION_MODE_LABELS, computerSessionMode } from './computerLaunch'
 import * as styles from './TabLauncher.css'
 import { launchModeChoices } from './useLauncher'
 
@@ -22,14 +24,19 @@ export function PendingLaunches(props: { launcher: Launcher }) {
             const location = () => {
               if (draft.scratch)
                 return 'Scratch'
-              if (draft.mode === 'agent')
-                return draft.forms.agent.workingDir
-              if (draft.mode === 'terminal')
-                return draft.forms.terminal.workingDir
-              if (draft.mode === 'browser')
-                return draft.forms.browser.workingDir
-              return ''
+              switch (draft.mode) {
+                case 'agent':
+                case 'terminal':
+                case 'browser':
+                  return draft.forms[draft.mode].workingDir
+                case 'computer':
+                case 'file':
+                  return ''
+                default:
+                  return assertNever(draft.mode)
+              }
             }
+            const runsOnHost = () => draft.mode === 'browser' || draft.mode === 'computer'
             return (
               <div class={styles.pendingRow}>
                 <div class={styles.pendingDetails} id={targetId}>
@@ -38,7 +45,7 @@ export function PendingLaunches(props: { launcher: Launcher }) {
                   <Show when={draft.preparedWorker}>
                     {worker => (
                       <div>
-                        {`${draft.mode === 'browser'
+                        {`${runsOnHost()
                           ? 'Host Worker'
                           : 'Worker'}: ${workerLabel(worker())}`}
                       </div>
@@ -49,6 +56,9 @@ export function PendingLaunches(props: { launcher: Launcher }) {
                     <Show when={draft.forms.browser.networkWorkerId && draft.forms.browser.networkWorkerId !== draft.preparedWorker && draft.forms.browser.networkWorkerId}>
                       {network => <div>{`Network Worker: ${workerLabel(network())}`}</div>}
                     </Show>
+                  </Show>
+                  <Show when={draft.mode === 'computer'}>
+                    <div>{`Session mode: ${COMPUTER_SESSION_MODE_LABELS[computerSessionMode(draft.forms.computer)]}`}</div>
                   </Show>
                   <Show when={location()}>
                     {value => <div class={styles.path}>{value()}</div>}

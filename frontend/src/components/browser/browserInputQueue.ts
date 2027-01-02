@@ -30,6 +30,10 @@ export interface BrowserInputQueue {
   /**
    * The pane's stream answered again after a failure. A batch whose send
    * failed on the way is sent again, once, with its own seq.
+   *
+   * The stream runs on the media channel, and input on the control channel. When
+   * only the control channel fails, the stream stays open and this call never comes
+   * (see `isStreamOpen`).
    */
   streamReconnected: () => void
   /** Stop: nothing is sent after this. */
@@ -41,6 +45,8 @@ export interface BrowserInputQueueOptions {
   scheduleFrame?: (flush: () => void) => () => void
   /** A new viewer id. */
   newViewerId?: () => string
+  /** Whether the pane's stream is open. A failed batch then waits for no reconnect. */
+  isStreamOpen?: () => boolean
 }
 
 /**
@@ -86,6 +92,9 @@ function mergeWheelInput(previous: BrowserInputEvent | undefined, next: BrowserI
  *   already retries an Unavailable answer by itself, and a second retry here
  *   would only add load to a link that is down. If the stream reconnected
  *   while the batch was still on its way, the batch goes again at once.
+ * - While the stream stays open, no reconnect comes. The failed batch goes again
+ *   once at once, and then with each later event of the user. The Worker applies
+ *   each seq once, so a batch that arrived before its answer got lost is safe.
  * - A batch that the Worker refused is dropped, and the queue starts a new
  *   sequence under a new viewer id: the Worker holds a later seq for up to 2 s
  *   while it waits for an earlier one, and the refused seq never comes.
@@ -96,6 +105,7 @@ export function createBrowserInputQueue(
 ): BrowserInputQueue {
   const scheduleFrame = opts.scheduleFrame ?? scheduleDeferredFrame
   const newViewerId = opts.newViewerId ?? randomUUID
+  const isStreamOpen = opts.isStreamOpen ?? (() => false)
   let viewerId = newViewerId()
   let nextSeq = 1n
   let pending: BrowserInputEvent[] = []
@@ -107,7 +117,7 @@ export function createBrowserInputQueue(
   // The reconnects seen so far. A batch records the count at its send, so a
   // failure can tell whether the stream came back while the batch was away.
   let reconnects = 0
-  let inFlight: { batch: BrowserInputBatch, sentAt: number, failed: boolean } | undefined
+  let inFlight: { batch: BrowserInputBatch, sentAt: number, failed: boolean, resent: boolean } | undefined
 
   function sendInFlight() {
     const flight = inFlight
@@ -145,8 +155,13 @@ export function createBrowserInputQueue(
         flight.failed = true
         // The stream came back while this batch was on its way, so the
         // reconnect that would resend it already happened.
-        if (flight.sentAt !== reconnects)
+        if (flight.sentAt !== reconnects) {
           sendInFlight()
+        }
+        else if (isStreamOpen() && !flight.resent) {
+          flight.resent = true
+          sendInFlight()
+        }
       },
     )
   }
@@ -154,12 +169,19 @@ export function createBrowserInputQueue(
   function flush() {
     frameScheduled = false
     cancelFrame = undefined
-    if (disposed || inFlight || pending.length === 0)
+    if (disposed)
+      return
+    if (inFlight?.failed && isStreamOpen()) {
+      sendInFlight()
+      return
+    }
+    if (inFlight || pending.length === 0)
       return
     inFlight = {
       batch: { viewerId, seq: nextSeq, events: pending },
       sentAt: reconnects,
       failed: false,
+      resent: false,
     }
     nextSeq += 1n
     pending = []
@@ -178,7 +200,7 @@ export function createBrowserInputQueue(
         pending[pending.length - 1] = replacement
       else
         pending.push(event)
-      if (frameScheduled || inFlight)
+      if (frameScheduled || (inFlight && !inFlight.failed))
         return
       frameScheduled = true
       const cancel = scheduleFrame(flush)

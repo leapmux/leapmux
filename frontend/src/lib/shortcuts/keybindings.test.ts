@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerCommand, resetCommands } from './commands'
 import { resetContext, setContext } from './context'
 import { WORKSPACE_KEYBINDINGS } from './defaults'
-import { activateBindings, getBindingsForCommand, groupBindings, isCommandAvailable, keyPressMatches, mergeKeybindings, resolve, slotKeybindings, suspendBindings, unbindAll, withCommandKeys } from './keybindings'
+import { activateBindings, bindingsSuspended, getBindingsForCommand, groupBindings, isCommandAvailable, keyPressMatches, mergeKeybindings, resolve, slotKeybindings, suspendBindings, unbindAll, withCommandKeys } from './keybindings'
 
 afterEach(() => {
   resetContext()
@@ -614,6 +614,29 @@ describe('suspendBindings', () => {
     resumeSecond()
     pressF9()
     expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('suspends only while the condition of the suspension holds', () => {
+    const handler = vi.fn()
+    registerCommand({ id: 'test.suspended', title: 'Test', handler })
+    activateBindings([
+      { key: 'F9', command: 'test.suspended' },
+    ], 'workspace')
+    const pressF9 = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', code: 'F9' }))
+    let capturing = true
+    const resume = suspendBindings(() => capturing)
+    expect(bindingsSuspended()).toBe(true)
+    pressF9()
+    expect(handler).not.toHaveBeenCalled()
+
+    capturing = false
+    expect(bindingsSuspended()).toBe(false)
+    pressF9()
+    expect(handler).toHaveBeenCalledTimes(1)
+
+    capturing = true
+    resume()
+    expect(bindingsSuspended()).toBe(false)
   })
 })
 

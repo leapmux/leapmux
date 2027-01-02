@@ -7,7 +7,7 @@
  * Extracted from ChannelManager so inbound dispatch and open/verify ordering
  * can evolve independently. See https://github.com/leapmux/leapmux/issues/292.
  */
-import type { ChannelOpenMode, ChannelOpenScope, ChannelPool, PooledChannel } from './channelPool'
+import type { ChannelOpenMode, ChannelOpenScope, ChannelPool, ChannelRelayClass, PooledChannel } from './channelPool'
 import type { ChannelRelay } from './channelRelay'
 import type { RpcChannel } from './channelRpc'
 import type { FinishHandshakeParams, SessionHandshake } from './channelSessionClient'
@@ -27,7 +27,7 @@ import { validateWorkerHandshakeMode } from './workerKeyBundle'
 /** Transport slice the open path needs (matches ChannelTransport). */
 export interface ChannelOpenTransport {
   getWorkerHandshakeParams: (workerId: string, signal?: AbortSignal) => Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }>
-  openChannel: (workerId: string, handshakePayload: Uint8Array) => Promise<{ channelId: string, handshakePayload: Uint8Array, userId: string, maxMessageSize?: number }>
+  openChannel: (workerId: string, handshakePayload: Uint8Array, channelClass: ChannelRelayClass) => Promise<{ channelId: string, handshakePayload: Uint8Array, userId: string, maxMessageSize?: number }>
   closeChannel: (channelId: string) => Promise<void>
 }
 
@@ -70,7 +70,8 @@ export interface ChannelOpenDeps<T extends OpeningChannel> {
   transport: ChannelOpenTransport
   keyPins: KeyPinStore
   session: ChannelOpenSession
-  relay: Pick<ChannelRelay, 'ensureWebSocket'>
+  /** The relay of each channel class. An open dials only the relay of its own class. */
+  relays: Record<ChannelRelayClass, Pick<ChannelRelay, 'ensureWebSocket'>>
   pool: ChannelPool<T>
   testPayloadBudget?: number
   testReassembledCeiling?: number
@@ -158,11 +159,12 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
     }
     try {
       scope.assertCurrent()
+      const { channelClass } = channelScope
       // Observe failure immediately, but always collect the Hub reply. Even a
       // late registration needs rollback when the shared relay failed first.
-      const dial = this.deps.relay.ensureWebSocket()
+      const dial = this.deps.relays[channelClass].ensureWebSocket()
       void dial.ready.catch(() => {})
-      const result = await this.deps.transport.openChannel(workerId, handshake.message1)
+      const result = await this.deps.transport.openChannel(workerId, handshake.message1, channelClass)
       const channelId = result.channelId
 
       // From here on the Hub has REGISTERED a channel and the Worker holds a live Noise
@@ -242,6 +244,7 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
           workerId,
           userId: result.userId,
           scope: channelScope,
+          channelClass,
           retirement,
           closeOnHub,
           publicKeyHex: pin.publicKeyHex,

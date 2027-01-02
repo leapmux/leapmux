@@ -20,6 +20,7 @@ const componentsRoot = join(srcRoot, 'components')
  */
 const ALLOWED_HAND_ROLLED_STYLES: ReadonlyMap<string, string> = new Map([
   ['components/chat/AttachmentStrip.css.ts: pill', 'interactive removable attachment chip with remove button'],
+  ['components/computer/ComputerPane.css.ts: shortcutGrabPill', 'notice over the desktop picture with a Release button'],
   ['components/desktop/ceremonyPage.css.ts: hubPill', 'full-width desktop ceremony URL callout with icon'],
   ['components/review/DraftsTriggerPill.css.ts: countBadge', 'compact counter inside interactive toolbar trigger pill'],
   ['components/shell/LauncherContextBar.css.ts: dirPill', 'interactive directory picker chip button'],

@@ -3,7 +3,8 @@ import type { BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
 import { create } from '@bufbuild/protobuf'
 import { batch, createEffect, createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { BrowserController, BrowserFrameSchema, BrowserSessionStatus, BrowserStateSchema } from '~/generated/proto/leapmux/v1/browser_pb'
+import { BrowserController, BrowserMediaFrameSchema, BrowserSessionStatus, BrowserStateSchema } from '~/generated/proto/leapmux/v1/browser_pb'
+import { MediaCodec } from '~/generated/proto/leapmux/v1/media_pb'
 import { browserFrameInfo, createBrowserStore } from './browser.store'
 
 function state(overrides: MessageInitShape<typeof BrowserStateSchema> = {}): BrowserState {
@@ -47,10 +48,19 @@ describe('createBrowserStore', () => {
   })
 
   it('extracts a frame\'s metadata and never its bytes', () => {
-    const frame = create(BrowserFrameSchema, {
-      seq: 3n,
+    const frame = create(BrowserMediaFrameSchema, {
       pageId: 'p1',
-      jpeg: new Uint8Array([1, 2, 3]),
+      packet: {
+        packet: {
+          case: 'video',
+          value: {
+            seq: 3n,
+            codec: MediaCodec.JPEG,
+            keyframe: true,
+            data: new Uint8Array([1, 2, 3]),
+          },
+        },
+      },
       deviceWidth: 1280,
       deviceHeight: 800,
       pageScaleFactor: 1,
@@ -66,7 +76,7 @@ describe('createBrowserStore', () => {
       scrollOffsetX: 0,
       scrollOffsetY: 0,
     })
-    expect(info).not.toHaveProperty('jpeg')
+    expect(info).not.toHaveProperty('packet')
   })
 
   it('notifies a reader that asked before the first state arrived', () => {

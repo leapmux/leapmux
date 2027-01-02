@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import Globe from 'lucide-solid/icons/globe'
+import Monitor from 'lucide-solid/icons/monitor'
 import { createMemo, For, Show } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
@@ -37,6 +38,10 @@ export interface NewTabMenuItemsProps {
    */
   onNewBrowser: () => void
   /**
+   * Open the Computer launcher for this Worker and location.
+   */
+  onNewComputer: () => void
+  /**
    * The target Worker's browser availability. The Browser item is disabled when it reports that the
    * Worker cannot run one, or that `--browser-enabled` turns them off. Absent
    * while the info has not arrived, which leaves the item enabled: the tab
@@ -44,7 +49,7 @@ export interface NewTabMenuItemsProps {
    */
   browserInfo?: WorkerBrowserInfo | undefined
   /**
-   * Show the app-level keyboard-shortcut hints on the two launcher items.
+   * Show the app-level keyboard-shortcut hints on the items that open a launcher.
    *
    * True only where the items act on the CURRENT tab context, which is what
    * those shortcuts do. A branch row's menu acts on that branch instead, so a
@@ -107,7 +112,7 @@ export function resolveBrowserMenuInfo(
 }
 
 /**
- * The `Agents`, `Terminals` and `Browser` sections of a new-tab menu.
+ * The `Agents`, `Terminals`, `Browser` and `Computer` sections of a new-tab menu.
  *
  * Three menus render this:
  * - The tab bar's `+` / overflow menu, which opens a tab at the current tab's
@@ -215,10 +220,32 @@ export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
         data-testid="menu-new-browser"
         onClick={() => props.onNewBrowser()}
       >
-        <span class={styles.browserItem}>
-          <Icon icon={Globe} size="sm" />
-          Browser
-        </span>
+        <DropdownMenuItemContent
+          label={(
+            <span class={styles.browserItem}>
+              <Icon icon={Globe} size="sm" />
+              Browser
+            </span>
+          )}
+          {...detailProps('app.configureBrowserTab')}
+        />
+      </DisabledReasonMenuItem>
+      <hr />
+      <li class={menuSectionHeader}>Computer</li>
+      <DisabledReasonMenuItem
+        reason={props.disabledReason}
+        data-testid="menu-new-computer"
+        onClick={() => props.onNewComputer()}
+      >
+        <DropdownMenuItemContent
+          label={(
+            <span class={styles.browserItem}>
+              <Icon icon={Monitor} size="sm" />
+              Computer
+            </span>
+          )}
+          {...detailProps('app.configureComputerTab')}
+        />
       </DisabledReasonMenuItem>
     </>
   )

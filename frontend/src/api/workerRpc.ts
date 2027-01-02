@@ -13,18 +13,25 @@ import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import type { WatchEventsRequestSchema, WatchEventsResponse } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { WorkerKeyPinRecord } from '~/lib/browserStorage'
 import type { ChannelSocket, ChannelTransport, WorkerKeyBundle } from '~/lib/channel'
+import type { ChannelRelayClass } from '~/lib/channelPool'
 import type { KeyPinConfirmFn, WorkerKeyPinSnapshot } from '~/lib/keyPinStore'
 import { Code, createClient } from '@connectrpc/connect'
 import { isTauriApp } from '~/api/platformBridge'
 import { bufferStreamHandle } from '~/api/streamBuffer'
 import { TauriRelayWebSocket } from '~/api/tauriRelaySocket'
 import { apiLoadingTimeoutMs, channelTransport } from '~/api/transport'
-import { WS_CHANNEL_ROUTE, WS_SUBPROTOCOL_CHANNEL_RELAY } from '~/generated/contracts/wire'
+import {
+  WS_CHANNEL_MEDIA_ROUTE,
+  WS_CHANNEL_ROUTE,
+  WS_SUBPROTOCOL_CHANNEL_MEDIA_RELAY,
+  WS_SUBPROTOCOL_CHANNEL_RELAY,
+} from '~/generated/contracts/wire'
 import { WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { WorkerAutomationService } from '~/generated/proto/leapmux/v1/automation_pb'
 import { WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
-import { ChannelService } from '~/generated/proto/leapmux/v1/channel_pb'
+import { ChannelClass, ChannelService } from '~/generated/proto/leapmux/v1/channel_pb'
+import { WorkerComputerService } from '~/generated/proto/leapmux/v1/computer_pb'
 import { WorkerDevelopmentService } from '~/generated/proto/leapmux/v1/development_pb'
 import { WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
 import { WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
@@ -88,8 +95,12 @@ class BrowserChannelTransport implements ChannelTransport {
     }
   }
 
-  async openChannel(workerId: string, handshakePayload: Uint8Array): Promise<{ channelId: string, handshakePayload: Uint8Array, userId: string, maxMessageSize: number }> {
-    const resp = await channelRpcClient.openChannel({ workerId, handshakePayload })
+  async openChannel(
+    workerId: string,
+    handshakePayload: Uint8Array,
+    channelClass: ChannelRelayClass,
+  ): Promise<{ channelId: string, handshakePayload: Uint8Array, userId: string, maxMessageSize: number }> {
+    const resp = await channelRpcClient.openChannel({ workerId, handshakePayload, channelClass })
     return {
       channelId: resp.channelId,
       handshakePayload: resp.handshakePayload,
@@ -102,16 +113,19 @@ class BrowserChannelTransport implements ChannelTransport {
     await channelRpcClient.closeChannel({ channelId })
   }
 
-  createWebSocket(): ChannelSocket {
+  createWebSocket(channelClass: ChannelRelayClass): ChannelSocket {
     if (isTauriApp()) {
-      return new TauriRelayWebSocket()
+      return new TauriRelayWebSocket(channelClass)
     }
 
     const wsProtocol = window.location.protocol === 'https:'
       ? 'wss:'
       : 'ws:'
-    const wsUrl = `${wsProtocol}//${window.location.host}${WS_CHANNEL_ROUTE}`
-    const ws = new WebSocket(wsUrl, [WS_SUBPROTOCOL_CHANNEL_RELAY])
+    const isMedia = channelClass === ChannelClass.MEDIA
+    const route = isMedia ? WS_CHANNEL_MEDIA_ROUTE : WS_CHANNEL_ROUTE
+    const subprotocol = isMedia ? WS_SUBPROTOCOL_CHANNEL_MEDIA_RELAY : WS_SUBPROTOCOL_CHANNEL_RELAY
+    const wsUrl = `${wsProtocol}//${window.location.host}${route}`
+    const ws = new WebSocket(wsUrl, [subprotocol])
     ws.binaryType = 'arraybuffer'
     return ws
   }
@@ -447,6 +461,14 @@ export const workerAgentInput = createWorkerServiceClient(WorkerAgentInputServic
  * client carries the unary methods.
  */
 export const workerBrowser = createWorkerServiceClient(WorkerBrowserService)
+
+/**
+ * Computer Use sessions on a Worker: visible opt-in desktop sessions, human
+ * handback, input dispatch, picker, Private Entry, recordings, and policy.
+ * The live video stream (`WatchComputer`) opens through the media channel; this
+ * client carries the unary methods.
+ */
+export const workerComputer = createWorkerServiceClient(WorkerComputerService)
 
 /**
  * The Automations that a Worker stores and runs. Only this Worker has them, so each call goes to the machine

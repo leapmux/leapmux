@@ -2,6 +2,7 @@ import type { Platform } from '~/lib/shortcuts/types'
 import type { LaunchMode } from '~/stores/draftTabs.store'
 import FileText from 'lucide-solid/icons/file-text'
 import Globe from 'lucide-solid/icons/globe'
+import Monitor from 'lucide-solid/icons/monitor'
 import Sparkles from 'lucide-solid/icons/sparkles'
 import Terminal from 'lucide-solid/icons/terminal'
 import { createEffect, onCleanup } from 'solid-js'
@@ -18,6 +19,7 @@ export const LAUNCH_MODE_ICONS = {
   agent: Sparkles,
   terminal: Terminal,
   browser: Globe,
+  computer: Monitor,
   file: FileText,
 } as const satisfies Record<LaunchMode, typeof Sparkles>
 

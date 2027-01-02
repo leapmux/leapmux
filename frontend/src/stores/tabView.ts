@@ -1,5 +1,5 @@
 import type { AgentActivityStore } from './agentActivity.store'
-import type { AgentTab, ArtifactGroupTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, SideChatsTab, Tab, TerminalTab, UsageTab } from './tab.types'
+import type { AgentTab, ArtifactGroupTab, ArtifactsTab, ArtifactTab, BrowserTab, ComputerTab, FileTab, ImageTab, SideChatsTab, Tab, TerminalTab, UsageTab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
 import type { TabAttentionSurfacePolicy } from '~/lib/attentionPolicy'
@@ -54,6 +54,8 @@ export interface CreateTabViewOpts {
   state: () => LayoutState | null
   metadata: TabMetadataStore
   isWorkerOnline?: (workerId: string) => boolean
+  /** The name of a Worker, or an empty string while this client does not know it. */
+  workerName?: (workerId: string) => string
   /**
    * The status each tab shows beside its title. Its own store rather than a
    * metadata field, because a status can arrive before its tab does; see
@@ -658,6 +660,22 @@ export function createTabView(opts: CreateTabViewOpts) {
           profileId: m.browserProfileId,
           offline: m.browserOffline === true,
         } satisfies Complete<BrowserTab>
+      case TabType.COMPUTER: {
+        // The Worker makes the title. This one shows until its first event, and for a
+        // Worker that was offline since this client knows the tab.
+        const workerName = base.title || base.cachedTitle
+          ? ''
+          : opts.workerName?.(r.workerId)
+        return {
+          ...base,
+          type: TabType.COMPUTER,
+          cachedTitle: workerName ? `${workerName} · Computer` : base.cachedTitle,
+          mode: m.computerMode,
+          displayId: m.computerDisplayId,
+          ownerTabId: m.computerOwnerTabId,
+          boundAgentId: m.computerBoundAgentId,
+        } satisfies Complete<ComputerTab>
+      }
       case TabType.UNSPECIFIED:
         // Unreachable through a valid record: `tabcreation.Validate` on the Hub
         // refuses a tab whose type is UNSPECIFIED, and the Hub's CHECK stores
@@ -936,6 +954,12 @@ export function createTabView(opts: CreateTabViewOpts) {
     getBrowserTab(id: string): BrowserTab | undefined {
       const t = byKey().get(tabKey({ type: TabType.BROWSER, id }))
       return t && t.type === TabType.BROWSER
+        ? t
+        : undefined
+    },
+    getComputerTab(id: string): ComputerTab | undefined {
+      const t = byKey().get(tabKey({ type: TabType.COMPUTER, id }))
+      return t && t.type === TabType.COMPUTER
         ? t
         : undefined
     },

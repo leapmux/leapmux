@@ -4,6 +4,7 @@ import type { ManagedSshHost } from '~/api/sshHosts'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
 import type { BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { BuildInfo } from '~/generated/proto/leapmux/v1/build_info_pb'
+import type { ComputerState } from '~/generated/proto/leapmux/v1/computer_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { GetWorkerSystemInfoResponse, ReviewWorkerLifecycleResponse, SshWorkerLifecycleTarget } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import type { LocalWorkerController } from '~/hooks/createLocalWorkerController'
@@ -22,6 +23,7 @@ import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/ag
 import { BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
 import { BuildInfoSchema } from '~/generated/proto/leapmux/v1/build_info_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerSessionStatus } from '~/generated/proto/leapmux/v1/computer_pb'
 import { SshBinarySource, SshErrorCode, SshHostConfigSchema, SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerLifecycleAction as Action, WorkerLaunchKind as Kind, WorkerLifecycleOutcome as Outcome, SshWorkerLifecycleTargetSchema } from '~/generated/proto/leapmux/v1/worker_system_pb'
@@ -51,6 +53,7 @@ interface Dependencies {
   localId: () => string | undefined
   tabs: () => readonly Tab[]
   browserSession: (tabId: string) => BrowserState | undefined
+  computerSession: (tabId: string) => ComputerState | undefined
   layoutState: () => Pick<LayoutState, 'tabs'> | null | undefined
   renderedTabs: () => readonly RenderedTab[]
   tabLabel: (tab: Tab) => string
@@ -227,6 +230,38 @@ function sameHost(ssh: SshRoute, entry: ManagedSshHost | undefined) {
     && equals(SshHostConfigSchema, host.config, target.config)
 }
 
+/** Whether this client knows that a process or a session of a tab runs. A receipt that omits such a tab is out of date. */
+function sessionRuns(deps: Dependencies, type: TabType, tabId: string, tab: Tab | undefined): boolean {
+  switch (type) {
+    case TabType.AGENT:
+      return tab?.type === TabType.AGENT && tab.agentStatus === AgentStatus.ACTIVE
+    case TabType.TERMINAL:
+      return tab?.type === TabType.TERMINAL && tab.status === TerminalStatus.READY
+    case TabType.BROWSER: {
+      const status = deps.browserSession(tabId)?.status
+      return status === BrowserSessionStatus.READY || status === BrowserSessionStatus.STARTING
+    }
+    case TabType.COMPUTER: {
+      const status = deps.computerSession(tabId)?.status
+      return status === ComputerSessionStatus.ACTIVE || status === ComputerSessionStatus.READY
+    }
+    case TabType.UNSPECIFIED:
+    case TabType.FILE:
+    case TabType.IMAGE:
+    case TabType.ARTIFACT:
+    case TabType.ARTIFACT_GROUP:
+    case TabType.ARTIFACTS:
+    case TabType.USAGE:
+    case TabType.SIDE_CHATS:
+    case TabType.MEMORY:
+    case TabType.AUTOMATION:
+    case TabType.PREVIOUS_ATTEMPT:
+    case TabType.OVERVIEW:
+    case TabType.SEARCH:
+      return false
+  }
+}
+
 function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleResponse): AffectedTab[] {
   const titles = new Map(deps.workspaces().map(ws => [ws.id, ws.title]))
   const local = new Map(deps.tabs().filter(tab => tab.workerId === id).map(tab => [tab.id, tab]))
@@ -260,6 +295,12 @@ function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleRe
       ? deps.browserSession(tabId)
       : undefined
     const browserTab = tab?.type === TabType.BROWSER
+      ? tab
+      : undefined
+    const computer = type === TabType.COMPUTER
+      ? deps.computerSession(tabId)
+      : undefined
+    const computerTab = tab?.type === TabType.COMPUTER
       ? tab
       : undefined
     const workspaceId = tab?.workspaceId ?? ''
@@ -300,6 +341,13 @@ function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleRe
           browserTab.offline,
         ],
         browser && [browser.status, browser.restartId],
+        computerTab && [
+          computerTab.mode,
+          computerTab.displayId,
+          computerTab.ownerTabId,
+          computerTab.boundAgentId,
+        ],
+        computer && [computer.status, computer.sessionGeneration.toString()],
       ]),
       live: row.live,
       activity: row.activity,
@@ -307,25 +355,19 @@ function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleRe
       processes: row.terminalProcesses,
     }
   })
-  const placedBrowsers = new Set<string>()
+  const placed = new Map<string, { type: TabType, tabId: string }>()
+  const place = (type: TabType, tabId: string) => placed.set(`${type}:${tabId}`, { type, tabId })
   for (const row of [
     ...rendered.values(),
     ...Object.values(layout ?? {}),
   ]) {
-    if (row.workerId === id && row.tabType === TabType.BROWSER)
-      placedBrowsers.add(row.tabId)
+    if (row.workerId === id)
+      place(row.tabType, row.tabId)
   }
-  for (const tab of local.values()) {
-    if (tab.type === TabType.BROWSER)
-      placedBrowsers.add(tab.id)
-    if (!seen.has(`${tab.type}:${tab.id}`) && ((tab.type === TabType.AGENT && tab.agentStatus === AgentStatus.ACTIVE)
-      || (tab.type === TabType.TERMINAL && tab.status === TerminalStatus.READY))) {
-      throw new Error(changed)
-    }
-  }
-  for (const tabId of placedBrowsers) {
-    const status = deps.browserSession(tabId)?.status
-    if (!seen.has(`${TabType.BROWSER}:${tabId}`) && (status === BrowserSessionStatus.READY || status === BrowserSessionStatus.STARTING))
+  for (const tab of local.values())
+    place(tab.type, tab.id)
+  for (const [key, { type, tabId }] of placed) {
+    if (!seen.has(key) && sessionRuns(deps, type, tabId, local.get(tabId)))
       throw new Error(changed)
   }
   return rows.sort((a, b) => a.workspace.localeCompare(b.workspace) || a.workspaceId.localeCompare(b.workspaceId) || a.key.localeCompare(b.key))

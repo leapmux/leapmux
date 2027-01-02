@@ -808,6 +808,7 @@ export function tabTypeDisplayLabel(type: TabType): string | undefined {
     case TabType.FILE: return 'File'
     case TabType.IMAGE: return 'Image'
     case TabType.BROWSER: return 'Browser'
+    case TabType.COMPUTER: return 'Computer'
     case TabType.ARTIFACT: return 'Artifact'
     case TabType.ARTIFACT_GROUP: return 'Artifact Group'
     case TabType.ARTIFACTS: return 'Artifacts Library'

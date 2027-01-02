@@ -25,13 +25,14 @@ import { refreshDialogFileTree, refreshFileTree, toggleHiddenFiles } from '~/lib
 import { PICKER_COMMANDS, registerCommand } from '~/lib/shortcuts/commands'
 import { getContext, registerLazyContext, setContext, unregisterLazyContext } from '~/lib/shortcuts/context'
 import { createModifierDoubleTap } from '~/lib/shortcuts/doubleTapShift'
-import { activateBindings, slotKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { activateBindings, bindingsSuspended, slotKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { syncMacMenuAccelerator } from '~/lib/shortcuts/tauriAccelerator'
 import { isTypingContext } from '~/lib/textInputBehavior'
 import { NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
 import { BROWSER_PANE_ATTRIBUTE, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { getActiveChatPanel, getFocusedChatPanel } from '~/stores/focusedChatPanel.store'
+import { COMPUTER_PANE_ATTRIBUTE, getFocusedComputerPane } from '~/stores/focusedComputerPane.store'
 import { quakeKeyForTab } from '~/stores/quakeTerminal.store'
 import { tabKey } from '~/stores/tab.helpers'
 
@@ -50,6 +51,7 @@ export interface UseShortcutsProps {
   openAgentDraft: (target: NewTabTarget) => void
   openTerminalDraft: (target: NewTabTarget) => void
   openBrowserDraft: (target: NewTabTarget) => void
+  openComputerDraft: (target: NewTabTarget) => void
   startWorkspace: (args?: StartWorkspaceArgs) => void
   hasActiveWorkspace: Accessor<boolean>
   toggleFloatingTab: () => void
@@ -139,6 +141,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
     openAgentDraft,
     openTerminalDraft,
     openBrowserDraft,
+    openComputerDraft,
     startWorkspace,
     hasActiveWorkspace,
     toggleFloatingTab,
@@ -205,12 +208,12 @@ export function useShortcuts(props: UseShortcutsProps): void {
     const drafts = props.launcher.drafts
     return drafts.all().find(d => drafts.effectiveTileId(d) === tileId && d.implicit && !d.hidden)
   }
-  const switchWelcomeMode = (mode: 'agent' | 'terminal' | 'browser') => {
+  const switchWelcomeMode = (mode: 'agent' | 'terminal' | 'browser' | 'computer') => {
     if (props.launcher)
       props.launcher.changeMode(props.launcher.welcomeDraft(), mode)
   }
   const openOrSwitchDraft = (
-    mode: 'agent' | 'terminal' | 'browser',
+    mode: 'agent' | 'terminal' | 'browser' | 'computer',
     openDraft: (target: NewTabTarget) => void,
   ) => {
     if (!hasActiveWorkspace()) {
@@ -227,6 +230,10 @@ export function useShortcuts(props: UseShortcutsProps): void {
   cmd('app.newTerminal', 'New Terminal', () => openOrSwitchDraft('terminal', openTerminalDraft), 'App')
   cmd('app.configureBrowserTab', 'Configure Browser Tab', () => openOrSwitchDraft('browser', openBrowserDraft), 'App')
   cmd('app.toggleOverview', 'Toggle Overview', () => props.onToggleOverview?.(), 'View')
+  cmd('app.configureComputerTab', 'Configure Computer Tab', () => {
+    if (openComputerDraft)
+      openOrSwitchDraft('computer', openComputerDraft)
+  }, 'App')
   cmd('app.toggleLauncherFullView', 'Toggle Launcher Full View', () => {
     const draft = activeDraftIncludingImplicit()
     if (!draft || !props.launcher)
@@ -354,7 +361,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
     if (props.doubleTapShift?.()) {
       onCleanup(createModifierDoubleTap(() => {
         // A page in a Browser tab keeps plain Shift presses.
-        if (!getContext('dialogOpen') && !getContext('browserFocused'))
+        if (!bindingsSuspended() && !getContext('dialogOpen') && !getContext('browserFocused'))
           props.onOpenCommandPalette?.()
       }))
     }
@@ -563,6 +570,10 @@ export function useShortcuts(props: UseShortcutsProps): void {
     getFocusedBrowserPane()?.toggleElementPicker()
   }, 'Browser')
 
+  cmd('computer.selectElement', 'Point & Ask', () => {
+    getFocusedComputerPane()?.toggleElementPicker()
+  }, 'Computer')
+
   cmd('terminal.toggleQuake', 'Toggle Quake Terminal', () => withQuakeTarget(({ tab }) => props.quakePanel.toggle(tab)), 'Terminal')
   // Registered without a default chord, so Preferences lists them with proper
   // titles and a user can bind either one. A caller that wants a key that only
@@ -616,6 +627,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
   // an agent controls, the page takes no focus, and a press on it focuses
   // Take control in the banner, so the page alone would be too narrow.
   registerLazyContext('browserPaneFocused', isFocusInside(`[${BROWSER_PANE_ATTRIBUTE}]`))
+  registerLazyContext('computerPaneFocused', isFocusInside(`[${COMPUTER_PANE_ATTRIBUTE}]`))
 
   registerLazyContext('dialogOpen', () => document.querySelector('dialog[open]') !== null)
   registerLazyContext('draftTabActive', () => activeDraftIncludingImplicit() !== undefined)
@@ -654,5 +666,6 @@ export function useShortcuts(props: UseShortcutsProps): void {
     unregisterLazyContext('terminalFocused')
     unregisterLazyContext('browserFocused')
     unregisterLazyContext('browserPaneFocused')
+    unregisterLazyContext('computerPaneFocused')
   })
 }

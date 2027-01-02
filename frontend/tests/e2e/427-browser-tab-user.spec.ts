@@ -62,7 +62,7 @@ test.describe('a Browser tab that the user drives', () => {
       throw new Error('The new tile has no id.')
     const tile = page.locator(`[data-testid="tile"][data-tile-id="${cssAttributeValue(tileId)}"]`)
     // Only the focused tile shows its actions, so focus the new tile first.
-    await tile.click()
+    await tile.click({ position: { x: 12, y: 12 } })
     // A tile of this size shows the compact launcher. Its Browser button opens the form in the full view.
     await (await launcherForTile(tile)).getByTestId('launcher-quick-browser').click()
     await expect(browserTabs(page)).toHaveCount(1)
@@ -299,6 +299,38 @@ test.describe('a Browser tab that the user drives', () => {
     await page.keyboard.type('resumed@example.com')
     await clickPageElement(page, cli, tabId, 'css=button[type="submit"]')
     await expect.poll(() => browserElementText(cli, tabId, 'region', 'Status'), { message: 'click reaches the page after live resume' }).toBe('Saved')
+  })
+
+  test('keeps drawing a page that never stops changing, in a web browser without a decoder worker', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    // Without this method, the pane draws and acknowledges each frame itself. The change ends with this document.
+    await page.evaluate(() => Reflect.deleteProperty(HTMLCanvasElement.prototype, 'transferControlToOffscreen'))
+    const tabId = await openBrowserPageViaUI(page, testPages.url('form.html'))
+    const canvas = browserPane(page, tabId).getByTestId('browser-viewport').locator('canvas')
+    // A canvas of the decoder worker throws here.
+    expect(await canvas.evaluate((element: HTMLCanvasElement) => element.getContext('2d') !== null)).toBe(true)
+
+    const first = await waitForBrowserFrame(page, tabId, 0)
+    await browserEval(cli, tabId, `(() => {
+      const cover = document.createElement('div')
+      cover.style.cssText = 'position: fixed; inset: 0; background: rgb(200, 0, 0)'
+      document.body.append(cover)
+      let step = 0
+      const timer = setInterval(() => { cover.style.background = step++ % 2 ? 'rgb(200, 0, 0)' : 'rgb(0, 0, 200)' }, 50)
+      window.stopChanging = () => { clearInterval(timer); cover.style.background = 'rgb(0, 160, 0)' }
+      return true
+    })()`)
+    // The Worker permits at most 8 frames without an acknowledgement, so a pane that acknowledges nothing stops far
+    // below this number.
+    await waitForBrowserFrame(page, tabId, first + 30)
+
+    // The pane is not behind: it also shows the last state of the page.
+    await browserEval(cli, tabId, '(window.stopChanging(), true)')
+    await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) => {
+      const [red, green, blue] = element.getContext('2d')!.getImageData(element.width / 2, element.height / 2, 1, 1).data
+      return green! > 120 && red! < 60 && blue! < 60
+    }), { message: 'the pane shows the last color of the page' }).toBe(true)
   })
 
   test('closes a recording Browser tab and removes it from the Worker', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {

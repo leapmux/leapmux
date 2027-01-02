@@ -46,6 +46,7 @@
 import type { SyncLocalKey } from './browserStorage'
 import {
   KEY_CHANNEL_RELAY_SEQ,
+  KEY_MEDIA_RELAY_SEQ,
   KEY_RELAY_SEQ_FLOORS,
   KEY_USER_EVENTS_RELAY_SEQ,
   localStorageGet,
@@ -89,12 +90,15 @@ function relayIdToMarkFloor(relayId: unknown): number {
  * reloading right after clearing IndexedDB still allocates strictly above the
  * Desktop shell and sidecar's live owner fences.
  */
-export function saveRelaySeqFloorsForReload(floors: { channel: number, userEvents: number }): void {
+export function saveRelaySeqFloorsForReload(floors: { channel: number, media?: number, userEvents: number }): void {
   const map: Record<string, number> = {}
   const channelFloor = relayIdToMarkFloor(floors.channel)
+  const mediaFloor = relayIdToMarkFloor(floors.media)
   const userEventsFloor = relayIdToMarkFloor(floors.userEvents)
   if (channelFloor > 0)
     map[KEY_CHANNEL_RELAY_SEQ] = channelFloor
+  if (mediaFloor > 0)
+    map[KEY_MEDIA_RELAY_SEQ] = mediaFloor
   if (userEventsFloor > 0)
     map[KEY_USER_EVENTS_RELAY_SEQ] = userEventsFloor
   if (Object.keys(map).length === 0)

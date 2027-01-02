@@ -5,6 +5,7 @@ import type { TabView } from '~/stores/tabView'
 import { untrack } from 'solid-js'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { endFocusRequest, keepFocusElsewhere, requestPromptFocus } from '~/stores/focusRequest.store'
+import { hasFocusablePane } from '~/stores/focusTabPane'
 
 const MODIFIER_HOLD_FOCUS_KEY = '__nav-history-hold__'
 
@@ -16,7 +17,8 @@ export interface ModifierFocusHoldDeps {
   hasBlockingPrompt: (tab: Tab) => boolean
   focusEditor: () => void
   focusTerminal: (tabId: string) => void
-  focusBrowser: (tabId: string) => void
+  /** Focus the root of the pane of a Browser or Computer tab. */
+  focusTabPane: (type: TabType, tabId: string) => void
 }
 
 export interface ModifierFocusHold {
@@ -27,7 +29,7 @@ export interface ModifierFocusHold {
 }
 
 /**
- * Safeguard #2: holds focus outside terminals, composers, and browser panes
+ * Safeguard #2: holds focus outside terminals, composers, and Browser and Computer panes
  * while a keyboard navigation modifier stays pressed, then transfers focus to
  * the final destination tab when all navigation modifiers lift.
  */
@@ -54,8 +56,8 @@ export function createModifierFocusHold(deps: ModifierFocusHoldDeps): ModifierFo
     else if (live.type === TabType.TERMINAL) {
       deps.focusTerminal(live.id)
     }
-    else if (live.type === TabType.BROWSER) {
-      deps.focusBrowser(live.id)
+    else if (hasFocusablePane(live.type)) {
+      deps.focusTabPane(live.type, live.id)
     }
   }
 

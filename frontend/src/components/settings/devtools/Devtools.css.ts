@@ -118,30 +118,6 @@ export const noteActions = style({
   flexWrap: 'wrap',
 })
 
-export const commandBox = style({
-  flexWrap: 'wrap',
-  maxWidth: '100%',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  padding: 'var(--space-2) var(--space-3)',
-  borderRadius: 'var(--radius-small)',
-  border: '1px solid var(--border)',
-  background: 'var(--muted)',
-  minWidth: 0,
-})
-
-export const commandCode = style({
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  color: 'var(--foreground)',
-  overflowX: 'auto',
-  whiteSpace: 'pre-wrap',
-  wordBreak: 'break-all',
-  minWidth: 0,
-})
-
 export const diffSurface = style({
   overflowX: 'auto',
   minWidth: 0,

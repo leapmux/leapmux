@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TEST_USER_ID } from '~/test-support/testAccount'
-import { flushStorageWrites, KEY_CHANNEL_RELAY_SEQ, KEY_USER_EVENTS_RELAY_SEQ, localStorageGet, localStorageSet, resetBrowserStorageForTests, setStorageAccountForTests } from './browserStorage'
+import { flushStorageWrites, KEY_CHANNEL_RELAY_SEQ, KEY_MEDIA_RELAY_SEQ, KEY_USER_EVENTS_RELAY_SEQ, localStorageGet, localStorageSet, resetBrowserStorageForTests, setStorageAccountForTests } from './browserStorage'
 import { readKvRow } from './browserStorageDb'
 import { createPersistedSeq, saveRelaySeqFloorsForReload } from './persistedSeq'
 
@@ -346,15 +346,19 @@ describe('createPersistedSeq', () => {
       // Simulate a Desktop shell whose channel relay fence is at 5 * 4096 + 4095
       // and user-events relay fence is at 12 * 4096 + 3.
       const channelFloorId = 5 * 4096 + 4095
+      const mediaFloorId = 8 * 4096 + 21
       const userEventsFloorId = 12 * 4096 + 3
-      saveRelaySeqFloorsForReload({ channel: channelFloorId, userEvents: userEventsFloorId })
+      saveRelaySeqFloorsForReload({ channel: channelFloorId, media: mediaFloorId, userEvents: userEventsFloorId })
 
       const channelNext = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
+      const mediaNext = createPersistedSeq(KEY_MEDIA_RELAY_SEQ)
       const userEventsNext = createPersistedSeq(KEY_USER_EVENTS_RELAY_SEQ)
 
       const firstChannel = channelNext()
+      const firstMedia = mediaNext()
       const firstUserEvents = userEventsNext()
       expect(firstChannel).toBeGreaterThan(channelFloorId)
+      expect(firstMedia).toBeGreaterThan(mediaFloorId)
       expect(firstUserEvents).toBeGreaterThan(userEventsFloorId)
 
       // The floor was consumed once; clearing local storage leaves no stale floor.

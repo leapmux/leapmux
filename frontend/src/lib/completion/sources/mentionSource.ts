@@ -1,3 +1,4 @@
+import type { FuzzyMatchResult } from '../fuzzyRank'
 import type {
   CompletionItem,
   CompletionMatch,
@@ -14,7 +15,7 @@ import { workerFile } from '~/api/workerRpc'
 import { collectSearchStream, streamSearchArtifacts, streamSearchAutomations, streamSearchMemory } from '~/api/workerSearch'
 import { FindFilesRequestSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { SearchResultMode, SearchSort } from '~/generated/proto/leapmux/v1/search_pb'
-import { formatLeapMuxMentionHref, formatMentionMarkdown, mentionDisplayLabel } from '~/lib/mentions/mentionUri'
+import { formatLeapMuxMentionHref, formatMentionMarkdown, isTabMentionKind, mentionDisplayLabel } from '~/lib/mentions/mentionUri'
 import { basename, detectFlavor, isFilesystemPath, resolvePath, toPosixSeparators } from '~/lib/paths'
 import { fuzzyRank } from '../fuzzyRank'
 import { loadAgentCommands } from './skillSource'
@@ -113,6 +114,7 @@ function categoryForKind(kind: MentionKind): Exclude<MentionCategoryFilter, 'all
     case 'agent':
     case 'terminal':
     case 'browser':
+    case 'computer':
     case 'worker':
     case 'workspace':
     case 'artifact':
@@ -137,6 +139,7 @@ const KIND_BADGES: Readonly<Record<MentionKind, string>> = {
   'agent': 'Agent',
   'terminal': 'Terminal',
   'browser': 'Browser',
+  'computer': 'Computer',
   'worker': 'Worker',
   'workspace': 'Workspace',
   'artifact': 'Artifact',
@@ -153,11 +156,25 @@ function isDurableMentionKind(kind: MentionKind): boolean {
   return kind === 'memory' || kind === 'role' || kind === 'file' || kind === 'dir' || kind === 'artifact' || kind === 'artifact-group' || kind === 'skill'
 }
 
+/** A shorter query is the start of too many words. */
+const MIN_KIND_QUERY_LENGTH = 3
+
+/**
+ * The rank of a tab by its kind, when the query starts the word. The kind counts as a second
+ * name of the tab, because the title often leaves it out, as "imac · Display 1" does.
+ */
+function kindRank(kind: MentionKind, query: string): FuzzyMatchResult | null {
+  const word = KIND_BADGES[kind].toLowerCase()
+  return isTabMentionKind(kind) && query.length >= MIN_KIND_QUERY_LENGTH && word.startsWith(query.toLowerCase())
+    ? fuzzyRank(query.toLowerCase(), word)
+    : null
+}
+
 function scopeMatchesKind(scope: string | undefined, kind: MentionKind): boolean {
   if (!scope)
     return true
   if (scope === 'tab')
-    return kind === 'tab' || kind === 'agent' || kind === 'terminal' || kind === 'browser'
+    return isTabMentionKind(kind)
   if (scope === 'artifact')
     return kind === 'artifact' || kind === 'artifact-group'
   return scope === kind
@@ -166,7 +183,7 @@ function scopeMatchesKind(scope: string | undefined, kind: MentionKind): boolean
 // Keep the full path for matching and insertion. In a suggestion the
 // checkout folder is more useful than the first directories of a long path.
 function mentionDetail({ kind, detail }: CompletionMentionEntity): string | undefined {
-  if (isFilesystemPath(detail) && (kind === 'agent' || kind === 'tab' || kind === 'terminal' || kind === 'browser'
+  if (isFilesystemPath(detail) && (isTabMentionKind(kind)
     || kind === 'worktree' || kind === 'branch' || kind === 'dir' || kind === 'file')) {
     return basename(detail) || detail
   }
@@ -289,9 +306,13 @@ export async function resolveMentionCompletions(
     if (query.length > 0) {
       const labelRank = fuzzyRank(query, entity.label)
       const detailRank = entity.detail ? fuzzyRank(query, entity.detail) : null
+      const byKind = kindRank(entity.kind, query)
       if (labelRank) {
-        score += labelRank.score + 400
+        score += Math.max(labelRank.score, byKind?.score ?? 0) + 400
         indices = labelRank.indices
+      }
+      else if (byKind) {
+        score += byKind.score + 350
       }
       else if (detailRank) {
         score += detailRank.score

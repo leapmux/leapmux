@@ -43,6 +43,7 @@ const RUNNER_CALLS: ReadonlyMap<string, RunnerCall> = new Map(Object.entries({
     argIndex: 1,
     commandPrefix: ['browser'],
   },
+  computerCLI: { argIndex: 1, commandPrefix: ['computer'] },
 } satisfies Record<string, RunnerCall>))
 
 /**

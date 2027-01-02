@@ -5,6 +5,7 @@ import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPub
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import { create } from '@bufbuild/protobuf'
 import Globe from 'lucide-solid/icons/globe'
+import Monitor from 'lucide-solid/icons/monitor'
 import { createEffect, createMemo, createSignal, onCleanup, Show, useContext } from 'solid-js'
 import { MarkdownTocHost } from '~/components/chat/markdownToc/MarkdownTocHost'
 import { useRequestReadiness } from '~/components/chat/renderReadiness'
@@ -36,6 +37,7 @@ import {
   artifactPanZoomInline,
 } from './artifacts.css'
 import { peekInlinePreviewHeight, rememberInlinePreviewHeight } from './artifactViewState'
+import { computerCaptureSource } from './computerCaptureSource'
 import { createArtifactDownload } from './createArtifactDownload'
 import { useArtifactBody } from './useArtifactBody'
 
@@ -175,6 +177,9 @@ export function ArtifactInline(props: {
   const browserProvenance = () => props.publication.provenance?.kind === 'browser'
     ? props.publication.provenance
     : undefined
+  const computerProvenance = () => props.publication.provenance?.kind === 'computer'
+    ? props.publication.provenance
+    : undefined
   const browserHost = () => extractUrlHost(browserProvenance()?.sanitizedUrl) || 'Browser'
   const draftComments = useContext(DraftCommentsContext)
   const [cardEl, setCardEl] = createSignal<HTMLElement | undefined>(undefined)
@@ -200,9 +205,7 @@ export function ArtifactInline(props: {
       data-artifact-revision={props.publication.revisionId}
       data-artifact-title={props.publication.title}
       data-artifact-ordinal={props.publication.ordinal}
-      data-artifact-origin-kind={browserProvenance()
-        ? 'browser'
-        : undefined}
+      data-artifact-origin-kind={props.publication.provenance?.kind}
       data-artifact-origin-url={browserProvenance()?.sanitizedUrl || undefined}
     >
       <div class={hasBody()
@@ -236,6 +239,15 @@ export function ArtifactInline(props: {
                   {' '}
                   {browserHost()}
                 </span>
+              </Show>
+              <Show when={computerProvenance()}>
+                {provenance => (
+                  <span class="badge compact" data-variant="secondary" data-testid="artifact-inline-computer-provenance">
+                    <Icon icon={Monitor} size="xs" />
+                    {' '}
+                    {computerCaptureSource(provenance()) || 'Computer'}
+                  </span>
+                )}
               </Show>
             </h3>
             <Show when={subtitle()}>

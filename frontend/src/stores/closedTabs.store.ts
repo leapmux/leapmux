@@ -10,6 +10,7 @@ import type {
 import type { TabMetadata } from './tabMetadata.store'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import { createSignal } from 'solid-js'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { assertNever } from '~/lib/assertNever'
@@ -78,6 +79,16 @@ export type ClosedTabItem
     url: string
     networkWorkerId: string
     profileId?: string
+    parentTabId?: string | undefined
+    tileId?: string | undefined
+  }
+  | {
+    kind: 'computer'
+    originalTabId: string
+    label: string
+    workerId: string
+    mode?: ComputerSessionMode | undefined
+    displayId?: string | undefined
     parentTabId?: string | undefined
     tileId?: string | undefined
   }
@@ -317,6 +328,28 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
         url: tab.url || 'about:blank',
         networkWorkerId,
         ...(tab.profileId ? { profileId: tab.profileId } : {}),
+        ...(parentTabId
+          ? { parentTabId }
+          : {}),
+        ...(tileId
+          ? { tileId }
+          : {}),
+      }
+    }
+    case TabType.COMPUTER: {
+      if (!tab.workerId)
+        return undefined
+      return {
+        kind: 'computer',
+        originalTabId: tab.id,
+        label,
+        workerId: tab.workerId,
+        ...(tab.mode !== undefined
+          ? { mode: tab.mode }
+          : {}),
+        ...(tab.displayId
+          ? { displayId: tab.displayId }
+          : {}),
         ...(parentTabId
           ? { parentTabId }
           : {}),

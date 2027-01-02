@@ -145,6 +145,79 @@ describe('keyPinStore', () => {
     expect(after).not.toBe(before)
   })
 
+  it('asks once for concurrent resolves of one changed key, and both commits succeed', async () => {
+    const confirmKeyPin = vi.fn().mockResolvedValue('accept' as const)
+    const store = new KeyPinStore({ confirmKeyPin })
+    await seedKeyPin('w1', { publicKeyHex: testKeyPinHex('01'), firstSeen: 1 })
+
+    const [first, second] = await Promise.all([store.resolve('w1', bundle(2)), store.resolve('w1', bundle(2))])
+
+    expect(confirmKeyPin).toHaveBeenCalledOnce()
+    const committed = await first.commit()
+    expect(committed.pin?.publicKeyHex).toBe(testKeyPinHex('02'))
+    // The second commit keeps the record that the first one stored.
+    await expect(second.commit()).resolves.toEqual(committed)
+  })
+
+  // The commit accepts a key that another open already recorded. A removal in
+  // between is a newer decision of the user, so it must still win.
+  it.each([
+    { name: 'the pin was removed', recordAgain: false },
+    { name: 'the pin was removed and the same new key was recorded again', recordAgain: true },
+  ])('refuses the commit of an accepted change when $name since the decision', async ({ recordAgain }) => {
+    const store = new KeyPinStore({
+      confirmKeyPin: async () => 'accept',
+    })
+    await seedKeyPin('w1', { publicKeyHex: testKeyPinHex('01'), firstSeen: 1 })
+    const accepted = await store.resolve('w1', bundle(2))
+    await clearKeyPin('w1')
+    if (recordAgain)
+      await seedKeyPin('w1', { publicKeyHex: testKeyPinHex('02'), firstSeen: 5 })
+    const before = await readKeyPinState()
+
+    await expect(accepted.commit()).rejects.toThrow(recordAgain
+      ? /trusted Worker keys changed since your decision/
+      : 'The Worker has no stored key to review.')
+
+    expect(await readKeyPinState()).toEqual(before)
+  })
+
+  it('asks again when the pin or the presented key differs from the accepted change', async () => {
+    const confirmKeyPin = vi.fn().mockResolvedValue('accept' as const)
+    const store = new KeyPinStore({ confirmKeyPin })
+    await seedKeyPin('w1', { publicKeyHex: testKeyPinHex('01'), firstSeen: 1 })
+    await store.resolve('w1', bundle(2))
+
+    await store.resolve('w1', bundle(3))
+    expect(confirmKeyPin).toHaveBeenCalledTimes(2)
+
+    await seedKeyPin('w1', { publicKeyHex: testKeyPinHex('04'), firstSeen: 2 })
+    await store.resolve('w1', bundle(2))
+    expect(confirmKeyPin).toHaveBeenCalledTimes(3)
+  })
+
+  it('asks again in an explicit review of an accepted change', async () => {
+    const confirmKeyPin = vi.fn().mockResolvedValue('accept' as const)
+    const store = new KeyPinStore({ confirmKeyPin })
+    await seedKeyPin('w1', { publicKeyHex: testKeyPinHex('01'), firstSeen: 1 })
+    await store.resolve('w1', bundle(2))
+
+    await store.resolve('w1', bundle(2), { review: true })
+
+    expect(confirmKeyPin).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks another identity lifetime about a change that an earlier one accepted', async () => {
+    const confirmKeyPin = vi.fn().mockResolvedValue('accept' as const)
+    const store = new KeyPinStore({ confirmKeyPin })
+    await seedKeyPin('w1', { publicKeyHex: testKeyPinHex('01'), firstSeen: 1 })
+    await store.resolve('w1', bundle(2), { identitySignal: new AbortController().signal })
+
+    await store.resolve('w1', bundle(2), { identitySignal: new AbortController().signal })
+
+    expect(confirmKeyPin).toHaveBeenCalledTimes(2)
+  })
+
   it('mismatch reject throws and auto-rejects the next resolve', async () => {
     const confirmKeyPin = vi.fn().mockResolvedValue('reject' as const)
     const store = new KeyPinStore({ confirmKeyPin })

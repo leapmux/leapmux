@@ -1,7 +1,9 @@
 import type { ChannelRelayReceiver } from '~/api/platformBridge'
 import type { ChannelOverflowEvent } from '~/lib/channelRelay'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ChannelClass } from '~/generated/proto/leapmux/v1/channel_pb'
 import { CHANNEL_OVERFLOW_EVENT } from '~/lib/channelRelay'
+import { relayClaim } from '~/lib/relayClaim'
 import { deferred } from '~/test-support/async'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
@@ -9,6 +11,9 @@ const bridgeMocks = vi.hoisted(() => ({
   openChannelRelay: vi.fn<(relayId: number) => Promise<void>>(),
   closeChannelRelay: vi.fn<(relayId: number) => Promise<void>>(),
   sendChannelMessage: vi.fn(),
+  openMediaRelay: vi.fn<(relayId: number, receiver: ChannelRelayReceiver) => Promise<boolean>>(),
+  closeMediaRelay: vi.fn<(relayId: number) => Promise<void>>(),
+  sendMediaMessage: vi.fn<(relayId: number, data: ArrayBuffer | Uint8Array) => Promise<void>>(),
   receivers: [] as ChannelRelayReceiver[],
 }))
 
@@ -35,6 +40,9 @@ vi.mock('~/api/platformBridge', () => ({
       return true
     },
     sendChannelMessage: bridgeMocks.sendChannelMessage,
+    openMediaRelay: bridgeMocks.openMediaRelay,
+    closeMediaRelay: bridgeMocks.closeMediaRelay,
+    sendMediaMessage: bridgeMocks.sendMediaMessage,
   },
 }))
 
@@ -45,6 +53,29 @@ describe('TauriRelayWebSocket', () => {
     bridgeMocks.closeChannelRelay.mockReset()
     bridgeMocks.closeChannelRelay.mockResolvedValue(undefined)
     bridgeMocks.sendChannelMessage.mockReset()
+    bridgeMocks.openMediaRelay.mockReset().mockResolvedValue(true)
+    bridgeMocks.closeMediaRelay.mockReset().mockResolvedValue(undefined)
+    bridgeMocks.sendMediaMessage.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('claims, opens, sends and closes a media socket only through the media relay', async () => {
+    const control = relayClaim.claim()
+    const socket = new TauriRelayWebSocket(ChannelClass.MEDIA)
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
+    const relayId = bridgeMocks.openMediaRelay.mock.calls[0]![0]
+
+    socket.send(new Uint8Array([1, 2]))
+    socket.close()
+    await vi.waitFor(() => expect(bridgeMocks.closeMediaRelay).toHaveBeenCalledExactlyOnceWith(relayId))
+
+    expect(bridgeMocks.openMediaRelay).toHaveBeenCalledOnce()
+    expect(bridgeMocks.sendMediaMessage).toHaveBeenCalledExactlyOnceWith(relayId, new Uint8Array([1, 2]))
+    expect(bridgeMocks.openChannelRelay).not.toHaveBeenCalled()
+    expect(bridgeMocks.sendChannelMessage).not.toHaveBeenCalled()
+    expect(bridgeMocks.closeChannelRelay).not.toHaveBeenCalled()
+    // The media socket did not take the claim of the control relay.
+    expect(relayClaim.releaseIfClaimable(control + 1)).toBe(false)
+    expect(relayClaim.releaseIfClaimable(control)).toBe(true)
   })
 
   // dispatch runs from the raw frame-channel callback, outside any
@@ -53,7 +84,7 @@ describe('TauriRelayWebSocket', () => {
   // listeners of that type, and must not skip the once-cleanup for the throwing
   // entry. This mirrors the per-listener isolation channel.ts applies via safeCall.
   it('isolates a throwing event listener from its siblings and its own once-cleanup', async () => {
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(bridgeMocks.receivers).toHaveLength(1))
     const channel = bridgeMocks.receivers[0]!
 
@@ -83,7 +114,7 @@ describe('TauriRelayWebSocket', () => {
   // channel is already retired, so a late shed must reach no one.
   it('dispatches a channel overflow as its own event, never as a message, and not after its close', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValue(undefined)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
     const receiver = bridgeMocks.receivers[0]!
 
@@ -110,7 +141,7 @@ describe('TauriRelayWebSocket', () => {
     bridgeMocks.openChannelRelay.mockReturnValue(new Promise<void>((resolve) => {
       finishOpen = resolve
     }))
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     const closeEvents: CloseEvent[] = []
     socket.onclose = event => closeEvents.push(event)
 
@@ -135,7 +166,7 @@ describe('TauriRelayWebSocket', () => {
     bridgeMocks.openChannelRelay.mockReturnValueOnce(new Promise<void>((resolve) => {
       finishOpenA = resolve
     }))
-    const socketA = new TauriRelayWebSocket()
+    const socketA = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(bridgeMocks.openChannelRelay).toHaveBeenCalledOnce())
 
     // The consumer closes A while its open is still in flight. close() defers the
@@ -145,7 +176,7 @@ describe('TauriRelayWebSocket', () => {
 
     // ...and immediately reconnects, so B claims the relay.
     bridgeMocks.openChannelRelay.mockResolvedValue(undefined)
-    const socketB = new TauriRelayWebSocket()
+    const socketB = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socketB.readyState).toBe(WebSocket.OPEN))
 
     const closesBeforeStaleGuard = bridgeMocks.closeChannelRelay.mock.calls.length
@@ -163,7 +194,7 @@ describe('TauriRelayWebSocket', () => {
   it('identifies the owning wrapper on every relay rpc', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValue(undefined)
 
-    const socketA = new TauriRelayWebSocket()
+    const socketA = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socketA.readyState).toBe(WebSocket.OPEN))
     const openAId = bridgeMocks.openChannelRelay.mock.calls[0]?.[0]
     expect(typeof openAId).toBe('number')
@@ -174,7 +205,7 @@ describe('TauriRelayWebSocket', () => {
 
     // A successor must claim under its OWN id, or the sidecar could not tell the two
     // apart and the fence would be meaningless.
-    const socketB = new TauriRelayWebSocket()
+    const socketB = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socketB.readyState).toBe(WebSocket.OPEN))
     const openBId = bridgeMocks.openChannelRelay.mock.calls[1]?.[0]
     expect(typeof openBId).toBe('number')
@@ -191,13 +222,13 @@ describe('TauriRelayWebSocket', () => {
   // the sidecar relay. Marking it UNOWNED is the only answer that survives a chain.
   it('does not strand the relay when a chain of successor opens fails', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
-    const socketA = new TauriRelayWebSocket()
+    const socketA = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socketA.readyState).toBe(WebSocket.OPEN))
 
     bridgeMocks.openChannelRelay.mockRejectedValueOnce(new Error('B failed'))
-    const socketB = new TauriRelayWebSocket()
+    const socketB = new TauriRelayWebSocket(ChannelClass.CONTROL)
     bridgeMocks.openChannelRelay.mockRejectedValueOnce(new Error('C failed'))
-    const socketC = new TauriRelayWebSocket()
+    const socketC = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socketB.readyState).toBe(WebSocket.CLOSED))
     await vi.waitFor(() => expect(socketC.readyState).toBe(WebSocket.CLOSED))
 
@@ -215,7 +246,7 @@ describe('TauriRelayWebSocket', () => {
   // the just-installed relay.
   it('stays open and keeps dispatching when a consumer onopen handler throws', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     socket.onopen = () => {
       throw new Error('consumer open handler blew up')
     }
@@ -245,12 +276,12 @@ describe('TauriRelayWebSocket', () => {
   // reuses a relay whose Noise sessions the frontend already discarded.
   it('hands the relay claim back when a successor open fails', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
-    const socketA = new TauriRelayWebSocket()
+    const socketA = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socketA.readyState).toBe(WebSocket.OPEN))
 
     // B claims the relay, then its open rejects.
     bridgeMocks.openChannelRelay.mockRejectedValueOnce(new Error('sidecar bridge failed'))
-    const socketB = new TauriRelayWebSocket()
+    const socketB = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socketB.readyState).toBe(WebSocket.CLOSED))
 
     // A still owns the live relay, so its close must actually reap it.
@@ -260,12 +291,12 @@ describe('TauriRelayWebSocket', () => {
 
   it('reaps a predecessor that closes before its pending successor fails', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
-    const predecessor = new TauriRelayWebSocket()
+    const predecessor = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(predecessor.readyState).toBe(WebSocket.OPEN))
 
     const pending = deferred<void>()
     bridgeMocks.openChannelRelay.mockReturnValueOnce(pending.promise)
-    const successor = new TauriRelayWebSocket()
+    const successor = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(bridgeMocks.openChannelRelay).toHaveBeenCalledTimes(2))
 
     predecessor.close()
@@ -280,7 +311,7 @@ describe('TauriRelayWebSocket', () => {
   // relay wrapper must emit both when its open rejects, not just 'error'.
   it('emits close after error when the relay open fails, like a native WebSocket', async () => {
     bridgeMocks.openChannelRelay.mockRejectedValueOnce(new Error('sidecar bridge failed'))
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     const errors: Event[] = []
     const closes: CloseEvent[] = []
     socket.onerror = event => errors.push(event)
@@ -294,14 +325,14 @@ describe('TauriRelayWebSocket', () => {
 
   it('ignores a predecessor close while the successor open is pending', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
-    const predecessor = new TauriRelayWebSocket()
+    const predecessor = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(predecessor.readyState).toBe(WebSocket.OPEN))
 
     let finishOpen!: () => void
     bridgeMocks.openChannelRelay.mockReturnValueOnce(new Promise<void>((resolve) => {
       finishOpen = resolve
     }))
-    const successor = new TauriRelayWebSocket()
+    const successor = new TauriRelayWebSocket(ChannelClass.CONTROL)
     const closed = vi.fn()
     successor.onclose = closed
     await vi.waitFor(() => expect(bridgeMocks.openChannelRelay).toHaveBeenCalledTimes(2))
@@ -331,7 +362,7 @@ describe('TauriRelayWebSocket', () => {
     bridgeMocks.sendChannelMessage.mockReturnValueOnce(new Promise<void>((resolve) => {
       finishSend = resolve
     }))
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
 
     socket.send(new Uint8Array([1, 2, 3]))
@@ -350,7 +381,7 @@ describe('TauriRelayWebSocket', () => {
     bridgeMocks.openChannelRelay.mockReturnValue(new Promise<void>((resolve) => {
       finishOpen = resolve
     }))
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
 
     await vi.waitFor(() => expect(bridgeMocks.openChannelRelay).toHaveBeenCalledOnce())
     // The consumer closes while the Go sidecar is still opening the relay.
@@ -371,7 +402,7 @@ describe('TauriRelayWebSocket', () => {
 
   it('forwards the close code and reason to the emitted close event', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValue(undefined)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     const closeEvents: CloseEvent[] = []
     socket.onclose = event => closeEvents.push(event)
     await vi.waitFor(() => expect(bridgeMocks.openChannelRelay).toHaveBeenCalledOnce())
@@ -397,7 +428,7 @@ describe('TauriRelayWebSocket', () => {
   // desktop only. So the event must NOT have fired by the time close() returns.
   it('fires the close event asynchronously, like a native WebSocket', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValue(undefined)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     const closeEvents: CloseEvent[] = []
     socket.onclose = event => closeEvents.push(event)
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
@@ -417,7 +448,7 @@ describe('TauriRelayWebSocket', () => {
     bridgeMocks.openChannelRelay.mockReturnValue(new Promise<void>((resolve) => {
       finishOpen = resolve
     }))
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(bridgeMocks.openChannelRelay).toHaveBeenCalledOnce())
 
     // Pre-OPEN sends must buffer, not dispatch to a not-yet-open relay.
@@ -448,7 +479,7 @@ describe('TauriRelayWebSocket', () => {
 
   it('drops sends after close', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValue(undefined)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
     socket.close()
     expect(socket.readyState).toBe(WebSocket.CLOSED)
@@ -461,7 +492,7 @@ describe('TauriRelayWebSocket', () => {
 
   it('attaches a .catch to closeChannelRelay on close so a rejection is handled', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValue(undefined)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
 
     // closeChannelRelay rejects (e.g. the sidecar is gone). The wrapper must
@@ -486,7 +517,7 @@ describe('TauriRelayWebSocket', () => {
   // fire the handler twice per event.
   it('ignores a duplicate (type, listener) registration like a native socket', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(bridgeMocks.receivers).toHaveLength(1))
 
     const listener = vi.fn()
@@ -498,7 +529,7 @@ describe('TauriRelayWebSocket', () => {
 
   it('delivers raw frames and close notifications from the same channel', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     const messages: ArrayBuffer[] = []
     const closes: CloseEvent[] = []
     socket.onmessage = ev => messages.push(ev.data as ArrayBuffer)
@@ -527,7 +558,7 @@ describe('TauriRelayWebSocket', () => {
   // must not deliver.
   it('does not deliver a frame for a stale relay id', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     const listener = vi.fn()
     socket.addEventListener('message', listener)
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
@@ -552,7 +583,7 @@ describe('TauriRelayWebSocket', () => {
   // (close(), the catch, the pre-open CLOSED check) upholds.
   it('settles the relay claim on a sidecar-initiated close', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
 
     bridgeMocks.receivers[0]!.onMessage({
@@ -573,7 +604,7 @@ describe('TauriRelayWebSocket', () => {
   it('closes with error and unclean close event when sendChannelMessage rejects', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
     bridgeMocks.sendChannelMessage.mockRejectedValueOnce(new Error('ipc send broken'))
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
 
     const errors: Event[] = []
@@ -598,7 +629,7 @@ describe('TauriRelayWebSocket', () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
     const pendingSend = deferred<void>()
     bridgeMocks.sendChannelMessage.mockReturnValueOnce(pendingSend.promise)
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
 
     const errors: Event[] = []
@@ -621,7 +652,7 @@ describe('TauriRelayWebSocket', () => {
   it('preserves a queued native fatal close event that arrives right after sendChannelMessage rejects', async () => {
     bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
     bridgeMocks.sendChannelMessage.mockRejectedValueOnce(new Error('relay closed'))
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
 
     const errors: Event[] = []

@@ -220,6 +220,17 @@ describe('the entries of the palette', () => {
     expect(actions.openWorkspace).toHaveBeenCalledExactlyOnceWith('Token store')
   })
 
+  it('find a tab by its kind, because its title can leave the kind out', () => {
+    const { type } = open(content({ workspaces: {
+      Billing: [
+        { type: TabType.COMPUTER, id: 'c1', workspaceId: 'Billing', title: 'imac · Display 1' },
+        { type: TabType.TERMINAL, id: 't1', workspaceId: 'Billing', title: 'dev server' },
+      ],
+    } }))
+    type('computer')
+    expect(rows().filter(row => row?.startsWith('Tab ·'))).toEqual([expect.stringContaining('imac · Display 1')])
+  })
+
   it('follow the pointer when it moves', () => {
     const { highlighted } = open(content({ workspaces: { 'Auth PKCE': [], 'Token store': [] } }))
     fireEvent.mouseMove(screen.getByRole('menuitemradio', { name: /Token store/ }))

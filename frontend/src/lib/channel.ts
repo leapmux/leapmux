@@ -33,16 +33,18 @@ import type { OpeningChannel } from './channelOpen'
  *
  * See https://github.com/leapmux/leapmux/issues/292.
  */
-import type { ChannelOpenMode, ChannelOpenScope } from './channelPool'
+import type { ChannelOpenMode, ChannelOpenScope, ChannelRelayClass } from './channelPool'
 import type { ChannelSocket } from './channelRelay'
 import type { ChannelReplyWait, StreamAction } from './channelRpc'
 import type { SessionWorkerPort } from './channelSessionClient'
+import type { MediaStreamKind } from './channelSessionProtocol'
 import type { WorkerKeyPinSnapshot } from './keyPinStore'
 import type { WorkerKeyBundle } from './workerKeyBundle'
 import type { FatalCloseInfo } from './wsCloseCodes'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { ChannelClass } from '~/generated/proto/leapmux/v1/channel_pb'
 import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { storageAccountId } from './browserStorage'
 import { abortError, ChannelError, channelNotOpenError } from './channelError'
@@ -59,6 +61,7 @@ import { KeyPinStore, readWorkerKeyPin, requireMatchingPin } from './keyPinStore
 import { createLogger } from './logger'
 import { procedureOf } from './rpcProcedure'
 import { waitWithAbort } from './waitWithAbort'
+import { isCredentialRevocation } from './wsCloseCodes'
 
 export type { ChannelErrorSource } from './channelError'
 export { abortError, ChannelError } from './channelError'
@@ -119,9 +122,9 @@ export interface ChannelTransport {
    * trip. Both are needed before every OpenChannel, so they travel together.
    */
   getWorkerHandshakeParams: (workerId: string, signal?: AbortSignal) => Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }>
-  openChannel: (workerId: string, handshakePayload: Uint8Array) => Promise<{ channelId: string, handshakePayload: Uint8Array, userId: string, maxMessageSize?: number }>
+  openChannel: (workerId: string, handshakePayload: Uint8Array, channelClass: ChannelRelayClass) => Promise<{ channelId: string, handshakePayload: Uint8Array, userId: string, maxMessageSize?: number }>
   closeChannel: (channelId: string) => Promise<void>
-  createWebSocket: () => ChannelSocket
+  createWebSocket: (channelClass: ChannelRelayClass) => ChannelSocket
 }
 
 /** A pooled channel, from 'opening' through 'closed'. */
@@ -200,7 +203,7 @@ export interface ChannelManagerOpts {
 export class ChannelManager {
   private transport: ChannelTransport
   private pool = new ChannelPool<ActiveChannel>()
-  private relay: ChannelRelay
+  private readonly relays: Record<ChannelRelayClass, ChannelRelay>
   private sessionClient: ChannelSessionClient
   private rpc: ChannelRpcMux
   private open: ChannelOpen<ActiveChannel>
@@ -209,8 +212,16 @@ export class ChannelManager {
   private testReassembledCeiling: number | undefined
   private rpcTimeoutFn: () => number
   private workerTrustScope: () => WorkerTrustScope | undefined
-  private lastOpenScope: ChannelOpenScope | undefined
-  private recoverablePoolGeneration: number | undefined
+  private lastOpenScope: Record<ChannelRelayClass, ChannelOpenScope | undefined> = {
+    [ChannelClass.CONTROL]: undefined,
+    [ChannelClass.MEDIA]: undefined,
+  }
+
+  private recoverablePoolGeneration: Record<ChannelRelayClass, number | undefined> = {
+    [ChannelClass.CONTROL]: undefined,
+    [ChannelClass.MEDIA]: undefined,
+  }
+
   private keyPins: KeyPinStore
   private readonly reviewQueues = new WeakMap<ChannelOpenScope, ReturnType<typeof createKeyedQueue>>()
 
@@ -236,14 +247,24 @@ export class ChannelManager {
       confirmKeyPin: async () => 'reject',
     })
 
-    this.relay = new ChannelRelay({
-      createWebSocket: () => this.transport.createWebSocket(),
+    const createRelay = (channelClass: ChannelRelayClass, onFatalClose: (info: FatalCloseInfo) => void) => new ChannelRelay({
+      createWebSocket: () => this.transport.createWebSocket(channelClass),
       wsOpenTimeoutMs: opts.wsOpenTimeoutMs ?? 10_000,
-      onFrame: (channelId, msg) => this.inbound.handleMessage(channelId, msg),
-      onChannelOverflow: channelId => this.handleChannelOverflow(channelId),
-      onCloseDrain: (successorDialing, fatal) => this.handleRelayCloseDrain(successorDialing, fatal),
-      onFatalClose: info => this.notifyFatalClose(info),
+      onFrame: (channelId, msg) => this.inbound.handleMessage(channelId, msg, channelClass),
+      onChannelOverflow: channelId => this.handleChannelOverflow(channelId, channelClass),
+      onCloseDrain: (successorDialing, fatal) => this.handleRelayCloseDrain(channelClass, successorDialing, fatal),
+      onFatalClose,
     })
+    this.relays = {
+      [ChannelClass.CONTROL]: createRelay(ChannelClass.CONTROL, info => this.notifyFatalClose(info)),
+      // A refusal of the media relay alone, such as the connection cap, stays
+      // out of the control UI: a media stream reads it from fatalCloseInfo. A
+      // revoked credential ends every connection of the page, so it is reported.
+      [ChannelClass.MEDIA]: createRelay(ChannelClass.MEDIA, (info) => {
+        if (isCredentialRevocation(info))
+          this.notifyFatalClose(info)
+      }),
+    }
 
     this.sessionClient = new ChannelSessionClient({
       spawn: opts.spawnSessionWorker,
@@ -270,7 +291,7 @@ export class ChannelManager {
       transport: this.transport,
       keyPins: this.keyPins,
       session: this.sessionClient,
-      relay: this.relay,
+      relays: this.relays,
       pool: this.pool,
       ...(this.testPayloadBudget !== undefined
         ? { testPayloadBudget: this.testPayloadBudget }
@@ -319,15 +340,16 @@ export class ChannelManager {
   }
 
   /**
-   * The terminal close the relay has latched, or null while it is dialable.
+   * The final close that the relay of `channelClass` has latched, or null while
+   * it is dialable. A refusal of one relay says nothing about the other relay.
    *
    * For a redial loop deciding whether to arm a timer at all. `onFatalClose`
    * only helps a caller that was listening at the moment it fired; this answers
    * the same question at any later point, which is what a loop reached through
    * some other path (a stream that ended on its own) needs.
    */
-  fatalCloseInfo(): FatalCloseInfo | null {
-    return this.relay.fatalCloseInfo()
+  fatalCloseInfo(channelClass: ChannelRelayClass = ChannelClass.CONTROL): FatalCloseInfo | null {
+    return this.relays[channelClass].fatalCloseInfo()
   }
 
   /**
@@ -373,8 +395,8 @@ export class ChannelManager {
    * rekey and are deliberately NOT treated as "not open" here -- a channel mid-rekey
    * or a minute past the age cap still counts as open.
    */
-  hasOpenChannel(workerId: string): boolean {
-    return this.pool.hasOpenChannel(workerId, this.captureOpenScope())
+  hasOpenChannel(workerId: string, channelClass: ChannelRelayClass = ChannelClass.CONTROL): boolean {
+    return this.pool.hasOpenChannel(workerId, this.captureOpenScope(channelClass))
   }
 
   private notifyError(workerId: string, error: ChannelError): void {
@@ -398,8 +420,8 @@ export class ChannelManager {
    * Hub channel IDs. Unlike getOrOpenChannel, does not reuse an existing
    * verified channel (callers that need force-reopen after a key change use this).
    */
-  async openChannel(workerId: string): Promise<string> {
-    const scope = this.captureOpenScope()
+  async openChannel(workerId: string, channelClass: ChannelRelayClass = ChannelClass.CONTROL): Promise<string> {
+    const scope = this.captureOpenScope(channelClass)
     const channelId = await this.openScopedChannel(workerId, scope, 'ordinary')
     return this.verifiedChannel(channelId, scope).channelId
   }
@@ -478,23 +500,25 @@ export class ChannelManager {
       : await review()
   }
 
-  /** Capture the identity and pool lifetime before a call can wait or retry. */
-  captureOpenScope(): ChannelOpenScope {
+  /** Capture the identity and per-class pool lifetime before a call can wait or retry. */
+  captureOpenScope(channelClass: ChannelRelayClass = ChannelClass.CONTROL): ChannelOpenScope {
     const identity = this.workerTrustScope()
     const accountId = identity === undefined
       ? storageAccountId()
       : identity.storageAccount
-    const poolGeneration = this.pool.closeGeneration
-    const previous = this.lastOpenScope
+    const poolGeneration = this.pool.closeGenerationFor(channelClass)
+    const previous = this.lastOpenScope[channelClass]
     if (previous !== undefined && sameWorkerTrustScope(previous.identity, identity) && previous.accountId === accountId && previous.poolGeneration === poolGeneration)
       return previous
+    const closeSignal = this.pool.closeSignalFor(channelClass)
     const signal = identity === undefined
-      ? this.pool.closeSignal
-      : AbortSignal.any([this.pool.closeSignal, identity.signal])
+      ? closeSignal
+      : AbortSignal.any([closeSignal, identity.signal])
     const scope: ChannelOpenScope = {
       identity,
       accountId,
       poolGeneration,
+      channelClass,
       signal,
       assertCurrent: () => {
         signal.throwIfAborted()
@@ -508,7 +532,7 @@ export class ChannelManager {
           throw new ChannelError('client', 'The authenticated user ID is empty.')
       },
     }
-    this.lastOpenScope = scope
+    this.lastOpenScope[channelClass] = scope
     return scope
   }
 
@@ -545,7 +569,7 @@ export class ChannelManager {
     // Both redial loops above (workerPrivateEvents' `while (!stopped)` and
     // useWatchEventsStreams' scheduleReconnect) retry on any error forever, so
     // "refused" has to be answered here or it becomes a permanent load.
-    const fatal = this.relay.fatalCloseInfo()
+    const fatal = this.relays[channelScope.channelClass].fatalCloseInfo()
     if (fatal) {
       throw fatalCloseError(fatal)
     }
@@ -709,6 +733,21 @@ export class ChannelManager {
     }
   }
 
+  /** Get an open media-class channel for a worker, or open a new one over `/ws/channel-media`. */
+  getOrOpenMediaChannel(workerId: string): Promise<string> {
+    return this.getOrOpenChannel(workerId, this.captureOpenScope(ChannelClass.MEDIA))
+  }
+
+  /** Register a media stream correlation ID in the session worker to transfer decoded MediaPackets over `port`. */
+  registerMediaStream(channelId: string, correlationId: number, kind: MediaStreamKind, streamEpoch: number, port: MessagePort): void {
+    this.sessionClient.registerMediaStream(channelId, correlationId, kind, streamEpoch, port)
+  }
+
+  /** Unregister a media stream correlation ID in the session worker and fence its decoder port. */
+  unregisterMediaStream(channelId: string, correlationId: number): void {
+    this.sessionClient.unregisterMediaStream(channelId, correlationId)
+  }
+
   /** Get an open channel for a worker, or open a new one. */
   async getOrOpenChannel(workerId: string, scope = this.captureOpenScope(), existingOnly = false, requiredPin?: WorkerKeyPinSnapshot, requiredChannel?: AbortSignal): Promise<string> {
     if (requiredPin || requiredChannel) {
@@ -747,14 +786,14 @@ export class ChannelManager {
       catch (err) {
         if (!this.canRecoverTransportScope(scope))
           throw err
-        scope = this.captureOpenScope()
+        scope = this.captureOpenScope(scope.channelClass)
       }
     }
   }
 
   private canRecoverTransportScope(scope: ChannelOpenScope): boolean {
-    return scope.poolGeneration === this.recoverablePoolGeneration
-      && scope.poolGeneration !== this.pool.closeGeneration
+    return scope.poolGeneration === this.recoverablePoolGeneration[scope.channelClass]
+      && scope.poolGeneration !== this.pool.closeGenerationFor(scope.channelClass)
       && sameWorkerTrustScope(scope.identity, this.workerTrustScope())
       && !scope.identity?.signal.aborted
   }
@@ -789,7 +828,8 @@ export class ChannelManager {
   closeAll(): void {
     // First, invalidate every in-flight open (see closeGeneration): the
     // snapshot below cannot see a channel that has not registered yet.
-    this.recoverablePoolGeneration = undefined
+    this.recoverablePoolGeneration[ChannelClass.CONTROL] = undefined
+    this.recoverablePoolGeneration[ChannelClass.MEDIA] = undefined
     this.pool.bumpCloseGeneration()
     // Snapshot the ids before iterating: closeChannel deletes from the pool,
     // and a listener it notifies could in principle open a channel mid-loop. ES
@@ -799,7 +839,8 @@ export class ChannelManager {
       ...this.pool.keys(),
     ])
       void this.closeChannel(channelId)
-    this.relay.closeWebSocket()
+    this.relays[ChannelClass.CONTROL].closeWebSocket()
+    this.relays[ChannelClass.MEDIA].closeWebSocket()
     this.sessionClient.shutdown()
   }
 
@@ -924,7 +965,7 @@ export class ChannelManager {
     if (!ch || ch.state === 'closed')
       return
     try {
-      this.relay.send(frame)
+      this.relays[ch.channelClass].send(frame)
     }
     catch (err) {
       this.onSendFailure(ch, err)
@@ -937,7 +978,8 @@ export class ChannelManager {
    * handshakes lived in that worker. The next open starts a fresh worker.
    */
   private handleWorkerLost(err: ChannelError): void {
-    this.recoverablePoolGeneration = this.pool.closeGeneration
+    this.recoverablePoolGeneration[ChannelClass.CONTROL] = this.pool.closeGenerationFor(ChannelClass.CONTROL)
+    this.recoverablePoolGeneration[ChannelClass.MEDIA] = this.pool.closeGenerationFor(ChannelClass.MEDIA)
     this.pool.bumpCloseGeneration(err)
     for (const channelId of [
       ...this.pool.keys(),
@@ -946,18 +988,19 @@ export class ChannelManager {
   }
 
   /**
-   * The desktop's native relay shed `channelId` because this page fell behind
-   * reading it: the relay dropped frames of the channel, so the ciphertext
-   * stream has a hole and the channel cannot continue. Close only this channel,
-   * as a transport failure of one channel closes it: its pending calls fail
-   * with a transport error, and closeChannel tells the Hub, which closes it on
-   * the Worker too. The next getOrOpenChannel for that Worker opens a fresh
+   * The desktop's native relay of `sourceClass` shed `channelId` because this
+   * page fell behind reading it: the relay dropped frames of the channel, so the
+   * ciphertext stream has a hole and the channel cannot continue. Close only this
+   * channel, as a transport failure of one channel closes it: its pending calls
+   * fail with a transport error, and closeChannel tells the Hub, which closes it
+   * on the Worker too. The next open for that Worker and class starts a fresh
    * channel. An id this manager does not hold is already gone.
    */
-  private handleChannelOverflow(channelId: string): void {
-    if (!this.pool.get(channelId))
+  private handleChannelOverflow(channelId: string, sourceClass: ChannelRelayClass): void {
+    const ch = this.pool.get(channelId)
+    if (ch?.channelClass !== sourceClass)
       return
-    log.warn('the native relay shed a channel because the page fell behind; closing it', { channel_id: channelId })
+    log.warn('the native relay shed a channel because the page fell behind; closing it', { channel_id: channelId, channel_class: sourceClass })
     void this.closeChannel(channelId, {
       streamTermination: 'error',
       reason: new ChannelError('transport', 'channel overflowed the native relay'),
@@ -1006,26 +1049,27 @@ export class ChannelManager {
     })
   }
 
-  private handleRelayCloseDrain(successorDialing: boolean, fatal?: FatalCloseInfo): void {
-    // A terminal close carries a reason the user can act on ("close a tab"),
-    // and this drain error is what reaches them: every caller above wraps it
-    // with showWarnToast, whose fallback copy formatErrorMessage discards in
-    // favour of err.message. Draining with a generic string here is what turned
-    // a connection-cap refusal into "Failed to open terminal".
+  private handleRelayCloseDrain(channelClass: ChannelRelayClass, successorDialing: boolean, fatal?: FatalCloseInfo): void {
+    // A final close carries a reason the user can act on ("close a tab"), and
+    // this drain error is what reaches them: every caller above wraps it with
+    // showWarnToast, whose fallback copy formatErrorMessage discards in favour
+    // of err.message. A generic string here would show a connection-cap refusal
+    // as "Failed to open terminal".
     const reason = fatal
       ? fatalCloseError(fatal)
       : new ChannelError('transport', 'channel disconnected')
-    // A close with no successor dial retires the generation before listeners
+    // A close with no successor dial retires only this class's generation before listeners
     // can start another open. A successor dial may still serve unregistered opens.
+    // Media reconnects/drains never disturb control membership.
     if (!successorDialing) {
-      this.recoverablePoolGeneration = undefined
-      this.pool.bumpCloseGeneration(reason)
+      this.recoverablePoolGeneration[channelClass] = undefined
+      this.pool.bumpCloseGeneration(reason, channelClass)
     }
     for (const channelId of [
       ...this.pool.keys(),
     ]) {
       const ch = this.pool.get(channelId)
-      if (!ch)
+      if (ch?.channelClass !== channelClass)
         continue
       this.retire(ch, reason, 'error')
     }

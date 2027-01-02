@@ -714,6 +714,7 @@ describe('draftWorkspaceTitle', () => {
       h.drafts.update(h.welcome().id, { scratch: true })
       h.drafts.editForm(h.welcome().id, 'agent', { workingDir: '/data/scratch/x7' })
     }, 'New workspace'],
+    ['the kind of a Computer tab', h => h.drafts.update(h.welcome().id, { mode: 'computer' }), 'Computer'],
   ])('takes %s', (_label, edit, title) => {
     const h = mount()
     edit(h)

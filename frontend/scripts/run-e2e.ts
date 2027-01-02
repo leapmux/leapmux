@@ -12,7 +12,7 @@ import { escapeRegExp } from '../src/lib/regexp'
 import { writeAncestorInstructionSentinels } from '../tests/e2e/helpers/ancestorInstructions'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
 import { stopTrackedProcesses } from '../tests/e2e/helpers/processRegistry'
-import { copyRunBinary, LEAPMUX_BINARY_NAME } from '../tests/e2e/helpers/runBinary'
+import { copyRunBinary, copyRunComputerBinary, LEAPMUX_BINARY_NAME, LEAPMUX_COMPUTER_BINARY_NAME } from '../tests/e2e/helpers/runBinary'
 import { RUN_ROOT_ENV, RUN_ROOT_PREFIX } from '../tests/e2e/helpers/runRoot'
 import { runCommand } from './e2eCommand'
 import { lastRunStatePath, readLastFailedState } from './e2eLastRunReporter'
@@ -55,7 +55,12 @@ export function runRootParent(env: NodeJS.ProcessEnv = process.env, platform: No
  * itself or a shard directory in it. The run states `runRoot` to the mock model server, whose guard refuses an
  * instruction file outside it (`tests/e2e/helpers/ancestorInstructions.ts`).
  */
-function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: string, setupSource?: string): NodeJS.ProcessEnv {
+function privateRunEnvironment(env: NodeJS.ProcessEnv, { runDir, runRoot, computerBinary, setupSource }: {
+  runDir: string
+  runRoot: string
+  computerBinary: string
+  setupSource?: string | undefined
+}): NodeJS.ProcessEnv {
   let fixtureBinary: string | undefined
   if (setupSource !== undefined) {
     const directory = join(runDir, 'setup-bin')
@@ -74,6 +79,7 @@ function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: 
     ...env,
     LEAPMUX_RUNTIME_DIR: runtimeDir,
     LEAPMUX_E2E_SETUP_BINARY: fixtureBinary,
+    LEAPMUX_E2E_COMPUTER_BIN: computerBinary,
     LEAPMUX_E2E_SETUP_SOURCE: undefined,
     E2E_STATE_PATH: undefined,
     LEAPMUX_E2E_OUTPUT_FILE_DIR: undefined,
@@ -255,7 +261,7 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
         : undefined,
       [RUN_ROOT_ENV]: undefined,
     }
-    const buildCode = await command(resolveTaskBin(), ['build-backend'], { cwd: projectRoot, env })
+    const buildCode = await command(resolveTaskBin(), ['build-backend', 'build-computer'], { cwd: projectRoot, env })
     if (interrupted || buildCode !== 0)
       return interrupted || buildCode
     const runParent = runRootParent()
@@ -264,8 +270,9 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     runDir = mkdtempSync(join(runParent, RUN_ROOT_PREFIX))
     // Above every working directory of the run, so an agent that reads instruction files above its own fails its test.
     writeAncestorInstructionSentinels(runDir)
-    // Copy the binary before another Task pipeline can replace the root build.
+    // Copy the binaries before another Task pipeline can replace the root build.
     const binary = copyRunBinary(join(projectRoot, LEAPMUX_BINARY_NAME), runDir)
+    const computerBinary = copyRunComputerBinary(join(projectRoot, LEAPMUX_COMPUTER_BINARY_NAME), runDir)
     const outputFileDir = join(outputRoot, 'runs', `e2e-${basename(runDir).slice(RUN_ROOT_PREFIX.length)}`)
     mkdirSync(outputFileDir, { recursive: true })
     let failedFilesList: string | undefined
@@ -290,7 +297,7 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
             ]),
           ].join(',')
       const serialEnv: NodeJS.ProcessEnv = {
-        ...privateRunEnvironment(env, runDir, runDir, setupSource),
+        ...privateRunEnvironment(env, { runDir, runRoot: runDir, computerBinary, setupSource }),
         LEAPMUX_E2E_OUTPUT_FILE_DIR: outputFileDir,
         ...(qualificationReport === undefined
           ? {}
@@ -427,6 +434,7 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
       runDirs.push(shardDir)
       mkdirSync(shardArtifacts)
       copyRunBinary(binary, shardDir)
+      const shardComputerBinary = copyRunComputerBinary(computerBinary, shardDir)
       artifacts.push(shardArtifacts)
       let shardSelection: ChildSelection = {
         filters,
@@ -449,9 +457,14 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
       const useSetupFixture = plan.kind === 'balanced'
         ? plan.shards[index - 1]!.files.some(file => setupFiles.has(file.file))
         : staticSetupShards.has(index)
-      const testEnv = shardReporterEnvironment(privateRunEnvironment(env, shardDir, runDir, useSetupFixture
-        ? setupSource
-        : undefined), shardArtifacts)
+      const testEnv = shardReporterEnvironment(privateRunEnvironment(env, {
+        runDir: shardDir,
+        runRoot: runDir,
+        computerBinary: shardComputerBinary,
+        setupSource: useSetupFixture
+          ? setupSource
+          : undefined,
+      }), shardArtifacts)
       const shardArgs = shardRunArgs(shardSelection, plan.kind === 'static'
         ? { index, total }
         : undefined)

@@ -55,6 +55,7 @@ import { ArtifactEntryIcons } from './ArtifactEntryIcons'
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
 import { artifactActionGhost, artifactActionOutline, artifactTableSortButton } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
+import { computerCaptureSource } from './computerCaptureSource'
 import { createLibraryGroups } from './libraryGroups'
 import { createLibraryPosition } from './libraryPosition'
 
@@ -96,6 +97,12 @@ function sourceLabel(entry: ArtifactCatalogEntry): string {
     return host
       ? `Browser · ${host}`
       : 'Browser'
+  }
+  if (provenance?.case === 'computer') {
+    const source = computerCaptureSource(provenance.value)
+    return source
+      ? `Computer · ${source}`
+      : 'Computer'
   }
   if (summary.latest?.origin?.messageSeq && summary.latest.origin.messageSeq > 0n)
     return `Chat #${summary.latest.origin.messageSeq}`

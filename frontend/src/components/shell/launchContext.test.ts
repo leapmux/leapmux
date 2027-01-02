@@ -107,6 +107,14 @@ describe('shownLaunchLocation', () => {
     expect(shownLaunchLocation({ kind: 'draft', draft: openDraft('file').draft })).toEqual(ACTIVE)
   })
 
+  it('gives the folder of the seed for a Computer launcher only while it stays on that machine', () => {
+    const drafts = createDraftTabStore()
+    const draft = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile', mode: 'computer', workerId: 'laptop', workingDir: '/home/me/app' })
+    expect(shownLaunchLocation({ kind: 'draft', draft })).toEqual({ workerId: 'laptop', workingDir: '/home/me/app' })
+    drafts.edit(draft.id, { workerId: 'server' })
+    expect(shownLaunchLocation({ kind: 'draft', draft })).toEqual({ workerId: 'server', workingDir: '' })
+  })
+
   it('keeps a retained Scratch folder to the agent that uses it', () => {
     const { drafts, draft } = openDraft('agent')
     drafts.editForm(draft.id, 'agent', { workingDir: '/scratch/1', directoryChoice: 'retained' })

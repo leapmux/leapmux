@@ -13,6 +13,7 @@ import GitFork from 'lucide-solid/icons/git-fork'
 import Globe from 'lucide-solid/icons/globe'
 import Layers from 'lucide-solid/icons/layers'
 import Library from 'lucide-solid/icons/library'
+import Monitor from 'lucide-solid/icons/monitor'
 import Server from 'lucide-solid/icons/server'
 import Sparkle from 'lucide-solid/icons/sparkle'
 import Sparkles from 'lucide-solid/icons/sparkles'
@@ -37,6 +38,7 @@ const MENTION_ICON_COMPONENTS: Record<MentionKind, LucideIcon> = {
   'agent': Bot,
   'terminal': Terminal,
   'browser': Globe,
+  'computer': Monitor,
   'tab': AppWindow,
   'worker': Server,
   'workspace': Layers,

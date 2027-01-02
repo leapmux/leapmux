@@ -126,7 +126,14 @@ export const LocalWorkerSettingRow: Component = () => {
             <div class={styles.fdaNoticeRow}>
               <span class={styles.fdaNoticeText}>
                 <Icon icon={ShieldAlert} size="sm" aria-hidden="true" />
-                <span>macOS Full Disk Access not granted. Restart LeapMux after granting access to browse protected folders.</span>
+                <span>
+                  macOS Full Disk Access not granted. To browse protected folders, follow the
+                  {' '}
+                  <a href="https://leapmux.dev/docs/troubleshooting/desktop-app/#the-start-screen-asks-for-full-disk-access-macos" target="_blank" rel="noopener noreferrer">
+                    Full Disk Access instructions
+                  </a>
+                  . Then quit and reopen LeapMux Desktop.
+                </span>
               </span>
               <button
                 type="button"

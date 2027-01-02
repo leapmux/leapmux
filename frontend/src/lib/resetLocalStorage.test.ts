@@ -6,6 +6,7 @@ import {
   installStorageFlushListeners,
   KEY_BROWSER_PREFS,
   KEY_CHANNEL_RELAY_SEQ,
+  KEY_MEDIA_RELAY_SEQ,
   KEY_RELAY_SEQ_FLOORS,
   KEY_USER_EVENTS_RELAY_SEQ,
   localStorageSet,
@@ -34,7 +35,7 @@ import {
 
 const { tauriApp, getRelaySeqFloors } = vi.hoisted(() => ({
   tauriApp: { value: false },
-  getRelaySeqFloors: vi.fn<() => Promise<{ channel: number, userEvents: number } | null>>(async () => null),
+  getRelaySeqFloors: vi.fn<() => Promise<{ channel: number, media: number, userEvents: number } | null>>(async () => null),
 }))
 
 vi.mock('~/api/platformBridge', async (importOriginal) => {
@@ -148,6 +149,7 @@ describe('resetLocalStorage', () => {
     tauriApp.value = true
     getRelaySeqFloors.mockResolvedValue({
       channel: 9 * 4096 + 77,
+      media: 6 * 4096 + 3,
       userEvents: 4 * 4096 + 12,
     })
     await seedAllLeapMuxStores()
@@ -163,6 +165,7 @@ describe('resetLocalStorage', () => {
     expect(getRelaySeqFloors).toHaveBeenCalledTimes(1)
     expect(sessionStorageGet<Record<string, number>>(KEY_RELAY_SEQ_FLOORS)).toEqual({
       [KEY_CHANNEL_RELAY_SEQ]: 9,
+      [KEY_MEDIA_RELAY_SEQ]: 6,
       [KEY_USER_EVENTS_RELAY_SEQ]: 4,
     })
   })

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { blitCanvasBitmap, clearCanvas, currentDevicePixelRatio, withDecodedJpeg } from './browserCanvas'
+import { blitCanvasBitmap, clearCanvas, currentDevicePixelRatio, withDecodedImage } from './browserCanvas'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -36,14 +36,14 @@ describe('clearCanvas', () => {
   })
 })
 
-describe('withDecodedJpeg', () => {
-  it('passes the decoded bitmap to the callback and closes it afterward', async () => {
+describe('withDecodedImage', () => {
+  it.each(['image/jpeg', 'image/png'])('passes the decoded bitmap of %s to the callback and closes it afterward', async (mimeType) => {
     const close = vi.fn()
     const bitmap = { width: 100, height: 80, close } as unknown as ImageBitmap
     const createImageBitmapMock = vi.fn().mockResolvedValue(bitmap)
     vi.stubGlobal('createImageBitmap', createImageBitmapMock)
 
-    const result = await withDecodedJpeg(new Uint8Array([0xFF, 0xD8, 0xFF]), (decoded) => {
+    const result = await withDecodedImage(new Uint8Array([0xFF, 0xD8, 0xFF]), mimeType, (decoded) => {
       expect(decoded).toBe(bitmap)
       expect(close).not.toHaveBeenCalled()
       return 'painted'
@@ -52,7 +52,7 @@ describe('withDecodedJpeg', () => {
     expect(result).toBe('painted')
     expect(createImageBitmapMock).toHaveBeenCalledOnce()
     const blob = createImageBitmapMock.mock.calls[0]?.[0] as Blob
-    expect(blob.type).toBe('image/jpeg')
+    expect(blob.type).toBe(mimeType)
     expect(close).toHaveBeenCalledOnce()
   })
 
@@ -61,10 +61,17 @@ describe('withDecodedJpeg', () => {
     const bitmap = { width: 100, height: 80, close } as unknown as ImageBitmap
     vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
 
-    await expect(withDecodedJpeg(new Uint8Array([1, 2, 3]), () => {
+    await expect(withDecodedImage(new Uint8Array([1, 2, 3]), 'image/png', () => {
       throw new Error('draw failed')
     })).rejects.toThrow('draw failed')
     expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('rejects for an image that does not decode, without a call to the callback', async () => {
+    vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new DOMException('The source image could not be decoded.', 'InvalidStateError')))
+    const use = vi.fn()
+    await expect(withDecodedImage(new Uint8Array([1]), 'image/png', use)).rejects.toThrow('could not be decoded')
+    expect(use).not.toHaveBeenCalled()
   })
 })
 

@@ -14,6 +14,7 @@ import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { afterEach, expect, vi } from 'vitest'
 import { DEFAULT_MAX_MESSAGE_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS } from '~/generated/contracts/wire'
 import {
+  ChannelClass,
   ChannelMessageFlags,
   ChannelMessageSchema,
   EncryptionMode,
@@ -381,9 +382,10 @@ export class MockWebSocket {
     this.emit('message', { data } as MessageEvent)
   }
 
-  simulateClose() {
+  /** Close the socket. A `close` gives the code and the reason of the Hub; without one, the event is bare. */
+  simulateClose(close?: Pick<CloseEvent, 'code' | 'reason'>) {
     this.readyState = MockWebSocket.CLOSED
-    this.emit('close')
+    this.emit('close', close)
   }
 
   /** The desktop's native relay shed channelId, as TauriRelayWebSocket reports it. */
@@ -420,7 +422,7 @@ export function clearSessions(): void {
 
 export function createMockTransport(
   mockWs: MockWebSocket,
-  openOpts?: { maxMessageSize?: number | false },
+  openOpts?: { maxMessageSize?: number | false, mediaWs?: MockWebSocket },
 ): ChannelTransport {
   return {
     async getWorkerHandshakeParams(_workerId: string): Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }> {
@@ -431,14 +433,15 @@ export function createMockTransport(
         encryptionMode: EncryptionMode.POST_QUANTUM,
       }
     },
-    async openChannel(_workerId: string, _handshakePayload: Uint8Array) {
+    async openChannel(_workerId, _handshakePayload, _channelClass) {
       const channelId = `ch-${Math.random().toString(36).slice(2, 8)}`
       const pair = createTestSession()
       sessions.set(channelId, pair)
       // Return the handshake payload that initiatorHandshake2 expects.
       // Since we mock the handshake functions, the actual bytes don't matter.
-      // userId is the Hub-authenticated identity, distinct from getUserId() so
-      // tests can assert the claim uses the Hub value, not the local one.
+      // userId is the Hub-authenticated identity, distinct from the userId of the
+      // page's trust scope, so tests can assert that the channel uses the Hub
+      // value, not the local one.
       // maxMessageSize mirrors production negotiation unless a test asks to omit
       // it (so ChannelManagerOpts.testPayloadBudget / testReassembledCeiling can
       // act as the small-limit fallback used by size-gate tests).
@@ -457,7 +460,9 @@ export function createMockTransport(
       return result
     },
     async closeChannel(_channelId: string) {},
-    createWebSocket(): ChannelSocket {
+    createWebSocket(channelClass): ChannelSocket {
+      if (channelClass === ChannelClass.MEDIA && openOpts?.mediaWs)
+        return openOpts.mediaWs
       return mockWs
     },
   }

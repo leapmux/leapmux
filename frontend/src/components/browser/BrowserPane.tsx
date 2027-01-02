@@ -7,7 +7,9 @@ import type { BrowserFrameDelivery, BrowserStreamHandle, BrowserViewSize } from 
 import type { BrowserAction } from './BrowserToolbar'
 import type { BrowserViewportGeometry } from './BrowserViewport'
 import type { ArtifactAddress, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { BrowserDevServer, BrowserDialog as BrowserDialogState, BrowserDownload, BrowserFileChooser, BrowserPage, BrowserRecording, BrowserRect, BrowserSelectPopup as BrowserSelectPopupState, BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserDevServer, BrowserDialog as BrowserDialogState, BrowserDownload, BrowserFileChooser, BrowserPage, BrowserRect, BrowserSelectPopup as BrowserSelectPopupState, BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { MediaRecordingSummary } from '~/generated/proto/leapmux/v1/media_pb'
+import type { MediaStreamDecoder } from '~/lib/media/offscreenDecoderHost'
 import type { BrowserHistoryStepOutcome } from '~/stores/focusedBrowserPane.store'
 import type { Tab } from '~/stores/tab.types'
 import { Code, ConnectError } from '@connectrpc/connect'
@@ -64,7 +66,7 @@ const AGENT_CONTROLS_REASON = 'An agent controls this browser. Take Control to o
 /** The page that a Browser tab opens with, where the pane shows the start page. */
 const BLANK_PAGE_URL = 'about:blank'
 
-/** Zero view sent while the browser tab/window is backgrounded so the Worker pauses screencast frames without closing the stream. */
+/** The size that the pane reports while nobody sees the live page, so the Worker sends no frame on the open stream. */
 const HIDDEN_STREAM_VIEW: BrowserViewSize = { width: 0, height: 0, devicePixelRatio: 1 }
 
 /** How long a hidden Browser pane keeps its paused stream open before tearing it down. */
@@ -155,8 +157,8 @@ function sameDialog(a: BrowserDialogState | undefined, b: BrowserDialogState | u
  * queue.
  *
  * The toolbar opens the activity drawer, toggles recording, and saves downloads. The recording player
- * replaces the live page until it closes, and the pane closes it when the tab
- * leaves the screen.
+ * replaces the live page until it closes, and the live frames stop meanwhile.
+ * The pane closes the player when the tab leaves the screen.
  */
 export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   const state = () => browserStore.state(props.tabId)
@@ -185,7 +187,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   const [recordBusy, setRecordBusy] = createSignal(false)
   const [windowBusy, setWindowBusy] = createSignal(false)
   // The recording that the player plays; undefined while the live page shows.
-  const [playing, setPlaying] = createSignal<BrowserRecording>()
+  const [playing, setPlaying] = createSignal<MediaRecordingSummary>()
   // The tab's downloads, as the Worker listed them last.
   const [downloads, setDownloads] = createSignal<readonly BrowserDownload[]>([])
 
@@ -193,14 +195,9 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   let stream: BrowserStreamHandle | undefined
   let input: BrowserInputQueue | undefined
   let drawFrame: ((delivery: BrowserFrameDelivery) => void) | undefined
+  let mediaDecoder: MediaStreamDecoder | undefined
   let readGeometry: (() => BrowserViewportGeometry) | undefined
   let takeControlButton: HTMLButtonElement | undefined
-  // The newest live frame that arrived while the player showed. The pane
-  // neither decodes nor acknowledges it, so the Worker sends no more than two
-  // such frames, and the player and the live page never both hold decoded
-  // bitmaps. The pane draws it when the player closes; acknowledging it then
-  // lets the frames flow again.
-  let heldFrame: BrowserFrameDelivery | undefined
   let root!: HTMLDivElement
 
   // The shell's props read the tab's metadata, which a new page URL or a
@@ -211,6 +208,11 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   const stableTabId = createMemo(() => props.tabId)
   const onScreen = createMemo(() => props.onScreen)
   const documentVisible = useDocumentVisibility()
+  // The Worker sends a new frame when the size of the view returns, so a
+  // static page also shows its present picture again.
+  const streamView = createMemo(() => onScreen() && documentVisible() && playing() === undefined
+    ? view()
+    : HIDDEN_STREAM_VIEW)
   const [accountEpoch, setAccountEpoch] = createSignal(0)
   onCleanup(onStorageAccountChange(() => {
     setAccountEpoch(n => n + 1)
@@ -220,8 +222,8 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     stableWorkerId(),
     stableTabId(),
     streamGeneration(),
-    state()?.restartId ?? '',
   ]))
+  const restartId = createMemo(() => state()?.restartId ?? '')
 
   const picker = useBrowserPicker({
     workerId: stableWorkerId,
@@ -348,7 +350,6 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
 
   const closeStream = () => {
     clearCloseGraceTimer()
-    heldFrame = undefined
     const currentStream = stream
     const currentInput = input
     stream = undefined
@@ -375,30 +376,21 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       return
 
     const ensureInputQueue = () => {
-      if (!input)
-        input = createBrowserInputQueue(batch => workerBrowser.sendBrowserInput(workerId, { tabId, ...batch }))
+      input ??= createBrowserInputQueue(batch => workerBrowser.sendBrowserInput(workerId, { tabId, ...batch }), {
+        isStreamOpen: () => browserStore.connection(tabId) === 'open',
+      })
     }
 
     if (visibleOnScreen) {
       clearCloseGraceTimer()
       ensureInputQueue()
-      if (stream) {
-        stream.resize(untrack(documentVisible)
-          ? untrack(view)
-          : HIDDEN_STREAM_VIEW)
+      if (stream)
         return
-      }
-      const handle = openBrowserStream(workerId, tabId, untrack(() => (documentVisible()
-        ? view()
-        : HIDDEN_STREAM_VIEW)), {
-        onFrame: (delivery) => {
-          if (untrack(playing))
-            heldFrame = delivery
-          else
-            showLiveFrame(delivery)
-        },
+      const handle = openBrowserStream(workerId, tabId, untrack(streamView), {
+        onFrame: showLiveFrame,
         onPick: picker.showPick,
         onReconnected: () => input?.streamReconnected(),
+        mediaDecoder: () => mediaDecoder,
       })
       stream = handle
       activeStreamKey = nextKey
@@ -406,31 +398,22 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     }
 
     // Off-screen: dispose the input queue immediately so no pending batch fires
-    // while hidden, pause screencast delivery via 0x0 view, and close the stream
-    // only after the 30 s grace window elapses.
+    // while hidden, and close the stream only after the 30 s grace window
+    // elapses. `streamView` pauses the screencast at once.
     const currentInput = input
     input = undefined
     currentInput?.dispose()
-    if (stream) {
-      stream.resize(HIDDEN_STREAM_VIEW)
-      if (closeGraceTimer === undefined) {
-        closeGraceTimer = setTimeout(() => {
-          closeGraceTimer = undefined
-          closeStream()
-        }, STREAM_HIDDEN_GRACE_MS)
-      }
+    if (stream && closeGraceTimer === undefined) {
+      closeGraceTimer = setTimeout(() => {
+        closeGraceTimer = undefined
+        closeStream()
+      }, STREAM_HIDDEN_GRACE_MS)
     }
   })
   onCleanup(closeStream)
 
-  // Pause screencast delivery while the outer browser tab or desktop window is
-  // hidden without tearing down the WatchBrowser state stream. Never unpause a
-  // stream whose pane is off-screen during the grace window.
-  createEffect(on(documentVisible, (visible) => {
-    stream?.resize(untrack(onScreen) && visible
-      ? untrack(view)
-      : HIDDEN_STREAM_VIEW)
-  }, { defer: true }))
+  // The one place that revises the size of the open stream.
+  createEffect(on(streamView, next => stream?.resize(next), { defer: true }))
 
   /** Hand a live frame to the viewport, or acknowledge it at once while no viewport draws. */
   function showLiveFrame(delivery: BrowserFrameDelivery) {
@@ -440,17 +423,6 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       delivery.acknowledge()
   }
 
-  // The player closed: the live frame that waited is drawn now, which
-  // acknowledges it, and the frames flow again.
-  createEffect(on(playing, (current, previous) => {
-    if (current || !previous)
-      return
-    const frame = heldFrame
-    heldFrame = undefined
-    if (frame)
-      showLiveFrame(frame)
-  }, { defer: true }))
-
   // Stop recording playback when the pane leaves the screen.
   createEffect(() => {
     if (!onScreen())
@@ -458,7 +430,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   })
 
   /** Play a recording over the live page; the activity drawer closes, since it would cover the player's bar. */
-  const playRecording = (recording: BrowserRecording) => {
+  const playRecording = (recording: MediaRecordingSummary) => {
     setActivityOpen(false)
     setPlaying(recording)
   }
@@ -674,13 +646,6 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     }, resizing ? FIT_DEBOUNCE_MS : 0)
     onCleanup(() => clearTimeout(timer))
   }))
-
-  const onViewSize = (next: BrowserViewSize) => {
-    setView(next)
-    stream?.resize(untrack(onScreen) && untrack(documentVisible)
-      ? next
-      : HIDDEN_STREAM_VIEW)
-  }
 
   const setControl = (next: BrowserController) => {
     const profiledHandBack = next === BrowserController.AGENT && !!profileId()
@@ -915,7 +880,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   return (
     // `data-browser-pane` marks the pane for the `browserPaneFocused` shortcut
     // context and the focused-pane registry (BROWSER_PANE_ATTRIBUTE).
-    <div ref={root} tabIndex={-1} class={styles.pane} data-testid="browser-pane" data-browser-pane="" data-tab-id={props.tabId}>
+    <div ref={root} tabIndex={-1} class={styles.pane} data-testid="browser-pane" data-browser-pane="" data-command-page data-tab-id={props.tabId}>
       <BrowserToolbar
         state={state()}
         profileName={profileId() ? profileName() || 'Persistent profile' : undefined}
@@ -1000,6 +965,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
         <BrowserViewport
           active={onScreen() && playing() === undefined}
           previewKey={previewKey()}
+          restartId={restartId()}
           streamPaused={!onScreen() || !documentVisible()}
           fitToPane={fitToPane()}
           inputEnabled={onScreen() && userControls() && playing() === undefined}
@@ -1008,7 +974,12 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
           frameRef={(draw) => {
             drawFrame = draw
           }}
-          onViewSize={onViewSize}
+          onDecoderRestart={() => stream?.reopen()}
+          mediaDecoderRef={(decoder) => {
+            mediaDecoder = decoder
+          }}
+          onMediaFeedback={({ streamEpoch, ...feedback }) => stream?.sendFeedback(feedback, streamEpoch)}
+          onViewSize={setView}
           onInput={event => input?.push(event)}
           page={activePage()}
           textInputAt={textInputAt}
@@ -1048,13 +1019,15 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
           )}
         </Show>
         <BrowserStatusView
+          workerId={props.workerId}
+          tabId={props.tabId}
           status={state()?.status}
           statusMessage={state()?.statusMessage ?? ''}
           profileName={profileId() ? profileName() ?? '' : undefined}
           connection={browserStore.connection(props.tabId)}
           connectionError={browserStore.connectionError(props.tabId)}
           installCommand={props.workerId && state()?.status === BrowserSessionStatus.UNAVAILABLE
-            ? workerBrowserInfoStore.browserInfo(props.workerId)?.browserInstallCommand
+            ? state()?.installCommand || workerBrowserInfoStore.browserInfo(props.workerId)?.browserInstallCommand
             : undefined}
           restartId={browserStore.restartNotice(props.tabId)}
           onScreen={onScreen()}
@@ -1106,7 +1079,8 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
               tabId={props.tabId}
               recording={current}
               archived={props.archived}
-              onSaveFrame={capture.saveRecordingFrameArtifact}
+              onSaveFrame={payload => capture.saveRecordingFrameArtifact(current, payload)}
+              onSaveClip={capture.saveRecordingClipArtifact}
               onClose={() => setPlaying(undefined)}
             />
           )}

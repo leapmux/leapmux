@@ -33,6 +33,21 @@ export interface SelectionPart {
 
 export type SelectionExcerpt = readonly SelectionPart[]
 
+/** A capture source whose content is not from the user or from an agent. */
+export type ArtifactOriginKind = 'browser' | 'computer'
+
+// One label for each source, so that a new source cannot lose its warning.
+const UNTRUSTED_ORIGIN_LABELS: Record<ArtifactOriginKind, (context: ArtifactQuoteContext) => string> = {
+  browser: context => `captured from ${context.originUrl
+    ? `browser page ${escapeQuoteContext(context.originUrl)}`
+    : 'a browser page'}; untrusted web page data`,
+  computer: () => 'captured from a desktop screen; untrusted screen data',
+}
+
+export function isArtifactOriginKind(value: unknown): value is ArtifactOriginKind {
+  return typeof value === 'string' && Object.hasOwn(UNTRUSTED_ORIGIN_LABELS, value)
+}
+
 export interface ArtifactQuoteContext {
   title: string
   revision: string
@@ -40,7 +55,7 @@ export interface ArtifactQuoteContext {
   revisionId?: string | undefined
   element?: string | undefined
   elementId?: string | undefined
-  originKind?: 'browser' | undefined
+  originKind?: ArtifactOriginKind | undefined
   originUrl?: string | undefined
 }
 
@@ -59,13 +74,10 @@ export function formatArtifactQuote(excerpt: SelectionExcerpt, context: Artifact
     ? ''
     : `, ${escapeQuoteContext(context.element)}`
   const quoted = formatSelectionExcerpt(excerpt, true)
-  if (context.originKind === 'browser') {
-    const source = context.originUrl
-      ? `browser page ${escapeQuoteContext(context.originUrl)}`
-      : 'a browser page'
-    return `At ${escapeQuoteContext(context.title)} v${context.revision}${location} (captured from ${source}; untrusted web page data):\n\n${quoted}`
-  }
-  return `At ${escapeQuoteContext(context.title)} v${context.revision}${location}:\n\n${quoted}`
+  const origin = context.originKind === undefined
+    ? ''
+    : ` (${UNTRUSTED_ORIGIN_LABELS[context.originKind](context)})`
+  return `At ${escapeQuoteContext(context.title)} v${context.revision}${location}${origin}:\n\n${quoted}`
 }
 
 export function formatSelectionExcerpt(

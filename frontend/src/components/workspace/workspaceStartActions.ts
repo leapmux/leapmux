@@ -31,6 +31,8 @@ export interface NewTabActions {
   onNewTerminalAdvanced: () => void
   /** Show the Browser launcher for this Worker and location. */
   onNewBrowser: () => void
+  /** Show the Computer launcher for this Worker and location. */
+  onNewComputer: () => void
 }
 
 /**
@@ -52,6 +54,8 @@ export interface WorkspaceStartActions {
   onNewTerminalWithShellAt: (at: WorkspaceStartAt, shell: string) => void
   /** Show the Browser launcher for this Worker and location. */
   onNewBrowserAt: (at: WorkspaceStartAt) => void
+  /** Show the Computer launcher for this Worker and location. */
+  onNewComputerAt: (at: WorkspaceStartAt) => void
 }
 
 /**
@@ -73,5 +77,6 @@ export function bindNewTabActions(
     onNewTerminalWithShell: shell => run(at => actions.onNewTerminalWithShellAt(at, shell)),
     onNewTerminalAdvanced: () => run(at => actions.onNewTerminalAt(at)),
     onNewBrowser: () => run(at => actions.onNewBrowserAt(at)),
+    onNewComputer: () => run(at => actions.onNewComputerAt(at)),
   }
 }

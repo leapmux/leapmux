@@ -54,6 +54,7 @@ function setupOverlay() {
     retry: vi.fn(),
     creation: createTestTabCreation(stores),
     browser: vi.fn(async () => true),
+    computer: vi.fn(async () => true),
     selectWorkspace: vi.fn(),
     selectTab: vi.fn(),
     openChildFile: vi.fn(),

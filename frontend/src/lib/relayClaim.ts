@@ -1,4 +1,5 @@
-// The Go sidecar can transfer a live channel relay to a newer wrapper.
+// The Go sidecar can transfer a live control relay to a newer wrapper. It replaces
+// a live media relay instead, so that the Hub ends the streams of the old page.
 // JavaScript checks the current claim before sending a close. The sidecar
 // checks the relay id again because open and close run concurrently there.
 //
@@ -16,26 +17,15 @@
 // restart. The seeding rule lives in createPersistedSeq, shared with the
 // userevents relay's id sequence.
 
-import { KEY_CHANNEL_RELAY_SEQ } from './browserStorage'
+import type { SyncLocalKey } from './browserStorage'
+import { KEY_CHANNEL_RELAY_SEQ, KEY_MEDIA_RELAY_SEQ } from './browserStorage'
 import { createPersistedSeq } from './persistedSeq'
 
 const NO_RELAY_OWNER = 0
 
-const nextRelayWrapperId = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
-let latestRelayWrapperId = NO_RELAY_OWNER
-
-/**
- * relayClaim arbitrates ownership of the sidecar's singleton channel relay between
- * the wrappers that come and go over it. Exactly one wrapper -- the most recent one
- * to claim -- may tear the relay down, unless nobody owns it at all.
- */
-export const relayClaim = {
+export interface RelayClaim {
   /** Takes ownership for a new wrapper, displacing the current claimant, and names it. */
-  claim(): number {
-    latestRelayWrapperId = nextRelayWrapperId()
-    return latestRelayWrapperId
-  },
-
+  claim: () => number
   /**
    * Whether `id` may tear the relay down, surrendering the claim if so.
    *
@@ -47,13 +37,7 @@ export const relayClaim = {
    * close() that races its own open must still be able to reap the relay the in-flight
    * open goes on to install, which is what the wrapper's post-open guard does.
    */
-  releaseIfClaimable(id: number): boolean {
-    if (latestRelayWrapperId !== id && latestRelayWrapperId !== NO_RELAY_OWNER)
-      return false
-    latestRelayWrapperId = NO_RELAY_OWNER
-    return true
-  },
-
+  releaseIfClaimable: (id: number) => boolean
   /**
    * Drops `id`'s claim when its open never landed, marking the relay UNOWNED so a
    * predecessor still driving a live one can reap it.
@@ -67,8 +51,42 @@ export const relayClaim = {
    * Only the current claimant may abandon; once a further successor has claimed, this
    * is a no-op and the relay is that successor's to reap.
    */
-  abandon(id: number): void {
-    if (latestRelayWrapperId === id)
-      latestRelayWrapperId = NO_RELAY_OWNER
-  },
+  abandon: (id: number) => void
 }
+
+function createRelayClaim(key: SyncLocalKey): RelayClaim {
+  const nextRelayWrapperId = createPersistedSeq(key)
+  let latestRelayWrapperId = NO_RELAY_OWNER
+
+  return {
+    claim(): number {
+      latestRelayWrapperId = nextRelayWrapperId()
+      return latestRelayWrapperId
+    },
+
+    releaseIfClaimable(id: number): boolean {
+      if (latestRelayWrapperId !== id && latestRelayWrapperId !== NO_RELAY_OWNER)
+        return false
+      latestRelayWrapperId = NO_RELAY_OWNER
+      return true
+    },
+
+    abandon(id: number): void {
+      if (latestRelayWrapperId === id)
+        latestRelayWrapperId = NO_RELAY_OWNER
+    },
+  }
+}
+
+/**
+ * relayClaim arbitrates ownership of the sidecar's singleton control channel relay between
+ * the wrappers that come and go over it. Exactly one wrapper -- the most recent one
+ * to claim -- may tear the relay down, unless nobody owns it at all.
+ */
+export const relayClaim: RelayClaim = createRelayClaim(KEY_CHANNEL_RELAY_SEQ)
+
+/**
+ * mediaRelayClaim arbitrates ownership of the sidecar's dedicated media relay
+ * independently of the control relay so media reconnects never displace control.
+ */
+export const mediaRelayClaim: RelayClaim = createRelayClaim(KEY_MEDIA_RELAY_SEQ)

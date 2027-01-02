@@ -1,6 +1,9 @@
-import type { ChannelTransport } from './channel'
+import type { ChannelManager, ChannelTransport } from './channel'
+import type { ChannelRelayClass } from './channelPool'
 import type { ChannelRelay } from './channelRelay'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CLOSE_REASON_TOO_MANY_CONNECTIONS } from '~/generated/contracts/wire'
+import { ChannelClass } from '~/generated/proto/leapmux/v1/channel_pb'
 import { deferred } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { WorkerWatchService } from '../generated/proto/leapmux/v1/watch_pb'
@@ -20,10 +23,96 @@ import {
   sessionHostOf,
   settleChannelSessions,
 } from './channel.test-support'
+import { fatalCloseMessage } from './fatalCloseMessage'
 
 // The pin decisions these opens make commit through the pin gateway, which
 // needs somewhere to persist them.
 useTestStorage()
+
+describe('ChannelManager media relay refusal', () => {
+  const refusal = { code: 1008, reason: CLOSE_REASON_TOO_MANY_CONNECTIONS }
+  let ctrlWs: MockWebSocket
+  let mediaWs: MockWebSocket
+  let transport: ChannelTransport
+  let mgr: ChannelManager
+  const h = new ChannelManagerTestHarness()
+
+  beforeEach(() => {
+    ctrlWs = new MockWebSocket()
+    mediaWs = new MockWebSocket()
+    transport = createMockTransport(ctrlWs, { mediaWs })
+    mgr = newTestChannelManager(transport, {
+      session: { handshake1: mockHandshake1, handshake2: mockHandshake2, idleRekeyIntervalMs: 0 },
+      installWakeListener: false,
+      keyPins: acceptingKeyPins(),
+    })
+  })
+  afterEach(() => mgr.closeAll())
+
+  /** Open one channel over `ws`, which must be the socket of the class that `open` uses. */
+  async function openOver(ws: MockWebSocket, open: () => Promise<string>): Promise<string> {
+    const opened = open()
+    await ws.waitForOpenListener()
+    ws.simulateOpen()
+    await h.simulatePingAccept(ws)
+    return opened
+  }
+
+  it('fails the media channel and each later media open with the final error, and asks the Hub for nothing', async () => {
+    const mediaId = await openOver(mediaWs, () => mgr.getOrOpenMediaChannel('w1'))
+    const streamError = vi.fn()
+    mgr.stream(mediaId, WorkerWatchService.method.watchEvents, {}).onError(streamError)
+
+    mediaWs.simulateClose(refusal)
+
+    const finalError = { source: 'transport', fatal: true, message: fatalCloseMessage(refusal) }
+    expect(streamError).toHaveBeenCalledOnce()
+    expect(streamError.mock.calls[0]![0]).toMatchObject(finalError)
+    // A stream loop reads this and ends, instead of a retry that never dials.
+    expect(mgr.fatalCloseInfo(ChannelClass.MEDIA)).toEqual(refusal)
+
+    const handshake = vi.spyOn(transport, 'getWorkerHandshakeParams')
+    const hubOpen = vi.spyOn(transport, 'openChannel')
+    const dial = vi.spyOn(transport, 'createWebSocket')
+    await expect(mgr.getOrOpenMediaChannel('w1')).rejects.toMatchObject(finalError)
+    expect(handshake).not.toHaveBeenCalled()
+    expect(hubOpen).not.toHaveBeenCalled()
+    expect(dial).not.toHaveBeenCalled()
+  })
+
+  it('keeps the control relay usable and reports nothing to the control UI for the connection cap', async () => {
+    const onFatalClose = vi.fn()
+    mgr.onFatalClose(onFatalClose)
+    const ctrlId = await openOver(ctrlWs, () => mgr.getOrOpenChannel('w1'))
+    await openOver(mediaWs, () => mgr.getOrOpenMediaChannel('w1'))
+
+    mediaWs.simulateClose(refusal)
+
+    expect(mgr.isOpen(ctrlId)).toBe(true)
+    expect(mgr.fatalCloseInfo()).toBeNull()
+    expect(onFatalClose).not.toHaveBeenCalled()
+    await expect(mgr.getOrOpenChannel('w1')).resolves.toBe(ctrlId)
+  })
+
+  it('reports a revoked credential on the media relay to the control UI', async () => {
+    const onFatalClose = vi.fn()
+    mgr.onFatalClose(onFatalClose)
+    await openOver(mediaWs, () => mgr.getOrOpenMediaChannel('w1'))
+
+    mediaWs.simulateClose({ code: 1008, reason: 'credential' })
+
+    expect(onFatalClose).toHaveBeenCalledExactlyOnceWith({ code: 1008, reason: 'credential' })
+  })
+
+  it('forgets the refusal in closeAll, so a new sign-in can open media again', async () => {
+    await openOver(mediaWs, () => mgr.getOrOpenMediaChannel('w1'))
+    mediaWs.simulateClose(refusal)
+
+    mgr.closeAll()
+
+    expect(mgr.fatalCloseInfo(ChannelClass.MEDIA)).toBeNull()
+  })
+})
 
 describe('ChannelManager closeChannel', () => {
   const h = new ChannelManagerTestHarness()
@@ -350,7 +439,8 @@ describe('ChannelManager webSocket close', () => {
       wsA.simulateClose()
 
       // 4. A further open must join the still-pending dial.
-      const { relay } = mgr2 as unknown as { relay: ChannelRelay }
+      const { relays } = mgr2 as unknown as { relays: Record<ChannelRelayClass, ChannelRelay> }
+      const relay = relays[ChannelClass.CONTROL]
       const joined = deferred<void>()
       const ensureWebSocket = relay.ensureWebSocket.bind(relay)
       vi.spyOn(relay, 'ensureWebSocket').mockImplementationOnce(() => {

@@ -43,6 +43,7 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+Shift+b', command: 'app.configureBrowserTab', when: '!dialogOpen' },
   { key: '$mod+Shift+o', command: 'app.toggleOverview', when: '!dialogOpen && !browserFocused' },
   { key: '$mod+Shift+f', command: 'terminal.find', when: 'terminalFocused && platform != "mac" && !dialogOpen' },
+  { key: '$mod+Shift+u', command: 'app.configureComputerTab', when: '!dialogOpen' },
   { key: '$mod+Shift+f', command: 'app.toggleLauncherFullView', when: 'launcherExpandable && !dialogOpen' },
   { key: '$mod+Shift+f', command: 'app.openGlobalSearch', when: '!launcherExpandable && !dialogOpen && !browserFocused && (!terminalFocused || platform == "mac")' },
   { key: '$mod+f', command: 'app.findInPane', when: '(!terminalFocused || platform == "mac") && !browserFocused && !dialogOpen' },
@@ -150,12 +151,13 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: 'Alt+ArrowLeft', command: 'terminal.wordLeft', when: 'terminalFocused && platform == "mac"' },
   { key: 'Alt+ArrowRight', command: 'terminal.wordRight', when: 'terminalFocused && platform == "mac"' },
 
-  // Browser tab: Select element starts or stops the element picker of the
-  // pane that holds focus. It comes BEFORE the Desktop binding of the same
-  // chord, because `resolve` takes the first binding whose `when` holds: in a
-  // Browser tab's pane the chord picks, and everywhere else it still opens the
-  // external app.
+  // Browser tab and Computer tab: the chord starts or stops the picker of the
+  // pane that holds focus (Select element, or Point & Ask). Both bindings come
+  // BEFORE the Desktop binding of the same chord, because `resolve` takes the
+  // first binding whose `when` holds: in the pane of a Browser or Computer tab
+  // the chord picks, and everywhere else it still opens the external app.
   { key: '$mod+Shift+e', command: 'browser.selectElement', when: 'browserPaneFocused && !dialogOpen' },
+  { key: '$mod+Shift+e', command: 'computer.selectElement', when: 'computerPaneFocused && !dialogOpen' },
 
   // Desktop-only
   { key: '$mod+Shift+e', command: 'app.openInExternalApp', when: '!dialogOpen && isDesktop' },

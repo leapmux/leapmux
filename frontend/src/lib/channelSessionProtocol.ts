@@ -70,6 +70,26 @@ export interface FinishHandshakeCommand {
   maxReassembledMessageSize: number
 }
 
+/** Which outer protobuf event envelope the session worker demuxes for a registered media stream. */
+export type MediaStreamKind = 'browser' | 'computer'
+
+/** Register a media stream correlation ID so decrypted MediaPackets and clearFrame fences route directly to MediaDecoderWorker. */
+export interface RegisterMediaStreamCommand {
+  type: 'registerMediaStream'
+  channelId: string
+  correlationId: number
+  kind: MediaStreamKind
+  streamEpoch: number
+  port: MessagePort
+}
+
+/** Unregister a media stream correlation ID and fence its MediaDecoderWorker port with `minStreamEpoch = streamEpoch + 1`. */
+export interface UnregisterMediaStreamCommand {
+  type: 'unregisterMediaStream'
+  channelId: string
+  correlationId: number
+}
+
 /** Zero the state of a handshake that will not finish. Answered by nothing. */
 export interface AbandonHandshakeCommand { type: 'abandonHandshake', handshakeId: number }
 
@@ -104,6 +124,7 @@ export interface ShutdownCommand { type: 'shutdown' }
 export type SessionCommand
   = | ConfigureCommand | ValidateWorkerKeysCommand | BeginHandshakeCommand | FinishHandshakeCommand | AbandonHandshakeCommand
     | SendCommand | ReleaseCommand | InboundCommand | EnsureReadyCommand | CheckRekeyCommand
+    | RegisterMediaStreamCommand | UnregisterMediaStreamCommand
     | CloseCommand | ShutdownCommand
 
 // ---- Events: session worker -> main thread ----

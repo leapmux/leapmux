@@ -1,5 +1,6 @@
 import type { LocalWorkerStatus } from '~/api/platformBridge'
 import type { BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { ComputerState } from '~/generated/proto/leapmux/v1/computer_pb'
 import type { LayoutTab } from '~/lib/layout/state'
 import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { BrowserTab } from '~/stores/tab.types'
@@ -13,6 +14,7 @@ import { WorkerLifecycleDialog } from '~/components/workers/WorkerLifecycleDialo
 import { BrowserSessionStatus, BrowserStateSchema } from '~/generated/proto/leapmux/v1/browser_pb'
 import { BuildInfoSchema } from '~/generated/proto/leapmux/v1/build_info_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerSessionStatus, ComputerStateSchema } from '~/generated/proto/leapmux/v1/computer_pb'
 import { SshErrorCode, SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { WorkerLifecycleAction as Action, GetWorkerSystemInfoResponseSchema, WorkerLaunchKind as Kind, WorkerLifecycleOutcome as Outcome, ReviewWorkerLifecycleResponseSchema, WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
@@ -103,6 +105,7 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
   const tabs: BrowserTab[] = []
   const placements: Record<string, LayoutTab> = {}
   const browsers = new Map<string, BrowserState>()
+  const computers = new Map<string, ComputerState>()
   const replacementInfo = { attemptId: 'new', restartOperationId: operationId }
   const controller = createWorkerLifecycle({
     account: () => scope,
@@ -122,6 +125,7 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
     localId: () => local.status()?.workerId,
     tabs: () => tabs,
     browserSession: id => browsers.get(id),
+    computerSession: id => computers.get(id),
     renderedTabs: () => [],
     layoutState: () => ({ tabs: placements }),
     tabLabel: t => t.type === TabType.BROWSER
@@ -192,6 +196,7 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
     placements,
     workspaces,
     browsers,
+    computers,
   }
 }
 
@@ -577,6 +582,33 @@ describe('createWorkerLifecycle', () => {
     }
     expect(controller.result()?.phase).toBe('stale')
     expect(rpc.applyWorkerLifecycle).not.toHaveBeenCalled()
+    controller.reset()
+  })
+
+  it.each([
+    [ComputerSessionStatus.ACTIVE, 'stale'],
+    [ComputerSessionStatus.READY, 'stale'],
+    [ComputerSessionStatus.OFFLINE, 'review'],
+  ])('handles a Computer session in status %i that the receipt omits as %s', async (status, phase) => {
+    const { controller, placements, computers } = fixture()
+    placements.computer = {
+      workerId: 'target',
+      workspaceId: 'ws',
+      tileId: 'tile',
+      position: 'a',
+      pinned: false,
+      parentTabId: '',
+      nativeRootAgentId: '',
+      attentionMode: 1,
+      createdRev: 0n,
+      parentRev: 1n,
+      tabType: TabType.COMPUTER,
+      tabId: 'computer',
+    }
+    computers.set('computer', create(ComputerStateSchema, { status }))
+    controller.open('target', Action.STOP)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(controller.result()?.phase).toBe(phase)
     controller.reset()
   })
 

@@ -73,6 +73,7 @@ const ISOLATED_CONTEXT_SPECS = new Set([
   '427-devtools.spec.ts',
   '435-browser-system-open.spec.ts',
   '439-desktop-launcher.spec.ts',
+  '443-desktop-media-relay.spec.ts',
   'ssh-hosts.spec.ts',
   // These install the Playwright clock, which no API removes from its context again.
   'codex/rate-limit-countdown.spec.ts',
@@ -80,6 +81,7 @@ const ISOLATED_CONTEXT_SPECS = new Set([
   '047e-chat-read-position.spec.ts',
   '048g-chat-scroll-stability-row-age.spec.ts',
   '243-artifact-library-and-media.spec.ts',
+  '441-global-history-navigation.spec.ts',
   'hermes-gateway-restart.spec.ts',
   // This adds an init script to its page, and the reset of the shared page cannot dispose it (see
   // holdRenderRepliesWith).
