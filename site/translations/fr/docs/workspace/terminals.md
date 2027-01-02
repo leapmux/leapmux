@@ -3,7 +3,7 @@ title: "Terminaux"
 description: "Ouvrez un shell dans un onglet, affichez le terminal Quake au-dessus de vos onglets d’un seul raccourci, relancez un shell et choisissez les shells proposés."
 type: docs
 weight: 9
-source_blob: 6c6adacef67740b746ec7a6a35aaaee242e8efec
+source_blob: 0cfa45752272b95fe2f2c92b44c3fc95f853e81e
 ---
 
 Un onglet de terminal exécute un shell sur la même machine que vos agents. Cette page explique comment en ouvrir un, comment afficher un shell au-dessus de vos onglets d’un seul raccourci, et ce qui se passe lorsqu’un shell se termine.
@@ -65,6 +65,8 @@ Lorsque vous sélectionnez du texte avec une souris, une petite barre d’outils
 - **Quote** et **Paste into Chat** ajoutent le texte à votre brouillon de message destiné à un agent, sous forme de bloc de code.
 - **Comment** permet d’écrire un [brouillon de commentaire](/docs/guides/review-a-change/) sur le texte. Envoyez-le avec vos autres commentaires.
 - **Ask in Side Chat…** permet de poser une question sur le texte dans une [discussion parallèle](/docs/agents/side-chats/).
+
+{{< screenshot src="terminal-selection" alt="Un onglet de terminal avec la sortie d’un test en échec. Une ligne est sélectionnée, et la petite barre d’outils à côté d’elle comporte cinq boutons. Le dernier est Ask in Side Chat." >}}
 
 La barre d’outils nécessite une souris, car un terminal n’accepte pas de sélection au doigt. Certains programmes, comme `vim`, peuvent capturer eux-mêmes les actions de la souris. Sous Windows et Linux, maintenez la touche `Shift` enfoncée pour sélectionner du texte dans un tel programme. Sous macOS, vous ne pouvez pas sélectionner de texte pendant que le programme capture les actions de la souris.
 

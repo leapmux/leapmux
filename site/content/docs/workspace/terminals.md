@@ -77,6 +77,8 @@ When you select text with a mouse, a small toolbar opens beside the selection:
 - **Comment** writes a [draft comment](/docs/guides/review-a-change/) on the text. Send it together with your other comments.
 - **Ask in Side Chat…** asks a question about the text in a [side chat](/docs/agents/side-chats/).
 
+{{< screenshot src="terminal-selection" alt="A terminal tab with the output of a failed test. One line is selected, and the small toolbar beside it has five buttons. The last one is Ask in Side Chat." >}}
+
 The toolbar needs a mouse, because a terminal does not accept a selection with a finger. Some programs, such as `vim`, can read the mouse themselves. On Windows and Linux, hold `Shift` to select text in such a program. On macOS, you cannot select text while the program reads the mouse.
 
 {{< screenshot src="terminal-pane" alt="Terminal tab with the output of git status and of go test in color" caption="A terminal tab beside the diff of a file." >}}

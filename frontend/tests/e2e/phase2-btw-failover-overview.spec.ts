@@ -2,7 +2,7 @@ import type { CLIConfigDir } from './helpers/cli'
 import type { AgentWorkspace } from './helpers/workspace'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { captureFailoverMedia, captureOverviewMedia, capturePhase2, captureSideChatMedia } from '../../scripts/site-media/phase2'
+import { captureFailoverMedia, captureOverviewMedia, capturePhase2 } from '../../scripts/site-media/phase2'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
 import { chooseInNewTabMenu } from './helpers/browserTabs'
@@ -72,7 +72,6 @@ sideChatTest('answers /btw without changing the live transcript or waiting for t
     expect(await transcript(cli, id)).toEqual(before)
     const panel = page.getByTestId('agent-editor-panel')
     await capturePhase2(panel, 'composer-and-side-chat')
-    await captureSideChatMedia(page, panel)
     await card.getByTestId('side-chat-close').click()
     await expect(card).toHaveCount(0)
 

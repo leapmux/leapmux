@@ -3,7 +3,7 @@ import type { ServerInfo } from './fixtures'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { capturePhase2, captureSideChatInlineMedia, captureSideChatsTabMedia } from '../../scripts/site-media/phase2'
+import { capturePhase2 } from '../../scripts/site-media/phase2'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { escapeRegExp } from '../../src/lib/regexp'
 import { test } from './fixtures'
@@ -90,7 +90,6 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   await askSideChat(card(page), 'And a negative attempt?')
   const twoAnswers = ['limits the shift.', 'never sees a negative attempt.']
   await expectSideChatAnswers(card(page), twoAnswers)
-  await captureSideChatInlineMedia(page, visibleOnly(page.getByTestId('file-viewer-content')))
   await capturePhase2(viewer, 'side-chat-inline')
   expect(await transcript(), 'a side chat never reaches the transcript').toEqual(transcriptBefore)
 
@@ -177,7 +176,6 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   await expectSideChatAnswers(detail, threeAnswers)
   await expect(detail.getByText('The unit is milliseconds.'), 'the newest answer stays in view').toBeInViewport()
   await expect(sideChatField(detail), 'the user can type the next question at once').toBeFocused()
-  await captureSideChatsTabMedia(page, tab)
   await capturePhase2(tab, 'side-chats-tab')
 
   // 4. Back in the file, the same chat has all three turns.

@@ -69,6 +69,7 @@ import { captureMemoryProposals, memoryProposalsRules } from './site-media/memor
 import { captureNavigationHistory, navigationHistoryRules } from './site-media/navigationHistory'
 import { captureQuickStart } from './site-media/quick-start'
 import { seedSiteMediaUsageData } from './site-media/seedUsage'
+import { captureSideChats, sideChatRules } from './site-media/sideChats'
 import { captureUsageViews } from './site-media/usage'
 import { browserSaveButtonPoint, chooseBrowserPickOwner, switchBrowserController, waitForBrowserPaneFrame, waitForFittedBrowserPage, waitForSaveButtonPick, withBrowserTabScene } from './siteBrowserScene'
 import { captureAgentTeamClip, captureBrowserTabClip, captureInputQueueClip, capturePhoneClip, captureRemoteWorkersClip, captureReviewFixClip, captureTilingFloatingClip, captureTranscriptNavigationClip, captureUsageDashboardClip } from './siteClips'
@@ -1763,7 +1764,7 @@ interface StandaloneCaptureContext {
   browser: Browser | undefined
   videoBrowser: Browser | undefined
   server: { hubUrl: string, adminToken: string, workerId: string }
-  state: { hubUrl: string, adminToken: string, adminUserId: string, workerId: string }
+  state: { hubUrl: string, adminToken: string, adminUserId: string, workerId: string, dataDir: string }
   repos: ReturnType<typeof createFixtureRepos>
   sshDaemon: SshTestDaemonHandle | undefined
   recordedClips: Record<string, ClipRect>
@@ -1808,6 +1809,10 @@ async function runStandaloneCaptures(
   if (plan.groups.has('branch-review') && browser) {
     console.log('Capturing Branch review and inline comments (light & dark) ...')
     await captureBranchReview(browser, server, runDir, recordedClips)
+  }
+  if (plan.groups.has('side-chats') && browser) {
+    console.log('Capturing side chats and the terminal selection (light & dark) ...')
+    await captureSideChats(browser, { ...server, dataDir: state.dataDir }, runDir, recordedClips)
   }
   if (plan.groups.has('automations') && browser) {
     console.log('Capturing Automations form, runs, and sidebar (light & dark) ...')
@@ -1921,7 +1926,7 @@ async function main(runDir: string): Promise<void> {
       await captureDevtoolsViews(recordedClips)
     if (plan.groups.has('phase2')) {
       // The native scenario already creates the live turns and failover state these pages show.
-      const code = await runCommand(process.execPath, ['run', 'test:e2e', 'tests/e2e/phase2-btw-failover-overview.spec.ts', 'tests/e2e/side-chats.spec.ts', '--workers=1'], {
+      const code = await runCommand(process.execPath, ['run', 'test:e2e', 'tests/e2e/phase2-btw-failover-overview.spec.ts', '--workers=1'], {
         cwd: join(ROOT, 'frontend'),
         env: {
           ...process.env,
@@ -2046,6 +2051,8 @@ async function main(runDir: string): Promise<void> {
     // realistic, deterministic tool calls and responses.
     await extendMockModelScenario(state.mockModelUrl, AMBIENT_SCENARIO_ID, {
       rules: [
+        // The prompt of a side chat holds the recent messages also, and a later rule can match their text.
+        ...sideChatRules(runDir),
         ...teamRules(repos),
         ...reviewRules(repos),
         ...phoneRules(repos),

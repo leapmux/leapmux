@@ -3,7 +3,7 @@ title: "Terminals"
 description: "Öffnen Sie eine Shell in einem Tab, blenden Sie das Quake-Terminal per Tastenkürzel ein, starten Sie beendete Shells neu und bestimmen Sie die Shell-Auswahl."
 type: docs
 weight: 9
-source_blob: 6c6adacef67740b746ec7a6a35aaaee242e8efec
+source_blob: 0cfa45752272b95fe2f2c92b44c3fc95f853e81e
 ---
 
 In einem Terminal-Tab läuft eine Shell auf demselben Rechner wie Ihre Agents. Diese Seite zeigt, wie Sie ein Terminal öffnen, wie Sie eine Shell mit einem Tastenkürzel über Ihren Tabs anzeigen und was geschieht, wenn eine Shell endet.
@@ -65,6 +65,8 @@ Wenn Sie Text mit der Maus markieren, öffnet sich neben der Auswahl eine kleine
 - **Quote** und **Paste into Chat** fügen den Text als Codeblock in Ihren Nachrichtenentwurf für einen Agent ein.
 - **Comment** schreibt einen [Kommentarentwurf](/docs/guides/review-a-change/) zum Text. Senden Sie ihn zusammen mit Ihren anderen Kommentaren.
 - **Ask in Side Chat…** stellt eine Frage zum Text in einem [Nebenchat](/docs/agents/side-chats/).
+
+{{< screenshot src="terminal-selection" alt="Ein Terminal-Tab mit der Ausgabe eines fehlgeschlagenen Tests. Eine Zeile ist markiert, und die kleine Symbolleiste daneben hat fünf Schaltflächen. Die letzte ist Ask in Side Chat." >}}
 
 Die Symbolleiste erfordert eine Maus, weil Sie in einem Terminal mit dem Finger keinen Text markieren können. Einige Programme, zum Beispiel `vim`, können die Maus selbst auslesen. Halten Sie unter Windows und Linux `Shift` gedrückt, um in einem solchen Programm Text zu markieren. Unter macOS können Sie keinen Text markieren, während das Programm die Maus ausliest.
 

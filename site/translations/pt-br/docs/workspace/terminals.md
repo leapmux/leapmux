@@ -3,7 +3,7 @@ title: "Terminais"
 description: "Abra um shell em uma aba, mostre o terminal Quake sobre as suas abas com uma tecla, reinicie um shell encerrado e escolha os shells que o LeapMux oferece."
 type: docs
 weight: 9
-source_blob: 6c6adacef67740b746ec7a6a35aaaee242e8efec
+source_blob: 0cfa45752272b95fe2f2c92b44c3fc95f853e81e
 ---
 
 Uma aba de terminal roda um shell na mesma máquina que os seus agentes. Esta página mostra como abrir uma aba de terminal, como mostrar um shell sobre as suas abas com uma única tecla e o que acontece quando um shell termina.
@@ -65,6 +65,8 @@ Quando você seleciona texto com o mouse, uma pequena barra de ferramentas é ab
 - **Quote** e **Paste into Chat** adicionam o texto ao rascunho da sua mensagem para um agente, como um bloco de código.
 - **Comment** cria um [rascunho de comentário](/docs/guides/review-a-change/) sobre o texto. Envie-o junto com os seus outros comentários.
 - **Ask in Side Chat…** faz uma pergunta sobre o texto em um [chat paralelo](/docs/agents/side-chats/).
+
+{{< screenshot src="terminal-selection" alt="Aba de terminal com a saída de um teste que falhou. Uma linha está selecionada, e a pequena barra de ferramentas ao lado dela tem cinco botões. O último é Ask in Side Chat." >}}
 
 A barra de ferramentas exige um mouse, porque um terminal não aceita uma seleção feita com o dedo. Alguns programas, como o `vim`, podem capturar as ações do mouse. No Windows e no Linux, mantenha `Shift` pressionado para selecionar texto em um programa desse tipo. No macOS, não é possível selecionar texto enquanto o programa captura as ações do mouse.
 
