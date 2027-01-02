@@ -166,13 +166,77 @@ sideChatTest('closes Overview with Escape while an empty composer has a permissi
   await waitForAgentIdle(page)
 })
 
-failoverTest('replaces a failed agent in its tile and opens Overview and the filtered Digest', async ({ page, modelScript, failoverWorkspace, leapmuxServer }) => {
+failoverTest('opens Overview and the filtered Digest with the work of two workspaces', async ({ page, modelScript, failoverWorkspace, leapmuxServer }) => {
   const { id: source } = await currentNativeAgent({ page, leapmuxServer })
   const { workspaceId, workingDir } = failoverWorkspace
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   const workspaceTitle = 'Billing API'
   const tabTitle = 'Review the invoice retry'
   const digestTitle = `${workspaceTitle} · ${tabTitle}`
+  await runCLI(cli, ['workspace', 'rename', workspaceId, workspaceTitle])
+  await runCLI(cli, ['tab', 'rename', source, tabTitle])
+  await sendScriptedTurn(page, modelScript)
+  const desktopViewport = page.viewportSize()
+
+  await waitForAgentIdle(page)
+  const otherWorkspaceTitle = 'Developer docs'
+  const otherTabTitle = 'Check the release notes'
+  const otherWorkingTitle = `${otherWorkspaceTitle} · ${otherTabTitle}`
+  const other = await runCLI(cli, ['workspace', 'create', otherWorkspaceTitle]) as { id: string }
+  expect(other.id).toBeTruthy()
+  const otherAgent = await runCLI(cli, ['agent', 'open', '--workspace', other.id, '--provider', 'codex', '--dir', workingDir, '--title', otherTabTitle]) as { id: string }
+  const gate = 'phase2-overview-working'
+  await modelScript.queue({ text: 'The other workspace finished.', gate })
+  await runCLI(cli, ['agent', 'send', otherAgent.id, modelScript.prompt('Summarize the separate workspace.')])
+  await modelScript.waitForGate(gate)
+  const overview = page.getByTestId('overview-overlay')
+  try {
+    const sectionMenu = page.getByTestId('sidebar-section-menu-workspaces_in_progress-popover').filter({ visible: true })
+    await page.getByTestId('sidebar-section-menu-workspaces_in_progress').filter({ visible: true }).click()
+    const overviewAction = sectionMenu.getByRole('menuitem', { name: 'Overview' })
+    await expect(overviewAction).toBeVisible()
+    await capturePhase2(sectionMenu, 'workspace-section-menu')
+    await overviewAction.click()
+    await expect(overview.getByText('Since you were away (digest)')).toBeVisible()
+    await expect(overview.getByText('Turns finished', { exact: true })).toBeVisible()
+    const sourceDigestEntry = overview.getByRole('region', { name: 'Since you were away' }).getByText(digestTitle, { exact: true })
+    await expect(sourceDigestEntry).toBeVisible()
+    await overview.getByRole('radio', { name: 'All Workspaces' }).click()
+    if (desktopViewport)
+      await page.setViewportSize({ ...desktopViewport, height: Math.max(desktopViewport.height, 1000) })
+    const otherWorkingEntry = overview.getByRole('region', { name: 'Active & working' }).getByText(otherWorkingTitle, { exact: true })
+    await expect(otherWorkingEntry).toBeInViewport({ ratio: 1 })
+    await expect(sourceDigestEntry).toBeInViewport({ ratio: 1 })
+    await capturePhase2(overview, 'overview-overlay')
+    await captureOverviewMedia(page, overview)
+    if (desktopViewport) {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await expect(overview).toBeInViewport()
+      await expect(overview.getByRole('radio', { name: 'All Workspaces' })).toHaveAttribute('aria-checked', 'true')
+      await expect(overview.getByText(otherWorkingTitle, { exact: true })).toBeVisible()
+      await capturePhase2(overview, 'overview-overlay-mobile')
+      await page.setViewportSize(desktopViewport)
+    }
+    await page.keyboard.press('Escape')
+    await expect(overview).toHaveCount(0)
+  }
+  finally {
+    await modelScript.releaseGateIfHeld(gate)
+  }
+
+  const fleet = await runCLI(cli, ['digest']) as { agents: { workspace_id: string }[] }
+  expect(fleet.agents.some(agent => agent.workspace_id === other.id)).toBe(true)
+  const digest = await runCLI(cli, ['digest', '--workspace', workspaceId]) as { agents: { workspace_id: string }[] }
+  expect(digest.agents.length).toBeGreaterThan(0)
+  expect(digest.agents.every(agent => agent.workspace_id === workspaceId)).toBe(true)
+})
+
+failoverTest('replaces a failed agent in its tile, and shows the earlier attempt', async ({ page, modelScript, failoverWorkspace, leapmuxServer }) => {
+  const { id: source } = await currentNativeAgent({ page, leapmuxServer })
+  const { workspaceId } = failoverWorkspace
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const workspaceTitle = 'Billing API'
+  const tabTitle = 'Review the invoice retry'
   const failure = modelScript.prompt('Exercise the provider failure path.')
   const handoff = modelScript.prompt('Continue the review with the replacement.')
   await runCLI(cli, ['workspace', 'rename', workspaceId, workspaceTitle])
@@ -185,11 +249,16 @@ failoverTest('replaces a failed agent in its tile and opens Overview and the fil
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: historicalPrompt, answer: historicalAnswer })
   await expect(assistantBubbles(page).locator('code')).toHaveText('retryInvoice()')
   const lastFirstTurnSeq = (await transcript(cli, source)).at(-1)!.seq
-  let startOfLatestPage = 0
-  for (let turn = 1; turn <= 20 && startOfLatestPage <= lastFirstTurnSeq; turn++) {
-    await sendScriptedTurn(page, modelScript, { prompt: `Check invoice scenario ${turn}.`, answer: 'Checked the invoice scenario.' })
-    startOfLatestPage = (await transcript(cli, source))[0]!.seq
-  }
+  // One turn with many calls moves the first turn out of the latest page. Many turns would take a minute.
+  const checks = Array.from({ length: 25 }, (_, index) => ({
+    text: `I check invoice scenario ${index + 1}.`,
+    toolCalls: [bashToolCall(AgentProvider.CODEX, `invoice-scenario-${index + 1}`, 'true')],
+  }))
+  await modelScript.queue(...checks, { text: 'Checked each invoice scenario.' })
+  await sendMessage(page, modelScript.prompt('Check each invoice scenario.'))
+  await expect(assistantBubbles(page).filter({ hasText: 'Checked each invoice scenario.' })).toHaveCount(1)
+  await waitForAgentIdle(page)
+  const startOfLatestPage = (await transcript(cli, source))[0]!.seq
   expect(startOfLatestPage).toBeGreaterThan(lastFirstTurnSeq)
 
   const failedStep = await modelScript.queue({ error: { status: 400, message: 'The fixture turn failed.', code: 'context_length_exceeded' } })
@@ -261,58 +330,6 @@ failoverTest('replaces a failed agent in its tile and opens Overview and the fil
   await expect(history.locator('[data-chat-input]')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(history).toHaveCount(0)
-
-  await waitForAgentIdle(page)
-  const otherWorkspaceTitle = 'Developer docs'
-  const otherTabTitle = 'Check the release notes'
-  const otherWorkingTitle = `${otherWorkspaceTitle} · ${otherTabTitle}`
-  const other = await runCLI(cli, ['workspace', 'create', otherWorkspaceTitle]) as { id: string }
-  expect(other.id).toBeTruthy()
-  const otherAgent = await runCLI(cli, ['agent', 'open', '--workspace', other.id, '--provider', 'codex', '--dir', workingDir, '--title', otherTabTitle]) as { id: string }
-  const gate = 'phase2-overview-working'
-  await modelScript.queue({ text: 'The other workspace finished.', gate })
-  await runCLI(cli, ['agent', 'send', otherAgent.id, modelScript.prompt('Summarize the separate workspace.')])
-  await modelScript.waitForGate(gate)
-  const overview = page.getByTestId('overview-overlay')
-  try {
-    const sectionMenu = page.getByTestId('sidebar-section-menu-workspaces_in_progress-popover').filter({ visible: true })
-    await page.getByTestId('sidebar-section-menu-workspaces_in_progress').filter({ visible: true }).click()
-    const overviewAction = sectionMenu.getByRole('menuitem', { name: 'Overview' })
-    await expect(overviewAction).toBeVisible()
-    await capturePhase2(sectionMenu, 'workspace-section-menu')
-    await overviewAction.click()
-    await expect(overview.getByText('Since you were away (digest)')).toBeVisible()
-    await expect(overview.getByText('Turns finished', { exact: true })).toBeVisible()
-    const sourceDigestEntry = overview.getByRole('region', { name: 'Since you were away' }).getByText(digestTitle, { exact: true })
-    await expect(sourceDigestEntry).toBeVisible()
-    await overview.getByRole('radio', { name: 'All Workspaces' }).click()
-    if (desktopViewport)
-      await page.setViewportSize({ ...desktopViewport, height: Math.max(desktopViewport.height, 1000) })
-    const otherWorkingEntry = overview.getByRole('region', { name: 'Active & working' }).getByText(otherWorkingTitle, { exact: true })
-    await expect(otherWorkingEntry).toBeInViewport({ ratio: 1 })
-    await expect(sourceDigestEntry).toBeInViewport({ ratio: 1 })
-    await capturePhase2(overview, 'overview-overlay')
-    await captureOverviewMedia(page, overview)
-    if (desktopViewport) {
-      await page.setViewportSize({ width: 390, height: 844 })
-      await expect(overview).toBeInViewport()
-      await expect(overview.getByRole('radio', { name: 'All Workspaces' })).toHaveAttribute('aria-checked', 'true')
-      await expect(overview.getByText(otherWorkingTitle, { exact: true })).toBeVisible()
-      await capturePhase2(overview, 'overview-overlay-mobile')
-      await page.setViewportSize(desktopViewport)
-    }
-    await page.keyboard.press('Escape')
-    await expect(overview).toHaveCount(0)
-  }
-  finally {
-    await modelScript.releaseGateIfHeld(gate)
-  }
-
-  const fleet = await runCLI(cli, ['digest']) as { agents: { workspace_id: string }[] }
-  expect(fleet.agents.some(agent => agent.workspace_id === other.id)).toBe(true)
-  const digest = await runCLI(cli, ['digest', '--workspace', workspaceId]) as { agents: { workspace_id: string }[] }
-  expect(digest.agents.length).toBeGreaterThan(0)
-  expect(digest.agents.every(agent => agent.workspace_id === workspaceId)).toBe(true)
 
   const queueBeforeCLI = await runCLI(cli, ['agent', 'queue', 'list', replacement.id]) as QueueSnapshot
   expect(queueBeforeCLI.paused).toBe(true)
