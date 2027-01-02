@@ -490,7 +490,8 @@ func TestSideChatChecksItsAnchor(t *testing.T) {
 		excerpt string
 		code    codes.Code
 	}{
-		{"a path outside", lines("../outside", "/tmp"), "worker-1", "x", codes.InvalidArgument},
+		// The folder must be absolute on this system. "/tmp" is not on Windows, and the Worker refuses it first.
+		{"a path outside", lines("../outside", t.TempDir()), "worker-1", "x", codes.InvalidArgument},
 		{"a relative working directory", lines("a.go", "not/absolute"), "worker-1", "x", codes.PermissionDenied},
 		{"no path on another Worker", lines("", "/tmp"), "worker-2", "x", codes.InvalidArgument},
 		{"an artifact without a revision", &v1.ReviewCommentAnchor{Target: &v1.ReviewCommentAnchor_Artifact{Artifact: &v1.ArtifactAnchor{ArtifactId: "a", ArtifactTitle: "A", ArtifactOrdinal: 1}}}, "worker-1", "x", codes.InvalidArgument},
