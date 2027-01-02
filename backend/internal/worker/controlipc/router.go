@@ -620,7 +620,7 @@ func (c *streamCollector) settle(err error) {
 	close(c.done)
 }
 
-// outcome returns the recorded error. It returns nil if cancellation precedes a final result.
+// outcome returns the recorded error. Explicit cancellation without a final result is a clean close.
 func (c *streamCollector) outcome() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -726,6 +726,11 @@ func (c *streamCollector) wait() {
 	select {
 	case <-c.done:
 	case <-c.ctx.Done():
+		// A local stream inherits the CLI deadline. If it expires here first,
+		// the CLI still needs the timeout to stop the work behind the stream.
+		if err := c.ctx.Err(); errors.Is(err, context.DeadlineExceeded) && c.claim() {
+			c.settle(connect.NewError(connect.CodeDeadlineExceeded, err.Error()).WithCause(err))
+		}
 	}
 }
 

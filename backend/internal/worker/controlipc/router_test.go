@@ -628,6 +628,39 @@ func TestRouter_StreamInner_TerminalEmptyResponseNoExtraEnvelope(t *testing.T) {
 	}
 }
 
+// A Worker can reach the stream deadline before the CLI does. A clean
+// close would then hide the timeout from the caller that must stop the work.
+func TestRouter_StreamInner_LocalDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		response []byte
+	}{
+		{name: "still waiting"},
+		{name: "handler completed", response: []byte("answer")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := &controlipc.Router{WorkerID: "A", UserID: userid.MustNew("u"), LocalDispatcher: &fakeLocalDispatcher{respPayload: tc.response}}
+			ctx, cancel := context.WithDeadline(t.Context(), time.Time{})
+			defer cancel()
+			var got []byte
+			err := r.StreamInner(ctx, controlipc.TokenInfo{}, "worker.Watch", nil, "A", "deadline", func(frame *leapmuxv1.InnerStreamMessage) error {
+				got = frame.GetPayload()
+				return nil
+			})
+			if tc.response != nil {
+				require.NoError(t, err)
+				require.Equal(t, tc.response, got)
+				return
+			}
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.Equal(t, connect.CodeDeadlineExceeded, connect.CodeOf(err))
+			require.Empty(t, got)
+		})
+	}
+}
+
 func TestRouter_StreamInner_Cancellable(t *testing.T) {
 	// Slow dispatcher: emits frames forever until ctx cancellation.
 	emitted := atomic.Int32{}
