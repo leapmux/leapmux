@@ -164,7 +164,6 @@ func TestConstructionServerErrorsPreserveListenerCloseFailures(t *testing.T) {
 // A canceled request can leave a pooled h2c connection with no streams.
 // Its preface can reach the Hub after HTTP/2 shutdown has started.
 func TestServeDrainsALateH2CHandshake(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		srv := newShutdownTestServer(t)
 		cancel, served := serveForShutdownTest(t, srv)
@@ -209,7 +208,6 @@ func TestHTTPHandshakesForgetDisconnectsAndRefuseLateAccepts(t *testing.T) {
 }
 
 func TestServeFinishesAnActiveRequestDuringShutdown(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})
 		srv := newShutdownTestServer(t, WithFrontendHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -662,6 +660,9 @@ func TestNewServerClosesLocalListenersAfterBindFailure(t *testing.T) {
 	}
 }
 
+// serveForShutdownTest runs the Hub until the test cancels it. A test that calls it in a synctest bubble must not be
+// parallel: Serve holds the clock loop of the process (see clockjump.StartLoop). A Hub of another test would then keep
+// the loop of this bubble running, or end it from outside, and both stop the whole test process.
 func serveForShutdownTest(t *testing.T, srv *Server) (context.CancelFunc, <-chan error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
