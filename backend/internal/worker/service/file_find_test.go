@@ -16,6 +16,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func callFindFiles(t *testing.T, d testRPCDispatcher, req *leapmuxv1.FindFilesRequest) (*leapmuxv1.FindFilesResponse, []testError) {
@@ -89,9 +90,13 @@ func TestFindFiles_GitRepoIgnoreDeletedUntrackedDirsAndInvalidation(t *testing.T
 
 	// Warm gitRepoCache with the initial repository status before indexing the subdirectory.
 	svc.GitRepos.TriggerRefresh(repo)
-	require.Eventually(t, func() bool {
-		return svc.GitRepos.ToplevelForDir(repo) != ""
-	}, 3*time.Second, 20*time.Millisecond)
+	// A flush stores the toplevel before its callbacks evict the file indexes. Wait for the
+	// end of the flush, or a late callback evicts the subdirectory index that is built below.
+	testutil.RequireEventuallyWallClock(t, func() bool {
+		svc.GitRepos.mu.Lock()
+		defer svc.GitRepos.mu.Unlock()
+		return !svc.GitRepos.flushing && svc.GitRepos.dirToToplevel[repo] != ""
+	}, "the first flush did not finish")
 
 	// Subdirectory root is cached with the repo's toplevel (via repopaths.GitToplevel fallback
 	// for a cold subdirectory) and invalidated when gitRepoCache flushes a status change.
