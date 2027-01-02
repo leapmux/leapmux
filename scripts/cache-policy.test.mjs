@@ -40,7 +40,7 @@ describe('cache snapshot core', () => {
     })
     it('defines one policy for every supported kind', () => {
       const kinds = cacheKinds()
-      expect(kinds).toHaveLength(17)
+      expect(kinds).toHaveLength(18)
       for (const kind of kinds) {
         const policy = cachePolicy(kind)
         expect(policy.kind).toBe(kind)
@@ -60,6 +60,7 @@ describe('cache snapshot core', () => {
         'model-catalog',
         'native-go',
         'native-rust',
+        'recognition-models',
         'renovate-re2',
         'site-go',
         'site-go-modules',
@@ -128,6 +129,8 @@ describe('cache snapshot core', () => {
       expect(partitionPrefix('model-catalog', linux)).toBe(`model-catalog-${CACHE_SNAPSHOT_VERSION}-Linux-`)
       expect(partitionPrefix('cli-tools', linux)).toBe(`cli-tools-${CACHE_SNAPSHOT_VERSION}-Linux-X64-`)
       expect(partitionPrefix('chrome-for-testing', linux)).toBe(`chrome-for-testing-${CACHE_SNAPSHOT_VERSION}-Linux-X64-`)
+      // The models are the same on each architecture.
+      expect(partitionPrefix('recognition-models', linux)).toBe(`recognition-models-${CACHE_SNAPSHOT_VERSION}-Linux-`)
     })
 
     it('refuses a partition whose environment inputs are missing', () => {
@@ -183,6 +186,8 @@ describe('cache snapshot core', () => {
       expect(() => cacheKey('tauri-tools', {}, linux)).toThrow('sha256')
       expect(cacheKey('chrome-for-testing', { hash }, linux)).toBe(`chrome-for-testing-${CACHE_SNAPSHOT_VERSION}-Linux-X64-${hash}`)
       expect(() => cacheKey('chrome-for-testing', { hash, week: '2027-W01' }, linux)).toThrow('carries no weekly epoch')
+      expect(cacheKey('recognition-models', { hash }, linux)).toBe(`recognition-models-${CACHE_SNAPSHOT_VERSION}-Linux-${hash}`)
+      expect(() => cacheKey('recognition-models', { hash, week: '2027-W01' }, linux)).toThrow('carries no weekly epoch')
       expect(() => cacheKey('chrome-for-testing', {}, linux)).toThrow('sha256')
     })
 
@@ -243,6 +248,10 @@ describe('cache snapshot core', () => {
         ],
         [
           'chrome-for-testing',
+          { hash },
+        ],
+        [
+          'recognition-models',
           { hash },
         ],
         [
@@ -311,6 +320,7 @@ describe('cache snapshot core', () => {
         'chrome-for-testing',
         'spinners',
         'model-catalog',
+        'recognition-models',
         'apt-packages',
         'homebrew-downloads',
         'tauri-tools',
@@ -413,12 +423,15 @@ describe('cache snapshot core', () => {
       expect(() => activeRootsFor('site-go', { ...linux, GOCACHE: '' }, '/work/leapmux')).toThrow('does not apply')
     })
 
-    it('keeps the Rust active target inside the workspace and the sources under the Cargo home', () => {
+    it('keeps the target of each Rust workspace inside the checkout and the sources under the Cargo home', () => {
       const roots = activeRootsFor('native-rust', linux, '/work/leapmux')
-      expect(roots.map(root => root.name)).toEqual(['target', 'registry-src', 'git-checkouts'])
-      expect(roots[0].active).toBe(join('/work/leapmux', 'desktop', 'rust', 'target'))
-      expect(roots[1].active).toBe(join('/home/fixture', '.cargo', 'registry', 'src'))
-      expect(roots[2].active).toBe(join('/home/fixture', '.cargo', 'git', 'checkouts'))
+      expect(roots.map(root => [root.name, root.active])).toEqual([
+        ['desktop-target', join('/work/leapmux', 'desktop', 'rust', 'target')],
+        ['computer-target', join('/work/leapmux', 'computer', 'rust', 'target')],
+        ['registry-src', join('/home/fixture', '.cargo', 'registry', 'src')],
+        ['git-checkouts', join('/home/fixture', '.cargo', 'git', 'checkouts')],
+      ])
+      expect(roots.filter(root => root.cargoTarget).map(root => root.name)).toEqual(['desktop-target', 'computer-target'])
     })
 
     it('resolves dependency roots from the tool defaults', () => {

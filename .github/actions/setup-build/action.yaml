@@ -229,6 +229,7 @@ runs:
         APT_INSTALL_HASH: ${{ hashFiles('scripts/ci-apt.sh') }}
         SETUP_DESKTOP: ${{ inputs.setup-desktop }}
         TEST_SHELLS: ${{ inputs.test-shells }}
+        RECOGNITION_MODELS_HASH: ${{ hashFiles('computer/rust/models.sha256', 'scripts/fetch-recognition-models.mjs') }}
       run: |
         apt_hash="$(node - "$SETUP_CACHE_HASH" "$APT_INSTALL_HASH" "$SETUP_DESKTOP" "$TEST_SHELLS" <<'JS'
         const { createHash } = require('node:crypto')
@@ -244,12 +245,14 @@ runs:
         tauri="$(node scripts/cache-snapshot.mjs key --kind tauri-tools --hash "$tauri_cli_hash")"
         spinners="$(node scripts/cache-snapshot.mjs key --kind spinners --week "$CACHE_WEEK")"
         model_catalog="$(node scripts/cache-snapshot.mjs key --kind model-catalog --week "$CACHE_WEEK")"
+        recognition_models="$(node scripts/cache-snapshot.mjs key --kind recognition-models --hash "$RECOGNITION_MODELS_HASH")"
         {
           echo "apt=$apt"
           echo "homebrew=$homebrew"
           echo "tauri=$tauri"
           echo "spinners=$spinners"
           echo "model-catalog=$model_catalog"
+          echo "recognition-models=$recognition_models"
         } >> "$GITHUB_OUTPUT"
 
     - name: Prepare the APT package cache
@@ -527,7 +530,7 @@ runs:
       shell: bash
       run: |
         prefix="$(node scripts/cache-snapshot.mjs prefix --kind native-rust)"
-        key="$(node scripts/cache-snapshot.mjs key --kind native-rust --hash '${{ hashFiles('desktop/rust/Cargo.lock', 'desktop/rust/Cargo.toml', 'desktop/rust/.cargo/config.toml') }}')"
+        key="$(node scripts/cache-snapshot.mjs key --kind native-rust --hash '${{ hashFiles('desktop/rust/Cargo.lock', 'desktop/rust/Cargo.toml', 'desktop/rust/.cargo/config.toml', 'computer/rust/Cargo.lock', 'computer/rust/Cargo.toml') }}')"
         {
           echo "key=$key"
           echo "restore-prefix=${prefix}"
@@ -607,6 +610,34 @@ runs:
         kind: model-catalog
         key: ${{ steps.tool-keys.outputs['model-catalog'] }}
         writer: 'true'
+
+    - name: Restore the models of the text recognition
+      # The build of the companion includes these files, 37 MB, and its
+      # build.rs refuses a build without them. They come from hosts that no
+      # build may depend on, so each job takes them from the snapshot. The
+      # pins and the script that lays the files out key the archive, with no
+      # weekly epoch and no fallback.
+      id: recognition-models-restore
+      if: inputs.setup-desktop == 'true'
+      uses: ./.github/actions/build-output-cache
+      with:
+        kind: recognition-models
+        key: ${{ steps.tool-keys.outputs['recognition-models'] }}
+        writer: 'true'
+
+    - name: Put the models of the text recognition into the companion
+      # The script copies the restored files, and it downloads the ones that the
+      # snapshot does not have. A job can call cargo without Task afterwards.
+      if: inputs.setup-desktop == 'true'
+      shell: bash
+      run: node scripts/fetch-recognition-models.mjs
+
+    - name: Save the models of the text recognition
+      if: steps.recognition-models-restore.outputs.save-required == 'true'
+      uses: ./.github/actions/save-cache-snapshot
+      with:
+        kind: recognition-models
+        key: ${{ steps.tool-keys.outputs['recognition-models'] }}
 
     - name: Setup protoc, buf and Task
       # The pinned binaries come from the cli-tools snapshot: a hit restores

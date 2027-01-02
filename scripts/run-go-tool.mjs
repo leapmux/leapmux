@@ -37,6 +37,8 @@ const slowPackages = ['./internal/worker/service', './internal/cli/control/cmd',
 // testutil.TrackRepoInput reads the variable of a directory and refuses one
 // that is absent here.
 export const REPOSITORY_TEST_INPUTS = {
+  // The wire test reads the picture limit. The protocol test reads the OCR fixture.
+  computer: ['computer/rust/src/session.rs', 'computer/rust/testdata/recognition/label.png'],
   contracts: ['contracts'],
   docker: ['docker'],
   // The tests read a stylesheet of a dependency, and the lockfile fixes its version.

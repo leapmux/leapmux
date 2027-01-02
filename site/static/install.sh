@@ -5,7 +5,8 @@
 #
 # The script reads the release index of the site, downloads the archive for
 # this machine, verifies its SHA-256 checksum, and installs `leapmux` and its
-# short name `lmx`. It needs no root access.
+# short name `lmx`. The archive includes LeapMux Computer Use for Computer tabs.
+# The installer keeps the macOS app intact. It needs no root access.
 #
 # Environment variables:
 #   LEAPMUX_CHANNEL        Install the newest release of a channel, "stable" or
@@ -127,6 +128,50 @@ release_tag() {
     | sed -n -E 's/^v?([0-9]+\.[0-9]+\.[0-9]+)$/v\1/p; s/^(prerelease-[0-9]{8}-[0-9]{6})$/\1/p'
 }
 
+# install_program <file> <name>: put a program into the install directory.
+#
+# Write beside the target and rename, so that a running program keeps its old
+# file and no reader ever sees a half-written binary.
+install_program() {
+  cp "$1" "$install_dir/.$2.new" || fail "Cannot write to $install_dir"
+  chmod 755 "$install_dir/.$2.new"
+  mv -f "$install_dir/.$2.new" "$install_dir/$2"
+}
+
+# Keep the old app until the replacement is ready. The exit trap also
+# handles an interrupt after mv returned but before the next command ran.
+cleanup_install() {
+  trap '' HUP INT TERM
+  rm -rf "$work"
+  [ -n "$stage" ] || return 0
+  if [ -d "$stage/old" ] && [ ! -e "$install_dir/$app" ]; then
+    if ! mv "$stage/old" "$install_dir/$app"; then
+      printf 'Restore %s from %s/old\n' "$app" "$stage" >&2
+      return 1
+    fi
+  fi
+  rm -rf "$stage"
+}
+
+install_service() {
+  service="$package/$app"
+  [ -f "$service/Contents/Info.plist" ] &&
+    [ -x "$service/Contents/MacOS/leapmux" ] &&
+    [ -f "$service/$helper/Contents/Info.plist" ] &&
+    [ -x "$service/$helper/Contents/MacOS/leapmux-computer-use" ] ||
+    fail "The download holds an incomplete $app."
+  stage=$(mktemp -d "$install_dir/.leapmux.XXXXXX")
+  cp -Rp "$service" "$stage/$app" || fail "Cannot copy $app to $stage"
+  codesign --verify --strict "$stage/$app/$helper" || fail "Cannot verify LeapMux Computer Use."
+  codesign --verify --deep --strict "$stage/$app" || fail "Cannot verify LeapMux Service."
+  ln -s "$app/Contents/MacOS/leapmux" "$stage/leapmux"
+  if [ -e "$install_dir/$app" ] || [ -L "$install_dir/$app" ]; then
+    mv "$install_dir/$app" "$stage/old" || fail "Cannot replace $install_dir/$app"
+  fi
+  mv "$stage/$app" "$install_dir/$app" || fail "Cannot install $app"
+  mv -f "$stage/leapmux" "$install_dir/leapmux"
+}
+
 main() {
   download_page=https://leapmux.dev/download/
   releases_url=${LEAPMUX_RELEASES_URL:-https://leapmux.dev/releases}
@@ -148,8 +193,9 @@ main() {
   role=$(detect_role)
 
   work=$(mktemp -d "${TMPDIR:-/tmp}/leapmux-install.XXXXXX")
-  # shellcheck disable=SC2064 # Expand $work now: the trap must remove this directory.
-  trap "rm -rf \"$work\"" EXIT
+  stage=
+  trap cleanup_install EXIT
+  trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
@@ -199,18 +245,29 @@ main() {
 
   mkdir "$work/extract"
   tar -xzf "$work/leapmux.tar.gz" -C "$work/extract" || fail "Cannot extract the download."
-  binary=$(find "$work/extract" -type f -name leapmux | head -n 1)
+  binary=$(find "$work/extract" -maxdepth 2 \( -type f -o -type l \) -name leapmux | head -n 1)
   [ -n "$binary" ] || fail "The download holds no leapmux binary."
-
+  package=$(dirname "$binary")
+  companion=
   mkdir -p "$install_dir" || fail "Cannot create $install_dir"
-  # Write beside the target and rename, so that a running leapmux keeps its
-  # old file and no reader ever sees a half-written binary.
-  cp "$binary" "$install_dir/.leapmux.new" || fail "Cannot write to $install_dir"
-  chmod 755 "$install_dir/.leapmux.new"
-  mv -f "$install_dir/.leapmux.new" "$install_dir/leapmux"
+  # Install the complete app, including its signature. A recursive search for the
+  # executable would take it out of the bundle that owns its permissions.
+  app="LeapMux Service.app"
+  helper="Contents/Helpers/LeapMux Computer Use.app"
+  if [ -d "$package/$app" ] || [ -L "$binary" ]; then
+    install_service
+    companion=$app/$helper
+  else
+    if [ -f "$package/leapmux-computer-use" ]; then
+      companion=leapmux-computer-use
+      install_program "$package/$companion" "$companion"
+    fi
+    install_program "$binary" leapmux
+  fi
   ln -sf leapmux "$install_dir/lmx"
 
   say "Installed $install_dir/leapmux and $install_dir/lmx"
+  [ -z "$companion" ] || say "Installed $install_dir/$companion for Computer tabs"
   # The shell that ran this script finds `leapmux` only when the install
   # directory is on its PATH, so the start command states the path otherwise.
   start=leapmux

@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import process from 'node:process'
 
-export const CACHE_SNAPSHOT_VERSION = 2
+export const CACHE_SNAPSHOT_VERSION = 3
 
 // The staging layout beneath the workspace. actions/cache archives the
 // payload directory of one kind; cleanup removes the staging root of that
@@ -96,6 +96,10 @@ function modelCatalogCache(env) {
   return join(homeDir(env), '.cache', 'leapmux-model-catalog')
 }
 
+function recognitionModelsCache(env) {
+  return join(homeDir(env), '.cache', 'leapmux-recognition-models')
+}
+
 function dockerArch(env) {
   const arch = requireEnv(env, 'RUNNER_ARCH')
   if (arch === 'X64')
@@ -126,7 +130,8 @@ const activeRoots = {
   cargoGitCheckouts: env => join(cargoHome(env), 'git', 'checkouts'),
   goBuildCache: env => optionalEnv(env, 'GOCACHE'),
   goLintCache: env => optionalEnv(env, 'GOLANGCI_LINT_CACHE'),
-  rustTarget: (env, workspace) => join(workspaceRoot(env, workspace), 'desktop', 'rust', 'target'),
+  desktopRustTarget: (env, workspace) => join(workspaceRoot(env, workspace), 'desktop', 'rust', 'target'),
+  computerRustTarget: (env, workspace) => join(workspaceRoot(env, workspace), 'computer', 'rust', 'target'),
   // Hugo writes each processed image there: the default resourceDir, which site/hugo.yaml keeps.
   siteResources: (env, workspace) => join(workspaceRoot(env, workspace), 'site', 'resources', '_gen'),
   dockerGoBuild: env => join(requireEnv(env, 'RUNNER_TEMP'), 'docker-go-build'),
@@ -141,6 +146,8 @@ const activeRoots = {
   testBrowser: env => join(requireEnv(env, 'RUNNER_TEMP'), 'chrome-for-testing'),
   spinnersSubtree: env => join(spinnersClone(env), 'spinners'),
   modelCatalogSubtree: env => join(modelCatalogCache(env), 'sources'),
+  // The default cache of scripts/fetch-recognition-models.mjs.
+  recognitionModels: env => recognitionModelsCache(env),
   renovateRe2Node: (env, workspace) => join(workspaceRoot(env, workspace), '.github', 'renovate', 'node_modules', 're2', 'build', 'Release', 're2.node'),
   renovateTaskChecksum: (env, workspace) => join(workspaceRoot(env, workspace), '.task', 'checksum', 'build-renovate-re2'),
   renovateTaskRecord: (env, workspace) => join(workspaceRoot(env, workspace), '.task', 'artifacts', taskArtifactRecordName('build-renovate-re2')),
@@ -176,6 +183,7 @@ const prefixBuilders = {
   'chrome-for-testing': osArchPrefix('chrome-for-testing'),
   'spinners': osPrefix('spinners'),
   'model-catalog': osPrefix('model-catalog'),
+  'recognition-models': osPrefix('recognition-models'),
   'renovate-re2': env => `renovate-re2-${CACHE_SNAPSHOT_VERSION}-${requireEnv(env, 'RUNNER_OS')}-${requireEnv(env, 'RUNNER_ARCH')}-${requireEnv(env, 'CACHE_IMAGE')}-node24-bun${requireEnv(env, 'BUN_VERSION')}-task${requireEnv(env, 'TASK_VERSION')}-`,
 }
 
@@ -334,13 +342,25 @@ const CACHE_POLICIES = {
     hashSegment: 'required',
     fallback: 'prefix',
     roots: [
+      // cargoTarget marks the target directory of a Rust workspace. The Rust
+      // trim rule reads the dependencies of the workspace that holds it.
       {
-        name: 'target',
+        name: 'desktop-target',
         type: 'tree',
         required: true,
+        cargoTarget: true,
         mode: 'replace',
         clearOnWriterMiss: true,
-        active: activeRoots.rustTarget,
+        active: activeRoots.desktopRustTarget,
+      },
+      {
+        name: 'computer-target',
+        type: 'tree',
+        required: true,
+        cargoTarget: true,
+        mode: 'replace',
+        clearOnWriterMiss: true,
+        active: activeRoots.computerRustTarget,
       },
       {
         name: 'registry-src',
@@ -608,6 +628,34 @@ const CACHE_POLICIES = {
         mode: 'merge',
         clearOnWriterMiss: true,
         active: activeRoots.modelCatalogSubtree,
+      },
+    ],
+  },
+  'recognition-models': {
+    kind: 'recognition-models',
+    category: 'tool',
+    description: 'The pinned models of the text recognition that the companion contains, downloaded by scripts/fetch-recognition-models.mjs.',
+    population: POPULATION_ACTIVATE_THEN_PRODUCE,
+    trim: TRIM_NONE,
+    writerScope: WRITER_SCOPE_ANY,
+    writers: 'Any desktop setup job after its model download completes.',
+    // The key hash covers the pins (computer/rust/models.sha256) and the
+    // script that lays the files out. The key carries no weekly epoch: an
+    // unchanged pin never needs a new download.
+    keyedByWeek: false,
+    hashSegment: 'required',
+    // Every job that restores also publishes after its download, so the kind
+    // has no reader role and permits no fallback.
+    fallback: 'none',
+    roots: [
+      {
+        name: 'files',
+        type: 'tree',
+        required: true,
+        requiredNonEmpty: true,
+        mode: 'replace',
+        clearOnWriterMiss: true,
+        active: activeRoots.recognitionModels,
       },
     ],
   },

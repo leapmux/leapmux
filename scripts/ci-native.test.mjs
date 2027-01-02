@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
@@ -13,6 +13,8 @@ const MONITOR_TEST = 'node scripts/run-bun-tests.mjs ci-monitor --timeout 30000 
 const TAR_READER_BUILD = 'GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go build -o .tmp/leapmux-test-tar-reader{{if eq OS "windows"}}.exe{{end}} ./scripts/test-support/tar-reader.go'
 const CI_RESULTS_TEST = 'node scripts/run-bun-tests.mjs ci-results --timeout 30000 ./scripts/run-test-suite.test.mjs ./scripts/archive-test-results.test.mjs ./scripts/run-bun-tests.test.mjs ./scripts/test-results-path.test.mjs ./scripts/test-results-tar.test.mjs ./scripts/test-support/tar-reader.test.mjs'
 const CACHE_NATIVE_TEST = 'node scripts/run-bun-tests.mjs cache-native --timeout 120000 ./scripts/cache-policy.test.mjs ./scripts/cache-snapshot.test.mjs ./scripts/cache-snapshot.native.test.mjs ./scripts/test-support.test.mjs ./scripts/run-go-tool.test.mjs ./scripts/download-go-modules.test.mjs ./scripts/download-cli-tools.test.mjs'
+// The two Rust workspaces: the desktop shell and the Computer Use companion.
+const RUST_WORKSPACES = ['desktop/rust', 'computer/rust']
 const fixtures = []
 
 afterEach(() => {
@@ -41,6 +43,11 @@ function commands(tasks, name, visited = new Set()) {
         : [cmd.cmd]
     }),
   ]
+}
+
+// The Rust workspace of each command that runs `cargo`, in the order of the commands.
+function rustWorkspacesOf(run, cargo) {
+  return run.filter(command => command.includes(cargo)).map(command => /^cd (\S+) && /.exec(command)?.[1])
 }
 
 describe('native CI validation', () => {
@@ -89,12 +96,13 @@ describe('native CI validation', () => {
 
   // The desktop app needs the glibc of the runner that builds it. Read the
   // version of a new runner with `ldd --version`, and add it here.
-  it('states the glibc version of the Linux desktop runner on the pages about LeapMux Desktop', () => {
+  it('states the glibc version of the Linux desktop runner on each page that needs it', () => {
     const glibcOfRunner = { 'ubuntu-24.04': '2.39' }
     const runner = readYaml('.github/workflows/desktop-artifacts.yaml').jobs.linux['runs-on'].split('$')[0]
     expect(Object.keys(glibcOfRunner)).toContain(runner)
     const page = name => readFileSync(resolve(root, 'site/content/docs', name), 'utf8')
     expect(page('getting-started/installation.md')).toContain(`needs version ${glibcOfRunner[runner]} or later of glibc`)
+    expect(page('workspace/computer-setup.md')).toContain(`needs version ${glibcOfRunner[runner]} or later of glibc`)
     expect(page('troubleshooting/desktop-app.md')).toContain(`version \`GLIBC_${glibcOfRunner[runner]}' not found`)
   })
 
@@ -147,7 +155,7 @@ describe('native CI validation', () => {
         ? '..'
         : '../..'}/scripts/run-go-tool.mjs golangci-lint run --allow-serial-runners ./...`)
     }
-    expect(lint.filter(command => command.includes('cargo clippy'))).toHaveLength(1)
+    expect(rustWorkspacesOf(lint, 'cargo clippy')).toEqual(RUST_WORKSPACES)
     // Neither job repeats the work of the other one.
     expect(linux.join('\n')).not.toMatch(/golangci-lint|go vet|run-cross-os-vet|cargo clippy/)
     expect(lint.join('\n')).not.toMatch(/gotestsum|cargo test|bun run test/)
@@ -156,6 +164,17 @@ describe('native CI validation', () => {
     expect(linux).toContain(CI_RESULTS_TEST)
     expect(linux).toContain(CACHE_NATIVE_TEST)
     expect(linux.filter(command => command !== MONITOR_TEST && command !== CI_RESULTS_TEST && command !== CACHE_NATIVE_TEST).join('\n')).not.toMatch(/bun test|run-bun-tests|bun run (?:lint|typecheck)|validate-json|renovate/)
+  })
+
+  it('tests the Worker against a companion that the same job built', () => {
+    const tasks = readYaml('Taskfile.yaml').tasks
+    const linux = commands(tasks, 'test-native-linux')
+    const build = linux.indexOf('cd computer/rust && cargo build --locked')
+    const test = linux.findIndex(command => command.includes('^TestRealFakeCompanionBinaryEndToEnd$'))
+    expect(build).toBeGreaterThanOrEqual(0)
+    expect(test).toBeGreaterThan(build)
+    // Without the variable, the test skips when the binary is absent.
+    expect(tasks['test-companion-protocol'].env).toEqual({ LEAPMUX_TEST_REQUIRE_COMPUTER: '1' })
   })
 
   it.each([
@@ -169,6 +188,8 @@ describe('native CI validation', () => {
     'rust-test',
     'cache-native',
     'rust-lint',
+    'companion-test',
+    'companion-lint',
   ])('propagates failures and stops subsequent native commands: %s', (failure) => {
     const tasks = readYaml('Taskfile.yaml').tasks
     mkdirSync(join(root, '.tmp'), { recursive: true })
@@ -182,16 +203,20 @@ describe('native CI validation', () => {
       'desktop-go',
       'rust-test',
       'rust-lint',
+      'companion-test',
+      'companion-lint',
     ]
     const selected = Object.fromEntries([
       'test-native',
       'test-native-core',
       'test-native-desktop',
+      'test-native-computer',
       'test-frontend-native',
       'test-ci-monitor',
       'test-ci-results',
       'test-backend-no-docker-run',
       'test-desktop-run',
+      'test-computer-run',
     ].map(name => [
       name,
       structuredClone(tasks[name]),
@@ -216,6 +241,8 @@ describe('native CI validation', () => {
       'test-backend-no-docker-run',
       'test-desktop-run',
       'test-native-desktop',
+      'test-computer-run',
+      'test-native-computer',
     ]) {
       delete selected[name].deps
       selected[name].cmds = selected[name].cmds.map(cmd => typeof cmd === 'string'
@@ -232,19 +259,34 @@ describe('native CI validation', () => {
     expect(result.error).toBeUndefined()
     expect(result.status === 0, result.stdout + result.stderr).toBe(failure === '')
     const resultsStage = stages.indexOf('ci-results')
+    const lintStage = stages.indexOf('rust-lint')
     // Build the reader before the archive tests. Check the cache after
-    // test-desktop-run contributes its Go and Rust test stages.
+    // test-desktop-run contributes its test stage, before desktop Clippy and
+    // the companion stage run.
     const recorded = [
       ...stages.slice(0, resultsStage),
       'tar-reader-build',
-      ...stages.slice(resultsStage, -1),
+      ...stages.slice(resultsStage, lintStage),
       'cache-native',
-      ...stages.slice(-1),
+      ...stages.slice(lintStage),
     ]
     const executedActual = readFileSync(join(dir, 'executed'), 'utf8').trim().split('\n')
     expect(executedActual).toEqual(failure
       ? recorded.slice(0, recorded.indexOf(failure) + 1)
       : recorded)
+  })
+
+  it('runs the companion tests once in each complete test target, and never through the desktop targets', () => {
+    const { tasks } = readYaml('Taskfile.yaml')
+    for (const name of ['test', 'test-ci', 'test-no-docker', 'test-native', 'test-native-linux'])
+      expect(rustWorkspacesOf(commands(tasks, name), 'cargo test'), name).toEqual(RUST_WORKSPACES)
+    // A target with its own lint also checks the companion.
+    for (const name of ['test', 'test-no-docker', 'lint-native-linux'])
+      expect(rustWorkspacesOf(commands(tasks, name), 'cargo clippy'), name).toEqual(RUST_WORKSPACES)
+    for (const name of ['test-desktop', 'test-desktop-run']) {
+      const run = commands(tasks, name)
+      expect(run.filter(command => command.includes('cd computer/rust')), name).toEqual([])
+    }
   })
 
   // The runner's minimal Rust profile has no rustfmt, so the check needs the component.
@@ -264,6 +306,27 @@ describe('native CI validation', () => {
       expect(fix).toContain(command)
   })
 
+  it('lets lint-fix correct the companion on a tree with changes', () => {
+    const fix = commands(readYaml('Taskfile.yaml').tasks, 'lint-fix')
+    expect(fix).toContain('cd computer/rust && cargo clippy --fix --allow-dirty --all-targets')
+    expect(fix).toContain('cd computer/rust && cargo fmt')
+  })
+
+  it('removes the binary and the build directory of each Rust workspace with the clean target', () => {
+    const clean = commands(readYaml('Taskfile.yaml').tasks, 'clean').map(command => command.replaceAll(/\s+/g, ' '))
+    for (const workspace of RUST_WORKSPACES)
+      expect(clean).toContain(`rm -rf ${workspace}/target/`)
+    expect(clean).toContain('rm -f leapmux-computer-use leapmux-computer-use.exe')
+  })
+
+  it('replaces the companion binary by a rename, because macOS stops a program whose file a copy overwrote', () => {
+    const publish = commands(readYaml('Taskfile.yaml').tasks, 'build-computer').find(command => command.includes('target/release'))
+    const temporary = /cp -f "computer\/rust\/target\/release\/\$binary" "([^"]+)"/.exec(publish)?.[1]
+    expect(temporary).toBeString()
+    expect(temporary).not.toBe('$binary')
+    expect(publish).toEndWith(`mv -f "${temporary}" "$binary"\n`)
+  })
+
   it('keeps native Go tests, Rust tests and Rust lint without repeated portable validation', () => {
     const tasks = readYaml('Taskfile.yaml').tasks
     const native = commands(tasks, 'test-native')
@@ -273,7 +336,10 @@ describe('native CI validation', () => {
     expect(backendTask.vars.NATIVE_TEST_TIMEOUT).toBe('{{if eq OS "windows"}}50m{{else if eq OS "darwin"}}30m{{end}}')
     expect(native.some(cmd => cmd.includes('cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum'))).toBe(true)
     expect(native).toContain('cd desktop/rust && cargo test --locked')
-    expect(native).toContain('cd desktop/rust && cargo clippy --locked --all-targets -- -D warnings')
+    // Linux compiles no code behind the macOS and Windows cfg attributes, so each native job lints both workspaces.
+    for (const workspace of RUST_WORKSPACES)
+      expect(native).toContain(`cd ${workspace} && cargo clippy --locked --all-targets -- -D warnings`)
+    expect(rustWorkspacesOf(native, 'cargo clippy')).toEqual(RUST_WORKSPACES)
     expect(native).toContain('cd frontend && bun run test scripts/ tests/e2e/helpers/')
     expect(native).toContain(MONITOR_TEST)
     expect(native).toContain(TAR_READER_BUILD)
@@ -287,18 +353,29 @@ describe('native CI validation', () => {
     expect(native.some(cmd => cmd.includes('build-sidecar.mjs') || cmd.includes('go build'))).toBe(true)
   })
 
-  // A job with both groups reaches its time limit when a new Rust version starts without a cache.
-  it('keeps every native test in exactly one of the core and desktop tasks', () => {
+  // A job with multiple groups reaches its time limit when a new Rust version or Cargo.lock change starts without a cache.
+  it('keeps every native test in exactly one of the core, desktop and computer tasks', () => {
     const tasks = readYaml('Taskfile.yaml').tasks
-    expect(tasks['test-native'].cmds).toEqual([{ task: 'test-native-core' }, { task: 'test-native-desktop' }])
+    expect(tasks['test-native'].cmds).toEqual([
+      { task: 'test-native-core' },
+      { task: 'test-native-desktop' },
+      { task: 'test-native-computer' },
+    ])
     const core = commands(tasks, 'test-native-core')
     const desktop = commands(tasks, 'test-native-desktop')
+    const computer = commands(tasks, 'test-native-computer')
     const isTest = command => /gotestsum|cargo (?:test|clippy)|run-bun-tests|bun run test/.test(command)
-    const tests = [...core, ...desktop].filter(isTest)
+    const tests = [...core, ...desktop, ...computer].filter(isTest)
     expect(new Set(tests).size).toBe(tests.length)
     expect(tests).toEqual(commands(tasks, 'test-native').filter(isTest))
     expect(core.filter(command => command.includes('cargo'))).toEqual([])
-    expect(desktop.filter(command => command.includes('cargo'))).toHaveLength(2)
+    for (const [crate, cmds] of [['desktop', desktop], ['computer', computer]]) {
+      const cargo = cmds.filter(command => command.startsWith(`cd ${crate}/rust && cargo `))
+      expect(cargo).toHaveLength(2)
+      expect(cargo.some(command => command.includes('cargo test'))).toBe(true)
+      expect(cargo.some(command => command.includes('cargo clippy'))).toBe(true)
+      expect(cmds.filter(command => command.includes('cargo'))).toEqual(cargo)
+    }
   })
 
   it('skips the tests that need Docker in the no-Docker run, and only there', () => {
@@ -328,10 +405,14 @@ describe('native CI validation', () => {
     expect(readFileSync(resolve(root, '.github/workflows/ci.yaml'), 'utf8')).not.toContain(name)
   })
 
-  it('limits every CI job including reusable workflows to 30 minutes', () => {
+  it('limits every CI job including reusable workflows to 30 minutes, except the native desktop build shards at 40', () => {
     const ci = readYaml('.github/workflows/ci.yaml')
     for (const [name, job] of Object.entries(ci.jobs)) {
       if (!job.uses) {
+        if (name === 'macos' || name === 'windows') {
+          expect(job['timeout-minutes'], name).toBe(expression('matrix.shard == \'desktop\' && 40 || 30'))
+          continue
+        }
         expect(job['timeout-minutes'], name).toBe(30)
         continue
       }
@@ -349,6 +430,7 @@ describe('native CI validation', () => {
     expect(condition('task lint')).toBe('matrix.role == \'lint\'')
     expect(condition('node scripts/run-test-suite.mjs web task test-ci-web')).toBe('matrix.role == \'web\'')
     expect(condition('node scripts/run-test-suite.mjs desktop task test-desktop-run')).toBe('matrix.role == \'build\'')
+    expect(condition('node scripts/run-test-suite.mjs computer task test-computer-run')).toBe('matrix.role == \'build\'')
     const backend = steps.filter(step => step.run?.endsWith(' task test-backend-run'))
     expect(backend.map(step => [step.if, step.env.LEAPMUX_BACKEND_TEST_SHARD])).toEqual([
       ['matrix.role == \'test\' && matrix.arch == \'amd64\'', 'non-store'],
@@ -356,8 +438,41 @@ describe('native CI validation', () => {
     ])
     expect(condition('task build-backend')).toBe('matrix.role == \'test\'')
     const tasks = readYaml('Taskfile.yaml').tasks
-    expect(tasks['test-ci'].cmds.map(cmd => cmd.task)).toEqual(['test-ci-web', 'test-backend-run', 'test-desktop-run'])
+    expect(tasks['test-ci'].cmds.map(cmd => cmd.task)).toEqual(['test-ci-web', 'test-backend-run', 'test-desktop-run', 'test-computer-run'])
     expect(tasks['test-ci-web'].cmds.map(cmd => cmd.task)).toEqual(['validate-json', 'test-scripts', 'test-frontend-run'])
+  })
+
+  it('makes an absent program or codec fail the companion tests on Linux, and installs both first', () => {
+    const { steps } = readYaml('.github/workflows/ci.yaml').jobs.linux
+    const at = steps.findIndex(step => step.run === 'node scripts/run-test-suite.mjs computer task test-computer-run')
+    expect(steps[at].env).toEqual({ LEAPMUX_TEST_REQUIRE_LINUX_DESKTOP: '1', LEAPMUX_TEST_REQUIRE_LINUX_CODECS: '1' })
+    const prepare = steps.slice(0, at).find(step => step.run?.includes('LEAPMUX_OPENH264_PATH=$library'))
+    expect(prepare?.if).toBe(steps[at].if)
+    const packages = /ci-apt\.sh install (.+)/.exec(prepare.run.replaceAll('\\\n', ' '))[1].split(/\s+/)
+    // The package of each program that a test of the companion asks for.
+    const packageOf = {
+      'Xvfb': 'xvfb',
+      'Xwayland': 'xwayland',
+      'dbus-daemon': 'dbus-daemon',
+      'gtk-launch': 'libgtk-3-bin',
+      'ibus': 'ibus',
+      'ibus-daemon': 'ibus',
+      'python3': 'python3-gi',
+      'setxkbmap': 'x11-xkb-utils',
+      'sway': 'sway',
+      'wl-copy': 'wl-clipboard',
+      'xclip': 'xclip',
+      'xrandr': 'x11-xserver-utils',
+    }
+    const sources = resolve(root, 'computer/rust/src/platform/linux')
+    // `test_requirements::program("sway")` asks for a program. A method such as
+    // `desktop.program("/bin/sh")` starts one, and needs no package.
+    const programs = new Set(readdirSync(sources, { recursive: true })
+      .filter(name => name.endsWith('.rs'))
+      .flatMap(name => Array.from(readFileSync(join(sources, name), 'utf8').matchAll(/(?<!\.)\bprogram\(\s*"([^"]+)"/g), match => match[1])))
+    expect(programs.size).toBeGreaterThan(0)
+    for (const program of programs)
+      expect(packages, program).toContain(packageOf[program])
   })
 
   it.each(['environment', 'command line'])('passes the shard from the %s to Go and prepares only the required assets', (source) => {
@@ -394,20 +509,22 @@ appendFileSync('executed', (process.argv[2] ?? process.env.LEAPMUX_BACKEND_TEST_
     const { jobs } = readYaml('.github/workflows/ci.yaml')
     for (const [os, count] of [['macos', 3], ['windows', 12]]) {
       const numbered = Array.from({ length: count }, (_, i) => `slow-${i + 1}-of-${count}`)
-      expect(jobs[os].strategy.matrix.shard).toEqual(['core', 'desktop', 'backend', ...numbered])
+      expect(jobs[os].strategy.matrix.shard).toEqual(['core', 'desktop', 'computer', 'backend', ...numbered])
       const steps = jobs[os].steps
       const nativeStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native task test-native-core')
       const desktopStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-desktop task test-native-desktop')
+      const computerStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-computer task test-native-computer')
       const heavyStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-backend task test-native-backend-shard')
       expect(nativeStep?.if).toBe('matrix.shard == \'core\'')
       expect(nativeStep?.env?.LEAPMUX_BACKEND_TEST_SHARD).toBe('core')
       expect(desktopStep?.if).toBe('matrix.shard == \'desktop\'')
-      expect(heavyStep?.if).toBe('matrix.shard != \'core\' && matrix.shard != \'desktop\'')
+      expect(computerStep?.if).toBe('matrix.shard == \'computer\'')
+      expect(heavyStep?.if).toBe('matrix.shard != \'core\' && matrix.shard != \'desktop\' && matrix.shard != \'computer\'')
       expect(heavyStep?.env?.LEAPMUX_BACKEND_TEST_SHARD).toBe(expression('matrix.shard'))
       const setup = steps.find(step => step.uses === './.github/actions/setup-build')
       expect(setup.with['save-build-caches']).toBe(expression('github.ref == \'refs/heads/main\' && matrix.shard == \'desktop\''))
-      // Only the desktop job compiles Rust code, so only that job needs the Rust cache.
-      expect(setup.with['setup-desktop']).toBe(expression('matrix.shard == \'desktop\''))
+      // Only the desktop and computer shards compile Rust code, so only those shards need the Rust cache and recognition models.
+      expect(setup.with['setup-desktop']).toBe(expression('matrix.shard == \'desktop\' || matrix.shard == \'computer\''))
       expect(steps.some(step => step.run === 'task test-no-docker')).toBe(false)
       for (const run of ['task build', 'task check-build-cache'])
         expect(steps.find(step => step.run === run)?.if, run).toBe('matrix.shard == \'desktop\'')
@@ -424,7 +541,7 @@ appendFileSync('executed', (process.argv[2] ?? process.env.LEAPMUX_BACKEND_TEST_
     const uploads = steps.filter(step => step.uses === './.github/actions/upload-test-results')
     expect(uploads).toHaveLength(1)
     expect(uploads[0].if).toBe('always()')
-    const lastTest = steps.findLastIndex(step => /\btask test(?:-ci|-native(?:-linux|-core|-desktop|-backend-shard)?)?$/.test(step.run ?? ''))
+    const lastTest = steps.findLastIndex(step => /\btask test(?:-ci|-native(?:-linux|-core|-desktop|-computer|-backend-shard)?)?$/.test(step.run ?? ''))
     expect(lastTest).toBeGreaterThan(-1)
     expect(steps.indexOf(uploads[0])).toBeGreaterThan(lastTest)
   })

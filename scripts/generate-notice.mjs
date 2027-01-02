@@ -6,7 +6,7 @@
 //
 // Collects licenses from:
 //   - Go modules (via go.work workspace: backend + desktop/go)
-//   - Rust crates (desktop/rust/Cargo.lock)
+//   - Rust crates (desktop/rust/Cargo.lock + computer/rust/Cargo.lock)
 //   - JavaScript runtime dependencies (frontend/node_modules)
 //   - Manually vendored assets/code listed under scripts/license-overrides/extra/
 
@@ -19,6 +19,8 @@ import process from 'node:process'
 const ROOT = resolve(import.meta.dirname, '..')
 const FRONTEND = join(ROOT, 'frontend')
 const DESKTOP_RUST = join(ROOT, 'desktop/rust')
+const COMPUTER_RUST = join(ROOT, 'computer/rust')
+const RUST_MANIFEST_DIRS = [DESKTOP_RUST, COMPUTER_RUST]
 const LICENSE_OVERRIDES_GO = join(ROOT, 'scripts/license-overrides/go')
 const LICENSE_OVERRIDES_RUST = join(ROOT, 'scripts/license-overrides/rust')
 const LICENSE_OVERRIDES_JS = join(ROOT, 'scripts/license-overrides/js')
@@ -264,7 +266,7 @@ export function loadSpdxText(term, crateDirs) {
     const source = crateDirs.get(crate)
     if (!source) {
       return {
-        error: `canonical "${term}" text: crate ${crate} is no longer in desktop/rust/Cargo.lock. `
+        error: `canonical "${term}" text: crate ${crate} is no longer in desktop/rust/Cargo.lock or computer/rust/Cargo.lock. `
           + 'Point RUST_SPDX_LICENSE_SOURCES at a crate that is, and that ships this license text.',
       }
     }
@@ -721,16 +723,20 @@ function collectGoDeps() {
 
 function collectRustDeps() {
   console.log('Fetching Rust crates …')
-  execSync('cargo fetch --locked', { cwd: DESKTOP_RUST, stdio: 'inherit' })
+  const metadataList = []
+  for (const dir of RUST_MANIFEST_DIRS) {
+    execSync('cargo fetch --locked', { cwd: dir, stdio: 'inherit' })
+    const raw = execSync('cargo metadata --format-version 1 --locked', {
+      cwd: dir,
+      encoding: 'utf-8',
+      maxBuffer: 32 * 1024 * 1024,
+    })
+    metadataList.push(JSON.parse(raw))
+  }
 
   console.log('Listing Rust crates …')
-  const raw = execSync('cargo metadata --format-version 1 --locked', {
-    cwd: DESKTOP_RUST,
-    encoding: 'utf-8',
-    maxBuffer: 32 * 1024 * 1024,
-  })
-  const metadata = JSON.parse(raw)
-  const resolveSpdxText = createRustSpdxResolver(metadata.packages ?? [])
+  const allPackages = metadataList.flatMap(m => m.packages ?? [])
+  const resolveSpdxText = createRustSpdxResolver(allPackages)
 
   /** @type {Map<string, {name: string, version: string, license: string | null, licenseText: string}>} */
   const deps = new Map()
@@ -741,67 +747,69 @@ function collectRustDeps() {
   const spdxFailures = new Map()
   const overrides = createOverrideTracker()
 
-  for (const pkg of metadata.packages ?? []) {
-    if (pkg.id === metadata.resolve?.root || pkg.source == null)
-      continue
-
-    const key = `${pkg.name}@${pkg.version}`
-    if (deps.has(key))
-      continue
-
-    const manifestDir = dirname(pkg.manifest_path)
-
-    // One walk of the manifest directory, reused: findLicenseFile is just
-    // findLicenseFiles(...)[0], so asking for both re-scanned the same
-    // directory for ~490 of the graph's crates.
-    const manifestLicenses = findLicenseFiles(manifestDir, manifestDir)
-
-    // `license_file` names a file Cargo.toml points at explicitly; no crate in
-    // the current graph sets it, but honour it ahead of discovery when one does.
-    const declared = pkg.license_file
-      ? join(manifestDir, pkg.license_file)
-      : null
-
-    const overrideDir = join(LICENSE_OVERRIDES_RUST, pkg.name)
-    const hasOverride = existsSync(join(overrideDir, 'expected.json'))
-
-    /** @type {string[]} */
-    let licenseFiles = declared && existsSync(declared)
-      ? [declared]
-      : manifestLicenses
-    if (licenseFiles.length > 0) {
-      if (hasOverride)
-        overrides.redundant(pkg.name, `${key} ships its own license file`)
-    }
-    else if (hasOverride) {
-      // Nothing on disk: fall back to a hand-curated override directory.
-      overrides.needed(pkg.name)
-      licenseFiles = findLicenseFiles(overrideDir, overrideDir)
-    }
-
-    let licenseText
-    if (licenseFiles.length > 0) {
-      licenseText = licenseFiles.map(path => normalizeLicenseText(readFileSync(path, 'utf-8'))).join('\n\n-----\n\n')
-    }
-    else {
-      const { text, failures } = collectRustSpdxTexts(pkg.license, resolveSpdxText)
-      for (const failure of failures) spdxFailures.set(failure.term, failure.message)
-
-      if (text === null) {
-        errors.push(failures.length > 0
-          ? `Rust: ${key} — needs the ${failures.map(f => `"${f.term}"`).join(' + ')} text, which could not be resolved`
-          : `Rust: ${key} — no license file found in ${manifestDir}`)
+  for (const metadata of metadataList) {
+    for (const pkg of metadata.packages ?? []) {
+      if (pkg.id === metadata.resolve?.root || pkg.source == null)
         continue
-      }
-      licenseText = text
-    }
 
-    deps.set(key, {
-      name: pkg.name,
-      version: pkg.version,
-      license: pkg.license ?? null,
-      licenseText,
-    })
+      const key = `${pkg.name}@${pkg.version}`
+      if (deps.has(key))
+        continue
+
+      const manifestDir = dirname(pkg.manifest_path)
+
+      // One walk of the manifest directory, reused: findLicenseFile is just
+      // findLicenseFiles(...)[0], so asking for both re-scanned the same
+      // directory for ~490 of the graph's crates.
+      const manifestLicenses = findLicenseFiles(manifestDir, manifestDir)
+
+      // `license_file` names a file Cargo.toml points at explicitly; no crate in
+      // the current graph sets it, but honour it ahead of discovery when one does.
+      const declared = pkg.license_file
+        ? join(manifestDir, pkg.license_file)
+        : null
+
+      const overrideDir = join(LICENSE_OVERRIDES_RUST, pkg.name)
+      const hasOverride = existsSync(join(overrideDir, 'expected.json'))
+
+      /** @type {string[]} */
+      let licenseFiles = declared && existsSync(declared)
+        ? [declared]
+        : manifestLicenses
+      if (licenseFiles.length > 0) {
+        if (hasOverride)
+          overrides.redundant(pkg.name, `${key} ships its own license file`)
+      }
+      else if (hasOverride) {
+        // Nothing on disk: fall back to a hand-curated override directory.
+        overrides.needed(pkg.name)
+        licenseFiles = findLicenseFiles(overrideDir, overrideDir)
+      }
+
+      let licenseText
+      if (licenseFiles.length > 0) {
+        licenseText = licenseFiles.map(path => normalizeLicenseText(readFileSync(path, 'utf-8'))).join('\n\n-----\n\n')
+      }
+      else {
+        const { text, failures } = collectRustSpdxTexts(pkg.license, resolveSpdxText)
+        for (const failure of failures) spdxFailures.set(failure.term, failure.message)
+
+        if (text === null) {
+          errors.push(failures.length > 0
+            ? `Rust: ${key} — needs the ${failures.map(f => `"${f.term}"`).join(' + ')} text, which could not be resolved`
+            : `Rust: ${key} — no license file found in ${manifestDir}`)
+          continue
+        }
+        licenseText = text
+      }
+
+      deps.set(key, {
+        name: pkg.name,
+        version: pkg.version,
+        license: pkg.license ?? null,
+        licenseText,
+      })
+    }
   }
 
   // Appended after the per-crate lines so the run reports every license gap in

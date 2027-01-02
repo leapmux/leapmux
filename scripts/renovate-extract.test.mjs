@@ -32,8 +32,10 @@ function fixture() {
     write(directory, file, '{"dependencies":{"fixture":"1.0.0"}}')
     write(directory, file.replace('package.json', 'bun.lock'), '{"lockfileVersion":1,"workspaces":{"":{"dependencies":{"fixture":"1.0.0"}}},"packages":{"fixture":["fixture@1.0.0","",{},"hash"]}}')
   }
-  write(directory, 'desktop/rust/Cargo.toml', '[package]\nname = "example"\nversion = "0.1.0"\n[dependencies]\nfixture = "1"\n')
-  write(directory, 'desktop/rust/Cargo.lock', 'version = 4\n[[package]]\nname = "fixture"\nversion = "1.0.0"\n')
+  for (const file of ['desktop/rust/Cargo.toml', 'computer/rust/Cargo.toml']) {
+    write(directory, file, '[package]\nname = "example"\nversion = "0.1.0"\n[dependencies]\nfixture = "1"\n')
+    write(directory, file.replace('Cargo.toml', 'Cargo.lock'), 'version = 4\n[[package]]\nname = "fixture"\nversion = "1.0.0"\n')
+  }
   write(directory, 'renovate.json', readFileSync(resolve(root, 'renovate.json')))
   write(directory, '.github/workflows/removed.yaml', 'name: Example\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n')
   gitRepository(directory)
@@ -48,9 +50,7 @@ function extracted(extra = [], removed = true) {
       ...GO_TOOL_MODULES,
     ].map(packageFile => ({ packageFile })),
     'bun': ['frontend/package.json', '.github/renovate/package.json', 'site/package.json'].map(packageFile => ({ packageFile })),
-    'cargo': [
-      { packageFile: 'desktop/rust/Cargo.toml' },
-    ],
+    'cargo': ['desktop/rust/Cargo.toml', 'computer/rust/Cargo.toml'].map(packageFile => ({ packageFile })),
     'github-actions': [
       ...extra,
       ...(removed

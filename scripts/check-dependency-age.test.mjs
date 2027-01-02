@@ -147,6 +147,25 @@ describe('checkDependencyAge', () => {
       })).map(violation => violation.identity), headRef).toEqual(['a@1.1.0'])
     }
   })
+  it('reports a young crate that only the lockfile of the companion adds', async () => {
+    const { checkout, base } = repository({
+      'computer/rust/Cargo.lock': cargoLock(['foo@1.0.0']),
+    }, {
+      'computer/rust/Cargo.lock': cargoLock(['foo@1.1.0']),
+    })
+    const violations = await checkDependencyAge({
+      base,
+      headRef: 'feature/new-foo',
+      checkout,
+      now,
+      readers: offlineReaders,
+      openAlerts: noAlerts,
+      times: timeTable({ 'foo@1.1.0': oneHour }),
+    })
+    expect(violations.map(({ file, identity }) => ({ file, identity }))).toEqual([
+      { file: 'computer/rust/Cargo.lock', identity: 'foo@1.1.0' },
+    ])
+  })
   it('accepts a Cargo downgrade on a branch that a person owns, who may lower a version on purpose', async () => {
     const { checkout, base } = repository({
       'desktop/rust/Cargo.lock': cargoLock(['foo@1.4.2']),

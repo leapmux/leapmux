@@ -609,10 +609,21 @@ function trimTargetDir(targetDir, dependencies, log) {
   }
 }
 
+/** List the packages that a Rust workspace takes from outside its own directory. */
+function externalDependencies(rustWorkspace, env) {
+  const external = cargoMetadata(rustWorkspace, env).packages.filter(pkg => !isWithinDirectory(rustWorkspace, dirname(pkg.manifest_path)))
+  return external.map(pkg => ({
+    name: pkg.name,
+    version: pkg.version,
+    path: dirname(pkg.manifest_path),
+    targets: pkg.targets.filter(entry => entry.kind.some(targetKind => CARGO_SAVE_TARGETS.has(targetKind))).map(entry => entry.name),
+  }))
+}
+
 /**
  * The native-rust trimming rule: remove application bundles, final
  * application binaries, incremental data, and packaging leftovers from the
- * active target directory, then identify the extracted -sys sources and the
+ * active target directory of each Rust workspace, then identify the extracted -sys sources and the
  * Git checkouts that reusing the compiled artifacts requires. Modes and
  * source timestamps survive, because regenerated timestamps would trigger
  * dependency rebuilds.
@@ -625,25 +636,20 @@ export function trimRustSnapshot({
   log = () => {},
 }) {
   const roots = activeRootsFor(kind, env, workspace)
-  const targetRoot = roots.find(root => root.name === 'target')
-  if (!targetRoot || !pathExists(targetRoot.active))
-    throw new Error(`The ${kind} trim requires the active target directory of desktop/rust.`)
-  const before = measureCacheTree(targetRoot.active)
+  const targets = roots.filter(root => root.cargoTarget).map(root => resolve(root.active))
+  // Check every directory first, so a failure leaves each one untrimmed.
+  for (const target of targets) {
+    if (!pathExists(target))
+      throw new Error(`The ${kind} trim requires the active target directory ${target}.`)
+  }
+  const measure = () => targets.map(measureCacheTree).reduce((total, tree) => ({ bytes: total.bytes + tree.bytes, files: total.files + tree.files }))
+  const before = measure()
   const selections = []
-  const rustWorkspace = join(workspace, 'desktop', 'rust')
-  const metadata = cargoMetadata(rustWorkspace, env)
-  const rustWorkspaceAbs = resolve(rustWorkspace)
-  const dependencies = metadata.packages
-    .filter(pkg => !isWithinDirectory(rustWorkspaceAbs, dirname(pkg.manifest_path)))
-    .map(pkg => ({
-      name: pkg.name,
-      version: pkg.version,
-      path: dirname(pkg.manifest_path),
-      targets: pkg.targets
-        .filter(entry => entry.kind.some(targetKind => CARGO_SAVE_TARGETS.has(targetKind)))
-        .map(entry => entry.name),
-    }))
-  trimTargetDir(targetRoot.active, dependencies, log)
+  const workspaces = targets.map(target => ({ target, dependencies: externalDependencies(dirname(target), env) }))
+  for (const { target, dependencies } of workspaces)
+    trimTargetDir(target, dependencies, log)
+  // The workspaces share one Cargo home, so the source selections below cover the dependencies of all of them.
+  const dependencies = workspaces.flatMap(entry => entry.dependencies)
 
   const registrySrcRoot = roots.find(root => root.name === 'registry-src')
   const cargoHome = registrySrcRoot
@@ -698,7 +704,7 @@ export function trimRustSnapshot({
       }
     }
   }
-  const after = measureCacheTree(targetRoot.active)
+  const after = measure()
   return {
     selections,
     bytesBeforeTrim: before.bytes,
@@ -836,7 +842,7 @@ export async function prepareCacheSnapshot({
     let bytes = 0
     let files = 0
     for (const root of roots) {
-      if (policy.trim === 'apt' || (policy.trim === 'rust' && root.name !== 'target'))
+      if (policy.trim === 'apt' || (policy.trim === 'rust' && !root.cargoTarget))
         continue
       if (!pathExists(root.active)) {
         if (root.required)

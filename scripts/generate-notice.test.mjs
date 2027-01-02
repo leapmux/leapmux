@@ -203,7 +203,7 @@ describe('createRustSpdxResolver', () => {
     // option-ext is registered for MPL-2.0 but absent from this graph.
     const resolved = createRustSpdxResolver(packages)('MPL-2.0')
     expect(resolved.text).toBeUndefined()
-    expect(resolved.error).toContain('no longer in desktop/rust/Cargo.lock')
+    expect(resolved.error).toContain('no longer in desktop/rust/Cargo.lock or computer/rust/Cargo.lock')
   })
 
   it('reports a term whose source crate stopped shipping the file', () => {

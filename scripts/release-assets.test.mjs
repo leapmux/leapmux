@@ -1,13 +1,22 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { describe, expect, it } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import process from 'node:process'
+import { afterEach, describe, expect, it } from 'bun:test'
 import { ANONYMOUS } from './github-json.mjs'
 import { ASSET_ROLES, defaultChannel, describeRelease, newestReleases, readReleases, releaseChannel } from './release-assets.mjs'
+import { scratchDirectories } from './test-support.mjs'
 import { fixtureDigest, githubRelease, releaseAssetNames } from './test-support/release-fixture.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PRERELEASE = { tag: 'prerelease-20261129-005600', version: '0.0.1-dev' }
 const STABLE = { tag: 'v1.2.3', version: '1.2.3' }
+
+const scratch = scratchDirectories()
+afterEach(scratch.cleanup)
+
+/** A GitHub Actions expression, as a workflow spells it. */
+const expression = body => `\${{ ${body} }}`
 
 describe('ASSET_ROLES', () => {
   it('gives every asset name of a release exactly one role', () => {
@@ -42,6 +51,37 @@ describe('ASSET_ROLES', () => {
       ...workflow.matchAll(/\[\\`([\w.${}-]+)\\`\]\(\$\{RELEASE_URL\}\//g),
     ].map(match => match[1].replace(/\$\{VERSION\}/g, '0.0.1-dev'))
     expect(names.toSorted()).toEqual(releaseAssetNames('0.0.1-dev').toSorted())
+  })
+})
+
+describe('the archives of the leapmux command', () => {
+  const packageStep = (job, name) => {
+    const workflow = Bun.YAML.parse(readFileSync(resolve(ROOT, '.github/workflows/desktop-artifacts.yaml'), 'utf8'))
+    return workflow.jobs[job].steps.find(step => step.name === name).run
+  }
+
+  it.skipIf(process.platform === 'win32')('hold the companion beside leapmux on Linux, and both can run', () => {
+    const directory = scratch.create('release-archive')
+    for (const name of ['leapmux', 'leapmux-computer-use'])
+      writeFileSync(join(directory, name), name, { mode: 0o755 })
+    for (const name of ['LICENSE.md', 'NOTICE.md'])
+      writeFileSync(join(directory, name), name)
+    const script = packageStep('linux', 'Package CLI server tarball').replaceAll(expression('matrix.arch'), 'amd64')
+    expect(script).not.toContain('{{')
+    execFileSync('bash', ['-euo', 'pipefail', '-c', script], { cwd: directory, env: { ...process.env, VERSION: '1.2.3' } })
+
+    const extracted = join(directory, 'extracted')
+    mkdirSync(extracted)
+    execFileSync('tar', ['-xzf', join(directory, 'leapmux_1.2.3_linux_amd64.tar.gz'), '-C', extracted])
+    const top = join(extracted, 'leapmux_1.2.3_linux_amd64')
+    expect(readdirSync(top).toSorted()).toEqual(['LICENSE.md', 'NOTICE.md', 'leapmux', 'leapmux-computer-use', 'lmx'])
+    for (const name of ['leapmux', 'leapmux-computer-use'])
+      expect(statSync(join(top, name)).mode & 0o777, name).toBe(0o755)
+  })
+
+  it('hold the companion beside leapmux on Windows', () => {
+    expect(packageStep('windows', 'Package CLI server zip'))
+      .toContain('Copy-Item leapmux.exe,leapmux-computer-use.exe,LICENSE.md,NOTICE.md "dist/$dir"\n')
   })
 })
 

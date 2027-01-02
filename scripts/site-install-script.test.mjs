@@ -7,7 +7,7 @@
 
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
@@ -25,12 +25,24 @@ afterEach(() => {
   scratch.cleanup()
 })
 
-/** Build an archive in the shape of a release: one directory with `leapmux` and the `lmx` link. */
-function buildArchive(directory, content = '#!/bin/sh\necho "leapmux fixture"\n') {
+/**
+ * Build an archive in the shape of a release: one directory with `leapmux` and the `lmx` link. With `companion`, the
+ * content of `leapmux-computer-use`, the directory also holds that program, as the archives for Linux do.
+ */
+function buildArchive(directory, content = '#!/bin/sh\necho "leapmux fixture"\n', companion = '') {
   const top = 'leapmux_0.0.1-dev_fixture'
   mkdirSync(join(directory, 'dist', top), { recursive: true })
-  writeFileSync(join(directory, 'dist', top, 'leapmux'), content)
-  chmodSync(join(directory, 'dist', top, 'leapmux'), 0o755)
+  const binary = join(directory, 'dist', top, 'leapmux')
+  if (existsSync(join(directory, 'dist', top, 'LeapMux Service.app'))) {
+    if (!existsSync(binary))
+      symlinkSync('LeapMux Service.app/Contents/MacOS/leapmux', binary)
+  }
+  else {
+    writeFileSync(binary, content)
+    chmodSync(binary, 0o755)
+  }
+  if (companion)
+    writeFileSync(join(directory, 'dist', top, 'leapmux-computer-use'), companion)
   writeFileSync(join(directory, 'dist', top, 'LICENSE.md'), 'license\n')
   execFileSync('ln', [
     '-sf',
@@ -96,6 +108,7 @@ function serve({ archive, indexes, sha256, missingArchive = false, downloadQuery
 function fakeUname(directory, system, machine, { appleSilicon = machine === 'arm64' } = {}) {
   const bin = join(directory, 'bin')
   mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'codesign'), '#!/bin/sh\n[ "$1" = --verify ] || exit 1\nfor target do :; done\n[ "$(basename "$target")" != "$BAD_SIGNATURE" ]\n', { mode: 0o755 })
   writeFileSync(join(bin, 'uname'), `#!/bin/sh\ncase "$1" in\n  -s) echo "${system}" ;;\n  -m) echo "${machine}" ;;\n  *) echo "${system}" ;;\nesac\n`)
   chmodSync(join(bin, 'uname'), 0o755)
   writeFileSync(join(bin, 'sysctl'), appleSilicon
@@ -198,6 +211,7 @@ describe.skipIf(!posix)('install.sh', () => {
       expect(result.stdout).toContain('Downloading LeapMux (stable)')
       expect(result.stdout).toContain(`Installed ${installDir}/leapmux and ${installDir}/lmx`)
       expect(result.stdout).toContain('leapmux up')
+      expect(result.stdout).not.toContain('leapmux-computer-use')
     }
   })
 
@@ -344,6 +358,101 @@ describe.skipIf(!posix)('install.sh', () => {
     expect(result.status).toBe(0)
     expect(readFileSync(join(installDir, 'leapmux'), 'utf8')).toContain('leapmux new')
     expect(readdirSync(installDir).toSorted()).toEqual(['leapmux', 'lmx'])
+  })
+
+  it('installs the companion of the archive beside leapmux, in place of an old one', async () => {
+    const directory = scratch.create('install-script')
+    const { url } = serve({
+      archive: buildArchive(directory, '#!/bin/sh\necho "leapmux new"\n', '#!/bin/sh\necho "companion new"\n'),
+      indexes: { stable: ALL_ROLES },
+    })
+    const installDir = join(directory, 'bin-out')
+    mkdirSync(installDir, { recursive: true })
+    writeFileSync(join(installDir, 'leapmux-computer-use'), '#!/bin/sh\necho "companion old"\n')
+    const result = await runInstaller({
+      releasesUrl: url,
+      installDir,
+      pathPrefix: fakeUname(directory, 'Linux', 'x86_64'),
+    })
+    expect(result.stderr).toBe('')
+    expect(result.status).toBe(0)
+    expect(readdirSync(installDir).toSorted()).toEqual(['leapmux', 'leapmux-computer-use', 'lmx'])
+    expect(execFileSync(join(installDir, 'leapmux'), { encoding: 'utf8' })).toBe('leapmux new\n')
+    // The archive holds it without the executable bit here, so the installer itself must set the bit.
+    expect(execFileSync(join(installDir, 'leapmux-computer-use'), { encoding: 'utf8' })).toBe('companion new\n')
+    expect(result.stdout).toContain(`Installed ${installDir}/leapmux-computer-use for Computer tabs\n`)
+  })
+
+  function macInstallFixture() {
+    const directory = scratch.create('install-script')
+    const app = 'LeapMux Service.app'
+    const service = join(directory, 'dist', 'leapmux_0.0.1-dev_fixture', app, 'Contents')
+    mkdirSync(join(service, 'MacOS'), { recursive: true })
+    writeFileSync(join(service, 'Info.plist'), 'service')
+    writeFileSync(join(service, 'MacOS', 'leapmux'), 'cli', { mode: 0o755 })
+    const contents = join(service, 'Helpers', 'LeapMux Computer Use.app', 'Contents')
+    mkdirSync(join(contents, 'MacOS'), { recursive: true })
+    mkdirSync(join(contents, '_CodeSignature'))
+    const program = join(contents, 'MacOS', 'leapmux-computer-use')
+    writeFileSync(program, 'helper', { mode: 0o755 })
+    const installDir = join(directory, 'with spaces')
+    mkdirSync(installDir)
+    writeFileSync(join(installDir, 'leapmux'), 'plain')
+    const pathPrefix = fakeUname(directory, 'Darwin', 'arm64')
+    const install = async (env = {}) => {
+      const { url } = serve({ archive: buildArchive(directory), indexes: { stable: ALL_ROLES } })
+      return runInstaller({ releasesUrl: url, installDir, pathPrefix, env })
+    }
+    return { app, contents, installDir, install, pathPrefix, service }
+  }
+
+  it.each(['interrupt', 'missing plist', 'bad helper', 'bad service', 'failed copy'])('keeps the old Mac app after %s', async (failure) => {
+    const { contents, installDir, install, pathPrefix, service } = macInstallFixture()
+    writeFileSync(join(contents, 'Info.plist'), 'complete')
+    const exe = join(service, 'MacOS', 'leapmux')
+    writeFileSync(exe, '#!/bin/sh\necho old\n')
+    expect((await install()).status).toBe(0)
+    writeFileSync(exe, '#!/bin/sh\necho new\n')
+    const env = {}
+    if (failure === 'interrupt') {
+      writeFileSync(join(pathPrefix, 'mv'), '#!/bin/sh\n/bin/mv "$@" || exit 1\ncase "$2" in */old) kill -TERM "$PPID";; esac\n', { mode: 0o755 })
+    }
+    else if (failure === 'missing plist') {
+      execFileSync('mv', [join(contents, 'Info.plist'), join(contents, 'absent')])
+    }
+    else if (failure === 'failed copy') {
+      writeFileSync(join(pathPrefix, 'cp'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    }
+    else {
+      env.BAD_SIGNATURE = failure === 'bad helper' ? 'LeapMux Computer Use.app' : 'LeapMux Service.app'
+    }
+    const result = await install(env)
+    expect(result.status).not.toBe(0)
+    if (failure === 'bad helper')
+      expect(result.stderr).toContain('Cannot verify LeapMux Computer Use.')
+    if (failure === 'bad service')
+      expect(result.stderr).toContain('Cannot verify LeapMux Service.')
+    for (const name of ['leapmux', 'lmx'])
+      expect(execFileSync(join(installDir, name), { encoding: 'utf8' })).toBe('old\n')
+    expect(readdirSync(installDir).toSorted()).toEqual(['LeapMux Service.app', 'leapmux', 'lmx'])
+  })
+
+  it('keeps the signed Mac app intact on install and replacement', async () => {
+    const { app, contents, installDir, install } = macInstallFixture()
+    for (const version of ['first', 'second']) {
+      writeFileSync(join(contents, 'Info.plist'), version)
+      writeFileSync(join(contents, '_CodeSignature', 'CodeResources'), version)
+      const result = await install()
+      expect(result.stderr).toBe('')
+      expect(result.status).toBe(0)
+      expect(readdirSync(installDir).toSorted()).toEqual([app, 'leapmux', 'lmx'])
+      expect(readlinkSync(join(installDir, 'leapmux'))).toBe('LeapMux Service.app/Contents/MacOS/leapmux')
+      expect(readFileSync(join(installDir, 'lmx'), 'utf8')).toBe('cli')
+      const installed = join(installDir, app, 'Contents', 'Helpers', 'LeapMux Computer Use.app', 'Contents')
+      expect(readFileSync(join(installed, '_CodeSignature', 'CodeResources'), 'utf8')).toBe(version)
+      expect(readFileSync(join(installed, 'Info.plist'), 'utf8')).toBe(version)
+      expect(lstatSync(join(installed, 'MacOS', 'leapmux-computer-use')).mode & 0o111).toBe(0o111)
+    }
   })
 
   it('installs nothing when the checksum of the download is wrong', async () => {

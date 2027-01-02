@@ -176,6 +176,30 @@ jobs:
         if: matrix.role == 'build'
         run: node scripts/run-test-suite.mjs desktop task test-desktop-run
 
+      - name: Prepare the runner for the companion tests
+        # The tests start private desktops with Sway and Xvfb, and use them through these
+        # programs. They need no GPU, because the companion starts Sway with the renderer
+        # of the CPU. setup-build installs the GStreamer plugins. python3-gi with
+        # gir1.2-gtk-3.0, and python3-pyqt6, give the tests a window of a real toolkit. ibus-gtk3
+        # lets such a window use IBus, and libgtk-3-bin holds gtk-launch.
+        if: matrix.role == 'build'
+        run: |
+          bash scripts/ci-apt.sh install \
+            sway xwayland xvfb xclip wl-clipboard x11-xserver-utils x11-xkb-utils \
+            dbus-daemon at-spi2-core python3-gi gir1.2-gtk-3.0 python3-pyqt6 \
+            ibus ibus-gtk3 libgtk-3-bin
+          # -trimpath reuses the packages that the build compiled. See GOFLAGS in Taskfile.yaml.
+          library="$(cd backend && go run -trimpath ./internal/worker/computer/cmd/openh264 "$RUNNER_TEMP/openh264")"
+          echo "LEAPMUX_OPENH264_PATH=$library" >> "$GITHUB_ENV"
+
+      - name: Test the Computer Use companion
+        if: matrix.role == 'build'
+        env:
+          # A test then fails for an absent program or codec. Without these variables, it skips.
+          LEAPMUX_TEST_REQUIRE_LINUX_DESKTOP: '1'
+          LEAPMUX_TEST_REQUIRE_LINUX_CODECS: '1'
+        run: node scripts/run-test-suite.mjs computer task test-computer-run
+
       - name: Save the Tauri tool snapshot
         # The packaging build completed; the trimmed tool cache is ready to
         # publish. Linux and Windows publish; macOS has no Tauri cache.
@@ -342,11 +366,13 @@ jobs:
 
   macos:
     runs-on: macos-26
-    timeout-minutes: 30
+    # The desktop shard takes about 17 minutes with a warm cache, and up to
+    # about 27 minutes with a cold cache after a Cargo.lock or Rust change.
+    timeout-minutes: ${{ matrix.shard == 'desktop' && 40 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [core, desktop, backend, slow-1-of-3, slow-2-of-3, slow-3-of-3]
+        shard: [core, desktop, computer, backend, slow-1-of-3, slow-2-of-3, slow-3-of-3]
     permissions:
       contents: read
       actions: write
@@ -369,7 +395,7 @@ jobs:
         with:
           # Native validation includes Clippy for platform-specific Rust code.
           rust-components: clippy
-          setup-desktop: ${{ matrix.shard == 'desktop' }}
+          setup-desktop: ${{ matrix.shard == 'desktop' || matrix.shard == 'computer' }}
           test-shells: 'true'
           save-build-caches: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'desktop' }}
           monitor-resources: ${{ vars.CI_RESOURCE_MONITOR == 'true' }}
@@ -402,8 +428,12 @@ jobs:
         if: matrix.shard == 'desktop'
         run: node scripts/run-test-suite.mjs native-desktop task test-native-desktop
 
+      - name: Test the Computer Use companion
+        if: matrix.shard == 'computer'
+        run: node scripts/run-test-suite.mjs native-computer task test-native-computer
+
       - name: Test native heavy backend packages
-        if: matrix.shard != 'core' && matrix.shard != 'desktop'
+        if: matrix.shard != 'core' && matrix.shard != 'desktop' && matrix.shard != 'computer'
         env:
           LEAPMUX_BACKEND_TEST_SHARD: ${{ matrix.shard }}
         run: node scripts/run-test-suite.mjs native-backend task test-native-backend-shard
@@ -423,6 +453,7 @@ jobs:
           key: ${{ steps.setup.outputs.cache-key }}
 
       - name: Build
+        id: build
         # MACOS_CODESIGN_IDENTITY is intentionally unset here.
         # build-desktop-darwin in Taskfile.yaml signs the .app with an ad-hoc
         # identity, so the test job builds cleanly without secrets. The
@@ -455,7 +486,7 @@ jobs:
       - name: Save the Tauri tool snapshot
         # The packaging build completed; the trimmed tool cache is ready to
         # publish. Linux and Windows publish; macOS has no Tauri cache.
-        if: runner.os != 'macOS' && steps.setup.outputs.tauri-save-required == 'true'
+        if: runner.os != 'macOS' && steps.build.outcome == 'success' && steps.setup.outputs.tauri-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
           kind: tauri-tools
@@ -464,7 +495,7 @@ jobs:
       - name: Save the spinner source snapshot
         # The packaging build ran `task generate-spinners`, so the consumed
         # spinners/ subtree is complete.
-        if: steps.setup.outputs.spinner-save-required == 'true'
+        if: steps.build.outcome == 'success' && steps.setup.outputs.spinner-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
           kind: spinners
@@ -473,7 +504,7 @@ jobs:
       - name: Save the pricing catalog source snapshot
         # Backend preparation ran `task generate-model-catalog`, so the
         # cached upstream pricing payload is complete.
-        if: steps.setup.outputs.model-catalog-save-required == 'true'
+        if: matrix.shard != 'computer' && steps.setup.outputs.model-catalog-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
           kind: model-catalog
@@ -509,13 +540,16 @@ jobs:
     # taken. util/procutil now links no process that started before its
     # recorded parent.
     runs-on: windows-2025-vs2026
-    timeout-minutes: 30
+    # The desktop shard takes about 17 minutes with a warm cache, and up to
+    # about 27 minutes with a cold cache after a Cargo.lock or Rust change.
+    timeout-minutes: ${{ matrix.shard == 'desktop' && 40 || 30 }}
     strategy:
       fail-fast: false
       matrix:
         shard:
           - core
           - desktop
+          - computer
           - backend
           - slow-1-of-12
           - slow-2-of-12
@@ -551,7 +585,7 @@ jobs:
         with:
           # Native validation includes Clippy for platform-specific Rust code.
           rust-components: clippy
-          setup-desktop: ${{ matrix.shard == 'desktop' }}
+          setup-desktop: ${{ matrix.shard == 'desktop' || matrix.shard == 'computer' }}
           test-shells: 'true'
           save-build-caches: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'desktop' }}
           monitor-resources: ${{ vars.CI_RESOURCE_MONITOR == 'true' }}
@@ -589,14 +623,21 @@ jobs:
         shell: pwsh
         run: node scripts/run-test-suite.mjs native-desktop task test-native-desktop
 
+      - name: Test the Computer Use companion
+        # Run under pwsh to preserve the MSVC PATH, as every task step of this job does.
+        if: matrix.shard == 'computer'
+        shell: pwsh
+        run: node scripts/run-test-suite.mjs native-computer task test-native-computer
+
       - name: Test native heavy backend packages
-        if: matrix.shard != 'core' && matrix.shard != 'desktop'
+        if: matrix.shard != 'core' && matrix.shard != 'desktop' && matrix.shard != 'computer'
         env:
           LEAPMUX_BACKEND_TEST_SHARD: ${{ matrix.shard }}
         shell: pwsh
         run: node scripts/run-test-suite.mjs native-backend task test-native-backend-shard
 
       - name: Build all modules
+        id: build
         # Run under pwsh rather than bash. Git Bash prepends /usr/bin to
         # PATH, and /usr/bin/link.exe (a Unix hard-link utility shipped
         # with Git for Windows) shadows MSVC's link.exe. The Rust/Tauri
@@ -618,7 +659,7 @@ jobs:
       - name: Save the Tauri tool snapshot
         # The packaging build completed; the trimmed tool cache is ready to
         # publish. Linux and Windows publish; macOS has no Tauri cache.
-        if: runner.os != 'macOS' && steps.setup.outputs.tauri-save-required == 'true'
+        if: runner.os != 'macOS' && steps.build.outcome == 'success' && steps.setup.outputs.tauri-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
           kind: tauri-tools
@@ -627,7 +668,7 @@ jobs:
       - name: Save the spinner source snapshot
         # The packaging build ran `task generate-spinners`, so the consumed
         # spinners/ subtree is complete.
-        if: steps.setup.outputs.spinner-save-required == 'true'
+        if: steps.build.outcome == 'success' && steps.setup.outputs.spinner-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
           kind: spinners
@@ -636,7 +677,7 @@ jobs:
       - name: Save the pricing catalog source snapshot
         # Backend preparation ran `task generate-model-catalog`, so the
         # cached upstream pricing payload is complete.
-        if: steps.setup.outputs.model-catalog-save-required == 'true'
+        if: matrix.shard != 'computer' && steps.setup.outputs.model-catalog-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
           kind: model-catalog

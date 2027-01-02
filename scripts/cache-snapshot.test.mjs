@@ -995,6 +995,34 @@ describe('cache snapshot core', () => {
         'git-sys-0.3.0/src/lib.rs': 'extracted source\n',
         'othercrate-9.9.9/src/lib.rs': 'not selected\n',
       })
+      // The companion is its own workspace. It shares git-sys with the app, and only it uses side-sys.
+      writeTree(join(dir, 'computer', 'rust'), {
+        'src/lib.rs': 'pub fn value() -> u32 { 0 }\n',
+        'Cargo.toml': [
+          '[package]',
+          'name = "companion"',
+          'version = "0.1.0"',
+          'edition = "2021"',
+          '',
+          '[dependencies]',
+          'git-sys = { path = "../../cargo-home/git/checkouts/myrepo/rev1" }',
+          'side-sys = { path = "../../side-sys" }',
+          '',
+        ].join('\n'),
+        'target/debug/deps/libside_sys-abc123.rlib': 'dep artifact\n',
+        'target/debug/deps/libcompanion-def456.rlib': 'workspace artifact\n',
+        // deplib is no dependency of the companion, so the trim of this workspace removes it.
+        'target/debug/deps/libdeplib-abc123.rlib': 'artifact of another workspace\n',
+        'target/release/deps/libside_sys-xyz789.rlib': 'release dep artifact\n',
+        'target/release/leapmux-computer-use': 'final binary\n',
+      })
+      writeTree(join(dir, 'side-sys'), {
+        'Cargo.toml': '[package]\nname = "side-sys"\nversion = "0.4.0"\nedition = "2021"\n',
+        'src/lib.rs': 'pub fn value() -> u32 { 4 }\n',
+      })
+      writeTree(join(dir, 'cargo-home', 'registry', 'src', 'index.crates.io-fixture'), {
+        'side-sys-0.4.0/src/lib.rs': 'extracted source\n',
+      })
       const target = join(dir, 'desktop', 'rust', 'target')
       writeTree(target, {
         'CACHEDIR.TAG': 'marker\n',
@@ -1027,7 +1055,7 @@ describe('cache snapshot core', () => {
         log: message => logs.push(message),
       })
       expect(prepared.result).toBe('ready')
-      expect(existsSync(join(payloadRoot, 'target', 'debug', 'deps', 'libprefixdep-abc123.rlib'))).toBe(true)
+      expect(existsSync(join(payloadRoot, 'desktop-target', 'debug', 'deps', 'libprefixdep-abc123.rlib'))).toBe(true)
       // Trimmed in place: binaries, incremental data, workspace artifacts,
       // and bundles are gone; dependency artifacts of every profile remain.
       expect(existsSync(join(target, 'leapmux-app'))).toBe(false)
@@ -1049,12 +1077,40 @@ describe('cache snapshot core', () => {
       expect(existsSync(join(target, 'tests', 'target', 'probe'))).toBe(false)
       expect(existsSync(join(target, 'tests', 'leftover'))).toBe(false)
       // The payload holds the trimmed target plus the selected sources.
-      expect(existsSync(join(payloadRoot, 'target', 'debug', 'deps', 'libdeplib-abc123.rlib'))).toBe(true)
+      expect(existsSync(join(payloadRoot, 'desktop-target', 'debug', 'deps', 'libdeplib-abc123.rlib'))).toBe(true)
       expect(existsSync(join(payloadRoot, 'registry-src', 'index.crates.io-fixture', 'git-sys-0.3.0', 'src', 'lib.rs'))).toBe(true)
       expect(existsSync(join(payloadRoot, 'registry-src', 'index.crates.io-fixture', 'othercrate-9.9.9'))).toBe(false)
       expect(existsSync(join(payloadRoot, 'git-checkouts', 'myrepo', 'rev1', 'Cargo.toml'))).toBe(true)
+      // The trim of the companion follows its own dependencies.
+      const companion = join(payloadRoot, 'computer-target')
+      expect(readdirSync(join(companion, 'debug', 'deps'))).toEqual(['libside_sys-abc123.rlib'])
+      expect(readdirSync(join(companion, 'release', 'deps'))).toEqual(['libside_sys-xyz789.rlib'])
+      expect(existsSync(join(companion, 'release', 'leapmux-computer-use'))).toBe(false)
+      expect(existsSync(join(payloadRoot, 'registry-src', 'index.crates.io-fixture', 'side-sys-0.4.0', 'src', 'lib.rs'))).toBe(true)
       expect(prepared.report['bytes-before-trim']).toBeGreaterThan(prepared.report['bytes-after-trim'])
       expect(logs.join('\n')).toContain('Trimming')
+    })
+
+    it.each(['desktop', 'computer'])('fails the preparation when the build output of %s/rust is absent, and trims nothing', async (absent) => {
+      const dir = fixture()
+      const env = runnerEnv(dir, {
+        CARGO_HOME: join(dir, 'cargo-home'),
+      })
+      const present = absent === 'desktop'
+        ? 'computer'
+        : 'desktop'
+      writeTree(join(dir, present, 'rust'), {
+        'src/lib.rs': '',
+        'Cargo.toml': '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n',
+        'target/release/app': 'final binary\n',
+      })
+      await expect(prepareCacheSnapshot({
+        kind: 'native-rust',
+        key: cacheKey('native-rust', { hash }, env),
+        workspace: dir,
+        env,
+      })).rejects.toThrow(join(absent, 'rust', 'target'))
+      expect(existsSync(join(dir, present, 'rust', 'target', 'release', 'app'))).toBe(true)
     })
 
     it('fails the preparation when the cargo inventory is unavailable, and publishes nothing', async () => {
@@ -1064,16 +1120,19 @@ describe('cache snapshot core', () => {
       })
       writeTree(join(dir, 'desktop', 'rust'), {
         // A broken workspace: no Cargo.toml at all.
-        'not-a-manifest.txt': 'x\n',
+        'target/CACHEDIR.TAG': 'marker\n',
+      })
+      writeTree(join(dir, 'computer', 'rust'), {
+        'target/CACHEDIR.TAG': 'marker\n',
       })
       await expect(prepareCacheSnapshot({
         kind: 'native-rust',
         key: cacheKey('native-rust', { hash }, env),
         workspace: dir,
         env,
-      })).rejects.toThrow()
+      })).rejects.toThrow('cargo metadata failed')
       // The reset staging payload holds no published target tree.
-      expect(existsSync(join(snapshotPaths('native-rust', dir).payloadRoot, 'target'))).toBe(false)
+      expect(existsSync(join(snapshotPaths('native-rust', dir).payloadRoot, 'desktop-target'))).toBe(false)
     })
   })
 
@@ -1398,7 +1457,7 @@ describe('cache snapshot CLI', () => {
     expect(older.status).not.toBe(0)
     const prefix = runCli(['prefix', '--kind', 'go-modules'], dir, env)
     expect(prefix.status).toBe(0)
-    expect(prefix.stdout.trim()).toBe(`go-modules-2-Linux-`)
+    expect(prefix.stdout.trim()).toBe(`go-modules-3-Linux-`)
   })
 
   it('refuses an unknown kind, an unknown command, and a missing kind', () => {

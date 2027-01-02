@@ -124,6 +124,15 @@ function writeGoFixture(dir, depVersion, { appRequires } = {}) {
   return { workspace, proxy }
 }
 
+/** Write the companion workspace that the native-rust snapshot requires, with no dependency and an empty target. */
+function writeCompanionWorkspace(dir) {
+  const workspace = join(dir, 'computer', 'rust')
+  mkdirSync(join(workspace, 'src'), { recursive: true })
+  mkdirSync(join(workspace, 'target'))
+  writeFileSync(join(workspace, 'Cargo.toml'), '[package]\nname = "companion"\nversion = "0.1.0"\nedition = "2021"\n')
+  writeFileSync(join(workspace, 'src', 'lib.rs'), '')
+}
+
 // --- The Rust fixture registry ----------------------------------------------
 // A Cargo local registry replaces crates.io with an index and packed .crate
 // files. Cargo extracts them into its registry source directory, so the tests
@@ -234,7 +243,7 @@ describe('cache snapshot native', () => {
 
     // The dependency population writes into the empty payload and publishes
     // to the active downloads, exactly as the workflow action does.
-    const depKey = `go-modules-2-${environment.RUNNER_OS}-${hash}`
+    const depKey = `go-modules-3-${environment.RUNNER_OS}-${hash}`
     const modPayload = snapshotPaths('go-modules', dir).payloadRoot
     isolatedGoDownload(workspace, modPayload, writerEnv)
     publishDependencySnapshot({
@@ -264,7 +273,7 @@ describe('cache snapshot native', () => {
 
     const trace = expectOk(run('go', ['build', '-x', './...'], { cwd: workspace, env: writerEnv }), 'the first build')
     expect(trace.stderr).toContain('-p example.com/dep')
-    const buildKey = `go-build-2-${environment.RUNNER_OS}-${environment.RUNNER_ARCH}-${environment.CACHE_IMAGE}-go${environment.GOLANG_VERSION}-${hash}-2027-W01`
+    const buildKey = `go-build-3-${environment.RUNNER_OS}-${environment.RUNNER_ARCH}-${environment.CACHE_IMAGE}-go${environment.GOLANG_VERSION}-${hash}-2027-W01`
     await prepareCacheSnapshot({
       kind: 'native-go',
       key: buildKey,
@@ -336,7 +345,7 @@ describe('cache snapshot native', () => {
     }
     const firstPayload = snapshotPaths('go-modules', dir).payloadRoot
     isolatedGoDownload(join(dir, 'app'), firstPayload, writerEnv)
-    const firstKey = `go-modules-2-${environment.RUNNER_OS}-${hash}`
+    const firstKey = `go-modules-3-${environment.RUNNER_OS}-${hash}`
     await prepareCacheSnapshot({
       kind: 'go-modules',
       key: firstKey,
@@ -367,7 +376,7 @@ describe('cache snapshot native', () => {
     mkdirSync(activeMod, { recursive: true })
     const secondPayload = snapshotPaths('go-modules', dir).payloadRoot
     isolatedGoDownload(join(dir, 'app'), secondPayload, writerEnv)
-    const secondKey = `go-modules-2-${environment.RUNNER_OS}-${'b'.repeat(64)}`
+    const secondKey = `go-modules-3-${environment.RUNNER_OS}-${'b'.repeat(64)}`
     await prepareCacheSnapshot({
       kind: 'go-modules',
       key: secondKey,
@@ -398,6 +407,7 @@ describe('cache snapshot native', () => {
     // The fixture registry directory lives in the scratch tree.
     const registryDir = buildLocalRegistry(registryParent, stage, name, version)
     const workspace = join(dir, 'desktop', 'rust')
+    writeCompanionWorkspace(dir)
     mkdirSync(join(workspace, 'src'), { recursive: true })
     mkdirSync(join(workspace, '.cargo'), { recursive: true })
     writeFileSync(join(workspace, '.cargo', 'config.toml'), [
@@ -431,7 +441,7 @@ describe('cache snapshot native', () => {
     const srcStat = statSync(join(extracted, 'src', 'lib.rs'))
 
     const environment = runnerEnv(dir)
-    const downloadKey = `cargo-downloads-2-${environment.RUNNER_OS}-${hash}`
+    const downloadKey = `cargo-downloads-3-${environment.RUNNER_OS}-${hash}`
     const downloadPayload = snapshotPaths('cargo-downloads', dir).payloadRoot
     isolatedCargoFetch(workspace, downloadPayload, writerEnv)
     await prepareCacheSnapshot({
@@ -448,7 +458,7 @@ describe('cache snapshot native', () => {
     // .crate cache, so the payload carries the extracted sources.
     expect(existsSync(join(downloadPayload, 'cargo-home', 'registry', 'src', registryId, `${name}-${version}`, 'src', 'lib.rs'))).toBe(true)
 
-    const rustKey = `rust-build-2-${environment.RUNNER_OS}-${environment.RUNNER_ARCH}-${environment.CACHE_IMAGE}-rust${environment.RUST_VERSION}-${hash}`
+    const rustKey = `rust-build-3-${environment.RUNNER_OS}-${environment.RUNNER_ARCH}-${environment.CACHE_IMAGE}-rust${environment.RUST_VERSION}-${hash}`
     await prepareCacheSnapshot({
       kind: 'native-rust',
       key: rustKey,
@@ -511,6 +521,7 @@ describe('cache snapshot native', () => {
     })
     const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).stdout.trim()
     const workspace = join(dir, 'desktop', 'rust')
+    writeCompanionWorkspace(dir)
     mkdirSync(join(workspace, 'src'), { recursive: true })
     writeFileSync(join(workspace, 'Cargo.toml'), [
       '[package]',
@@ -533,7 +544,7 @@ describe('cache snapshot native', () => {
     expect(existsSync(join(writerHome, 'git', 'db', repoDir))).toBe(true)
 
     const environment = runnerEnv(dir)
-    const downloadKey = `cargo-downloads-2-${environment.RUNNER_OS}-${hash}`
+    const downloadKey = `cargo-downloads-3-${environment.RUNNER_OS}-${hash}`
     const downloadPayload = snapshotPaths('cargo-downloads', dir).payloadRoot
     isolatedCargoFetch(workspace, downloadPayload, writerEnv)
     await prepareCacheSnapshot({
@@ -547,7 +558,7 @@ describe('cache snapshot native', () => {
       },
     })
 
-    const rustKey = `rust-build-2-${environment.RUNNER_OS}-${environment.RUNNER_ARCH}-${environment.CACHE_IMAGE}-rust${environment.RUST_VERSION}-${hash}`
+    const rustKey = `rust-build-3-${environment.RUNNER_OS}-${environment.RUNNER_ARCH}-${environment.CACHE_IMAGE}-rust${environment.RUST_VERSION}-${hash}`
     await prepareCacheSnapshot({
       kind: 'native-rust',
       key: rustKey,

@@ -1,4 +1,4 @@
-// Every screenshot, clip, and poster of the site comes from the site media
+// Every screenshot of LeapMux, clip, and poster comes from the site media
 // generator (frontend/scripts/generate-site-media.ts and its site*.ts modules),
 // which `task generate-site-media` runs. A media file that somebody made by
 // hand shows a user interface that no later run reproduces, so it goes stale
@@ -55,7 +55,11 @@ function captures(pattern) {
 const SCREENSHOT_NAMES = captures(/\bsnap\(\s*\w+,\s*'([^']+)'/g)
 const CLIP_NAMES = captures(/\bclipOutputs\(\s*'([^']+)'/g)
 
+// The browser cannot draw the macOS permission dialogs. Keep a specific
+// list so that the test still rejects unrelated or incomplete manual captures.
+const MAC_SETTINGS = ['fda-choice', 'fda-warnings', 'fda-granted', 'dialog', 'recent', 'choice'].map(step => `settings-${step}`)
 const expectedImages = [
+  ...MAC_SETTINGS.flatMap(name => THEMES.map(theme => `${name}-${theme}.png`)),
   ...SCREENSHOT_NAMES.flatMap(name => THEMES.map(theme => `${name}-${theme}.png`)),
   ...CLIP_NAMES.flatMap(name => THEMES.map(theme => `${name}-poster-${theme}.png`)),
 ].toSorted()
@@ -96,11 +100,11 @@ describe('the media files of the site', () => {
       ...usedNames(/\{\{<\s*video-clip\s[^>]*?src="([^"]+)"/g),
       ...usedNames(/^[ \t]*clip: "([^"]+)"/gm),
     ])
-    expect(SCREENSHOT_NAMES.filter(name => !screenshots.has(name))).toEqual([])
+    expect([...SCREENSHOT_NAMES, ...MAC_SETTINGS].filter(name => !screenshots.has(name))).toEqual([])
     expect(CLIP_NAMES.filter(name => !clips.has(name))).toEqual([])
   })
 
-  it('holds exactly the screenshots and the posters that the generator writes', () => {
+  it('holds the generated images and both appearances of each native dialog', () => {
     expect(readdirSync(IMAGES_DIR).toSorted()).toEqual(expectedImages)
   })
 

@@ -365,6 +365,7 @@ describe('prepareAuthorized', () => {
     '.github/renovate/bun.lock': {},
     'site/bun.lock': {},
     'desktop/rust/Cargo.lock': {},
+    'computer/rust/Cargo.lock': {},
   }
   it('writes the roots of the open alerts with their exact pins under the lockfile of each alert, without reading Go', async () => {
     const injected = readers()

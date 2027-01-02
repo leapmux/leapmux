@@ -1,0 +1,6 @@
+{
+  "name": "PP-OCR",
+  "license": "Apache-2.0",
+  "url": "https://github.com/PaddlePaddle/PaddleOCR",
+  "description": "`leapmux-computer-use` contains the unchanged models `PP-OCRv6_tiny_det`, `PP-OCRv6_small_rec` and `korean_PP-OCRv5_mobile_rec` of PaddlePaddle, which recognize the text of a desktop. `computer/rust/models.sha256` gives the source of each file."
+}

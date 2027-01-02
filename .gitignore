@@ -7,6 +7,8 @@
 /.task/
 /leapmux
 /leapmux.exe
+/leapmux-computer-use
+/leapmux-computer-use.exe
 /lmx
 /lmx.exe
 /LeapMux*.app/
@@ -50,6 +52,10 @@ frontend/src/spinners/
 /desktop/rust/gen/
 /desktop/rust/icons/
 /desktop/rust/target/
+
+# Computer companion
+/computer/rust/target/
+/computer/rust/models/
 
 # Site (Hugo/Hextra)
 /site/public/

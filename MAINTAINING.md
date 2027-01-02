@@ -13,11 +13,11 @@ read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## CI Matrix & Native Service Tests
 
-Each job in the CI workflow has a 30-minute timeout. This includes the jobs that build and publish a prerelease. The separate release workflow keeps its own limits.
+Each job in the CI workflow has a 30-minute timeout, except the `macos (desktop)` and `windows (desktop)` shards, which have a 40-minute timeout (about 17 minutes with a warm cache, up to about 27 minutes with a cold cache after a `Cargo.lock` or Rust update). The 30-minute limit includes the jobs that build and publish a prerelease. The separate release workflow keeps its own limits.
 
-- **Linux amd64** runs five jobs. The build job tests the desktop and checks the site and Renovate. The lint job runs full lint. The web job validates schemas and runs the script and frontend tests. One job tests the Hub store with Docker. Another runs the remaining backend tests.
+- **Linux amd64** runs five jobs. The build job tests the desktop and the Computer Use companion, and checks the site and Renovate. The lint job runs full lint. The web job validates schemas and runs the script and frontend tests. One job tests the Hub store with Docker. Another runs the remaining backend tests.
 - **Linux arm64** runs three jobs: the native build, `task test-native-linux`, and `task lint-native-linux`. The lint job runs the Go lint, the Go vet for each operating system, and Clippy.
-- **macOS and Windows** split `task test-native` between two jobs. The core job runs `task test-native-core`. Only this job installs the test browser, and it runs the Go backend tests for `cmd/leapmux` and `internal/worker/browser`. The desktop job runs `task test-native-desktop`, the native build, and the native service tests. A new Rust version has no build cache before its first run on `main`. One job for both would then reach the 30-minute limit.
+- **macOS and Windows** split `task test-native` across three jobs. The core job runs `task test-native-core`. Only this job installs the test browser, and it runs the Go backend tests for `cmd/leapmux` and `internal/worker/browser`. The desktop job runs `task test-native-desktop`, the native build (which bundles the Computer Use companion), and the native service tests. The computer job runs `task test-native-computer` (the Computer Use companion tests and Clippy) in parallel beside the desktop job. A new Rust version or `Cargo.lock` change has no build cache before its first run on `main`, so combining these would exceed a single job's timeout.
 
 On macOS and Windows, the numbered jobs split the tests of `internal/worker/service`, `internal/worker/gitutil`, `internal/worker/development`, and `internal/cli/control/cmd`. The backend job runs all remaining packages.
 
@@ -27,7 +27,7 @@ To reproduce a numbered job, run, for example, `LEAPMUX_BACKEND_TEST_SHARD=slow-
 
 - Go backend tests without Docker (`LEAPMUX_TEST_SKIP_DOCKER=1`)
 - Go desktop sidecar tests
-- Rust desktop tests and Clippy for the host platform
+- Rust tests and Clippy of the desktop shell and of the Computer Use companion, for the host platform
 - Frontend script and E2E helper tests (including native process and filesystem tests)
 - Cache snapshot tests against the host's real toolchains (`task test-cache-native`)
 
@@ -47,7 +47,7 @@ CI caches restore through one policy registry in `scripts/cache-policy.mjs`. Eve
 - Dependency archives populate an isolated empty directory from current declarations so obsolete dependencies cannot leak in.
 - Compiled archives trim before publication (for example, the Rust rule retains per-profile dependency outputs and required metadata while dropping app binaries, bundles, and incremental data).
 - Any earlier build or test failure and any trim or export failure blocks saving; a capacity skip reports `skipped-capacity`, saves nothing, and prunes nothing remotely.
-- The Linux and Windows jobs save their compiled archives at the end. The macOS desktop job saves Go after `task test-native-desktop` and Rust after `task check-build-cache`. With cold caches it can reach its 30-minute limit, and a save at the end would then never run.
+- The Linux and Windows jobs save their compiled archives at the end. The macOS desktop job saves Go after `task test-native-desktop` and Rust after `task check-build-cache`, so a slow cold run still publishes its compiled caches before the native service check.
 - The remote pruner deletes older archives only after verifying the replacement archive under the exact key and branch.
 
 Local cache verification targets:

@@ -113,6 +113,7 @@ export const CLAIMS = [
   runnerClaim('ci.yaml', 'MACOS_RUNNER', 'macos'),
   runnerClaim('ci.yaml', 'WINDOWS_RUNNER', 'windows'),
   runnerClaim('desktop-artifacts.yaml', 'UBUNTU_RUNNER', 'ubuntu', MATRIX_RUNNER_SUFFIX),
+  runnerClaim('desktop-artifacts.yaml', 'UBUNTU_RUNNER', 'ubuntu'),
   runnerClaim('desktop-artifacts.yaml', 'MACOS_RUNNER', 'macos'),
   runnerClaim('desktop-artifacts.yaml', 'WINDOWS_RUNNER', 'windows'),
   runnerClaim('labeler.yaml', 'UBUNTU_RUNNER', 'ubuntu'),

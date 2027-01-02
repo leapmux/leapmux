@@ -17,7 +17,7 @@ export const DEPENDENCY_INPUT_FILES = Object.freeze({
     ...GO_TOOL_MODULES,
   ]),
   bun: Object.freeze(['frontend/package.json', '.github/renovate/package.json', 'site/package.json']),
-  cargo: Object.freeze(['desktop/rust/Cargo.toml']),
+  cargo: Object.freeze(['desktop/rust/Cargo.toml', 'computer/rust/Cargo.toml']),
   // Renovate uses "regex" in post-update metadata for the configured custom.regex manager.
   regex: Object.freeze(['versions.env']),
 })

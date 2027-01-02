@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { expect } from 'bun:test'
-import { ALL_ICON_FILES, ICO_FILE, TRAY_ICON_FILES } from '../desktop/rust/scripts/icon-set.mjs'
+import { ALL_ICON_FILES, COMPUTER_ICO, ICO_FILE, MACOS_ICONSET, TRAY_ICON_FILES } from '../desktop/rust/scripts/icon-set.mjs'
 import { CATALOG_SOURCES } from './model-catalog-sources.mjs'
 
 export const root = resolve(import.meta.dirname, '..')
@@ -260,6 +261,12 @@ export function createTaskCacheFixtures() {
           : 'leapmux',
       ],
       'build-backend-docker': ['leapmux'],
+      'fetch-recognition-models': ['computer/rust/models/lines.onnx'],
+      'build-computer': [
+        platform.os === 'windows'
+          ? 'leapmux-computer-use.exe'
+          : 'leapmux-computer-use',
+      ],
       // The build also writes Nitro's server bundle inside node_modules, which install-frontend-deps must not claim.
       'build-frontend': [
         'frontend/.output/public/index.html',
@@ -286,6 +293,9 @@ export function createTaskCacheFixtures() {
     }
     outputs['generate-desktop-icons'] = [
       ...ALL_ICON_FILES,
+      COMPUTER_ICO,
+      ...MACOS_ICONSET.map(file => `desktop.iconset/${file}`),
+      ...MACOS_ICONSET.map(file => `computer.iconset/${file}`),
       ICO_FILE,
       ...TRAY_ICON_FILES.map(icon => icon.name),
     ]
@@ -336,9 +346,19 @@ for (const path of outputs[task] ?? []) {
 `)
     // Keep the helper at the same relative location as the production task.
     mkdirSync(join(dir, 'scripts'), { recursive: true })
-    // The task that fetches the model catalog asks its own script whether the cache is complete.
-    for (const script of ['task-state.mjs', 'fetch-model-catalog.mjs', 'model-catalog-sources.mjs'])
+    // The tasks that fetch the model catalog and the recognition models ask their own scripts whether the files are complete.
+    for (const script of [
+      'task-state.mjs',
+      'fetch-model-catalog.mjs',
+      'model-catalog-sources.mjs',
+      'fetch-recognition-models.mjs',
+      'download.mjs',
+      'http-retry.mjs',
+    ])
       cpSync(join(root, 'scripts', script), join(dir, 'scripts', script))
+    const model = 'generated-fetch-recognition-models'
+    const digest = createHash('sha256').update(model).digest('hex')
+    write(dir, 'computer/rust/models.sha256', `${digest}  ${model.length}  lines.onnx  https://example.test/lines.onnx\n`)
     for (const path of [
       'proto/leapmux/v1/agent.proto',
       'proto/leapmux/v1/scope.proto',

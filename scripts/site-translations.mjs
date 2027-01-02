@@ -518,9 +518,10 @@ export function textErrors(english, translated, language, glossary, { isPrompt =
     ? ''
     : spokenOf(proseOf(translated.replace(PROMPT_RE, '$1'))).replace(QUOTATION_RE, ' ')
   for (const { not, pattern, prompts } of glossary.register?.[language] ?? []) {
-    const text = prompts
+    // A system writes its labels by its own rules, such as 选取App without a space.
+    const text = glossary.system.reduce((rest, { [language]: label }) => label ? rest.replaceAll(label, ' ') : rest, prompts
       ? toReader
-      : spoken
+      : spoken)
     const found = text.match(new RegExp(`.{0,12}(?:${pattern})`, 'iu'))?.[0]
     if (found)
       errors.push(`${JSON.stringify(found.trim())} breaks the style of the language: do not write ${not}`)
