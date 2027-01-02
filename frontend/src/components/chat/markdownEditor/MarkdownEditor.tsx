@@ -201,15 +201,7 @@ interface MarkdownEditorProps {
   disabled?: boolean
   /** Hide the text input when the banner supplies the request's input controls. */
   hideInput?: boolean
-  /**
-   * A height the box HOLDS once the content passes it: the composer's
-   * drag-to-resize.
-   *
-   * It is a floor while the content is shorter and a fixed height once the
-   * content is taller, which is what a dragged handle means -- the reader
-   * chose that height, so the box keeps it and scrolls. `maxHeight` cannot
-   * bind alongside it, because the box never grows past this value.
-   */
+  /** The user chose this height. Long drafts scroll, and a control reply can shrink to keep the actions visible. */
   pinnedHeight?: number
   /**
    * A height the box OPENS at and then grows past, up to `maxHeight`.
@@ -250,7 +242,6 @@ interface MarkdownEditorProps {
    * `exportEditedSource`.
    */
   initialMarkdown?: string
-  onContentHeightChange?: (height: number) => void
   onContentChange?: (hasContent: boolean) => void
   /**
    * The document's markdown, on every change.
@@ -329,7 +320,6 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     prioritizeDurableMentions: untrack(() => props.completion?.prioritizeDurableMentions),
   })
   onCleanup(() => completionController.dispose())
-  const [contentHeight, setContentHeight] = createSignal(0)
   /**
    * Set by this component's own `onCleanup`. `buildEditor` is asynchronous, so
    * the component can unmount while it is still pending. Solid then runs the
@@ -371,27 +361,17 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
 
   // A full-width action row (a control request) forces the expanded layout, so
   // its two-zone row always renders below the text with the separator above it.
-  const isExpanded = () => layout.contentExpanded() || props.actions?.layout === 'fullWidth'
+  const fullWidthActions = () => props.actions?.layout === 'fullWidth'
+  const isExpanded = () => layout.contentExpanded() || fullWidthActions()
 
-  /**
-   * Editor wrapper sizing.
-   *
-   * `pinnedHeight` is a floor while the content is shorter and a fixed height
-   * once it is taller, so a dragged handle keeps the height the reader chose.
-   * That fixed height also stops `maxHeight` from ever binding, which is why a
-   * host that wants a floor AND a ceiling states `minHeight` instead: it stays
-   * a floor at every content size, and the box grows to `maxHeight`.
-   */
+  // CSS owns the one-line minimum. A preferred height keeps a pinned
+  // composer steady without measuring its content on each edit.
   const editorWrapperStyle = (): JSX.CSSProperties => {
     const style: JSX.CSSProperties = {}
-    const pinned = props.pinnedHeight
-    if (pinned != null) {
-      const overflowing = contentHeight() > 0 && pinned < contentHeight()
-      style[overflowing ? 'height' : 'min-height'] = `${pinned}px`
-    }
-    else if (props.minHeight != null) {
+    if (props.pinnedHeight != null)
+      style.height = `${props.pinnedHeight}px`
+    else if (props.minHeight != null)
       style['min-height'] = `${props.minHeight}px`
-    }
     if (props.maxHeight)
       style['max-height'] = `${props.maxHeight}px`
     return style
@@ -941,37 +921,6 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     // if another control received it during either step.
     const active = document.activeElement
     applyEditorState(editor, active === focusBeforeLoad || active === document.body || active === editorRef)
-    // Track content height via ResizeObserver for adaptive height behavior.
-    // We use requestAnimationFrame to coalesce observations and avoid a
-    // feedback loop: the observed height feeds into the wrapper's inline
-    // style (height / min-height), which can resize the observed element,
-    // re-triggering the observer.  By deferring the signal update to the
-    // next animation frame we let the browser settle before committing.
-    const proseMirrorEl = editorRef?.querySelector('.ProseMirror')
-    if (proseMirrorEl) {
-      let rafId = 0
-      const resizeObserver = new ResizeObserver((entries) => {
-        const entry = entries.at(-1)
-        if (!entry)
-          return
-        const h = entry.borderBoxSize?.[0]?.blockSize
-          ?? entry.target.getBoundingClientRect().height
-        cancelAnimationFrame(rafId)
-        rafId = requestAnimationFrame(() => {
-          // Only update when the value actually changed to avoid
-          // re-triggering the style/layout cycle.
-          if (Math.abs(contentHeight() - h) >= 1) {
-            setContentHeight(h)
-            props.onContentHeightChange?.(h)
-          }
-        })
-      })
-      resizeObserver.observe(proseMirrorEl)
-      runWithOwner(owner, () => onCleanup(() => {
-        cancelAnimationFrame(rafId)
-        resizeObserver.disconnect()
-      }))
-    }
     // Notify parent if we loaded a draft with content, and restore cursor
     // position. `prevDraftKey` is the key whose document the editor now holds,
     // whichever of the two reads above produced it.
@@ -1286,7 +1235,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
           class={styles.footerSlot}
           ref={footerSlotEl}
           data-testid={ids().footerSlot}
-          data-full-width={props.actions?.layout === 'fullWidth'
+          data-full-width={fullWidthActions()
             ? ''
             : undefined}
         >

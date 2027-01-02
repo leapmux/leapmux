@@ -4,6 +4,7 @@ import { hideNativeScrollbar } from '~/styles/scrollbar'
 import { chipBase } from '~/styles/shared.css'
 import { breakpoints, composerContainer, motion } from '~/styles/tokens'
 import { CHAT_PAD_LEFT_VAR, CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR, COARSE_HIT_PX } from './chatChromeVars'
+import { controlBanner } from './ControlRequestBanner.css'
 import { contentColumnBleed } from './messageStyles.css'
 import { RAIL_TRACK_WIDTH_PX } from './timeline/railDimensions'
 
@@ -330,7 +331,7 @@ export const inputArea = style({
   // space-2 when it's hidden (the status bar's own space-2 bottom padding
   // then provides the gap to the window edge instead).
   padding: `var(--space-1) ${COMPOSER_INSET} var(--space-1)`,
-  flexShrink: 0,
+  minHeight: 0,
 })
 
 globalStyle(`${inputArea}[data-no-status-bar]`, {
@@ -679,6 +680,16 @@ export const premeasureRow = style({
 export const editorPanelWrapper = style({
   flexShrink: 0,
   backgroundColor: 'var(--background)',
+  // A request and its reply can together exceed the visible pane when the
+  // keyboard opens. Give the composer the space left after the status bar.
+  selectors: {
+    [`&:not([hidden]):has(${controlBanner})`]: {
+      display: 'flex',
+      flexDirection: 'column',
+      flexShrink: 1,
+      minHeight: 0,
+    },
+  },
 })
 
 export const infoAttemptLink = style({

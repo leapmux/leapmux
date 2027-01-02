@@ -2,6 +2,7 @@ import type { UseEditorMinHeightResult } from './useEditorMinHeight'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { persistEditorMinHeight } from '~/lib/editor/editorMinHeight'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { resetEditorMinHeightCacheForTests, useEditorMinHeight } from './useEditorMinHeight'
 
@@ -39,7 +40,7 @@ afterEach(() => {
 })
 
 /** Mount the hook on `agentId`, with a container tall enough to be irrelevant. */
-function mount(agentId?: string) {
+function mount(agentId?: string, panel?: HTMLDivElement) {
   const [id, setAgentId] = createSignal<string | undefined>(agentId)
   let hook!: UseEditorMinHeightResult
   let dispose!: () => void
@@ -47,8 +48,9 @@ function mount(agentId?: string) {
     dispose = d
     hook = useEditorMinHeight({
       agentId: id,
+      hasContent: () => false,
       containerHeight: () => 800,
-      panelRef: () => undefined,
+      panelRef: () => panel,
     })
   })
   return { setAgentId, hook, dispose }
@@ -71,6 +73,32 @@ async function land(agentId: string, height: number | undefined): Promise<void> 
 }
 
 describe('useEditorMinHeight', () => {
+  it('does not save one agent’s drag on the next agent', async () => {
+    const panel = document.createElement('div')
+    const editor = document.createElement('div')
+    editor.dataset.chatInput = ''
+    editor.style.minHeight = '32px'
+    panel.append(editor)
+    const h = mount('agent-a', panel)
+    try {
+      await settle()
+      await land('agent-a', 120)
+      h.hook.handleResizeStart(new PointerEvent('pointerdown', { clientY: 200 }))
+      expect(h.hook.isDragging()).toBe(true)
+      h.setAgentId('agent-b')
+      await settle()
+      await land('agent-b', 80)
+      document.dispatchEvent(new PointerEvent('pointermove', { clientY: 50 }))
+      document.dispatchEvent(new PointerEvent('pointerup'))
+      expect(h.hook.isDragging()).toBe(false)
+      expect(h.hook.editorMinHeight()).toBe(80)
+      expect(persistEditorMinHeight).not.toHaveBeenCalled()
+    }
+    finally {
+      h.dispose()
+    }
+  })
+
   it('publishes the stored height once the read lands', async () => {
     const h = mount('agent-a')
     await settle()

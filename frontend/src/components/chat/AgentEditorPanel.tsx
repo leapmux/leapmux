@@ -44,7 +44,6 @@ import { usePreferences } from '~/context/PreferencesContext'
 import { AgentActivityState, AgentInputQueuePauseReason, AgentInputState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { loadAgentCommands } from '~/lib/completion/sources/skillSource'
-import { EDITOR_MIN_HEIGHT } from '~/lib/editor/editorMinHeight'
 import { keepFocusOnPress } from '~/lib/focusRetention'
 import { flavorFromOs } from '~/lib/paths'
 import { rateLimitResetTooltip, rateLimitStatusLabel } from '~/lib/rateLimitUtils'
@@ -298,7 +297,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
 
   let panelRef: HTMLDivElement | undefined
   const active = createMemo(() => props.active !== false)
-  const [_editorContentHeight, setEditorContentHeight] = createSignal(0)
   const [hasContent, setHasContent] = createSignal(false)
   let fileInputRef: HTMLInputElement | undefined
   // The shell reuses this panel across focused agent tabs. Each action state
@@ -540,6 +538,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     agentId: () => props.agentId,
     containerHeight: () => props.containerHeight,
     panelRef: () => panelRef,
+    hasContent,
   })
   const editorMinHeightSignal = editorHeight.editorMinHeight
   const isDragging = editorHeight.isDragging
@@ -1330,17 +1329,10 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               : {}
           })()}
           maxHeight={editorHeight.maxEditorHeight()}
-          onContentHeightChange={setEditorContentHeight}
           onContentChange={(has) => {
             setHasContent(has)
-            // When the editor becomes empty and the manual height override
-            // is at (or below) the minimum, clear it so the editor snaps
-            // back to its natural single-line size.
-            if (!has) {
-              const h = editorMinHeightSignal()
-              if (h !== undefined && h <= EDITOR_MIN_HEIGHT)
-                editorHeight.resetEditorHeight()
-            }
+            if (!has)
+              editorHeight.releaseSingleLine()
             if (has && ctrl.isAskUserQuestion() && ctrl.editorTextReplacesOptions()) {
               const page = answerState.currentPage()
               answerState.setSelections(prev => (prev[page] ?? []).length > 0

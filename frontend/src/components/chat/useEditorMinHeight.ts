@@ -5,7 +5,6 @@ import { onStorageAccountChange } from '~/lib/browserStorage'
 import {
   clampEditorHeight,
   clearEditorMinHeight,
-  EDITOR_MIN_HEIGHT,
   getStoredEditorMinHeight,
   persistEditorMinHeight,
 } from '~/lib/editor/editorMinHeight'
@@ -50,6 +49,7 @@ export function resetEditorMinHeightCacheForTests(): void {
 export interface UseEditorMinHeightOptions {
   /** Agent ID used as the storage key. */
   agentId: Accessor<string | undefined>
+  hasContent: Accessor<boolean>
   /** Height of the parent container, used for max editor height calculation. */
   containerHeight: Accessor<number | undefined>
   /** Returns the panel root element so the resize handler can query the editor wrapper for its current height. */
@@ -62,6 +62,7 @@ export interface UseEditorMinHeightResult {
   maxEditorHeight: () => number
   handleResizeStart: (e: PointerEvent) => void
   resetEditorHeight: () => void
+  releaseSingleLine: () => void
 }
 
 /**
@@ -73,15 +74,16 @@ export interface UseEditorMinHeightResult {
 export function useEditorMinHeight(opts: UseEditorMinHeightOptions): UseEditorMinHeightResult {
   const [isDragging, setIsDragging] = createSignal(false)
   const [editorMinHeightSignal, setEditorMinHeightSignal] = createSignal<number | undefined>(undefined)
-  // Single-controller drag: auto-detaches document move listeners on
-  // component unmount so a drag in flight at unmount time can't leak
-  // listeners. The pointerup cleanup listener is tracked separately below.
   const drag = useWindowPointerDrag()
-  // Active pointerup/pointercancel cleanup for the in-flight drag, if any.
-  // Tracked at hook scope so unmount mid-drag detaches it explicitly — the
-  // `useWindowPointerDrag` helper only owns its own pointermove listener.
-  let detachFinish: (() => void) | null = null
-  onCleanup(() => detachFinish?.())
+  const wrapper = () => opts.panelRef()?.querySelector<HTMLElement>('[data-chat-input]')
+  // Read the same line height that CSS enforces, including the text padding.
+  const oneLine = (element = wrapper()) => element
+    ? Number.parseFloat(getComputedStyle(element).minHeight)
+    : 0
+  onCleanup(() => {
+    if (isDragging())
+      document.body.style.cursor = ''
+  })
 
   // Load the per-agent height when agentId changes.
   //
@@ -92,7 +94,7 @@ export function useEditorMinHeight(opts: UseEditorMinHeightOptions): UseEditorMi
   // agent's height to the one now on screen.
   //
   // A MISS PUBLISHES NOTHING until the read lands. Writing `undefined` first
-  // would collapse the composer to EDITOR_MIN_HEIGHT and expand it again one
+  // would collapse the composer to one line and expand it again one
   // round trip later, for every agent the session has not visited yet -- the
   // synchronous read this replaced set the height once, before paint. Holding
   // the current value costs at most one frame of the outgoing agent's height,
@@ -105,7 +107,7 @@ export function useEditorMinHeight(opts: UseEditorMinHeightOptions): UseEditorMi
       setEditorMinHeightSignal(editorMinHeightCache.get(agentId))
       return
     }
-    void getStoredEditorMinHeight(agentId).then((stored) => {
+    void getStoredEditorMinHeight(agentId, oneLine()).then((stored) => {
       // A write may have landed for this agent while the read was in flight
       // (a resize drag ends in `setEditorMinHeight` below), and it is newer
       // than what the disk held.
@@ -131,47 +133,32 @@ export function useEditorMinHeight(opts: UseEditorMinHeightOptions): UseEditorMi
   }
 
   const handleResizeStart = (e: PointerEvent) => {
+    const element = wrapper()
+    if (!element || element.hidden)
+      return
     e.preventDefault()
     setIsDragging(true)
     const startY = e.clientY
     const maxHeight = maxEditorHeight()
-    // Use the current visual height of the editor wrapper as the drag starting
-    // point so the drag feels anchored to the handle's visual position.
-    const panel = opts.panelRef()
-    const editorWrapperEl = panel?.querySelector('[data-testid="composer-editor"]') as HTMLElement | null
-    const startHeight = editorWrapperEl?.getBoundingClientRect().height
-      ?? editorMinHeightSignal()
-      ?? EDITOR_MIN_HEIGHT
+    const minimum = oneLine(element)
+    const startHeight = element.getBoundingClientRect().height
+    const agentId = opts.agentId()
     document.body.style.cursor = 'row-resize'
-
-    // The helper handles move dispatching + auto-cleanup on unmount, but
-    // its `onUp` is suppressed on bare clicks (no move). The original
-    // behavior persisted unconditionally on mouseup, so we run the
-    // cleanup/persist from a paired pointerup listener instead of the
-    // helper's `onUp`.
     drag.start({
       onMove: (moveEvent) => {
-        const delta = startY - moveEvent.clientY
-        setEditorMinHeight(clampEditorHeight(startHeight + delta, maxHeight))
+        if (opts.agentId() !== agentId)
+          return
+        const height = clampEditorHeight(startHeight + startY - moveEvent.clientY, maxHeight, minimum)
+        // An empty composer at its minimum must grow with the next draft.
+        setEditorMinHeight(height === minimum && !opts.hasContent() ? undefined : height)
+      },
+      onFinish: () => {
+        setIsDragging(false)
+        document.body.style.cursor = ''
+        if (agentId && opts.agentId() === agentId)
+          persistEditorMinHeight(agentId, editorMinHeightSignal(), minimum)
       },
     })
-    detachFinish?.()
-    const finish = () => {
-      detachFinish = null
-      document.removeEventListener('pointerup', finish)
-      document.removeEventListener('pointercancel', finish)
-      setIsDragging(false)
-      document.body.style.cursor = ''
-      const id = opts.agentId()
-      if (id)
-        persistEditorMinHeight(id, editorMinHeightSignal())
-    }
-    detachFinish = () => {
-      document.removeEventListener('pointerup', finish)
-      document.removeEventListener('pointercancel', finish)
-    }
-    document.addEventListener('pointerup', finish, { once: true })
-    document.addEventListener('pointercancel', finish, { once: true })
   }
 
   const resetEditorHeight = () => {
@@ -189,5 +176,10 @@ export function useEditorMinHeight(opts: UseEditorMinHeightOptions): UseEditorMi
     maxEditorHeight,
     handleResizeStart,
     resetEditorHeight,
+    releaseSingleLine: () => {
+      const height = editorMinHeightSignal()
+      if (height !== undefined && height <= oneLine())
+        resetEditorHeight()
+    },
   }
 }

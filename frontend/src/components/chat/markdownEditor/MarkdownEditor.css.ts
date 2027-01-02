@@ -2,7 +2,7 @@ import { globalStyle, keyframes, style } from '@vanilla-extract/css'
 import { compactControlHeight } from '~/components/common/CompactControl.css'
 import { codeBlockCode, codeBlockPre } from '~/styles/codeBlock'
 import { popoverBase } from '~/styles/popover.css'
-import { paginationContainer } from '../ControlRequestBanner.css'
+import { controlBanner, paginationContainer } from '../ControlRequestBanner.css'
 import { codeSurface } from '../syntaxTokenColors.css'
 
 export const container = style({
@@ -279,6 +279,11 @@ export const editorWrapper = style({
   overflowY: 'auto',
 })
 
+// A drag resizes the text area, excluding the border and the action row.
+// Match the line and padding of the editable even when the font size changes.
+const composerLine = 'max(var(--editor-btn-h), calc(1lh + var(--space-1) * 2))'
+globalStyle(`${editorWrapper}[data-chat-input]`, { minHeight: composerLine })
+
 /**
  * Separator between the text area and the button row in expanded mode.
  * Absolutely positioned at the top of the button reservation (the editor row's
@@ -376,6 +381,17 @@ globalStyle(`${container}[data-expanded] ${editorWrapper} .ProseMirror`, {
 globalStyle(`${container}[data-expanded][data-footer] ${editorRow}`, {
   paddingBottom: 'calc(var(--editor-actions-h, var(--editor-btn-h)) + var(--space-1) * 3)',
 })
+
+// The question and a long custom reply scroll independently. The editor
+// row must still fit one line and the full height of the wrapped actions.
+const replyRow = `${container}:not([data-input-hidden]) > ${controlBanner} ~ ${editorRow}`
+globalStyle(replyRow, {
+  flex: '0 1 auto',
+  flexDirection: 'column',
+  alignItems: 'stretch',
+  minHeight: `calc(${composerLine} + var(--editor-actions-h, var(--editor-btn-h)) + var(--space-1) * 3)`,
+})
+globalStyle(`${replyRow} > ${editorWrapper}`, { flex: '0 1 auto' })
 
 // Native request controls replace the text input. Keep the mounted editor's draft and reserve only the actions.
 globalStyle(`${container}[data-input-hidden] ${editorWrapper}`, {

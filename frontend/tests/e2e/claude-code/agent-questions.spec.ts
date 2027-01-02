@@ -14,6 +14,7 @@ import { expectAnswerRowNamesFile, expectAttachmentStripBetweenBannerAndEditor, 
 import { ASKED_QUESTIONS_CALL_ID, askQuestions, exerciseQuestionAnswer, exerciseQuestionPages, exerciseQuestionPreviews, exerciseTypedQuestionAnswer, pickQuestionOption } from '../helpers/nativeQuestion'
 import { exerciseQuestionIsolation } from '../helpers/nativeQuestionIsolation'
 import { nativeToolResult } from '../helpers/nativeToolResult'
+import { PHONE_METRICS } from '../helpers/touch'
 import { agentTabs, collapseWorkspaceRow, composerEditor, controlBanner, controlButton, expectNoControlBanner, focusComposer, loginViaToken, openAgentViaUI, openWorkspace, questionPagination, sidebarLeaves, stableBox, waitForAgentIdle, waitForControlBanner, waitForEditorDraft, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from '../helpers/ui'
 
 // The mock scripts the actual native question tool. The banner must show these exact options.
@@ -169,7 +170,8 @@ claudeTest.describe('native question controls', () => {
   })
 
   claudeTest('keeps the page numbers beside Submit on a phone', async ({ page, authenticatedWorkspace, modelScript }) => {
-    await page.setViewportSize({ width: 390, height: 780 })
+    // At 390px the two groups can fit on one line. Use a narrower phone to exercise wrapping.
+    await page.setViewportSize({ width: 360, height: 780 })
     await askQuestions(claude(page, modelScript), [COLOR_Q_2, SIZE_Q])
     await waitForControlBanner(page)
 
@@ -328,6 +330,77 @@ claudeTest.describe('native question controls', () => {
       await expect(sidebarLeaves(page, ws2).locator(sidebarMarker)).toHaveCount(1)
     }, () => modelScript.releaseGateIfHeld(gate).then(() => {}))
   })
+})
+
+claudeTest.describe('answering a control request above the phone keyboard', () => {
+  claudeTest.use(PHONE_METRICS)
+
+  for (const keyboard of ['visual viewport', 'layout viewport'] as const) {
+    claudeTest(`keeps the custom answer and Submit visible when the ${keyboard} shrinks`, async ({ page, authenticatedWorkspace, modelScript }) => {
+      const before = await askQuestions(claude(page, modelScript), [{
+        ...COLOR_Q_3,
+        options: Array.from({ length: 4 }, (_, index) => ({ label: `Color ${index}`, description: 'Use this color for the background of the page in both light and dark mode.' })),
+      }])
+      const banner = await waitForControlBanner(page)
+      const editor = await focusComposer(page)
+      await expect(editor).toBeFocused()
+      const answer = page.getByTestId('composer-editor').filter({ visible: true })
+      const submit = controlButton(page, 'submit')
+      const size = page.viewportSize()!
+      const height = 262
+      if (keyboard === 'layout viewport') {
+        await page.setViewportSize({ ...size, height })
+      }
+      else {
+        // Safari keeps the layout viewport and pans the shorter visible region.
+        await page.evaluate((height) => {
+          const viewport = window.visualViewport!
+          Object.defineProperties(viewport, {
+            height: { configurable: true, value: height },
+            offsetTop: { configurable: true, value: 120 },
+          })
+          viewport.dispatchEvent(new Event('resize'))
+        }, height)
+      }
+      await expect(page.getByTestId('tab-bar')).toBeHidden()
+      const aboveKeyboard = async () => {
+        const band = await stableBox(page.getByTestId('mobile-swipe-band'))
+        expect(band.height).toBeLessThanOrEqual(height)
+        const question = await stableBox(banner)
+        const input = await stableBox(answer)
+        const button = await stableBox(submit)
+        expect(question.y).toBeGreaterThanOrEqual(band.y)
+        expect(question.height).toBeGreaterThan(30)
+        expect(input.y).toBeGreaterThanOrEqual(question.y + question.height - 1)
+        expect(input.height).toBeGreaterThanOrEqual(24)
+        expect(input.y + input.height).toBeLessThanOrEqual(button.y + 1)
+        expect(button.y + button.height).toBeLessThanOrEqual(band.y + band.height + 1)
+        await expect(submit).toBeInViewport({ ratio: 1 })
+      }
+      await aboveKeyboard()
+      await page.keyboard.insertText('Custom answer with several lines. '.repeat(12))
+      await aboveKeyboard()
+      await expect(editor).toBeFocused()
+      // The question and the reply each keep their own scroll range.
+      for (const area of [banner, answer]) {
+        expect(await area.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+      }
+      await submit.tap()
+      if (keyboard === 'layout viewport') {
+        await page.setViewportSize(size)
+      }
+      else {
+        await page.evaluate(() => {
+          const viewport = window.visualViewport!
+          Reflect.deleteProperty(viewport, 'height')
+          Reflect.deleteProperty(viewport, 'offsetTop')
+          viewport.dispatchEvent(new Event('resize'))
+        })
+      }
+      await expect(page.getByTestId('tab-bar')).toBeVisible()
+      await expectQuestionAnswers(page, modelScript, before, ['Custom answer with several lines.'])
+    })
+  }
 })
 
 claudeTest.describe('control request draft persistence', () => {

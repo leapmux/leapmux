@@ -1,4 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
+import { bodyHeight } from '~/styles/tokens'
 
 export const questionGroup = style({
   marginBottom: 'var(--space-3)',
@@ -134,8 +135,8 @@ export const controlBanner = style({
   fontSize: 'var(--text-7)',
   backgroundColor: 'var(--lm-warning-subtle)',
   borderBottom: '1px solid var(--border)',
-  flexShrink: 0,
-  maxHeight: 'min(50dvh, 32rem)',
+  minHeight: '3rem',
+  maxHeight: `min(calc(${bodyHeight} / 2), 32rem)`,
   overflowY: 'auto',
 })
 

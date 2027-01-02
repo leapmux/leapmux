@@ -1810,14 +1810,6 @@ describe('MarkdownEditor surface', () => {
     expect(container.querySelector('.ProseMirror')?.getAttribute('aria-labelledby')).toBe('the-caption')
   })
 
-  /**
-   * `minHeight` is a FLOOR, so the ceiling still binds.
-   *
-   * `pinnedHeight` -- the composer's dragged handle -- becomes a fixed height
-   * once the content passes it, which stops `maxHeight` from ever applying. A
-   * host that wants a comfortable opening size and room to grow states
-   * `minHeight`, and both values must reach the box.
-   */
   it('applies a floor and a ceiling together for a host that states minHeight', async () => {
     const { container } = render(() => (
       <PreferencesProvider>
@@ -1830,6 +1822,29 @@ describe('MarkdownEditor surface', () => {
     expect(wrapper.style.maxHeight).toBe('320px')
     // Never a fixed height: that is what would make the ceiling unreachable.
     expect(wrapper.style.height).toBe('')
+  })
+
+  it('keeps the minimum in CSS while pinning the height of a composer and its control reply', async () => {
+    const [reply, setReply] = createSignal(false)
+    const { getByTestId } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          pinnedHeight={180}
+          actions={{ layout: reply() ? 'fullWidth' : 'corner', node: () => <button type="button">Send</button> }}
+          onSend={() => {}}
+        />
+      </PreferencesProvider>
+    ))
+    const box = getByTestId('composer-editor')
+    await waitFor(() => expect(box.querySelector('.ProseMirror')).not.toBeNull())
+    expect(box.style.minHeight).toBe('')
+    setReply(true)
+    expect(box.style.minHeight).toBe('')
+    expect(box.style.height).toBe('180px')
+    setReply(false)
+    expect(box.style.minHeight).toBe('')
+    expect(box.style.height).toBe('180px')
   })
 
   /**
