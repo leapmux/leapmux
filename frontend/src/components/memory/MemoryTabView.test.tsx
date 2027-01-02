@@ -131,7 +131,7 @@ describe('MemoryTabView', () => {
     machine.programs = [{ program: AgentProvider.CLAUDE_CODE, notes: 1 }]
     machine.items = [{ itemId: 'first', title: 'First', text: 'Note', parts: 1, state: MemoryImportState.NEW, suggestedLevel: levels.user() }]
     const tab = await mount()
-    await press('Import Memories…')
+    await press('Import Memories…', screen.getByTestId('memory-levels'))
     const importer = screen.getByRole('region', { name: 'Import Memories' })
     const box = within(importer).getByRole('checkbox', { name: 'Import “First”' })
     fireEvent.click(box)
@@ -211,7 +211,7 @@ describe('MemoryTabView', () => {
     })
     await mount()
     const versions = async () => {
-      await press('Versions')
+      await press('Versions', screen.getByTestId('memory-levels'))
       fireEvent.click(screen.getByRole('menuitem', { name: 'Changed Memory Settings' }))
       await idle()
       return screen.getByRole('region', { name: 'Changed Memory Settings' })
@@ -225,6 +225,32 @@ describe('MemoryTabView', () => {
     await idle()
     expect(machine.requestsOf('restoreMemoryNoticeTarget')).toMatchObject([{ noticeId: 'settings', version: 1 }])
     expect(panel).not.toBeInTheDocument()
+  })
+
+  it('opens a review from the level menu in compact Memory without changing the selected level', async () => {
+    const machine = memoryMachine('a')
+    machine.give('a', { title: 'Alpha' })
+    machine.giveNotice('settings', {
+      kind: MemoryNoticeKind.CHANGED,
+      target: { target: { case: 'settings', value: {} } },
+    }, {
+      presentTarget: { case: 'presentSettings', value: { changeId: 's2', settings: { enabled: true } } },
+    })
+    const width = window.innerWidth
+    try {
+      window.innerWidth = 390
+      await mount()
+      fireEvent.click(screen.getByTestId('memory-level-trigger'))
+      await idle()
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'Changed Memory Settings' }))
+      await idle()
+      await press('Close', screen.getByRole('region', { name: 'Changed Memory Settings' }))
+      expect(card('Alpha')).toBeVisible()
+      expect(machine.notices.has('settings')).toBe(true)
+    }
+    finally {
+      window.innerWidth = width
+    }
   })
 
   it('opens the captured repository file and the tidying Automation without losing the selection or draft', async () => {

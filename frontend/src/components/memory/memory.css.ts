@@ -1,4 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { detailsColumn, layout, listColumn, rowActive } from '~/components/common/ListWithDetails.css'
 import { notice } from '~/components/common/NoticeBox.css'
 import { age } from '~/components/common/sourceLine.css'
@@ -21,7 +22,6 @@ export const tab = style([body, {
   height: '100%',
   width: '100%',
   padding: 'var(--space-3)',
-  gap: 'var(--space-2)',
   overflow: 'auto',
 }])
 
@@ -106,13 +106,15 @@ export const details = style({
 
 export const heading = style({
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
   gap: 'var(--space-2)',
   minWidth: 0,
 })
 
 export const headingText = style({
-  flex: 1,
+  // Let the actions move to the next row before they squeeze the name and description.
+  flex: '1 1 16rem',
   minWidth: 0,
   selectors: {
     // The menu of the levels shows the name.
@@ -133,15 +135,11 @@ export const muted = style({
   color: 'var(--muted-foreground)',
 })
 
-export const headingActions = style({
-  display: 'flex',
+export const headingActions = style([actionsFooter, {
   alignItems: 'center',
-  gap: 'var(--space-2)',
-  flexShrink: 0,
-  selectors: {
-    [`${compact} &`]: { flex: 1, justifyContent: 'space-between', flexWrap: 'wrap' },
-  },
-})
+  marginInlineStart: 'auto',
+  minWidth: 0,
+}])
 
 export const search = style({
   position: 'relative',

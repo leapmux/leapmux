@@ -11,12 +11,11 @@ import type { KnownAutomation } from '~/stores/automations.store'
 import type { MemoryStore } from '~/stores/memory.store'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import Search from 'lucide-solid/icons/search'
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { collectSearchStream, streamSearchMemory } from '~/api/workerSearch'
 import { newAutomation, openAutomationDialog, refOf } from '~/components/automation/automationShell'
 import { isPaused } from '~/components/automation/automationState'
-import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DiscardDialog } from '~/components/common/DiscardDialog'
@@ -604,31 +603,27 @@ export const MemoryContent: Component<MemoryContentProps> = (props) => {
     return kind === 'loading' || (kind === 'offline' && entriesOfPage().length === 0) || (kind === 'failed' && store.settings() === undefined)
   }
 
-  const notices = tab ? createMemoryNotices(store, names) : () => []
-  const Actions: Component = () => (
-    <>
-      <Show when={tab && notices().length > 0}>
-        <DropdownMenu aria-label="Versions" trigger={trigger => <button type="button" class="outline small" {...trigger}>Versions</button>}>
-          <For each={notices()}>
-            {item => <button type="button" role="menuitem" onClick={() => openPanel({ kind: 'versions', noticeId: item.noticeId })}>{item.title}</button>}
-          </For>
-        </DropdownMenu>
-      </Show>
-      <button type="button" class="outline small" onClick={() => openPanel({ kind: 'import', repositoryKey: undefined })}>
-        Import Memories…
-      </button>
-    </>
-  )
+  const importMemories = () => openPanel({ kind: 'import', repositoryKey: undefined })
+  const tabActions = tab && {
+    importMemories,
+    notices: createMemoryNotices(store, names),
+    openVersions: (noticeId: string) => openPanel({ kind: 'versions', noticeId }),
+  }
   const Frame: Component<{ children: JSX.Element }> = frame => !closeDialog
     ? (
         <>
-          <div class={actionsFooter}><Actions /></div>
           {frame.children}
           <Portal><DiscardDialog guard={view.guard} what={panel() ? 'Changes' : 'Text'} /></Portal>
         </>
       )
     : (
-        <Dialog title="Memory" headerActions={<Actions />} huge data-testid="memory-dialog" onClose={() => view.guard.leave(closeDialog)}>
+        <Dialog
+          title="Memory"
+          headerActions={<button type="button" class="outline small" onClick={importMemories}>Import Memories…</button>}
+          huge
+          data-testid="memory-dialog"
+          onClose={() => view.guard.leave(closeDialog)}
+        >
           {frame.children}
           <DiscardDialog guard={view.guard} what="Text" />
         </Dialog>
@@ -686,6 +681,7 @@ export const MemoryContent: Component<MemoryContentProps> = (props) => {
                 page={everywhere() ? USER_LEVEL : page()}
                 onPage={showPage}
                 onNewRole={() => openPanel({ kind: 'role', role: undefined })}
+                tabActions={tabActions}
                 tidy={tidyRow()}
                 block={view.block()}
                 compact={view.compact()}
@@ -728,47 +724,6 @@ export const MemoryContent: Component<MemoryContentProps> = (props) => {
                 <Show when={level() && !isViewingRepositoryRole() ? level() : undefined}>
                   {key => (
                     <div class={styles.headingActions}>
-                      <DropdownMenu aria-label="Level Actions" data-testid="memory-level-menu" trigger={moreHorizontalTrigger({ 'title': 'More', 'data-testid': 'memory-level-more' })}>
-                        <Show when={!role() && levelParts(key()).kind !== 'role' && !store.instructions().some(({ instructions }) => keyOfLevel(instructions?.level) === key())}>
-                          <DisabledReasonMenuItem reason={view.block()} onClick={() => view.openForm(INSTRUCTIONS_FORM)}>Add Instructions</DisabledReasonMenuItem>
-                        </Show>
-                        <Show when={view.compact() && repository()}>
-                          {repo => <DisabledReasonMenuItem reason={incorporateBlock()} onClick={() => incorporate(repo())}>Incorporate into AGENTS.md…</DisabledReasonMenuItem>}
-                        </Show>
-                        <Show when={view.compact() && role()}>
-                          {present => <DisabledReasonMenuItem reason={view.block()} onClick={() => openPanel({ kind: 'role', role: present() })}>Edit Role…</DisabledReasonMenuItem>}
-                        </Show>
-                        <Show when={repository()}>
-                          {repo => (
-                            <>
-                              <DisabledReasonMenuItem
-                                reason={view.block() ?? (linkable(view, repo()).length === 0
-                                  ? 'No other repository holds something.'
-                                  : undefined)}
-                                onClick={() => setLinking(repo())}
-                              >
-                                Same Repository As…
-                              </DisabledReasonMenuItem>
-                              <Show when={names.linkedWith(repo()).length > 0}>
-                                <DisabledReasonMenuItem reason={view.block()} onClick={() => void separate(repo())}>Separate Again</DisabledReasonMenuItem>
-                              </Show>
-                            </>
-                          )}
-                        </Show>
-                        <Show when={repository()}>
-                          {repo => <button type="button" role="menuitem" onClick={() => openPanel({ kind: 'import', repositoryKey: repo() })}>Import…</button>}
-                        </Show>
-                        <button type="button" role="menuitem" onClick={() => void exportLevel(false)}>Export…</button>
-                        <button type="button" role="menuitem" onClick={() => void exportLevel(true)}>Export All…</button>
-                        <Show when={role()}>
-                          {present => (
-                            <>
-                              <hr />
-                              <DisabledReasonMenuItem reason={view.block()} class={dangerMenuItem} onClick={() => setDeletingRole(present().roleId)}>Delete Role…</DisabledReasonMenuItem>
-                            </>
-                          )}
-                        </Show>
-                      </DropdownMenu>
                       <Show when={!view.compact() && repository()}>
                         {repo => (
                           <Tooltip text={incorporateBlock()}>
@@ -783,9 +738,52 @@ export const MemoryContent: Component<MemoryContentProps> = (props) => {
                           </Tooltip>
                         )}
                       </Show>
-                      <Tooltip text={addBlock()}>
-                        <button type="button" disabled={Boolean(addBlock()) || isGone()} onClick={() => view.openForm(NEW_ENTRY)}>Add Entry</button>
-                      </Tooltip>
+                      <div class={styles.cardActions}>
+                        <Tooltip text={addBlock()}>
+                          <button type="button" disabled={Boolean(addBlock()) || isGone()} onClick={() => view.openForm(NEW_ENTRY)}>Add Entry</button>
+                        </Tooltip>
+                        <DropdownMenu aria-label="Level Actions" data-testid="memory-level-menu" trigger={moreHorizontalTrigger({ 'title': 'More', 'data-testid': 'memory-level-more' })}>
+                          <Show when={!role() && levelParts(key()).kind !== 'role' && !store.instructions().some(({ instructions }) => keyOfLevel(instructions?.level) === key())}>
+                            <DisabledReasonMenuItem reason={view.block()} onClick={() => view.openForm(INSTRUCTIONS_FORM)}>Add Instructions</DisabledReasonMenuItem>
+                          </Show>
+                          <Show when={view.compact() && repository()}>
+                            {repo => <DisabledReasonMenuItem reason={incorporateBlock()} onClick={() => incorporate(repo())}>Incorporate into AGENTS.md…</DisabledReasonMenuItem>}
+                          </Show>
+                          <Show when={view.compact() && role()}>
+                            {present => <DisabledReasonMenuItem reason={view.block()} onClick={() => openPanel({ kind: 'role', role: present() })}>Edit Role…</DisabledReasonMenuItem>}
+                          </Show>
+                          <Show when={repository()}>
+                            {repo => (
+                              <>
+                                <DisabledReasonMenuItem
+                                  reason={view.block() ?? (linkable(view, repo()).length === 0
+                                    ? 'No other repository holds something.'
+                                    : undefined)}
+                                  onClick={() => setLinking(repo())}
+                                >
+                                  Same Repository As…
+                                </DisabledReasonMenuItem>
+                                <Show when={names.linkedWith(repo()).length > 0}>
+                                  <DisabledReasonMenuItem reason={view.block()} onClick={() => void separate(repo())}>Separate Again</DisabledReasonMenuItem>
+                                </Show>
+                              </>
+                            )}
+                          </Show>
+                          <Show when={repository()}>
+                            {repo => <button type="button" role="menuitem" onClick={() => openPanel({ kind: 'import', repositoryKey: repo() })}>Import…</button>}
+                          </Show>
+                          <button type="button" role="menuitem" onClick={() => void exportLevel(false)}>Export…</button>
+                          <button type="button" role="menuitem" onClick={() => void exportLevel(true)}>Export All…</button>
+                          <Show when={role()}>
+                            {present => (
+                              <>
+                                <hr />
+                                <DisabledReasonMenuItem reason={view.block()} class={dangerMenuItem} onClick={() => setDeletingRole(present().roleId)}>Delete Role…</DisabledReasonMenuItem>
+                              </>
+                            )}
+                          </Show>
+                        </DropdownMenu>
+                      </div>
                     </div>
                   )}
                 </Show>

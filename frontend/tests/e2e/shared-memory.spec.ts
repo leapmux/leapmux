@@ -64,7 +64,7 @@ test('turns the memory on, and shows each change of an entry on two devices', as
   await expect(dialog.getByTestId('memory-switch-card')).toContainText('Claude Code, Codex, and Muse Code start without their own memories in LeapMux.')
   await dialog.getByRole('button', { name: 'Turn On' }).click()
   await expect(dialog.getByTestId('memory-switch-card')).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Import Memories…' }).click()
+  await dialog.getByTestId('memory-levels').getByRole('button', { name: 'Import Memories…' }).click()
   const importer = dialog.getByRole('region', { name: 'Import Memories' })
   await importer.getByRole('button', { name: 'Cancel' }).click()
   await expect(importer).toBeHidden()
@@ -510,6 +510,51 @@ test('brings a deleted entry back from an exported file', async ({ page, leapmux
   expect(await runCLI(cli, ['memory', 'get', id])).toMatchObject({ title: 'Port of the test database', state: 'saved' })
 })
 
+test('keeps the repository name readable when the Memory actions need another row', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
+  await setMemoryViaAPI(leapmuxServer, true)
+  await addMemoryEntryViaAPI(leapmuxServer, 'Test database', 'Use port 5433.', repositoryLevel(PAYMENTS))
+  await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
+  await page.setViewportSize({ width: 1280, height: 940 })
+  const tab = await openMemory(page, 'acme/payments-api')
+  const contentTop = await tab.evaluate(el => el.getBoundingClientRect().top + Number.parseFloat(getComputedStyle(el).paddingTop))
+  expect(await tab.getByTestId('memory-levels').evaluate(el => el.getBoundingClientRect().top)).toBeCloseTo(contentTop, 0)
+  const title = tab.getByRole('heading', { name: 'acme/payments-api', exact: true })
+  const description = tab.getByText(PAYMENTS)
+  const incorporate = tab.getByRole('button', { name: 'Incorporate into AGENTS.md…' })
+  const add = tab.getByRole('button', { name: 'Add Entry' })
+  const more = tab.getByTestId('memory-level-more')
+  await expect(title).toBeVisible()
+  await expect(description).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  for (const line of [title, description]) {
+    const lines = await line.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return range.getClientRects().length
+    })
+    expect(lines, line.toString()).toBe(1)
+  }
+  const belowDescription = async () => {
+    const top = await incorporate.evaluate(el => el.getBoundingClientRect().top)
+    return top >= await description.evaluate(el => el.getBoundingClientRect().bottom)
+  }
+  expect(await belowDescription()).toBe(true)
+  await incorporate.press('Tab')
+  await expect(add).toBeFocused()
+  await add.press('Tab')
+  await expect(more).toBeFocused()
+
+  // Just above the compact layout, the actions can be wider than the details column.
+  await page.setViewportSize({ width: 1160, height: 940 })
+  await expect(title).toBeVisible()
+  await expect(incorporate).toBeInViewport({ ratio: 1 })
+  await expect(add).toBeInViewport({ ratio: 1 })
+  await expect(more).toBeInViewport({ ratio: 1 })
+
+  await page.setViewportSize({ width: 1720, height: 940 })
+  await expect.poll(belowDescription).toBe(false)
+})
+
 test('shows the levels in a menu on a phone', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
   await setMemoryViaAPI(leapmuxServer, true)
   await addMemoryEntryViaAPI(leapmuxServer, 'Port of the test database', 'It needs port 5433.', repositoryLevel(PAYMENTS))
@@ -522,4 +567,11 @@ test('shows the levels in a menu on a phone', async ({ page, authenticatedEmptyW
   await page.getByRole('menuitemradio', { name: /payments-api/ }).click()
   await expect(entry(dialog, 'Port of the test database')).toBeVisible()
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), 'nothing stands outside of the screen').toBe(true)
+  await dialog.getByRole('button', { name: 'Add Entry' }).press('Tab')
+  await expect(dialog.getByTestId('memory-level-more')).toBeFocused()
+  await dialog.getByTestId('memory-level-trigger').click()
+  await page.getByRole('menuitemradio', { name: 'Import Memories…' }).click()
+  const importer = dialog.getByRole('region', { name: 'Import Memories' })
+  await importer.getByRole('button', { name: 'Cancel' }).click()
+  await expect(entry(dialog, 'Port of the test database')).toBeVisible()
 })

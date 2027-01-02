@@ -237,7 +237,10 @@ test('creates a role with two agents, moves the second one up, lets the launcher
   await pickClaudeModel(1, 'Opus')
 
   // Move the second row (Opus) up to position 1.
-  await form.getByTestId('role-agent-more-1').click()
+  await form.getByTestId('role-agent-remove-1').press('Tab')
+  const more = form.getByTestId('role-agent-more-1')
+  await expect(more).toBeFocused()
+  await more.press('Enter')
   await page.getByRole('menuitem', { name: 'Move Up', exact: true }).click()
   await expect(form.getByTestId('role-agent-row-0')).toContainText('Opus')
   await expect(form.getByTestId('role-agent-row-1')).toContainText('Sonnet')

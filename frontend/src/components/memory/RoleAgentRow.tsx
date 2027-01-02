@@ -26,7 +26,7 @@ export interface RoleAgentRowProps {
   onMove: (delta: -1 | 1) => void
 }
 
-/** One agent row inside **Starts with** in the Role dialog. */
+/** One agent row under **Starts with** in the role editor. */
 export const RoleAgentRow: Component<RoleAgentRowProps> = (props) => {
   // oxlint-disable-next-line solid/reactivity -- Row identity stays constant for its lifetime.
   const dragRow = createGuardedSortableRow(props.draft.key, undefined, 'y')
@@ -80,6 +80,17 @@ export const RoleAgentRow: Component<RoleAgentRowProps> = (props) => {
           testIdPrefix={props.total === 1 ? 'agent-choice' : `agent-choice-${props.index}`}
         />
         <div class={styles.rowActions}>
+          <Tooltip text="Remove Agent" ariaLabel>
+            <button
+              type="button"
+              class={styles.removeButton}
+              disabled={!canRemove()}
+              data-testid={`role-agent-remove-${props.index}`}
+              onClick={() => props.onRemove()}
+            >
+              <Icon icon={Trash} size="xs" />
+            </button>
+          </Tooltip>
           <RoleAgentMenu
             draft={props.draft}
             index={props.index}
@@ -92,17 +103,6 @@ export const RoleAgentRow: Component<RoleAgentRowProps> = (props) => {
             onChangeSystems={systems => props.onChange({ ...props.draft, systems })}
             onMove={props.onMove}
           />
-          <Tooltip text="Remove Agent" ariaLabel>
-            <button
-              type="button"
-              class={styles.removeButton}
-              disabled={!canRemove()}
-              data-testid={`role-agent-remove-${props.index}`}
-              onClick={() => props.onRemove()}
-            >
-              <Icon icon={Trash} size="xs" />
-            </button>
-          </Tooltip>
         </div>
       </div>
       <Show when={summary()}>

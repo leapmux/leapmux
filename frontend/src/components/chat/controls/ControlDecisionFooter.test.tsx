@@ -192,8 +192,7 @@ describe('ControlDecisionFooter', () => {
     const more = screen.getByTestId('control-more-actions')
     expect(more).toHaveAccessibleName('More Actions')
     expect(more).toHaveAttribute('aria-expanded', 'false')
-    expect(more.compareDocumentPosition(screen.getByTestId('deny')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByTestId('deny').compareDocumentPosition(screen.getByTestId('allow')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getAllByRole('button')).toEqual([screen.getByTestId('deny'), screen.getByTestId('allow'), more])
   })
 
   it('keeps the feedback action at the same metrics', () => {

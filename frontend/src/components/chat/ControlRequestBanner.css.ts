@@ -202,11 +202,8 @@ export const controlFooterSecondary = style(actionGroup)
 export const controlFooterNavigation = style(actionGroup)
 export const controlFooterDecisions = style(actionGroup)
 
-// The DECISIONS themselves -- More, refuse, approve -- are one group that never
-// splits across a wrap. Without this, a narrow footer wrapped the overflow menu
-// onto the options row and left the refusal and the approval on the next line
-// alone, which reads the menu as an option rather than a decision and leaves the
-// two most important buttons apart from their shortcuts.
+// Keep the refusal, approval and More menu together when the footer wraps.
+// A menu on the options row would look as though it changed those options.
 export const controlFooterPrimaryDecisions = style([
   actionGroup,
   {
