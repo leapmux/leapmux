@@ -3,7 +3,7 @@ title: "Konto und verbundene Apps"
 description: "Bei LeapMux anmelden, einen Passkey hinzufügen, Passwort oder E-Mail-Adresse ändern, ein Konto wiederherstellen und den Zugriff von Apps steuern."
 type: docs
 weight: 3
-source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
+source_blob: 19cfcc20e5358b8b34166ac7357fdad7e74dd366
 ---
 
 Diese Seite zeigt, wie Sie sich anmelden, wie Sie Ihr Konto schützen und wiederherstellen und wie Sie festlegen, welche Apps es verwenden dürfen.
@@ -131,6 +131,8 @@ Wenn ein Programm Zugriff anfordert, zeigt Ihr Hub diese Seite im Browser. Prüf
 | `automation:write` | [Automatisierungen](/docs/automations/) erstellen und ändern, die später Agents starten und Befehle ausführen, auch wenn die App nicht verbunden ist. Schließt `automation:read` und `worker:exec` ein. |
 | `file:write` | Dateien erstellen und ersetzen. Schließt `file:read` ein. |
 | `browser:write` | Aktionen in Ihren Browser-Tabs ausführen und die Kontrolle über diese Tabs übernehmen. |
+| `computer:write` | Klicken, tippen und Anwendungen auf Workern steuern, auf denen [Computer Use](/docs/workspace/computer/) aktiviert ist. |
+| `computer:admin` | Einstellungen für Computer Use innerhalb der lokalen Aktivierungsgrenzen des jeweiligen Workers ändern. |
 | `tunnel:open` | Jeden Dienst im Netzwerk Ihres Rechners erreichen. |
 
 Eine App mit `account:write` kann Ihr Profil und Ihre Kontoeinstellungen ändern. Sie kann auch Ihr Passwort ändern, aber nur, wenn Sie das im Browser bestätigen. Siehe [Was eine App nie tun kann](/docs/security/authentication/#what-an-app-can-never-do).

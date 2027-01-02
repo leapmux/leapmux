@@ -330,6 +330,7 @@ leapmux doctor [flags]
 | Flag | Description |
 |---|---|
 | `--provider string` | check one agent provider (such as codex) or "all" |
+| `--computer` | check Computer Use companion, permissions, policy, and hardware encoders on Workers |
 | `--worker string` | read only this Worker (default: every online Worker): an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" |
 | `--refresh` | ignore cached provider probes of the last minute (requires `--provider`) |
 
@@ -344,6 +345,9 @@ leapmux doctor --provider codex
 
 # Check every coding agent on one Worker.
 leapmux doctor --provider all --worker self
+
+# Check Computer Use companion, permissions, and hardware encoders across Workers.
+leapmux doctor --computer
 ```
 
 ## `leapmux guide`

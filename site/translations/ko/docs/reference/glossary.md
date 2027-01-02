@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: e81b58e61586d57e59006fedde6d67f1393aed73
+source_blob: 5f1fc2bc34cb53f9afd3eb8134f601ece855cbf3
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -166,7 +166,7 @@ LeapMux에서 눈에 보이는 부분입니다. 브라우저에 열린 웹 페�
 
 ### Launcher(런처) {#launcher}
 
-에이전트, 터미널, 브라우저 탭을 여는 양식입니다. 여기에서 컴퓨터, 폴더, 옵션을 선택합니다. [에이전트 시작하기](/docs/agents/start-an-agent/)를 참고하세요.
+에이전트, 터미널, 브라우저 탭, 컴퓨터 탭을 여는 양식입니다. 여기에서 컴퓨터, 폴더, 옵션을 선택합니다. [에이전트 시작하기](/docs/agents/start-an-agent/)를 참고하세요.
 
 ### `leapmux` 명령 {#leapmux-command}
 

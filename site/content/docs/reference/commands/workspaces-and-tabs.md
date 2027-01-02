@@ -420,7 +420,7 @@ leapmux tab list [flags]
 |---|---|
 | `--workspace string` | list only the tabs of this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
 | `--worker string` | list only the tabs hosted by this Worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
-| `--type string` | list only the tabs of this type (one of: agent, terminal, file, image, artifact, artifacts, browser, usage, artifact-group, side-chats, memory, automation, previous-attempt, overview, search) |
+| `--type string` | list only the tabs of this type (one of: agent, terminal, file, image, artifact, artifacts, browser, usage, artifact-group, side-chats, memory, automation, previous-attempt, overview, search, computer) |
 | `--state string` | list only the tabs in this state (such as idle, working, waiting_for_user, ready, exited) |
 | `--attention` | list only tabs that need user attention (pending requests, errors, exited, completed, activity) |
 
@@ -614,7 +614,7 @@ leapmux tab move 87a19d5f --before 4cbb3f34
 
 Show a tab in every LeapMux window that you have open: each window switches to the tab's workspace, and the tab becomes the active tab of its tile, as a click on the tab in the sidebar does.
 
-Nothing stores the reveal. Which tab a window shows stays the window's own state, so a window that you open later shows what it showed before, and a window that does not know the tab yet ignores the command.
+Nothing stores the reveal. Which tab a window shows stays the window's own state, so a window that you open later shows what it showed before. A window that does not know the tab yet waits about 5 seconds for it, and then ignores the command.
 
 _Mutates state._
 

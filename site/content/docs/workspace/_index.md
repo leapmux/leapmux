@@ -22,6 +22,8 @@ A workspace holds the tabs of one piece of work: your agents, terminals, files, 
   {{< card link="/docs/workspace/files-and-diffs/" title="Files and Diffs" icon="folder" subtitle="Browse files, read a diff, and quote lines to an agent." >}}
   {{< card link="/docs/workspace/terminals/" title="Terminals" icon="terminal" subtitle="Open a shell in a tab, or in a panel above your tabs." >}}
   {{< card link="/docs/workspace/browser/" title="Browser Tabs" icon="globe-alt" subtitle="Use a live web page together with your agents." >}}
+  {{< card link="/docs/workspace/computer/" title="Computer Tabs" icon="desktop-computer" subtitle="Share control of your desktop with an agent." >}}
+  {{< card link="/docs/workspace/computer-setup/" title="Set Up Computer Use" icon="cog" subtitle="Prepare a machine, and turn Computer Use on or off." >}}
   {{< card link="/docs/workspace/artifacts/" title="Artifacts" icon="chart-bar" subtitle="View, quote, and keep the reports and diagrams of your agents." >}}
   {{< card link="/docs/workspace/artifact-groups/" title="Artifact Groups" icon="photograph" subtitle="Step through related screenshots and reports, and publish a folder." >}}
   {{< card link="/docs/workspace/search/" title="Search" icon="search" subtitle="Search chats, code, artifacts, memory, reviews, and Automations, or find text in any tab." >}}

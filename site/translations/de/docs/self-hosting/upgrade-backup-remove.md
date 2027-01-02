@@ -3,7 +3,7 @@ title: "Aktualisieren, sichern und entfernen"
 description: "LeapMux-Hub und Worker sichern, wiederherstellen, in der richtigen Reihenfolge aktualisieren, zur alten Version zurückkehren und vollständig entfernen."
 type: docs
 weight: 12
-source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
+source_blob: 26b3275ae658f611a57df798ec4ff713f0c7e036
 ---
 
 Diese Seite zeigt, wie Sie die Daten eines Hubs sichern, eine neue Version installieren und LeapMux von einem Server entfernen. Für LeapMux auf Ihrem eigenen Computer siehe die Abschnitte [Aktualisieren](/docs/getting-started/installation/#update) und [Entfernen](/docs/getting-started/installation/#remove) der Installationsseite.
@@ -56,6 +56,8 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 ```
 
 Schützen Sie beide Dateien. Wer `credentials.json` hat, kann als dieser Worker auftreten, und `worker.db` ist nicht verschlüsselt. Ihre Repositorys und die Anmeldungen Ihrer Agents sind nicht in dieser Sicherung enthalten.
+
+Unter macOS können Sie `LeapMux Computer Use.app` bei der Sicherung eines Workers auslassen. Wenn der Worker die Begleit-App startet, kopiert er sie aus LeapMux Desktop. Wenn Sie das Datenverzeichnis löschen, wird die Kopie entfernt. Die [macOS-Berechtigungen](/docs/workspace/computer-setup/#permissions-for-macos) bleiben bestehen.
 
 Einige Worker bewahren diese Dateien in einem anderen Verzeichnis auf:
 
@@ -244,7 +246,7 @@ Schritt 4 löscht die Konten, die Workspaces, die Schlüssel und die Unterhaltun
    Ein Dienst, der mit dem Computer startet, benötigt für diesen Schritt `sudo`. Wenn das Konto dieses Recht nicht hat, führen Sie zuerst mit einem anderen Konto `sudo usermod -aG sudo leapmux` aus. Melden Sie sich danach mit dem Konto des Hubs neu an, weil eine bestehende Anmeldung ihre alten Rechte behält.
 
 4. Löschen Sie das Datenverzeichnis und das Statusverzeichnis. Standardmäßig sind dies `~/.local/share/leapmux/<mode>` und `~/.local/state/leapmux/<mode>`. Wenn Sie ein anderes Datenverzeichnis gewählt haben, ist das Statusverzeichnis das Verzeichnis über `logs/` im Pfad aus Schritt 1.
-5. Wenn keine andere Instanz sie verwendet, löschen Sie die Konfigurationsdateien in `~/.config/leapmux`, die Downloads in `~/.cache/leapmux` und das Programm: `sudo rm /usr/local/bin/leapmux /usr/local/bin/lmx`.
+5. Wenn keine andere Instanz sie verwendet, löschen Sie die Konfigurationsdateien in `~/.config/leapmux`, die Downloads in `~/.cache/leapmux` und das Programm: `sudo rm -f /usr/local/bin/leapmux /usr/local/bin/lmx /usr/local/bin/leapmux-computer-use`.
 
 Führen Sie für einen Container `docker rm -f leapmux-hub` und danach `docker volume rm leapmux-hub` aus, um die Daten zu löschen.
 

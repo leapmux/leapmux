@@ -4,7 +4,7 @@ description: "LeapMuxの環境設定にあるすべての項目について、�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 6c625752dfac36549475bc8ef8923523f3009366
+source_blob: d190881af9ae5bc51b4157605944137067cecacd
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**にあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -132,6 +132,7 @@ Workerで**Web Push**をオンにすると、そのデバイスでLeapMuxを閉�
 
 - オンラインのマシンを展開してインストール済みのエージェントを確認するか、**Check All**をクリックしてすべてのオンラインのマシンを確認してください。
 - 各エージェントの行には、準備状態、バージョン、シェルのエイリアスまたは実行ファイルのパス、サインイン状態、関連する環境変数、利用可能なモデルが表示され、起動を妨げる問題がある場合はヒントも表示されます。
+- エージェントへのサインインが必要な場合は、そのエージェントのコマンドの横にある**Run in Terminal**をクリックして、そのWorkerでエージェントのプログラムを起動してください。ターミナルは環境設定の横のフローティングウィンドウに開き、コマンドが終了すると状態が自動的に再チェックされます。
 - チェックを再実行するには、マシンまたは1つのエージェントで**Check Again**をクリックしてください。機密情報をマスクしてマシン名を除いたレポートをコピーするには、**Copy Report**をクリックしてください。
 
 チェックでは、モデルにメッセージを送信せずに、各エージェントのプログラムを起動してから再び停止します。Hermesのチェックではゲートウェイが起動することがあり、起動したゲートウェイはそのまま動作し続けます。
@@ -178,6 +179,8 @@ Workerで**Web Push**をオンにすると、そのデバイスでLeapMuxを閉�
 
 リマインダーをオフにした後で再び表示するには、**Show setup reminders**をオンに戻してください。
 
+接続中のWorkerを展開し、`leapmux setup`の横にある**Run in Terminal**をクリックして、そのマシンの変更内容を確認してください。ターミナルは環境設定の横のフローティングウィンドウに開き、コマンドが終了すると状態が自動的に再チェックされます。
+
 **Developer Tools**の横にある点は、マシンに修復が必要なものがあることを示します。カテゴリーを開いて確認してください。セットアップと修復については、「[開発者ツールをセットアップする](/docs/cli/developer-tools/)」を参照してください。
 
 ## ターミナル（Terminal） {#terminal}
@@ -223,7 +226,7 @@ Workerは、マシンでエージェントとターミナルを実行するプ�
 
 1. **Preferences → Desktop**を開きます。
 2. **Run local Worker on this device**をオンにします。LeapMuxが、先に[本人確認](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)を求めることがあります。
-3. macOSで、LeapMuxがフルディスクアクセス（Full Disk Access）を求めた場合は、**Open Settings**をクリックし、アクセスを許可します。LeapMuxが保護されたフォルダーを読み取るには、この許可が必要です。その後、LeapMux Desktopを終了し、もう一度開きます。
+3. macOSでローカルのWorkerが保護されたフォルダーにアクセスする必要がある場合は、**Open Settings**をクリックし、**LeapMux Desktop**に[フルディスクアクセス（Full Disk Access）を許可](/docs/getting-started/operating-system-permissions/#full-disk-access)します。その後、LeapMux Desktopを終了し、もう一度開きます。
 
 Workerが接続されたかどうかは、スイッチの横の状態表示でわかります。接続されると、このコンピューターが、サイドバーの**Workers**セクションに表示されます。
 

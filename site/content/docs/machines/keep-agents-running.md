@@ -117,6 +117,7 @@ LeapMux keeps the computer awake in these cases:
 
 - **An agent works:** during a turn, and while a subagent or a background command of the agent runs. This also holds for a long build that prints nothing.
 - **A terminal is active:** while a program in it writes something, or while you type.
+- **Somebody uses the desktop of the computer:** while it is on the screen of a viewer in a [Computer tab](/docs/workspace/computer/), while you record it, or while an agent acts on it.
 
 About one minute after the last of this work, the computer can sleep again.
 

@@ -3,7 +3,7 @@ title: "Ce qui s’arrête et ce qui continue"
 description: "Fenêtre, application ou session fermée, mise en veille : ce que deviennent agents, terminaux et messages en attente, et deux façons de garder les agents actifs."
 type: docs
 weight: 1
-source_blob: e28a53127dcf0e34725f9bca6a86081b072c9f51
+source_blob: 7b8598cad9b05c01810ba0322e901c4f21224ac8
 ---
 
 Cette page indique quelles actions arrêtent vos agents et vos terminaux, ce que vous retrouvez ensuite et comment les garder actifs.
@@ -114,6 +114,7 @@ LeapMux empêche la mise en veille de l’ordinateur dans ces cas :
 
 - **Un agent travaille :** pendant un tour, et tant qu’un sous-agent ou une commande en arrière-plan de l’agent s’exécute. Cela vaut aussi pour un long build qui n’affiche rien.
 - **Un terminal est actif :** pendant qu’un programme y écrit quelque chose, ou pendant que vous saisissez du texte.
+- **Quelqu’un utilise le bureau de l’ordinateur :** pendant que ce bureau est affiché à l’écran d’un observateur dans un [onglet Computer](/docs/workspace/computer/), pendant que vous l’enregistrez ou pendant qu’un agent y agit.
 
 Environ une minute après la fin de la dernière de ces activités, l’ordinateur peut de nouveau se mettre en veille.
 

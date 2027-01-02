@@ -4,7 +4,7 @@ description: "LeapMux Preferences 中的所有設定：各項設定的作用、�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 6c625752dfac36549475bc8ef8923523f3009366
+source_blob: d190881af9ae5bc51b4157605944137067cecacd
 ---
 
 **Preferences** 包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -132,6 +132,7 @@ composer 是聊天下方的訊息輸入框。
 
 - 展開在線上的機器即可檢查其已安裝的代理程式，或按一下 **Check All** 檢查每台在線上的機器。
 - 每個代理程式的列都會顯示就緒狀態、版本、shell 別名或執行檔路徑、登入狀態、相關環境變數、可用模型，以及受阻時的提示。
+- 如果代理程式需要您登入，請按一下命令旁的 **Run in Terminal**，即可在該 Worker 上開啟代理程式。終端機會在偏好設定旁的浮動視窗中開啟，命令完成後，狀態會自動重新檢查。
 - 在機器或單一代理程式上按一下 **Check Again** 即可重新執行檢查，或按一下 **Copy Report** 複製已隱藏敏感資訊且不含機器名稱的報告。
 
 檢查會啟動每個代理程式的處理程序，隨後再將其停止，不會向模型傳送訊息。檢查 Hermes 時可能會啟動其閘道，且該閘道之後會繼續執行。
@@ -178,6 +179,8 @@ composer 是聊天下方的訊息輸入框。
 
 若已停用提醒，請重新啟用 **Show setup reminders** 以恢復提醒。
 
+展開已連線的 Worker，然後按一下 `leapmux setup` 旁的 **Run in Terminal**，即可檢閱該機器上的變更。終端機會在偏好設定旁的浮動視窗中開啟，命令完成後，狀態會自動重新檢查。
+
 **Developer Tools** 旁的圓點表示某台機器上有項目需要修復。開啟此類別即可查看。如需安裝與修復的說明，請參閱[設定開發者工具](/docs/cli/developer-tools/)。
 
 ## 終端機（Terminal） {#terminal}
@@ -223,7 +226,7 @@ Worker 是在機器上執行代理程式與終端機的程式。在 Distributed 
 
 1. 開啟 **Preferences → Desktop**。
 2. 啟用 **Run local Worker on this device**。LeapMux 可能會先要求您[證明身分](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。
-3. 在 macOS 上，如果 LeapMux 要求「完全取用磁碟」（Full Disk Access）權限，請按一下 **Open Settings** 並授予權限。LeapMux 需要此權限才能讀取受保護的資料夾。然後結束 LeapMux Desktop，再重新開啟。
+3. 在 macOS 上，如果本機 Worker 需要存取受保護的資料夾，請按一下 **Open Settings**，並為 **LeapMux Desktop** [授予「完全取用磁碟」（Full Disk Access）權限](/docs/getting-started/operating-system-permissions/#full-disk-access)。然後結束 LeapMux Desktop，再重新開啟。
 
 開關旁的狀態會顯示 Worker 是否已連線。這台電腦隨後會出現在側邊欄的 **Workers** 區段中。
 

@@ -3,7 +3,7 @@ title: "Pestañas de navegador"
 description: "Abra una página web en vivo junto a sus agentes, úsela o vea cómo la usa un agente, pregunte sobre un elemento e inicie sesión cuando un agente lo necesite."
 type: docs
 weight: 10
-source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
+source_blob: 3309393a318b16b62bbccb1747304fd614d5d952
 ---
 
 Una **pestaña de navegador** muestra una página web en vivo junto a sus agentes. Usted y sus agentes comparten la página: una parte la controla y la otra observa. El navegador se ejecuta en la máquina de su agente, por lo que `localhost` es esa máquina. El servidor de desarrollo de un agente se abre sin un túnel, también en una máquina remota.
@@ -88,7 +88,7 @@ Un agente puede pedirle que realice un paso que él no puede hacer, como un inic
 ## Observar, grabar y guardar {#watch-record-and-save}
 
 - **Activity** enumera lo que los agentes hicieron en esta pestaña. No enumera las acciones que realizó usted.
-- **Record** graba la pestaña hasta que vuelva a hacer clic en el botón. Abra **Activity** para reproducir una grabación. Las grabaciones de una máquina comparten 500 MB. Cuando el espacio se llena, LeapMux elimina las grabaciones antiguas, primero las de los agentes.
+- **Record** graba la pestaña hasta que vuelva a hacer clic en el botón. Cuando usted cambia el tamaño de la página durante una grabación, la grabación mantiene el tamaño de su primera imagen, con franjas negras. Abra **Activity** para reproducir una grabación. Las grabaciones de una máquina comparten 500 MB. Cuando el espacio se llena, LeapMux elimina las grabaciones antiguas, primero las de los agentes.
 - **Downloads** aparece después de que una página descarga un archivo. Seleccione un archivo para guardarlo en su dispositivo.
 - **More** (`⋯`) guarda la página como [artefacto](/docs/workspace/artifacts/): una captura de pantalla, un informe con capturas de pantalla en tres tamaños o un informe de diagnóstico. El informe de diagnóstico contiene una captura de pantalla, los errores de la consola, las solicitudes y la actividad.
 
@@ -140,7 +140,7 @@ Cuando vuelve a abrir la pestaña, o hace clic en **Start Again** en ella, LeapM
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
-- **“This Worker cannot run a browser”:** La pestaña muestra el motivo. Cuando un solo comando resuelve el problema, la pestaña también muestra ese comando. Ejecútelo en la máquina del navegador y, a continuación, haga clic en **Check Again**. Consulte [Navegador en un Worker](/docs/self-hosting/worker-browser/).
+- **“This Worker cannot run a browser”:** La pestaña muestra el motivo. Cuando un solo comando resuelve el problema, la pestaña también muestra ese comando. Haga clic en **Run in Terminal** para ejecutarlo en ese Worker, o haga clic en **Copy** para ejecutarlo usted mismo. La terminal se abre en una ventana flotante junto a la pestaña y la pestaña repite la comprobación automáticamente cuando termina el comando. En un teléfono, la terminal se abre en el mismo tile y la pestaña vuelve a comprobar el estado al regresar a ella. Consulte [Navegador en un Worker](/docs/self-hosting/worker-browser/).
 - **La imagen de la página ya no cambia:** Seleccione **More** (`⋯`) → **Reload Session** para volver a conectar la pestaña con el navegador.
 - **La página se cerró de forma inesperada:** LeapMux vuelve a abrir la página. Si se cierra otra vez antes de cargarse, abra una página nueva con **Pages** → **New Page**.
 - **“at most 16 browser tabs run at once on this Worker”:** Cierre las pestañas de navegador que no necesite. Una pestaña cuyo navegador se detuvo también cuenta hasta que la cierre.

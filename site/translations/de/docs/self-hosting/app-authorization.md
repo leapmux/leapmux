@@ -3,7 +3,7 @@ title: "App-Autorisierung"
 description: "Registrieren Sie ein Programm, das um Zugriff auf Ihren LeapMux-Hub bittet, legen Sie seine Rechte fest, bürgen Sie dafür und nehmen Sie es außer Betrieb."
 type: docs
 weight: 10
-source_blob: 7de6a76f5d689bb3afe079594b7d54c37238f9eb
+source_blob: d44b1225168391e90b76bedfef26a345caee0c56
 ---
 
 Diese Seite zeigt Administratoren, wie sie eine App für alle Personen auf dem Hub registrieren, ihre Berechtigungen einschränken und sie außer Betrieb nehmen. Eine App ist ein Programm, das das Konto einer Person verwendet, nachdem diese Person es erlaubt hat. Auch der Befehl `leapmux` und LeapMux Desktop arbeiten so.
@@ -83,13 +83,16 @@ Diese Tabelle zeigt den Text, den eine Person liest, wenn die App um Zugriff bit
 | `tunnel:open` | Open network connections from inside your private network to any address it can reach. (Netzwerkverbindungen aus Ihrem privaten Netzwerk zu jeder Adresse öffnen, die von dort erreichbar ist.) | `worker:read` |
 | `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests. (Die Seiten in Ihren Browser-Tabs sehen, einschließlich Text, Screenshots, Konsolenmeldungen und Netzwerkanfragen.) | `worker:read` |
 | `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them. (Die Steuerung Ihrer Browser-Tabs übernehmen, darin Seiten öffnen, klicken, tippen, Dateien hochladen und Skripte ausführen.) | `browser:read` |
+| `computer:read` | See your desktop screens, window and accessibility metadata, recordings, and Computer Use audit logs on opted-in Workers. (Ihre Desktop-Bildschirme, Fenster- und Bedienungshilfen-Metadaten, Aufzeichnungen und Audit-Logs von Computer Use auf Workern mit aktiviertem Computer Use sehen.) | `worker:read` |
+| `computer:write` | Click and type, start programs, and control applications on opted-in Workers. (Klicken, tippen, Programme starten und Anwendungen auf Workern mit aktiviertem Computer Use steuern.) | `computer:read` |
+| `computer:admin` | Change Computer Use policy settings, such as mode restrictions and the stop shortcut, within your local opt-in limit. (Richtlinieneinstellungen für Computer Use wie Modusbeschränkungen und das Stopp-Tastenkürzel innerhalb Ihrer lokalen Aktivierungsgrenze ändern.) | `computer:write` |
 | `admin:read` | Read this hub's administration: every account, setting, worker and credential. (Die Verwaltungsdaten dieses Hubs lesen: alle Konten, Einstellungen, Worker und Zugangsdaten.) | |
 | `admin:users` | Administer every account on this hub, including resetting passwords. (Alle Konten auf diesem Hub verwalten, einschließlich des Zurücksetzens von Passwörtern.) | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers. (Die Einstellungen dieses Hubs ändern, einschließlich seiner Sicherheitsrichtlinie und seiner Anmeldeanbieter.) | `admin:read` |
 | `admin:workers` | Administer every worker on this hub. (Alle Worker auf diesem Hub verwalten.) | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. (Die App-Registrierungen des Hubs anlegen, bearbeiten und löschen, für sie bürgen und sie außer Betrieb nehmen.) | `admin:read` |
 
-Mit `worker:exec`, `terminal:write`, `agent:write`, `automation:write`, `file:write`, `browser:write` und `worker:setup` kann eine App auf einem Rechner mit den Rechten des Worker-Kontos handeln. `file:write` gehört dazu, weil eine App eine Datei schreiben kann, die Ihre Shell ausführt. `automation:write` kann außerdem Agents starten und Befehle ausführen, nachdem sich die App getrennt hat. Wählen Sie für eine App, die nur Befehle ausführt, `worker:exec`, denn diese Berechtigung gewährt keinen Zugriff auf Terminals. `memory:write` führt selbst nichts aus, aber Ihre Agents befolgen die Anweisungen, die eine solche App schreibt.
+Mit `worker:exec`, `terminal:write`, `agent:write`, `automation:write`, `file:write`, `browser:write`, `computer:write`, `computer:admin` und `worker:setup` kann eine App auf einem Rechner mit den Rechten des Worker-Kontos handeln. `file:write` gehört dazu, weil eine App eine Datei schreiben kann, die Ihre Shell ausführt. `automation:write` kann außerdem Agents starten und Befehle ausführen, nachdem sich die App getrennt hat. `computer:read`, `computer:write` und `computer:admin` sind nie im Standard-Berechtigungssatz enthalten und erfordern eine ausdrückliche lokale Aktivierung auf dem Worker-Rechner. Wählen Sie für eine App, die nur Befehle ausführt, `worker:exec`, denn diese Berechtigung gewährt keinen Zugriff auf Terminals. `memory:write` führt selbst nichts aus, aber Ihre Agents befolgen die Anweisungen, die eine solche App schreibt.
 
 Zwei Aktionen in einem [Browser-Tab](/docs/cli/agent-browser/) erfordern eine zweite Berechtigung: `file:read`, um eine Datei des Workers hochzuladen, und `tunnel:open`, um das Netzwerk eines anderen Workers zu verwenden.
 

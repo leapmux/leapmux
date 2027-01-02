@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
+source_blob: 6af37bc80679d85141ba7e480330f8ec51f7787f
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -126,6 +126,7 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 | New Agent | `⌘N` | `Ctrl+N` | [現在のタブのフォルダー](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)が選択された状態でランチャーを開きます。 |
 | New Terminal | `⌘T` | `Ctrl+T` | ターミナル用のランチャーを、同じように開きます。 |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | 新しいブラウザータブのフォームを開きます。 |
+| Configure Computer Tab | `⇧⌘U` | `Ctrl+Shift+U` | 新しい[コンピュータータブ](/docs/workspace/computer/)のフォームを開きます。 |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T`または`⇧⌘N` | `Ctrl+Shift+T`または`Ctrl+Shift+N` | |
 | Switch to Tab 1～9 | `⌘1`～`⌘9` | `Ctrl+1`～`Ctrl+9`、または`Alt+1`～`Alt+9` | フォーカスのあるタイルに表示されている順に、下書きも含めてタブを数えます。テンキーの数字は、ここでは機能しません。 |
@@ -148,7 +149,7 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 
 ### ランチャー {#launcher}
 
-これらのキーは、ランチャー（エージェント、ターミナル、またはブラウザータブを開くためのフォーム）で機能します。
+これらのキーは、ランチャー（エージェント、ターミナル、ブラウザータブ、またはコンピュータータブを開くためのフォーム）で機能します。
 
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
@@ -226,6 +227,12 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
 | Select Element | `⇧⌘E` | `Ctrl+Shift+E` | フォーカスのあるブラウザータブで、要素選択モードをオンまたはオフにします。 |
+
+### コンピュータータブ {#computer-tabs}
+
+| 操作 | macOS | Windows / Linux | 備考 |
+| --- | --- | --- | --- |
+| Point & Ask | `⇧⌘E` | `Ctrl+Shift+E` | フォーカスのある[コンピュータータブ](/docs/workspace/computer/)で、Point & Askをオンまたはオフにします。 |
 
 ### LeapMux Desktop {#leapmux-desktop}
 
@@ -312,7 +319,7 @@ leapmux settings set keybindings '[
 
 | 名前 | 値 |
 | --- | --- |
-| `activeTabType` | `"agent"`、`"terminal"`、`"browser"`、`"file"`、`"image"`、`"artifact"`、`"artifacts"`、または`"usage"` |
+| `activeTabType` | `"agent"`、`"terminal"`、`"browser"`、`"computer"`、`"file"`、`"image"`、`"artifact"`、`"artifact-group"`、`"artifacts"`、または`"usage"` |
 | `platform` | `"mac"`、`"windows"`、または`"linux"` |
 | `isDesktop` | LeapMux Desktopで使用している場合にtrue |
 | `dialogOpen` | ダイアログが開いている間はtrue |
@@ -326,13 +333,14 @@ leapmux settings set keybindings '[
 | `terminalFocused` | ターミナルにフォーカスがある間はtrue |
 | `browserFocused` | ブラウザータブのページにフォーカスがある間はtrue |
 | `browserPaneFocused` | ツールバーなど、ブラウザータブのいずれかの部分にフォーカスがある間はtrue |
+| `computerPaneFocused` | ツールバーなど、コンピュータータブのいずれかの部分にフォーカスがある間はtrue |
 
 ### コマンドID {#command-ids}
 
 | グループ | ID |
 | --- | --- |
 | アプリとワークスペース | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.openGlobalSearch`、`app.findInPane`、`app.searchNextResult`、`app.searchPreviousResult`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal`、`app.newAutomation` |
-| タブ | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1`～`app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
+| タブ | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.configureComputerTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1`～`app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
 | ナビゲーション | `app.goBack`、`app.goForward`、`app.showNavigationHistory` |
 | ランチャー | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | レイアウトと表示 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
@@ -340,6 +348,7 @@ leapmux settings set keybindings '[
 | チャット | `chat.insertEmoji`、`chat.insertUnicode`、`chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
 | ターミナル | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.sendCtrlK`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | ブラウザータブ | `browser.selectElement` |
+| コンピュータータブ | `computer.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |
 
 ## ショートカットが機能しない場合や、意図せず実行される場合 {#if-a-shortcut-does-nothing-or-runs-by-accident}

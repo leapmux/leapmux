@@ -3,7 +3,7 @@ title: "Abrir una pestaña"
 description: "Abra un agente, una terminal o una página web en una pestaña nueva: use el lanzador, elija la carpeta, agrupe pestañas y recupere un borrador."
 type: docs
 weight: 2
-source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
+source_blob: fcc2025d52131ba8e489304317a1402f22fd2257
 ---
 
 Un agente, una terminal o una página web nuevos se inician en su propia pestaña. Esta página muestra cómo abrir una pestaña, en qué carpeta se inicia y cómo mantener una pestaña auxiliar debajo de su pestaña padre.
@@ -12,13 +12,13 @@ Para cerrar, volver a abrir o mover una pestaña abierta, consulte [Pestañas](/
 
 ## Usar el lanzador {#use-the-launcher}
 
-1. En la barra de pestañas de un tile, haga clic en **New Agent**, **New Terminal** o **New Browser**. El **lanzador** se abre en el tile. El lanzador es el formulario que inicia una pestaña.
+1. En la barra de pestañas de un tile, haga clic en **New Agent**, **New Terminal**, **New Browser** o **New Computer**. El **lanzador** se abre en el tile. El lanzador es el formulario que inicia una pestaña.
 2. Rellene el formulario.
 3. Haga clic en el botón del formulario, por ejemplo, **Open Terminal**. La pestaña nueva reemplaza al formulario.
 
 En el orden manual, una pestaña nueva se coloca después de la pestaña desde la que usted la abrió cuando ninguna de las dos está anclada y ambas pertenecen a la misma lista. En caso contrario, pasa al final de su lista. Un [criterio de orden automático](/docs/workspace/workspaces/#arrange-the-rows) puede colocarla en otra posición.
 
-En un tile estrecho y en un teléfono aparece un solo botón **+** en lugar de los tres botones. Haga clic en él y seleccione **Agent**, **Terminal** o **Browser** en el lanzador.
+En un tile estrecho y en un teléfono aparece un solo botón **+** en lugar de los cuatro botones. Haga clic en él y seleccione **Agent**, **Terminal**, **Browser** o **Computer** en el lanzador.
 
 {{< screenshot src="tab-bar-more-menu" alt="Tile estrecho con un solo botón + y un menú abierto que enumera agentes, terminales con tres shells, Browser, Side Chats, Reopen Closed Tab y dos opciones Advanced" caption="Un tile estrecho con el botón + y el menú de la flecha abierto." >}}
 

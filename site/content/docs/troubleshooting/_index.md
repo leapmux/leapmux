@@ -68,7 +68,7 @@ Do these checks on the computer that runs the app. [Fix LeapMux Desktop Problems
 | What you see | Check first |
 | --- | --- |
 | [The app does not open](/docs/troubleshooting/desktop-app/#leapmux-desktop-does-not-open) | On macOS and Linux, start the app from a terminal, and read its output. |
-| [You cannot click **Connect**, and the app asks for Full Disk Access](/docs/troubleshooting/desktop-app/#the-start-screen-asks-for-full-disk-access-macos) | Open System Settings → Privacy & Security → Full Disk Access. Is LeapMux Desktop on? |
+| [You cannot click **Launch**, and the app asks for Full Disk Access](/docs/getting-started/operating-system-permissions/#full-disk-access) | Open System Settings → Privacy & Security → Full Disk Access. Is LeapMux Desktop on? |
 | ["the data directory is in use by another instance"](/docs/troubleshooting/desktop-app/#the-start-screen-says-the-data-directory-is-in-use-by-another-instance) | `leapmux daemon solo status` |
 | ["cannot reach Hub"](/docs/troubleshooting/desktop-app/#the-start-screen-says-cannot-reach-hub) | Open the same address in a web browser. |
 | [The app opens with the wrong Hub](/docs/troubleshooting/desktop-app/#the-app-opens-in-the-wrong-mode-or-with-the-wrong-hub) | On the sign-in page, read the address after "Hub:". |

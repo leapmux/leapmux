@@ -1713,7 +1713,7 @@ leapmux agent rename self "Release notes"
 
 Show a tab in every LeapMux window that you have open: each window switches to the tab's workspace, and the tab becomes the active tab of its tile, as a click on the tab in the sidebar does.
 
-Nothing stores the reveal. Which tab a window shows stays the window's own state, so a window that you open later shows what it showed before, and a window that does not know the tab yet ignores the command.
+Nothing stores the reveal. Which tab a window shows stays the window's own state, so a window that you open later shows what it showed before. A window that does not know the tab yet waits about 5 seconds for it, and then ignores the command.
 
 _Mutates state._
 

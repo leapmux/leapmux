@@ -3,7 +3,7 @@ title: "クイックスタート"
 description: "約5分でLeapMuxをインストールし、2つのコーディングエージェントをそれぞれ専用のgit worktreeで並べて実行します。その後、変更をレビューして作業を完了します。"
 type: docs
 weight: 2
-source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
+source_blob: 7cd22b595495f380c4d64a7028e6b58a300d2914
 ---
 
 約5分で、LeapMuxをインストールし、1つのリポジトリで2つのコーディングエージェントを並べて実行します。その後、変更をレビューして作業を完了します。各エージェントは専用のフォルダーとブランチで作業するため、2つのエージェントが互いのファイルを上書きすることはありません。
@@ -24,9 +24,9 @@ source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
 
 使用しているオペレーティングシステムのタブの手順に従ってください。デスクトップアプリの代わりにWebブラウザーを使う場合は、最後のタブの手順に従ってください。
 
-LeapMux Desktopを開くと、スタート画面が表示されます。そこでは、**Solo**を選択したままにしてください。Soloでは、すべてがこのコンピューターで動作し、アカウントは必要ありません。
+LeapMux Desktopを開くと、スタート画面が表示されます。この画面で**Solo**をクリックしてください。Soloでは、すべてがこのコンピューターで動作し、アカウントは必要ありません。
 
-{{< screenshot src="launcher-view" alt="SoloとDistributedのカードとConnectボタンがあり、Soloが選択されている、LeapMuxの最初の画面" caption="LeapMux Desktopのスタート画面" >}}
+{{< screenshot src="launcher-view" alt="SoloとDistributedのカードがあるLeapMuxの最初の画面" caption="LeapMux Desktopのスタート画面" >}}
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
@@ -34,15 +34,14 @@ LeapMux Desktopを開くと、スタート画面が表示されます。そこ�
 
    {{< install-command kind="homebrew-desktop" >}}
 
-2. **LeapMux Desktop**を開きます。初回は、スタート画面に**Full Disk Access required**カードも表示されます。LeapMuxがホームフォルダー内のフォルダーを読み取るには、この権限が必要です。
-3. **Open System Settings**をクリックし、一覧で**LeapMux Desktop**をオンにします。その後、LeapMuxは自動的に再起動します。
-4. **Connect**をクリックします。
+2. **LeapMux Desktop**を開き、**Solo**をクリックします。
+3. アプリがアクセスを求めた場合は、**Open System Settings**をクリックし、**LeapMux Desktop**に[フルディスクアクセス（Full Disk Access）を許可](/docs/getting-started/operating-system-permissions/#full-disk-access)します。**Launch**をクリックします。アプリが1回再起動します。
 {{< /tab >}}
 
 {{< tab name="Windows" >}}
 1. [Windows用のLeapMuxをダウンロード](/download/#windows)し、`.msi`ファイルを実行します。管理者権限は必要ありません。
 2. このインストーラーにはコード署名がありません。発行元が不明であるという警告がWindowsに表示された場合は、[ファイルを確認](/docs/getting-started/installation/#install-leapmux-desktop)できます。その後、「詳細情報」（More info）と「実行」（Run anyway）をクリックします。
-3. スタートメニューから**LeapMux Desktop**を開き、**Connect**をクリックします。
+3. スタートメニューから**LeapMux Desktop**を開き、**Solo**をクリックします。
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
@@ -53,7 +52,7 @@ LeapMux Desktopを開くと、スタート画面が表示されます。そこ�
    sudo apt install ./leapmux-desktop_*.deb
    ```
 
-3. デスクトップのメニューから**LeapMux Desktop**を開き、**Connect**をクリックします。
+3. デスクトップのメニューから**LeapMux Desktop**を開き、**Solo**をクリックします。
 {{< /tab >}}
 
 {{< tab name="Webブラウザー" >}}
@@ -70,7 +69,7 @@ LeapMux Desktopを開くと、スタート画面が表示されます。そこ�
    ターミナルで`leapmux`が見つからない場合は、`~/.local/bin/leapmux up`を実行します。
 
 3. LeapMuxを自動的に起動するタイミングを尋ねられます。Enterキーを押して、デフォルトの選択肢をそのまま選びます。通常はログイン時の自動起動、デスクトップのないLinuxサーバーではシステム起動時の自動起動です。
-4. `Apply this configuration? [y/N]`と表示されたら、`y`を入力します。Enterキーだけを押すと、LeapMuxは起動しません。Windowsでは、Windowsアカウントのパスワードも求められます。
+4. `Apply this configuration? [y/N]`と表示されたら、`y`を入力します。Enterキーだけを押すと、LeapMuxは起動しません。Windowsでアカウントのパスワードを求められるのは、システム起動時の自動起動を選択した場合だけです。
 5. `Solo started.`と表示されたら、ブラウザーで`http://127.0.0.1:4327`を開きます。
 6. `solo`アカウントの新しいパスワードを2回入力し、**Set Password**をクリックします。
 
@@ -168,7 +167,7 @@ LeapMuxをもう一度起動すると、タブと会話が復元されます。�
 
 - **エージェントが見つからない、または「No agents available」と表示される:** 新しいターミナルウィンドウで、エージェントのコマンドが動作することを確認してください。その後、メッセージ入力欄の下にあるエージェントのメニューを開き、一覧の上部にある更新ボタンをクリックしてください。そのほかの確認方法については、「[エージェントとターミナルの問題を解決する](/docs/troubleshooting/agents-and-terminals/)」を参照してください。
 - **ブランチボタンが表示されない:** 選択したフォルダーが、Gitリポジトリの最上位のフォルダーではありません。`.git`があるフォルダーを選択してください。
-- **MacでConnectをクリックできない:** LeapMuxにフルディスクアクセスがまだ許可されていません。macOSのタブの手順3をもう一度実行してください。
+- **MacでLaunchをクリックできない:** LeapMuxにフルディスクアクセスがまだ許可されていません。macOSのタブの手順3をもう一度実行してください。
 - **エージェントがプロジェクトをビルドまたはテストできない:** 新しいworktreeには、最後のコミットのファイルだけが入っているため、`node_modules`フォルダーと`.env`ファイルがありません。これらを用意するようにエージェントに依頼するメッセージの例については、「[新しいworktreeを準備する](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)」を参照してください。
 
 ## 次のステップ {#next-steps}

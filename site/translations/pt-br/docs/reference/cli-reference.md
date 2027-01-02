@@ -3,7 +3,7 @@ title: "Referência da CLI"
 description: "Consulte o que vale para todos os comandos do leapmux: nomes curtos, opções globais, códigos de saída, seleção do Hub, variáveis de ambiente e arquivos."
 type: docs
 weight: 1
-source_blob: c866f9552bb6e39473be29937264d08038cdebae
+source_blob: eb06dcf7f41f56d0bc77cb9f7e49a2f67bee67e5
 ---
 
 Esta página reúne as informações que valem para todos os comandos do `leapmux`. Para conhecer os argumentos e as opções de um comando, use a [Referência de comandos](/docs/reference/commands/). Para aprender a usar o comando, comece pela página [Usar a linha de comando](/docs/cli/cli-guide/).
@@ -14,7 +14,7 @@ Esta página reúne as informações que valem para todos os comandos do `leapmu
 
 | Grupo | Comandos | Referência |
 |---|---|---|
-| Daily Work | `tree`, `digest`, `search`, `show`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Workspaces e abas](/docs/reference/commands/workspaces-and-tabs/), [pesquisa](/docs/reference/commands/search/), [agentes](/docs/reference/commands/agents/), [artefatos](/docs/reference/commands/artifacts/), [terminais](/docs/reference/commands/terminals/), [navegador](/docs/reference/commands/browser/), [eventos](/docs/reference/commands/workers-and-events/), [uso](/docs/reference/commands/usage/), [memória compartilhada e funções](/docs/reference/commands/memory/), [Automações](/docs/reference/commands/automations/) |
+| Daily Work | `tree`, `digest`, `search`, `show`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `computer`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Workspaces e abas](/docs/reference/commands/workspaces-and-tabs/), [pesquisa](/docs/reference/commands/search/), [agentes](/docs/reference/commands/agents/), [artefatos](/docs/reference/commands/artifacts/), [terminais](/docs/reference/commands/terminals/), [navegador](/docs/reference/commands/browser/), [Computer](/docs/reference/commands/computer/), [eventos](/docs/reference/commands/workers-and-events/), [uso](/docs/reference/commands/usage/), [memória compartilhada e funções](/docs/reference/commands/memory/), [Automações](/docs/reference/commands/automations/) |
 | Files & Git | `file`, `git`, `worktree` | [Git e arquivos](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Layout e janelas](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Autenticação e sessão](/docs/reference/commands/auth-and-session/), [Workers](/docs/reference/commands/workers-and-events/), [ferramentas de desenvolvedor](/docs/reference/commands/devtools/) |
@@ -53,7 +53,7 @@ Estes nomes não mudam; portanto, um script pode usá-los. Um nome que você mes
 | Nome curto | Comando |
 |---|---|
 | `lmx` | `leapmux` |
-| `ag`, `term`, `br` | `agent`, `terminal`, `browser` |
+| `ag`, `term`, `br`, `cu` | `agent`, `terminal`, `browser`, `computer` |
 | `ws`, `wt`, `wk`, `win` | `workspace`, `worktree`, `worker`, `window` |
 | `ev`, `notif`, `tun`, `ctx` | `events`, `notification`, `tunnel`, `context` |
 | `pref`, `prefs`, `skills` | `settings`, `settings`, `skill` |
@@ -83,6 +83,7 @@ Todos os comandos usam estes códigos de saída. Com `--json`, um comando que fa
 | 5 | `self_target_refused`, `tab_busy_refused` | O comando fecharia a própria aba ou interromperia um trabalho em andamento. | Aguarde ou passe a opção que a mensagem mostra. |
 | 5 | `agent_waiting` | O agente aguarda uma resposta; por isso, sua mensagem não foi enviada. | Rode `leapmux agent requests`. |
 | 5 | `browser_refused` | O Worker recusou um comando `browser`. | Leia o motivo na mensagem. |
+| 5 | `computer_refused` | O Worker recusou um comando `computer`. | Leia o motivo na mensagem. |
 | 5 | `conflict` | `git branch delete` ou `worktree remove`: a exclusão causaria a perda de commits ou de alterações sem commit. | Mantenha o trabalho ou verifique-o e passe `--force`. |
 | 5 | `conflict` | `file put` ou `file get`: o destino já existe. `worker exec`: o arquivo de status já existe. `worktree preview` ou `verify`: um checkout mudou, ou falta `--allow-transfer`. `worktree overlap --fail-on conflict`: não foi possível testar todos os merges. `worktree forget`: a execução ainda pode estar ativa. | Escolha outro arquivo ou tome a decisão que a mensagem pede. |
 | 6 | `timeout`, `not_found`, `conflict` ou nenhum erro | Uma espera terminou antes que a condição fosse atendida. Com `not_found`, a aba foi fechada, ou alguém removeu a mensagem. Com `conflict`, nenhuma resposta correspondeu ao esquema. | Verifique o agente ou o terminal. |
@@ -104,7 +105,7 @@ Um comando usa a primeira destas origens que existir:
 
 | Ordem | Origem | Observações |
 |---|---|---|
-| 1 | `--hub <url>` | Também em uma aba. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` com arquivos ou um manifesto e `artifact group create` recusam essa opção em uma aba, e `admin` não roda em uma aba. |
+| 1 | `--hub <url>` | Também em uma aba. `browser`, `computer`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` com arquivos ou um manifesto e `artifact group create` recusam essa opção em uma aba, e `admin` não roda em uma aba. |
 | 2 | A aba | `LEAPMUX_CONTROL_SOCK` conecta um comando em uma aba ao Worker dela. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | O Hub salvo | Você o salva com `leapmux context use --hub <url>` ou `leapmux auth use <url>`. |
@@ -145,6 +146,7 @@ Um comando que roda em um único Worker usa a primeira destas origens:
 | `daemon worker deregister` | Remove o registro do Worker parado neste computador |
 | `daemon worker cross-worker-pins` | Lista e remove as chaves de outros Workers que este Worker salvou |
 | `daemon worker browser` | Instala e verifica o navegador para as abas de navegador |
+| `daemon worker computer` | Instala e verifica o programa para as [abas de Computer](/docs/workspace/computer-setup/) e ativa ou desativa o Computer Use |
 
 ### `status --json` {#status---json}
 
@@ -264,6 +266,8 @@ O LeapMux mantém os próprios arquivos para a sua conta do sistema operacional 
 | `<state>/<mode>/logs/` | Os logs da inicialização atual e das dez anteriores |
 | `<state>/<mode>/pending-registration.json` | Um registro que não foi concluído, com chaves privadas. O LeapMux o exclui quando o registro é bem-sucedido ou quando o Hub recusa o registro. |
 | `<state>/<mode>/cross-worker-pins.json` | As chaves de outros Workers em que este Worker confia |
+| `<state>/worker-directories/` | Registros do local do diretório de dados de cada Worker neste computador. Com eles, `leapmux daemon worker computer` encontra os Workers. |
+| `<data>/hub.db.setup.lock`, `<data>/worker.db.setup.lock` | Arquivos vazios. Com eles, apenas um programa por vez cria ou atualiza o banco de dados. |
 | `<runtime>/…/hub.sock`, `endpoints.json` | O socket local de um serviço em execução e os endereços dele |
 
 Quando você seleciona uma pasta de dados fora da pasta de dados da sua conta, o estado fica em `<state>/instances/<id>/`. Um script deve ler o estado com `status --json`, e não a partir desses arquivos.
@@ -284,6 +288,8 @@ No modo Solo, o LeapMux Desktop usa os arquivos do modo `solo`, mas grava [os pr
 ### Downloads {#downloads}
 
 `<cache>/browser/chrome/` contém o navegador das abas de navegador, e `<cache>/ssh-binaries/` contém programas para máquinas SSH. Você pode excluir os dois. O LeapMux os baixa novamente.
+
+`<cache>/computer/` contém o programa das abas de Computer. Se você o excluir, instale-o novamente com `leapmux daemon worker computer install`.
 
 Para fazer um backup, leia [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/).
 

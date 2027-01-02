@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
+source_blob: 6e6fa239f3be1ef846ae0225719944796c15dd61
 ---
 
 Uma aba mostra um item, como uma conversa com um agente ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -17,6 +17,7 @@ As abas ficam em tiles. Um tile é uma área retangular da janela com a própria
 | Agente | [Uma conversa com um agente de programação](/docs/agents/chat/) |
 | Terminal | [Um shell](/docs/workspace/terminals/) |
 | Navegador | [Uma página da web interativa que você e seus agentes usam](/docs/workspace/browser/) |
+| Computer | [Uma área de trabalho que você e seus agentes usam](/docs/workspace/computer/) |
 | Arquivo | [Um arquivo ou o diff dele no Git, somente leitura](/docs/workspace/files-and-diffs/) |
 | Imagem | Uma imagem da resposta de um agente |
 | Artefato | [Uma versão de um relatório, de um diagrama ou de um arquivo](/docs/workspace/artifacts/) |
@@ -117,13 +118,13 @@ Não é possível fixar nem desafixar uma aba de um workspace arquivado. Primeir
 
 Clique em **×** na aba ou clique nela com o botão do meio. Você também pode pressionar `⌘W` / `Ctrl+W`, mas um navegador web pode usar esse atalho para fechar a própria página.
 
-Quando a aba é fechada, o agente ou o shell dela é encerrado. Seus arquivos permanecem no disco.
+Quando a aba é fechada, o agente ou o shell dela é encerrado. Seus arquivos permanecem no disco. A área de trabalho virtual de uma aba de Computer é encerrada com a aba. Os aplicativos dela também são encerrados, e você perde o trabalho não salvo neles.
 
 O LeapMux pergunta antes nestes casos:
 
 | Caixa de diálogo | Quando ela é aberta |
 | --- | --- |
-| **Close Tab** | O agente ainda está trabalhando, ou o terminal ainda está rodando um programa. |
+| **Close Tab** | O agente ainda está trabalhando, ou o terminal ainda está rodando um programa. Ou uma aba de Computer tem uma área de trabalho virtual ou uma gravação. |
 | **Close Last Tab** | A aba é a última de uma worktree ou de um branch com trabalho que você pode perder. Consulte [Fechar a última aba de um checkout](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
 | **Close Tabs** | A aba tem [abas filhas](/docs/workspace/open-a-tab/#open-a-child-tab), ou você fecha um tile que tem abas. |
 

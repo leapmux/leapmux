@@ -3,7 +3,7 @@ title: "Kacheln und schwebende Fenster"
 description: "Agent, Diff und Terminal nebeneinander: Teilen Sie eine Kachel, erstellen Sie ein Raster, lassen Sie einen Tab schweben und blenden Sie die Seitenleisten aus."
 type: docs
 weight: 5
-source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
+source_blob: 0dac5b3219fe75141e53f7a46a75c63f4cf389cd
 ---
 
 Eine Kachel ist ein Bereich des Fensters mit eigener Tab-Leiste und zeigt immer nur einen Tab. Diese Seite zeigt, wie Sie das Fenster in mehrere Kacheln aufteilen und wie Sie einen Tab darüber schweben lassen, sodass Sie mehrere Tabs gleichzeitig sehen.
@@ -77,7 +77,7 @@ Wenn Sie den letzten Tab aus einem Fenster mit einer einzigen Kachel verschieben
 
 ## Den Launcher in einer kleinen Kachel verwenden {#use-the-launcher-in-a-small-tile}
 
-Eine leere Kachel zeigt den Launcher, wenn Sie auf die Kachel klicken. Eine kleine Kachel hat keinen Platz für das Formular und zeigt daher nur die Schaltflächen **Agent**, **Terminal** und **Browser**. Eine sehr kleine Kachel oder eine Kachel, deren Formular Sie bereits teilweise ausgefüllt haben, zeigt nur eine Schaltfläche: **New Tab** oder **Resume Draft**. Klicken Sie auf eine Schaltfläche, und LeapMux öffnet das Formular über allen Kacheln. Drücken Sie `Esc` oder klicken Sie auf **Exit Full View**, um zur Kachel zurückzukehren.
+Eine leere Kachel zeigt den Launcher, wenn Sie auf die Kachel klicken. Eine kleine Kachel hat keinen Platz für das Formular und zeigt daher nur die Schaltflächen **Agent**, **Terminal**, **Browser** und **Computer**. Eine sehr kleine Kachel oder eine Kachel, deren Formular Sie bereits teilweise ausgefüllt haben, zeigt nur eine Schaltfläche: **New Tab** oder **Resume Draft**. Klicken Sie auf eine Schaltfläche, und LeapMux öffnet das Formular über allen Kacheln. Drücken Sie `Esc` oder klicken Sie auf **Exit Full View**, um zur Kachel zurückzukehren.
 
 Um das große Formular in einer beliebigen Kachel zu verwenden, drücken Sie `⇧⌘F` / `Ctrl+Shift+F`.
 

@@ -4,7 +4,7 @@ description: "Cada clave, opción y variable de entorno del Hub y del Worker, ca
 type: docs
 weight: 14
 llms_full: false
-source_blob: d510095b6b923295e4e4063c699d8128710789a1
+source_blob: c829045244fe8a781921801c3a42c64c51cfb353
 ---
 
 Esta página enumera todas las opciones del Hub y del Worker de LeapMux, con su valor predeterminado y sus límites. La página [Configuración](/docs/self-hosting/configuration/) explica dónde se define una opción y qué valor prevalece.
@@ -106,7 +106,7 @@ Todos los cambios se aplican de inmediato, excepto los de `max_message_size_byte
 | --- | --- | --- | --- |
 | `timeouts` | `api_seconds` | `10` | De `1` a `86400`. El tiempo máximo de una solicitud a la API. |
 | `timeouts` | `agent_startup_seconds` | `300` | De `1` a `86400`. El tiempo máximo de inicio de un agente. |
-| `limits` | `max_connections_per_user` | `32` | `0` para no aplicar ningún límite, o al menos `4`. |
+| `limits` | `max_connections_per_user` | `32` | `0` para no aplicar ningún límite, o al menos `4`. El Hub cuenta las conexiones de video por separado, con el mismo límite. |
 | `limits` | `max_workers_per_user` | `64` | `0` para no aplicar ningún límite. |
 | `max_message_size_bytes` | | `16777216` (16 MiB) | De `65511` a `67108864` (64 MiB). Se aplica después de un reinicio. |
 | `queue_budget` | `relay_bytes` | `0` | `0` para el valor automático, o de 4 MiB a 8 GiB. Se aplica después de un reinicio. |
@@ -119,19 +119,21 @@ La sección [Límites por usuario](/docs/self-hosting/configuration/#limits-for-
 
 ### Memoria para conexiones lentas {#memory-for-slow-connections}
 
-El Hub mantiene datos en la memoria mientras un cliente los lee con lentitud. El ajuste `queue_budget` asigna a cada tipo de conexión su propia cantidad de memoria, para que un tipo no pueda bloquear a otro. Con el valor `0`, la cantidad es una parte de la memoria que puede usar el Hub:
+El Hub mantiene datos en la memoria mientras un cliente los lee con lentitud. Cada tipo de conexión tiene su propia cantidad de memoria, para que un tipo no pueda bloquear a otro. El ajuste `queue_budget` cambia tres de estas cantidades. Cuando un campo es `0`, su cantidad es una parte de la memoria que puede usar el Hub:
 
 | Campo | Conexiones | Parte con `0` | Cuando la memoria está llena |
 | --- | --- | --- | --- |
-| `relay_bytes` | Aplicación web y aplicación de escritorio | 12,5 % | El Hub cierra el canal con más datos en espera. El cliente vuelve a abrirlo. |
+| `relay_bytes` | Aplicación web y aplicación de escritorio | 9,375 % | El Hub cierra el canal con más datos en espera. El cliente vuelve a abrirlo. |
 | `worker_bytes` | Workers | 6,25 % | El Hub cierra el canal con más datos en espera. El cliente vuelve a abrirlo. |
 | `userevents_bytes` | Actualizaciones en vivo de espacios de trabajo y pestañas | 6,25 % | El Hub cierra la conexión que no puede recibir la actualización. El cliente vuelve a conectarse y recibe el estado completo. |
+| Ningún campo | Video de pestañas de navegador y pestañas de Computer, hacia la aplicación web y la aplicación de escritorio | 3,125 %, y 32 MiB como mínimo | El Hub cierra el canal con más datos en espera. El cliente vuelve a abrirlo. |
+| Ningún campo | Solicitudes de este video, hacia los Workers | Siempre 4 MiB | El Hub cierra el canal con más datos en espera. El cliente vuelve a abrirlo. |
 
-Cada parte es de 8 GiB como máximo. Como memoria total, el Hub toma el valor de la variable `GOMEMLIMIT`. Si no está definida, toma el límite de su contenedor y, si no hay ninguno, la memoria de la máquina. En cada inicio, escribe las cantidades en su log.
+En conjunto, estas cantidades suman aproximadamente el 25 % de la memoria. Con menos de 1 GiB de memoria, representan una parte mayor, porque cada tipo de conexión necesita una cantidad mínima. El Hub usa esta memoria solo mientras hay datos en espera. Cada parte es de 8 GiB como máximo. Como memoria total, el Hub toma el valor de la variable `GOMEMLIMIT`. Si no está definida, toma el límite de su contenedor y, si no hay ninguno, la memoria de la máquina. En cada inicio, escribe las cantidades en su log.
 
 Cambie un valor solo cuando el [log del Hub](/docs/self-hosting/services/#check-status-and-logs) le dé un motivo:
 
-- **Muchas líneas con `"reason":"pool_pressure"`:** Hay demasiadas conexiones para la memoria. Aumente `relay_bytes` si el mensaje empieza por `channel relay`, y `worker_bytes` si empieza por `worker connect stream`.
+- **Muchas líneas con `"reason":"pool_pressure"`:** Hay demasiadas conexiones para la memoria. El campo `endpoint` indica de qué tipo son. Aumente `relay_bytes` para `"endpoint":"channel"`, y `worker_bytes` para `"endpoint":"worker"`. Ningún ajuste cambia la cantidad de `channel-media` y `worker-media`. Para `channel-media`, asigne al Hub más de 1 GiB de memoria. La cantidad de `worker-media` es siempre 4 MiB.
 - **Muchas líneas con `userevents: shared queue memory is full` o `"limit":"bytes"`:** La memoria para las actualizaciones en vivo es insuficiente. Aumente `userevents_bytes`.
 - **Muchas líneas con `"reason":"over_budget"` o `"limit":"frames"`:** Un cliente lee sus datos más despacio de lo que llegan, por ejemplo, mientras una terminal imprime un archivo grande. Asignar más memoria ayuda solo durante poco tiempo.
 

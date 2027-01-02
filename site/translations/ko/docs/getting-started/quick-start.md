@@ -3,7 +3,7 @@ title: "빠른 시작"
 description: "LeapMux를 설치하고, 약 5분 만에 코딩 에이전트 두 개를 각자의 git 워크트리에서 나란히 실행합니다. 그런 다음 변경 사항을 검토하고 작업을 마무리합니다."
 type: docs
 weight: 2
-source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
+source_blob: 7cd22b595495f380c4d64a7028e6b58a300d2914
 ---
 
 약 5분 만에 LeapMux를 설치하고, 저장소 하나에서 코딩 에이전트 두 개를 나란히 실행합니다. 그런 다음 변경 사항을 검토하고 작업을 마무리합니다. 각 에이전트는 자신의 폴더와 브랜치에서 작업하므로, 두 에이전트가 서로의 파일을 덮어쓰지 않습니다.
@@ -24,9 +24,9 @@ source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
 
 사용하는 운영체제의 탭을 따라 하세요. 데스크톱 앱 대신 웹 브라우저를 사용하려면 마지막 탭을 따라 하세요.
 
-LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 선택한 상태로 두세요. Solo는 모든 것을 이 컴퓨터에서 실행하며, 계정이 필요하지 않습니다.
+LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 클릭하세요. Solo는 모든 것을 이 컴퓨터에서 실행하며, 계정이 필요하지 않습니다.
 
-{{< screenshot src="launcher-view" alt="Solo 카드와 Distributed 카드, Connect 버튼이 있는 LeapMux의 첫 화면. Solo가 선택되어 있습니다." caption="LeapMux Desktop의 시작 화면입니다." >}}
+{{< screenshot src="launcher-view" alt="Solo 카드와 Distributed 카드가 있는 LeapMux의 첫 화면." caption="LeapMux Desktop의 시작 화면입니다." >}}
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
@@ -34,15 +34,14 @@ LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 선택�
 
    {{< install-command kind="homebrew-desktop" >}}
 
-2. **LeapMux Desktop**을 여세요. 처음 열면 시작 화면에 **Full Disk Access required** 카드도 표시됩니다. LeapMux가 홈 폴더 안의 폴더를 읽으려면 이 권한이 필요합니다.
-3. **Open System Settings**를 클릭하고, 목록에서 **LeapMux Desktop**을 켜세요. 그러면 LeapMux가 자동으로 다시 시작됩니다.
-4. **Connect**를 클릭하세요.
+2. **LeapMux Desktop**을 열고 **Solo**를 클릭하세요.
+3. 앱이 접근 권한을 요청하면 **Open System Settings**를 클릭하고 **LeapMux Desktop**에 [전체 디스크 접근 권한(Full Disk Access)을 부여하세요](/docs/getting-started/operating-system-permissions/#full-disk-access). **Launch**를 클릭하세요. 앱이 한 번 다시 시작됩니다.
 {{< /tab >}}
 
 {{< tab name="Windows" >}}
 1. [Windows용 LeapMux를 다운로드](/download/#windows)하고 `.msi` 파일을 실행하세요. 관리자 권한은 필요하지 않습니다.
 2. 설치 프로그램에는 코드 서명이 없습니다. Windows에서 알 수 없는 게시자라는 경고가 나오면 [파일을 확인](/docs/getting-started/installation/#install-leapmux-desktop)할 수 있습니다. 그런 다음 "추가 정보"(More info)와 "실행"(Run anyway)을 차례로 클릭하세요.
-3. 시작 메뉴(Start menu)에서 **LeapMux Desktop**을 열고 **Connect**를 클릭하세요.
+3. 시작 메뉴(Start menu)에서 **LeapMux Desktop**을 열고 **Solo**를 클릭하세요.
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
@@ -53,7 +52,7 @@ LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 선택�
    sudo apt install ./leapmux-desktop_*.deb
    ```
 
-3. 데스크톱의 메뉴에서 **LeapMux Desktop**을 열고 **Connect**를 클릭하세요.
+3. 데스크톱의 메뉴에서 **LeapMux Desktop**을 열고 **Solo**를 클릭하세요.
 {{< /tab >}}
 
 {{< tab name="웹 브라우저" >}}
@@ -70,7 +69,7 @@ LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 선택�
    터미널에서 `leapmux`를 찾지 못하면 `~/.local/bin/leapmux up`을 실행하세요.
 
 3. 이 명령은 LeapMux를 언제 자동으로 시작할지 묻습니다. Enter를 누르면 기본값을 그대로 사용합니다. 기본값은 로그인할 때이며, 데스크톱이 없는 Linux 서버에서는 컴퓨터가 시작될 때입니다.
-4. `Apply this configuration? [y/N]`이 나오면 `y`를 입력하세요. Enter만 누르면 LeapMux가 시작되지 않습니다. Windows에서는 Windows 계정의 비밀번호도 묻습니다.
+4. `Apply this configuration? [y/N]`이 나오면 `y`를 입력하세요. Enter만 누르면 LeapMux가 시작되지 않습니다. Windows에서는 부팅 시 시작을 선택했을 때만 Windows 계정의 비밀번호를 묻습니다.
 5. 명령이 `Solo started.`를 출력하면 브라우저에서 `http://127.0.0.1:4327`을 여세요.
 6. `solo` 계정의 새 비밀번호를 두 번 입력하고 **Set Password**를 클릭하세요.
 
@@ -168,7 +167,7 @@ LeapMux를 다시 시작하면 탭과 대화가 복원됩니다. 모든 경우�
 
 - **사용하는 에이전트가 목록에 없거나 "No agents available"이 표시되는 경우:** 새 터미널 창에서 에이전트의 명령이 작동하는지 확인하세요. 그런 다음 메시지 입력란 아래의 에이전트 메뉴를 열고, 목록 위쪽의 새로고침 버튼을 클릭하세요. 더 확인할 사항은 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/)에 있습니다.
 - **브랜치 버튼이 나타나지 않는 경우:** 선택한 폴더가 Git 저장소의 최상위 폴더가 아닙니다. `.git`이 있는 폴더를 선택하세요.
-- **Mac에서 Connect를 클릭할 수 없는 경우:** LeapMux에 아직 전체 디스크 접근 권한(Full Disk Access)이 없습니다. macOS 탭의 3단계를 다시 진행하세요.
+- **Mac에서 Launch를 클릭할 수 없는 경우:** LeapMux에 아직 전체 디스크 접근 권한(Full Disk Access)이 없습니다. macOS 탭의 3단계를 다시 진행하세요.
 - **에이전트가 프로젝트를 빌드하거나 테스트하지 못하는 경우:** 새 워크트리에는 마지막 커밋의 파일만 있으므로 `node_modules` 폴더와 `.env` 파일이 없습니다. [새 워크트리 준비하기](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)에서 에이전트에 이를 추가해 달라고 요청하는 메시지를 확인할 수 있습니다.
 
 ## 다음 단계 {#next-steps}

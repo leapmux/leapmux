@@ -3,7 +3,7 @@ title: "Configuración"
 description: "Defina las opciones de un Hub o un Worker, vea qué valor prevalece y elija direcciones de escucha, proxies de confianza, base de datos y límites."
 type: docs
 weight: 5
-source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
+source_blob: 8ca55e31618f440387447d85ec989b11df88478f
 ---
 
 Esta guía muestra dónde se define una opción de un Hub o de un Worker, y qué valor prevalece cuando se define dos veces. Después, le ayuda a elegir las direcciones, la base de datos y los límites de un Hub. La página [Referencia de configuración](/docs/self-hosting/configuration-reference/) enumera todas las opciones.
@@ -206,7 +206,7 @@ La página [Referencia de configuración](/docs/self-hosting/configuration-refer
 
 El ajuste `limits` protege el Hub frente a un usuario que haga un uso excesivo. La mayoría de los equipos de trabajo nunca alcanzan los valores predeterminados.
 
-- **`max_connections_per_user`** es `32`. Una ventana abierta de la aplicación web usa dos conexiones, sea cual sea el número de Workers. Por tanto, el valor predeterminado es suficiente para 16 ventanas. También cuentan los comandos `leapmux` en ejecución y los túneles. Cuando un usuario alcanza el límite, el Hub rechaza la siguiente conexión y mantiene las que están abiertas.
+- **`max_connections_per_user`** es `32`. Una ventana abierta de la aplicación web usa dos conexiones, sea cual sea el número de Workers. Por tanto, el valor predeterminado es suficiente para 16 ventanas. También cuentan los comandos `leapmux` en ejecución y los túneles. Una ventana que muestra una pestaña de navegador o una pestaña de Computer abre una conexión más para el video. El Hub cuenta estas conexiones por separado, con el mismo límite. Cuando un usuario alcanza un límite, el Hub rechaza la siguiente conexión de ese tipo y mantiene las que están abiertas.
 - **`max_workers_per_user`** es `64`. También cuenta una máquina a la que LeapMux se conecta por SSH. Un usuario que ha alcanzado el límite no puede añadir otra máquina.
 
 Este comando permite 64 conexiones. `0` desactiva un límite.

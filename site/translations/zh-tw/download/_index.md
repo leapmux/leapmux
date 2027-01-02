@@ -4,12 +4,12 @@ description: "下載適用於 macOS、Windows 或 Linux 的 LeapMux Desktop，�
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
+source_blob: 6ffc0b31fc077c673e4837e19825ae884882a39f
 ---
 
 ## 使用壓縮檔安裝 {#install-from-an-archive}
 
-每個壓縮檔都包含適用於一種系統的 `leapmux` 命令。如果使用 Windows，或無法使用安裝指令碼，請使用壓縮檔。從上方的清單下載適用於您系統的檔案。在下列命令中，將 `<version>`、`<os>` 與 `<arch>` 替換為檔案名稱中的對應部分。
+每個壓縮檔都包含適用於一種系統的 `leapmux` 命令。適用於 Linux 與 Windows 的壓縮檔也包含電腦分頁所需的 `leapmux-computer-use`。請將這兩個程式放在同一個資料夾中。如果使用 Windows，或無法使用安裝指令碼，請使用壓縮檔。從上方的清單下載適用於您系統的檔案。在下列命令中，將 `<version>`、`<os>` 與 `<arch>` 替換為檔案名稱中的對應部分。
 
 {{< tabs >}}
 {{< tab name="macOS 與 Linux" selected=true >}}

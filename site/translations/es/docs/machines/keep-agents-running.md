@@ -3,7 +3,7 @@ title: "Qué se detiene y qué sigue en marcha"
 description: "Qué ocurre con agentes, terminales y mensajes en cola al cerrar la ventana, salir, suspender el equipo o cerrar sesión, y dos formas de mantenerlos en marcha."
 type: docs
 weight: 1
-source_blob: e28a53127dcf0e34725f9bca6a86081b072c9f51
+source_blob: 7b8598cad9b05c01810ba0322e901c4f21224ac8
 ---
 
 Esta página indica qué acciones detienen sus agentes y terminales, qué se recupera después y cómo mantenerlos en marcha.
@@ -114,6 +114,7 @@ LeapMux evita que el equipo se suspenda en estos casos:
 
 - **Un agente está trabajando:** durante un turno y mientras se ejecuta un subagente o un comando en segundo plano del agente. Esto también se aplica a una compilación larga que no muestra nada.
 - **Una terminal está activa:** mientras un programa escribe algo en ella o mientras usted escribe.
+- **Alguien usa el escritorio del equipo:** mientras aparece en la pantalla de un observador en una [pestaña de Computer](/docs/workspace/computer/), mientras usted lo graba o mientras un agente actúa en él.
 
 Aproximadamente un minuto después del final de este trabajo, el equipo puede volver a suspenderse.
 

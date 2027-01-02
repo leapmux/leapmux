@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
+source_blob: e296ddcfcc2ba4b60bb1c0dfb629d849deed47c9
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -92,6 +92,8 @@ A chave tem limites:
 - **Um Hub comprometido** ainda pode agir como você no Worker verdadeiro, sem outra chave.
 
 ## O que um agente pode acessar {#what-an-agent-can-reach}
+
+As [permissões do sistema operacional](/docs/getting-started/operating-system-permissions/) se aplicam aos programas que rodam seus agentes. No macOS, um shell ou agente pode herdar o Acesso Total ao Disco (Full Disk Access) do programa que o inicia.
 
 Um agente é um programa na máquina do Worker. Ele roda com a conta do sistema operacional do Worker:
 

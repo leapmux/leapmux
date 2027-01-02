@@ -14,7 +14,7 @@ The Worker runs one of these browsers:
 1. The browser that you set with `--browser-executable <path>`.
 2. Otherwise, one fixed version of Chrome for Testing. The Worker downloads it (about 200 MB), checks it against a known SHA-256 checksum, and keeps it in `~/.cache/leapmux/browser/chrome/`. On Windows, the directory is `%LOCALAPPDATA%\leapmux\cache\browser\chrome`.
 
-The Worker never runs a Chrome, Chromium, or Edge that it finds on the machine. Chrome for Testing is a separate application, and the policies that your organization sets for Chrome do not apply to it.
+The Worker never chooses an installed copy of Chrome, Chromium, or Edge automatically. Chrome for Testing is a separate application, and the policies that your organization sets for Chrome do not apply to it.
 
 ## Prepare the machine
 
@@ -27,39 +27,52 @@ The Worker never runs a Chrome, Chromium, or Edge that it finds on the machine. 
 | A container | Use a `-browser` image, see [Containers](#containers) |
 | Any other platform | Install Chromium or Chrome, then set `--browser-executable <path>` |
 
-On Debian and Ubuntu, run these commands on the machine of the Worker, as the user that runs the Worker:
+On Debian and Ubuntu, open a terminal on the Worker machine as the account that runs the Worker. Run this command to download Chrome for Testing, install missing libraries, set up its sandbox and check that it starts.
 
-1. Download the browser now, because the next step reads its list of libraries.
+```sh
+leapmux daemon worker browser setup
+```
 
-   ```sh
-   leapmux daemon worker browser install
-   ```
+When the Browser tab shows a setup command, click **Run in Terminal** to run it on the Worker, or click **Copy** to run it yourself. The terminal opens in a floating window beside the tab, and the tab checks again automatically when the command finishes. On a phone, the terminal opens in the same tile, and the tab checks again when you return.
 
-2. Install the libraries that it needs. This command needs `sudo`.
+Review the system changes before answering **Yes**. If you decline or run without a terminal, setup prints the commands for you to run. Run setup again to check the result. A successful check prints the browser version.
 
-   ```sh
-   sudo apt-get install --no-install-recommends $(leapmux daemon worker browser deps)
-   ```
-
-3. Start the browser once, as the Worker does. The command prints the version of the browser, or the reason why it cannot start.
-
-   ```sh
-   leapmux daemon worker browser check
-   ```
-
-4. When the check reports a problem with the sandbox, continue with the next section.
-
-If you install the browser in another directory with `install --dir <path>`, also give the path that the command prints to `--browser-executable`. The Worker does not find the browser there by itself.
+If you used `browser install --dir <path>`, give `browser setup --dir` the same directory. Set `--browser-executable` to the executable that setup prints. Without `--dir`, setup checks an explicitly configured browser without replacing it.
 
 ### The sandbox on Ubuntu 23.10 and later
 
-A browser runs each page in a sandbox, so that a harmful page cannot reach the rest of the machine. Ubuntu 23.10 and later block this sandbox for a browser that does not come from a package (`kernel.apparmor_restrict_unprivileged_userns=1`). The browser then does not start.
+Ubuntu can restrict the user namespaces that Chrome needs for its sandbox. The LeapMux Desktop `.deb` installs the default AppArmor profile on systems with this restriction. For other installations or a custom cache, run `leapmux daemon worker browser setup` on the Worker machine.
 
-Allow the sandbox with an AppArmor profile for the browser. The guide of Chromium, [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md), describes the profile. The path of the browser contains its version, so write the profile for all versions below `~/.cache/leapmux/browser/chrome/`.
+The profile lets Chrome for Testing and any other program at a matching path in the LeapMux browser directory create user namespaces. See [Browser tabs on Ubuntu](/docs/getting-started/operating-system-permissions/#browser-tabs-on-ubuntu) for the removal commands and what happens when you remove the `.deb`.
+
+### Other ways to run the browser
+
+**Use an installed Google Chrome or Chromium first.** This keeps the sandbox on. LeapMux tests a specific version of Chrome for Testing. Your installed version can differ. LeapMux needs Chrome or Chromium, so Firefox does not work, and we have not tested the Chromium snap.
+
+1. Find the executable on the Worker machine. On Ubuntu 24.04 and 26.04, we recommend Google Chrome from its package. Its sandbox works without the LeapMux AppArmor profile.
+2. Add the path to the config file in the table below. For example, use `browser_executable: /opt/google/chrome/chrome`.
+3. Restart as shown in the table and open the Browser tab again.
+
+**Without the sandbox**
 
 {{< callout type="warning" >}}
-**Do not turn the sandbox off to save the work.** Without the sandbox, a harmful page can use a bug of the browser to run commands as the user of the Worker. It can then read the code and the credentials of that user. Use `--browser-no-sandbox` only in a container, or where the sandbox cannot run.
+Without the sandbox, a harmful page can use a browser bug to run commands as the Worker account. It can then read that account’s code and credentials. Turn the sandbox off only in a container or where the sandbox cannot run.
 {{< /callout >}}
+
+Add `browser_no_sandbox: true` to the file for your setup. For a container, use the environment variable instead.
+
+| Setup | Config file or environment variable | How to restart |
+| --- | --- | --- |
+| Worker service | `~/.config/leapmux/worker/worker.yaml` | Run `leapmux daemon worker restart`. |
+| Solo service started with `leapmux up` | `~/.config/leapmux/solo/solo.yaml` | Run `leapmux daemon solo restart`. |
+| LeapMux Desktop in solo mode | `~/.config/leapmux/solo/solo.yaml` | Choose **Quit LeapMux** from the tray or menu bar icon, then reopen LeapMux Desktop. Closing the window can leave the Worker running. |
+| Container | `LEAPMUX_WORKER_BROWSER_NO_SANDBOX=true` for a Worker or `LEAPMUX_HUB_BROWSER_NO_SANDBOX=true` for solo mode | Recreate the container with the new variable. |
+
+On Windows, replace `~/.config` with `%APPDATA%`. See [Configuration](/docs/self-hosting/configuration/) for custom paths.
+
+For a service, you can skip the file and run `leapmux daemon worker restart --browser-no-sandbox` or `leapmux daemon solo restart --browser-no-sandbox`. The service saves the flag, which takes precedence over the file. To restore the sandbox, restart with `--browser-no-sandbox=false`.
+
+The local Worker of LeapMux Desktop in distributed mode has neither setting. On Ubuntu, run `leapmux daemon worker browser setup` on this machine and return to the Browser tab.
 
 ### Containers
 
@@ -132,13 +145,13 @@ On Linux and Windows, the browser has no window with any value. On a Mac without
 
 A browser tab shows **This Worker cannot run a browser** with the reason. The most frequent reasons are:
 
-- **“Chrome for Testing needs libraries that this system lacks”:** Run the command in the tab, or step 2 of [Prepare the machine](#prepare-the-machine).
+- **“Chrome for Testing needs libraries that this system lacks”:** Run the command in the tab, or follow [Prepare the machine](#prepare-the-machine).
 - **A text about AppArmor and `kernel.apparmor_restrict_unprivileged_userns=1`:** See [The sandbox on Ubuntu 23.10 and later](#the-sandbox-on-ubuntu-2310-and-later).
 - **“The browser refuses to run as root with its sandbox”:** Run the Worker as a user other than `root`.
-- **“No browser is installed, and --browser-download=false forbids the download”:** Run `leapmux daemon worker browser install`, or set `--browser-executable`.
+- **“No browser is installed”:** Run `leapmux daemon worker browser install`, or set `--browser-executable`.
 - **The New Browser button is disabled:** Point at it to read the reason. LeapMux disables it only when no online Worker can run a browser.
 
-After you correct the cause, click **Check Again** in the tab.
+The Browser tab checks again when you return. If you kept it open, click **Check Again**.
 
 ## Related
 

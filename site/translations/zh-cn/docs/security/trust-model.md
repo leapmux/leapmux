@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 能看到和不能看到的内容，为什么加密无法在 Hub 被攻陷时保护您，以及智能体、标签页和 SSH 机器可以访问的内容。"
 type: docs
 weight: 1
-source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
+source_blob: e296ddcfcc2ba4b60bb1c0dfb629d849deed47c9
 ---
 
 本页说明 Hub 能看到哪些内容、加密无法防范哪些风险，以及智能体可以访问哪些内容。Hub 是位于应用与您的机器之间的服务器。LeapMux 主页将其称为中继服务器。
@@ -92,6 +92,8 @@ LeapMux Desktop 和 `leapmux` 命令可以消除其中一项风险。它们运�
 - **被攻陷的 Hub** 仍然可以在真正的 Worker 上以您的身份执行操作，而无需使用其他密钥。
 
 ## 智能体可以访问的内容 {#what-an-agent-can-reach}
+
+[操作系统权限](/docs/getting-started/operating-system-permissions/)适用于运行智能体的程序。在 macOS 上，shell 或智能体可以从启动它的程序继承“完全磁盘访问权限”（Full Disk Access）。
 
 智能体是 Worker 所在机器上的程序，以 Worker 的操作系统账户运行：
 

@@ -3,7 +3,7 @@ title: "Browser-Tabs"
 description: "Echte Webseiten neben Ihren Agents: Bedienen Sie sie selbst oder sehen Sie einem Agent zu, fragen Sie etwas zu einem Element und melden Sie sich bei Bedarf an."
 type: docs
 weight: 10
-source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
+source_blob: 3309393a318b16b62bbccb1747304fd614d5d952
 ---
 
 Ein **Browser-Tab** zeigt eine echte Webseite neben Ihren Agents. Sie und Ihre Agents verwenden die Seite gemeinsam: Entweder steuern Sie die Seite, und die Agents sehen zu, oder umgekehrt. Der Browser läuft auf dem Rechner Ihres Agents. `localhost` ist daher dieser Rechner. Den Entwicklungsserver eines Agents können Sie ohne Tunnel öffnen, auch auf einem Remote-Rechner.
@@ -88,7 +88,7 @@ Ein Agent kann Sie um einen Schritt bitten, den er nicht ausführen kann, zum Be
 ## Zusehen, aufzeichnen und speichern {#watch-record-and-save}
 
 - **Activity** listet auf, was Agents in diesem Tab getan haben. Ihre eigenen Aktionen führt es nicht auf.
-- **Record** zeichnet den Tab auf, bis Sie erneut auf die Schaltfläche klicken. Öffnen Sie **Activity**, um eine Aufzeichnung abzuspielen. Die Aufzeichnungen eines Rechners teilen sich 500 MB. Wenn der Speicherplatz voll ist, löscht LeapMux alte Aufzeichnungen, zuerst die von Agents.
+- **Record** zeichnet den Tab auf, bis Sie erneut auf die Schaltfläche klicken. Wenn Sie die Größe der Seite während einer Aufzeichnung ändern, behält die Aufzeichnung die Größe ihres ersten Bildes, mit schwarzen Balken. Öffnen Sie **Activity**, um eine Aufzeichnung abzuspielen. Die Aufzeichnungen eines Rechners teilen sich 500 MB. Wenn der Speicherplatz voll ist, löscht LeapMux alte Aufzeichnungen, zuerst die von Agents.
 - **Downloads** erscheint, nachdem eine Seite eine Datei heruntergeladen hat. Wählen Sie eine Datei aus, um sie auf Ihrem Gerät zu speichern.
 - **More** (`⋯`) speichert die Seite als [Artefakt](/docs/workspace/artifacts/): einen Screenshot, einen Bericht mit Screenshots in drei Größen oder einen Diagnosebericht. Der Diagnosebericht enthält einen Screenshot, die Konsolenfehler, die Anfragen und die Aktivität.
 
@@ -140,7 +140,7 @@ Wenn Sie den Tab wieder öffnen oder darin auf **Start Again** klicken, lädt Le
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
-- **„This Worker cannot run a browser“ (Dieser Worker kann keinen Browser ausführen):** Der Tab zeigt den Grund. Wenn ein Befehl das Problem löst, zeigt der Tab auch diesen Befehl. Führen Sie ihn auf dem Rechner aus, auf dem der Browser läuft, und klicken Sie dann auf **Check Again**. Siehe [Browser auf einem Worker](/docs/self-hosting/worker-browser/).
+- **„This Worker cannot run a browser“ (Dieser Worker kann keinen Browser ausführen):** Der Tab zeigt den Grund. Wenn ein Befehl das Problem löst, zeigt der Tab auch diesen Befehl. Klicken Sie auf **Run in Terminal**, um den Befehl auf diesem Worker auszuführen, oder auf **Copy**, um ihn selbst auszuführen. Das Terminal öffnet sich in einem schwebenden Fenster neben dem Tab, und der Tab prüft automatisch erneut, sobald der Befehl beendet ist. Auf einem Smartphone öffnet sich das Terminal in derselben Kachel, und der Tab prüft erneut, wenn Sie zu ihm zurückkehren. Siehe [Browser auf einem Worker](/docs/self-hosting/worker-browser/).
 - **Das Bild der Seite ändert sich nicht mehr:** Wählen Sie **More** (`⋯`) → **Reload Session**, um den Tab wieder mit dem Browser zu verbinden.
 - **Die Seite ist abgestürzt:** LeapMux öffnet die Seite wieder. Wenn sie erneut abstürzt, bevor sie geladen ist, öffnen Sie eine neue Seite mit **Pages** → **New Page**.
 - **„at most 16 browser tabs run at once on this Worker“ (auf diesem Worker laufen höchstens 16 Browser-Tabs gleichzeitig):** Schließen Sie Browser-Tabs, die Sie nicht benötigen. Auch ein Tab, dessen Browser gestoppt ist, zählt mit, bis Sie ihn schließen.

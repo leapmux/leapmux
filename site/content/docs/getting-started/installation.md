@@ -78,11 +78,11 @@ The AppImage does not hold the `leapmux` command. Your agents work, but they can
 
 ## Open LeapMux Desktop for the first time
 
-{{< screenshot src="launcher-view" alt="The start screen of LeapMux Desktop with the cards Solo and Distributed and the button Connect" caption="The start screen. Solo runs everything on this computer." >}}
+{{< screenshot src="launcher-view" alt="The start screen of LeapMux Desktop with the cards Solo and Distributed" caption="The start screen. Solo runs everything on this computer." >}}
 
-1. On the start screen, keep **Solo** selected. To use a LeapMux server of your team instead, select **Distributed**, and enter its address.
-2. On macOS, Solo needs Full Disk Access to read the folders in your home folder. Click **Open System Settings**, and turn on **LeapMux Desktop**. LeapMux then restarts by itself. **Connect** stays disabled until you do this.
-3. Click **Connect**.
+Click **Solo** to start on this computer. On macOS, if the app asks for access, [grant Full Disk Access](/docs/getting-started/operating-system-permissions/#full-disk-access) to **LeapMux Desktop**. You can also turn on **Computer Use**. Click **Launch** to restart the app once.
+
+To use the Hub of your team, click **Distributed**. Enter the **Hub URL** and click **Connect**. Click **Back** or press `Escape` to change your choice.
 
 LeapMux remembers your choice. To change it later, open the **Menu** button at the top left, and select **Switch Mode…**.
 
@@ -90,7 +90,7 @@ On macOS, the app does not install the `leapmux` command for your own terminal. 
 
 ## Install the `leapmux` command
 
-On macOS and Linux, the install script downloads the program, checks its SHA-256 checksum, and installs `leapmux` and its short name `lmx` into `~/.local/bin`:
+On macOS and Linux, the install script downloads the program, checks its SHA-256 checksum, and installs `leapmux` and its short name `lmx` into `~/.local/bin`. On macOS, both commands point into `LeapMux Service.app` in that folder. An update replaces a plain command with a link. The app includes LeapMux Computer Use. On Linux, the installer puts `leapmux-computer-use` beside the commands:
 
 {{< install-command kind="install-script" >}}
 
@@ -162,12 +162,12 @@ A Homebrew package belongs to one release channel. A package with the suffix `@p
    ```
 
 3. Quit LeapMux Desktop, and remove the program:
-   - **macOS:** Move **LeapMux Desktop** to the Trash.
+   - **macOS:** Move **LeapMux Desktop** to the Trash. If you enabled Computer Use, each Worker keeps its copy of **LeapMux Computer Use** in its data directory. To remove only that copy, delete `LeapMux Computer Use.app` there. In solo mode, the default Worker directory is `~/.local/share/leapmux/solo/worker`. To revoke access, turn off [both permissions](/docs/getting-started/operating-system-permissions/#computer-use) in System Settings.
    - **Windows:** Uninstall **LeapMux Desktop** in the Windows settings.
    - **Debian and Ubuntu:** Run `sudo apt remove leapmux-desktop`.
    - **`.AppImage`:** Delete the file.
-   - **Install script:** Delete `leapmux` and `lmx` from `~/.local/bin`.
-   - **Homebrew:** Run `brew uninstall` with the name of the package.
+   - **Install script:** In `~/.local/bin`, delete `leapmux` and `lmx`. On macOS, also remove `LeapMux Service.app`. On Linux, also delete `leapmux-computer-use`.
+   - **Homebrew:** Run `brew uninstall` with the name of the package. Removing one Mac package leaves the other and their shared data in place.
 4. To delete your workspaces, conversations, and logs also, delete the data folders. You cannot undo this step.
    - **macOS and Linux:** `~/.config/leapmux`, `~/.local/share/leapmux`, `~/.local/state/leapmux`, and `~/.cache/leapmux`
    - **Windows:** `%APPDATA%\leapmux` and `%LOCALAPPDATA%\leapmux`

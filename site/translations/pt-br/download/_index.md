@@ -4,12 +4,12 @@ description: "Baixe o LeapMux Desktop para macOS, Windows ou Linux, ou instale o
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
+source_blob: 6ffc0b31fc077c673e4837e19825ae884882a39f
 ---
 
 ## Instalar a partir de um arquivo compactado {#install-from-an-archive}
 
-Um arquivo compactado contém o comando `leapmux` para um único sistema. Use-o no Windows ou quando você não puder usar o script de instalação. Na lista acima, baixe o arquivo correspondente ao seu sistema. Nos comandos abaixo, substitua `<version>`, `<os>` e `<arch>` pelas partes do nome do arquivo.
+Um arquivo compactado contém o comando `leapmux` para um único sistema. Os arquivos compactados para Linux e Windows também contêm o `leapmux-computer-use`, de que as abas de Computer precisam. Mantenha os dois programas em uma mesma pasta. Use um arquivo compactado no Windows ou quando você não puder usar o script de instalação. Na lista acima, baixe o arquivo correspondente ao seu sistema. Nos comandos abaixo, substitua `<version>`, `<os>` e `<arch>` pelas partes do nome do arquivo.
 
 {{< tabs >}}
 {{< tab name="macOS e Linux" selected=true >}}

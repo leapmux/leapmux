@@ -3,7 +3,7 @@ title: "Rodar comandos em outra máquina"
 description: "Rode um programa em outra máquina e receba a saída e o código de saída, copie arquivos nos dois sentidos e use uma máquina que você acessa só por SSH."
 type: docs
 weight: 4
-source_blob: 1093a92ce2ee59ca7da3a9cdcaecdebb64326148
+source_blob: 9ded74e9a036227c91f47bb690b9e73f801eca9f
 ---
 
 Você pode rodar um programa em cada uma das suas máquinas a partir de um único shell. Os comandos desta página não precisam de nenhuma porta aberta nem de login na outra máquina, porque usam a mesma conexão criptografada que o aplicativo. Uma máquina que roda agentes para você é chamada de Worker.
@@ -69,6 +69,7 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 - Uma cópia pode ter no máximo 2 GiB e 100.000 arquivos e pastas. As duas máquinas precisam de espaço livre para uma cópia temporária.
 - O LeapMux não copia links simbólicos. Uma pasta que contém um deles faz o comando falhar.
 - Use `-` no lugar do caminho local para ler da entrada padrão ou gravar na saída padrão.
+- Uma cópia que leva mais de alguns segundos mostra o progresso na saída de erro padrão. Passe `-q` para ocultá-lo.
 
 Para copiar código-fonte, `git push` e `git fetch` costumam ser mais simples.
 

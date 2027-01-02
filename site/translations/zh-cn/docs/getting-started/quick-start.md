@@ -3,7 +3,7 @@ title: "快速入门"
 description: "大约 5 分钟即可安装好 LeapMux，并让两个编程智能体在各自的 git worktree 中并排运行。然后审查更改并完成工作。"
 type: docs
 weight: 2
-source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
+source_blob: 7cd22b595495f380c4d64a7028e6b58a300d2914
 ---
 
 大约 5 分钟，您就可以安装好 LeapMux，并在同一个仓库中并排运行两个编程智能体。随后，您可以审查一项更改并完成工作。每个智能体都在自己的文件夹和分支中工作，因此两个智能体不会覆盖彼此的文件。
@@ -24,9 +24,9 @@ source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
 
 按照与您的操作系统对应的标签页操作。如需使用网页浏览器代替桌面应用，请按照最后一个标签页操作。
 
-LeapMux Desktop 打开时会显示启动界面。在启动界面上，保持选中 **Solo**。Solo 会在这台电脑上运行所有组成部分，并且不需要账户。
+LeapMux Desktop 打开时会显示启动界面。在启动界面上点击 **Solo**。Solo 会在这台电脑上运行所有组成部分，并且不需要账户。
 
-{{< screenshot src="launcher-view" alt="LeapMux 的第一个界面，包含 Solo 和 Distributed 卡片以及 Connect 按钮。Solo 处于选中状态。" caption="LeapMux Desktop 的启动界面" >}}
+{{< screenshot src="launcher-view" alt="LeapMux 的第一个界面，包含 Solo 和 Distributed 卡片" caption="LeapMux Desktop 的启动界面" >}}
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
@@ -34,15 +34,14 @@ LeapMux Desktop 打开时会显示启动界面。在启动界面上，保持选�
 
    {{< install-command kind="homebrew-desktop" >}}
 
-2. 打开 **LeapMux Desktop**。首次打开时，启动界面还会显示 **Full Disk Access required** 卡片。LeapMux 需要此权限才能读取主目录中的文件夹。
-3. 点击 **Open System Settings**，然后在列表中开启 **LeapMux Desktop**。LeapMux 随后会自动重新启动。
-4. 点击 **Connect**。
+2. 打开 **LeapMux Desktop**，点击 **Solo**。
+3. 如果应用请求访问权限，请点击 **Open System Settings**，然后向 **LeapMux Desktop** [授予“完全磁盘访问权限”（Full Disk Access）](/docs/getting-started/operating-system-permissions/#full-disk-access)。点击 **Launch**。应用会重启一次。
 {{< /tab >}}
 
 {{< tab name="Windows" >}}
 1. [下载适用于 Windows 的 LeapMux](/download/#windows)，然后运行 `.msi` 文件。它不需要管理员权限。
 2. 安装程序没有代码签名。如果 Windows 发出未知发布者的警告，可以先[检查该文件](/docs/getting-started/installation/#install-leapmux-desktop)。然后点击“更多信息”（More info）和“仍要运行”（Run anyway）。
-3. 从“开始”菜单（Start menu）打开 **LeapMux Desktop**，然后点击 **Connect**。
+3. 从“开始”菜单（Start menu）打开 **LeapMux Desktop**，然后点击 **Solo**。
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
@@ -53,7 +52,7 @@ LeapMux Desktop 打开时会显示启动界面。在启动界面上，保持选�
    sudo apt install ./leapmux-desktop_*.deb
    ```
 
-3. 从桌面环境的菜单中打开 **LeapMux Desktop**，然后点击 **Connect**。
+3. 从桌面环境的菜单中打开 **LeapMux Desktop**，然后点击 **Solo**。
 {{< /tab >}}
 
 {{< tab name="网页浏览器" >}}
@@ -70,7 +69,7 @@ LeapMux Desktop 打开时会显示启动界面。在启动界面上，保持选�
    如果终端找不到 `leapmux`，请运行 `~/.local/bin/leapmux up`。
 
 3. 该命令会询问 LeapMux 何时自动启动。按 Enter 键接受建议的答案：登录电脑时；在没有桌面环境的 Linux 服务器上，则是电脑启动时。
-4. 看到 `Apply this configuration? [y/N]` 时，输入 `y`。如果只按 Enter 键，LeapMux 不会启动。在 Windows 上，LeapMux 还会要求输入 Windows 账户的密码。
+4. 看到 `Apply this configuration? [y/N]` 时，输入 `y`。如果只按 Enter 键，LeapMux 不会启动。在 Windows 上，只有选择开机时启动才需要输入 Windows 账户密码。
 5. 当命令输出 `Solo started.` 时，在浏览器中打开 `http://127.0.0.1:4327`。
 6. 为账户 `solo` 输入两次新密码，然后点击 **Set Password**。
 
@@ -168,7 +167,7 @@ LeapMux 没有用于拉取请求的按钮。请先让智能体创建拉取请求
 
 - **找不到您的智能体，或者显示“No agents available”（没有可用的智能体）：**\ 检查该智能体的命令能否在新的终端窗口中运行。然后打开消息输入框下方的智能体菜单，点击列表顶部的刷新按钮。更多检查方法，请参阅[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)。
 - **没有出现分支按钮：**\ 您选择的文件夹不是 Git 仓库的顶层文件夹。选择包含 `.git` 的文件夹。
-- **在 Mac 上无法点击 Connect：**\ LeapMux 尚未获得“完全磁盘访问权限”（Full Disk Access）。重新执行 macOS 标签页的第 3 步。
+- **在 Mac 上无法点击 Launch：**\ LeapMux 尚未获得“完全磁盘访问权限”（Full Disk Access）。重新执行 macOS 标签页的第 3 步。
 - **智能体无法构建或测试您的项目：**\ 新的 worktree 只包含最后一个提交中的文件，因此没有 `node_modules` 文件夹，也没有 `.env` 文件。[准备新的 worktree](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree) 提供了一条消息，用于让智能体添加这些内容。
 
 ## 后续步骤 {#next-steps}

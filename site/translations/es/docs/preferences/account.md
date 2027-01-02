@@ -3,7 +3,7 @@ title: "Cuenta y aplicaciones conectadas"
 description: "Inicie sesión en LeapMux, añada una llave de acceso, cambie su contraseña o su correo, recupere su cuenta y controle qué aplicaciones pueden usarla."
 type: docs
 weight: 3
-source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
+source_blob: 19cfcc20e5358b8b34166ac7357fdad7e74dd366
 ---
 
 Esta página explica cómo iniciar sesión, cómo proteger y recuperar su cuenta, y cómo controlar las aplicaciones que pueden usarla.
@@ -131,6 +131,8 @@ Cuando un programa pide acceso, su Hub muestra esta página en el navegador. Com
 | `automation:write` | Crear y modificar [automatizaciones](/docs/automations/) que inician agentes y ejecutan comandos más adelante, también cuando la aplicación no está conectada. Incluye `automation:read` y `worker:exec`. |
 | `file:write` | Crear y reemplazar archivos. Incluye `file:read`. |
 | `browser:write` | Actuar en sus pestañas de navegador y tomar el control de ellas. |
+| `computer:write` | Hacer clic, escribir y controlar aplicaciones en los Workers que habilitaron [Computer Use](/docs/workspace/computer/). |
+| `computer:admin` | Cambiar los ajustes de Computer Use dentro del límite local habilitado en cada Worker. |
 | `tunnel:open` | Acceder a cualquier servicio de la red de su máquina. |
 
 Una aplicación con `account:write` puede cambiar su perfil y los ajustes de su cuenta. También puede cambiar su contraseña, pero solo cuando usted lo confirma en el navegador. Consulte [Qué no puede hacer nunca una aplicación](/docs/security/authentication/#what-an-app-can-never-do).

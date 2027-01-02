@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: 4a317fad0aa19db18c8896a0ec578f22e352d60f
+source_blob: 6da092cef73bb9a96b2b786ccc8c9face27373f1
 ---
 
 Localize em uma das tabelas o que você vê na tela e faça a verificação indicada ao lado. Em seguida, clique no sintoma para abrir a solução. Nenhuma verificação altera a sua instalação.
@@ -69,7 +69,7 @@ Faça estas verificações no computador que roda o aplicativo. A página [Resol
 | O que você vê | O que verificar primeiro |
 | --- | --- |
 | [O aplicativo não abre](/docs/troubleshooting/desktop-app/#leapmux-desktop-does-not-open) | No macOS e no Linux, inicie o aplicativo em um terminal e leia a saída dele. |
-| [Não é possível clicar em **Connect**, e o aplicativo solicita Acesso Total ao Disco](/docs/troubleshooting/desktop-app/#the-start-screen-asks-for-full-disk-access-macos) | Abra Ajustes do Sistema (System Settings) → Privacidade e Segurança (Privacy & Security) → Acesso Total ao Disco (Full Disk Access). O LeapMux Desktop está ativado? |
+| [Não é possível clicar em **Launch**, e o aplicativo solicita Acesso Total ao Disco](/docs/getting-started/operating-system-permissions/#full-disk-access) | Abra Ajustes do Sistema (System Settings) → Privacidade e Segurança (Privacy & Security) → Acesso Total ao Disco (Full Disk Access). O LeapMux Desktop está ativado? |
 | [“the data directory is in use by another instance”](/docs/troubleshooting/desktop-app/#the-start-screen-says-the-data-directory-is-in-use-by-another-instance) | `leapmux daemon solo status` |
 | [“cannot reach Hub”](/docs/troubleshooting/desktop-app/#the-start-screen-says-cannot-reach-hub) | Abra o mesmo endereço em um navegador. |
 | [O aplicativo abre com o Hub errado](/docs/troubleshooting/desktop-app/#the-app-opens-in-the-wrong-mode-or-with-the-wrong-hub) | Na página de login, leia o endereço depois de “Hub:”. |

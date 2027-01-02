@@ -3,7 +3,7 @@ title: "Tile 與浮動視窗"
 description: "並排顯示代理程式、其變更的差異與終端機：分割 tile、建立網格、讓分頁浮動在其他分頁上方，以及隱藏側邊欄。"
 type: docs
 weight: 5
-source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
+source_blob: 0dac5b3219fe75141e53f7a46a75c63f4cf389cd
 ---
 
 tile 是視窗中的一個區域，有自己的分頁列，一次顯示一個分頁。本頁說明如何將視窗劃分為多個 tile，以及如何讓分頁浮動在 tile 上方，以便同時查看多個分頁。
@@ -77,7 +77,7 @@ LeapMux 會保留每個工作空間的版面配置，並在[您的所有裝置](
 
 ## 在小型 tile 中使用啟動器 {#use-the-launcher-in-a-small-tile}
 
-按一下空白的 tile 時，該 tile 會顯示啟動器。小型 tile 沒有足夠的空間顯示表單，因此只會顯示 **Agent**、**Terminal** 與 **Browser** 按鈕。非常小的 tile，或您已開始填寫表單的 tile，則會顯示一個按鈕：**New Tab** 或 **Resume Draft**。按一下按鈕，LeapMux 就會在所有 tile 上方開啟表單。若要返回 tile，請按 `Esc`，或按一下 **Exit Full View**。
+按一下空白的 tile 時，該 tile 會顯示啟動器。小型 tile 沒有足夠的空間顯示表單，因此只會顯示 **Agent**、**Terminal**、**Browser** 與 **Computer** 按鈕。非常小的 tile，或您已開始填寫表單的 tile，則會顯示一個按鈕：**New Tab** 或 **Resume Draft**。按一下按鈕，LeapMux 就會在所有 tile 上方開啟表單。若要返回 tile，請按 `Esc`，或按一下 **Exit Full View**。
 
 若要在任何 tile 中使用大型表單，請按 `⇧⌘F` / `Ctrl+Shift+F`。
 

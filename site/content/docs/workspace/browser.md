@@ -107,7 +107,7 @@ Click Activity in a browser tab to see each action that an agent took on the pag
 {{< /tip-of-the-day >}}
 
 - **Activity** lists what agents did in this tab. It does not list your own actions.
-- **Record** records the tab until you click it again. Open **Activity** to play a recording. The recordings of one machine share 500 MB. When the space is full, LeapMux deletes old recordings, those of agents first.
+- **Record** records the tab until you click it again. When you resize the page during a recording, the recording keeps the size of its first picture, with black bars. Open **Activity** to play a recording. The recordings of one machine share 500 MB. When the space is full, LeapMux deletes old recordings, those of agents first.
 - **Downloads** appears after a page downloads a file. Choose a file to save it on your device.
 - **More** (`⋯`) saves the page as an [artifact](/docs/workspace/artifacts/): a screenshot, a report with screenshots in three sizes, or a diagnostic report. The diagnostic report holds a screenshot, the console errors, the requests, and the activity.
 
@@ -171,7 +171,7 @@ When you open the tab again, or click **Start Again** in it, LeapMux loads the l
 
 ## If something goes wrong
 
-- **“This Worker cannot run a browser”:** The tab shows the reason. When one command solves the problem, the tab shows that command too. Run it on the machine of the browser, then click **Check Again**. See [Browser Support on a Worker](/docs/self-hosting/worker-browser/).
+- **“This Worker cannot run a browser”:** The tab shows the reason. When one command solves the problem, the tab shows that command too. Click **Run in Terminal** to run it on that Worker, or click **Copy** to run it yourself. The terminal opens in a floating window beside the tab, and the tab checks again automatically when the command finishes. On a phone, the terminal opens in the same tile and the tab checks again when you return. See [Browser Support on a Worker](/docs/self-hosting/worker-browser/).
 - **The picture of the page does not change any more:** Choose **More** (`⋯`) → **Reload Session** to connect the tab to the browser again.
 - **The page crashed:** LeapMux opens the page again. If it crashes again before it loads, open a new page with **Pages** → **New Page**.
 - **“at most 16 browser tabs run at once on this Worker”:** Close browser tabs that you do not need. A tab whose browser stopped also counts until you close it.

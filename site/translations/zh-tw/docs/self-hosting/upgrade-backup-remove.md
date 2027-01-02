@@ -3,7 +3,7 @@ title: "升級、備份與移除"
 description: "備份與還原 LeapMux Hub 及其 Worker、依正確順序安裝新版本、回到舊版本，以及完全移除執行個體。"
 type: docs
 weight: 12
-source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
+source_blob: 26b3275ae658f611a57df798ec4ff713f0c7e036
 ---
 
 本頁說明如何備份 Hub 的資料、如何安裝新版本，以及如何從伺服器移除 LeapMux。若是在您自己的電腦上使用 LeapMux，請參閱安裝頁面中的[更新](/docs/getting-started/installation/#update)與[移除](/docs/getting-started/installation/#remove)。
@@ -56,6 +56,8 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 ```
 
 請保護這兩個檔案。持有 `credentials.json` 的人可以冒用此 Worker 的身分，而 `worker.db` 並未加密。您的儲存庫與代理程式的登入資訊不在此備份中。
+
+在 macOS 上，備份 Worker 時可以略過 `LeapMux Computer Use.app`。Worker 啟動附屬應用程式時會從 LeapMux Desktop 複製該應用程式。刪除資料目錄會移除這份副本，但會保留 [macOS 權限](/docs/workspace/computer-setup/#permissions-for-macos)。
 
 有些 Worker 會將這些檔案存放在其他目錄：
 
@@ -244,7 +246,7 @@ docker run --rm --user root \
    隨電腦啟動的服務在此步驟需要 `sudo`。如果該帳號沒有此權限，請先使用其他帳號執行 `sudo usermod -aG sudo leapmux`。然後以 Hub 的帳號重新登入，因為既有的登入工作階段會維持原本的權限。
 
 4. 刪除資料目錄與狀態目錄。預設為 `~/.local/share/leapmux/<mode>` 與 `~/.local/state/leapmux/<mode>`。如果您選擇了其他資料目錄，狀態目錄則是步驟 1 的路徑中 `logs/` 的上層目錄。
-5. 如果沒有其他執行個體使用下列項目，請刪除 `~/.config/leapmux` 中的設定檔、`~/.cache/leapmux` 中的下載檔案，以及程式：`sudo rm /usr/local/bin/leapmux /usr/local/bin/lmx`。
+5. 如果沒有其他執行個體使用下列項目，請刪除 `~/.config/leapmux` 中的設定檔、`~/.cache/leapmux` 中的下載檔案，以及程式：`sudo rm -f /usr/local/bin/leapmux /usr/local/bin/lmx /usr/local/bin/leapmux-computer-use`。
 
 對於容器，請執行 `docker rm -f leapmux-hub`，然後執行 `docker volume rm leapmux-hub` 以刪除資料。
 

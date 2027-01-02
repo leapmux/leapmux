@@ -3,7 +3,7 @@ title: "신뢰 모델"
 description: "LeapMux Hub가 볼 수 있는 것과 볼 수 없는 것, 암호화가 장악된 Hub로부터 사용자를 보호하지 못하는 이유, 에이전트와 탭과 SSH 컴퓨터가 접근할 수 있는 범위를 설명합니다."
 type: docs
 weight: 1
-source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
+source_blob: e296ddcfcc2ba4b60bb1c0dfb629d849deed47c9
 ---
 
 이 페이지에서는 Hub가 볼 수 있는 것, 암호화가 막아 주지 못하는 것, 에이전트가 접근할 수 있는 범위를 설명합니다. Hub는 앱과 컴퓨터 사이에 있는 서버입니다. LeapMux 홈페이지에서는 Hub를 릴레이 서버라고 부릅니다.
@@ -92,6 +92,8 @@ Worker마다 자체 키가 있습니다. 앱은 처음 연결할 때 그 키를 
 - **Hub가 장악된 경우:** Hub는 다른 키가 없어도 실제 Worker에서 여전히 사용자의 권한으로 작업할 수 있습니다.
 
 ## 에이전트가 접근할 수 있는 범위 {#what-an-agent-can-reach}
+
+[운영 체제 권한](/docs/getting-started/operating-system-permissions/)은 에이전트를 실행하는 프로그램에 적용됩니다. macOS에서는 셸이나 에이전트가 자신을 시작한 프로그램의 전체 디스크 접근 권한(Full Disk Access)을 상속받을 수 있습니다.
 
 에이전트는 Worker 컴퓨터에서 실행되는 프로그램입니다. Worker의 운영체제 계정으로 실행됩니다.
 

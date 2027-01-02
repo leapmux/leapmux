@@ -3,7 +3,7 @@ title: "在側邊聊天中提問"
 description: "在不影響對話的情況下向程式開發代理程式提問，查看其得出回答的過程，選擇回答問題的模型，並再次找到該問題。"
 type: docs
 weight: 3
-source_blob: a8b4bbf62fb921032de169c82753226e6236572c
+source_blob: 0cbd64a3e666defed2f9c306cb95d4288f0ae576
 ---
 
 側邊聊天可以回答問題，而不會變更對話。代理程式會繼續目前的回合，您的問題與回答都不會進入代理程式的對話記錄或輸入佇列。
@@ -17,6 +17,8 @@ source_blob: a8b4bbf62fb921032de169c82753226e6236572c
 {{< screenshot src="side-chat-selection" alt="代理程式的回答中有一段選取的文字。其上方小型工具列中最後一個按鈕的標籤顯示 Ask in Side Chat 與代理程式的名稱。" >}}
 
 若要不選取任何內容，直接針對代理程式的工作提問，請在該代理程式的 composer 中輸入 `/btw <question>` 並傳送，或按一下 composer 下方的 **/btw**。此時，卡片會在 composer 上方開啟。訊息的選單、工作階段目標的選單，以及[所選頁面元素](/docs/workspace/browser/#ask-about-an-element)的方塊也提供 **Ask in Side Chat…**。
+
+在[電腦分頁](/docs/workspace/computer/#ask-about-an-element)中，使用 **Point & Ask** 按一下元素或選取區域。按一下 **Ask in Side Chat…**，即可在所選元素或區域旁開啟卡片。除了您的備註，卡片還會顯示元素的說明，或從所選區域辨識出的文字。側邊聊天不會收到圖片。即使代理程式擁有控制權，側邊聊天也無法取得控制權、擷取螢幕畫面或錄製桌面。
 
 {{< screenshot src="side-chat" alt="代理程式正在工作，其 composer 上方有一個側邊聊天，顯示問題、回答，以及用來複製回答與將回答貼到聊天中的按鈕。" >}}
 

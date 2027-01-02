@@ -3,7 +3,7 @@ title: "サービスとして実行する"
 description: "macOS、Linux、WindowsでLeapMuxをバックグラウンドで実行する方法です。ログイン時またはシステム起動時の自動起動、状態とログの確認、設定の変更、データの移動を扱います。"
 type: docs
 weight: 3
-source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
+source_blob: 2b4cc366d328ac6bdc740b5f65fffc40d9007e1c
 ---
 
 `leapmux daemon <mode> start`は、LeapMuxをオペレーティングシステムのバックグラウンドサービスとしてインストールし、起動します。その後はターミナルを閉じても、LeapMuxは動作し続けます。このページでは、このサービスを起動、確認、変更、移動する方法を説明します。
@@ -14,6 +14,12 @@ source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
 
 {{< callout type="warning" >}}
 `leapmux`の前に`sudo`を付けないでください。また、`root`で作業しないでください。サービスは、それを起動したアカウントで動作します。`root`で起動すると、すべてのエージェントとターミナルが、マシンに対するすべての権限を持ちます。必要な手順では、LeapMux自身が`sudo`を呼び出します。
+{{< /callout >}}
+
+{{< callout type="warning" >}}
+システム起動時の自動起動を承認すると、Windowsは選択したアカウントに「サービスとしてログオン」（**Log on as a service**）の権利を付与します。サービスを削除した後も、この権利はアカウントに残ります。
+
+ほかの人のためにシステム起動時の自動起動を承認すると、Windowsはセットアップ中に、その人のLeapMuxをすべての管理者権限で実行します。その人と、その人が使うLeapMuxの両方を信頼できる場合に限り、リクエストを承認してください。
 {{< /callout >}}
 
 1. コードまたはHubを所有するアカウントでログインします。
@@ -65,7 +71,17 @@ leapmux daemon hub start --startup=boot
 
 ログイン時の自動起動を選んだ場合、画面をロックしたり、リモートデスクトップを切断したりしても、LeapMuxは停止しません。
 
-Windowsでは、LeapMuxがWindowsアカウントのパスワードの入力を求めます。LeapMuxをバックグラウンドで起動するために、Windowsがパスワードを必要とするためです。LeapMuxはパスワードをWindowsに渡すだけで、保存しません。Windowsが管理者権限を求める場合もあります。
+Windowsでログイン時の自動起動を選択すると、LeapMuxはログイン中のセッションで動作し、そのセッションからログアウトすると停止します。パスワードも管理者の承認も必要ありません。システム起動時の自動起動には、Windowsアカウントのパスワードと管理者の承認が必要です。LeapMuxはパスワードをWindowsに渡すだけで、保存しません。
+
+### サービスの権限 {#permissions-for-a-service}
+
+Macでは、ログイン時にSoloモードを起動するプログラムを1つだけ選択してください。macOSがLeapMux Desktopを再び開き、サービスも起動する場合、同じデータディレクトリを使えるのはどちらか一方だけです。
+
+macOSでは、`worker`、`solo`、`dev`で`enable`または`start`を実行すると、[フルディスクアクセス（Full Disk Access）とComputer Useの設定](/docs/getting-started/operating-system-permissions/#macos)を案内するメッセージが表示されます。Computer Useの設定は任意です。macOSはログイン前に確認画面を表示できません。エージェントが保護されたファイルを使う場合は、システム起動時の自動起動を使う前に、**LeapMux Service**にフルディスクアクセスを許可してください。LeapMuxがSSH経由でコピーするWorkerのような単体の実行ファイルは、更新によってパスが変わるとアクセス権を失うことがあります。
+
+現在求められている権限だけをスキップするには、コマンドが入力を待っている間に`Enter`を押してください。サービスは、すでに持っている権限で引き続き動作します。`--yes`を指定した場合、SSH経由の場合、またはターミナルを使わない場合は、権限の設定画面は開きません。不足している権限を確認するには、`leapmux daemon worker status`を実行してください。`worker`は使用中のモードに置き換えてください。
+
+Computer Useをオンにするかどうかを尋ねられたときに断ると、LeapMuxが再度確認することはありません。オンにするには、[ローカルでコマンドを実行](/docs/workspace/computer-setup/#turn-computer-use-on)してください。WindowsでComputer Useを使うには、ログイン時の自動起動を選択してください。システム起動時の自動起動では、デスクトップを制御できません。[Windowsの権限](/docs/getting-started/operating-system-permissions/#windows)を参照してください。
 
 ## 日常的に使うコマンド {#everyday-commands}
 
@@ -163,7 +179,7 @@ LeapMuxは起動のたびにファイルを読み取るため、後で変更し�
 leapmux daemon worker start --startup=boot --yes
 ```
 
-- `--yes`は、サービスのインストールを承認します。`sudo`やWindowsにパスワードを渡すことはありません。パスワードは、`ssh -t`などを使って、人が入力する必要があります。
+- `--yes`は、サービスのインストールを承認します。`sudo`やWindowsのシステム起動時の自動起動に必要なパスワードを渡すことはできません。パスワードは、`ssh -t`などを使って、人が入力する必要があります。
 - `--timeout`は、コマンドが待機する時間を変更します。デフォルトは、`start`が1分、`stop`が3分、`restart`が4分、`status`が3秒です。この時間を過ぎても、LeapMuxが起動または停止の処理を続けている場合があります。もう一度試す前に、`status`を実行してください。
 - シャットダウンに3分を超える時間がかかると、オペレーティングシステムがLeapMuxを強制終了します。
 

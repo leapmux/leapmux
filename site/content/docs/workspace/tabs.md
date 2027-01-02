@@ -16,6 +16,7 @@ Tabs sit in tiles. A tile is a rectangular area of the window with its own tab b
 | Agent | [A conversation with a coding agent](/docs/agents/chat/) |
 | Terminal | [A shell](/docs/workspace/terminals/) |
 | Browser | [A live web page that you and your agents use](/docs/workspace/browser/) |
+| Computer | [A desktop that you and your agents use](/docs/workspace/computer/) |
 | File | [A file or its Git diff, read-only](/docs/workspace/files-and-diffs/) |
 | Image | An image from the answer of an agent |
 | Artifact | [One version of a report, a diagram, or a file](/docs/workspace/artifacts/) |
@@ -124,13 +125,13 @@ Middle-click a tab or press [[cmd:app.closeActiveTab]] to close it. LeapMux asks
 
 Click **×** on the tab, or middle-click it. You can also press `⌘W` / `Ctrl+W`, but a web browser can use this key to close its own page.
 
-When the tab closes, its agent or its shell stops. Your files stay on disk.
+When the tab closes, its agent or its shell stops. Your files stay on disk. The virtual desktop of a Computer tab ends with its tab. Its applications end too, and you lose their unsaved work.
 
 LeapMux asks you first in these cases:
 
 | Dialog | When it opens |
 | --- | --- |
-| **Close Tab** | The agent still works, or the terminal still runs a program. |
+| **Close Tab** | The agent still works, or the terminal still runs a program. Or a Computer tab has a virtual desktop or a recording. |
 | **Close Last Tab** | The tab is the last one of a worktree, or of a branch with work that you can lose. See [Close the last tab of a checkout](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
 | **Close Tabs** | The tab has [child tabs](/docs/workspace/open-a-tab/#open-a-child-tab), or you close a tile that has tabs. |
 

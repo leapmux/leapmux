@@ -4,7 +4,7 @@ description: "Erfahren Sie, was jede Einstellung unter Preferences in LeapMux be
 type: docs
 weight: 1
 llms_full: false
-source_blob: 6c625752dfac36549475bc8ef8923523f3009366
+source_blob: d190881af9ae5bc51b4157605944137067cecacd
 ---
 
 Unter **Preferences** finden Sie alle persönlichen Einstellungen von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -132,6 +132,7 @@ Jede Zeile bietet eine optionale Auswahl für Agent und Modell, ein optionales A
 
 - Klappen Sie einen Rechner auf, der online ist, um seine installierten Agents zu prüfen, oder klicken Sie auf **Check All**, um jeden Rechner zu prüfen, der online ist.
 - Jede Agent-Zeile zeigt Bereitschaftsstatus, Version, Shell-Alias oder Pfade zu ausführbaren Dateien, Anmeldestatus, relevante Umgebungsvariablen, verfügbare Modelle und einen Hinweis, wenn etwas den Agent blockiert.
+- Wenn Sie sich bei einem Agent anmelden müssen, klicken Sie neben seinem Befehl auf **Run in Terminal**, um das Programm auf diesem Worker zu öffnen. Das Terminal öffnet sich in einem schwebenden Fenster neben den Einstellungen, und der Status wird automatisch erneut geprüft, sobald der Befehl beendet ist.
 - Klicken Sie bei einem Rechner oder bei einem einzelnen Agent auf **Check Again**, um die Prüfung erneut auszuführen, oder auf **Copy Report**, um einen bereinigten Bericht ohne den Namen des Rechners zu kopieren.
 
 Eine Prüfung startet das Programm jedes Agents und beendet es wieder, ohne eine Nachricht an ein Modell zu senden. Eine Prüfung von Hermes kann sein Gateway starten, das danach weiterläuft.
@@ -178,6 +179,8 @@ Wenn Sie **Review…** wählen oder das Schließen des Banners bestätigen, vers
 
 Wenn Sie die Erinnerungen deaktiviert haben, aktivieren Sie **Show setup reminders** wieder, um sie erneut zu erhalten.
 
+Klappen Sie einen verbundenen Worker auf und klicken Sie neben `leapmux setup` auf **Run in Terminal**, um die Änderungen auf diesem Rechner zu prüfen. Das Terminal öffnet sich in einem schwebenden Fenster neben den Einstellungen, und der Status wird automatisch erneut geprüft, sobald der Befehl beendet ist.
+
 Ein Punkt neben **Developer Tools** bedeutet, dass auf einem Rechner etwas repariert werden muss. Öffnen Sie die Kategorie, um zu sehen, worum es geht. Die Seite [Entwicklertools einrichten](/docs/cli/developer-tools/) erklärt die Einrichtung und die Reparaturen.
 
 ## Terminal {#terminal}
@@ -223,7 +226,7 @@ Ein Worker ist das Programm, das Ihre Agents und Terminals auf einem Rechner aus
 
 1. Öffnen Sie **Preferences → Desktop**.
 2. Schalten Sie **Run local Worker on this device** ein. LeapMux kann Sie vorher auffordern, [Ihre Identität nachzuweisen](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
-3. Klicken Sie unter macOS auf **Open Settings**, wenn LeapMux um Festplattenvollzugriff (Full Disk Access) bittet, und gewähren Sie ihn. LeapMux benötigt ihn, um geschützte Ordner zu lesen. Beenden Sie dann LeapMux Desktop und öffnen Sie es wieder.
+3. Wenn der lokale Worker unter macOS Zugriff auf geschützte Ordner braucht, klicken Sie auf **Open Settings** und gewähren Sie **LeapMux Desktop** den [Festplattenvollzugriff (Full Disk Access)](/docs/getting-started/operating-system-permissions/#full-disk-access). Beenden Sie dann LeapMux Desktop und öffnen Sie die App erneut.
 
 Der Status neben dem Schalter zeigt an, wenn der Worker verbunden ist. Dieser Computer erscheint dann im Abschnitt **Workers** der Seitenleiste.
 

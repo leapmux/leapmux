@@ -3,7 +3,7 @@ title: "Tiles e janelas flutuantes"
 description: "Coloque um agente, o diff dele e um terminal lado a lado: divida um tile, crie uma grade, deixe uma aba flutuar acima das outras e oculte as barras laterais."
 type: docs
 weight: 5
-source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
+source_blob: 0dac5b3219fe75141e53f7a46a75c63f4cf389cd
 ---
 
 Um tile é uma área da janela com a própria barra de abas e mostra uma aba por vez. Esta página mostra como dividir a janela em vários tiles e como deixar uma aba flutuar acima deles, para que você veja várias abas ao mesmo tempo.
@@ -77,7 +77,7 @@ Quando você move a última aba para fora de uma janela com um único tile, o Le
 
 ## Usar o launcher em um tile pequeno {#use-the-launcher-in-a-small-tile}
 
-Um tile vazio mostra o launcher quando você clica nele. Um tile pequeno não tem espaço para o formulário, portanto mostra somente os botões **Agent**, **Terminal** e **Browser**. Um tile muito pequeno, ou um tile cujo formulário você já começou a preencher, mostra um único botão: **New Tab** ou **Resume Draft**. Clique em um botão, e o LeapMux abre o formulário sobre todos os tiles. Para voltar ao tile, pressione `Esc` ou clique em **Exit Full View**.
+Um tile vazio mostra o launcher quando você clica nele. Um tile pequeno não tem espaço para o formulário, portanto mostra somente os botões **Agent**, **Terminal**, **Browser** e **Computer**. Um tile muito pequeno, ou um tile cujo formulário você já começou a preencher, mostra um único botão: **New Tab** ou **Resume Draft**. Clique em um botão, e o LeapMux abre o formulário sobre todos os tiles. Para voltar ao tile, pressione `Esc` ou clique em **Exit Full View**.
 
 Para usar o formulário grande em qualquer tile, pressione `⇧⌘F` / `Ctrl+Shift+F`.
 

@@ -3,7 +3,7 @@ title: "Was stoppt und was weiterläuft"
 description: "Was mit Agents, Terminals und wartenden Nachrichten beim Schließen des Fensters, Beenden, Ruhezustand und Abmelden geschieht, und wie Agents weiterlaufen."
 type: docs
 weight: 1
-source_blob: e28a53127dcf0e34725f9bca6a86081b072c9f51
+source_blob: 7b8598cad9b05c01810ba0322e901c4f21224ac8
 ---
 
 Diese Seite beschreibt, welche Aktionen Ihre Agents und Terminals stoppen, was danach wiederhergestellt wird und wie Sie dafür sorgen, dass sie weiterlaufen.
@@ -114,6 +114,7 @@ In diesen Fällen hält LeapMux den Computer wach:
 
 - **Ein Agent arbeitet:** während eines Durchgangs und solange ein Subagent oder ein Hintergrundbefehl des Agents läuft. Das gilt auch für einen langen Build, der nichts ausgibt.
 - **Ein Terminal ist aktiv:** während ein Programm darin etwas ausgibt oder während Sie tippen.
+- **Jemand verwendet den Desktop des Computers:** während ein Betrachter ihn in einem [Computer-Tab](/docs/workspace/computer/) auf dem Bildschirm hat, während Sie ihn aufzeichnen oder während ein Agent darauf handelt.
 
 Etwa eine Minute nach dem Ende dieser Arbeit kann der Computer wieder in den Ruhezustand wechseln.
 

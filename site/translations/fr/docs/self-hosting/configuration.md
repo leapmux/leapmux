@@ -3,7 +3,7 @@ title: "Configuration"
 description: "Définissez les options d’un Hub ou d’un Worker LeapMux : priorité des valeurs, adresses d’écoute, proxys de confiance, base de données et limites."
 type: docs
 weight: 5
-source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
+source_blob: 8ca55e31618f440387447d85ec989b11df88478f
 ---
 
 Ce guide indique où définir une option d’un Hub ou d’un Worker, et quelle valeur l’emporte lorsque vous la définissez à deux endroits. Il vous aide ensuite à choisir les adresses, la base de données et les limites d’un Hub. La page [Référence de configuration](/docs/self-hosting/configuration-reference/) répertorie toutes les options.
@@ -206,7 +206,7 @@ La page [Référence de configuration](/docs/self-hosting/configuration-referenc
 
 Le paramètre `limits` protège le Hub contre un utilisateur qui ouvrirait trop d’éléments. La plupart des équipes n’atteignent jamais les valeurs par défaut.
 
-- **`max_connections_per_user`** a la valeur `32`. Une fenêtre ouverte de l’application web utilise deux connexions, quel que soit le nombre de Workers. La valeur par défaut suffit donc pour 16 fenêtres. Les commandes `leapmux` en cours d’exécution et les tunnels comptent aussi. Lorsqu’un utilisateur atteint la limite, le Hub refuse la connexion suivante et conserve celles qui sont ouvertes.
+- **`max_connections_per_user`** a la valeur `32`. Une fenêtre ouverte de l’application web utilise deux connexions, quel que soit le nombre de Workers. La valeur par défaut suffit donc pour 16 fenêtres. Les commandes `leapmux` en cours d’exécution et les tunnels comptent aussi. Une fenêtre qui affiche un onglet de navigateur ou un onglet Computer ouvre une connexion de plus pour la vidéo. Le Hub compte ces connexions séparément, avec la même limite. Lorsqu’un utilisateur atteint une limite, le Hub refuse la connexion suivante de ce type et conserve celles qui sont ouvertes.
 - **`max_workers_per_user`** a la valeur `64`. Une machine à laquelle LeapMux se connecte via SSH compte aussi. Un utilisateur qui a atteint la limite ne peut pas ajouter d’autre machine.
 
 Cette commande autorise 64 connexions. La valeur `0` désactive une limite.

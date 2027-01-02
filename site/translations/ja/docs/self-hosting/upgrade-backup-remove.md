@@ -3,7 +3,7 @@ title: "アップグレード、バックアップ、削除"
 description: "LeapMux HubとWorkerのバックアップと復元、正しい順序での新しいバージョンのインストール、古いバージョンへの戻し方、インスタンスの完全な削除について説明します。"
 type: docs
 weight: 12
-source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
+source_blob: 26b3275ae658f611a57df798ec4ff713f0c7e036
 ---
 
 このページでは、Hubのデータを保存する方法、新しいバージョンをインストールする方法、サーバーからLeapMuxを削除する方法を説明します。自分のコンピューターで使うLeapMuxについては、インストールページの「[更新する](/docs/getting-started/installation/#update)」と「[削除する](/docs/getting-started/installation/#remove)」を参照してください。
@@ -56,6 +56,8 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 ```
 
 両方のファイルを保護してください。`credentials.json`を持つ人は、このWorkerになりすませます。`worker.db`は暗号化されていません。リポジトリと、エージェントのサインイン情報は、このバックアップに含まれません。
+
+macOSでは、Workerのバックアップから`LeapMux Computer Use.app`を除外できます。Workerはコンパニオンアプリを起動するときに、LeapMux Desktopからコピーします。データディレクトリを削除するとコピーも削除されますが、[macOSの権限](/docs/workspace/computer-setup/#permissions-for-macos)はそのまま残ります。
 
 一部のWorkerは、これらのファイルを別のディレクトリに保存します。
 
@@ -244,7 +246,7 @@ docker run --rm --user root \
    コンピューターとともに起動するサービスの場合、この手順には`sudo`が必要です。アカウントにこの権限がない場合は、先に別のアカウントで`sudo usermod -aG sudo leapmux`を実行します。ログイン中は古い権限のままなので、その後、Hubのアカウントでログインし直します。
 
 4. データディレクトリと状態ディレクトリを削除します。デフォルトでは、`~/.local/share/leapmux/<mode>`と`~/.local/state/leapmux/<mode>`です。別のデータディレクトリを選んだ場合、状態ディレクトリは、手順1のパスで`logs/`の上にあるディレクトリです。
-5. ほかのインスタンスが使っていない場合は、`~/.config/leapmux`の設定ファイル、`~/.cache/leapmux`のダウンロードファイル、プログラムを削除します。プログラムを削除するコマンドは、`sudo rm /usr/local/bin/leapmux /usr/local/bin/lmx`です。
+5. ほかのインスタンスが使っていない場合は、`~/.config/leapmux`の設定ファイル、`~/.cache/leapmux`のダウンロードファイル、プログラムを削除します。プログラムを削除するコマンドは、`sudo rm -f /usr/local/bin/leapmux /usr/local/bin/lmx /usr/local/bin/leapmux-computer-use`です。
 
 コンテナーの場合は、`docker rm -f leapmux-hub`を実行します。続けて`docker volume rm leapmux-hub`を実行すると、データが削除されます。
 

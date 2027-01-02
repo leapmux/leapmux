@@ -3,7 +3,7 @@ title: "Navegador en un Worker"
 description: "Prepare una máquina para las pestañas de navegador: qué navegador ejecuta un Worker, qué necesita cada plataforma, a qué accede una página y qué límites hay."
 type: docs
 weight: 8
-source_blob: ecab471f82766016e467c9932828294907c8de81
+source_blob: 360ed08422231d592e1cd8270ea38cab47bfef9c
 ---
 
 Una [pestaña de navegador](/docs/workspace/browser/) necesita un navegador en su Worker. El Worker descarga uno cuando alguien abre la primera pestaña de navegador, por lo que en macOS y en Windows (x64) usted no tiene que hacer nada. En Linux, el navegador necesita además bibliotecas del sistema, y un contenedor necesita una imagen con navegador. Esta página muestra cómo preparar una máquina de este tipo, a qué puede acceder una página y cómo establecer límites.
@@ -15,7 +15,7 @@ El Worker ejecuta uno de estos navegadores:
 1. El navegador que usted define con `--browser-executable <path>`.
 2. De lo contrario, una versión fija de Chrome for Testing. El Worker la descarga (unos 200 MB), la compara con una suma de comprobación SHA-256 conocida y la guarda en `~/.cache/leapmux/browser/chrome/`. En Windows, el directorio es `%LOCALAPPDATA%\leapmux\cache\browser\chrome`.
 
-El Worker nunca ejecuta un Chrome, Chromium o Edge que encuentre en la máquina. Chrome for Testing es una aplicación independiente, y las políticas que su organización define para Chrome no se le aplican.
+El Worker nunca elige automáticamente una versión instalada de Chrome, Chromium o Edge. Chrome for Testing es una aplicación independiente, y las políticas que su organización define para Chrome no se le aplican.
 
 ## Preparar la máquina {#prepare-the-machine}
 
@@ -28,39 +28,52 @@ El Worker nunca ejecuta un Chrome, Chromium o Edge que encuentre en la máquina.
 | Un contenedor | Use una imagen `-browser`; consulte [Contenedores](#containers) |
 | Cualquier otra plataforma | Instale Chromium o Chrome y después defina `--browser-executable <path>` |
 
-En Debian y Ubuntu, ejecute estos comandos en la máquina del Worker, con el usuario que ejecuta el Worker:
+En Debian y Ubuntu, abra una terminal en la máquina del Worker con la cuenta que ejecuta el Worker. Ejecute este comando para descargar Chrome for Testing, instalar las bibliotecas que faltan, configurar el sandbox y comprobar que el navegador se inicia.
 
-1. Descargue ahora el navegador, porque el paso siguiente lee su lista de bibliotecas.
+```sh
+leapmux daemon worker browser setup
+```
 
-   ```sh
-   leapmux daemon worker browser install
-   ```
+Cuando la pestaña de navegador muestre un comando de configuración, haga clic en **Run in Terminal** para ejecutarlo en el Worker, o haga clic en **Copy** para ejecutarlo usted mismo. La terminal se abre en una ventana flotante junto a la pestaña y la pestaña repite la comprobación automáticamente cuando termina el comando. En un teléfono, la terminal se abre en el mismo tile y la pestaña vuelve a comprobar el estado al regresar a ella.
 
-2. Instale las bibliotecas que necesita. Este comando requiere `sudo`.
+Revise los cambios en el sistema antes de responder **Yes**. Si rechaza los cambios o no usa una terminal, el programa de configuración muestra los comandos que debe ejecutar. Repita la configuración para comprobar el resultado. Si la comprobación tiene éxito, aparece la versión del navegador.
 
-   ```sh
-   sudo apt-get install --no-install-recommends $(leapmux daemon worker browser deps)
-   ```
-
-3. Inicie el navegador una vez, igual que lo hace el Worker. El comando muestra la versión del navegador, o el motivo por el que no puede iniciarse.
-
-   ```sh
-   leapmux daemon worker browser check
-   ```
-
-4. Si la comprobación informa de un problema con el sandbox, continúe con la sección siguiente.
-
-Si instala el navegador en otro directorio con `install --dir <path>`, indique también en `--browser-executable` la ruta que muestra el comando. El Worker no encuentra allí el navegador por sí solo.
+Si usó `browser install --dir <path>`, indique el mismo directorio en `browser setup --dir`. Asigne a `--browser-executable` la ruta del ejecutable que muestra el programa de configuración. Sin `--dir`, el programa comprueba el navegador que haya configurado de forma explícita sin reemplazarlo.
 
 ### El sandbox en Ubuntu 23.10 y versiones posteriores {#the-sandbox-on-ubuntu-2310-and-later}
 
-Un navegador ejecuta cada página en un sandbox (entorno aislado), para que una página maliciosa no pueda acceder al resto de la máquina. Ubuntu 23.10 y las versiones posteriores bloquean este sandbox para un navegador que no procede de un paquete (`kernel.apparmor_restrict_unprivileged_userns=1`). En ese caso, el navegador no se inicia.
+Ubuntu puede restringir los espacios de nombres de usuario que Chrome necesita para su sandbox. En los sistemas con esta restricción, el paquete `.deb` de LeapMux Desktop instala el perfil predeterminado de AppArmor. Para otras instalaciones o si usa una caché personalizada, ejecute `leapmux daemon worker browser setup` en la máquina del Worker.
 
-Permita el sandbox con un perfil de AppArmor para el navegador. La guía de Chromium, [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md), describe el perfil. La ruta del navegador contiene su versión, así que escriba el perfil para todas las versiones que están dentro de `~/.cache/leapmux/browser/chrome/`.
+El perfil permite que Chrome for Testing cree espacios de nombres de usuario. Cualquier otro programa del directorio del navegador de LeapMux también puede crearlos si su ruta coincide con el patrón del perfil. Consulte [Pestañas de navegador en Ubuntu](/docs/getting-started/operating-system-permissions/#browser-tabs-on-ubuntu) para ver los comandos que eliminan el perfil y qué ocurre al eliminar el paquete `.deb`.
+
+### Otras formas de ejecutar el navegador {#other-ways-to-run-the-browser}
+
+**Pruebe primero con una versión de Google Chrome o Chromium que ya tenga instalada.** Así, el sandbox sigue activado. LeapMux prueba una versión específica de Chrome for Testing. La versión que tiene instalada puede ser distinta. LeapMux necesita Chrome o Chromium, así que Firefox no funciona. No hemos probado el paquete snap de Chromium.
+
+1. Localice el ejecutable en la máquina del Worker. En Ubuntu 24.04 y 26.04, recomendamos instalar Google Chrome desde su paquete. El sandbox funciona sin el perfil de AppArmor de LeapMux.
+2. Añada la ruta al archivo de configuración que indica la tabla siguiente. Por ejemplo, use `browser_executable: /opt/google/chrome/chrome`.
+3. Reinicie LeapMux como indica la tabla y vuelva a abrir la pestaña de navegador.
+
+**Sin el sandbox**
 
 {{< callout type="warning" >}}
-**No desactive el sandbox para ahorrarse este trabajo.** Sin el sandbox, una página maliciosa puede aprovechar un error del navegador para ejecutar comandos con el usuario del Worker. Así, puede leer el código y las credenciales de ese usuario. Use `--browser-no-sandbox` solo en un contenedor, o donde el sandbox no pueda ejecutarse.
+Sin el sandbox, una página maliciosa puede aprovechar un error del navegador para ejecutar comandos con la cuenta del Worker. Así puede leer el código y las credenciales de esa cuenta. Desactive el sandbox solo en un contenedor o donde el sandbox no pueda ejecutarse.
 {{< /callout >}}
+
+Añada `browser_no_sandbox: true` al archivo que corresponda a su instalación. Para un contenedor, use en su lugar la variable de entorno.
+
+| Tipo de instalación | Archivo de configuración o variable de entorno | Cómo reiniciar |
+| --- | --- | --- |
+| Servicio del Worker | `~/.config/leapmux/worker/worker.yaml` | Ejecute `leapmux daemon worker restart`. |
+| Servicio en modo Solo iniciado con `leapmux up` | `~/.config/leapmux/solo/solo.yaml` | Ejecute `leapmux daemon solo restart`. |
+| LeapMux Desktop en modo Solo | `~/.config/leapmux/solo/solo.yaml` | En el menú del icono de la bandeja o de la barra de menús, seleccione **Quit LeapMux** y vuelva a abrir LeapMux Desktop. Si cierra la ventana, el Worker puede seguir en ejecución. |
+| Contenedor | `LEAPMUX_WORKER_BROWSER_NO_SANDBOX=true` para un Worker o `LEAPMUX_HUB_BROWSER_NO_SANDBOX=true` para el modo Solo | Vuelva a crear el contenedor con la nueva variable. |
+
+En Windows, sustituya `~/.config` por `%APPDATA%`. Para usar rutas personalizadas, consulte [Configuración](/docs/self-hosting/configuration/).
+
+Para un servicio, puede omitir el archivo y ejecutar `leapmux daemon worker restart --browser-no-sandbox` o `leapmux daemon solo restart --browser-no-sandbox`. El servicio guarda la opción, que tiene prioridad sobre el archivo. Para volver a activar el sandbox, reinicie el servicio con `--browser-no-sandbox=false`.
+
+El Worker local de LeapMux Desktop en modo Distributed no dispone de ninguno de los dos ajustes. En Ubuntu, ejecute `leapmux daemon worker browser setup` en esta máquina y vuelva a la pestaña de navegador.
 
 ### Contenedores {#containers}
 
@@ -133,13 +146,13 @@ En Linux y Windows, el navegador no tiene ventana, sea cual sea el valor. En un 
 
 Una pestaña de navegador muestra **This Worker cannot run a browser** (este Worker no puede ejecutar un navegador) junto con el motivo. Los motivos más frecuentes son:
 
-- **“Chrome for Testing needs libraries that this system lacks”:** Ejecute el comando que aparece en la pestaña, o el paso 2 de [Preparar la máquina](#prepare-the-machine).
+- **“Chrome for Testing needs libraries that this system lacks”:** Ejecute el comando que aparece en la pestaña, o siga las instrucciones de [Preparar la máquina](#prepare-the-machine).
 - **Un texto sobre AppArmor y `kernel.apparmor_restrict_unprivileged_userns=1`:** Consulte [El sandbox en Ubuntu 23.10 y versiones posteriores](#the-sandbox-on-ubuntu-2310-and-later).
 - **“The browser refuses to run as root with its sandbox”:** Ejecute el Worker con un usuario distinto de `root`.
-- **“No browser is installed, and --browser-download=false forbids the download”:** Ejecute `leapmux daemon worker browser install`, o defina `--browser-executable`.
+- **“No browser is installed”:** Ejecute `leapmux daemon worker browser install`, o defina `--browser-executable`.
 - **El botón New Browser está desactivado:** Sitúe el puntero sobre él para leer el motivo. LeapMux lo desactiva solo cuando ningún Worker en línea puede ejecutar un navegador.
 
-Después de corregir la causa, haga clic en **Check Again** en la pestaña.
+Cuando vuelve a la pestaña de navegador, esta repite la comprobación. Si dejó la pestaña abierta, haga clic en **Check Again**.
 
 ## Páginas relacionadas {#related}
 

@@ -3,7 +3,7 @@ title: "基于 LeapMux 构建应用"
 description: "注册应用，在用户许可后获取令牌，并使用 curl 首次调用 LeapMux Hub。然后了解哪些操作可以通过 HTTPS 完成，哪些不可以。"
 type: docs
 weight: 8
-source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
+source_blob: a616653965c2113bfdae0564d8ca0728180a3639
 ---
 
 本指南带您从零开始完成一次成功的调用：构建一个列出用户工作空间的应用。整个过程只使用 `curl` 和 `openssl`，因此您可以看到每一个请求。
@@ -112,6 +112,7 @@ Hub 只响应它自己能够处理的调用。智能体、终端和文件都在 
 | `memory:read`、`memory:write` | 无 | [共享记忆](/docs/workspace/shared-memory/)和角色 |
 | `automation:read`、`automation:write` | 无 | [自动化](/docs/automations/)、其事件及其运行 |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | 关闭此类型的标签页，同时需要 `workspace:write` 和 `worker:read` | 其他所有操作 |
+| `computer:*` | 无 | 所有操作 |
 | `git:*`、`tunnel:open`、`worker:exec`、`worker:setup` | 无 | 所有操作 |
 | `admin:*` | 所有操作，但创建账户等[六项操作](/docs/security/authentication/#elevation-on-the-command-line)除外。用户必须是管理员，并且大多数调用需要 [step-up](/docs/reference/oauth-api/#step-up)（额外身份验证）。 | |
 

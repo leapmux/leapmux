@@ -3,7 +3,7 @@ title: "Konfiguration"
 description: "Legen Sie die Optionen eines LeapMux-Hubs oder -Workers fest, sehen Sie, welcher Wert gilt, und wählen Sie Adressen, Proxys, Datenbank und Limits."
 type: docs
 weight: 5
-source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
+source_blob: 8ca55e31618f440387447d85ec989b11df88478f
 ---
 
 Diese Anleitung zeigt, wo Sie eine Option eines Hubs oder eines Workers festlegen und welcher Wert gilt, wenn Sie sie zweimal festlegen. Danach hilft sie Ihnen, die Adressen, die Datenbank und die Limits eines Hubs zu wählen. Die [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/) führt jede Option auf.
@@ -206,7 +206,7 @@ Warten Sie [nach einem Absturz](/docs/self-hosting/services/#after-a-crash) 30 S
 
 Die Einstellung `limits` schützt den Hub vor einem Benutzer, der zu viel öffnet. Die meisten Teams erreichen die Standardwerte nie.
 
-- **`max_connections_per_user`** ist `32`. Ein offenes Fenster der Web-App verwendet zwei Verbindungen, unabhängig von der Anzahl der Worker. Der Standardwert reicht also für 16 Fenster. Auch laufende `leapmux`-Befehle und Tunnel zählen mit. Wenn ein Benutzer das Limit erreicht, lehnt der Hub die nächste Verbindung ab und behält die offenen.
+- **`max_connections_per_user`** ist `32`. Ein offenes Fenster der Web-App verwendet zwei Verbindungen, unabhängig von der Anzahl der Worker. Der Standardwert reicht also für 16 Fenster. Auch laufende `leapmux`-Befehle und Tunnel zählen mit. Ein Fenster, das einen Browser-Tab oder einen Computer-Tab zeigt, öffnet eine weitere Verbindung für das Video. Der Hub zählt diese Verbindungen getrennt und mit demselben Limit. Wenn ein Benutzer ein Limit erreicht, lehnt der Hub die nächste Verbindung dieser Art ab und behält die offenen.
 - **`max_workers_per_user`** ist `64`. Ein Rechner, mit dem sich LeapMux über SSH verbindet, zählt ebenfalls. Ein Benutzer, der das Limit erreicht hat, kann keinen weiteren Rechner hinzufügen.
 
 Dieser Befehl erlaubt 64 Verbindungen. `0` deaktiviert ein Limit.

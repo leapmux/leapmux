@@ -3,7 +3,7 @@ title: "Configuração"
 description: "Defina as opções de um Hub ou Worker do LeapMux, saiba qual valor prevalece e escolha endereços de escuta, proxies confiáveis, banco de dados e limites."
 type: docs
 weight: 5
-source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
+source_blob: 8ca55e31618f440387447d85ec989b11df88478f
 ---
 
 Este guia mostra onde definir uma opção de um Hub ou de um Worker e qual valor prevalece quando você a define duas vezes. Depois, ele ajuda você a escolher os endereços, o banco de dados e os limites de um Hub. A página [Referência de configuração](/docs/self-hosting/configuration-reference/) lista todas as opções.
@@ -206,7 +206,7 @@ A página [Referência de configuração](/docs/self-hosting/configuration-refer
 
 A configuração `limits` protege o Hub contra o uso excessivo por um único usuário. A maioria das equipes nunca atinge os valores padrão.
 
-- **`max_connections_per_user`** é `32`. Uma janela aberta do aplicativo web usa duas conexões, seja qual for o número de Workers. O padrão é, portanto, suficiente para 16 janelas. Os túneis e os comandos `leapmux` em execução também contam. Quando um usuário atinge o limite, o Hub recusa a próxima conexão e mantém as que estão abertas.
+- **`max_connections_per_user`** é `32`. Uma janela aberta do aplicativo web usa duas conexões, seja qual for o número de Workers. O padrão é, portanto, suficiente para 16 janelas. Os túneis e os comandos `leapmux` em execução também contam. Uma janela que mostra uma aba de navegador ou uma aba de Computer abre mais uma conexão para o vídeo. O Hub conta essas conexões separadamente, com o mesmo limite. Quando um usuário atinge um limite, o Hub recusa a próxima conexão desse tipo e mantém as que estão abertas.
 - **`max_workers_per_user`** é `64`. Uma máquina à qual o LeapMux se conecta por SSH também conta. Um usuário que atingiu o limite não pode adicionar outra máquina.
 
 Este comando permite 64 conexões. `0` desativa um limite.

@@ -3,7 +3,7 @@ title: "分頁"
 description: "切換、重新命名、關閉、重新開啟與移動工作空間的分頁，以及找回消失的分頁。"
 type: docs
 weight: 3
-source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
+source_blob: 6e6fa239f3be1ef846ae0225719944796c15dd61
 ---
 
 每個分頁顯示一個項目，例如與代理程式的對話或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
@@ -17,6 +17,7 @@ source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 | 代理程式 | [與程式開發代理程式的對話](/docs/agents/chat/) |
 | 終端機 | [Shell](/docs/workspace/terminals/) |
 | 瀏覽器 | [您與代理程式使用的即時網頁](/docs/workspace/browser/) |
+| 電腦 | [您與代理程式使用的桌面](/docs/workspace/computer/) |
 | 檔案 | [檔案或其 Git 差異（唯讀）](/docs/workspace/files-and-diffs/) |
 | 圖片 | 代理程式回答中的圖片 |
 | Artifact | [報告、示意圖或檔案的單一版本](/docs/workspace/artifacts/) |
@@ -117,13 +118,13 @@ LeapMux 會記錄您在各工作空間、分頁與分頁內檢視中造訪過的
 
 按一下分頁上的 **×**，或在分頁上按一下滑鼠中鍵。您也可以按 `⌘W` / `Ctrl+W`，但網頁瀏覽器可能會使用此按鍵關閉自己的頁面。
 
-分頁關閉時，其代理程式或 shell 會停止。您的檔案會留在磁碟上。
+分頁關閉時，其代理程式或 shell 會停止。您的檔案會留在磁碟上。電腦分頁的虛擬桌面會隨分頁一起結束。其中的應用程式也會結束，您會失去應用程式中未儲存的工作。
 
 在下列情況下，LeapMux 會先詢問您：
 
 | 對話方塊 | 開啟時機 |
 | --- | --- |
-| **Close Tab** | 代理程式仍在工作，或終端機仍在執行程式。 |
+| **Close Tab** | 代理程式仍在工作，或終端機仍在執行程式。或者，電腦分頁有虛擬桌面或錄影。 |
 | **Close Last Tab** | 該分頁是 worktree 的最後一個分頁，或是分支的最後一個分頁，且該分支含有可能會遺失的工作成果。請參閱[關閉 checkout 的最後一個分頁](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout)。 |
 | **Close Tabs** | 該分頁有[子分頁](/docs/workspace/open-a-tab/#open-a-child-tab)，或您要關閉的 tile 中有分頁。 |
 

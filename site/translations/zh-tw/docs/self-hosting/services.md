@@ -3,7 +3,7 @@ title: "以服務方式執行"
 description: "在 macOS、Linux 或 Windows 上於背景執行 LeapMux：設定登入時或開機時啟動、查看狀態與記錄檔、變更設定，以及移動資料。"
 type: docs
 weight: 3
-source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
+source_blob: 2b4cc366d328ac6bdc740b5f65fffc40d9007e1c
 ---
 
 `leapmux daemon <mode> start` 會將 LeapMux 安裝為作業系統的背景服務，並啟動該服務。之後您可以關閉終端機，LeapMux 會繼續執行。本頁說明如何啟動、檢查、變更與移動這種服務。
@@ -14,6 +14,12 @@ source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
 
 {{< callout type="warning" >}}
 請勿在 `leapmux` 前面加上 `sudo`，也請勿以 `root` 進行操作。服務會以啟動該服務的帳號執行。如果以 `root` 執行，每個代理程式與每個終端機都會擁有機器上的所有權限。LeapMux 會在需要的步驟中自行呼叫 `sudo`。
+{{< /callout >}}
+
+{{< callout type="warning" >}}
+您核准「開機時啟動」後，Windows 會授予所選帳號「以服務方式登入」（**Log on as a service**）的權限。即使您移除服務，該帳號仍會保有此權限。
+
+如果您為他人核准「開機時啟動」，Windows 在設定期間會以完整的系統管理員權限執行對方的 LeapMux 副本。只有在您信任對方及其 LeapMux 副本時，才能核准該要求。
 {{< /callout >}}
 
 1. 以擁有程式碼或 Hub 的帳號登入。
@@ -65,7 +71,17 @@ leapmux daemon hub start --startup=boot
 
 採用「登入時啟動」時，即使您鎖定螢幕或中斷遠端桌面連線，LeapMux 仍會繼續執行。
 
-在 Windows 上，LeapMux 會要求輸入您 Windows 帳號的密碼，因為 Windows 需要該密碼才能在背景啟動 LeapMux。LeapMux 會將密碼交給 Windows，不會自行儲存。Windows 也可能會要求系統管理員權限。
+在 Windows 上，選擇登入時啟動後，LeapMux 會在您登入的工作階段中執行，並在您登出該工作階段時停止。登入時啟動不需要密碼，也不需要系統管理員核准。開機時啟動需要您的 Windows 帳號密碼與系統管理員核准。LeapMux 會將密碼交給 Windows，不會自行儲存。
+
+### 服務所需的權限 {#permissions-for-a-service}
+
+在 Mac 上，請只選擇 1 個程式在登入時啟動 Solo 模式。如果 macOS 在重新開啟 LeapMux Desktop 的同時也啟動服務，兩者中只有一個能使用同一個資料目錄。
+
+在 macOS 上，對 `worker`、`solo` 與 `dev` 執行 `enable` 或 `start` 時，您可以[授予「完全取用磁碟」（Full Disk Access）權限，並選擇是否啟用 Computer Use](/docs/getting-started/operating-system-permissions/#macos)。在您登入前，macOS 無法顯示提示。如果代理程式需要存取受保護的檔案，請先授予 **LeapMux Service**「完全取用磁碟」權限，再選擇「開機時啟動」。獨立執行檔（例如 LeapMux 透過 SSH 複製的 Worker）在更新後若路徑改變，可能會失去存取權限。
+
+若要略過某項權限，請在命令等待您回應時按 `Enter`。服務仍會以現有的權限運作。使用 `--yes`、透過 SSH 執行或沒有終端機時，設定權限的過程不會開啟視窗。執行 `leapmux daemon worker status` 即可查看缺少的權限。請將 `worker` 換成您使用的模式。
+
+如果您拒絕啟用 Computer Use，LeapMux 就不會再次詢問。若要啟用，請[在本機執行命令](/docs/workspace/computer-setup/#turn-computer-use-on)。在 Windows 上，若要使用 Computer Use，請選擇登入時啟動。在開機時啟動的服務無法控制您的桌面。請參閱 [Windows 權限](/docs/getting-started/operating-system-permissions/#windows)。
 
 ## 常用命令 {#everyday-commands}
 
@@ -163,7 +179,7 @@ LeapMux 會在每次啟動時讀取此檔案，因此之後變更檔案時只需
 leapmux daemon worker start --startup=boot --yes
 ```
 
-- `--yes` 表示同意安裝服務，但不會提供密碼給 `sudo` 或 Windows。密碼必須手動輸入，例如透過 `ssh -t`。
+- `--yes` 表示同意安裝服務，但無法提供 `sudo` 或 Windows 開機時啟動所需的密碼。密碼必須手動輸入，例如透過 `ssh -t`。
 - `--timeout` 會變更命令的等待時間，預設值為：`start` 1 分鐘、`stop` 3 分鐘、`restart` 4 分鐘，以及 `status` 3 秒。超過此時間後，LeapMux 仍可能繼續啟動或停止。再次嘗試之前，請先執行 `status`。
 - 如果 LeapMux 的停止過程超過 3 分鐘，作業系統會強制結束 LeapMux。
 

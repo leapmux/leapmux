@@ -23,9 +23,9 @@ You need:
 
 Follow the tab of your operating system. To use a web browser in place of the desktop app, follow the last tab.
 
-LeapMux Desktop opens with a start screen. Keep **Solo** selected there. Solo runs everything on this computer, and it needs no account.
+LeapMux Desktop opens with a start screen. Click **Solo** there. Solo runs everything on this computer, and it needs no account.
 
-{{< screenshot src="launcher-view" alt="The first screen of LeapMux with the cards Solo and Distributed and the button Connect. Solo is selected." caption="The start screen of LeapMux Desktop." >}}
+{{< screenshot src="launcher-view" alt="The first screen of LeapMux with the cards Solo and Distributed." caption="The start screen of LeapMux Desktop." >}}
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
@@ -33,15 +33,14 @@ LeapMux Desktop opens with a start screen. Keep **Solo** selected there. Solo ru
 
    {{< install-command kind="homebrew-desktop" >}}
 
-2. Open **LeapMux Desktop**. The first time, the start screen also shows the card **Full Disk Access required**. LeapMux needs this permission to read the folders in your home folder.
-3. Click **Open System Settings**, and turn on **LeapMux Desktop** in the list. LeapMux then restarts by itself.
-4. Click **Connect**.
+2. Open **LeapMux Desktop** and click **Solo**.
+3. If the app asks for access, click **Open System Settings** and [grant Full Disk Access](/docs/getting-started/operating-system-permissions/#full-disk-access) to **LeapMux Desktop**. Click **Launch**. The app restarts once.
 {{< /tab >}}
 
 {{< tab name="Windows" >}}
 1. [Download LeapMux for Windows](/download/#windows), and run the `.msi` file. It needs no administrator rights.
 2. The installer has no code signature. If Windows warns about an unknown publisher, you can [check the file](/docs/getting-started/installation/#install-leapmux-desktop). Then click "More info" and "Run anyway".
-3. Open **LeapMux Desktop** from the Start menu, and click **Connect**.
+3. Open **LeapMux Desktop** from the Start menu, and click **Solo**.
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
@@ -52,7 +51,7 @@ LeapMux Desktop opens with a start screen. Keep **Solo** selected there. Solo ru
    sudo apt install ./leapmux-desktop_*.deb
    ```
 
-3. Open **LeapMux Desktop** from the menu of your desktop, and click **Connect**.
+3. Open **LeapMux Desktop** from the menu of your desktop, and click **Solo**.
 {{< /tab >}}
 
 {{< tab name="Web browser" >}}
@@ -69,7 +68,7 @@ LeapMux Desktop opens with a start screen. Keep **Solo** selected there. Solo ru
    If your terminal does not find `leapmux`, run `~/.local/bin/leapmux up`.
 
 3. The command asks when LeapMux starts automatically. Press Enter to accept the suggested answer: when you log in, or, on a Linux server without a desktop, when the computer starts.
-4. At `Apply this configuration? [y/N]`, type `y`. If you only press Enter, LeapMux does not start. On Windows, LeapMux also asks for the password of your Windows account.
+4. At `Apply this configuration? [y/N]`, type `y`. If you only press Enter, LeapMux does not start. On Windows, only boot startup asks for the password of your Windows account.
 5. When the command prints `Solo started.`, open `http://127.0.0.1:4327` in your browser.
 6. Enter a new password twice for the account `solo`, and click **Set Password**.
 
@@ -171,7 +170,7 @@ When you start LeapMux again, your tabs and conversations come back. [What Stops
 
 - **Your agent is missing, or you see "No agents available":** Check that the command of the agent works in a new terminal window. Then open the agent menu below the message box, and click the refresh button at the top of the list. [Fix Agent and Terminal Problems](/docs/troubleshooting/agents-and-terminals/) has more checks.
 - **No branch button appears:** The folder that you selected is not the top folder of a Git repository. Select the folder that holds `.git`.
-- **On a Mac, you cannot click Connect:** LeapMux does not have Full Disk Access yet. Do step 3 of the macOS tab again.
+- **On a Mac, you cannot click Launch:** LeapMux does not have Full Disk Access yet. Do step 3 of the macOS tab again.
 - **An agent cannot build or test your project:** A new worktree holds only the files of your last commit, so it has no `node_modules` folder and no `.env` file. [Prepare a new worktree](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree) shows a message that asks the agent to add them.
 
 ## Next steps

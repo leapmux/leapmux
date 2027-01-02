@@ -3,7 +3,7 @@ title: "Mise à niveau, sauvegarde et désinstallation"
 description: "Sauvegardez et restaurez un Hub LeapMux et ses Workers, installez une nouvelle version dans le bon ordre, revenez à l’ancienne et désinstallez une instance."
 type: docs
 weight: 12
-source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
+source_blob: 26b3275ae658f611a57df798ec4ff713f0c7e036
 ---
 
 Cette page indique comment sauvegarder les données d’un Hub, comment installer une nouvelle version et comment désinstaller LeapMux d’un serveur. Pour LeapMux sur votre propre ordinateur, consultez les sections [Mettre à jour](/docs/getting-started/installation/#update) et [Désinstaller](/docs/getting-started/installation/#remove) de la page d’installation.
@@ -56,6 +56,8 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 ```
 
 Protégez les deux fichiers. `credentials.json` permet de se faire passer pour ce Worker, et `worker.db` n’est pas chiffré. Vos dépôts et les données d’authentification de vos agents ne figurent pas dans cette sauvegarde.
+
+Sous macOS, vous pouvez exclure `LeapMux Computer Use.app` de la sauvegarde d’un Worker. Au démarrage de l’application compagnon, le Worker la copie depuis LeapMux Desktop. La suppression du répertoire de données supprime la copie et conserve les [autorisations de macOS](/docs/workspace/computer-setup/#permissions-for-macos).
 
 Certains Workers conservent ces fichiers dans un autre répertoire :
 
@@ -244,7 +246,7 @@ L’étape 4 supprime les comptes, les espaces de travail, les clés et les conv
    Un service qui démarre avec l’ordinateur nécessite `sudo` pour cette étape. Si le compte ne dispose pas de ce droit, exécutez d’abord `sudo usermod -aG sudo leapmux` avec un autre compte. Ouvrez ensuite une nouvelle session avec le compte du Hub, car une session ouverte conserve ses anciens droits.
 
 4. Supprimez le répertoire de données et le répertoire d’état. Par défaut, il s’agit de `~/.local/share/leapmux/<mode>` et de `~/.local/state/leapmux/<mode>`. Si vous avez choisi un autre répertoire de données, le répertoire d’état est celui qui se trouve au-dessus de `logs/` dans le chemin de l’étape 1.
-5. Si aucune autre instance ne les utilise, supprimez les fichiers de configuration dans `~/.config/leapmux`, les téléchargements dans `~/.cache/leapmux`, et le programme : `sudo rm /usr/local/bin/leapmux /usr/local/bin/lmx`.
+5. Si aucune autre instance ne les utilise, supprimez les fichiers de configuration dans `~/.config/leapmux`, les téléchargements dans `~/.cache/leapmux`, et le programme : `sudo rm -f /usr/local/bin/leapmux /usr/local/bin/lmx /usr/local/bin/leapmux-computer-use`.
 
 Pour un conteneur, exécutez `docker rm -f leapmux-hub`, puis `docker volume rm leapmux-hub` pour supprimer les données.
 

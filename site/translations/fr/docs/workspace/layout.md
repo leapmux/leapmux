@@ -3,7 +3,7 @@ title: "Tuiles et fenêtres flottantes"
 description: "Placez un agent, son diff et un terminal côte à côte : divisez une tuile, créez une grille, faites flotter un onglet et masquez les barres latérales."
 type: docs
 weight: 5
-source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
+source_blob: 0dac5b3219fe75141e53f7a46a75c63f4cf389cd
 ---
 
 Une tuile est une zone de la fenêtre dotée de sa propre barre d’onglets, et elle affiche un seul onglet à la fois. Cette page explique comment diviser la fenêtre en plusieurs tuiles et comment faire flotter un onglet au-dessus d’elles, afin de voir plusieurs onglets en même temps.
@@ -77,7 +77,7 @@ Lorsque vous déplacez le dernier onglet hors d’une fenêtre à une seule tuil
 
 ## Utiliser le lanceur dans une petite tuile {#use-the-launcher-in-a-small-tile}
 
-Une tuile vide affiche le lanceur lorsque vous cliquez dessus. Une petite tuile n’a pas assez de place pour le formulaire : elle n’affiche que les boutons **Agent**, **Terminal** et **Browser**. Une très petite tuile, ou une tuile dont vous avez déjà commencé à remplir le formulaire, affiche un seul bouton : **New Tab** ou **Resume Draft**. Cliquez sur un bouton, et LeapMux ouvre le formulaire au-dessus de toutes les tuiles. Appuyez sur `Esc` ou cliquez sur **Exit Full View** pour revenir à la tuile.
+Une tuile vide affiche le lanceur lorsque vous cliquez dessus. Une petite tuile n’a pas assez de place pour le formulaire : elle n’affiche que les boutons **Agent**, **Terminal**, **Browser** et **Computer**. Une très petite tuile, ou une tuile dont vous avez déjà commencé à remplir le formulaire, affiche un seul bouton : **New Tab** ou **Resume Draft**. Cliquez sur un bouton, et LeapMux ouvre le formulaire au-dessus de toutes les tuiles. Appuyez sur `Esc` ou cliquez sur **Exit Full View** pour revenir à la tuile.
 
 Pour utiliser le grand formulaire dans n’importe quelle tuile, appuyez sur `⇧⌘F` / `Ctrl+Shift+F`.
 

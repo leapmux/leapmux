@@ -3,7 +3,7 @@ title: "LeapMuxと連携するアプリを作る"
 description: "アプリを登録し、ユーザーの許可を得てトークンを取得し、curlでLeapMuxのHubに最初のリクエストを送ります。HTTPSで使える機能と使えない機能も説明します。"
 type: docs
 weight: 8
-source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
+source_blob: a616653965c2113bfdae0564d8ca0728180a3639
 ---
 
 このガイドでは、ユーザーのワークスペースを一覧表示するアプリをゼロから作り、APIの呼び出しを1回成功させるところまで進めます。使うのは`curl`と`openssl`だけなので、各リクエストの内容を確認できます。
@@ -112,6 +112,7 @@ Hubは、自分で処理できる呼び出しにだけ応答します。エー�
 | `memory:read`、`memory:write` | なし | [共有メモリ](/docs/workspace/shared-memory/)とロール |
 | `automation:read`、`automation:write` | なし | [オートメーション](/docs/automations/)、そのイベント、その実行 |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | この種類のタブを閉じる操作（`workspace:write`と`worker:read`も必要） | そのほかのすべて |
+| `computer:*` | なし | すべて |
 | `git:*`、`tunnel:open`、`worker:exec`、`worker:setup` | なし | すべて |
 | `admin:*` | アカウントの作成などの[6つの操作](/docs/security/authentication/#elevation-on-the-command-line)を除くすべて。ユーザーは管理者である必要があり、ほとんどの呼び出しには、[ステップアップ認証](/docs/reference/oauth-api/#step-up)（権限を昇格するための本人確認）が必要です。 | |
 

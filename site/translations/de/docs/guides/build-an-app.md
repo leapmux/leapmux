@@ -3,7 +3,7 @@ title: "Eine App für LeapMux entwickeln"
 description: "App registrieren, mit Erlaubnis einer Person ein Token abrufen, einen LeapMux-Hub mit curl aufrufen und erfahren, was über HTTPS möglich ist und was nicht."
 type: docs
 weight: 8
-source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
+source_blob: a616653965c2113bfdae0564d8ca0728180a3639
 ---
 
 Diese Anleitung führt Sie vom ersten Schritt bis zu einem funktionierenden Aufruf: Am Ende listet Ihre App die Workspaces einer Person auf. Sie verwenden dabei nur `curl` und `openssl` und sehen daher jede Anfrage.
@@ -112,6 +112,7 @@ Der Hub beantwortet nur die Aufrufe, die er selbst verarbeiten kann. Agents, Ter
 | `memory:read`, `memory:write` | Nichts | Das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) und die Rollen |
 | `automation:read`, `automation:write` | Nichts | [Automatisierungen](/docs/automations/), deren Ereignisse und deren Ausführungen |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | Einen Tab dieses Typs schließen, zusammen mit `workspace:write` und `worker:read` | Alles andere |
+| `computer:*` | Nichts | Alles |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Nichts | Alles |
 | `admin:*` | Alles, außer [sechs Aktionen](/docs/security/authentication/#elevation-on-the-command-line), zum Beispiel dem Erstellen eines Kontos. Der Benutzer muss Administrator sein, und die meisten Aufrufe erfordern ein [Step-up](/docs/reference/oauth-api/#step-up) (zusätzliche Bestätigung der Identität). | |
 

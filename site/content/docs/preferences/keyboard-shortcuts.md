@@ -141,6 +141,7 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | New Agent | `⌘N` | `Ctrl+N` | Opens the launcher with [the folder of the current tab](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). |
 | New Terminal | `⌘T` | `Ctrl+T` | Does the same for a terminal. |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Opens the form for a new browser tab. |
+| Configure Computer Tab | `⇧⌘U` | `Ctrl+Shift+U` | Opens the form for a new [Computer tab](/docs/workspace/computer/). |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` or `⇧⌘N` | `Ctrl+Shift+T` or `Ctrl+Shift+N` | |
 | Switch to Tab 1 to 9 | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9`, or `Alt+1` to `Alt+9` | Counts tabs in the order shown in the focused tile, including drafts. The digits of the numeric keypad do not work here. |
@@ -167,7 +168,7 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 Did you just install an agent or add a branch? Press [[cmd:app.refreshNewTab]] in the launcher to update its lists.
 {{< /tip-of-the-day >}}
 
-These keys work in the launcher, the form that opens an agent, a terminal, or a browser tab.
+These keys work in the launcher, the form that opens an agent, a terminal, a browser tab, or a Computer tab.
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
@@ -253,6 +254,12 @@ In a terminal on macOS, press [[cmd:terminal.lineStart]] and [[cmd:terminal.line
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
 | Select Element | `⇧⌘E` | `Ctrl+Shift+E` | Starts or stops the element picker in a focused browser tab. |
+
+### Computer tabs
+
+| Action | macOS | Windows / Linux | Notes |
+| --- | --- | --- | --- |
+| Point & Ask | `⇧⌘E` | `Ctrl+Shift+E` | Starts or stops Point & Ask in a focused [Computer tab](/docs/workspace/computer/). |
 
 ### LeapMux Desktop
 
@@ -347,7 +354,7 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 
 | Name | Value |
 | --- | --- |
-| `activeTabType` | `"agent"`, `"terminal"`, `"browser"`, `"file"`, `"image"`, `"artifact"`, `"artifacts"`, or `"usage"` |
+| `activeTabType` | `"agent"`, `"terminal"`, `"browser"`, `"computer"`, `"file"`, `"image"`, `"artifact"`, `"artifact-group"`, `"artifacts"`, or `"usage"` |
 | `platform` | `"mac"`, `"windows"`, or `"linux"` |
 | `isDesktop` | True in LeapMux Desktop |
 | `dialogOpen` | True while a dialog is open |
@@ -361,13 +368,14 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 | `terminalFocused` | True while a terminal has the focus |
 | `browserFocused` | True while the page of a browser tab has the focus |
 | `browserPaneFocused` | True while any part of a browser tab has the focus, such as its toolbar |
+| `computerPaneFocused` | True while any part of a Computer tab has the focus, such as its toolbar |
 
 ### Command IDs
 
 | Group | IDs |
 | --- | --- |
 | App and workspaces | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.openGlobalSearch`, `app.findInPane`, `app.searchNextResult`, `app.searchPreviousResult`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
-| Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` to `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
+| Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.configureComputerTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` to `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | Navigation | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout and view | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
@@ -375,6 +383,7 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 | Chat | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
 | Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.sendCtrlK`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Browser tabs | `browser.selectElement` |
+| Computer tabs | `computer.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 
 ## If a shortcut does nothing, or runs by accident

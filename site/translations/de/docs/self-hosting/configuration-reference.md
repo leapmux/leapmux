@@ -4,7 +4,7 @@ description: "Alle Schlüssel, Befehlszeilenoptionen und Umgebungsvariablen von 
 type: docs
 weight: 14
 llms_full: false
-source_blob: d510095b6b923295e4e4063c699d8128710789a1
+source_blob: c829045244fe8a781921801c3a42c64c51cfb353
 ---
 
 Diese Seite führt jede Option des LeapMux-Hubs und des Workers mit ihrem Standardwert und ihren Grenzwerten auf. Die Seite [Konfiguration](/docs/self-hosting/configuration/) erklärt, wo Sie eine Option festlegen und welcher Wert gilt.
@@ -106,7 +106,7 @@ Jede Änderung wird sofort wirksam, außer einer Änderung von `max_message_size
 | --- | --- | --- | --- |
 | `timeouts` | `api_seconds` | `10` | Von `1` bis `86400`. Die längste Zeit für eine API-Anfrage. |
 | `timeouts` | `agent_startup_seconds` | `300` | Von `1` bis `86400`. Die längste Zeit für den Start eines Agents. |
-| `limits` | `max_connections_per_user` | `32` | `0` für kein Limit, sonst mindestens `4`. |
+| `limits` | `max_connections_per_user` | `32` | `0` für kein Limit, sonst mindestens `4`. Der Hub zählt die Verbindungen für Video getrennt und mit demselben Limit. |
 | `limits` | `max_workers_per_user` | `64` | `0` für kein Limit. |
 | `max_message_size_bytes` | | `16777216` (16 MiB) | Von `65511` bis `67108864` (64 MiB). Wird nach einem Neustart wirksam. |
 | `queue_budget` | `relay_bytes` | `0` | `0` für automatisch, sonst von 4 MiB bis 8 GiB. Wird nach einem Neustart wirksam. |
@@ -119,19 +119,21 @@ Der Abschnitt [Limits pro Benutzer](/docs/self-hosting/configuration/#limits-for
 
 ### Arbeitsspeicher für langsame Verbindungen {#memory-for-slow-connections}
 
-Der Hub hält Daten im Arbeitsspeicher, während ein Client sie langsam liest. Die Einstellung `queue_budget` weist jeder Art von Verbindung eine eigene Menge Arbeitsspeicher zu, damit eine Art keine andere blockieren kann. Beim Wert `0` ist die Menge ein Anteil des Arbeitsspeichers, den der Hub verwenden kann:
+Der Hub hält Daten im Arbeitsspeicher, während ein Client sie langsam liest. Jede Art von Verbindung hat eine eigene Menge Arbeitsspeicher, damit eine Art keine andere blockieren kann. Die Einstellung `queue_budget` ändert drei dieser Mengen. Wenn ein Feld den Wert `0` hat, ist seine Menge ein Anteil des Arbeitsspeichers, den der Hub verwenden kann:
 
 | Feld | Verbindungen | Anteil bei `0` | Wenn der Arbeitsspeicher voll ist |
 | --- | --- | --- | --- |
-| `relay_bytes` | Web-App und Desktop-App | 12,5 % | Der Hub schließt den Kanal mit den meisten wartenden Daten. Der Client öffnet ihn wieder. |
+| `relay_bytes` | Web-App und Desktop-App | 9,375 % | Der Hub schließt den Kanal mit den meisten wartenden Daten. Der Client öffnet ihn wieder. |
 | `worker_bytes` | Worker | 6,25 % | Der Hub schließt den Kanal mit den meisten wartenden Daten. Der Client öffnet ihn wieder. |
 | `userevents_bytes` | Live-Aktualisierungen von Workspaces und Tabs | 6,25 % | Der Hub schließt die Verbindung, die die Aktualisierung nicht aufnehmen kann. Der Client verbindet sich erneut und erhält den vollständigen Zustand. |
+| Kein Feld | Video von Browser-Tabs und Computer-Tabs, an die Web-App und die Desktop-App | 3,125 % und mindestens 32 MiB | Der Hub schließt den Kanal mit den meisten wartenden Daten. Der Client öffnet ihn wieder. |
+| Kein Feld | Anfragen für dieses Video, an Worker | Immer 4 MiB | Der Hub schließt den Kanal mit den meisten wartenden Daten. Der Client öffnet ihn wieder. |
 
-Jeder Anteil beträgt höchstens 8 GiB. Als verfügbaren Arbeitsspeicher nimmt der Hub den Wert der Variablen `GOMEMLIMIT`. Wenn sie nicht gesetzt ist, nimmt er das Limit seines Containers und andernfalls den Arbeitsspeicher des Rechners. Er schreibt die Mengen bei jedem Start in sein Log.
+Zusammen betragen diese Mengen etwa 25 % des Arbeitsspeichers. Bei weniger als 1 GiB Arbeitsspeicher machen sie einen größeren Teil aus, weil jede Art von Verbindung eine Mindestmenge benötigt. Der Hub verwendet diesen Arbeitsspeicher nur, solange Daten warten. Jeder Anteil beträgt höchstens 8 GiB. Als verfügbaren Arbeitsspeicher nimmt der Hub den Wert der Variablen `GOMEMLIMIT`. Wenn sie nicht gesetzt ist, nimmt er das Limit seines Containers und andernfalls den Arbeitsspeicher des Rechners. Er schreibt die Mengen bei jedem Start in sein Log.
 
 Ändern Sie einen Wert nur, wenn das [Log des Hubs](/docs/self-hosting/services/#check-status-and-logs) Ihnen einen Grund dafür gibt:
 
-- **Viele Zeilen mit `"reason":"pool_pressure"`:** Es gibt zu viele Verbindungen für den Arbeitsspeicher. Erhöhen Sie `relay_bytes`, wenn die Meldung mit `channel relay` beginnt, und `worker_bytes`, wenn sie mit `worker connect stream` beginnt.
+- **Viele Zeilen mit `"reason":"pool_pressure"`:** Es gibt zu viele Verbindungen für den Arbeitsspeicher. Das Feld `endpoint` nennt die Art der Verbindung. Erhöhen Sie `relay_bytes` bei `"endpoint":"channel"` und `worker_bytes` bei `"endpoint":"worker"`. Keine Einstellung ändert die Menge für `channel-media` und `worker-media`. Geben Sie dem Hub für `channel-media` mehr als 1 GiB Arbeitsspeicher. Die Menge für `worker-media` beträgt immer 4 MiB.
 - **Viele Zeilen mit `userevents: shared queue memory is full` oder `"limit":"bytes"`:** Der Arbeitsspeicher für Live-Aktualisierungen ist zu klein. Erhöhen Sie `userevents_bytes`.
 - **Viele Zeilen mit `"reason":"over_budget"` oder `"limit":"frames"`:** Ein Client liest langsamer, als seine Daten eintreffen, zum Beispiel während ein Terminal eine große Datei ausgibt. Mehr Arbeitsspeicher hilft dann nicht lange.
 

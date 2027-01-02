@@ -3,7 +3,7 @@ title: "Actualizar, hacer copias de seguridad y desinstalar"
 description: "Haga y restaure copias de seguridad de un Hub y sus Workers, instale una versión nueva en el orden correcto, vuelva a la anterior o elimine una instancia."
 type: docs
 weight: 12
-source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
+source_blob: 26b3275ae658f611a57df798ec4ff713f0c7e036
 ---
 
 Esta página muestra cómo guardar los datos de un Hub, cómo instalar una versión nueva y cómo desinstalar LeapMux de un servidor. Para LeapMux en su propio equipo, consulte [Actualizar](/docs/getting-started/installation/#update) y [Desinstalar](/docs/getting-started/installation/#remove) en la página de instalación.
@@ -56,6 +56,8 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 ```
 
 Proteja ambos archivos. `credentials.json` permite actuar como este Worker, y `worker.db` no está cifrado. Sus repositorios y los inicios de sesión de sus agentes no están en esta copia de seguridad.
+
+En macOS, puede omitir `LeapMux Computer Use.app` en la copia de seguridad de un Worker. Al iniciar la aplicación complementaria, el Worker la copia desde LeapMux Desktop. Al eliminar el directorio de datos, se elimina la copia y se mantienen los [permisos de macOS](/docs/workspace/computer-setup/#permissions-for-macos).
 
 Algunos Workers guardan estos archivos en otro directorio:
 
@@ -244,7 +246,7 @@ El paso 4 elimina las cuentas, los espacios de trabajo, las claves y las convers
    Un servicio que arranca con el sistema necesita `sudo` para este paso. Si la cuenta no tiene este permiso, ejecute primero `sudo usermod -aG sudo leapmux` con otra cuenta. Después, vuelva a iniciar sesión en el servidor con la cuenta del Hub, porque una sesión ya iniciada conserva sus permisos antiguos.
 
 4. Elimine el directorio de datos y el directorio de estado. De forma predeterminada, son `~/.local/share/leapmux/<mode>` y `~/.local/state/leapmux/<mode>`. Si eligió otro directorio de datos, el directorio de estado es el que está por encima de `logs/` en la ruta del paso 1.
-5. Cuando ninguna otra instancia los use, elimine los archivos de configuración de `~/.config/leapmux`, las descargas de `~/.cache/leapmux` y el programa: `sudo rm /usr/local/bin/leapmux /usr/local/bin/lmx`.
+5. Cuando ninguna otra instancia los use, elimine los archivos de configuración de `~/.config/leapmux`, las descargas de `~/.cache/leapmux` y el programa: `sudo rm -f /usr/local/bin/leapmux /usr/local/bin/lmx /usr/local/bin/leapmux-computer-use`.
 
 En el caso de un contenedor, ejecute `docker rm -f leapmux-hub` y después `docker volume rm leapmux-hub` para eliminar los datos.
 

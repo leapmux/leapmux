@@ -3,7 +3,7 @@ title: "CLI 参考"
 description: "查阅适用于所有 leapmux 命令的内容：简称、全局标志、退出码、查找 Hub 的方式、环境变量以及命令使用的文件。"
 type: docs
 weight: 1
-source_blob: c866f9552bb6e39473be29937264d08038cdebae
+source_blob: eb06dcf7f41f56d0bc77cb9f7e49a2f67bee67e5
 ---
 
 本页列出适用于所有 `leapmux` 命令的内容。如需查看某个命令的参数和标志，请参阅[命令参考](/docs/reference/commands/)。如需学习如何使用该命令，请从[使用命令行](/docs/cli/cli-guide/)开始。
@@ -14,7 +14,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 
 | 命令组 | 命令 | 参考 |
 |---|---|---|
-| Daily Work | `tree`、`digest`、`search`、`show`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [工作空间与标签页](/docs/reference/commands/workspaces-and-tabs/)、[搜索](/docs/reference/commands/search/)、[智能体](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[终端](/docs/reference/commands/terminals/)、[浏览器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/)、[共享记忆与角色](/docs/reference/commands/memory/)、[自动化](/docs/reference/commands/automations/) |
+| Daily Work | `tree`, `digest`、`search`、`show`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`computer`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [工作空间与标签页](/docs/reference/commands/workspaces-and-tabs/)、[搜索](/docs/reference/commands/search/)、[智能体](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[终端](/docs/reference/commands/terminals/)、[浏览器](/docs/reference/commands/browser/)、[电脑](/docs/reference/commands/computer/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/)、[共享记忆与角色](/docs/reference/commands/memory/)、[自动化](/docs/reference/commands/automations/) |
 | Files & Git | `file`、`git`、`worktree` | [Git 与文件](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [布局与窗口](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [身份验证与会话](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[开发者工具](/docs/reference/commands/devtools/) |
@@ -53,7 +53,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 | 简称 | 命令 |
 |---|---|
 | `lmx` | `leapmux` |
-| `ag`、`term`、`br` | `agent`、`terminal`、`browser` |
+| `ag`、`term`、`br`、`cu` | `agent`、`terminal`、`browser`、`computer` |
 | `ws`、`wt`、`wk`、`win` | `workspace`、`worktree`、`worker`、`window` |
 | `ev`、`notif`、`tun`、`ctx` | `events`、`notification`、`tunnel`、`context` |
 | `pref`、`prefs`、`skills` | `settings`、`settings`、`skill` |
@@ -83,6 +83,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 | 5 | `self_target_refused`、`tab_busy_refused` | 该命令会关闭自身所在的标签页，或者停止正在进行的工作。 | 等待，或传入消息中显示的标志。 |
 | 5 | `agent_waiting` | 智能体正在等待答复，因此您的消息未发送。 | 运行 `leapmux agent requests`。 |
 | 5 | `browser_refused` | Worker 拒绝了 `browser` 命令。 | 阅读消息中的原因。 |
+| 5 | `computer_refused` | Worker 拒绝了 `computer` 命令。 | 阅读消息中的原因。 |
 | 5 | `conflict` | `git branch delete` 或 `worktree remove`：删除会导致已有的提交或未提交的更改丢失。 | 保留这些内容，或者检查后传入 `--force`。 |
 | 5 | `conflict` | `file put` 或 `file get`：目标已存在。`worker exec`：状态文件已存在。`worktree preview` 或 `verify`：某个 checkout 已更改，或者缺少 `--allow-transfer`。`worktree overlap --fail-on conflict`：未能测试每一次合并。`worktree forget`：该次运行可能仍在进行。 | 选择其他文件，或者根据消息中的询问作出决定。 |
 | 6 | `timeout`、`not_found`、`conflict` 或无错误 | 等待在条件满足之前结束。如果是 `not_found`，说明标签页已关闭，或者有人移除了该消息。如果是 `conflict`，说明没有回复符合该 schema。 | 查看智能体或终端。 |
@@ -104,7 +105,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 
 | 顺序 | 来源 | 备注 |
 |---|---|---|
-| 1 | `--hub <url>` | 在标签页中也适用。但 `browser`、`artifact publish`、`artifact revise`、`artifact group publish`、指定了文件或清单的 `artifact group revise` 和 `artifact group create` 在标签页中会拒绝此标志，而 `admin` 无法在标签页中运行。 |
+| 1 | `--hub <url>` | 在标签页中也适用。但 `browser`、`computer`、`artifact publish`、`artifact revise`、`artifact group publish`、指定了文件或清单的 `artifact group revise` 和 `artifact group create` 在标签页中会拒绝此标志，而 `admin` 无法在标签页中运行。 |
 | 2 | 标签页 | `LEAPMUX_CONTROL_SOCK` 将标签页中的命令连接到该标签页的 Worker。 |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | 已保存的 Hub | 使用 `leapmux context use --hub <url>` 或 `leapmux auth use <url>` 保存。 |
@@ -145,6 +146,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 | `daemon worker deregister` | 移除这台电脑上已停止的 Worker 的注册信息 |
 | `daemon worker cross-worker-pins` | 列出并移除此 Worker 保存的其他 Worker 的密钥 |
 | `daemon worker browser` | 安装并检查用于浏览器标签页的浏览器 |
+| `daemon worker computer` | 安装并检查用于[电脑标签页](/docs/workspace/computer-setup/)的程序，并开启或关闭 Computer Use |
 
 ### `status --json` {#status---json}
 
@@ -264,6 +266,8 @@ LeapMux 为您的操作系统账户保存的文件位于以下五个文件夹中
 | `<state>/<mode>/logs/` | 本次启动以及之前 10 次启动的日志 |
 | `<state>/<mode>/pending-registration.json` | 尚未完成的注册信息，包含私钥。注册成功或 Hub 拒绝注册时，LeapMux 会删除此文件。 |
 | `<state>/<mode>/cross-worker-pins.json` | 此 Worker 信任的其他 Worker 的密钥 |
+| `<state>/worker-directories/` | 记录这台电脑上每个 Worker 的数据目录所在的位置。`leapmux daemon worker computer` 通过这些记录找到 Worker。 |
+| `<data>/hub.db.setup.lock`、`<data>/worker.db.setup.lock` | 空文件。它们确保同一时间只有一个程序创建或更新数据库。 |
 | `<runtime>/…/hub.sock`、`endpoints.json` | 正在运行的服务的本地套接字及其地址 |
 
 如果选择的数据文件夹不在您的操作系统账户的数据文件夹中，状态会保存在 `<state>/instances/<id>/` 中。脚本必须使用 `status --json` 读取状态，而不能从这些文件中读取。
@@ -284,6 +288,8 @@ LeapMux 为您的操作系统账户保存的文件位于以下五个文件夹中
 ### 下载内容 {#downloads}
 
 `<cache>/browser/chrome/` 存放用于浏览器标签页的浏览器，`<cache>/ssh-binaries/` 存放用于 SSH 机器的程序。两者都可以删除，LeapMux 会重新下载。
+
+`<cache>/computer/` 存放用于电脑标签页的程序。删除后，请运行 `leapmux daemon worker computer install` 重新安装。
 
 如需备份，请参阅[升级、备份与移除](/docs/self-hosting/upgrade-backup-remove/)。
 

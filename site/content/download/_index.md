@@ -8,7 +8,7 @@ markdown_partial: download-markdown.html
 
 ## Install from an archive
 
-An archive holds the `leapmux` command for one system. Use it on Windows, or when you cannot use the install script. Download the file for your system from the list above. In the commands below, replace `<version>`, `<os>`, and `<arch>` with the parts of the file name.
+An archive holds the `leapmux` command for one system. The archives for Linux and Windows also hold `leapmux-computer-use`, which Computer tabs need. Keep both programs in one folder. Use an archive on Windows, or when you cannot use the install script. Download the file for your system from the list above. In the commands below, replace `<version>`, `<os>`, and `<arch>` with the parts of the file name.
 
 {{< tabs >}}
 {{< tab name="macOS and Linux" selected=true >}}

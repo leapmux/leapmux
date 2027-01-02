@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 7b860b0935abef01dfdcb373b625870e8ab96eb3
+source_blob: 2af699aabf8631fec682350ddb3e8489902a3afe
 ---
 
 워크스페이스에는 한 가지 작업에 쓰는 에이전트, 터미널, 파일, 웹 페이지 탭이 모두 들어 있습니다. 이 섹션에서는 매일 작업하는 LeapMux 창을 설명합니다.
@@ -23,6 +23,8 @@ source_blob: 7b860b0935abef01dfdcb373b625870e8ab96eb3
   {{< card link="/docs/workspace/files-and-diffs/" title="파일과 diff" icon="folder" subtitle="파일을 탐색하고, diff를 읽고, 줄을 인용해 에이전트에 보냅니다." >}}
   {{< card link="/docs/workspace/terminals/" title="터미널" icon="terminal" subtitle="탭이나 탭 위에 뜨는 패널에서 셸을 엽니다." >}}
   {{< card link="/docs/workspace/browser/" title="브라우저 탭" icon="globe-alt" subtitle="실제로 작동하는 웹 페이지를 에이전트와 함께 사용합니다." >}}
+  {{< card link="/docs/workspace/computer/" title="컴퓨터 탭" icon="desktop-computer" subtitle="에이전트와 번갈아 데스크톱을 제어합니다." >}}
+  {{< card link="/docs/workspace/computer-setup/" title="Computer Use 설정하기" icon="cog" subtitle="컴퓨터를 준비하고, Computer Use를 켜거나 끕니다." >}}
   {{< card link="/docs/workspace/artifacts/" title="아티팩트" icon="chart-bar" subtitle="에이전트가 만든 보고서와 다이어그램을 보고, 인용하고, 보관합니다." >}}
   {{< card link="/docs/workspace/artifact-groups/" title="아티팩트 그룹" icon="photograph" subtitle="관련된 스크린샷과 보고서를 차례대로 살펴보고, 폴더를 게시합니다." >}}
   {{< card link="/docs/workspace/search/" title="검색" icon="search" subtitle="채팅, 코드, 아티팩트, 공유 메모리, 검토 의견, 자동화를 검색하거나 어떤 탭에서든 텍스트를 찾습니다." >}}

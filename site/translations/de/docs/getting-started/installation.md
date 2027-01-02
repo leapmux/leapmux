@@ -3,7 +3,7 @@ title: "LeapMux installieren"
 description: "Installieren Sie LeapMux Desktop oder den Befehl leapmux unter macOS, Windows und Linux: Anforderungen, erster Start, Aktualisierung und Entfernung."
 type: docs
 weight: 3
-source_blob: 1cc0752c8dee6448631d6b6ac4f33970a7ad0640
+source_blob: 9cf69debdc6eccdd683d890207253298ae5b447b
 ---
 
 Diese Seite beschreibt alle Wege, LeapMux auf einem Computer zu installieren. Wenn Sie LeapMux installieren und sofort Ihre ersten Agents starten möchten, folgen Sie dem [Schnellstart](/docs/getting-started/quick-start/).
@@ -79,11 +79,11 @@ Das AppImage enthält den Befehl `leapmux` nicht. Ihre Agents funktionieren, abe
 
 ## LeapMux Desktop zum ersten Mal öffnen {#open-leapmux-desktop-for-the-first-time}
 
-{{< screenshot src="launcher-view" alt="Der Startbildschirm von LeapMux Desktop mit den Karten Solo und Distributed und der Schaltfläche Connect" caption="Der Startbildschirm. Solo führt alles auf diesem Computer aus." >}}
+{{< screenshot src="launcher-view" alt="Der Startbildschirm von LeapMux Desktop mit den Karten Solo und Distributed" caption="Der Startbildschirm. Solo führt alles auf diesem Computer aus." >}}
 
-1. Lassen Sie auf dem Startbildschirm **Solo** ausgewählt. Wenn Sie stattdessen einen LeapMux-Server Ihres Teams verwenden möchten, wählen Sie **Distributed** aus und geben Sie seine Adresse ein.
-2. Unter macOS benötigt Solo den Festplattenvollzugriff (Full Disk Access), um die Ordner in Ihrem Home-Verzeichnis zu lesen. Klicken Sie auf **Open System Settings** und aktivieren Sie **LeapMux Desktop**. LeapMux startet danach von selbst neu. **Connect** bleibt deaktiviert, bis Sie diesen Schritt ausgeführt haben.
-3. Klicken Sie auf **Connect**.
+Klicken Sie auf **Solo**, um LeapMux auf diesem Computer zu starten. Wenn die App unter macOS um Zugriff bittet, gewähren Sie **LeapMux Desktop** den [Festplattenvollzugriff (Full Disk Access)](/docs/getting-started/operating-system-permissions/#full-disk-access). Sie können auch **Computer Use** einschalten. Klicken Sie auf **Launch**, um die App einmal neu zu starten.
+
+Um den Hub Ihres Teams zu verwenden, klicken Sie auf **Distributed**. Geben Sie die Adresse unter **Hub URL** ein und klicken Sie auf **Connect**. Klicken Sie auf **Back** oder drücken Sie `Escape`, um Ihre Auswahl zu ändern.
 
 LeapMux merkt sich Ihre Auswahl. Um sie später zu ändern, klicken Sie oben links auf die Schaltfläche **Menu** und wählen Sie **Switch Mode…** aus.
 
@@ -91,7 +91,7 @@ Unter macOS installiert die App den Befehl `leapmux` nicht für Ihr eigenes Term
 
 ## Den Befehl `leapmux` installieren {#install-the-leapmux-command}
 
-Unter macOS und Linux lädt das Installationsskript das Programm herunter, prüft seine SHA-256-Prüfsumme und installiert `leapmux` und den Kurznamen `lmx` in `~/.local/bin`:
+Unter macOS und Linux lädt das Installationsskript das Programm herunter, prüft seine SHA-256-Prüfsumme und installiert `leapmux` und den Kurznamen `lmx` in `~/.local/bin`. Unter macOS verweisen beide Befehle auf das Programm in `LeapMux Service.app` in diesem Ordner. Bei einem Update ersetzt das Skript eine eigenständige ausführbare Datei durch einen Link. Die App enthält LeapMux Computer Use. Unter Linux installiert das Skript `leapmux-computer-use` im selben Ordner wie die Befehle:
 
 {{< install-command kind="install-script" >}}
 
@@ -155,12 +155,12 @@ Ein Homebrew-Paket gehört zu genau einem Release-Kanal. Ein Paket mit dem Suffi
    ```
 
 3. Beenden Sie LeapMux Desktop und entfernen Sie das Programm:
-   - **macOS:** Verschieben Sie **LeapMux Desktop** in den Papierkorb (Trash).
+   - **macOS:** Verschieben Sie **LeapMux Desktop** in den Papierkorb (Trash). Wenn Sie Computer Use eingeschaltet haben, behält jeder Worker seine Kopie von **LeapMux Computer Use** in seinem Datenverzeichnis. Um nur diese Kopie zu entfernen, löschen Sie dort `LeapMux Computer Use.app`. Im Solo-Modus ist das Standardverzeichnis des Workers `~/.local/share/leapmux/solo/worker`. Um den Zugriff zu widerrufen, deaktivieren Sie in den Systemeinstellungen (System Settings) [beide Berechtigungen](/docs/getting-started/operating-system-permissions/#computer-use).
    - **Windows:** Deinstallieren Sie **LeapMux Desktop** in den Windows-Einstellungen.
    - **Debian und Ubuntu:** Führen Sie `sudo apt remove leapmux-desktop` aus.
    - **`.AppImage`:** Löschen Sie die Datei.
-   - **Installationsskript:** Löschen Sie `leapmux` und `lmx` aus `~/.local/bin`.
-   - **Homebrew:** Führen Sie `brew uninstall` mit dem Namen des Pakets aus.
+   - **Installationsskript:** Löschen Sie in `~/.local/bin` die Dateien `leapmux` und `lmx`. Entfernen Sie unter macOS außerdem `LeapMux Service.app`. Löschen Sie unter Linux außerdem `leapmux-computer-use`.
+   - **Homebrew:** Führen Sie `brew uninstall` mit dem Namen des Pakets aus. Wenn Sie auf dem Mac eines der beiden Pakete entfernen, bleiben das andere Paket und die gemeinsamen Daten erhalten.
 4. Wenn Sie auch Ihre Workspaces, Unterhaltungen und Logs löschen möchten, löschen Sie die Datenordner. Diesen Schritt können Sie nicht rückgängig machen.
    - **macOS und Linux:** `~/.config/leapmux`, `~/.local/share/leapmux`, `~/.local/state/leapmux` und `~/.cache/leapmux`
    - **Windows:** `%APPDATA%\leapmux` und `%LOCALAPPDATA%\leapmux`

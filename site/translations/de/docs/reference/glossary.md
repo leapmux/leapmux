@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: e81b58e61586d57e59006fedde6d67f1393aed73
+source_blob: 5f1fc2bc34cb53f9afd3eb8134f601ece855cbf3
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -166,7 +166,7 @@ Ihre kontoweiten Einstellungen für Start-Agent, Modell, Denkaufwand und Berecht
 
 ### Launcher {#launcher}
 
-Das Formular, das einen Agent, ein Terminal oder einen Browser-Tab öffnet. Darin wählen Sie den Rechner, den Ordner und die Optionen. Siehe [Einen Agent starten](/docs/agents/start-an-agent/).
+Das Formular, das einen Agent, ein Terminal, einen Browser-Tab oder einen Computer-Tab öffnet. Darin wählen Sie den Rechner, den Ordner und die Optionen. Siehe [Einen Agent starten](/docs/agents/start-an-agent/).
 
 ### `leapmux` command (Befehl) {#leapmux-command}
 

@@ -17,6 +17,8 @@ A side chat answers a question without a change to the conversation. The agent c
 
 To ask about the work of an agent without a selection, type `/btw <question>` in its composer and send it, or click **/btw** below the composer. The card then opens above the composer. The menu of a message, the menu of a session goal, and the box of a [picked page element](/docs/workspace/browser/#ask-about-an-element) also have **Ask in Side Chat…**.
 
+On a [Computer tab](/docs/workspace/computer/#ask-about-an-element), use **Point & Ask** to click an element or select a region. Click **Ask in Side Chat…** to open the card beside it. The card includes your note and the description of the element or the recognized text of the region. A side chat receives no picture. It cannot take control, capture the screen, or record the desktop, even when the agent has control.
+
 {{< screenshot src="side-chat" alt="A side chat above the composer of an agent. It shows the question, the answer, and the buttons to copy the answer and to paste it into the chat, while the agent works." >}}
 
 ## Read the answer

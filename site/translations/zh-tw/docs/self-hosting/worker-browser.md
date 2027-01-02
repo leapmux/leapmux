@@ -3,7 +3,7 @@ title: "Worker 上的瀏覽器支援"
 description: "為瀏覽器分頁準備機器：Worker 執行哪個瀏覽器、各平台與容器需要什麼、頁面可以存取哪些項目，以及您可以設定的限制。"
 type: docs
 weight: 8
-source_blob: ecab471f82766016e467c9932828294907c8de81
+source_blob: 360ed08422231d592e1cd8270ea38cab47bfef9c
 ---
 
 [瀏覽器分頁](/docs/workspace/browser/)需要 Worker 上有瀏覽器。當有人開啟第一個瀏覽器分頁時，Worker 會下載瀏覽器，因此在 macOS 與 Windows（x64）上，您不需要進行任何準備。在 Linux 上，瀏覽器還需要系統程式庫，而容器則需要含有瀏覽器的映像檔。本頁說明如何準備這類機器、頁面可以存取哪些項目，以及如何設定限制。
@@ -15,7 +15,7 @@ Worker 會執行下列其中一個瀏覽器：
 1. 您使用 `--browser-executable <path>` 設定的瀏覽器。
 2. 若未設定，則為某個固定版本的 Chrome for Testing。Worker 會下載該瀏覽器（約 200 MB），以已知的 SHA-256 檢查碼進行驗證，並存放在 `~/.cache/leapmux/browser/chrome/`。在 Windows 上，目錄為 `%LOCALAPPDATA%\leapmux\cache\browser\chrome`。
 
-Worker 絕不會執行在機器上找到的 Chrome、Chromium 或 Edge。Chrome for Testing 是獨立的應用程式，您的組織為 Chrome 設定的原則不適用於 Chrome for Testing。
+Worker 絕不會自動選用機器上已安裝的 Chrome、Chromium 或 Edge。Chrome for Testing 是獨立的應用程式，您的組織為 Chrome 設定的原則不適用於 Chrome for Testing。
 
 ## 準備機器 {#prepare-the-machine}
 
@@ -28,39 +28,52 @@ Worker 絕不會執行在機器上找到的 Chrome、Chromium 或 Edge。Chrome 
 | 容器 | 使用 `-browser` 映像檔，請參閱[容器](#containers) |
 | 其他任何平台 | 安裝 Chromium 或 Chrome，然後設定 `--browser-executable <path>` |
 
-在 Debian 與 Ubuntu 上，請在 Worker 的機器上，以執行 Worker 的使用者身分執行下列命令：
+在 Debian 與 Ubuntu 上，請以執行 Worker 的帳號在 Worker 的機器上開啟終端機。執行下列命令，下載 Chrome for Testing、安裝缺少的程式庫、設定沙盒，並檢查瀏覽器能否啟動。
 
-1. 先下載瀏覽器，因為下一個步驟會讀取該瀏覽器的程式庫清單。
+```sh
+leapmux daemon worker browser setup
+```
 
-   ```sh
-   leapmux daemon worker browser install
-   ```
+當瀏覽器分頁顯示設定命令時，按一下 **Run in Terminal** 即可在該 Worker 上執行該命令，或按一下 **Copy** 後自行執行。終端機會在分頁旁的浮動視窗中開啟，命令完成後，分頁會自動重新檢查。在手機上，終端機則會在同一個 tile 中開啟，並於您返回分頁時重新檢查。
 
-2. 安裝瀏覽器所需的程式庫。此命令需要 `sudo`。
+回答 **Yes** 之前，請先檢閱對系統的變更。如果您拒絕核准，或未在終端機中執行，設定程式會輸出命令，供您自行執行。再次執行設定命令即可檢查結果。檢查成功時會顯示瀏覽器版本。
 
-   ```sh
-   sudo apt-get install --no-install-recommends $(leapmux daemon worker browser deps)
-   ```
-
-3. 以 Worker 的方式啟動瀏覽器一次。此命令會顯示瀏覽器的版本，或瀏覽器無法啟動的原因。
-
-   ```sh
-   leapmux daemon worker browser check
-   ```
-
-4. 如果檢查回報沙盒有問題，請繼續參閱下一個區段。
-
-如果您使用 `install --dir <path>` 將瀏覽器安裝在其他目錄，也請將命令顯示的路徑提供給 `--browser-executable`。Worker 不會自動在該處找到瀏覽器。
+如果您使用了 `browser install --dir <path>`，請將同一個目錄傳給 `browser setup --dir`。將設定程式輸出的執行檔路徑傳給 `--browser-executable`。如果未加上 `--dir`，設定程式會檢查您明確指定的瀏覽器，不會取代該瀏覽器。
 
 ### Ubuntu 23.10 與更新版本上的沙盒 {#the-sandbox-on-ubuntu-2310-and-later}
 
-瀏覽器會在沙盒中執行每個頁面，讓有害的頁面無法存取機器的其他部分。對於不是來自套件的瀏覽器，Ubuntu 23.10 與更新版本會封鎖此沙盒（`kernel.apparmor_restrict_unprivileged_userns=1`）。因此，瀏覽器無法啟動。
+Ubuntu 可能會限制 Chrome 沙盒所需的使用者命名空間。在有此限制的系統上，LeapMux Desktop 的 `.deb` 套件會安裝預設的 AppArmor profile。如果採用其他安裝方式或使用自訂快取目錄，請在 Worker 的機器上執行 `leapmux daemon worker browser setup`。
 
-請使用瀏覽器專用的 AppArmor profile 允許沙盒運作。Chromium 的指南 [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md) 說明了該 profile。瀏覽器的路徑包含版本，因此撰寫 profile 時，請涵蓋 `~/.cache/leapmux/browser/chrome/` 下的所有版本。
+此 profile 允許 Chrome for Testing 建立使用者命名空間。LeapMux 瀏覽器目錄中，路徑符合該 profile 規則的其他程式也都有此權限。若要查看移除命令，並了解移除 `.deb` 套件的影響，請參閱 [Ubuntu 上的瀏覽器分頁](/docs/getting-started/operating-system-permissions/#browser-tabs-on-ubuntu)。
+
+### 執行瀏覽器的其他方式 {#other-ways-to-run-the-browser}
+
+**請優先使用已安裝的 Google Chrome 或 Chromium。**\ 這樣就能保持沙盒啟用。LeapMux 使用特定版本的 Chrome for Testing 進行測試，您安裝的版本可能不同。LeapMux 需要 Chrome 或 Chromium，因此無法使用 Firefox。我們尚未測試 Chromium 的 snap 套件。
+
+1. 在 Worker 的機器上找到執行檔。在 Ubuntu 24.04 與 26.04 上，建議使用 Google Chrome 套件安裝的瀏覽器。Google Chrome 的沙盒不需要 LeapMux 的 AppArmor profile 就能運作。
+2. 將執行檔路徑加入下表中對應的設定檔，例如 `browser_executable: /opt/google/chrome/chrome`。
+3. 依照下表的說明重新啟動，再重新開啟瀏覽器分頁。
+
+**不使用沙盒**
 
 {{< callout type="warning" >}}
-**請勿為了省事而停用沙盒。**\ 沒有沙盒時，有害的頁面可以利用瀏覽器的漏洞，以 Worker 使用者的身分執行命令。該頁面因此可以讀取該使用者的程式碼與認證資訊。只有在容器中，或沙盒無法執行的環境中，才使用 `--browser-no-sandbox`。
+沒有沙盒時，有害的頁面可以利用瀏覽器的漏洞，以 Worker 的帳號執行命令，進而讀取該帳號的程式碼與認證資訊。只有在容器中或沙盒無法執行的環境中，才可停用沙盒。
 {{< /callout >}}
+
+將 `browser_no_sandbox: true` 加入您所用部署方式對應的設定檔。如果使用容器，請改用環境變數。
+
+| 部署方式 | 設定檔或環境變數 | 重新啟動方式 |
+| --- | --- | --- |
+| Worker 服務 | `~/.config/leapmux/worker/worker.yaml` | 執行 `leapmux daemon worker restart`。 |
+| 使用 `leapmux up` 啟動的 Solo 服務 | `~/.config/leapmux/solo/solo.yaml` | 執行 `leapmux daemon solo restart`。 |
+| 以 Solo 模式執行的 LeapMux Desktop | `~/.config/leapmux/solo/solo.yaml` | 從系統匣或選單列圖示的選單中選擇 **Quit LeapMux**，再重新開啟 LeapMux Desktop。如果只關閉視窗，Worker 可能會繼續執行。 |
+| 容器 | Worker 使用 `LEAPMUX_WORKER_BROWSER_NO_SANDBOX=true`，Solo 模式使用 `LEAPMUX_HUB_BROWSER_NO_SANDBOX=true` | 使用新的環境變數重新建立容器。 |
+
+在 Windows 上，請將 `~/.config` 換成 `%APPDATA%`。如需自訂路徑的說明，請參閱[設定](/docs/self-hosting/configuration/)。
+
+如果使用服務，您可以直接執行 `leapmux daemon worker restart --browser-no-sandbox` 或 `leapmux daemon solo restart --browser-no-sandbox`，不必修改設定檔。服務會儲存此旗標，且旗標的優先順序高於設定檔。若要重新啟用沙盒，請在重新啟動時加上 `--browser-no-sandbox=false`。
+
+在 Distributed 模式下，LeapMux Desktop 的本機 Worker 不提供這 2 項設定。在 Ubuntu 上，請在這台機器上執行 `leapmux daemon worker browser setup`，再返回瀏覽器分頁。
 
 ### 容器 {#containers}
 
@@ -133,13 +146,13 @@ Worker 絕不會執行在機器上找到的 Chrome、Chromium 或 Edge。Chrome 
 
 瀏覽器分頁會顯示 **This Worker cannot run a browser** 以及原因。最常見的原因如下：
 
-- **「Chrome for Testing needs libraries that this system lacks」：**\ 執行分頁中的命令，或執行[準備機器](#prepare-the-machine)中的步驟 2。
+- **「Chrome for Testing needs libraries that this system lacks」：**\ 執行分頁中的命令，或依照[準備機器](#prepare-the-machine)中的步驟操作。
 - **提及 AppArmor 與 `kernel.apparmor_restrict_unprivileged_userns=1` 的文字：**\ 請參閱 [Ubuntu 23.10 與更新版本上的沙盒](#the-sandbox-on-ubuntu-2310-and-later)。
 - **「The browser refuses to run as root with its sandbox」：**\ 以 `root` 以外的使用者執行 Worker。
-- **「No browser is installed, and --browser-download=false forbids the download」：**\ 執行 `leapmux daemon worker browser install`，或設定 `--browser-executable`。
+- **「No browser is installed」：**\ 執行 `leapmux daemon worker browser install`，或設定 `--browser-executable`。
 - **New Browser 按鈕已停用：**\ 將滑鼠指標移至該按鈕上，即可查看原因。只有在沒有任何線上的 Worker 可以執行瀏覽器時，LeapMux 才會停用該按鈕。
 
-排除原因之後，請按一下分頁中的 **Check Again**。
+您返回瀏覽器分頁時，LeapMux 會自動重新檢查。如果您一直停留在該分頁，請按一下 **Check Again**。
 
 ## 相關頁面 {#related}
 

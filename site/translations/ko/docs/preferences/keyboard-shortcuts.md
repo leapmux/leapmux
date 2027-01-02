@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
+source_blob: 6af37bc80679d85141ba7e480330f8ec51f7787f
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -126,6 +126,7 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | New Agent | `⌘N` | `Ctrl+N` | [현재 탭의 폴더](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)가 선택된 상태로 런처를 엽니다. |
 | New Terminal | `⌘T` | `Ctrl+T` | 같은 방식으로 터미널용 런처를 엽니다. |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | 새 브라우저 탭을 여는 양식을 엽니다. |
+| Configure Computer Tab | `⇧⌘U` | `Ctrl+Shift+U` | 새 [컴퓨터 탭](/docs/workspace/computer/)을 여는 양식을 엽니다. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` 또는 `⇧⌘N` | `Ctrl+Shift+T` 또는 `Ctrl+Shift+N` | |
 | Switch to Tab 1 to 9 | `⌘1`부터 `⌘9`까지 | `Ctrl+1`부터 `Ctrl+9`까지 또는 `Alt+1`부터 `Alt+9`까지 | 포커스가 있는 타일에 표시된 순서대로 탭을 세며, 초안도 포함됩니다. 숫자 키패드의 숫자는 작동하지 않습니다. |
@@ -148,7 +149,7 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 
 ### 런처 {#launcher}
 
-다음 키는 에이전트, 터미널, 브라우저 탭을 여는 양식인 런처에서 작동합니다.
+다음 키는 에이전트, 터미널, 브라우저 탭, 컴퓨터 탭을 여는 양식인 런처에서 작동합니다.
 
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
@@ -226,6 +227,12 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
 | Select Element | `⇧⌘E` | `Ctrl+Shift+E` | 포커스가 있는 브라우저 탭에서 요소 선택 도구를 시작하거나 멈춥니다. |
+
+### 컴퓨터 탭 {#computer-tabs}
+
+| 동작 | macOS | Windows / Linux | 참고 |
+| --- | --- | --- | --- |
+| Point & Ask | `⇧⌘E` | `Ctrl+Shift+E` | 포커스가 있는 [컴퓨터 탭](/docs/workspace/computer/)에서 Point & Ask를 시작하거나 멈춥니다. |
 
 ### LeapMux Desktop {#leapmux-desktop}
 
@@ -312,7 +319,7 @@ leapmux settings set keybindings '[
 
 | 이름 | 값 |
 | --- | --- |
-| `activeTabType` | `"agent"`, `"terminal"`, `"browser"`, `"file"`, `"image"`, `"artifact"`, `"artifacts"` 또는 `"usage"` |
+| `activeTabType` | `"agent"`, `"terminal"`, `"browser"`, `"computer"`, `"file"`, `"image"`, `"artifact"`, `"artifact-group"`, `"artifacts"` 또는 `"usage"` |
 | `platform` | `"mac"`, `"windows"` 또는 `"linux"` |
 | `isDesktop` | LeapMux Desktop이면 참 |
 | `dialogOpen` | 대화 상자가 열려 있는 동안 참 |
@@ -326,13 +333,14 @@ leapmux settings set keybindings '[
 | `terminalFocused` | 터미널에 포커스가 있는 동안 참 |
 | `browserFocused` | 브라우저 탭의 페이지에 포커스가 있는 동안 참 |
 | `browserPaneFocused` | 도구 모음 등 브라우저 탭의 어느 부분에든 포커스가 있는 동안 참 |
+| `computerPaneFocused` | 도구 모음 등 컴퓨터 탭의 어느 부분에든 포커스가 있는 동안 참 |
 
 ### 명령 ID {#command-ids}
 
 | 그룹 | ID |
 | --- | --- |
 | 앱과 워크스페이스 | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.openGlobalSearch`, `app.findInPane`, `app.searchNextResult`, `app.searchPreviousResult`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
-| 탭 | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1`부터 `app.switchToTab9`까지, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
+| 탭 | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.configureComputerTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1`부터 `app.switchToTab9`까지, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | 탐색 | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | 런처 | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | 레이아웃과 보기 | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
@@ -340,6 +348,7 @@ leapmux settings set keybindings '[
 | 채팅 | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
 | 터미널 | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.sendCtrlK`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | 브라우저 탭 | `browser.selectElement` |
+| 컴퓨터 탭 | `computer.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 
 ## 단축키가 작동하지 않거나 의도치 않게 실행되는 경우 {#if-a-shortcut-does-nothing-or-runs-by-accident}

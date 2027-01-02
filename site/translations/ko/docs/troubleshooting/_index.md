@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: 4a317fad0aa19db18c8896a0ec578f22e352d60f
+source_blob: 6da092cef73bb9a96b2b786ccc8c9face27373f1
 ---
 
 이 페이지의 표에서 지금 겪는 증상을 찾아 옆에 적힌 대로 확인하세요. 그다음 증상을 클릭하면 해결 방법이 열립니다. 어떤 확인을 실행해도 구성은 바뀌지 않습니다.
@@ -69,7 +69,7 @@ LeapMux Desktop을 Solo 모드로 사용하거나 `leapmux up`을 사용하면 �
 | 증상 | 먼저 확인할 것 |
 | --- | --- |
 | [앱이 열리지 않음](/docs/troubleshooting/desktop-app/#leapmux-desktop-does-not-open) | macOS와 Linux에서는 터미널에서 앱을 시작하고 출력을 읽으세요. |
-| [**Connect**를 클릭할 수 없고, 앱이 전체 디스크 접근 권한을 요청함](/docs/troubleshooting/desktop-app/#the-start-screen-asks-for-full-disk-access-macos) | 시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한(Full Disk Access)을 열고, LeapMux Desktop이 켜져 있는지 확인하세요. |
+| [**Launch**를 클릭할 수 없고, 앱이 전체 디스크 접근 권한을 요청함](/docs/getting-started/operating-system-permissions/#full-disk-access) | 시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한(Full Disk Access)을 열고, LeapMux Desktop이 켜져 있는지 확인하세요. |
 | ["the data directory is in use by another instance"](/docs/troubleshooting/desktop-app/#the-start-screen-says-the-data-directory-is-in-use-by-another-instance) | `leapmux daemon solo status` |
 | ["cannot reach Hub"](/docs/troubleshooting/desktop-app/#the-start-screen-says-cannot-reach-hub) | 같은 주소를 웹 브라우저에서 여세요. |
 | [앱이 잘못된 Hub로 열림](/docs/troubleshooting/desktop-app/#the-app-opens-in-the-wrong-mode-or-with-the-wrong-hub) | 로그인 페이지에서 "Hub:" 뒤의 주소를 읽으세요. |

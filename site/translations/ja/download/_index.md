@@ -4,12 +4,12 @@ description: "macOS、Windows、Linux用のLeapMux Desktopをダウンロード�
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
+source_blob: 6ffc0b31fc077c673e4837e19825ae884882a39f
 ---
 
 ## アーカイブファイルからインストールする {#install-from-an-archive}
 
-アーカイブファイルには、特定のシステム用の`leapmux`コマンドが入っています。Windowsの場合、またはインストールスクリプトを使えない場合に使用してください。上の一覧から、使用しているシステム用のファイルをダウンロードしてください。以下のコマンドの`<version>`、`<os>`、`<arch>`は、ファイル名の対応する部分に置き換えてください。
+アーカイブファイルには、特定のシステム用の`leapmux`コマンドが入っています。LinuxとWindows用のアーカイブファイルには、コンピュータータブに必要な`leapmux-computer-use`も入っています。2つのプログラムは、同じフォルダーに置いてください。アーカイブファイルは、Windowsの場合、またはインストールスクリプトを使えない場合に使用してください。上の一覧から、使用しているシステム用のファイルをダウンロードしてください。以下のコマンドの`<version>`、`<os>`、`<arch>`は、ファイル名の対応する部分に置き換えてください。
 
 {{< tabs >}}
 {{< tab name="macOSとLinux" selected=true >}}

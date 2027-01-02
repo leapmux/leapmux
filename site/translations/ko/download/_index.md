@@ -4,12 +4,12 @@ description: "macOS, Windows, Linux용 LeapMux Desktop을 다운로드하거나,
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
+source_blob: 6ffc0b31fc077c673e4837e19825ae884882a39f
 ---
 
 ## 압축 파일로 설치하기 {#install-from-an-archive}
 
-각 압축 파일에는 특정 시스템용 `leapmux` 명령이 들어 있습니다. Windows를 사용하거나 설치 스크립트를 사용할 수 없을 때 이용하세요. 위의 목록에서 시스템에 맞는 파일을 다운로드하세요. 아래 명령에서 `<version>`, `<os>`, `<arch>`를 파일 이름의 해당 부분으로 바꾸세요.
+각 압축 파일에는 특정 시스템용 `leapmux` 명령이 들어 있습니다. Linux와 Windows용 압축 파일에는 컴퓨터 탭에 필요한 `leapmux-computer-use`도 들어 있습니다. 두 프로그램을 같은 폴더에 두세요. 압축 파일은 Windows를 사용하거나 설치 스크립트를 사용할 수 없을 때 이용하세요. 위의 목록에서 시스템에 맞는 파일을 다운로드하세요. 아래 명령에서 `<version>`, `<os>`, `<arch>`를 파일 이름의 해당 부분으로 바꾸세요.
 
 {{< tabs >}}
 {{< tab name="macOS와 Linux" selected=true >}}

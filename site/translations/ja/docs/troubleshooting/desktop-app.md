@@ -1,9 +1,9 @@
 ---
 title: "LeapMux Desktopの問題を解決する"
-description: "Connectが無効のままになる、スタート画面にエラーが表示される、ウィンドウを閉じるとエージェントが停止する、leapmuxコマンドがない場合の対処方法を説明します。"
+description: "Launchが無効のままになる、スタート画面にエラーが表示される、ウィンドウを閉じるとエージェントが停止する、leapmuxコマンドがない場合の対処方法を説明します。"
 type: docs
 weight: 1
-source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
+source_blob: 5fe56f0b9e9f20747d0274bd831f9844a883198d
 ---
 
 このページでは、LeapMux Desktopが起動しない場合、接続できない場合、エージェントが停止してしまう場合の対処方法を説明します。すべての確認は、問題が起きているコンピューターで行います。
@@ -12,13 +12,7 @@ source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
 
 ## スタート画面でフルディスクアクセスを求められる（macOS） {#the-start-screen-asks-for-full-disk-access-macos}
 
-スタート画面に**Full Disk Access required**（フルディスクアクセスが必要です）というカードが表示され、**Connect**をクリックできません。
-
-Soloモードでは、LeapMux DesktopがこのMacでエージェントを実行し、ホームディレクトリのフォルダーを表示します。LeapMux Desktopにアクセスを許可するまで、macOSはこれらのフォルダーの一部をブロックします。
-
-1. カードの**Open System Settings**をクリックします。フルディスクアクセスのページが開きます。
-2. 一覧で**LeapMux Desktop**をオンにします。
-3. LeapMux Desktopに戻ります。少し待つと自動的に再起動し、**Connect**が使えるようになります。
+**Launch**が無効のままの場合は、**LeapMux Desktop**に[フルディスクアクセス（Full Disk Access）を許可](/docs/getting-started/operating-system-permissions/#full-disk-access)してください。リンク先では、「フォルダを選択」（**Choose Folders**）をクリックした場合の対処方法も説明しています。Computer Useの権限が不足していても、**Launch**が無効になることはありません。
 
 **Distributed**では、エージェントがほかのマシンで動作するため、このアクセス権は必要ありません。ただし、**Run local Worker on this device**を有効にした場合は、このMacでもエージェントを実行するため、アクセス権が必要です。アクセス権がない場合は、**Preferences → Desktop**に、**Open Settings**ボタンを含む警告が表示されます。アクセスを許可した後、LeapMux Desktopを終了し、もう一度開いてください。
 
@@ -35,7 +29,7 @@ leapmux daemon solo status
 次に、どちらかを選んでください。
 
 - **動作中のインスタンスを使い続ける:** スタート画面で**Distributed**を選択し、`http://127.0.0.1:4327`を入力して、**Connect**をクリックし、サインインしてください。このアドレスは、Webブラウザーでも開けます。どちらでも、同じワークスペースが表示されます。
-- **LeapMux Desktopを使う:** この方法では、動作中のインスタンスのエージェントとターミナルが停止します。次の2つのコマンドを実行してから、もう一度**Connect**をクリックしてください。
+- **LeapMux Desktopを使う:** この方法では、動作中のインスタンスのエージェントとターミナルが停止します。次の2つのコマンドを実行してから、もう一度**Solo**をクリックしてください。
 
   ```sh
   leapmux down

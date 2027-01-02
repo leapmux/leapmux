@@ -151,6 +151,7 @@ Each row offers an optional agent and model picker, an optional effort chip (ena
 
 - Expand an online machine to check its installed agents, or click **Check All** to check every online machine.
 - Each agent row shows its readiness, version, shell alias or executable paths, sign-in state, relevant environment variables, available models, and a hint when something blocks it.
+- If an agent needs you to sign in, click **Run in Terminal** beside its command to open the program on that Worker. The terminal opens in a floating window beside Preferences, and the status checks again automatically when the command finishes.
 - Click **Check Again** on a machine or on one agent to re-run the check, or **Copy Report** to copy a redacted report without the machine name.
 
 A check starts the program of each agent and stops it again without sending a message to a model. A check of Hermes can start its gateway, which then stays running.
@@ -196,6 +197,8 @@ When you choose **Review…** or confirm a dismissal, the current banner closes 
 - **Turn Off for Account** changes the account default and clears the override on this device. Other devices keep their overrides.
 
 If you turn off reminders, turn **Show setup reminders** back on to restore them.
+
+Expand a connected Worker and click **Run in Terminal** beside `leapmux setup` to review the changes on that machine. The terminal opens in a floating window beside Preferences, and the status checks again automatically when the command finishes.
 
 A dot beside **Developer Tools** means that something on a machine needs a repair. Open the category to see it. [Set Up Developer Tools](/docs/cli/developer-tools/) explains the setup and the repairs.
 
@@ -250,7 +253,7 @@ A Worker is the program that runs your agents and terminals on a machine. In dis
 
 1. Open **Preferences → Desktop**.
 2. Turn on **Run local Worker on this device**. LeapMux can ask you to [prove your identity](/docs/security/authentication/#why-leapmux-asks-for-your-password-again) first.
-3. On macOS, click **Open Settings** if LeapMux asks for Full Disk Access, and grant it. LeapMux needs it to read protected folders. Then quit LeapMux Desktop, and open it again.
+3. On macOS, if the local Worker needs access to protected folders, click **Open Settings** and [grant Full Disk Access](/docs/getting-started/operating-system-permissions/#full-disk-access) to **LeapMux Desktop**. Then quit LeapMux Desktop and open it again.
 
 The status beside the switch shows when the Worker is connected. This computer then appears in the **Workers** section of the sidebar.
 

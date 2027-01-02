@@ -3,7 +3,7 @@ title: "打开标签页"
 description: "在新标签页中打开智能体、终端或网页：使用启动器、选择文件夹、将标签页归入其父标签页，以及找回草稿。"
 type: docs
 weight: 2
-source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
+source_blob: fcc2025d52131ba8e489304317a1402f22fd2257
 ---
 
 新的智能体、终端或网页都在单独的标签页中启动。本页介绍如何打开标签页、标签页会在哪个文件夹中启动，以及如何将辅助标签页归入其父标签页。
@@ -12,13 +12,13 @@ source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
 
 ## 使用启动器 {#use-the-launcher}
 
-1. 在 tile 的标签栏中，点击 **New Agent**、**New Terminal** 或 **New Browser**。**启动器**会在该 tile 中打开。启动器是用于启动标签页的表单。
+1. 在 tile 的标签栏中，点击 **New Agent**、**New Terminal**、**New Browser** 或 **New Computer**。**启动器**会在该 tile 中打开。启动器是用于启动标签页的表单。
 2. 填写表单。
 3. 点击表单中的按钮，例如 **Open Terminal**。新标签页会取代该表单。
 
 在手动顺序下，如果新标签页与打开它时所在的标签页均未固定且属于同一列表，新标签页会紧跟在该标签页之后。否则，它会排在所属列表的最后。[自动排序](/docs/workspace/workspaces/#arrange-the-rows)可能会将其放在其他位置。
 
-在较窄的 tile 中和手机上，这三个按钮由一个 **+** 按钮代替。点击该按钮，然后在启动器中选择 **Agent**、**Terminal** 或 **Browser**。
+在较窄的 tile 中和手机上，这四个按钮由一个 **+** 按钮代替。点击该按钮，然后在启动器中选择 **Agent**、**Terminal**、**Browser** 或 **Computer**。
 
 {{< screenshot src="tab-bar-more-menu" alt="较窄的 tile，带有一个 + 按钮和一个已打开的菜单，其中列出智能体、三种 shell 的终端、Browser、Side Chats、Reopen Closed Tab，以及两个 Advanced 选项" caption="带有 + 按钮的窄 tile，箭头菜单已打开。" >}}
 

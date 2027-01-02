@@ -3,7 +3,7 @@ title: "配置"
 description: "设置 LeapMux Hub 或 Worker 的选项，了解哪个值生效，并选择监听地址、受信任的代理、数据库和限制。"
 type: docs
 weight: 5
-source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
+source_blob: 8ca55e31618f440387447d85ec989b11df88478f
 ---
 
 本指南介绍在哪里设置 Hub 或 Worker 的选项，以及重复设置同一选项时哪个值生效。随后，本指南帮助您为 Hub 选择地址、数据库和限制。[配置参考](/docs/self-hosting/configuration-reference/)列出了所有选项。
@@ -206,7 +206,7 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 
 `limits` 设置可以保护 Hub，防止单个用户占用过多资源。大多数团队永远不会达到默认上限。
 
-- **`max_connections_per_user`** 为 `32`。Web 应用的每个打开的窗口使用两个连接，与 Worker 的数量无关。因此，默认值足够 16 个窗口使用。正在运行的 `leapmux` 命令和隧道也会计算在内。用户达到上限后，Hub 会拒绝下一个连接，并保留已打开的连接。
+- **`max_connections_per_user`** 为 `32`。Web 应用的每个打开的窗口使用两个连接，与 Worker 的数量无关。因此，默认值足够 16 个窗口使用。正在运行的 `leapmux` 命令和隧道也会计算在内。显示浏览器标签页或电脑标签页的窗口会为视频再打开一个连接。Hub 会单独计算这类连接，上限相同。用户达到某个上限后，Hub 会拒绝该类的下一个连接，并保留已打开的连接。
 - **`max_workers_per_user`** 为 `64`。LeapMux 通过 SSH 连接的机器也会计算在内。达到上限的用户无法再添加机器。
 
 以下命令允许 64 个连接。`0` 会关闭相应的限制。

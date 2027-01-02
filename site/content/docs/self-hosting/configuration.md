@@ -205,7 +205,7 @@ The address ranges of the two providers are part of LeapMux. LeapMux does not do
 
 The setting `limits` protects the Hub against one user who opens too much. Most teams never reach the defaults.
 
-- **`max_connections_per_user`** is `32`. An open window of the web app uses two connections, for any number of Workers. The default is therefore enough for 16 windows. Running `leapmux` commands and tunnels count too. When a user reaches the limit, the Hub refuses the next connection and keeps the open ones.
+- **`max_connections_per_user`** is `32`. An open window of the web app uses two connections, for any number of Workers. The default is therefore enough for 16 windows. Running `leapmux` commands and tunnels count too. A window that shows a browser tab or a Computer tab opens one more connection for the video. The Hub counts these connections separately, with the same limit. When a user reaches a limit, the Hub refuses the next connection of that kind and keeps the open ones.
 - **`max_workers_per_user`** is `64`. A machine that LeapMux connects to over SSH counts too. A user at the limit cannot add another machine.
 
 This command allows 64 connections. `0` turns a limit off.

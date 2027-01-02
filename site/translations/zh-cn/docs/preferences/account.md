@@ -3,7 +3,7 @@ title: "账户与已连接的应用"
 description: "登录 LeapMux、添加通行密钥、更改密码或电子邮件地址、恢复无法登录的账户，以及控制哪些应用可以使用您的账户。"
 type: docs
 weight: 3
-source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
+source_blob: 19cfcc20e5358b8b34166ac7357fdad7e74dd366
 ---
 
 本页介绍如何登录、如何保护和恢复您的账户，以及如何控制可以使用该账户的应用。
@@ -131,6 +131,8 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 | `automation:write` | 创建和更改[自动化](/docs/automations/)，使其稍后启动智能体和运行命令，即使该应用未连接时也是如此。它包括 `automation:read` 和 `worker:exec`。 |
 | `file:write` | 创建和替换文件。它包括 `file:read`。 |
 | `browser:write` | 在您的浏览器标签页中执行操作，并接管这些标签页。 |
+| `computer:write` | 在已启用 [Computer Use](/docs/workspace/computer/) 的 Worker 上点击、输入和控制应用程序。 |
+| `computer:admin` | 在每个 Worker 的本地启用限制范围内更改 Computer Use 设置。 |
 | `tunnel:open` | 访问您的机器所在网络中的任何服务。 |
 
 具有 `account:write` 的应用可以更改您的个人资料和账户设置。它还可以更改您的密码，但只有在您通过浏览器确认后才能更改。请参阅[应用永远无法执行的操作](/docs/security/authentication/#what-an-app-can-never-do)。

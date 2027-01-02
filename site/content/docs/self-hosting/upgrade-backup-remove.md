@@ -56,6 +56,8 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 
 Protect both files. `credentials.json` can act as this Worker, and `worker.db` is not encrypted. Your repositories and the sign-ins of your agents are not in this backup.
 
+On macOS, you can omit `LeapMux Computer Use.app` from a Worker backup. The Worker copies it from LeapMux Desktop when it starts the companion. Deleting the data directory removes the copy and leaves the [macOS permissions](/docs/workspace/computer-setup/#permissions-for-macos) in place.
+
 Some Workers keep these files in another directory:
 
 - **`leapmux up` and the mode `dev`:** `~/.local/share/leapmux/solo/worker/` and `~/.local/share/leapmux/dev/worker/`
@@ -243,7 +245,7 @@ Step 4 deletes the accounts, the workspaces, the keys, and the conversations of 
    A service that starts with the computer needs `sudo` for this step. If the account does not have this right, run `sudo usermod -aG sudo leapmux` with another account first. Then log in again as the account of the Hub, because a login keeps its old rights.
 
 4. Delete the data directory and the state directory. By default, these are `~/.local/share/leapmux/<mode>` and `~/.local/state/leapmux/<mode>`. If you chose another data directory, the state directory is the one above `logs/` in the path from step 1.
-5. When no other instance uses them, delete the config files in `~/.config/leapmux`, the downloads in `~/.cache/leapmux`, and the program: `sudo rm /usr/local/bin/leapmux /usr/local/bin/lmx`.
+5. When no other instance uses them, delete the config files in `~/.config/leapmux`, the downloads in `~/.cache/leapmux`, and the program: `sudo rm -f /usr/local/bin/leapmux /usr/local/bin/lmx /usr/local/bin/leapmux-computer-use`.
 
 For a container, run `docker rm -f leapmux-hub`, and then `docker volume rm leapmux-hub` to delete the data.
 

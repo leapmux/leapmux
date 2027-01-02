@@ -878,9 +878,9 @@ A directory needs `--recursive` and a destination that does not exist. The comma
 
 `--overwrite` replaces an existing file. The command makes a final check of the destination and then replaces it. An entry that another program puts there after the final check is lost. The command never follows a symbolic link.
 
-One transfer holds at most 2 GiB and 100,000 entries.
+One transfer holds at most 2 GiB and 100,000 entries. Transfers that take more than a few seconds report progress on stderr unless `--quiet` is set.
 
-_Mutates state · Does not support `-q` / `--quiet`._
+_Mutates state._
 
 ```text
 leapmux file put <local> <remote> [flags]
@@ -908,9 +908,9 @@ A directory needs `--recursive` and a destination that does not exist. The comma
 
 `--overwrite` replaces an existing file. The command makes a final check of the destination and then replaces it. An entry that another program puts there after the final check is lost. The command never follows a symbolic link.
 
-One transfer holds at most 2 GiB and 100,000 entries.
+One transfer holds at most 2 GiB and 100,000 entries. Transfers that take more than a few seconds report progress on stderr unless `--quiet` is set.
 
-_Mutates state · Does not support `-q` / `--quiet`._
+_Mutates state._
 
 ```text
 leapmux file get <remote> <local> [flags]

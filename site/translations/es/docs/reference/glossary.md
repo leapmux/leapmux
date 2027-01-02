@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: e81b58e61586d57e59006fedde6d67f1393aed73
+source_blob: 5f1fc2bc34cb53f9afd3eb8134f601ece855cbf3
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -166,7 +166,7 @@ Sus ajustes iniciales para toda la cuenta de agente, modelo, nivel de esfuerzo y
 
 ### Launcher (lanzador) {#launcher}
 
-El formulario que abre un agente, una terminal o una pestaña de navegador. En él se eligen la máquina, la carpeta y las opciones. Consulte [Iniciar un agente](/docs/agents/start-an-agent/).
+El formulario que abre un agente, una terminal, una pestaña de navegador o una pestaña de Computer. En él se eligen la máquina, la carpeta y las opciones. Consulte [Iniciar un agente](/docs/agents/start-an-agent/).
 
 ### `leapmux` command (comando) {#leapmux-command}
 

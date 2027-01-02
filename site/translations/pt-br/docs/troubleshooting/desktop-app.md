@@ -1,9 +1,9 @@
 ---
 title: "Resolver problemas do LeapMux Desktop"
-description: "Resolva problemas do LeapMux Desktop: Connect desativado, erro na tela inicial, agentes que param quando você fecha a janela ou comando leapmux ausente."
+description: "Resolva problemas do LeapMux Desktop: Launch desativado, erro na tela inicial, agentes que param quando você fecha a janela ou comando leapmux ausente."
 type: docs
 weight: 1
-source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
+source_blob: 5fe56f0b9e9f20747d0274bd831f9844a883198d
 ---
 
 Esta página ajuda quando o LeapMux Desktop não inicia, não se conecta ou encerra seus agentes. Faça todas as verificações no computador que apresenta o problema.
@@ -12,13 +12,7 @@ A **tela inicial** é a primeira tela do LeapMux Desktop, com os cartões **Solo
 
 ## A tela inicial solicita Acesso Total ao Disco (macOS) {#the-start-screen-asks-for-full-disk-access-macos}
 
-A tela inicial mostra o cartão **Full Disk Access required** (Acesso Total ao Disco necessário), e não é possível clicar em **Connect**.
-
-No modo Solo, o LeapMux Desktop roda seus agentes neste Mac e mostra as pastas da sua pasta pessoal. O macOS bloqueia algumas dessas pastas até que você conceda o acesso ao LeapMux Desktop.
-
-1. No cartão, clique em **Open System Settings**. A página Acesso Total ao Disco (Full Disk Access) é aberta.
-2. Ative **LeapMux Desktop** na lista.
-3. Volte ao LeapMux Desktop. Ele é reiniciado automaticamente em alguns instantes, e **Connect** passa a funcionar.
+Se **Launch** continuar desativado, [conceda Acesso Total ao Disco (Full Disk Access)](/docs/getting-started/operating-system-permissions/#full-disk-access) ao **LeapMux Desktop**. As instruções também explicam o que fazer se você tiver clicado em Escolher Pastas (**Choose Folders**). A falta de permissões do Computer Use nunca desativa **Launch**.
 
 Você não precisa desse acesso para **Distributed**, porque nesse modo seus agentes rodam em outras máquinas. A exceção é a configuração **Run local Worker on this device**, que também roda agentes neste Mac. Quando o acesso está ausente, **Preferences → Desktop** mostra um aviso com o botão **Open Settings**. Depois de conceder o acesso, encerre o LeapMux Desktop e abra-o novamente.
 
@@ -35,7 +29,7 @@ leapmux daemon solo status
 Em seguida, escolha uma destas opções:
 
 - **Manter a instância em execução.** Selecione **Distributed** na tela inicial, digite `http://127.0.0.1:4327`, clique em **Connect** e faça login. Você também pode abrir esse endereço em um navegador. Você vê os mesmos workspaces.
-- **Usar o LeapMux Desktop.** Isso encerra os agentes e os terminais da instância em execução. Rode estes dois comandos e clique novamente em **Connect**:
+- **Usar o LeapMux Desktop.** Isso encerra os agentes e os terminais da instância em execução. Rode estes dois comandos e clique novamente em **Solo**:
 
   ```sh
   leapmux down

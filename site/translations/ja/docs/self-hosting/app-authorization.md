@@ -3,7 +3,7 @@ title: "アプリの認可"
 description: "LeapMux Hubへのアクセスをユーザーに要求するプログラムについて、登録、要求できる権限の選択、保証、信頼できなくなったときの廃止の方法を説明します。"
 type: docs
 weight: 10
-source_blob: 7de6a76f5d689bb3afe079594b7d54c37238f9eb
+source_blob: d44b1225168391e90b76bedfef26a345caee0c56
 ---
 
 このページでは、管理者がHubのすべてのユーザー向けにアプリを登録する方法、制限する方法、利用を終了する方法を説明します。アプリとは、ユーザーの許可を得たうえで、そのユーザーのアカウントを使うプログラムです。`leapmux`コマンドとLeapMux Desktopも、この仕組みで動作します。
@@ -83,13 +83,16 @@ leapmux admin app register "Release board" \
 | `tunnel:open` | Open network connections from inside your private network to any address it can reach.（プライベートネットワークの内側から、そこから接続できる任意のアドレスへのネットワーク接続を開きます） | `worker:read` |
 | `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests.（ブラウザータブのページを、テキスト、スクリーンショット、コンソールメッセージ、ネットワークリクエストも含めて閲覧します） | `worker:read` |
 | `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them.（ブラウザータブを制御し、ページを開いたり、クリックや入力を行ったり、ファイルをアップロードしたり、スクリプトを実行したりします） | `browser:read` |
+| `computer:read` | See your desktop screens, window and accessibility metadata, recordings, and Computer Use audit logs on opted-in Workers.（オプトインしたWorkerのデスクトップ画面、ウィンドウおよびアクセシビリティのメタデータ、録画、Computer Useの監査ログを閲覧します） | `worker:read` |
+| `computer:write` | Click and type, start programs, and control applications on opted-in Workers.（オプトインしたWorkerでクリック、入力、プログラムの起動、アプリケーションの制御を行います） | `computer:read` |
+| `computer:admin` | Change Computer Use policy settings, such as mode restrictions and the stop shortcut, within your local opt-in limit.（ローカルでのオプトインの上限内で、モード制限や停止ショートカットなどのComputer Useポリシー設定を変更します） | `computer:write` |
 | `admin:read` | Read this hub's administration: every account, setting, worker and credential.（このHubの管理情報として、すべてのアカウント、設定、Worker、認証情報を読み取ります） | |
 | `admin:users` | Administer every account on this hub, including resetting passwords.（このHubのすべてのアカウントを管理します。パスワードの再設定も含まれます） | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers.（このHubの設定を変更します。セキュリティポリシーとサインインプロバイダーも含まれます） | `admin:read` |
 | `admin:workers` | Administer every worker on this hub.（このHubのすべてのWorkerを管理します） | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations.（このHubのアプリの登録を追加、編集、保証、廃止、削除します） | `admin:read` |
 
-`worker:exec`、`terminal:write`、`agent:write`、`automation:write`、`file:write`、`browser:write`、`worker:setup`のいずれかがあると、アプリはWorkerのアカウントの権限でマシンを操作できます。`file:write`も含まれるのは、シェルが実行するファイルを、アプリが書き込めるためです。`automation:write`は、アプリが切断された後もエージェントを起動してコマンドを実行できます。コマンドを実行するだけのアプリには、`worker:exec`を選択してください。この権限では、ターミナルにアクセスできません。`memory:write`自体は何も実行しませんが、エージェントは、この権限を持つアプリが書き込んだ指示に従います。
+`worker:exec`、`terminal:write`、`agent:write`、`automation:write`、`file:write`、`browser:write`、`computer:write`、`computer:admin`、`worker:setup`のいずれかがあると、アプリはWorkerのアカウントの権限でマシンを操作できます。`file:write`も含まれるのは、シェルが実行するファイルを、アプリが書き込めるためです。`automation:write`は、アプリが切断された後もエージェントを起動してコマンドを実行できます。`computer:read`、`computer:write`、`computer:admin`がデフォルトの権限セットに含まれることはありません。これらを使用するには、Workerマシンでの明示的なローカルオプトインが必要です。コマンドを実行するだけのアプリには、`worker:exec`を選択してください。この権限では、ターミナルにアクセスできません。`memory:write`自体は何も実行しませんが、エージェントは、この権限を持つアプリが書き込んだ指示に従います。
 
 [ブラウザータブ](/docs/cli/agent-browser/)での2つの操作には、権限がもう1つ必要です。Workerのファイルをアップロードするには`file:read`、別のWorkerのネットワークを使うには`tunnel:open`が必要です。
 

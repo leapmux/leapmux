@@ -3,7 +3,7 @@ title: "在侧边聊天中提问"
 description: "在不影响对话的情况下向编程智能体提问，查看其得出回答的过程，选择回答问题的模型，并再次找到该问题。"
 type: docs
 weight: 3
-source_blob: a8b4bbf62fb921032de169c82753226e6236572c
+source_blob: 0cbd64a3e666defed2f9c306cb95d4288f0ae576
 ---
 
 侧边聊天可以回答问题，而不会更改对话。智能体会继续当前轮次，您的问题和回答都不会进入它的对话记录或输入队列。
@@ -17,6 +17,8 @@ source_blob: a8b4bbf62fb921032de169c82753226e6236572c
 {{< screenshot src="side-chat-selection" alt="智能体的回答中有一段选中的文本。其上方小工具栏中最后一个按钮的标签显示 Ask in Side Chat 和智能体的名称。" >}}
 
 如果不选中任何内容，直接就智能体的工作提问，请在该智能体的 composer 中输入 `/btw <question>` 并发送，或点击 composer 下方的 **/btw**。此时，卡片会在 composer 上方打开。消息的菜单、会话目标的菜单，以及[选取的页面元素](/docs/workspace/browser/#ask-about-an-element)的框中也有 **Ask in Side Chat…**。
+
+在[电脑标签页](/docs/workspace/computer/#ask-about-an-element)中，使用 **Point & Ask** 点击一个元素或选择一个区域。点击 **Ask in Side Chat…**，即可在所选元素或区域旁打开卡片。卡片中包含您的说明，以及所选元素的描述或从所选区域识别出的文本。侧边聊天不会收到图片。即使智能体拥有控制权，侧边聊天也无法取得控制权、采集屏幕或录制桌面。
 
 {{< screenshot src="side-chat" alt="智能体正在工作，其 composer 上方有一个侧边聊天，显示问题、回答，以及用于复制回答和将回答粘贴到聊天中的按钮。" >}}
 

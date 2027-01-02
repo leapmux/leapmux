@@ -3,7 +3,7 @@ title: "信頼モデル"
 description: "LeapMuxのHubから見えるものと見えないもの、暗号化では侵害されたHubからユーザーを保護できない理由と、エージェントやタブ、SSHマシンがアクセスできる範囲を説明します。"
 type: docs
 weight: 1
-source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
+source_blob: e296ddcfcc2ba4b60bb1c0dfb629d849deed47c9
 ---
 
 このページでは、Hubから見えるもの、暗号化では防げないもの、エージェントがアクセスできる範囲を説明します。Hubは、アプリと自分のマシンの間に位置するサーバーです。LeapMuxのトップページでは、中継サーバーと呼んでいます。
@@ -92,6 +92,8 @@ LeapMux Desktopと`leapmux`コマンドを使うと、これらのリスクの�
 - **侵害されたHub**は、別の鍵を使わなくても、本物のWorkerに対してユーザーになりすませます。
 
 ## エージェントがアクセスできる範囲 {#what-an-agent-can-reach}
+
+「[OS の権限](/docs/getting-started/operating-system-permissions/)」で説明する権限は、エージェントを実行するプログラムに適用されます。macOSでは、シェルやエージェントは、起動元のプログラムからフルディスクアクセス（Full Disk Access）を引き継ぐことがあります。
 
 エージェントは、Workerのマシンで動作するプログラムです。WorkerのOSアカウントで動作します。
 

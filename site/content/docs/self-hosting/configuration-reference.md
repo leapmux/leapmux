@@ -105,7 +105,7 @@ Every change applies immediately, except a change of `max_message_size_bytes` or
 | --- | --- | --- | --- |
 | `timeouts` | `api_seconds` | `10` | From `1` to `86400`. The longest time for one API request. |
 | `timeouts` | `agent_startup_seconds` | `300` | From `1` to `86400`. The longest start of an agent. |
-| `limits` | `max_connections_per_user` | `32` | `0` for no limit, or at least `4`. |
+| `limits` | `max_connections_per_user` | `32` | `0` for no limit, or at least `4`. The Hub counts the connections for video separately, with the same limit. |
 | `limits` | `max_workers_per_user` | `64` | `0` for no limit. |
 | `max_message_size_bytes` | | `16777216` (16 MiB) | From `65511` to `67108864` (64 MiB). Applies after a restart. |
 | `queue_budget` | `relay_bytes` | `0` | `0` for automatic, or from 4 MiB to 8 GiB. Applies after a restart. |
@@ -118,19 +118,21 @@ Every change applies immediately, except a change of `max_message_size_bytes` or
 
 ### Memory for slow connections
 
-The Hub keeps data in memory while a client reads it slowly. The setting `queue_budget` gives each kind of connection its own amount, so that one kind cannot block another. With the value `0`, the amount is a share of the memory that the Hub can use:
+The Hub keeps data in memory while a client reads it slowly. Each kind of connection has its own amount, so that one kind cannot block another. The setting `queue_budget` changes three of these amounts. When a field is `0`, its amount is a share of the memory that the Hub can use:
 
 | Field | Connections | Share for `0` | When the memory is full |
 | --- | --- | --- | --- |
-| `relay_bytes` | Web app and desktop app | 12.5% | The Hub closes the channel with the most waiting data. The client opens it again. |
+| `relay_bytes` | Web app and desktop app | 9.375% | The Hub closes the channel with the most waiting data. The client opens it again. |
 | `worker_bytes` | Workers | 6.25% | The Hub closes the channel with the most waiting data. The client opens it again. |
 | `userevents_bytes` | Live updates of workspaces and tabs | 6.25% | The Hub closes the connection that cannot take the update. The client connects again and gets the full state. |
+| No field | Video of browser tabs and Computer tabs, to the web app and the desktop app | 3.125%, and at least 32 MiB | The Hub closes the channel with the most waiting data. The client opens it again. |
+| No field | Requests for this video, to Workers | Always 4 MiB | The Hub closes the channel with the most waiting data. The client opens it again. |
 
-Each share is at most 8 GiB. As its memory, the Hub takes the variable `GOMEMLIMIT`, or else the limit of its container, or else the memory of the machine. It writes the amounts to its log at each start.
+Together, these amounts are about 25% of the memory. With less than 1 GiB of memory, they are a larger part, because each kind of connection needs a smallest amount. The Hub uses this memory only while data waits. Each share is at most 8 GiB. As its memory, the Hub takes the variable `GOMEMLIMIT`, or else the limit of its container, or else the memory of the machine. It writes the amounts to its log at each start.
 
 Change a value only when the [log of the Hub](/docs/self-hosting/services/#check-status-and-logs) gives you a reason:
 
-- **Many lines with `"reason":"pool_pressure"`:** There are too many connections for the memory. Raise `relay_bytes` when the message starts with `channel relay`, and `worker_bytes` when it starts with `worker connect stream`.
+- **Many lines with `"reason":"pool_pressure"`:** There are too many connections for the memory. The field `endpoint` tells you which kind. Raise `relay_bytes` for `"endpoint":"channel"`, and `worker_bytes` for `"endpoint":"worker"`. No setting changes the amount for `channel-media` and `worker-media`. For `channel-media`, give the Hub more than 1 GiB of memory. The amount for `worker-media` is always 4 MiB.
 - **Many lines with `userevents: shared queue memory is full` or `"limit":"bytes"`:** The memory for live updates is too small. Raise `userevents_bytes`.
 - **Many lines with `"reason":"over_budget"` or `"limit":"frames"`:** A client reads more slowly than its data arrives, for example while a terminal prints a large file. More memory does not help for long.
 

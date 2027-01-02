@@ -4,7 +4,7 @@ description: "LeapMux Hub 和 Worker 的所有配置键、标志和环境变量�
 type: docs
 weight: 14
 llms_full: false
-source_blob: d510095b6b923295e4e4063c699d8128710789a1
+source_blob: c829045244fe8a781921801c3a42c64c51cfb353
 ---
 
 本页列出 LeapMux Hub 和 Worker 的所有选项，以及各选项的默认值和限制。如需了解在哪里设置选项，以及哪个值生效，请参阅[配置](/docs/self-hosting/configuration/)。
@@ -106,7 +106,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | --- | --- | --- | --- |
 | `timeouts` | `api_seconds` | `10` | 取值范围为 `1` 到 `86400`。单个 API 请求的最长时间。 |
 | `timeouts` | `agent_startup_seconds` | `300` | 取值范围为 `1` 到 `86400`。智能体启动的最长时间。 |
-| `limits` | `max_connections_per_user` | `32` | `0` 表示不限制，否则至少为 `4`。 |
+| `limits` | `max_connections_per_user` | `32` | `0` 表示不限制，否则至少为 `4`。Hub 会单独计算视频连接，上限相同。 |
 | `limits` | `max_workers_per_user` | `64` | `0` 表示不限制。 |
 | `max_message_size_bytes` | | `16777216`（16 MiB） | 取值范围为 `65511` 到 `67108864`（64 MiB）。重启后生效。 |
 | `queue_budget` | `relay_bytes` | `0` | `0` 表示自动，否则为 4 MiB 到 8 GiB。重启后生效。 |
@@ -119,19 +119,21 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 ### 慢速连接的内存 {#memory-for-slow-connections}
 
-当客户端读取数据较慢时，Hub 会将数据保留在内存中。`queue_budget` 设置会为每一类连接分配单独的内存额度，使一类连接不会阻塞另一类。值为 `0` 时，额度按 Hub 可用内存的比例计算：
+当客户端读取数据较慢时，Hub 会将数据保留在内存中。每一类连接都有单独的内存额度，使一类连接不会阻塞另一类。`queue_budget` 设置可以更改其中三项额度。当某个字段为 `0` 时，其额度按 Hub 可用内存的比例计算：
 
 | 字段 | 连接 | 值为 `0` 时的比例 | 内存用满时 |
 | --- | --- | --- | --- |
-| `relay_bytes` | Web 应用和桌面应用 | 12.5% | Hub 关闭待发送数据最多的通道。客户端会重新打开该通道。 |
+| `relay_bytes` | Web 应用和桌面应用 | 9.375% | Hub 关闭待发送数据最多的通道。客户端会重新打开该通道。 |
 | `worker_bytes` | Worker | 6.25% | Hub 关闭待发送数据最多的通道。客户端会重新打开该通道。 |
 | `userevents_bytes` | 工作空间和标签页的实时更新 | 6.25% | Hub 关闭无法接收更新的连接。客户端会重新连接并获取完整状态。 |
+| 无字段 | 浏览器标签页和电脑标签页的视频，发送到 Web 应用和桌面应用 | 3.125%，且至少为 32 MiB | Hub 关闭待发送数据最多的通道。客户端会重新打开该通道。 |
+| 无字段 | 对该视频的请求，发送到 Worker | 始终为 4 MiB | Hub 关闭待发送数据最多的通道。客户端会重新打开该通道。 |
 
-每份额度最多为 8 GiB。在确定可用内存时，Hub 首先采用变量 `GOMEMLIMIT` 的值；如果没有该变量，则采用所在容器的内存限制；如果也没有容器限制，则采用机器的内存。Hub 每次启动时都会将各项额度写入日志。
+这些额度合计约为内存的 25%。如果内存小于 1 GiB，所占比例会更高，因为每一类连接都需要一个最低额度。只有在数据等待发送期间，Hub 才会使用这些内存。每份额度最多为 8 GiB。在确定可用内存时，Hub 首先采用变量 `GOMEMLIMIT` 的值；如果没有该变量，则采用所在容器的内存限制；如果也没有容器限制，则采用机器的内存。Hub 每次启动时都会将各项额度写入日志。
 
 只有当 [Hub 的日志](/docs/self-hosting/services/#check-status-and-logs)显示有必要时，才应更改这些值：
 
-- **出现大量包含 `"reason":"pool_pressure"` 的行：**\ 连接数量超出了内存的承受能力。如果消息以 `channel relay` 开头，请提高 `relay_bytes`；如果以 `worker connect stream` 开头，请提高 `worker_bytes`。
+- **出现大量包含 `"reason":"pool_pressure"` 的行：**\ 连接数量超出了内存的承受能力。`endpoint` 字段会说明是哪一类连接。如果是 `"endpoint":"channel"`，请提高 `relay_bytes`；如果是 `"endpoint":"worker"`，请提高 `worker_bytes`。没有设置可以更改 `channel-media` 和 `worker-media` 的额度。对于 `channel-media`，请为 Hub 提供超过 1 GiB 的内存。`worker-media` 的额度始终为 4 MiB。
 - **出现大量包含 `userevents: shared queue memory is full` 或 `"limit":"bytes"` 的行：**\ 用于实时更新的内存太小。请提高 `userevents_bytes`。
 - **出现大量包含 `"reason":"over_budget"` 或 `"limit":"frames"` 的行：**\ 客户端读取数据的速度低于数据到达的速度，例如终端正在打印一个大文件时。增加内存只能短暂缓解。
 

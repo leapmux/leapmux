@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: e81b58e61586d57e59006fedde6d67f1393aed73
+source_blob: 5f1fc2bc34cb53f9afd3eb8134f601ece855cbf3
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -166,7 +166,7 @@ LeapMux 中您所看到的部分：浏览器中的网页，或者 LeapMux Deskto
 
 ### Launcher（启动器） {#launcher}
 
-用于打开智能体、终端或浏览器标签页的表单。可以在其中选择机器、文件夹和各种选项。请参阅[启动智能体](/docs/agents/start-an-agent/)。
+用于打开智能体、终端、浏览器标签页或电脑标签页的表单。可以在其中选择机器、文件夹和各种选项。请参阅[启动智能体](/docs/agents/start-an-agent/)。
 
 ### `leapmux` 命令 {#leapmux-command}
 

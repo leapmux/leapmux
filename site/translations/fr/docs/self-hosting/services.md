@@ -3,7 +3,7 @@ title: "Exécuter en tant que service"
 description: "Exécutez LeapMux en arrière-plan sous macOS, Linux ou Windows : démarrage automatique, état, journaux, paramètres et déplacement des données."
 type: docs
 weight: 3
-source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
+source_blob: 2b4cc366d328ac6bdc740b5f65fffc40d9007e1c
 ---
 
 `leapmux daemon <mode> start` installe LeapMux en tant que service en arrière-plan de votre système d’exploitation, et le démarre. Vous pouvez ensuite fermer le terminal : LeapMux continue de fonctionner. Cette page indique comment démarrer, vérifier, modifier et déplacer un tel service.
@@ -14,6 +14,12 @@ Les commandes sont les mêmes pour chaque [mode](/docs/self-hosting/run-modes/)�
 
 {{< callout type="warning" >}}
 N’écrivez pas `sudo` devant `leapmux`, et ne travaillez pas en tant que `root`. Le service s’exécute sous le compte qui le démarre. En tant que `root`, tous les agents et tous les terminaux disposent de tous les droits sur la machine. LeapMux appelle lui-même `sudo` pour les étapes qui en ont besoin.
+{{< /callout >}}
+
+{{< callout type="warning" >}}
+Lorsque vous approuvez le démarrage avec le système, Windows accorde au compte sélectionné le droit **Log on as a service**. Le compte conserve ce droit après la suppression du service.
+
+Si vous approuvez le démarrage avec le système pour une autre personne, Windows exécute la copie de LeapMux de cette personne avec tous les droits d’administrateur pendant la configuration. N’approuvez la demande que si vous faites confiance à cette personne et à sa copie de LeapMux.
 {{< /callout >}}
 
 1. Ouvrez une session avec le compte auquel appartient votre code ou votre Hub.
@@ -65,7 +71,17 @@ leapmux daemon hub start --startup=boot
 
 Avec le démarrage à l’ouverture de session, LeapMux continue de s’exécuter lorsque vous verrouillez l’écran ou fermez une connexion de bureau à distance.
 
-Sous Windows, LeapMux demande le mot de passe de votre compte Windows, car Windows en a besoin pour démarrer LeapMux en arrière-plan. LeapMux transmet le mot de passe à Windows et ne l’enregistre pas. Windows peut aussi demander des droits d’administrateur.
+Sous Windows, avec le démarrage à l’ouverture de session, LeapMux s’exécute dans votre session et s’arrête lorsque vous la fermez. Ce mode de démarrage ne nécessite ni mot de passe ni approbation d’un administrateur. Le démarrage avec le système nécessite le mot de passe de votre compte Windows et l’approbation d’un administrateur. LeapMux transmet le mot de passe à Windows et ne l’enregistre pas.
+
+### Autorisations d’un service {#permissions-for-a-service}
+
+Sur un Mac, choisissez un seul programme pour démarrer le mode Solo à l’ouverture de session. Si macOS rouvre LeapMux Desktop et démarre aussi le service, un seul des deux programmes peut utiliser le même répertoire de données.
+
+Sous macOS, pour les modes `worker`, `solo` et `dev`, les commandes `enable` et `start` proposent de [configurer l’accès complet au disque (Full Disk Access) et, si vous le souhaitez, Computer Use](/docs/getting-started/operating-system-permissions/#macos). Avant l’ouverture de session, macOS ne peut pas afficher de demande d’autorisation. Si vos agents ont besoin de fichiers protégés, accordez l’accès complet au disque à **LeapMux Service** avant le démarrage avec le système. Un simple fichier exécutable, comme un Worker que LeapMux copie via SSH, peut perdre cet accès après une mise à jour qui modifie son chemin.
+
+Pour continuer sans accorder une autorisation, appuyez sur `Enter` pendant que la commande attend votre réponse. Le service fonctionne avec les autorisations dont il dispose. Avec `--yes`, via SSH ou sans terminal, la configuration des autorisations n’ouvre aucune fenêtre. Exécutez `leapmux daemon worker status` pour afficher les autorisations manquantes. Remplacez `worker` par votre mode.
+
+Si vous refusez d’activer Computer Use, LeapMux ne vous le propose plus. Pour l’activer, [utilisez la commande locale](/docs/workspace/computer-setup/#turn-computer-use-on). Sous Windows, choisissez le démarrage à l’ouverture de session pour Computer Use. Si LeapMux démarre avec le système, il ne peut pas contrôler votre bureau. Consultez la section sur les [autorisations sous Windows](/docs/getting-started/operating-system-permissions/#windows).
 
 ## Commandes courantes {#everyday-commands}
 
@@ -163,7 +179,7 @@ Un script ne peut pas répondre aux questions de `start`. Donnez donc les répon
 leapmux daemon worker start --startup=boot --yes
 ```
 
-- `--yes` confirme l’installation du service. Cette option ne fournit aucun mot de passe à `sudo` ni à Windows. Une personne doit le saisir, par exemple via `ssh -t`.
+- `--yes` confirme l’installation du service. Cette option ne peut pas fournir de mot de passe pour `sudo` ou pour le démarrage avec le système sous Windows. Une personne doit le saisir, par exemple via `ssh -t`.
 - `--timeout` modifie le délai d’attente d’une commande. Par défaut, ce délai est de 1 minute pour `start`, de 3 minutes pour `stop`, de 4 minutes pour `restart` et de 3 secondes pour `status`. Passé ce délai, LeapMux peut encore poursuivre son démarrage ou son arrêt. Exécutez `status` avant de réessayer.
 - Le système d’exploitation force l’arrêt de LeapMux lorsque celui-ci met plus de 3 minutes à s’arrêter.
 

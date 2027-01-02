@@ -3,7 +3,7 @@ title: "Créer une application qui utilise LeapMux"
 description: "Enregistrez une application, obtenez un jeton avec l’accord d’une personne et appelez un Hub LeapMux avec curl, puis voyez ce qui fonctionne ou non via HTTPS."
 type: docs
 weight: 8
-source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
+source_blob: a616653965c2113bfdae0564d8ca0728180a3639
 ---
 
 Ce guide part de zéro et vous mène à un premier appel fonctionnel : une application qui répertorie les espaces de travail d’une personne. Il n’utilise que `curl` et `openssl` : vous voyez donc chaque requête.
@@ -112,6 +112,7 @@ Le Hub ne répond qu’aux appels qu’il peut traiter lui-même. Les agents, le
 | `memory:read`, `memory:write` | Rien | La [mémoire partagée](/docs/workspace/shared-memory/) et les rôles |
 | `automation:read`, `automation:write` | Rien | Les [automatisations](/docs/automations/), leurs événements et leurs exécutions |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | La fermeture d’un onglet de ce type, avec `workspace:write` et `worker:read` en plus | Tout le reste |
+| `computer:*` | Rien | Tout |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Rien | Tout |
 | `admin:*` | Tout, sauf [six actions](/docs/security/authentication/#elevation-on-the-command-line), comme la création d’un compte. L’utilisateur doit être administrateur, et la plupart des appels nécessitent un [step-up](/docs/reference/oauth-api/#step-up) (confirmation supplémentaire de l’identité). | |
 

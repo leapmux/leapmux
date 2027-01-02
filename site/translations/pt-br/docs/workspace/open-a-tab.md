@@ -3,7 +3,7 @@ title: "Abrir uma aba"
 description: "Abra um agente, um terminal ou uma página da web em uma nova aba: use o launcher, escolha a pasta, coloque uma aba abaixo da aba pai e recupere um rascunho."
 type: docs
 weight: 2
-source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
+source_blob: fcc2025d52131ba8e489304317a1402f22fd2257
 ---
 
 Um novo agente, um novo terminal ou uma nova página da web abre em uma aba própria. Esta página mostra como abrir uma aba, em qual pasta ela é iniciada e como manter uma aba auxiliar abaixo da aba pai.
@@ -12,13 +12,13 @@ Para fechar, reabrir ou mover uma aba aberta, consulte [Abas](/docs/workspace/ta
 
 ## Usar o launcher {#use-the-launcher}
 
-1. Na barra de abas de um tile, clique em **New Agent**, **New Terminal** ou **New Browser**. O **launcher** é aberto no tile. O launcher é o formulário que inicia uma aba.
+1. Na barra de abas de um tile, clique em **New Agent**, **New Terminal**, **New Browser** ou **New Computer**. O **launcher** é aberto no tile. O launcher é o formulário que inicia uma aba.
 2. Preencha o formulário.
 3. Clique no botão do formulário, por exemplo, **Open Terminal**. A nova aba substitui o formulário.
 
 Na ordem manual, uma nova aba fica logo depois da aba a partir da qual você a abriu quando as duas não estão fixadas e pertencem à mesma lista. Caso contrário, a nova aba vai para o final da lista dela. Uma [ordenação automática](/docs/workspace/workspaces/#arrange-the-rows) pode colocá-la em outro lugar.
 
-Em um tile estreito ou no celular, um único botão **+** substitui os três botões. Clique nele e escolha **Agent**, **Terminal** ou **Browser** no launcher.
+Em um tile estreito ou no celular, um único botão **+** substitui os quatro botões. Clique nele e escolha **Agent**, **Terminal**, **Browser** ou **Computer** no launcher.
 
 {{< screenshot src="tab-bar-more-menu" alt="Tile estreito com um único botão + e um menu aberto que lista agentes, terminais com três shells, Browser, Side Chats, Reopen Closed Tab e duas opções em Advanced" caption="Um tile estreito mostra o botão + e o menu da seta aberto." >}}
 

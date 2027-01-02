@@ -54,7 +54,9 @@ search index, copies the locked `asciinema-player` bundle into
 isolated LeapMux Hub and Worker with deterministic Git worktrees and the local
 mock model server via `frontend/scripts/generate-site-media.ts`, and
 writes updated light and dark Retina PNGs under `site/static/images/docs/` and
-MP4 clips under `site/static/videos/docs/`. `task generate-site-cli-cast` runs
+MP4 clips under `site/static/videos/docs/`. The pictures of a Computer tab show an
+invented desktop, which `leapmux-computer-use --fake-scene` plays, and never the
+desktop of your machine. `task generate-site-cli-cast` runs
 real `leapmux` CLI commands against the isolated stack and writes
 `site/static/casts/cli-fleet-demo.cast`. Run either task explicitly whenever
 the UI, CLI output, or fixtures change.
@@ -236,9 +238,13 @@ into view. When the visitor prefers reduced motion, or the browser refuses to
 start a clip by itself, it starts nothing and shows the clip with its playback
 controls over the poster.
 
-`task generate-site-media` writes every screenshot, clip, and poster, and
-`scripts/site-media-files.test.mjs` fails for a media file that the generator
-does not write. Never add or edit one of these files by hand.
+Capture System Settings in a clean macOS guest at 2× in both appearances.
+The browser cannot reproduce these dialogs. Keep only the relevant window
+or sheet and exclude unrelated apps. The list `MAC_SETTINGS` in
+`scripts/site-media-files.test.mjs` identifies these pairs.
+
+`task generate-site-media` writes every other screenshot, clip, and poster, and
+`scripts/site-media-files.test.mjs` fails for an unexpected media file. Never add or edit one of these files by hand.
 
 Two runs give the same layout, and not the same pixels: the app shows values
 that differ in each run, such as times. A full run therefore changes many files;

@@ -73,6 +73,7 @@ shows each command that its reader types, and it links to the owner for the rest
 | --- | --- |
 | Which way to run LeapMux | `getting-started/choose-a-setup.md` |
 | What stops and what survives | `machines/keep-agents-running.md` |
+| Operating system permissions for files, Computer Use, and services | `getting-started/operating-system-permissions.md` |
 | Permission presets and prompts | `agents/permissions.md` |
 | The permission mode of a new agent, for each agent | `site/data/agent_notes.yaml` |
 | The Hermes gateway | `agents/hermes-gateway.md` |
@@ -84,6 +85,8 @@ shows each command that its reader types, and it links to the owner for the rest
 | Git modes, commit and push from the app | `workspace/worktrees-and-branches.md` |
 | Side chats: how to ask, who answers, and how long a Worker keeps them | `agents/side-chats.md` |
 | Worktree deletion, the dialog that closes the last tab | `workspace/close-and-delete-worktrees.md` |
+| Computer tabs, control of a desktop, Private Entry, and recordings | `workspace/computer.md` |
+| The companion and the policy of Computer Use | `workspace/computer-setup.md` |
 | Artifact groups, the gallery, and how to publish a folder | `workspace/artifact-groups.md` |
 | Global Search, docked search, in-pane Find, query syntax, and multilingual search | `workspace/search.md` |
 | Creating Automations, checks and conditions, runs, cleanup, and agent edits | `automations/create-an-automation.md`, `automations/checks.md`, `automations/runs.md` |
@@ -166,7 +169,7 @@ of the last column. Run it with `bun test scripts/site-prose.test.mjs`.
 | LeapMux Desktop | The desktop app | the bare word "Desktop" for the app |
 | solo mode, distributed mode | How LeapMux runs. Bold **Solo** and **Distributed** only for the cards of the start screen | "Solo Desktop", "Desktop Solo", "Solo Daemon" |
 | start screen | The first screen of LeapMux Desktop | "launcher" for this screen |
-| launcher | The form that opens an agent, a terminal, or a browser tab | |
+| launcher | The form that opens an agent, a terminal, a browser tab, or a Computer tab | |
 | composer | The message box below a chat. Define it where a new reader meets it first | "prompt box", "chat box" |
 | workspace, tab, tile, floating window | The parts of the window | "canvas", "tab kind" |
 | working folder | The folder in which an agent works, also when the vendor of the agent calls it a workspace | "workspace" for a folder, "project folder" |

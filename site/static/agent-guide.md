@@ -72,9 +72,8 @@ LeapMux is pre-release software. The Homebrew package names below have the suffi
 
 Then ask the person to do this in the app, because you cannot do it for them:
 
-1. Open **LeapMux Desktop**. Keep **Solo** selected.
-2. On macOS, click **Open System Settings** on the card **Full Disk Access required**, and turn on **LeapMux Desktop**. The app then restarts by itself.
-3. Click **Connect**.
+1. Open **LeapMux Desktop** and click **Solo**.
+2. On macOS, if the app asks, [grant Full Disk Access](https://leapmux.dev/docs/getting-started/operating-system-permissions/#full-disk-access) to **LeapMux Desktop**. Click **Launch**. LeapMux Desktop restarts once.
 
 On Linux, prefer the `.deb` package. The `.AppImage` does not hold the `leapmux` command, so the agents in it cannot start other agents.
 
@@ -102,7 +101,7 @@ LeapMux shows no prompt to a coding agent, so the first start needs both options
 
 - On a Linux server without a desktop session, only `--startup=boot` works. To open the page of the server, the person first runs `ssh -L 4327:127.0.0.1:4327 <user>@<server>` on their own computer.
 - On macOS and Linux, `--startup=boot` needs `sudo`. If `sudo` asks for a password, ask the person to run the command in a terminal of their own.
-- On Windows, the first start asks for the password of the Windows account. Ask the person to run `leapmux up` in a terminal of their own.
+- On Windows, choose [login startup](https://leapmux.dev/docs/getting-started/operating-system-permissions/#windows) for Computer Use. Only boot startup needs a Windows account password. Ask the person to run that command in their own terminal.
 
 When the command prints `Solo started.`, ask the person to open `http://127.0.0.1:4327` and to set a password there. Do not choose the password for them.
 

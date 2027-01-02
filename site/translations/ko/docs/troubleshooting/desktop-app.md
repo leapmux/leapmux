@@ -1,9 +1,9 @@
 ---
 title: "LeapMux Desktop 문제 해결하기"
-description: "Connect가 계속 비활성화되어 있거나, 시작 화면에 오류가 표시되거나, 창을 닫으면 에이전트가 종료되거나, leapmux 명령이 없을 때 LeapMux Desktop의 문제를 해결하는 방법을 설명합니다."
+description: "Launch가 계속 비활성화되어 있거나, 시작 화면에 오류가 표시되거나, 창을 닫으면 에이전트가 종료되거나, leapmux 명령이 없을 때 LeapMux Desktop의 문제를 해결하는 방법을 설명합니다."
 type: docs
 weight: 1
-source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
+source_blob: 5fe56f0b9e9f20747d0274bd831f9844a883198d
 ---
 
 LeapMux Desktop이 시작되지 않거나, 연결되지 않거나, 에이전트를 종료시킬 때 이 페이지를 참고하세요. 모든 확인은 문제가 나타나는 컴퓨터에서 하세요.
@@ -12,13 +12,7 @@ LeapMux Desktop이 시작되지 않거나, 연결되지 않거나, 에이전트�
 
 ## 시작 화면에서 전체 디스크 접근 권한을 요청할 때(macOS) {#the-start-screen-asks-for-full-disk-access-macos}
 
-시작 화면에 **Full Disk Access required** 카드가 표시되고, **Connect**를 클릭할 수 없습니다.
-
-Solo 모드에서는 LeapMux Desktop이 이 Mac에서 에이전트를 실행하고 홈 디렉터리의 폴더를 표시합니다. 사용자가 LeapMux Desktop에 접근 권한을 주기 전까지 macOS는 이 폴더 중 일부를 차단합니다.
-
-1. 카드에서 **Open System Settings**를 클릭하세요. 전체 디스크 접근 권한(Full Disk Access) 페이지가 열립니다.
-2. 목록에서 **LeapMux Desktop**을 켜세요.
-3. LeapMux Desktop으로 돌아가세요. 잠시 후 앱이 스스로 다시 시작되고 **Connect**를 사용할 수 있습니다.
+**Launch**가 계속 비활성화되어 있다면 **LeapMux Desktop**에 [전체 디스크 접근 권한(Full Disk Access)을 부여하세요](/docs/getting-started/operating-system-permissions/#full-disk-access). ‘폴더 선택’(**Choose Folders**)을 클릭한 경우에 어떻게 해야 하는지도 같은 페이지에 나와 있습니다. Computer Use 권한이 없어서 **Launch**가 비활성화되는 경우는 없습니다.
 
 **Distributed**에서는 에이전트가 다른 컴퓨터에서 실행되므로 이 권한이 필요하지 않습니다. 다만 **Run local Worker on this device** 설정을 켜면 이 Mac에서도 에이전트가 실행되므로 예외입니다. 이때 권한이 없으면 **Preferences → Desktop**에 경고와 **Open Settings** 버튼이 표시됩니다. 권한을 준 뒤 LeapMux Desktop을 종료하고 다시 여세요.
 
@@ -35,7 +29,7 @@ leapmux daemon solo status
 그다음 아래 두 방법 중 하나를 선택하세요.
 
 - **실행 중인 인스턴스를 계속 사용하기:** 시작 화면에서 **Distributed**를 선택하고 `http://127.0.0.1:4327`을 입력한 다음, **Connect**를 클릭하고 로그인하세요. 이 주소를 웹 브라우저에서 열어도 됩니다. 어느 쪽에서든 같은 워크스페이스가 보입니다.
-- **LeapMux Desktop 사용하기:** 이 방법은 실행 중인 인스턴스의 에이전트와 터미널을 종료시킵니다. 다음 두 명령을 실행한 뒤 **Connect**를 다시 클릭하세요.
+- **LeapMux Desktop 사용하기:** 이 방법은 실행 중인 인스턴스의 에이전트와 터미널을 종료시킵니다. 다음 두 명령을 실행한 뒤 **Solo**를 다시 클릭하세요.
 
   ```sh
   leapmux down
