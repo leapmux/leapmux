@@ -185,6 +185,8 @@ describe('native CI validation', () => {
     ]
     const selected = Object.fromEntries([
       'test-native',
+      'test-native-core',
+      'test-native-desktop',
       'test-frontend-native',
       'test-ci-monitor',
       'test-ci-results',
@@ -213,7 +215,7 @@ describe('native CI validation', () => {
       'test-ci-results',
       'test-backend-no-docker-run',
       'test-desktop-run',
-      'test-native',
+      'test-native-desktop',
     ]) {
       delete selected[name].deps
       selected[name].cmds = selected[name].cmds.map(cmd => typeof cmd === 'string'
@@ -267,7 +269,7 @@ describe('native CI validation', () => {
     const native = commands(tasks, 'test-native')
     const backendTests = native.filter(cmd => cmd.includes('cd backend && node ../scripts/run-go-tool.mjs gotestsum'))
     expect(backendTests).toHaveLength(1)
-    const backendTask = tasks['test-native'].cmds.find(cmd => cmd.task === 'test-backend-no-docker-run')
+    const backendTask = tasks['test-native-core'].cmds.find(cmd => cmd.task === 'test-backend-no-docker-run')
     expect(backendTask.vars.NATIVE_TEST_TIMEOUT).toBe('{{if eq OS "windows"}}50m{{else if eq OS "darwin"}}30m{{end}}')
     expect(native.some(cmd => cmd.includes('cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum'))).toBe(true)
     expect(native).toContain('cd desktop/rust && cargo test --locked')
@@ -283,6 +285,20 @@ describe('native CI validation', () => {
     // The no-Docker run tests every package. The container tests skip themselves.
     expect(backendTests[0]).toEndWith('-- -vet=off {{with .NATIVE_TEST_TIMEOUT}}-timeout={{.}} {{end}}./...')
     expect(native.some(cmd => cmd.includes('build-sidecar.mjs') || cmd.includes('go build'))).toBe(true)
+  })
+
+  // A job with both groups reaches its time limit when a new Rust version starts without a cache.
+  it('keeps every native test in exactly one of the core and desktop tasks', () => {
+    const tasks = readYaml('Taskfile.yaml').tasks
+    expect(tasks['test-native'].cmds).toEqual([{ task: 'test-native-core' }, { task: 'test-native-desktop' }])
+    const core = commands(tasks, 'test-native-core')
+    const desktop = commands(tasks, 'test-native-desktop')
+    const isTest = command => /gotestsum|cargo (?:test|clippy)|run-bun-tests|bun run test/.test(command)
+    const tests = [...core, ...desktop].filter(isTest)
+    expect(new Set(tests).size).toBe(tests.length)
+    expect(tests).toEqual(commands(tasks, 'test-native').filter(isTest))
+    expect(core.filter(command => command.includes('cargo'))).toEqual([])
+    expect(desktop.filter(command => command.includes('cargo'))).toHaveLength(2)
   })
 
   it('skips the tests that need Docker in the no-Docker run, and only there', () => {
@@ -378,19 +394,24 @@ appendFileSync('executed', (process.argv[2] ?? process.env.LEAPMUX_BACKEND_TEST_
     const { jobs } = readYaml('.github/workflows/ci.yaml')
     for (const [os, count] of [['macos', 3], ['windows', 12]]) {
       const numbered = Array.from({ length: count }, (_, i) => `slow-${i + 1}-of-${count}`)
-      expect(jobs[os].strategy.matrix.shard).toEqual(['core', 'backend', ...numbered])
+      expect(jobs[os].strategy.matrix.shard).toEqual(['core', 'desktop', 'backend', ...numbered])
       const steps = jobs[os].steps
-      const nativeStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native task test-native')
+      const nativeStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native task test-native-core')
+      const desktopStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-desktop task test-native-desktop')
       const heavyStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-backend task test-native-backend-shard')
       expect(nativeStep?.if).toBe('matrix.shard == \'core\'')
       expect(nativeStep?.env?.LEAPMUX_BACKEND_TEST_SHARD).toBe('core')
-      expect(heavyStep?.if).toBe('matrix.shard != \'core\'')
+      expect(desktopStep?.if).toBe('matrix.shard == \'desktop\'')
+      expect(heavyStep?.if).toBe('matrix.shard != \'core\' && matrix.shard != \'desktop\'')
       expect(heavyStep?.env?.LEAPMUX_BACKEND_TEST_SHARD).toBe(expression('matrix.shard'))
       const setup = steps.find(step => step.uses === './.github/actions/setup-build')
-      expect(setup.with['save-build-caches']).toBe(expression('github.ref == \'refs/heads/main\' && matrix.shard == \'core\''))
+      expect(setup.with['save-build-caches']).toBe(expression('github.ref == \'refs/heads/main\' && matrix.shard == \'desktop\''))
+      // Only the desktop job compiles Rust code, so only that job needs the Rust cache.
+      expect(setup.with['setup-desktop']).toBe(expression('matrix.shard == \'desktop\''))
       expect(steps.some(step => step.run === 'task test-no-docker')).toBe(false)
-      expect(steps.some(step => step.run === 'task build')).toBe(true)
-      expect(steps.some(step => step.run === 'task check-build-cache')).toBe(true)
+      for (const run of ['task build', 'task check-build-cache'])
+        expect(steps.find(step => step.run === run)?.if, run).toBe('matrix.shard == \'desktop\'')
+      expect(steps.find(step => step.run === 'task build-backend')?.if).toBe('matrix.shard == \'core\' || matrix.shard == \'desktop\'')
       if (os === 'windows') {
         for (const step of steps.filter(step => /^(?:task |node scripts\/run-test-suite\.mjs )/.test(step.run ?? '')))
           expect(step.shell).toBe('pwsh')
@@ -403,7 +424,7 @@ appendFileSync('executed', (process.argv[2] ?? process.env.LEAPMUX_BACKEND_TEST_
     const uploads = steps.filter(step => step.uses === './.github/actions/upload-test-results')
     expect(uploads).toHaveLength(1)
     expect(uploads[0].if).toBe('always()')
-    const lastTest = steps.findLastIndex(step => /\btask test(?:-ci|-native(?:-linux|-backend-shard)?)?$/.test(step.run ?? ''))
+    const lastTest = steps.findLastIndex(step => /\btask test(?:-ci|-native(?:-linux|-core|-desktop|-backend-shard)?)?$/.test(step.run ?? ''))
     expect(lastTest).toBeGreaterThan(-1)
     expect(steps.indexOf(uploads[0])).toBeGreaterThan(lastTest)
   })
@@ -444,7 +465,7 @@ appendFileSync('executed', (process.argv[2] ?? process.env.LEAPMUX_BACKEND_TEST_
     const stop = steps.findIndex(step => step.uses === './.github/actions/ci-resource-monitor' && step.with.mode === 'stop')
     const setupIndex = steps.findIndex(step => step.uses === './.github/actions/setup-build')
     const setup = steps[setupIndex]
-    const tests = steps.findIndex(step => /\btask test(?:-ci|-native(?:-linux)?)?$/.test(step.run ?? ''))
+    const tests = steps.findIndex(step => /\btask test(?:-ci|-native(?:-core|-desktop|-linux)?)?$/.test(step.run ?? ''))
     // The job keeps only the stop step; the start moved into the setup.
     expect(steps.filter(step => step.uses === './.github/actions/ci-resource-monitor')).toHaveLength(1)
     expect(stop).toBe(steps.length - 1)

@@ -53,7 +53,7 @@ inputs:
     description: >
       Whether this job may save the COMPILED caches (Go build output and the
       Rust dependency outputs). Only the ci.yaml platform jobs may: each
-      completes the full build and validation for its runner on main. A subset
+      completes the full build for its runner on main. A subset
       job must not save, because actions/cache never replaces an existing key,
       so the first saver's partial archive would stay.
       The job has explicit save-cache-snapshot steps after the last step that

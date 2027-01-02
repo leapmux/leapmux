@@ -1735,6 +1735,14 @@ tasks:
   test-native:
     desc: Test native modules without portable validation covered by Linux CI
     cmds:
+      # CI runs these in separate jobs, because both together reach the time
+      # limit of a job when a new Rust version starts without a cache.
+      - task: test-native-core
+      - task: test-native-desktop
+
+  test-native-core:
+    desc: Test the native scripts and the backend without Docker
+    cmds:
       # Linux CI owns Go lint and vet for all three operating systems on both
       # runner architectures. Test commands disable their implicit vet pass.
       # Linux also covers application frontend tests, scripts and schemas.
@@ -1745,6 +1753,10 @@ tasks:
       - task: test-backend-no-docker-run
         # The Windows Worker and Developer tools suites, and macOS heavy packages, can exceed Go's ten-minute package timeout.
         vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}50m{{else if eq OS "darwin"}}30m{{end}}' }
+
+  test-native-desktop:
+    desc: Test and lint the desktop app on the host platform, and test the build caches
+    cmds:
       - task: test-desktop-run
       - task: test-cache-native
       # Linux cannot analyze Rust code behind macOS and Windows cfg attributes.

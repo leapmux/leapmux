@@ -201,7 +201,7 @@ describe('native CLI per-commit verification', () => {
       expect(checks).toHaveLength(1)
       expect(checks[0].if).toBe(name === 'linux'
         ? 'matrix.role == \'build\' || matrix.role == \'native\''
-        : 'matrix.shard == \'core\'')
+        : 'matrix.shard == \'desktop\'')
       const position = job.steps.indexOf(checks[0])
       expect(position).toBeGreaterThan(job.steps.findIndex(step => step.run === 'task build'))
       // macOS saves its compiled caches before this check (see github-actions-caches.test.mjs).
