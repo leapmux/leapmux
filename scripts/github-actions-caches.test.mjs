@@ -1281,6 +1281,9 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
       const build = steps.findIndex(step => /\btask build(?:-backend)?\b/.test(String(step.run ?? '')))
       expect(build, name).toBeGreaterThanOrEqual(0)
       expect(build, name).toBeLessThan(install)
+      // Only this shard of a sharded job runs the tests that need the browser.
+      if (name !== 'linux')
+        expect(steps[install].if, name).toBe('matrix.shard == \'core\'')
     }
     const [locate, restore, install, save] = actionSteps(action)
     expect(locate.env.INSTALL_RECIPE_HASH).toContain('\'backend/internal/worker/browser/chrome-for-testing.sha256\'')
@@ -1965,14 +1968,14 @@ describe('cache native setup', () => {
       if (name === 'macos') {
         // A cold run can reach the time limit of the job. So each save follows the last step that compiles or needs its
         // outputs, and the next run starts warm.
-        expect(job.steps.indexOf(goSave)).toBeGreaterThan(indexOfRun(/\btask test-native$/))
+        expect(job.steps.indexOf(goSave)).toBeGreaterThan(indexOfRun(/\btask test-native-desktop$/))
         expect(job.steps.indexOf(goSave)).toBeLessThan(indexOfRun(/^task build$/))
         expect(job.steps.indexOf(rustSave)).toBeGreaterThan(indexOfRun(/^task check-build-cache$/))
         expect(job.steps.indexOf(rustSave)).toBeLessThan(indexOfRun(/native-cli-ci\.mjs$/))
         continue
       }
       // The other saves run at the end of the job, after every validation step.
-      const lastValidation = indexOfRun(/\btask (?:test(?:-ci)?|test-native(?:-linux)?|build|check-build-cache|lint(?:-native-linux)?)$|node scripts\/native-cli-ci\.mjs$/)
+      const lastValidation = indexOfRun(/\btask (?:test(?:-ci)?|test-native(?:-core|-desktop|-linux)?|build|check-build-cache|lint(?:-native-linux)?)$|node scripts\/native-cli-ci\.mjs$/)
       expect(job.steps.indexOf(goSave)).toBeGreaterThan(lastValidation)
       expect(job.steps.indexOf(rustSave)).toBeGreaterThan(lastValidation)
     }

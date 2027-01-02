@@ -346,7 +346,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [core, backend, slow-1-of-3, slow-2-of-3, slow-3-of-3]
+        shard: [core, desktop, backend, slow-1-of-3, slow-2-of-3, slow-3-of-3]
     permissions:
       contents: read
       actions: write
@@ -369,15 +369,16 @@ jobs:
         with:
           # Native validation includes Clippy for platform-specific Rust code.
           rust-components: clippy
-          setup-desktop: ${{ matrix.shard == 'core' }}
+          setup-desktop: ${{ matrix.shard == 'desktop' }}
           test-shells: 'true'
-          save-build-caches: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'core' }}
+          save-build-caches: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'desktop' }}
           monitor-resources: ${{ vars.CI_RESOURCE_MONITOR == 'true' }}
 
-      - name: Build the backend for the browser install
-        # The tests below build it as well; this build generates the code
-        # first, and the tests reuse its output.
-        if: matrix.shard == 'core'
+      - name: Build the backend
+        # The browser install of the core job runs this binary, and the
+        # desktop job packages it. This build generates the code first, and
+        # the steps below reuse its output.
+        if: matrix.shard == 'core' || matrix.shard == 'desktop'
         run: task build-backend
 
       - name: Install the browser for the tests
@@ -392,10 +393,17 @@ jobs:
         if: matrix.shard == 'core'
         env:
           LEAPMUX_BACKEND_TEST_SHARD: core
-        run: node scripts/run-test-suite.mjs native task test-native
+        run: node scripts/run-test-suite.mjs native task test-native-core
+
+      - name: Test the desktop app
+        # A new Rust version compiles every crate again, because its first run
+        # finds no cache. Together with the tests of the core job, that
+        # reaches the time limit of a job.
+        if: matrix.shard == 'desktop'
+        run: node scripts/run-test-suite.mjs native-desktop task test-native-desktop
 
       - name: Test native heavy backend packages
-        if: matrix.shard != 'core'
+        if: matrix.shard != 'core' && matrix.shard != 'desktop'
         env:
           LEAPMUX_BACKEND_TEST_SHARD: ${{ matrix.shard }}
         run: node scripts/run-test-suite.mjs native-backend task test-native-backend-shard
@@ -404,7 +412,7 @@ jobs:
         # With cold caches, this job can reach its time limit. A save at the
         # end would then never run, and the next run would start cold again.
         # So each compiled cache is saved after the last step that fills it.
-        # The tests above compile all Go code of the packaging build. The few
+        # The steps above compile all Go code of the packaging build. The few
         # Go programs of the service check stay out of the archive. A capacity
         # skip publishes nothing and keeps the job successful.
         id: go-cache-save
@@ -421,11 +429,11 @@ jobs:
         # desktop-artifacts reusable workflow produces the release artifacts
         # (signed and notarized DMG). The desktop-artifacts job below invokes
         # it only on push-to-main.
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'desktop'
         run: task build
 
       - name: Check the unchanged native build
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'desktop'
         run: task check-build-cache
 
       - name: Save the Rust build outputs snapshot
@@ -441,7 +449,7 @@ jobs:
           key: ${{ steps.setup.outputs.rust-cache-key }}
 
       - name: Verify native CLI service lifecycle
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'desktop'
         run: node scripts/run-test-suite.mjs native-cli node scripts/native-cli-ci.mjs
 
       - name: Save the Tauri tool snapshot
@@ -507,6 +515,7 @@ jobs:
       matrix:
         shard:
           - core
+          - desktop
           - backend
           - slow-1-of-12
           - slow-2-of-12
@@ -542,16 +551,17 @@ jobs:
         with:
           # Native validation includes Clippy for platform-specific Rust code.
           rust-components: clippy
-          setup-desktop: ${{ matrix.shard == 'core' }}
+          setup-desktop: ${{ matrix.shard == 'desktop' }}
           test-shells: 'true'
-          save-build-caches: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'core' }}
+          save-build-caches: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'desktop' }}
           monitor-resources: ${{ vars.CI_RESOURCE_MONITOR == 'true' }}
 
-      - name: Build the backend for the browser install
-        # The tests below build it as well; this build generates the code
-        # first, and the tests reuse its output. Run under pwsh to preserve
+      - name: Build the backend
+        # The browser install of the core job runs this binary, and the
+        # desktop job packages it. This build generates the code first, and
+        # the steps below reuse its output. Run under pwsh to preserve
         # the MSVC PATH, as every task step of this job does.
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'core' || matrix.shard == 'desktop'
         shell: pwsh
         run: task build-backend
 
@@ -562,17 +572,25 @@ jobs:
         uses: ./.github/actions/install-test-browser
 
       - name: Test native modules
-        # Run under pwsh to preserve the MSVC PATH. Git Bash prepends /usr/bin, whose link.exe
-        # shadows the MSVC linker. That prevents task test-native from running Cargo tests
-        # correctly.
+        # Run under pwsh, as every task step of this job does.
         if: matrix.shard == 'core'
         env:
           LEAPMUX_BACKEND_TEST_SHARD: core
         shell: pwsh
-        run: node scripts/run-test-suite.mjs native task test-native
+        run: node scripts/run-test-suite.mjs native task test-native-core
+
+      - name: Test the desktop app
+        # Run under pwsh to preserve the MSVC PATH. Git Bash prepends /usr/bin, whose link.exe
+        # shadows the MSVC linker, and Cargo then links with the wrong program.
+        # A new Rust version compiles every crate again, because its first run
+        # finds no cache. Together with the tests of the core job, that
+        # reaches the time limit of a job.
+        if: matrix.shard == 'desktop'
+        shell: pwsh
+        run: node scripts/run-test-suite.mjs native-desktop task test-native-desktop
 
       - name: Test native heavy backend packages
-        if: matrix.shard != 'core'
+        if: matrix.shard != 'core' && matrix.shard != 'desktop'
         env:
           LEAPMUX_BACKEND_TEST_SHARD: ${{ matrix.shard }}
         shell: pwsh
@@ -583,17 +601,17 @@ jobs:
         # PATH, and /usr/bin/link.exe (a Unix hard-link utility shipped
         # with Git for Windows) shadows MSVC's link.exe. The Rust/Tauri
         # build then fails with "/usr/bin/link: extra operand".
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'desktop'
         shell: pwsh
         run: task build
 
       - name: Check the unchanged native build
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'desktop'
         shell: pwsh
         run: task check-build-cache
 
       - name: Verify native CLI service lifecycle
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'desktop'
         shell: pwsh
         run: node scripts/run-test-suite.mjs native-cli node scripts/native-cli-ci.mjs
 
