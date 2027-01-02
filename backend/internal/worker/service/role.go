@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 
 	"google.golang.org/grpc/codes"
 
@@ -110,13 +111,22 @@ func (svc *Service) choicesOfRole(
 	if getHere == nil {
 		getHere = svc.lazyRoleWorker(ctx)
 	}
+	// Only an agent that names a program asks which ones are installed, and this lookup starts a shell.
+	machineFor := func(agents ...*leapmuxv1.RoleAgent) roleWorker {
+		if slices.ContainsFunc(agents, func(a *leapmuxv1.RoleAgent) bool {
+			return a.GetProvider() != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED
+		}) {
+			return getHere()
+		}
+		return svc.roleMachine()
+	}
 	choices := roleChoices{provider: launch.GetAgentProvider(), options: map[string]string{}}
 	var picked *leapmuxv1.RoleAgent
 	if selectedAgent != nil {
 		if isRoleAgentEmpty(selectedAgent) {
 			return choices, nil
 		}
-		if err := checkRoleAgentHere(role.GetName(), selectedAgent, getHere()); err != nil {
+		if err := checkRoleAgentHere(role.GetName(), selectedAgent, machineFor(selectedAgent)); err != nil {
 			return roleChoices{}, err
 		}
 		picked = selectedAgent
@@ -125,7 +135,7 @@ func (svc *Service) choicesOfRole(
 			return choices, nil
 		}
 		var err error
-		picked, err = pickRoleAgent(role, launch.GetAgentProvider(), getHere())
+		picked, err = pickRoleAgent(role, launch.GetAgentProvider(), machineFor(role.GetAgents()...))
 		if err != nil {
 			return roleChoices{}, err
 		}

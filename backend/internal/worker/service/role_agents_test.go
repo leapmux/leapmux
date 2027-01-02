@@ -9,6 +9,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/memory"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
 func TestPickRoleAgent(t *testing.T) {
@@ -161,6 +162,40 @@ func TestRole_OnlyWorker(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tc.want, onlyWorker(&leapmuxv1.MemoryRole{Agents: tc.agents}))
+		})
+	}
+}
+
+// The lookup of the installed programs starts a shell, which takes seconds on a slow computer. So a role asks for it only
+// when one of its agents names a program.
+func TestChoicesOfRole_LooksForProgramsOnlyWhenTheRoleNamesOne(t *testing.T) {
+	t.Parallel()
+	const claude = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	svc, _, _ := setupTestService(t)
+	for name, tc := range map[string]struct {
+		agents   []*leapmuxv1.RoleAgent
+		selected *leapmuxv1.RoleAgent
+		looks    int
+		model    string
+	}{
+		"no agent":                           {},
+		"an agent without a program":         {agents: []*leapmuxv1.RoleAgent{{Model: "opus"}}, model: "opus"},
+		"an agent with a program":            {agents: []*leapmuxv1.RoleAgent{{Provider: claude, Model: "opus"}}, looks: 1, model: "opus"},
+		"the second agent has a program":     {agents: []*leapmuxv1.RoleAgent{{Model: "opus"}, {Provider: claude, Model: "sonnet"}}, looks: 1, model: "opus"},
+		"a selected agent without a program": {selected: &leapmuxv1.RoleAgent{Model: "opus"}, model: "opus"},
+		"a selected agent with a program":    {selected: &leapmuxv1.RoleAgent{Provider: claude, Model: "opus"}, looks: 1, model: "opus"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			looks := 0
+			here := func() roleWorker {
+				looks++
+				return roleWorker{installed: []leapmuxv1.AgentProvider{claude}, complete: true}
+			}
+			choices, err := svc.choicesOfRole(t.Context(), &leapmuxv1.MemoryRole{Name: "Reviewer", Agents: tc.agents},
+				&leapmuxv1.AgentLaunch{AgentProvider: claude}, tc.selected, false, claude, here)
+			require.NoError(t, err)
+			assert.Equal(t, tc.looks, looks)
+			assert.Equal(t, tc.model, choices.options[agent.OptionIDModel])
 		})
 	}
 }
