@@ -2,6 +2,7 @@ import type { SlhDsaVerifyCommand, SlhDsaVerifyResult } from './slhDsaVerifierPr
 import type { SlhDsaVerify } from './slhDsaVerifyHere'
 import { ownedBytes } from './bytes'
 import { formatErrorMessage } from './errors'
+import verifierWorkerUrl from './slhDsaVerifierWorker.ts?worker&url'
 
 export const MAX_PENDING_SLH_DSA_VERIFICATIONS = 8
 
@@ -17,7 +18,21 @@ export interface SlhDsaVerifierPort {
 }
 
 export function spawnSlhDsaVerifierWorker(): SlhDsaVerifierPort {
-  const worker = new Worker(new URL('./slhDsaVerifierWorker.ts', import.meta.url), { type: 'module' })
+  const script = new URL(verifierWorkerUrl, globalThis.location.href)
+  // WebView2 fails to load a nested worker directly from Tauri's asset
+  // host, but a module worker can import the same script from there.
+  const bootstrap = script.hostname === 'tauri.localhost'
+    ? URL.createObjectURL(new Blob([`import ${JSON.stringify(script.href)}`], { type: 'text/javascript' }))
+    : undefined
+  let worker: Worker
+  try {
+    worker = new Worker(bootstrap ?? script, { type: 'module' })
+  }
+  catch (error) {
+    if (bootstrap)
+      URL.revokeObjectURL(bootstrap)
+    throw error
+  }
   return {
     postMessage: (command, transfer) => worker.postMessage(command, transfer),
     connect: (handlers) => {
@@ -25,7 +40,11 @@ export function spawnSlhDsaVerifierWorker(): SlhDsaVerifierPort {
       worker.onerror = (event: ErrorEvent) => handlers.failure(event.message || 'the verifier worker failed')
       worker.onmessageerror = () => handlers.failure('a verifier-worker message could not be read')
     },
-    terminate: () => worker.terminate(),
+    terminate: () => {
+      if (bootstrap)
+        URL.revokeObjectURL(bootstrap)
+      worker.terminate()
+    },
   }
 }
 

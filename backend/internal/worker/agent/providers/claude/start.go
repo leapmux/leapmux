@@ -251,21 +251,14 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 		baseArgs = append(baseArgs, "--append-system-prompt-file", memoryFile)
 	}
 
-	// opts.Model() is the raw stored/operator-default value, which may be a legacy
-	// or fully-qualified id (a persisted "opus", a "claude-opus-4-8" from
-	// LEAPMUX_CLAUDE_DEFAULT_MODEL). Canonicalize it up front so both the --model
-	// arg we forward and the initial a.model live in the same alias space the
-	// catalog and post-init refresh use -- otherwise launch would forward a bare
-	// "opus"/fully-qualified id and a.model would read it raw until the first
-	// get_settings refresh corrected it.
-	launchModel := normalizeClaudeCodeModel(opts.Model())
+	launchModel := claudeModelSelection(opts.Model())
 
 	var modelEffortArgs []string
 	if !thirdPartyFromSettings {
 		// The dynamic catalog isn't known until the initialize response
 		// arrives (below), so launch-time effort resolution uses the static
 		// catalog. Fable and the other shipped models live there; a model
-		// known only to a newer CLI downgrades ultracode→xhigh here and is
+		// known only to a newer CLI starts at high for Ultracode and is
 		// re-enabled post-init by buildStartupFlagSettings.
 		modelEffortArgs = newEffortResolver(claudeCodeAvailableModels).buildModelEffortArgs(launchModel, opts.Effort())
 	}
@@ -507,7 +500,7 @@ func (a *Agent) runStartupHandshake(ctx context.Context, opts agent.Options) err
 	// apply_flag_settings failed so the DB mirrors the CLI's actual state
 	// rather than what we tried to set: a refused EffortAuto leaves the session
 	// at the settings level, and the readback stores that level as the choice.
-	observedSettings := a.refreshSettingsFromAgent(timeout)
+	observedSettings := a.refreshSettingsFromAgent(timeout, opts.Model())
 	for _, id := range claudeFlagOptionIDs {
 		if _, observed := observedSettings[id]; !observed {
 			a.markSettingsUnresolved(id)

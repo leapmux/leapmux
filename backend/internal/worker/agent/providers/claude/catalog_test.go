@@ -305,14 +305,13 @@ func TestEffortResolver_NilGuard(t *testing.T) {
 // ultracode-capable instead of silently downgrading it. The genuine downgrade case
 // (model still listed, minus xhigh) still wins because dynamic takes precedence.
 func TestEffortResolver_StaticFallbackTrustsFilteredModel(t *testing.T) {
-	// The resolver is queried with normalized ids (a.model, buildModelEffortArgs's
-	// launchModel, normalizeClaudeCodeModel(...)), and Opus normalizes to "opus[1m]".
-	//
-	// Dynamic catalog lists only sonnet -> opus[1m] is "filtered".
+	// The dynamic catalog lists only Sonnet. A pinned Opus version
+	// still has the capabilities of the static Opus entry.
 	filtered := &Agent{availableModels: convertClaudeModels([]claudeCodeModelInfo{
 		{Value: "sonnet", DisplayName: "Sonnet", SupportsEffort: true, SupportedEffortLevels: []string{"low", "medium", "high", "max"}},
 	}, nil)}
 	r := filtered.effortResolver()
+	assert.True(t, r.supportsUltracode("claude-opus-4-7[1m]"))
 	assert.True(t, r.supportsUltracode("opus[1m]"), "filtered opus[1m] resolves via the static fallback")
 	assert.Equal(t, EffortUltracode, r.resolveEffort("opus[1m]", EffortUltracode), "filtered opus[1m] keeps ultracode")
 	// A live edit echoing the current ultracode must NOT strip it for the filtered model.

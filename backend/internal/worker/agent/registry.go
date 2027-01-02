@@ -187,6 +187,10 @@ type Registration struct {
 	// Claude's "claude-opus-4-8" -> "opus[1m]"). nil leaves the id unchanged. Registry.NormalizeModelID (the offline-label path) reads it, and the
 	// provider hands the same function to its live agent, so the two can't drift.
 	NormalizeModelID func(string) string
+	// LaunchEffort reports the effort the provider requests at startup.
+	// An empty result means the provider omits a requested level. A nil
+	// function leaves the choice to the running program.
+	LaunchEffort func(model, effort string) string
 	// AdditionalOptionIDs lists the option-group ids this provider can carry BEYOND the
 	// universal "model" axis and the static OptionGroups templates (the secondary
 	// permission-mode/primary-agent axis): the well-known "effort" axis where the

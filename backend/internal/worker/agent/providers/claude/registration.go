@@ -78,6 +78,7 @@ func Registration() agent.Registration {
 		// too, hence the registration rather than only Claude.OptionGroups).
 		ModelSubGroups:   claudeModelSubGroups,
 		NormalizeModelID: normalizeClaudeCodeModel,
+		LaunchEffort:     claudeLaunchEffort,
 		// model + permissionMode (static group) + effort (built from the model catalog).
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
 		PermissionPresets: agent.PermissionPresets{

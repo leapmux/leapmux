@@ -918,6 +918,7 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 		Agent:            svc.agentToProto(&row, svc.agentLivenessOf(&row), nil),
 		Publication:      publication,
 		PermissionPreset: cmp.Or(opts.RequiredPermissionPreset.GetKind(), opts.PreferredPermissionPreset.GetKind()),
+		Warnings:         svc.agentLaunchWarnings(op.coordinator.ctx, row.AgentProvider, launch.GetOptions(), runtime.Options),
 	}
 	if err := op.handoff(handle, func() { go svc.runAgentStartup(startupCtx, row, runtime.Startup.Plan, opts, handle) }); err != nil {
 		sendCreationError(sender, err)

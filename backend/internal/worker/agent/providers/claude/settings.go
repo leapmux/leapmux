@@ -63,8 +63,12 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	var groups []*leapmuxv1.AvailableOptionGroup
 
 	if catalog := a.availableModelCatalog(); len(catalog) > 0 {
-		// Each model carries effort and thinking groups from the native catalog.
-		groups = append(groups, providerkit.ModelAndEffortGroups(catalog, model, chosenEffort, agent.EffortGroupLabel, a.modelSubGroups)...)
+		// Use the family for the effort menu. Keep the selected ID on the
+		// session without adding a private pin to the shared provider catalog.
+		groups = providerkit.ModelAndEffortGroups(catalog, normalizeClaudeCodeModel(model), chosenEffort, agent.EffortGroupLabel, a.modelSubGroups)
+		if models := optionids.GroupByID(groups, agent.OptionIDModel); models != nil {
+			models.CurrentValue = model
+		}
 	} else if model != "" {
 		// Hidden model/effort UI (a third-party session, or can_change_model_and_effort
 		// =false): there is no selectable catalog, but the session is running a concrete
@@ -176,13 +180,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	availStyles := a.availableOutputStyles
 	a.Mu.Unlock()
 
-	// Normalize the requested model to the same canonical id space a.model and the catalog
-	// use, so a re-spelled-but-identical model (a CLI alias like "claude-opus-4-8[1m]" vs the
-	// stored "opus[1m]") is recognized as unchanged -- no redundant apply_flag_settings, and
-	// the effort resolver's per-model lookup (which keys on normalized catalog ids) can still
-	// find the model to apply its ultracode-downgrade guard. The DefaultModelSentinel ("default")
-	// passes through normalization unchanged, so the sentinel restart check below still fires.
-	reqModel := normalizeClaudeCodeModel(options[agent.OptionIDModel])
+	reqModel := claudeModelSelection(options[agent.OptionIDModel])
 	reqEffort := options[agent.OptionIDEffort]
 
 	// Switching to the account-default sentinel can't be done live:
@@ -308,7 +306,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	}
 	var observedSettings map[string]struct{}
 	if len(flagSettings) > 0 {
-		observedSettings = a.refreshSettingsFromAgent(a.APITimeout())
+		observedSettings = a.refreshSettingsFromAgent(a.APITimeout(), targetModel)
 		a.refreshAutoCompact()
 	}
 
@@ -481,7 +479,7 @@ func (a *Agent) applyPermissionModeLive(mode string) bool {
 
 // refreshSettingsFromAgent sends get_settings and updates internal state with
 // the actual applied values from Claude Code.
-func (a *Agent) refreshSettingsFromAgent(timeout time.Duration) map[string]struct{} {
+func (a *Agent) refreshSettingsFromAgent(timeout time.Duration, requestedModel string) map[string]struct{} {
 	resp, err := a.sendControlAndWait(a.Context(), `{"subtype":"get_settings"}`, timeout)
 	if err != nil {
 		slog.Warn("get_settings failed", "agent_id", a.AgentID(), "error", err)
@@ -529,14 +527,9 @@ func (a *Agent) refreshSettingsFromAgent(timeout time.Duration) map[string]struc
 		delete(a.unresolvedSettings, id)
 	}
 	if settings.Applied != nil && settings.Applied.Model != "" {
-		// Settle a.model onto the concrete model the CLI resolved. Once the concrete
-		// identity is known it -- not the "default" sentinel -- is what the tab selects,
-		// persists, broadcasts, and resolves effort/window against: the sentinel is only
-		// the pre-resolution placeholder and never reclaims precedence once a concrete
-		// model exists (so a relaunch pins the concrete model rather than re-resolving
-		// the account default -- intended). ensureSettledModelListed then surfaces this
-		// model in the picker when the CLI's selectable list omitted it.
-		a.model = normalizeClaudeCodeModel(settings.Applied.Model)
+		// A resolved account default selects its family on relaunch. An
+		// explicit version keeps its own ID for persistence and display.
+		a.model = settledClaudeModel(requestedModel, settings.Applied.Model)
 		if a.accountDefaultModel == agent.DefaultModelSentinel {
 			a.accountDefaultModel = a.model
 		}
@@ -665,7 +658,7 @@ func (a *Agent) catalogConfirmsEffort(modelID, effort string) bool {
 	if agent.UsesAccountDefaultModel(modelID) {
 		return false
 	}
-	model := agent.FindAvailableModel(a.availableModelCatalog(), modelID)
+	model := claudeCatalogModel(a.availableModelCatalog(), modelID)
 	if model == nil {
 		return false
 	}

@@ -55,6 +55,7 @@ type openAgentResult struct {
 	AttentionMode    leapmuxv1.TabAttentionMode
 	PermissionPreset leapmuxv1.PermissionPresetKind
 	RoleView         *leapmuxv1.MemoryRoleView
+	Warnings         []string
 }
 
 // resolveTabCreation captures placement before the Worker admits creation.
@@ -174,6 +175,7 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 		Position:         response.GetPublication().GetPosition(),
 		AttentionMode:    response.GetPublication().GetAttentionMode(),
 		PermissionPreset: response.GetPermissionPreset(),
+		Warnings:         response.GetWarnings(),
 	}, nil
 }
 

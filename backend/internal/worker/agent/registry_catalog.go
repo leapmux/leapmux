@@ -189,8 +189,9 @@ func (r *Registry) providerHasModelDependentGroups(provider leapmuxv1.AgentProvi
 // its effort tiers, and for Claude the extended-thinking group whose label ("Adaptive" vs "On")
 // is per model. These are exactly the groups that must be rebuilt when the selected model
 // changes; the provider's static option-group templates (sandbox/network/permission/...) and
-// any dynamically-discovered group are model-INDEPENDENT and handled separately. Current values
-// are empty here; the caller overlays DB selections. Returns nil for an unknown provider.
+// any dynamically-discovered group are model-INDEPENDENT and handled separately.
+// The caller overlays listed selections. Keep a pinned ID here when only
+// its family appears in the catalog. Returns nil for an unknown provider.
 func (r *Registry) modelDependentGroups(provider leapmuxv1.AgentProvider, currentModel string) []*leapmuxv1.AvailableOptionGroup {
 	reg, ok := r.byProvider[provider]
 	if !ok {
@@ -208,7 +209,10 @@ func (r *Registry) modelDependentGroups(provider leapmuxv1.AgentProvider, curren
 		// (not registered): without these, the settings popover briefly loses the
 		// effort/thinking groups mid-restart, which flickers and can race a click.
 		if reg.ModelSubGroups != nil {
-			if m := FindAvailableModel(reg.DefaultModels, currentModel); m != nil {
+			if m := r.staticModel(provider, currentModel); m != nil {
+				if m.Id != currentModel {
+					mg.CurrentValue = currentModel
+				}
 				groups = append(groups, reg.ModelSubGroups(m)...)
 			}
 		}
@@ -220,8 +224,7 @@ func (r *Registry) modelDependentGroups(provider leapmuxv1.AgentProvider, curren
 // that is not running and has no cached catalog: the model-dependent groups for
 // currentModel (the agent's selected model, defaulting to the provider default when
 // unknown -- so a Haiku agent shows no effort group while a Sonnet agent shows Sonnet's
-// tiers), followed by the provider's static option-group templates. Current values are
-// empty here; the caller overlays DB selections.
+// tiers), followed by the provider's static option-group templates.
 func (r *Registry) fallbackOptionGroups(provider leapmuxv1.AgentProvider, currentModel string) []*leapmuxv1.AvailableOptionGroup {
 	reg, ok := r.byProvider[provider]
 	if !ok {
@@ -256,7 +259,7 @@ func (r *Registry) withModelDependentGroupsRebuilt(cached []*leapmuxv1.Available
 	known := fresh != nil
 	if !known {
 		fresh = r.modelDependentGroups(provider, currentModel)
-		known = r.staticModelListed(provider, currentModel)
+		known = r.staticModel(provider, currentModel) != nil
 	}
 	if len(fresh) == 0 {
 		return cached
@@ -295,7 +298,7 @@ func (r *Registry) withModelDependentGroupsRebuilt(cached []*leapmuxv1.Available
 }
 
 // cachedModelDependentGroups returns what modelDependentGroups returns, read from the cached
-// model group: the model group without a current value, then the sub_groups of the option for
+// model group: the model group with any pin, then the sub_groups of the option for
 // currentModel. It returns nil when the cached catalog cannot state them, so that the caller falls
 // back to the static seed. That holds when the catalog has no model group, when no model option
 // carries sub_groups (a stub, or a provider that keeps no per-model groups), and when no option
@@ -312,20 +315,22 @@ func (r *Registry) cachedModelDependentGroups(cached []*leapmuxv1.AvailableOptio
 	}
 	model := proto.Clone(mg).(*leapmuxv1.AvailableOptionGroup)
 	model.CurrentValue = ""
+	if option.GetId() != currentModel {
+		model.CurrentValue = currentModel
+	}
 	return append([]*leapmuxv1.AvailableOptionGroup{model}, option.GetSubGroups()...)
 }
 
-// staticModelListed reports whether the static seed of the provider lists model. The seed states
-// the model-dependent groups of a listed model, so a group that such a model lacks is really absent.
-func (r *Registry) staticModelListed(provider leapmuxv1.AgentProvider, model string) bool {
-	reg, ok := r.byProvider[provider]
-	if !ok {
-		return false
-	}
+// staticModel prefers an exact catalog entry, then the family of a pinned version.
+func (r *Registry) staticModel(provider leapmuxv1.AgentProvider, model string) *ModelInfo {
+	models := r.byProvider[provider].DefaultModels
 	if model == "" {
 		model = r.DefaultModel(provider)
 	}
-	return FindAvailableModel(reg.DefaultModels, model) != nil
+	if exact := FindAvailableModel(models, model); exact != nil {
+		return exact
+	}
+	return FindAvailableModel(models, r.NormalizeModelID(provider, model))
 }
 
 // subGroupIDs collects the ids of the groups that the options of a model group carry as

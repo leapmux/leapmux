@@ -28,12 +28,8 @@ func StartOverCommand(ctx context.Context, cancel context.CancelFunc, cmd *exec.
 	stdout := pipes.Stdout()
 
 	a := &Agent{
-		Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "claude", ShutdownGrace: Registration().ShutdownGrace}, pipes, ctx, cancel),
-		// Mirror Start: a.model is initialized from the normalized launch
-		// model, not the raw stored value, so the mock keeps the same "a.model lives
-		// in the normalized alias space" invariant (e.g. a stored "opus" becomes
-		// "opus[1m]") that the real launch path establishes.
-		model:      normalizeClaudeCodeModel(opts.Model()),
+		Process:    providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "claude", ShutdownGrace: Registration().ShutdownGrace}, pipes, ctx, cancel),
+		model:      claudeModelSelection(opts.Model()),
 		sessionID:  opts.Session.ResumeID(),
 		workingDir: opts.WorkingDir,
 		homeDir:    opts.HomeDir,

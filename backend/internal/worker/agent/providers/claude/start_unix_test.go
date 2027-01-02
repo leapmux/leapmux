@@ -124,3 +124,38 @@ func TestStart_UnsetEffortLaunchesWithoutAnEffortEveryTime(t *testing.T) {
 		maps.Copy(stored, snapshot.ConfirmedOptions())
 	}
 }
+
+// InstallFakeCLI changes PATH for the whole process. It forwards the launch
+// arguments so get_settings reports the model that Start actually sent.
+func TestStartKeepsPinnedModel(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "args")
+	agenttest.InstallFakeCLI(t, agenttest.FakeCLI{
+		Binary: "claude", HelperRun: "TestHelperProcessWithControlProtocol",
+		WantEnv: "GO_WANT_HELPER_PROCESS_CONTROL", ArgsFile: argsFile, ForwardArgs: true,
+	})
+	const model = "claude-sonnet-4-6"
+	started, err := Start(t.Context(), agent.Options{
+		AgentID: "claude-pinned-model", WorkingDir: t.TempDir(), HomeDir: t.TempDir(),
+		Shell: testutil.TestShell(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Options:        map[string]string{agent.OptionIDModel: model, agent.OptionIDEffort: "persistent"},
+		StartupTimeout: 30 * time.Second, APITimeout: 30 * time.Second,
+	}, agent.NewProviderServices(newRefreshRecordingSink()))
+	require.NoError(t, err)
+	a := started.(*Agent)
+	defer stopTestAgent(a)
+	args, err := os.ReadFile(argsFile)
+	require.NoError(t, err)
+	assert.Contains(t, strings.Fields(string(args)), model)
+	assert.NotContains(t, strings.Fields(string(args)), "sonnet")
+	confirmed := a.SettingsSnapshot().ConfirmedOptions()
+	assert.Equal(t, model, confirmed[agent.OptionIDModel])
+	assert.Equal(t, "high", confirmed[agent.OptionIDEffort])
+	assert.Equal(t, int64(200_000), a.effortResolver().contextWindow(model))
+
+	const other = "claude-sonnet-5-6"
+	switched := a.UpdateSettings(map[string]string{agent.OptionIDModel: other, agent.OptionIDEffort: "low"})
+	assert.Equal(t, other, switched.ConfirmedOptions()[agent.OptionIDModel])
+	assert.Equal(t, "low", switched.ConfirmedOptions()[agent.OptionIDEffort])
+	alias := a.UpdateSettings(map[string]string{agent.OptionIDModel: "sonnet"})
+	assert.Equal(t, "sonnet", alias.ConfirmedOptions()[agent.OptionIDModel])
+}

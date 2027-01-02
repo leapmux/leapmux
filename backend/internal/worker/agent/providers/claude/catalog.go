@@ -28,10 +28,9 @@ type claudeCodeModelInfo struct {
 // Code exposes only behind "default", is the motivating case. After
 // refreshSettingsFromAgent settles a.model onto that concrete id, the picker
 // (effortCatalog renders a.availableModels verbatim) would show no matching row,
-// leaving the model unnamed in the trigger, unselected in the RadioGroup, and without
-// an effort menu. Inserting the static-catalog entry fixes all three from the backend
-// alone -- the frontend lookups (modelDisplayName, the model RadioGroup's current
-// value, effortItems) all key on a.model and now find it.
+// leaving that family without a label or an effort menu. A pinned
+// version also uses the family for capabilities and keeps its exact ID
+// as the current value.
 //
 // We inject ONLY a model the static catalog lists, never a synthesized placeholder
 // for a model in neither catalog. A model in neither catalog is already "unknown" to
@@ -65,10 +64,11 @@ func (a *Agent) ensureSettledModelListed() {
 	if agent.UsesAccountDefaultModel(a.model) {
 		return
 	}
-	if len(a.availableModels) == 0 || agent.FindAvailableModel(a.availableModels, a.model) != nil {
+	model := normalizeClaudeCodeModel(a.model)
+	if len(a.availableModels) == 0 || agent.FindAvailableModel(a.availableModels, model) != nil {
 		return
 	}
-	entry := agent.FindAvailableModel(claudeCodeAvailableModels, a.model)
+	entry := agent.FindAvailableModel(claudeCodeAvailableModels, model)
 	if entry == nil {
 		return
 	}
@@ -86,7 +86,7 @@ func (a *Agent) ensureSettledModelListed() {
 	// static-catalog entry, read only exactly as effortCatalog hands out
 	// claudeCodeAvailableModels directly -- agent.ModelOptionGroup projects it into fresh
 	// protos and withModelGroupDefaultMarked clones before touching them.
-	rank := canonicalModelRank(a.model)
+	rank := canonicalModelRank(model)
 	insertAt := len(a.availableModels)
 	for i, m := range a.availableModels {
 		if canonicalModelRank(m.GetId()) > rank {
@@ -161,11 +161,46 @@ func (a *Agent) effortCatalog() []*agent.ModelInfo {
 	return claudeCodeAvailableModels
 }
 
+func claudeCatalogModel(catalog []*agent.ModelInfo, model string) *agent.ModelInfo {
+	if entry := agent.FindAvailableModel(catalog, model); entry != nil {
+		return entry
+	}
+	return agent.FindAvailableModel(catalog, normalizeClaudeCodeModel(model))
+}
+
+// claudeModelSelection canonicalizes the short aliases only. Passing a
+// family alias in place of a version would let Claude Code choose a
+// different version. Custom model IDs also belong to the CLI.
+func claudeModelSelection(model string) string {
+	core, _, _ := strings.Cut(strings.ToLower(model), "[")
+	switch core {
+	case "opus", "fable", "sonnet", "haiku", agent.DefaultModelSentinel:
+		return normalizeClaudeCodeModel(model)
+	default:
+		return model
+	}
+}
+
+// An alias or the account default tracks a family. An explicit version
+// stays pinned across settings reads, including an echo of its alias.
+// A different concrete version from the CLI takes precedence.
+func settledClaudeModel(requested, applied string) string {
+	selection := claudeModelSelection(requested)
+	alias := normalizeClaudeCodeModel(selection)
+	if alias == selection {
+		return normalizeClaudeCodeModel(applied)
+	}
+	if claudeModelSelection(applied) == alias {
+		return selection
+	}
+	return claudeModelSelection(applied)
+}
+
 // normalizeClaudeCodeModel collapses the fully-qualified model ID that
 // Claude Code's get_settings "applied.model" field returns (e.g.
 // "claude-opus-4-7", "claude-haiku-4-5-20251001", "claude-sonnet-4-6[1m]")
 // back to the short alias leapmux uses (opus[1m], sonnet, sonnet[1m], haiku).
-// Short aliases pass through unchanged.
+// Short aliases use the same context suffix rules as full IDs.
 //
 // Rules:
 //   - Strip an optional "claude-" prefix.
@@ -181,7 +216,7 @@ func normalizeClaudeCodeModel(model string) string {
 		return ""
 	}
 	// Lowercase first so a mixed-case CLI value (e.g. "OPUS[1M]", "Claude-Sonnet")
-	// collapses to the same canonical alias the static catalog and a.model use; the
+	// collapses to the same canonical alias the static catalog uses; the
 	// catalog id space is all lowercase, so an uppercased value would otherwise
 	// never match its own entry.
 	core := strings.TrimPrefix(strings.ToLower(model), "claude-")
@@ -237,7 +272,7 @@ func normalizeClaudeCodeModel(model string) string {
 // Haiku uses "On" even when its native requests use adaptive thinking.
 // The normalized model alias controls this label only, not the request payload.
 func modelUsesAdaptiveThinkingLabel(model string) bool {
-	return !strings.HasPrefix(model, "haiku")
+	return !strings.HasPrefix(normalizeClaudeCodeModel(model), "haiku")
 }
 
 // Claude Code effort levels are model-dependent. Keep each slice ordered
@@ -355,12 +390,8 @@ func convertClaudeModels(models, unavailable []claudeCodeModelInfo) []*agent.Mod
 			}
 			continue
 		}
-		// Normalize the CLI value into the same alias space a.model lives in
-		// (refreshSettingsFromAgent stores normalizeClaudeCodeModel(applied.model)).
-		// The CLI may report a fully-qualified value (e.g. "claude-fable-5[1m]")
-		// for the account-resolved model; storing it verbatim would mean a running
-		// model never matches its own catalog entry, breaking effort/ultracode
-		// lookups and the frontend's effort selector and display name.
+		// Catalog rows describe a family. A session may select a specific
+		// version and still use the capabilities of this row.
 		id := normalizeClaudeCodeModel(m.Value)
 		// A concrete model can't claim the sentinel's reserved id: launch
 		// (buildModelEffortArgs) and the badge logic (defaultModelIDForList) treat

@@ -375,7 +375,10 @@ func TestHiddenScrollbarsOfARealPageReturnAfterADialog(t *testing.T) {
 	show, err := p.hideScrollbars(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "0", scrollbar(), "the scrollbar is hidden")
-	require.NoError(t, p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: "void setTimeout(() => alert('Hello'), 50)"}, nil))
+	// A synchronous alert pauses evaluation. Wait for the dialog signal
+	// directly so the CDP reply cannot race a timer that opens the dialog.
+	err = p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: "alert('Hello')"}, nil)
+	require.ErrorIs(t, err, errDialogOpen)
 	waitState(t, s, "the dialog", func(st *leapmuxv1.BrowserState) bool { return st.GetDialog() != nil })
 	started := time.Now()
 	show()

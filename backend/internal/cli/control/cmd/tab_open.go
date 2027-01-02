@@ -380,6 +380,7 @@ type openedTab struct {
 	ParentTabID   string         `json:"parent_tab_id"`
 	AttentionMode string         `json:"attention_mode"`
 	Role          *openedTabRole `json:"role,omitempty"`
+	Warnings      []string       `json:"warnings,omitempty"`
 }
 
 // RenderText prints a concise one-line creation summary with short IDs.
@@ -697,6 +698,10 @@ func finishAgentLaunch(
 		Position:      result.Position,
 		RequestID:     flags.requestID,
 		Role:          meta.role,
+		Warnings:      result.Warnings,
+	}
+	for _, warning := range tab.Warnings {
+		_ = inv.Printer.Notice("warning: %s", termsanitize.SingleLine(warning))
 	}
 	agentTarget := tabTarget{
 		ID:          tab.ID,
@@ -740,9 +745,9 @@ func finishAgentLaunch(
 			_ = inv.Printer.Notice("%s agent %s", verb, cli.ShortID(result.Agent.GetId()))
 		}
 		if outcome == replyWaitSettled {
-			return agentLaunchReplyResult{agentReplyResult: replyRes, ParentTabID: tab.ParentTabID, AttentionMode: tab.AttentionMode, Role: meta.role}, nil
+			return tab.launchReply(replyRes), nil
 		}
-		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, tab.ParentTabID, tab.AttentionMode, meta.role, outcome, flags.timeout, meta.receipt)
+		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, tab, outcome, flags.timeout, meta.receipt)
 	}
 	if flags.wait {
 		return waitNewAgentSettled(inv, s, agentTarget, flags.timeout, tab)

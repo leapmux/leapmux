@@ -163,7 +163,13 @@ test.describe('carousel touch navigation', () => {
     await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show a report in the middle of a long reply.', answer })
     const deck = assistantBubbles(page).locator('[data-carousel-block]')
     const image = deck.locator('img')
-    await image.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await readAttached(image, 'slide image', (elements) => {
+      const attached = elements.find(el => el.isConnected)
+      if (!attached)
+        return null
+      attached.scrollIntoView({ block: 'center', behavior: 'instant' })
+      return true
+    })
     const box = await stableBox(image)
     const before = await chatScrollTop(page)
     expect(before).toBeGreaterThan(0)

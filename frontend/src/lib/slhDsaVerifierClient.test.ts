@@ -1,7 +1,55 @@
 import type { SlhDsaVerifierHandlers, SlhDsaVerifierPort } from './slhDsaVerifierClient'
 import type { SlhDsaVerifyCommand } from './slhDsaVerifierProtocol'
-import { describe, expect, it, vi } from 'vitest'
-import { createSlhDsaVerifierClient, MAX_PENDING_SLH_DSA_VERIFICATIONS } from './slhDsaVerifierClient'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSlhDsaVerifierClient, MAX_PENDING_SLH_DSA_VERIFICATIONS, spawnSlhDsaVerifierWorker } from './slhDsaVerifierClient'
+
+vi.mock('./slhDsaVerifierWorker.ts?worker&url', () => ({ default: '/assets/verifier.js' }))
+
+describe('spawnSlhDsaVerifierWorker', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('loads the verifier through a blob module on the Windows Desktop origin', async () => {
+    vi.stubGlobal('location', new URL('http://tauri.localhost/assets/channel.js'))
+    const terminate = vi.fn()
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:verifier')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    vi.stubGlobal('Worker', class {
+      constructor(url: string, options: WorkerOptions) {
+        if (!String(url).startsWith('blob:'))
+          throw new Error('WebView2 cannot load this nested worker directly')
+        expect(url).toBe('blob:verifier')
+        expect(options.type).toBe('module')
+      }
+
+      terminate = terminate
+    })
+    const port = spawnSlhDsaVerifierWorker()
+    const script = create.mock.calls[0]![0]
+    expect.assert(script instanceof Blob)
+    expect(script.type).toBe('text/javascript')
+    expect(await script.text()).toContain('import "http://tauri.localhost/assets/verifier.js"')
+    expect(revoke).not.toHaveBeenCalled()
+    port.terminate()
+    expect(terminate).toHaveBeenCalledOnce()
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:verifier')
+  })
+
+  it('releases the blob when the browser refuses to create the worker', () => {
+    vi.stubGlobal('location', new URL('https://tauri.localhost/assets/channel.js'))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:unused')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    vi.stubGlobal('Worker', class {
+      constructor() {
+        throw new Error('worker refused')
+      }
+    })
+    expect(spawnSlhDsaVerifierWorker).toThrow('worker refused')
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:unused')
+  })
+})
 
 interface FakeVerifier extends SlhDsaVerifierPort {
   commands: SlhDsaVerifyCommand[]

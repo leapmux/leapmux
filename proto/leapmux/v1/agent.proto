@@ -418,6 +418,9 @@ message OpenAgentResponse {
   // The preset that this start asks for. The program can refuse the one of the preference. Absent in the answer to a
   // repeated request.
   PermissionPresetKind permission_preset = 3;
+  // Nonfatal differences between the requested options and the launch arguments
+  // or the last catalog that the provider reported on this Worker.
+  repeated string warnings = 4;
 }
 
 message ListAgentsRequest {

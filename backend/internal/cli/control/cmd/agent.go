@@ -101,6 +101,12 @@ Check "agent providers" on the target Worker. Some providers must confirm
 support during startup. Unsupported requests fail without dropping folders.
 The provider's permission rules still apply to every directory.
 
+For Claude Code, --model accepts a family alias or an exact model ID.
+LeapMux warns when the last model list from the provider on this Worker
+omits the requested model or when the launch changes the requested effort.
+Check warnings on stderr or in the warnings array with --json. The agent
+starts asynchronously. Use "agent get" to check its settings after startup.
+
 --resume continues an earlier session of the provider in the new tab. "agent
 sessions" lists the sessions that it takes, for the same --provider, --worker
 and --dir.

@@ -558,6 +558,17 @@ func (r effortResolver) planLaunch(model, effort string) launchEffortPlan {
 	return launchEffortPlan{level: r.resolveEffort(model, effort)}
 }
 
+// claudeLaunchEffort reports the requested setting across both startup
+// steps. Auto and supported Ultracode need a control request after launch,
+// so the command-line flag alone would wrongly report a substitution.
+func claudeLaunchEffort(model, effort string) string {
+	r := newEffortResolver(claudeCodeAvailableModels)
+	if effort == agent.EffortAuto || r.launchRunsUltracode(model, effort) {
+		return effort
+	}
+	return r.planLaunch(model, effort).level
+}
+
 // buildModelEffortArgs constructs the --model and --effort CLI arguments for
 // Claude Code. The DefaultModelSentinel (and the empty model) omits BOTH --model
 // and --effort so the CLI resolves the account's own default model AND the effort
@@ -614,16 +625,11 @@ func (r effortResolver) definedEfforts(modelID string) (efforts []*agent.EffortI
 	// verdict stands. This preserves the legitimate "CLI dropped a level" case: a
 	// dynamic entry with FEWER but non-empty efforts still wins over the fallback.
 	for _, cat := range [][]*agent.ModelInfo{r.catalog, r.fallback} {
-		for _, m := range cat {
-			// Guard nil entries to match FindAvailableModel/agent.ModelOptionGroup,
-			// which already treat catalogs as possibly nil-bearing; convertClaudeModels
-			// never emits nil today, but this keeps the catalog-walking helpers uniform.
-			if m != nil && m.Id == modelID {
-				if len(m.SupportedEfforts) > 0 {
-					return m.SupportedEfforts, true
-				}
-				known = true // matched, but no efforts here; keep looking for a populated entry
+		if m := claudeCatalogModel(cat, modelID); m != nil {
+			if len(m.SupportedEfforts) > 0 {
+				return m.SupportedEfforts, true
 			}
+			known = true
 		}
 	}
 	return nil, known
@@ -636,10 +642,10 @@ func (r effortResolver) definedEfforts(modelID string) (efforts []*agent.EffortI
 // neither catalog knows the model (the unresolved account-default sentinel, whose
 // catalog entry carries no window) -- the usage broadcast then omits context_window.
 func (r effortResolver) contextWindow(modelID string) int64 {
-	if w := agent.FindAvailableModel(r.catalog, modelID).GetContextWindow(); w > 0 {
+	if w := claudeCatalogModel(r.catalog, modelID).GetContextWindow(); w > 0 {
 		return w
 	}
-	return agent.FindAvailableModel(r.fallback, modelID).GetContextWindow()
+	return claudeCatalogModel(r.fallback, modelID).GetContextWindow()
 }
 
 // effortListContains reports whether efforts holds an entry with the given ID.

@@ -1111,8 +1111,9 @@ func TestAgentLaunchReplyEnded_OfATemporaryHubGivesNoCommand(t *testing.T) {
 			temporary := agentLaunchReceipt{ephemeral: true, hubURL: "unix:/tmp/expired.sock"}
 
 			var status *cli.ExitStatus
-			require.ErrorAs(t, agentLaunchReplyEnded(p, res, "open-parent", "delegated", nil, tc.outcome, time.Minute, temporary), &status)
+			require.ErrorAs(t, agentLaunchReplyEnded(p, res, openedTab{ParentTabID: "open-parent", AttentionMode: "delegated", Warnings: []string{"unknown model"}}, tc.outcome, time.Minute, temporary), &status)
 			assert.Equal(t, cli.ExitWaitEnded, status.Code)
+			assert.Contains(t, out.String(), `"warnings":["unknown model"]`)
 			assert.Contains(t, out.String(), `"id":"a-1"`)
 			assert.Contains(t, out.String(), `"parent_tab_id":"open-parent"`)
 			assert.Contains(t, out.String(), `"attention_mode":"delegated"`)
@@ -1129,7 +1130,7 @@ func TestAgentLaunchReplyEnded_OfATemporaryHubGivesNoCommand(t *testing.T) {
 		persistent := agentLaunchReceipt{hubURL: "https://hub.example.test"}
 
 		var status *cli.ExitStatus
-		require.ErrorAs(t, agentLaunchReplyEnded(p, res, "open-parent", "delegated", nil, replyWaitWaiting, time.Minute, persistent), &status)
+		require.ErrorAs(t, agentLaunchReplyEnded(p, res, openedTab{ParentTabID: "open-parent", AttentionMode: "delegated"}, replyWaitWaiting, time.Minute, persistent), &status)
 		assert.Contains(t, out.String(), `"query_command":"leapmux --hub https://hub.example.test agent request-status a-1 req-1"`)
 		assert.Equal(t, "agent a-1 waits for an answer to a permission prompt; list it with \"leapmux --hub https://hub.example.test agent requests a-1\"\n"+
 			"disposition: in_progress (request_id: req-1)\n"+
@@ -1375,7 +1376,7 @@ func TestAgentReplyResult_QuietLines(t *testing.T) {
 			State:     "waiting_for_user",
 			Replies:   []string{},
 		}
-		err := agentLaunchReplyEnded(p, res, "open-parent", "delegated", nil, replyWaitWaiting, time.Minute, agentLaunchReceipt{})
+		err := agentLaunchReplyEnded(p, res, openedTab{ParentTabID: "open-parent", AttentionMode: "delegated"}, replyWaitWaiting, time.Minute, agentLaunchReceipt{})
 		var status *cli.ExitStatus
 		require.ErrorAs(t, err, &status)
 		assert.Equal(t, cli.ExitWaitEnded, status.Code)

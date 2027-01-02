@@ -794,12 +794,13 @@ func TestAgentAnswerCommand_RegistersTextFlag(t *testing.T) {
 // EnqueueAgentInput, ListAgentInputQueue, and ListAgentMessages so `agent open`
 // and `agent fork` with `--message ... --wait` run end to end over IPC.
 type launchWaitDispatcher struct {
-	mu      sync.Mutex
-	agents  map[string]*leapmuxv1.AgentInfo
-	reply   string
-	wsID    string
-	tileID  string
-	lastReq *leapmuxv1.OpenAgentRequest
+	warnings []string
+	mu       sync.Mutex
+	agents   map[string]*leapmuxv1.AgentInfo
+	reply    string
+	wsID     string
+	tileID   string
+	lastReq  *leapmuxv1.OpenAgentRequest
 }
 
 func (d *launchWaitDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -865,7 +866,8 @@ func (d *launchWaitDispatcher) DispatchWith(ctx context.Context, _ channel.Calle
 		d.agents[tabID] = info
 		d.mu.Unlock()
 		writeProtoResponse(rw, &leapmuxv1.OpenAgentResponse{
-			Agent: info,
+			Warnings: d.warnings,
+			Agent:    info,
 			Publication: &leapmuxv1.PublishedTab{
 				Tab:         &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 				WorkspaceId: d.wsID,
@@ -910,6 +912,25 @@ func (d *launchWaitDispatcher) DispatchWith(ctx context.Context, _ channel.Calle
 		})
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+	}
+}
+
+func TestAgentOpenLaunchWarnings(t *testing.T) {
+	const warning = "The launch uses another effort."
+	const ws = "ws-1"
+	tile := fullTestID("tl-warnings")
+	state := newStateBuilder().workspace(ws, tile).leafNode(tile, "", "m").st
+	hub := &recordingHub{workers: workerRows("worker-A"), layout: state}
+	startSpawnIPC(t, hub, &launchWaitDispatcher{wsID: ws, tileID: tile, reply: "Done.", warnings: []string{warning}})
+	args := []string{"agent", "open", "--workspace", ws, "--tile", tile, "--worker", "worker-A", "--no-focus",
+		"--provider", "claude", "--model", "sonnet", "--effort", "persistent", "--message", "Run tests"}
+	out := runControlText(t, args...)
+	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+	assert.Contains(t, out.Stderr, warning)
+	assert.Contains(t, out.Stdout, "opened agent")
+	for _, extra := range [][]string{nil, {"--wait"}} {
+		result := runControl(t, append(args, extra...)...).Data(t)
+		assert.Equal(t, []any{warning}, result["warnings"])
 	}
 }
 

@@ -75,6 +75,14 @@ type agentLaunchReplyResult struct {
 	ParentTabID   string         `json:"parent_tab_id"`
 	AttentionMode string         `json:"attention_mode"`
 	Role          *openedTabRole `json:"role,omitempty"`
+	Warnings      []string       `json:"warnings,omitempty"`
+}
+
+func (tab openedTab) launchReply(reply agentReplyResult) agentLaunchReplyResult {
+	return agentLaunchReplyResult{
+		agentReplyResult: reply, ParentTabID: tab.ParentTabID, AttentionMode: tab.AttentionMode,
+		Role: tab.Role, Warnings: tab.Warnings,
+	}
 }
 
 func (r agentLaunchReplyResult) QuietLines() []string {
@@ -1700,9 +1708,9 @@ func agentReplyEnded(p *cli.Printer, result agentReplyResult, outcome replyWaitO
 // created agent ID and JSON includes the confirmed parent and attention mode.
 // A session whose temporary Hub closes when the command exits gives no recovery
 // command, so the notice says why.
-func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, parentTabID, attentionMode string, role *openedTabRole, outcome replyWaitOutcome, timeout time.Duration, receipt agentLaunchReceipt) error {
+func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, tab openedTab, outcome replyWaitOutcome, timeout time.Duration, receipt agentLaunchReceipt) error {
 	err := renderAgentReplyEnded(p, result, outcome, timeout, func(r agentReplyResult) any {
-		return agentLaunchReplyResult{agentReplyResult: r, ParentTabID: parentTabID, AttentionMode: attentionMode, Role: role}
+		return tab.launchReply(r)
 	}, receipt.routeCommand)
 	if receipt.ephemeral {
 		_ = p.Notice("%s", launchRouteEnded)

@@ -212,21 +212,35 @@ func TestOptionGroups_ModelOptionsCarrySubGroups(t *testing.T) {
 func TestModelUsesAdaptiveThinkingLabel(t *testing.T) {
 	t.Parallel()
 
-	// Expects the short alias. Fully-qualified IDs should be normalized
-	// via normalizeClaudeCodeModel before calling.
 	cases := map[string]bool{
-		"opus":                 true,
-		"opus[1m]":             true,
-		"sonnet":               true,
-		"sonnet[1m]":           true,
-		"haiku":                false,
-		"":                     true, // unknown → default-on
-		"unknown-future-model": true,
+		"claude-haiku-4-5-20251001": false,
+		"opus":                      true,
+		"opus[1m]":                  true,
+		"sonnet":                    true,
+		"sonnet[1m]":                true,
+		"haiku":                     false,
+		"":                          true, // unknown → default-on
+		"unknown-future-model":      true,
 	}
 	for model, want := range cases {
 		t.Run(model, func(t *testing.T) {
 			assert.Equal(t, want, modelUsesAdaptiveThinkingLabel(model))
 		})
+	}
+}
+
+func TestSettledClaudeModel(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ requested, applied, want string }{
+		{"default", "claude-opus-4-8", "opus[1m]"},
+		{"sonnet", "claude-sonnet-5-6", "sonnet"},
+		{"claude-sonnet-4-6", "sonnet", "claude-sonnet-4-6"},
+		{"claude-sonnet-4-6", "claude-sonnet-5-6", "claude-sonnet-5-6"},
+		{"claude-opus-4-7[1m]", "claude-opus-4-7[1m]", "claude-opus-4-7[1m]"},
+		{"claude-3-5-haiku-20241022", "claude-3-5-haiku-20241022", "claude-3-5-haiku-20241022"},
+		{"private-deployment", "private-deployment", "private-deployment"},
+	} {
+		assert.Equal(t, tc.want, settledClaudeModel(tc.requested, tc.applied), "%s reported as %s", tc.requested, tc.applied)
 	}
 }
 
@@ -397,7 +411,7 @@ func TestRefreshSettingsFromAgent_DoesNotReportPermissionMode(t *testing.T) {
 	defer stopTestAgent(a)
 
 	a.confirmedPermissionMode = contracts.ClaudeModeDefault
-	a.refreshSettingsFromAgent(5 * time.Second)
+	a.refreshSettingsFromAgent(5*time.Second, "")
 
 	require.Equal(t, 1, sink.SettingsRefreshCount())
 	refresh := sink.LastSettingsRefresh()
