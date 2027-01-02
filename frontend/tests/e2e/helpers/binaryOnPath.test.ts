@@ -1,8 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { agentSearchPath, agentSearchPathEnv, exeExtensionOnPath, findBinary, findBinaryOnPath, requireBinary, unusableBinaryReason } from './binaryOnPath'
+import { quotePosixShellArgument } from './shellArguments'
+import { writeExecutable } from './writeExecutable'
 
 let directory: string
 
@@ -17,8 +19,7 @@ afterEach(() => rmSync(directory, { recursive: true, force: true }))
 function file(name: string, mode: number, parent: string = directory): string {
   mkdirSync(parent, { recursive: true })
   const path = join(parent, name)
-  writeFileSync(path, '#!/bin/sh\n')
-  chmodSync(path, mode)
+  writeExecutable(path, '#!/bin/sh\n', mode)
   return path
 }
 
@@ -38,9 +39,7 @@ function miseShim(name: string, parent: string): string {
 function listingMise(installs: string[]): string {
   const mise = join(directory, 'mise-bin', 'mise')
   mkdirSync(dirname(mise), { recursive: true })
-  const lines = installs.map(install => `echo '${install}'`).join('\n')
-  writeFileSync(mise, `#!/bin/sh\nif [ "$1" = bin-paths ]; then\n${lines}\nfi\n`)
-  chmodSync(mise, 0o755)
+  writeExecutable(mise, `#!/bin/sh\n[ "$1" = bin-paths ] || exit 1\nprintf '%s\\n' ${installs.map(quotePosixShellArgument).join(' ')}\n`)
   const shims = join(directory, 'shims')
   mkdirSync(shims, { recursive: true })
   symlinkSync(mise, join(shims, 'agent'))
@@ -186,12 +185,15 @@ describe.skipIf(process.platform === 'win32')('agentSearchPath', () => {
 
   // Each spawn of the run resolves the same PATH, and mise costs a process start.
   it('asks the real mise once for each distinct path', () => {
-    const install = join(directory, 'install')
+    const install = join(directory, 'agent\'s install')
     const shims = listingMise([install])
     expect(agentSearchPath(shims)).toBe([install, shims].join(delimiter))
     // A mise that now lists another directory is not asked: the first answer stays.
-    writeFileSync(join(directory, 'mise-bin', 'mise'), `#!/bin/sh\necho '${join(directory, 'other')}'\n`)
+    const other = join(directory, 'other')
+    writeExecutable(join(directory, 'mise-bin', 'mise'), `#!/bin/sh\nprintf '%s\\n' ${quotePosixShellArgument(other)}\n`)
     expect(agentSearchPath(shims)).toBe([install, shims].join(delimiter))
+    const before = join(directory, 'before')
+    expect(agentSearchPath([before, shims].join(delimiter))).toBe([before, other, shims].join(delimiter))
   })
 
   it('asks an injected lister on every call, so no answer outlives its test', () => {
@@ -274,8 +276,8 @@ describe.skipIf(process.platform === 'win32')('unusableBinaryReason', () => {
 describe('requireBinary', () => {
   it('finds an executable without running it', () => {
     const marker = join(directory, 'ran')
-    const cli = file('agent', 0o755)
-    writeFileSync(cli, `#!/bin/sh\ntouch '${marker}'\n`)
+    const cli = join(directory, 'agent')
+    writeExecutable(cli, `#!/bin/sh\ntouch ${quotePosixShellArgument(marker)}\n`)
     expect(requireBinary('agent', 'needs agent', { PATH: directory })).toBe(cli)
     expect(existsSync(marker)).toBe(false)
   })
