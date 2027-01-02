@@ -3,7 +3,7 @@ title: "快速入門"
 description: "安裝 LeapMux，約 5 分鐘即可讓兩個程式開發代理程式在各自的 git worktree 中並排執行，再審查變更並完成工作。"
 type: docs
 weight: 2
-source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
+source_blob: 7cd22b595495f380c4d64a7028e6b58a300d2914
 ---
 
 約 5 分鐘即可安裝 LeapMux，並在同一個儲存庫中並排執行兩個程式開發代理程式。接著審查變更並完成工作。每個代理程式都在自己的資料夾與分支中工作，因此不會覆寫彼此的檔案。
@@ -24,9 +24,9 @@ source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
 
 請依照您作業系統的分頁操作。若要改用網頁瀏覽器而不使用桌面應用程式，請依照最後一個分頁操作。
 
-LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上保持選取 **Solo**。Solo 會在這台電腦上執行所有元件，而且不需要帳號。
+LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上按一下 **Solo**。Solo 會在這台電腦上執行所有元件，而且不需要帳號。
 
-{{< screenshot src="launcher-view" alt="LeapMux 的第一個畫面，包含 Solo 與 Distributed 兩張卡片，以及 Connect 按鈕。已選取 Solo。" caption="LeapMux Desktop 的啟動畫面。" >}}
+{{< screenshot src="launcher-view" alt="LeapMux 的第一個畫面，包含 Solo 與 Distributed 兩張卡片。" caption="LeapMux Desktop 的啟動畫面。" >}}
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
@@ -34,15 +34,14 @@ LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上保持選取 
 
    {{< install-command kind="homebrew-desktop" >}}
 
-2. 開啟 **LeapMux Desktop**。第一次開啟時，啟動畫面還會顯示 **Full Disk Access required**（需要「完全取用磁碟」權限）卡片。LeapMux 需要此權限，才能讀取家目錄中的資料夾。
-3. 按一下 **Open System Settings**，然後在清單中啟用 **LeapMux Desktop**。LeapMux 接著會自動重新啟動。
-4. 按一下 **Connect**。
+2. 開啟 **LeapMux Desktop**，然後按一下 **Solo**。
+3. 如果應用程式要求存取權限，請按一下 **Open System Settings**，並為 **LeapMux Desktop** [授予「完全取用磁碟」（Full Disk Access）權限](/docs/getting-started/operating-system-permissions/#full-disk-access)。按一下 **Launch**。應用程式會重新啟動 1 次。
 {{< /tab >}}
 
 {{< tab name="Windows" >}}
 1. [下載適用於 Windows 的 LeapMux](/download/#windows)，然後執行 `.msi` 檔案。不需要系統管理員權限。
 2. 安裝程式沒有程式碼簽章。如果 Windows 警告發行者不明，您可以先[檢查檔案](/docs/getting-started/installation/#install-leapmux-desktop)。然後按一下「其他資訊」（More info），再按一下「仍要執行」（Run anyway）。
-3. 從「開始」功能表（Start menu）開啟 **LeapMux Desktop**，然後按一下 **Connect**。
+3. 從「開始」功能表（Start menu）開啟 **LeapMux Desktop**，然後按一下 **Solo**。
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
@@ -53,7 +52,7 @@ LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上保持選取 
    sudo apt install ./leapmux-desktop_*.deb
    ```
 
-3. 從桌面環境的選單開啟 **LeapMux Desktop**，然後按一下 **Connect**。
+3. 從桌面環境的選單開啟 **LeapMux Desktop**，然後按一下 **Solo**。
 {{< /tab >}}
 
 {{< tab name="網頁瀏覽器" >}}
@@ -70,7 +69,7 @@ LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上保持選取 
    如果終端機找不到 `leapmux`，請執行 `~/.local/bin/leapmux up`。
 
 3. 命令會詢問 LeapMux 自動啟動的時機。按 Enter 鍵即可接受建議的答案：在您登入時啟動；如果是沒有桌面環境的 Linux 伺服器，則在電腦開機時啟動。
-4. 出現 `Apply this configuration? [y/N]` 時，輸入 `y`。如果只按 Enter 鍵，LeapMux 不會啟動。在 Windows 上，LeapMux 還會要求輸入您 Windows 帳號的密碼。
+4. 出現 `Apply this configuration? [y/N]` 時，輸入 `y`。如果只按 Enter 鍵，LeapMux 不會啟動。在 Windows 上，只有在選擇「開機時啟動」時，LeapMux 才會要求輸入您的 Windows 帳號密碼。
 5. 命令顯示 `Solo started.` 之後，在瀏覽器中開啟 `http://127.0.0.1:4327`。
 6. 為 `solo` 帳號輸入兩次新密碼，然後按一下 **Set Password**。
 
@@ -168,7 +167,7 @@ LeapMux 沒有用於建立 pull request 的按鈕。請在關閉代理程式的�
 
 - **找不到您的代理程式，或顯示「No agents available」（沒有可用的代理程式）：**\ 確認代理程式的命令可以在新的終端機視窗中執行。然後開啟訊息輸入框下方的代理程式選單，並按一下清單頂端的重新整理按鈕。如需更多檢查項目，請參閱[解決代理程式與終端機問題](/docs/troubleshooting/agents-and-terminals/)。
 - **沒有出現分支按鈕：**\ 您選取的資料夾不是 Git 儲存庫的最上層資料夾。請選取包含 `.git` 的資料夾。
-- **在 Mac 上，Connect 按鈕無法使用：**\ LeapMux 尚未取得「完全取用磁碟」（Full Disk Access）權限。請再次執行 macOS 分頁的步驟 3。
+- **在 Mac 上，Launch 按鈕無法使用：**\ LeapMux 尚未取得「完全取用磁碟」（Full Disk Access）權限。請再次執行 macOS 分頁的步驟 3。
 - **代理程式無法建置或測試您的專案：**\ 新的 worktree 只包含最後一個提交中的檔案，因此沒有 `node_modules` 資料夾，也沒有 `.env` 檔案。如需請代理程式新增這些項目的訊息範例，請參閱[準備新的 worktree](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)。
 
 ## 後續步驟 {#next-steps}

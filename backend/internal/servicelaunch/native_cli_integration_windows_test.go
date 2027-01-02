@@ -50,7 +50,7 @@ func nativeCLIDefinitionDiagnostic(ctx context.Context, manager Manager, spec La
 	if err != nil {
 		return "", err
 	}
-	data, err := taskDefinitionXML(spec, windows.ComposeCommandLine(spec.RunArguments()))
+	data, err := taskDefinitionXML(spec, windows.ComposeCommandLine(taskArguments(spec, spec.RunArguments())))
 	if err != nil {
 		return "", err
 	}
@@ -71,7 +71,7 @@ func nativeCLIDefinitionDiagnostic(ctx context.Context, manager Manager, spec La
 		DefinitionMatches: snapshot.Definition.matches(spec, snapshot.Identity),
 		AccessMatches:     snapshot.Access.matches(spec.AccountID), Actual: snapshot,
 		ExpectedDefinition: expected,
-		ExpectedIdentity:   windowsTaskIdentity{Arguments: spec.RunArguments(), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID},
+		ExpectedIdentity:   windowsTaskIdentity{Arguments: taskArguments(spec, spec.RunArguments()), PrincipalSID: spec.AccountID, TriggerSID: spec.AccountID},
 		ExpectedAccess:     installedTaskAccess(spec.AccountID),
 	}
 	encoded, err := json.MarshalIndent(evidence, "", "  ")

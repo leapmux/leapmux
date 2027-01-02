@@ -3,7 +3,7 @@ title: "在另一台机器上运行命令"
 description: "在另一台机器上运行程序并获取其输出和退出码，在本机与该机器之间复制文件，以及使用只能通过 SSH 访问的机器。"
 type: docs
 weight: 4
-source_blob: 1093a92ce2ee59ca7da3a9cdcaecdebb64326148
+source_blob: 9ded74e9a036227c91f47bb690b9e73f801eca9f
 ---
 
 只需一个 shell，就可以在您的每台机器上运行程序。本页的命令使用与应用相同的加密连接，因此无需在另一台机器上开放端口，也无需登录该机器。为您运行智能体的机器称为 Worker。
@@ -69,6 +69,7 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 - 一次复制最多可以包含 2 GiB 数据以及 100,000 个文件和文件夹。两台机器都需要有可用空间来存放临时副本。
 - LeapMux 不复制符号链接。如果文件夹中包含符号链接，命令会失败。
 - 使用 `-` 代替本地路径，可以从标准输入读取，或写入标准输出。
+- 如果复制耗时超过几秒，会在标准错误中输出进度。传入 `-q` 可隐藏该输出。
 
 如需复制源代码，使用 `git push` 和 `git fetch` 通常更简单。
 

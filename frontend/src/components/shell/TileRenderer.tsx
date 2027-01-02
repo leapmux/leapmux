@@ -57,7 +57,7 @@ import type {
 } from '~/stores/navigationHistory.types'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { ReviewMarksStore } from '~/stores/reviewMarks.store'
-import type { AgentTab, ArtifactGroupTab, ArtifactTab, ArtifactViewMode, FileDisplayMode, StartupCloseAction, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactGroupTab, ArtifactTab, ArtifactViewMode, BrowserTab, ComputerTab, FileDisplayMode, StartupCloseAction, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -92,6 +92,7 @@ import { resolveBrowserMenuInfo } from '~/components/common/NewTabMenuItems'
 import { showWarnToast } from '~/components/common/Toast'
 import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
+import { ComputerPane } from '~/components/computer/ComputerPane'
 import { createFileReview } from '~/components/fileviewer/fileReview'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { commentJumpToAgent, commentJumpToArtifact, endReviewJump, reviewJumpToFile } from '~/components/review/reviewJump'
@@ -246,6 +247,8 @@ interface TileRendererOpts {
      */
     openBrowser: (target?: NewTabTarget) => void
     openSideChats?: () => void
+    /** Open the Computer launcher, with the same rule for an empty target. */
+    openComputer: (target?: NewTabTarget) => void
     onReopenClosedTab?: () => void
     canReopenClosedTab?: () => boolean
     /** Online Workers to check for an available browser host. */
@@ -557,6 +560,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     openAgentDraft,
     openTerminalDraft,
     openBrowser,
+    openComputer,
   } = opts.newTab
   const { isMobileLayout, mobileOverlay } = opts.chrome
   const isMobileOverlayOpen = () => isMobileLayout() && mobileOverlay.overlay() !== 'none'
@@ -1155,6 +1159,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
             },
           }
         : {}),
+      onNewComputer: () => {
+        activateTile(tileId)
+        openComputer()
+      },
       ...(opts.newTab.onReopenClosedTab
         ? {
             onReopenClosedTab: opts.newTab.onReopenClosedTab,
@@ -1502,6 +1510,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ? t
         : null
     }
+    const computerTab = () => {
+      const t = tab()
+      return t?.type === TabType.COMPUTER
+        ? t
+        : null
+    }
     // Lazy-mount panes with a per-tile warm LRU pool (cap 6), preserving mount
     // insertion order so `<For>` never moves DOM nodes (keeping scroll position
     // and focus intact when tabs reorder or new tabs open beside them).
@@ -1548,6 +1562,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const artifacts: string[] = []
       const terminal: string[] = []
       const browser: string[] = []
+      const computer: string[] = []
       const usage: string[] = []
       const sideChats: string[] = []
       for (const key of mountedPaneKeys()) {
@@ -1570,6 +1585,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           terminal.push(t.id)
         else if (t.type === TabType.BROWSER)
           browser.push(t.id)
+        else if (t.type === TabType.COMPUTER)
+          computer.push(t.id)
         else if (t.type === TabType.USAGE)
           usage.push(t.id)
         else if (t.type === TabType.SIDE_CHATS)
@@ -1584,6 +1601,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         artifacts,
         terminal,
         browser,
+        computer,
         usage,
         sideChats,
       }
@@ -1608,6 +1626,37 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const tileArtifactGroupTabIds = createMemo(() => tabsByType().artifactGroup, undefined, { equals: sameStringArray })
     const tileArtifactsTabIds = createMemo(() => tabsByType().artifacts, undefined, { equals: sameStringArray })
     const tileBrowserTabIds = createMemo(() => tabsByType().browser, undefined, { equals: sameStringArray })
+    const tileComputerTabIds = createMemo(() => tabsByType().computer, undefined, { equals: sameStringArray })
+    /** The parts of a Browser or Computer pane that connect it to the shell. Each function reads the present tab. */
+    const createLivePaneWiring = (tabType: TabType, tabId: string, current: () => BrowserTab | ComputerTab | undefined) => {
+      const onScreen = () => isPaneOnScreen(tabType, tabId) && current()?.workspaceId === workspaceId
+      return {
+        onScreen,
+        agents: createBrowserAgentDirectory({
+          view,
+          repoGitStore,
+          agentActivityStore,
+          // The tile of the live tab takes the new agent, and its tab context
+          // fills a target that the tab leaves open. The live tab stays on
+          // screen, so its pick popover stays too.
+          openAgent: (target) => {
+            activateTile(tileId)
+            return agentOps.handleOpenAgent(undefined, target, { select: false })
+          },
+        }, current),
+        resolveTab: (id: string) => view.getAgentTab(id) ?? view.getTerminalTab(id),
+        onShowAgent: (agentId: string) => {
+          const agent = view.getAgentTab(agentId)
+          if (agent && onScreen())
+            revealTab(agent)
+        },
+        onOpenArtifact: (workerId: string, address: ArtifactAddress, title?: string) => {
+          const workspace = current()?.workspaceId
+          if (workspace && workerId)
+            openTileArtifact(workerId, workspace, address, { title })
+        },
+      }
+    }
     const tileUsageTabIds = createMemo(() => tabsByType().usage, undefined, { equals: sameStringArray })
     const tileSideChatsTabIds = createMemo(() => tabsByType().sideChats, undefined, { equals: sameStringArray })
     const tileTerminalTabIds = createMemo(() => tabsByType().terminal, undefined, { equals: sameStringArray })
@@ -2561,19 +2610,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             // stream and its drawn frame.
               const bt = createMemo(() => view.getBrowserTab(browserTabId))
               const networkWorkerId = () => bt()?.networkWorkerId || bt()?.workerId || ''
-              const agents = createBrowserAgentDirectory({
-                view,
-                repoGitStore,
-                agentActivityStore,
-                // The tile of the Browser tab takes the new agent, and its tab
-                // context fills a target that the tab leaves open. The Browser
-                // tab stays on screen, so its pick popover stays too.
-                openAgent: (target) => {
-                  activateTile(tileId)
-                  return agentOps.handleOpenAgent(undefined, target, { select: false })
-                },
-              }, bt)
-              const browserOnScreen = () => isPaneOnScreen(TabType.BROWSER, browserTabId) && bt()?.workspaceId === workspaceId
+              const live = createLivePaneWiring(TabType.BROWSER, browserTabId, bt)
               return (
                 <div role="tabpanel" id={`panel-${browserTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: browserTab()?.id !== browserTabId }}>
                   <BrowserPane
@@ -2585,16 +2622,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     ownerTabId={bt()?.ownerTabId ?? ''}
                     boundAgentId={bt()?.boundAgentId ?? ''}
                     profileId={bt()?.profileId}
-                    onScreen={browserOnScreen()}
+                    onScreen={live.onScreen()}
                     archived={workspaceArchived()}
                     offline={bt()?.offline ?? false}
-                    resolveTab={id => view.getAgentTab(id) ?? view.getTerminalTab(id)}
-                    agents={agents}
-                    onShowAgent={(id) => {
-                      const agent = view.getAgentTab(id)
-                      if (agent && browserOnScreen())
-                        revealTab(agent)
-                    }}
+                    resolveTab={live.resolveTab}
+                    agents={live.agents}
+                    onShowAgent={live.onShowAgent}
                     onOpenOfflineArtifact={(summary) => {
                       const current = bt()
                       const rev = summary.latest?.revision
@@ -2608,17 +2641,39 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         )
                       }
                     }}
-                    onOpenArtifact={(workerId, address, title) => {
-                      const current = bt()
-                      if (current?.workspaceId && workerId)
-                        openTileArtifact(workerId, current.workspaceId, address, { title })
-                    }}
+                    onOpenArtifact={live.onOpenArtifact}
                     onOpenInSystemBrowser={openBrowserPage === undefined
                       ? undefined
                       : page => openBrowserPage({
                         workerId: networkWorkerId(),
                         ...page,
                       })}
+                  />
+                </div>
+              )
+            }}
+          </For>
+
+          <For each={tileComputerTabIds()}>
+            {(computerTabId) => {
+              const ct = () => view.getComputerTab(computerTabId)
+              const live = createLivePaneWiring(TabType.COMPUTER, computerTabId, ct)
+              return (
+                <div role="tabpanel" id={`panel-${computerTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: computerTab()?.id !== computerTabId }}>
+                  <ComputerPane
+                    tabId={computerTabId}
+                    workspaceId={ct()?.workspaceId ?? ''}
+                    workerId={ct()?.workerId ?? ''}
+                    ownerTabId={ct()?.ownerTabId ?? ''}
+                    boundAgentId={ct()?.boundAgentId ?? ''}
+                    mode={ct()?.mode}
+                    displayId={ct()?.displayId}
+                    onScreen={live.onScreen()}
+                    archived={workspaceArchived()}
+                    resolveTab={live.resolveTab}
+                    agents={live.agents}
+                    onShowAgent={live.onShowAgent}
+                    onOpenArtifact={live.onOpenArtifact}
                   />
                 </div>
               )

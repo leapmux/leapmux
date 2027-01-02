@@ -65,7 +65,10 @@ func (c *Controller) Preview(ctx context.Context, desired lifecycle.ServiceSpec)
 		changes = append(changes, "Private environment overrides: "+strings.Join(SortedEnvironmentNames(desired.RuntimeEnvironment), ", "))
 	}
 	if c.Platform == "windows" {
-		changes = append(changes, "Windows stores the account password securely for noninteractive startup. LeapMux requests protected input and does not save the password.", elevation.Reason)
+		if desired.Startup == lifecycle.StartupBoot {
+			changes = append(changes, "Windows stores your account password for boot startup. LeapMux does not save it. Computer Use cannot reach the desktop in Session 0.")
+		}
+		changes = append(changes, elevation.Reason)
 	}
 
 	previous, err := c.previousLaunch(launch)
@@ -115,7 +118,7 @@ func (c *Controller) mechanism(startup lifecycle.StartupKind) string {
 		if startup == lifecycle.StartupBoot {
 			return "Windows service"
 		}
-		return "Windows noninteractive scheduled task"
+		return "Windows interactive scheduled task"
 	default:
 		return "native startup mechanism"
 	}
@@ -195,7 +198,7 @@ func (c *Controller) Apply(ctx context.Context, desired lifecycle.ServiceSpec) e
 	}
 	if native.Running {
 		if previous != nil && lifecycle.ServiceSpec(*previous).Equal(desired) && native.Installed && native.DefinitionMatches {
-			if c.Platform == "windows" {
+			if c.Platform == "windows" && desired.Startup == lifecycle.StartupBoot {
 				return errors.New("stop the instance and run enable again to refresh its Windows credentials")
 			}
 			return nil

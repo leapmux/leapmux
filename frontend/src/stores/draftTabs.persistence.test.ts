@@ -4,6 +4,7 @@ import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import * as storage from '~/lib/browserStorage'
@@ -117,6 +118,26 @@ describe('draftTabs.persistence', () => {
       finally {
         dispose()
       }
+    })
+  })
+
+  it.each([
+    [undefined, undefined],
+    [ComputerSessionMode.PHYSICAL, ComputerSessionMode.PHYSICAL],
+    [ComputerSessionMode.VIRTUAL, ComputerSessionMode.VIRTUAL],
+    [ComputerSessionMode.UNSPECIFIED, undefined],
+  ])('restores the Computer session mode %j as %j', (mode, restoredMode) => {
+    const store = createDraftTabStore()
+    const draft = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'computer', workerId: 'w-1', workingDir: '/repo', checkoutPinId: 'pin-1' })
+    if (mode)
+      store.editForm(draft.id, 'computer', { mode })
+    const stored = JSON.parse(JSON.stringify(serializeDraftTabs(store)))
+    stored.items[0].forms.computer.mode = mode
+    const { items } = deserializeDraftTabs(stored)
+    expect(items[0]?.forms.computer).toStrictEqual({
+      workerId: 'w-1',
+      ...(restoredMode === undefined ? {} : { mode: restoredMode }),
+      error: '',
     })
   })
 

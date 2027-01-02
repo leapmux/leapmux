@@ -269,8 +269,8 @@ func lastDeclaredTabType() leapmuxv1.TabType {
 // hosting such a tab fail its inventory and lose its connection.
 func TestWorkerInventorySegments_AcceptsEveryDeclaredTabType(t *testing.T) {
 	t.Parallel()
-	require.GreaterOrEqual(t, lastDeclaredTabType(), leapmuxv1.TabType_TAB_TYPE_BROWSER,
-		"precondition: the browser tab is declared")
+	require.GreaterOrEqual(t, lastDeclaredTabType(), leapmuxv1.TabType_TAB_TYPE_COMPUTER,
+		"precondition: the computer tab is declared")
 	for tabType := leapmuxv1.TabType_TAB_TYPE_AGENT; tabType <= lastDeclaredTabType(); tabType++ {
 		t.Run(tabType.String(), func(t *testing.T) {
 			svc := &WorkerConnectorService{hasher: hubtestutil.TestSecretHasher()}

@@ -87,18 +87,28 @@ type windowsTaskIdentity struct {
 // task's identity on every platform.
 func taskName(spec LaunchSpec) string { return "leapmux-" + spec.Mode.String() + "-" + spec.InstanceID }
 
+// Task Scheduler starts a console program in a visible window before main.
+// The Windows console host starts the child without allocating a visible console.
+// Microsoft does not document --headless, so a version that ignores it may
+// show a console window without changing how LeapMux runs.
+const taskConsoleHost = "%SystemRoot%\\System32\\conhost.exe"
+
+func taskArguments(spec LaunchSpec, run []string) []string {
+	return append([]string{"--headless", spec.Executable}, run...)
+}
+
 func taskDefinitionXML(spec LaunchSpec, arguments string) ([]byte, error) {
 	definition := windowsTaskDefinition{
 		Namespace: windowsTaskNamespace, Version: "1.2",
 		Registration: windowsTaskRegistration{Description: windowsDefinitionDescription(spec)},
 		Triggers:     windowsTaskTriggers{Items: []windowsTaskTrigger{{XMLName: xml.Name{Local: "LogonTrigger"}, Enabled: new(true), UserID: spec.AccountID}}},
-		Principals:   windowsTaskPrincipals{Items: []windowsTaskPrincipal{{ID: "LeapMux", UserID: spec.AccountID, LogonType: "Password", RunLevel: new("LeastPrivilege")}}},
+		Principals:   windowsTaskPrincipals{Items: []windowsTaskPrincipal{{ID: "LeapMux", UserID: spec.AccountID, LogonType: "InteractiveToken", RunLevel: new("LeastPrivilege")}}},
 		Settings: windowsTaskSettings{
 			MultipleInstances: "IgnoreNew", DisallowBattery: new(false), StopOnBattery: new(false), AllowHardTerminate: new(false),
 			StartWhenAvailable: new(false), RequireNetwork: new(false), RequireIdle: new(false), AllowDemandStart: new(true),
 			Enabled: new(true), Hidden: new(false), ExecutionLimit: "PT0S",
 		},
-		Actions: windowsTaskActions{Context: "LeapMux", Items: []windowsTaskAction{{XMLName: xml.Name{Local: "Exec"}, Command: spec.Executable, Arguments: arguments, WorkingDirectory: spec.WorkingDirectory}}},
+		Actions: windowsTaskActions{Context: "LeapMux", Items: []windowsTaskAction{{XMLName: xml.Name{Local: "Exec"}, Command: taskConsoleHost, Arguments: arguments, WorkingDirectory: spec.WorkingDirectory}}},
 	}
 	return xml.Marshal(definition)
 }
@@ -130,6 +140,10 @@ func sameWindowsPath(left, right string) bool {
 }
 
 func (definition windowsTaskDefinition) matches(spec LaunchSpec, identity windowsTaskIdentity) bool {
+	return definition.matchesArguments(spec, identity, spec.RunArguments())
+}
+
+func (definition windowsTaskDefinition) matchesArguments(spec LaunchSpec, identity windowsTaskIdentity, arguments []string) bool {
 	namespace := definition.XMLName.Space
 	if namespace == "" {
 		namespace = definition.Namespace
@@ -145,14 +159,14 @@ func (definition windowsTaskDefinition) matches(spec LaunchSpec, identity window
 		trigger.StartBoundary != "" || trigger.EndBoundary != "" || trigger.Delay != "" && trigger.Delay != "PT0S" {
 		return false
 	}
-	if identity.PrincipalSID != spec.AccountID || principal.LogonType != "Password" || taskSetting(principal.RunLevel, "LeastPrivilege") != "LeastPrivilege" {
+	if identity.PrincipalSID != spec.AccountID || principal.LogonType != "InteractiveToken" || taskSetting(principal.RunLevel, "LeastPrivilege") != "LeastPrivilege" {
 		return false
 	}
 	if definition.Actions.Context != "" && definition.Actions.Context != principal.ID {
 		return false
 	}
-	if action.XMLName.Local != "Exec" || !sameWindowsPath(action.Command, spec.Executable) || !sameWindowsPath(action.WorkingDirectory, spec.WorkingDirectory) ||
-		!slices.Equal(identity.Arguments, spec.RunArguments()) {
+	if action.XMLName.Local != "Exec" || !sameWindowsPath(action.Command, taskConsoleHost) || !sameWindowsPath(action.WorkingDirectory, spec.WorkingDirectory) ||
+		!slices.Equal(identity.Arguments, taskArguments(spec, arguments)) {
 		return false
 	}
 	settings := definition.Settings

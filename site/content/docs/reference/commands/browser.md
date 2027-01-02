@@ -1169,7 +1169,7 @@ Record a browser tab, and list its recordings.
 
 Start recording a browser tab.
 
-The Worker stores each frame of the browser tab that differs from the frame before it, until `leapmux browser record stop`, the close of the tab, or the stop of the Worker. The user can play the recording in the browser tab, and `leapmux browser record list` lists the recordings. The recordings of a Worker share a quota: when a frame of your recording does not fit, the Worker removes a finished recording that an agent started, or else stops your recording.
+The Worker stores each frame of the browser tab that differs from the frame before it, until `leapmux browser record stop`, the close of the tab, or the stop of the Worker. While LeapMux Computer Use encodes the recording as video, the recording also ends when LeapMux Computer Use ends. The user can play the recording in the browser tab, and `leapmux browser record list` lists the recordings. The recordings of a Worker share a quota: when a frame of your recording does not fit, the Worker removes a finished recording that an agent started, or else stops your recording.
 
 _Mutates state._
 

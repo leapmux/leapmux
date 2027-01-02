@@ -49,7 +49,7 @@ func newTabPayloadTestStore(t *testing.T) (*TabPayloadStore, *PrivateEventsBus, 
 	q := db.New(sqlDB)
 	bus := NewPrivateEventsBus()
 	t.Cleanup(bus.Stop)
-	return NewTabPayloadStore(q, bus, &WorktreeLifecycle{}), bus, q
+	return NewTabPayloadStore(q, bus, &WorktreeLifecycle{}, func() string { return "imac" }), bus, q
 }
 
 func TestTabPayload_RegisterAndGet(t *testing.T) {

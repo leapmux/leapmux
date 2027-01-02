@@ -8,20 +8,18 @@
 
 import type { EncryptionMode } from '../../../src/generated/proto/leapmux/v1/channel_pb'
 import type { ChannelSocket, ChannelTransport, WorkerKeyBundle } from '../../../src/lib/channel'
+import type { ChannelRelayClass } from '../../../src/lib/channelPool'
 import { Buffer } from 'node:buffer'
-import { fromJson } from '@bufbuild/protobuf'
-import { GetWorkerHandshakeParamsResponseSchema } from '../../../src/generated/proto/leapmux/v1/channel_pb'
+import { create, fromJson, toJsonString } from '@bufbuild/protobuf'
+import { WS_CHANNEL_MEDIA_ROUTE, WS_CHANNEL_ROUTE } from '../../../src/generated/contracts/wire'
+import { ChannelClass, GetWorkerHandshakeParamsResponseSchema, OpenChannelRequestSchema } from '../../../src/generated/proto/leapmux/v1/channel_pb'
 import { hydrateStorageAccount, setStorageAccount, storageAccountFor } from '../../../src/lib/browserStorage'
 import { ChannelManager, KeyPinStore } from '../../../src/lib/channel'
 import { createInProcessSessionHost } from '../../../src/lib/channelSessionInProcess'
 import { isIndexedDbAvailable } from '../../../src/lib/idb'
 import { authedHeaders, fetchHub, hubTransportUrl } from './hubTransport'
 
-// ---- Base64 helpers for JSON ↔ bytes conversion ----
-
-function bytesToBase64(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString('base64')
-}
+// ---- Base64 helper for the bytes of a JSON response ----
 
 function base64ToBytes(b64: string): Uint8Array {
   return new Uint8Array(Buffer.from(b64, 'base64'))
@@ -31,7 +29,8 @@ function base64ToBytes(b64: string): Uint8Array {
 
 const HTTP_TO_WS_RE = /^http/
 
-class FetchChannelTransport implements ChannelTransport {
+/** Exported for its test. */
+export class FetchChannelTransport implements ChannelTransport {
   constructor(private hubUrl: string, private cookie: string) {}
 
   async getWorkerHandshakeParams(workerId: string): Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }> {
@@ -57,14 +56,11 @@ class FetchChannelTransport implements ChannelTransport {
     }
   }
 
-  async openChannel(workerId: string, handshakePayload: Uint8Array): Promise<{ channelId: string, handshakePayload: Uint8Array, userId: string, maxMessageSize: number }> {
+  async openChannel(workerId: string, handshakePayload: Uint8Array, channelClass: ChannelRelayClass): Promise<{ channelId: string, handshakePayload: Uint8Array, userId: string, maxMessageSize: number }> {
     const resp = await fetchHub(`${this.hubUrl}/leapmux.v1.ChannelService/OpenChannel`, {
       method: 'POST',
       headers: authedHeaders(this.cookie),
-      body: JSON.stringify({
-        workerId,
-        handshakePayload: bytesToBase64(handshakePayload),
-      }),
+      body: toJsonString(OpenChannelRequestSchema, create(OpenChannelRequestSchema, { workerId, handshakePayload, channelClass })),
     })
     if (!resp.ok) {
       const body = await resp.text().catch(() => '')
@@ -88,8 +84,9 @@ class FetchChannelTransport implements ChannelTransport {
     })
   }
 
-  createWebSocket(): ChannelSocket {
-    const wsUrl = `${this.hubUrl.replace(HTTP_TO_WS_RE, 'ws')}/ws/channel`
+  createWebSocket(channelClass: ChannelRelayClass): ChannelSocket {
+    const route = channelClass === ChannelClass.MEDIA ? WS_CHANNEL_MEDIA_ROUTE : WS_CHANNEL_ROUTE
+    const wsUrl = `${this.hubUrl.replace(HTTP_TO_WS_RE, 'ws')}${route}`
     // Bun/Node.js WebSocket doesn't send cookies automatically like browsers do.
     // Pass the session cookie via the headers option so the server can authenticate.
     const transportUrl = hubTransportUrl(wsUrl)

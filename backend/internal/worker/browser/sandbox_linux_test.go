@@ -48,10 +48,16 @@ func TestSandboxProbeMessage(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			msg := tc.probe.message("/opt/chrome/chrome")
-			assert.Contains(t, msg, tc.want)
-			assert.Contains(t, msg, "--browser-no-sandbox", "every case offers the flag")
+			problem := tc.probe.problem(Executable{Path: "/opt/chrome/chrome", Managed: true})
+			assert.Contains(t, problem.Error(), tc.want)
+			assert.Contains(t, problem.Error(), "`--browser-no-sandbox`")
+			assert.Contains(t, problem.tabReason, tc.want)
+			assert.Contains(t, problem.tabReason, sandboxHelpURL)
+			assert.NotContains(t, problem.tabReason, "--browser-no-sandbox")
 		})
 	}
-	assert.Contains(t, cases[2].probe.message("/opt/chrome/chrome"), "/opt/chrome/chrome")
+	assert.Contains(t, cases[2].probe.problem(Executable{Path: "/opt/chrome/chrome", Managed: true}).Reason, "`/opt/chrome/chrome`")
+	assert.Empty(t, cases[2].probe.problem(Executable{Path: "/opt/custom/chrome"}).InstallCommand)
+	assert.Equal(t, SetupCommand, cases[2].probe.problem(Executable{Managed: true}).InstallCommand)
+	assert.Contains(t, cases[2].probe.problem(Executable{Path: "/opt/chrome/chrome", Managed: true}).Error(), "`leapmux daemon worker browser setup`")
 }

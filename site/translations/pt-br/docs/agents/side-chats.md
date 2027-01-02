@@ -3,7 +3,7 @@ title: "Perguntar em um chat paralelo"
 description: "Pergunte a um agente de programação à margem da conversa, veja como ele encontrou a resposta, escolha o modelo e encontre a pergunta novamente."
 type: docs
 weight: 3
-source_blob: a8b4bbf62fb921032de169c82753226e6236572c
+source_blob: 0cbd64a3e666defed2f9c306cb95d4288f0ae576
 ---
 
 Um chat paralelo responde a uma pergunta sem alterar a conversa. O agente continua o turno, e a sua pergunta e a resposta ficam fora do histórico da conversa e da fila de entrada dele.
@@ -17,6 +17,8 @@ Um chat paralelo responde a uma pergunta sem alterar a conversa. O agente contin
 {{< screenshot src="side-chat-selection" alt="Texto selecionado na resposta de um agente. O rótulo do último botão da pequena barra de ferramentas acima do texto diz Ask in Side Chat e mostra o nome do agente." >}}
 
 Para perguntar sobre o trabalho de um agente sem selecionar nada, digite `/btw <question>` no composer dele e envie a pergunta, ou clique em **/btw** abaixo do composer. Nesse caso, o cartão é aberto acima do composer. O menu de uma mensagem, o menu do objetivo de uma sessão e a caixa de um [elemento selecionado em uma página](/docs/workspace/browser/#ask-about-an-element) também têm a opção **Ask in Side Chat…**.
+
+Em uma [aba de Computer](/docs/workspace/computer/#ask-about-an-element), use **Point & Ask** para clicar em um elemento ou selecionar uma região. Para abrir o cartão ao lado da seleção, clique em **Ask in Side Chat…**. O cartão inclui a sua observação e, conforme a seleção, a descrição do elemento ou o texto reconhecido na região. O chat paralelo não recebe nenhuma imagem. Mesmo quando o agente está no controle, o chat paralelo não pode assumir o controle, capturar a tela nem gravar a área de trabalho.
 
 {{< screenshot src="side-chat" alt="Chat paralelo acima do composer de um agente. Ele mostra a pergunta, a resposta e os botões para copiar a resposta e para colá-la no chat, enquanto o agente trabalha." >}}
 

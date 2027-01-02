@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
+source_blob: 6af37bc80679d85141ba7e480330f8ec51f7787f
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -90,7 +90,7 @@ composer 的 **+** 菜单中有两个开关可以更改这些按键。第一个�
 
 ### 立即发送等待中的消息 {#send-a-waiting-message-now}
 
-composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已暂停的队列，还会将一条消息插入正在运行的轮次，即智能体当前可以接收的第一条消息。如果该消息显示 [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer) 而不是 **Steer**，该按键的作用与该按钮相同。
+composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已暂停的队列，还会将智能体当前可以接收的第一条消息插入正在运行的轮次。如果该消息显示 [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer) 而不是 **Steer**，该按键的作用与该按钮相同。
 
 如果队列正在等待您重新登录智能体，同一按键会打开 **Recover Login** 对话框。它不会在该对话框中确认任何内容。
 
@@ -126,6 +126,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | New Agent（新建智能体） | `⌘N` | `Ctrl+N` | 以[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)打开启动器。 |
 | New Terminal（新建终端） | `⌘T` | `Ctrl+T` | 与上一项相同，但用于新建终端。 |
 | Configure Browser Tab（配置浏览器标签页） | `⇧⌘B` | `Ctrl+Shift+B` | 打开用于新建浏览器标签页的表单。 |
+| Configure Computer Tab（配置电脑标签页） | `⇧⌘U` | `Ctrl+Shift+U` | 打开用于新建[电脑标签页](/docs/workspace/computer/)的表单。 |
 | Close Active Tab（关闭当前标签页） | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab（重新打开已关闭的标签页） | `⇧⌘T` 或 `⇧⌘N` | `Ctrl+Shift+T` 或 `Ctrl+Shift+N` | |
 | Switch to Tab 1 到 9（切换到第 1 到 9 个标签页） | `⌘1` 到 `⌘9` | `Ctrl+1` 到 `Ctrl+9`，或 `Alt+1` 到 `Alt+9` | 按获得焦点的 tile 中显示的顺序对标签页计数，包括草稿。数字小键盘上的数字在此处无效。 |
@@ -148,7 +149,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 
 ### 启动器 {#launcher}
 
-以下按键适用于启动器，即用于打开智能体、终端或浏览器标签页的表单。
+以下按键适用于启动器，即用于打开智能体、终端、浏览器标签页或电脑标签页的表单。
 
 | 操作 | macOS | Windows / Linux | 备注 |
 | --- | --- | --- | --- |
@@ -226,6 +227,12 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | 操作 | macOS | Windows / Linux | 备注 |
 | --- | --- | --- | --- |
 | Select Element（选择元素） | `⇧⌘E` | `Ctrl+Shift+E` | 在获得焦点的浏览器标签页中启动或停止元素选取器。 |
+
+### 电脑标签页 {#computer-tabs}
+
+| 操作 | macOS | Windows / Linux | 备注 |
+| --- | --- | --- | --- |
+| Point & Ask | `⇧⌘E` | `Ctrl+Shift+E` | 在获得焦点的[电脑标签页](/docs/workspace/computer/)中启动或停止 Point & Ask。 |
 
 ### LeapMux Desktop {#leapmux-desktop}
 
@@ -312,7 +319,7 @@ leapmux settings set keybindings '[
 
 | 名称 | 值 |
 | --- | --- |
-| `activeTabType` | `"agent"`、`"terminal"`、`"browser"`、`"file"`、`"image"`、`"artifact"`、`"artifacts"` 或 `"usage"` |
+| `activeTabType` | `"agent"`、`"terminal"`、`"browser"`、`"computer"`、`"file"`、`"image"`、`"artifact"`、`"artifact-group"`、`"artifacts"` 或 `"usage"` |
 | `platform` | `"mac"`、`"windows"` 或 `"linux"` |
 | `isDesktop` | 在 LeapMux Desktop 中为 true |
 | `dialogOpen` | 对话框打开时为 true |
@@ -326,13 +333,14 @@ leapmux settings set keybindings '[
 | `terminalFocused` | 终端获得焦点时为 true |
 | `browserFocused` | 浏览器标签页中的网页获得焦点时为 true |
 | `browserPaneFocused` | 浏览器标签页的任意部分（例如工具栏）获得焦点时为 true |
+| `computerPaneFocused` | 电脑标签页的任意部分（例如工具栏）获得焦点时为 true |
 
 ### 命令 ID {#command-ids}
 
 | 分组 | ID |
 | --- | --- |
 | 应用与工作空间 | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.openGlobalSearch`、`app.findInPane`、`app.searchNextResult`、`app.searchPreviousResult`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal`、`app.newAutomation` |
-| 标签页 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 到 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
+| 标签页 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.configureComputerTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 到 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
 | 导航 | `app.goBack`、`app.goForward`、`app.showNavigationHistory` |
 | 启动器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 布局与视图 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
@@ -340,6 +348,7 @@ leapmux settings set keybindings '[
 | 聊天 | `chat.insertEmoji`、`chat.insertUnicode`、`chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
 | 终端 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.sendCtrlK`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | 浏览器标签页 | `browser.selectElement` |
+| 电脑标签页 | `computer.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |
 
 ## 如果快捷键不起作用或被意外触发 {#if-a-shortcut-does-nothing-or-runs-by-accident}

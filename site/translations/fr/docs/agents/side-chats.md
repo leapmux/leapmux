@@ -3,7 +3,7 @@ title: "Poser une question dans une discussion parallèle"
 description: "Interrogez un agent de programmation en marge de sa conversation, voyez comment il a trouvé la réponse, choisissez le modèle et retrouvez la question."
 type: docs
 weight: 3
-source_blob: a8b4bbf62fb921032de169c82753226e6236572c
+source_blob: 0cbd64a3e666defed2f9c306cb95d4288f0ae576
 ---
 
 Une discussion parallèle répond à une question sans modifier la conversation. L’agent poursuit son tour, et votre question et la réponse restent en dehors de l’historique de sa discussion et de sa file d’attente des messages.
@@ -17,6 +17,8 @@ Une discussion parallèle répond à une question sans modifier la conversation.
 {{< screenshot src="side-chat-selection" alt="Du texte sélectionné dans la réponse d’un agent. Le libellé du dernier bouton de la petite barre d’outils située au-dessus indique Ask in Side Chat et le nom de l’agent." >}}
 
 Pour poser une question sur le travail d’un agent sans rien sélectionner, saisissez `/btw <question>` dans son composer et envoyez la question, ou cliquez sur **/btw** sous le composer. La carte s’ouvre alors au-dessus du composer. Le menu d’un message, le menu de l’objectif d’une session et la zone d’un [élément de page sélectionné](/docs/workspace/browser/#ask-about-an-element) proposent aussi **Ask in Side Chat…**.
+
+Dans un [onglet Computer](/docs/workspace/computer/#ask-about-an-element), utilisez **Point & Ask** pour cliquer sur un élément ou sélectionner une zone. Cliquez sur **Ask in Side Chat…** pour ouvrir la carte à côté de la sélection. La carte contient votre note ainsi que la description de l’élément ou le texte reconnu dans la zone. Une discussion parallèle ne reçoit aucune image. Elle ne peut ni prendre le contrôle, ni faire de capture d’écran, ni enregistrer le bureau, même lorsque l’agent a le contrôle.
 
 {{< screenshot src="side-chat" alt="Une discussion parallèle au-dessus du composer d’un agent. Elle affiche la question, la réponse et les boutons pour copier la réponse et la coller dans la discussion, pendant que l’agent travaille." >}}
 

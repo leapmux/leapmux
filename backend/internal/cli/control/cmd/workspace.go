@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -593,9 +594,14 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 	wsTabs = slices.DeleteFunc(wsTabs, func(tab layoutTabRef) bool {
 		return !ordinaryTabRecord(lc.bs.State.Tabs[tab.TabID])
 	})
+	archived, err := s.isArchivedWithComputerTab(target.ID, wsTabs)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := guardBulkCloseTabsWithOptions(inv.Printer, lc, wsTabs, bulkCloseGuardOptions{
 		allowBusy:            boolFlag(inv, "allow-busy"),
 		allowArchivedBrowser: true,
+		skipComputerClose:    archived,
 	}); err != nil {
 		return nil, err
 	}
@@ -656,6 +662,23 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 		status = "partial"
 	}
 	return workspaceDeleteResult{ID: target.ID, Status: status, WorkerIDs: workerIDs, Cleanup: cleanup, Scratch: scratch, MemoryEntries: entries}, nil
+}
+
+// isArchivedWithComputerTab reports whether workspaceID is archived. It reads the
+// sections only when one of its tabs is a Computer tab. A credential that cannot
+// read them gets false, and the Worker then decides about the tab.
+func (s *session) isArchivedWithComputerTab(workspaceID string, tabs []layoutTabRef) (bool, error) {
+	if !slices.ContainsFunc(tabs, func(tab layoutTabRef) bool { return tab.TabType == leapmuxv1.TabType_TAB_TYPE_COMPUTER }) {
+		return false, nil
+	}
+	sections, err := s.listSections()
+	if connect.CodeOf(err) == connect.CodePermissionDenied {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return indexSections(sections).isArchived(workspaceID), nil
 }
 
 // noteDeletedEntries says what becomes of the entries of the shared memory in a deleted workspace.

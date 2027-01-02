@@ -3,7 +3,7 @@ title: "安裝 LeapMux"
 description: "在 macOS、Windows 與 Linux 上安裝 LeapMux Desktop 或 leapmux 命令。了解系統需求，以及首次開啟、更新與移除的步驟。"
 type: docs
 weight: 3
-source_blob: 1cc0752c8dee6448631d6b6ac4f33970a7ad0640
+source_blob: 9cf69debdc6eccdd683d890207253298ae5b447b
 ---
 
 本頁涵蓋在電腦上安裝 LeapMux 的所有方式。若要安裝並立即啟動第一批代理程式，請依照[快速入門](/docs/getting-started/quick-start/)操作。
@@ -79,11 +79,11 @@ AppImage 不包含 `leapmux` 命令。您的代理程式可以正常運作，但
 
 ## 首次開啟 LeapMux Desktop {#open-leapmux-desktop-for-the-first-time}
 
-{{< screenshot src="launcher-view" alt="LeapMux Desktop 的啟動畫面，包含 Solo 與 Distributed 兩張卡片，以及 Connect 按鈕" caption="啟動畫面。Solo 會在這台電腦上執行所有元件。" >}}
+{{< screenshot src="launcher-view" alt="LeapMux Desktop 的啟動畫面，包含 Solo 與 Distributed 兩張卡片" caption="啟動畫面。Solo 會在這台電腦上執行所有元件。" >}}
 
-1. 在啟動畫面上，保持選取 **Solo**。若要改為使用團隊的 LeapMux 伺服器，請選取 **Distributed**，然後輸入伺服器的位址。
-2. 在 macOS 上，Solo 需要「完全取用磁碟」（Full Disk Access）權限，才能讀取家目錄中的資料夾。按一下 **Open System Settings**，然後啟用 **LeapMux Desktop**。LeapMux 接著會自動重新啟動。完成此步驟之前，**Connect** 會保持停用。
-3. 按一下 **Connect**。
+按一下 **Solo** 即可在這台電腦上啟動 LeapMux。在 macOS 上，如果應用程式要求存取權限，請為 **LeapMux Desktop** [授予「完全取用磁碟」（Full Disk Access）權限](/docs/getting-started/operating-system-permissions/#full-disk-access)。您也可以啟用 **Computer Use**。按一下 **Launch**，讓應用程式重新啟動 1 次。
+
+若要使用團隊的 Hub，請按一下 **Distributed**。輸入 **Hub URL**，然後按一下 **Connect**。若要變更選擇，請按一下 **Back** 或按 `Escape`。
 
 LeapMux 會記住您的選擇。若要日後變更，請按一下左上角的 **Menu** 按鈕，然後選取 **Switch Mode…**。
 
@@ -91,7 +91,7 @@ LeapMux 會記住您的選擇。若要日後變更，請按一下左上角的 **
 
 ## 安裝 `leapmux` 命令 {#install-the-leapmux-command}
 
-在 macOS 與 Linux 上，安裝指令碼會下載程式、檢查程式的 SHA-256 總和檢查碼，並將 `leapmux` 及其簡稱 `lmx` 安裝到 `~/.local/bin`：
+在 macOS 與 Linux 上，安裝指令碼會下載程式、檢查程式的 SHA-256 總和檢查碼，並將 `leapmux` 及其簡稱 `lmx` 安裝到 `~/.local/bin`。在 macOS 上，安裝指令碼會將 `LeapMux Service.app` 放在同一個資料夾中，這 2 個命令都指向該應用程式內的執行檔。更新時，安裝指令碼會將原本的獨立執行檔換成連結。該應用程式包含 LeapMux Computer Use。在 Linux 上，安裝指令碼會將 `leapmux-computer-use` 安裝到與這 2 個命令相同的目錄：
 
 {{< install-command kind="install-script" >}}
 
@@ -155,12 +155,12 @@ LeapMux 目前仍為預先發行版，新版本可能無法讀取舊版本的資
    ```
 
 3. 結束 LeapMux Desktop，然後移除程式：
-   - **macOS：**\ 將 **LeapMux Desktop** 移到「垃圾桶」（Trash）。
+   - **macOS：**\ 將 **LeapMux Desktop** 移到「垃圾桶」（Trash）。如果您曾啟用 Computer Use，每個 Worker 的資料目錄都會保留一份 **LeapMux Computer Use** 副本。若要只移除該副本，請刪除該目錄中的 `LeapMux Computer Use.app`。在 Solo 模式下，Worker 的預設目錄為 `~/.local/share/leapmux/solo/worker`。若要撤銷存取權限，請在「系統設定」（System Settings）中停用[這 2 項權限](/docs/getting-started/operating-system-permissions/#computer-use)。
    - **Windows：**\ 在 Windows 的「設定」（Settings）中解除安裝 **LeapMux Desktop**。
    - **Debian 與 Ubuntu：**\ 執行 `sudo apt remove leapmux-desktop`。
    - **`.AppImage`：**\ 刪除檔案。
-   - **安裝指令碼：**\ 從 `~/.local/bin` 刪除 `leapmux` 與 `lmx`。
-   - **Homebrew：**\ 執行 `brew uninstall`，並加上套件名稱。
+   - **安裝指令碼：**\ 在 `~/.local/bin` 中刪除 `leapmux` 與 `lmx`。在 macOS 上，還要移除 `LeapMux Service.app`。在 Linux 上，還要刪除 `leapmux-computer-use`。
+   - **Homebrew：**\ 執行 `brew uninstall`，並加上套件名稱。在 Mac 上，移除其中一個套件後，另一個套件與兩者共用的資料都會保留在原處。
 4. 若要同時刪除工作空間、對話與記錄檔，請刪除資料所在的資料夾。此步驟無法復原。
    - **macOS 與 Linux：**\ `~/.config/leapmux`、`~/.local/share/leapmux`、`~/.local/state/leapmux` 與 `~/.cache/leapmux`
    - **Windows：**\ `%APPDATA%\leapmux` 與 `%LOCALAPPDATA%\leapmux`

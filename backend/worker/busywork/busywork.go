@@ -10,6 +10,7 @@ type Snapshot struct {
 	Agents    []Agent
 	Terminals []Terminal
 	SideChats []SideChat
+	Computers []Computer
 }
 
 // Agent describes one live local agent whose active turn, pending prompt,
@@ -33,6 +34,15 @@ type Terminal struct {
 type TerminalProcess struct {
 	PID  int32
 	Name string
+}
+
+// Computer describes the work that ends with the local Worker. A saved
+// recording stays on disk, and a physical desktop keeps its applications.
+type Computer struct {
+	TabID        string
+	Title        string
+	Recording    bool
+	Applications bool
 }
 
 // SideChat describes one side chat whose answer would be stopped. It has no tab

@@ -24,9 +24,10 @@ import { isRepositoryRole } from '~/components/memory/roleMenu'
 import { RoleAgentSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
-import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, automationTabPayload, browserTabPayload, fileTabPayload, imageTabPayload, previousAttemptTabPayload, sideChatsTabPayload, usageTabPayload, utilityTabPayload } from '~/lib/tabPayload'
+import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, automationTabPayload, browserTabPayload, computerTabPayload, fileTabPayload, imageTabPayload, previousAttemptTabPayload, sideChatsTabPayload, usageTabPayload, utilityTabPayload } from '~/lib/tabPayload'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { draftTabLabel } from '~/stores/draftTabs.store'
 import { canParentTab } from '~/stores/tab.types'
@@ -538,6 +539,19 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
               boundAgentId: '',
               networkWorkerId: item.networkWorkerId,
               ...(item.profileId ? { profileId: item.profileId } : {}),
+            }),
+          },
+        })
+        break
+      }
+      case 'computer': {
+        ok = await opts.creation.registerPayload({
+          ...baseOrigin,
+          request: {
+            payload: computerTabPayload({
+              workerId: item.workerId,
+              mode: item.mode ?? ComputerSessionMode.PHYSICAL,
+              displayId: item.displayId ?? '',
             }),
           },
         })

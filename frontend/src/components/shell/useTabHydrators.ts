@@ -29,8 +29,8 @@ const EMPTY_PENDING_AXES: ReadonlySet<string> = new Set()
  *    on the screen needs them (`needsOptionCatalog`) and `optionGroups` has not
  *    yet been populated by `AgentOptionGroupsChanged` on `FULL` `WatchEvents`.
  *
- * Agent metadata, terminal metadata, and file/image/artifact/browser payloads
- * are bootstrapped and maintained by `WatchWorkerPrivateEvents` (`M1-24`), so
+ * Agent metadata, terminal metadata, and the payloads of the other tabs are
+ * bootstrapped and maintained by `WatchWorkerPrivateEvents` (`M1-24`), so
  * this hook issues zero background `ListAgents` / `ListTerminals` /
  * `GetTabPayload` loops.
  */

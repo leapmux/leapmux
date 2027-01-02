@@ -3,7 +3,7 @@ title: "Inicio rápido"
 description: "Instale LeapMux y ejecute en unos cinco minutos dos agentes en paralelo, cada uno en su worktree de Git. Después, revise un cambio y termine el trabajo."
 type: docs
 weight: 2
-source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
+source_blob: 7cd22b595495f380c4d64a7028e6b58a300d2914
 ---
 
 En unos cinco minutos, instalará LeapMux y ejecutará dos agentes de programación en paralelo en un mismo repositorio. Después, revisará un cambio y terminará el trabajo. Cada agente trabaja en su propia carpeta y en su propia rama, de modo que ninguno sobrescribe los archivos del otro.
@@ -24,9 +24,9 @@ Necesita lo siguiente:
 
 Siga las instrucciones de la pestaña de su sistema operativo. Para usar un navegador web en lugar de la aplicación de escritorio, siga las de la última pestaña.
 
-LeapMux Desktop se abre con una pantalla de inicio. Deje seleccionada en ella la opción **Solo**. El modo Solo ejecuta todo en este equipo y no necesita ninguna cuenta.
+LeapMux Desktop se abre con una pantalla de inicio. Haga clic en **Solo**. El modo Solo ejecuta todo en este equipo y no necesita ninguna cuenta.
 
-{{< screenshot src="launcher-view" alt="La primera pantalla de LeapMux con las tarjetas Solo y Distributed y el botón Connect. La tarjeta Solo está seleccionada." caption="La pantalla de inicio de LeapMux Desktop." >}}
+{{< screenshot src="launcher-view" alt="La primera pantalla de LeapMux con las tarjetas Solo y Distributed." caption="La pantalla de inicio de LeapMux Desktop." >}}
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
@@ -34,15 +34,14 @@ LeapMux Desktop se abre con una pantalla de inicio. Deje seleccionada en ella la
 
    {{< install-command kind="homebrew-desktop" >}}
 
-2. Abra **LeapMux Desktop**. La primera vez, la pantalla de inicio muestra también la tarjeta **Full Disk Access required** (se requiere acceso total al disco). LeapMux necesita este permiso para leer las carpetas de su carpeta personal.
-3. Haga clic en **Open System Settings** y active **LeapMux Desktop** en la lista. Después, LeapMux se reinicia automáticamente.
-4. Haga clic en **Connect**.
+2. Abra **LeapMux Desktop** y haga clic en **Solo**.
+3. Si la aplicación le solicita acceso, haga clic en **Open System Settings** y [conceda acceso total al disco (Full Disk Access)](/docs/getting-started/operating-system-permissions/#full-disk-access) a **LeapMux Desktop**. Haga clic en **Launch**. La aplicación se reinicia una vez.
 {{< /tab >}}
 
 {{< tab name="Windows" >}}
 1. [Descargue LeapMux para Windows](/download/#windows) y ejecute el archivo `.msi`. No necesita permisos de administrador.
 2. El instalador no tiene firma de código. Si Windows advierte de un editor desconocido, puede [comprobar el archivo](/docs/getting-started/installation/#install-leapmux-desktop). Después, haga clic en “Más información” (More info) y en “Ejecutar de todas formas” (Run anyway).
-3. Abra **LeapMux Desktop** desde el menú Inicio (Start) y haga clic en **Connect**.
+3. Abra **LeapMux Desktop** desde el menú Inicio (Start) y haga clic en **Solo**.
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
@@ -53,7 +52,7 @@ LeapMux Desktop se abre con una pantalla de inicio. Deje seleccionada en ella la
    sudo apt install ./leapmux-desktop_*.deb
    ```
 
-3. Abra **LeapMux Desktop** desde el menú de su escritorio y haga clic en **Connect**.
+3. Abra **LeapMux Desktop** desde el menú de su escritorio y haga clic en **Solo**.
 {{< /tab >}}
 
 {{< tab name="Navegador web" >}}
@@ -70,7 +69,7 @@ LeapMux Desktop se abre con una pantalla de inicio. Deje seleccionada en ella la
    Si su terminal no encuentra `leapmux`, ejecute `~/.local/bin/leapmux up`.
 
 3. El comando pregunta cuándo se debe iniciar LeapMux automáticamente. Presione Enter para aceptar la respuesta sugerida: cuando usted inicie sesión o, en un servidor Linux sin escritorio, cuando se inicie el equipo.
-4. En `Apply this configuration? [y/N]`, escriba `y`. Si solo presiona Enter, LeapMux no se inicia. En Windows, LeapMux también le pide la contraseña de su cuenta de Windows.
+4. En `Apply this configuration? [y/N]`, escriba `y`. Si solo presiona Enter, LeapMux no se inicia. En Windows, LeapMux le pide la contraseña de su cuenta de Windows solo si elige el arranque con el sistema.
 5. Cuando el comando muestre `Solo started.`, abra `http://127.0.0.1:4327` en su navegador.
 6. Escriba dos veces una contraseña nueva para la cuenta `solo` y haga clic en **Set Password**.
 
@@ -168,7 +167,7 @@ Cuando vuelve a iniciar LeapMux, sus pestañas y conversaciones aparecen de nuev
 
 - **Falta su agente, o aparece “No agents available” (no hay agentes disponibles):** Compruebe que el comando del agente funciona en una ventana de terminal nueva. Después, abra el menú de agentes situado debajo del campo de mensaje y haga clic en el botón de actualización, en la parte superior de la lista. La página [Resolver problemas de agentes y terminales](/docs/troubleshooting/agents-and-terminals/) contiene más comprobaciones.
 - **No aparece ningún botón de rama:** La carpeta que seleccionó no es la carpeta raíz de un repositorio de Git. Seleccione la carpeta que contiene `.git`.
-- **En un Mac, no puede hacer clic en Connect:** LeapMux todavía no tiene acceso total al disco. Repita el paso 3 de la pestaña de macOS.
+- **En un Mac, no puede hacer clic en Launch:** LeapMux todavía no tiene acceso total al disco. Repita el paso 3 de la pestaña de macOS.
 - **Un agente no puede compilar ni probar su proyecto:** Un worktree nuevo contiene solo los archivos de su último commit, por lo que no tiene la carpeta `node_modules` ni el archivo `.env`. La sección [Preparar un worktree nuevo](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree) muestra un mensaje que pide al agente que los añada.
 
 ## Siguientes pasos {#next-steps}

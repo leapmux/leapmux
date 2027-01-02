@@ -166,11 +166,11 @@ describe('browser-storage keys', () => {
   // No type can state either half of this. The relay marks are the only keys
   // that a second account must SHARE rather than be partitioned from, and the
   // only ones whose value is a high-water mark rather than a last write.
-  it('keeps the two relay marks device-scoped, synchronous and monotonic', () => {
+  it('keeps the relay marks device-scoped, synchronous and monotonic', () => {
     const device = (Object.entries(LOCAL_KEY_SPECS) as Array<[string, LocalKeySpec]>)
       .filter(([, spec]) => spec.scope === 'device')
     expect(device.map(([name]) => name).sort())
-      .toEqual(['channel-relay-seq', 'user-events-relay-seq'])
+      .toEqual(['channel-relay-seq', 'media-relay-seq', 'user-events-relay-seq'])
     for (const [name, spec] of device) {
       // Synchronous: the allocator is a plain `() => number` called from a
       // channel-wrapper constructor, which has nothing to await on.

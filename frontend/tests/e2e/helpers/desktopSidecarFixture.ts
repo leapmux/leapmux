@@ -26,6 +26,7 @@ import type {
   SshAuthSettings as ProtoSshAuthSettings,
   LocalWorkerStatus as ProtoWorkerStatus,
 } from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
+import type { DesktopRelayDelivery, DesktopRelayItem } from './desktopProxyMock'
 import type { SshTestDaemonHandle, SshTestDaemonOptions } from './sshFixture'
 import { Buffer } from 'node:buffer'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -79,6 +80,7 @@ import {
   CancelRequestSchema,
   CancelSshSignInRequestSchema,
   CloseChannelRelayRequestSchema,
+  CloseMediaRelayRequestSchema,
   CloseUserEventsRelayRequestSchema,
   ConnectDistributedRequestSchema,
   ConnectSoloRequestSchema,
@@ -89,6 +91,7 @@ import {
   LocalWorkerState,
   LockSshCredentialsRequestSchema,
   OpenChannelRelayRequestSchema,
+  OpenMediaRelayRequestSchema,
   OpenUserEventsRelayRequestSchema,
   ProxyHttpRequestSchema,
   ProxyHttpResponseSchema,
@@ -97,6 +100,7 @@ import {
   ResetLocalWorkerRequestSchema,
   RespondSshAuthPromptRequestSchema,
   SendChannelMessageRequestSchema,
+  SendMediaMessageRequestSchema,
   SetLocalWorkerEnabledRequestSchema,
   SetLocalWorkerRefuseCallsRequestSchema,
   ShutdownRequestSchema,
@@ -115,7 +119,7 @@ import { isObject, pickObject } from '../../../src/lib/jsonPick'
 import { solveCaptchaViaAPI } from './altcha'
 import { TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './api'
 import { cleanupOnFailure, finishCleanup, finishCleanupInOrder } from './cleanup'
-import { encodeDesktopRelayRead, installDesktopBridgeMock } from './desktopProxyMock'
+import { encodeDesktopRelayRead, encodeDesktopRelayReadBatch, installDesktopBridgeMock } from './desktopProxyMock'
 import { xdgBaseDirectories } from './mockAgentEnvironment'
 import { stopProcess } from './process'
 import { spawnTestProcess } from './processRegistry'
@@ -362,11 +366,9 @@ function promptEventFromProto(pb: ProtoSshAuthPromptEvent): SshAuthPromptPayload
   }
 }
 
-type RelayItem = { data: Uint8Array } | { close: { code: number, reason: string, wasClean: boolean } }
-
 interface RelayQueue {
   nextCursor: bigint
-  deliveries: Array<{ cursor: bigint, item: RelayItem }>
+  deliveries: DesktopRelayDelivery[]
   waiters: Set<() => void>
   closed: boolean
 }
@@ -380,7 +382,7 @@ function makeRelayQueue(): RelayQueue {
   }
 }
 
-function pushRelayQueue(queue: RelayQueue, item: RelayItem): void {
+function pushRelayQueue(queue: RelayQueue, item: DesktopRelayItem): void {
   queue.deliveries.push({ cursor: queue.nextCursor++, item })
   for (const wake of queue.waiters)
     wake()
@@ -543,6 +545,7 @@ export async function startDesktopSidecarFixture(
     reject: (err: Error) => void
   }>()
   const channelRelays = new Map<bigint, RelayQueue>()
+  const mediaRelays = new Map<bigint, RelayQueue>()
   const userEventsRelays = new Map<bigint, RelayQueue>()
 
   function failAllPending(reason: Error): void {
@@ -550,6 +553,7 @@ export async function startDesktopSidecarFixture(
       waiter.reject(reason)
     pending.clear()
     clearRelayMap(channelRelays)
+    clearRelayMap(mediaRelays)
     clearRelayMap(userEventsRelays)
   }
 
@@ -630,6 +634,12 @@ export async function startDesktopSidecarFixture(
       case 'channelClose':
         pushRelayClose(channelRelays, relayId, ev.payload.value)
         break
+      case 'mediaMessage':
+        pushRelayData(mediaRelays, relayId, ev.payload.value.data)
+        break
+      case 'mediaClose':
+        pushRelayClose(mediaRelays, relayId, ev.payload.value)
+        break
       case 'userEventsMessage':
         pushRelayData(userEventsRelays, relayId, ev.payload.value.data)
         break
@@ -658,24 +668,61 @@ export async function startDesktopSidecarFixture(
     }
   }
 
-  async function readRelay(
+  async function requestSuccess(method: DesktopRequest['method']): Promise<void> {
+    const resp = await sendRequest(method)
+    if (resp.error)
+      throw new Error(resp.error)
+  }
+
+  /** Open a relay of the sidecar. The queue exists before the request, so it holds a frame that overtakes the answer. */
+  async function openRelay(relays: Map<bigint, RelayQueue>, relayId: bigint, method: DesktopRequest['method']): Promise<void> {
+    replaceRelay(relays, relayId)
+    try {
+      await requestSuccess(method)
+    }
+    catch (err) {
+      deleteRelay(relays, relayId)
+      throw err
+    }
+  }
+
+  async function closeRelay(relays: Map<bigint, RelayQueue>, relayId: bigint, method: DesktopRequest['method']): Promise<void> {
+    deleteRelay(relays, relayId)
+    await requestSuccess(method)
+  }
+
+  /** The relay ID and the frame of a send command, whose body is the frame. */
+  function relayFrame(args: unknown, invokeOptions?: { headers?: Record<string, string> }): { relayId: bigint, data: Uint8Array } {
+    return {
+      relayId: BigInt(invokeOptions?.headers?.[TAURI_IPC_HEADER_RELAY_ID] ?? '0'),
+      data: Array.isArray(args)
+        ? Uint8Array.from(args as number[])
+        : new Uint8Array(0),
+    }
+  }
+
+  /** Drop the items up to the cursor of `args`, and wait until at least one item is left. */
+  async function nextRelayDeliveries(
     relays: Map<bigint, RelayQueue>,
-    relayIdNum: number,
-    afterCursorStr: string,
-  ): Promise<number[]> {
-    const relayId = BigInt(relayIdNum)
-    const acknowledged = BigInt(afterCursorStr)
+    args: { relayId: number, afterCursor?: string },
+  ): Promise<DesktopRelayDelivery[]> {
+    const relayId = BigInt(args.relayId)
+    const acknowledged = BigInt(args.afterCursor ?? '0')
     while (true) {
       const queue = relays.get(relayId)
       if (!queue || queue.closed)
         throw new Error('relay receiver is closed or superseded')
       while (queue.deliveries.length > 0 && queue.deliveries[0]!.cursor <= acknowledged)
         queue.deliveries.shift()
-      const delivery = queue.deliveries[0]
-      if (delivery)
-        return Array.from(new Uint8Array(encodeDesktopRelayRead(delivery.cursor, delivery.item)))
+      if (queue.deliveries.length > 0)
+        return queue.deliveries
       await new Promise<void>(resolveWait => queue.waiters.add(resolveWait))
     }
+  }
+
+  async function readRelay(relays: Map<bigint, RelayQueue>, args: { relayId: number, afterCursor?: string }): Promise<number[]> {
+    const { cursor, item } = (await nextRelayDeliveries(relays, args))[0]!
+    return Array.from(new Uint8Array(encodeDesktopRelayRead(cursor, item)))
   }
 
   async function invokeSidecarCommand(
@@ -686,6 +733,7 @@ export async function startDesktopSidecarFixture(
     if (
       stopping
       && (cmd === 'close_channel_relay'
+        || cmd === 'close_media_relay'
         || cmd === 'close_userevents_relay'
         || cmd === 'cancel_request'
         || cmd === 'cancel_ssh_sign_in')
@@ -843,47 +891,49 @@ export async function startDesktopSidecarFixture(
       }
       case 'open_channel_relay': {
         const relayId = BigInt(args.relayId)
-        replaceRelay(channelRelays, relayId)
-        const resp = await sendRequest({
+        return openRelay(channelRelays, relayId, {
           case: 'openChannelRelay',
           value: create(OpenChannelRelayRequestSchema, { relayId }),
         })
-        if (resp.error) {
-          deleteRelay(channelRelays, relayId)
-          throw new Error(resp.error)
-        }
-        return
       }
       case 'read_channel_relay':
-        return readRelay(channelRelays, Number(args.relayId), String(args.afterCursor ?? '0'))
-      case 'send_channel_message': {
-        const relayId = BigInt(invokeOptions?.headers?.[TAURI_IPC_HEADER_RELAY_ID] ?? '0')
-        const data = Array.isArray(args)
-          ? Uint8Array.from(args)
-          : new Uint8Array(0)
-        const resp = await sendRequest({
+        return readRelay(channelRelays, args)
+      case 'send_channel_message':
+        return requestSuccess({
           case: 'sendChannelMessage',
-          value: create(SendChannelMessageRequestSchema, { relayId, data }),
+          value: create(SendChannelMessageRequestSchema, relayFrame(args, invokeOptions)),
         })
-        if (resp.error)
-          throw new Error(resp.error)
-        return
-      }
       case 'close_channel_relay': {
         const relayId = BigInt(args.relayId)
-        deleteRelay(channelRelays, relayId)
-        const resp = await sendRequest({
+        return closeRelay(channelRelays, relayId, {
           case: 'closeChannelRelay',
           value: create(CloseChannelRelayRequestSchema, { relayId }),
         })
-        if (resp.error)
-          throw new Error(resp.error)
-        return
+      }
+      case 'open_media_relay': {
+        const relayId = BigInt(args.relayId)
+        return openRelay(mediaRelays, relayId, {
+          case: 'openMediaRelay',
+          value: create(OpenMediaRelayRequestSchema, { relayId }),
+        })
+      }
+      case 'read_media_relay_batch':
+        return Array.from(new Uint8Array(encodeDesktopRelayReadBatch(await nextRelayDeliveries(mediaRelays, args))))
+      case 'send_media_message':
+        return requestSuccess({
+          case: 'sendMediaMessage',
+          value: create(SendMediaMessageRequestSchema, relayFrame(args, invokeOptions)),
+        })
+      case 'close_media_relay': {
+        const relayId = BigInt(args.relayId)
+        return closeRelay(mediaRelays, relayId, {
+          case: 'closeMediaRelay',
+          value: create(CloseMediaRelayRequestSchema, { relayId }),
+        })
       }
       case 'open_userevents_relay': {
         const relayId = BigInt(args.relayId)
-        replaceRelay(userEventsRelays, relayId)
-        const resp = await sendRequest({
+        return openRelay(userEventsRelays, relayId, {
           case: 'openUserEventsRelay',
           value: create(OpenUserEventsRelayRequestSchema, {
             relayId,
@@ -896,24 +946,15 @@ export async function startDesktopSidecarFixture(
               : {}),
           }),
         })
-        if (resp.error) {
-          deleteRelay(userEventsRelays, relayId)
-          throw new Error(resp.error)
-        }
-        return
       }
       case 'read_userevents_relay':
-        return readRelay(userEventsRelays, Number(args.relayId), String(args.afterCursor ?? '0'))
+        return readRelay(userEventsRelays, args)
       case 'close_userevents_relay': {
         const relayId = BigInt(args.relayId)
-        deleteRelay(userEventsRelays, relayId)
-        const resp = await sendRequest({
+        return closeRelay(userEventsRelays, relayId, {
           case: 'closeUserEventsRelay',
           value: create(CloseUserEventsRelayRequestSchema, { relayId }),
         })
-        if (resp.error)
-          throw new Error(resp.error)
-        return
       }
       case 'begin_ssh_sign_in': {
         const req = args.request as BeginSshSignInRequest
@@ -1045,7 +1086,7 @@ export async function startDesktopSidecarFixture(
       case 'list_external_apps':
         return []
       case 'inspect_local_busy_work':
-        return { agents: [], terminals: [], sideChats: [] }
+        return { agents: [], terminals: [], computers: [], sideChats: [] }
       default:
         throw new Error(`unhandled desktop sidecar Tauri invoke: ${cmd}`)
     }
@@ -1186,6 +1227,8 @@ export async function startDesktopSidecarFixture(
         })
     if (connected.error)
       throw new Error(`Desktop sidecar connection failed: ${connected.error}`)
+    if (connected.result.case === 'connectSolo' && connected.result.value.result.case === 'alreadyRunning')
+      throw new Error(`Desktop sidecar solo data directory is already in use (stop with ${connected.result.value.result.value.stopCommand})`)
     if (distributed) {
       // The Go proxy owns the cookie jar. No session secret crosses the page binding.
       const captcha = await solveCaptchaViaAPI(distributed)

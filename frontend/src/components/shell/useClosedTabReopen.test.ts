@@ -11,6 +11,7 @@ import { AgentProvider, RoleAgentSchema } from '~/generated/proto/leapmux/v1/age
 import { ArtifactAddressSchema, ArtifactGroupAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import { PublishedTabSchema, TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import * as storage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
@@ -531,6 +532,24 @@ describe('useClosedTabReopen', () => {
     expect(h.registerPayload.mock.calls.at(-1)![0].request.payload?.kind).toEqual({
       case: 'browser',
       value: { url: 'https://example.com', boundAgentId: '', networkWorkerId: 'w-2' },
+    })
+
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'computer',
+        originalTabId: 'c-1',
+        label: 'Computer',
+        workerId: 'w-1',
+        mode: ComputerSessionMode.VIRTUAL,
+        displayId: 'display-2',
+      },
+    ], { showUndoToast: false })
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.registerPayload.mock.calls.at(-1)![0].request.payload).toEqual({
+      kind: {
+        case: 'computer',
+        value: { workerId: 'w-1', mode: ComputerSessionMode.VIRTUAL, displayId: 'display-2', boundAgentId: '' },
+      },
     })
 
     h.reopener.recordClosedItems('ws-1', [

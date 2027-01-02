@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { KeyPinDecision, KeyPinExpectedSource } from '~/lib/keyPinStore'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { WORKER_KEY_COMMAND, WORKER_KEY_LINE } from '~/lib/workerKeyStatus'
+import { CommandSnippet } from './CommandSnippet'
 import { ConfirmButton } from './ConfirmButton'
 import { Dialog } from './Dialog'
 import { WorkerKeyComparison } from './WorkerKeyComparison'
@@ -36,16 +37,13 @@ export const KeyPinMismatchDialog: Component<KeyPinMismatchDialogProps> = (props
             : ' differs from the key saved in this browser.'}
         </p>
         <p>
-          Before you accept it, run
-          {' '}
-          <code>{WORKER_KEY_COMMAND}</code>
-          {' '}
-          on the machine of the Worker, and compare its line
+          Before you accept the key, run this command directly on the Worker machine. Compare the
           {' '}
           <b>{WORKER_KEY_LINE}</b>
           {' '}
-          with the announced SHA-256 digest.
+          line with the announced SHA-256 digest.
         </p>
+        <CommandSnippet command={WORKER_KEY_COMMAND} />
         <WorkerKeyComparison
           expectedPublicKeyHex={props.expectedPublicKeyHex}
           announcedPublicKeyHex={props.actualPublicKeyHex}

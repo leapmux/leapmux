@@ -14,6 +14,7 @@ import * as toast from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import {
   ArtifactAddressSchema,
+  ArtifactComputerCaptureKind,
   ArtifactKind,
   ArtifactRepresentation,
   ArtifactRevisionSchema,
@@ -4380,5 +4381,89 @@ describe('ArtifactTabView floating table of contents', () => {
     // Find bar must be a preceding sibling of the reader stage, never inside it where MarkdownToc floats.
     expect(readerStage!.contains(findBar)).toBe(false)
     expect(findBar.nextElementSibling).toBe(readerStage)
+  })
+
+  it('marks computer provenance on the reader region and omits origin kind on plain revisions', async () => {
+    const imgBytes = new Uint8Array(pngBytes(20, 10))
+    const compAddress = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'comp-snap', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'comp-viewer' } },
+    })
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: compAddress.ref,
+          title: 'Computer Frame',
+          kind: ArtifactKind.IMAGE,
+          mediaType: 'image/png',
+          ordinal: 1n,
+          sourceSize: BigInt(imgBytes.length),
+          provenance: {
+            source: {
+              case: 'computer',
+              value: {
+                captureKind: ArtifactComputerCaptureKind.RECORDING_FRAME,
+                displayId: 'fake-1',
+                appName: 'Demo',
+              },
+            },
+          },
+        },
+        source: compAddress.source,
+      },
+      chunk: imgBytes,
+      totalSize: BigInt(imgBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [],
+    }))
+
+    const first = render(() => (
+      <ArtifactTabView
+        workerId="worker-comp-prov"
+        workspaceId="workspace"
+        address={compAddress}
+        visible
+        onRevision={vi.fn()}
+      />
+    ))
+    const compRegion = await screen.findByRole('region', { name: 'Computer Frame' })
+    expect(compRegion).toHaveAttribute('data-artifact-origin-kind', 'computer')
+    expect(compRegion).not.toHaveAttribute('data-artifact-origin-url')
+    first.unmount()
+
+    const plainAddress = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'plain-snap', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'plain-viewer' } },
+    })
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: plainAddress.ref,
+          title: 'Plain Image',
+          kind: ArtifactKind.IMAGE,
+          mediaType: 'image/png',
+          ordinal: 1n,
+          sourceSize: BigInt(imgBytes.length),
+        },
+        source: plainAddress.source,
+      },
+      chunk: imgBytes,
+      totalSize: BigInt(imgBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactTabView
+        workerId="worker-comp-prov"
+        workspaceId="workspace"
+        address={plainAddress}
+        visible
+        onRevision={vi.fn()}
+      />
+    ))
+    const plainRegion = await screen.findByRole('region', { name: 'Plain Image' })
+    expect(plainRegion).not.toHaveAttribute('data-artifact-origin-kind')
   })
 })

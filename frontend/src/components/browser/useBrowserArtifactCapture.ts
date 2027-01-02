@@ -1,13 +1,15 @@
 import type { Accessor, Setter } from 'solid-js'
 import type { BrowserArtifactCaptureActions, LastScreenshotFamily } from './BrowserToolbar'
 import type { BrowserCapturePayload } from './publishBrowserCaptureArtifact'
+import type { SaveRecordingFramePayload } from '~/components/media/MediaRecordingPlayer'
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { BrowserDownload, BrowserPage, BrowserPick, BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { MediaRecordingSummary } from '~/generated/proto/leapmux/v1/media_pb'
 import { createEffect, createMemo, createSignal, on } from 'solid-js'
 import { libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
 import { showWarnToast } from '~/components/common/Toast'
 import { BrowserImageFormat, BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
-import { publishBrowserCaptureArtifact } from './publishBrowserCaptureArtifact'
+import { publishBrowserCaptureArtifact, publishBrowserRecordingFrameImageArtifact } from './publishBrowserCaptureArtifact'
 
 export interface UseBrowserArtifactCaptureOptions {
   workerId: Accessor<string>
@@ -34,7 +36,8 @@ export interface BrowserArtifactCaptureController {
   ) => Promise<ArtifactRevisionView>
   artifactCapture: BrowserArtifactCaptureActions
   saveDownloadArtifact: (download: BrowserDownload) => Promise<void>
-  saveRecordingFrameArtifact: (recordingId: string, frameIndex: number) => Promise<void>
+  saveRecordingFrameArtifact: (recording: Pick<MediaRecordingSummary, 'startUnixMs'>, payload: SaveRecordingFramePayload) => Promise<void>
+  saveRecordingClipArtifact: (req: { recordingId: string, startOffsetMs: number, endOffsetMs: number }) => Promise<void>
   savePickCropArtifact: (pick: BrowserPick) => Promise<void>
   saveDiagnosticReportArtifact: () => void
 }
@@ -158,9 +161,59 @@ export function useBrowserArtifactCapture(opts: UseBrowserArtifactCaptureOptions
     value: download.downloadId,
   })
 
-  const saveRecordingFrameArtifact = (recordingId: string, frameIndex: number) => tryPublishBrowserArtifact({
-    case: 'recordingFrame',
-    value: { recordingId, frameIndex },
+  const saveRecordingFrameArtifact = async (recording: Pick<MediaRecordingSummary, 'startUnixMs'>, payload: SaveRecordingFramePayload): Promise<void> => {
+    if (payload.mode === 'index') {
+      await tryPublishBrowserArtifact({
+        case: 'recordingFrame',
+        value: {
+          recordingId: payload.recordingId,
+          frame: { case: 'stillIndex', value: payload.frameIndex },
+        },
+      })
+      return
+    }
+    const workerId = opts.workerId()
+    if (opts.archived()) {
+      showWarnToast('Cannot save to Artifacts', new Error(opts.archivedReason))
+      return
+    }
+    if (!workerId) {
+      showWarnToast('Cannot save to Artifacts', new Error('This browser tab is not connected to a Worker.'))
+      return
+    }
+    const openArtifact = opts.onOpenArtifact()
+    setSavingArtifactCount(n => n + 1)
+    try {
+      await publishBrowserRecordingFrameImageArtifact({
+        workerId,
+        tabId: opts.tabId(),
+        workingDir: opts.workingDir() ?? '',
+        imageBytes: payload.imageBytes,
+        mediaType: payload.mediaType,
+        offsetMs: payload.offsetMs,
+        capturedAtUnixMs: recording.startUnixMs + BigInt(Math.round(payload.offsetMs)),
+        width: payload.width,
+        height: payload.height,
+        onOpenArtifact: openArtifact
+          ? (address, title) => openArtifact(workerId, address, title)
+          : undefined,
+      })
+    }
+    catch {
+      // Toast already surfaced by publishBrowserRecordingFrameImageArtifact.
+    }
+    finally {
+      setSavingArtifactCount(n => Math.max(0, n - 1))
+    }
+  }
+
+  const saveRecordingClipArtifact = (req: { recordingId: string, startOffsetMs: number, endOffsetMs: number }) => tryPublishBrowserArtifact({
+    case: 'recordingClip',
+    value: {
+      recordingId: req.recordingId,
+      startOffsetMs: BigInt(Math.max(0, Math.floor(req.startOffsetMs))),
+      endOffsetMs: BigInt(Math.max(0, Math.floor(req.endOffsetMs))),
+    },
   })
 
   const savePickCropArtifact = (pick: BrowserPick) => tryPublishBrowserArtifact({
@@ -216,6 +269,7 @@ export function useBrowserArtifactCapture(opts: UseBrowserArtifactCaptureOptions
     artifactCapture,
     saveDownloadArtifact,
     saveRecordingFrameArtifact,
+    saveRecordingClipArtifact,
     savePickCropArtifact,
     saveDiagnosticReportArtifact,
   }

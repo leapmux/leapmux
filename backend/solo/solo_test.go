@@ -407,6 +407,25 @@ func TestModelCatalogExtrasReachTheEmbeddedWorker(t *testing.T) {
 	assert.Equal(t, modelcatalog.Settings{URL: "https://mirror.example/catalog.json.gz"}, settings)
 }
 
+func TestDesktopSoloReadsBrowserSettingsFromSoloYAML(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "leapmux", "solo")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "solo.yaml"),
+		[]byte("browser_executable: /opt/google/chrome/chrome\nbrowser_no_sandbox: true\n"), 0o600))
+	prepared, err := Prepare(Config{
+		NoTCP: true,
+		Environment: internalconfig.EnvironmentLayers{{
+			"XDG_CONFIG_HOME=" + root,
+			"XDG_DATA_HOME=" + filepath.Join(root, "data"),
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "/opt/google/chrome/chrome", prepared.browserSettings.Executable)
+	assert.True(t, prepared.browserSettings.NoSandbox)
+}
+
 // TestBrowserExtrasReachTheEmbeddedWorker covers the browser extras: the
 // embedded Worker's browser.Settings keep their defaults (a Settings that Go
 // code builds field by field would disable browser tabs), and each extra

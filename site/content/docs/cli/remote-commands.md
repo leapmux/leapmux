@@ -76,6 +76,7 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 - One copy can hold 2 GiB and 100,000 files and folders at most. Both machines need free space for a temporary copy.
 - LeapMux does not copy symbolic links. A folder that holds one makes the command fail.
 - Use `-` in place of the local path to read from standard input or to write to standard output.
+- A copy that takes longer than a few seconds prints its progress on standard error. Pass `-q` to suppress it.
 
 To copy source code, `git push` and `git fetch` are often simpler.
 

@@ -58,6 +58,7 @@ var workerAuthRoutes = map[string]struct{}{
 	leapmuxv1connect.WorkerConnectorServiceDeleteAutomationWorkspaceProcedure:      {},
 	leapmuxv1connect.WorkerConnectorServiceListAutomationWorkspacesProcedure:       {},
 	channelwire.WSRouteWorker:          {},
+	channelwire.WSRouteWorkerMedia:     {},
 	"/worker/delegation-tokens/mint":   {},
 	"/worker/delegation-tokens/revoke": {},
 	"/worker/delegation-tokens/renew":  {},
@@ -72,6 +73,7 @@ var extraBearerRoutes = map[string]struct{}{
 	leapmuxv1connect.ChannelServiceCloseChannelProcedure:             {},
 	contracts.WSRouteUserEvents:                                      {},
 	contracts.WSRouteChannel:                                         {},
+	contracts.WSRouteChannelMedia:                                    {},
 }
 
 // strippedRequestHeaders lists headers that must never cross from the remote

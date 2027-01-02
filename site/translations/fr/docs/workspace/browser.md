@@ -3,7 +3,7 @@ title: "Onglets de navigateur"
 description: "Ouvrez une page web à côté de vos agents, utilisez-la ou regardez un agent le faire, posez une question sur un élément et authentifiez-vous pour un agent."
 type: docs
 weight: 10
-source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
+source_blob: 3309393a318b16b62bbccb1747304fd614d5d952
 ---
 
 Un **onglet de navigateur** affiche une page web en direct à côté de vos agents. Vous et vos agents partagez la page : l’un la contrôle, l’autre observe. Le navigateur s’exécute sur la machine de votre agent : `localhost` désigne donc cette machine. Le serveur de développement d’un agent s’ouvre sans tunnel, même sur une machine distante.
@@ -88,7 +88,7 @@ Un agent peut vous demander d’effectuer une étape qu’il ne peut pas réalis
 ## Observer, enregistrer et conserver {#watch-record-and-save}
 
 - **Activity** répertorie ce que les agents ont fait dans cet onglet. Vos propres actions n’y figurent pas.
-- **Record** enregistre l’onglet jusqu’à ce que vous cliquiez de nouveau sur ce bouton. Ouvrez **Activity** pour lire un enregistrement. Les enregistrements d’une machine se partagent 500 Mo. Lorsque l’espace est plein, LeapMux supprime les anciens enregistrements, en commençant par ceux des agents.
+- **Record** enregistre l’onglet jusqu’à ce que vous cliquiez de nouveau sur ce bouton. Lorsque vous redimensionnez la page pendant un enregistrement, celui-ci conserve la taille de sa première image, avec des bandes noires. Ouvrez **Activity** pour lire un enregistrement. Les enregistrements d’une machine se partagent 500 Mo. Lorsque l’espace est plein, LeapMux supprime les anciens enregistrements, en commençant par ceux des agents.
 - **Downloads** apparaît lorsqu’une page a téléchargé un fichier. Choisissez un fichier pour l’enregistrer sur votre appareil.
 - **More** (`⋯`) enregistre la page sous forme d’[artefact](/docs/workspace/artifacts/) : une capture d’écran, un rapport avec des captures d’écran en trois tailles ou un rapport de diagnostic. Le rapport de diagnostic contient une capture d’écran, les erreurs de la console, les requêtes et l’activité.
 
@@ -140,7 +140,7 @@ Lorsque vous affichez de nouveau l’onglet, ou que vous y cliquez sur **Start A
 
 ## En cas de problème {#if-something-goes-wrong}
 
-- **« This Worker cannot run a browser » (ce Worker ne peut pas exécuter de navigateur) :** l’onglet affiche la raison. Lorsqu’une seule commande résout le problème, l’onglet affiche aussi cette commande. Exécutez-la sur la machine du navigateur, puis cliquez sur **Check Again**. Consultez la page [Navigateur sur un Worker](/docs/self-hosting/worker-browser/).
+- **« This Worker cannot run a browser » (ce Worker ne peut pas exécuter de navigateur) :** l’onglet affiche la raison. Lorsqu’une seule commande résout le problème, l’onglet affiche aussi cette commande. Cliquez sur **Run in Terminal** pour l’exécuter sur ce Worker, ou cliquez sur **Copy** pour l’exécuter vous-même. Le terminal s’ouvre dans une fenêtre flottante à côté de l’onglet, et l’onglet relance automatiquement la vérification lorsque la commande se termine. Sur un téléphone, le terminal s’ouvre dans la même tuile et l’onglet relance la vérification lorsque vous y revenez. Consultez la page [Navigateur sur un Worker](/docs/self-hosting/worker-browser/).
 - **L’image de la page ne change plus :** choisissez **More** (`⋯`) → **Reload Session** pour reconnecter l’onglet au navigateur.
 - **La page a planté :** LeapMux ouvre de nouveau la page. Si elle plante encore avant d’être chargée, ouvrez une nouvelle page avec **Pages** → **New Page**.
 - **« at most 16 browser tabs run at once on this Worker » (16 onglets de navigateur au maximum à la fois sur ce Worker) :** fermez les onglets de navigateur dont vous n’avez pas besoin. Un onglet dont le navigateur s’est arrêté compte aussi jusqu’à ce que vous le fermiez.

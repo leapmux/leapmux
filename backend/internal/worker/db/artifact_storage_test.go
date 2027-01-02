@@ -565,3 +565,126 @@ func TestArtifactSnapshotProvenanceCascadeAndChecks(t *testing.T) {
 	require.NoError(t, connection.QueryRowContext(ctx, "SELECT count(*) FROM artifact_snapshot_provenance WHERE snapshot_id = 'snap-prov'").Scan(&remaining))
 	assert.Zero(t, remaining)
 }
+
+func TestArtifactSnapshotComputerProvenanceAndGroupedReads(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	connection, err := workerdb.Open(":memory:", sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, connection.Close()) })
+	require.NoError(t, workerdb.Migrate(ctx, connection))
+	q := db.New(connection)
+
+	now := sqltime.NewSQLiteTime(time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC))
+	require.NoError(t, q.CreateArtifactGroup(ctx, db.CreateArtifactGroupParams{
+		ID: "grp-1", OwnerUserID: "user", RootGroupID: "grp-1", Depth: 0,
+		RelativePath: "", SortOrder: 0, Title: "Captures", RetainedInLibrary: 1, CreatedAt: now,
+	}))
+
+	for _, snap := range []struct {
+		id, name, media string
+	}{
+		{"snap-plain", "notes.txt", "text/plain"},
+		{"snap-browser", "page.png", "image/png"},
+		{"snap-computer", "desktop.png", "image/png"},
+	} {
+		require.NoError(t, q.CreateArtifactSnapshot(ctx, db.CreateArtifactSnapshotParams{
+			ID: snap.id, Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE,
+			SchemaVersion: 1, MediaType: snap.media, FileName: snap.name,
+			Source: []byte{1, 2, 3, 4}, ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+			UncompressedSize: 4, MarkdownPreviewCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		}))
+	}
+	require.NoError(t, q.CreateArtifactSnapshotProvenance(ctx, db.CreateArtifactSnapshotProvenanceParams{
+		SnapshotID:   "snap-browser",
+		CaptureKind:  int64(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_RECORDING_CLIP),
+		BrowserTabID: "bt-1", PageID: "p1", SanitizedUrl: "https://example.com", PageTitle: "Example",
+		ViewportWidth: 1280, ViewportHeight: 720, ElementLabel: "button", CapturedAtUnixMs: 1000,
+		ImageWidth: 1280, ImageHeight: 720,
+	}))
+	require.NoError(t, q.CreateArtifactSnapshotComputerProvenance(ctx, db.CreateArtifactSnapshotComputerProvenanceParams{
+		SnapshotID:    "snap-computer",
+		CaptureKind:   int64(leapmuxv1.ArtifactComputerCaptureKind_ARTIFACT_COMPUTER_CAPTURE_KIND_SCREENSHOT),
+		ComputerTabID: "ct-1", DisplayID: "disp-1", AppName: "Finder", WindowTitle: "Desktop",
+		ElementLabel: "AXButton Save", CapturedAtUnixMs: 2000, ImageWidth: 1920, ImageHeight: 1080,
+	}))
+
+	parentID := sql.NullString{String: "grp-1", Valid: true}
+	for i, item := range []struct {
+		fam, rev, snap, path string
+	}{
+		{"fam-plain", "rev-plain", "snap-plain", "plain.txt"},
+		{"fam-browser", "rev-browser", "snap-browser", "browser.png"},
+		{"fam-computer", "rev-computer", "snap-computer", "computer.png"},
+	} {
+		require.NoError(t, q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
+			ID: item.fam, OwnerUserID: "user", ParentGroupID: parentID,
+			RootGroupID: "grp-1", GroupRelativePath: item.path, GroupSortOrder: int64(i), CreatedAt: now,
+		}))
+		_, err := q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
+			ID: item.rev, ArtifactID: item.fam, SnapshotID: item.snap, Title: item.fam, CreatedAt: now,
+		})
+		require.NoError(t, err)
+	}
+
+	// Verify LEFT JOIN reads across plain, Browser, and Computer artifacts without NULL scan errors.
+	plainRev, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: "user", ID: "rev-plain"})
+	require.NoError(t, err)
+	assert.False(t, plainRev.CaptureKind.Valid)
+	assert.False(t, plainRev.ComputerCaptureKind.Valid)
+
+	browserRev, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: "user", ID: "rev-browser"})
+	require.NoError(t, err)
+	assert.True(t, browserRev.CaptureKind.Valid)
+	assert.Equal(t, int64(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_RECORDING_CLIP), browserRev.CaptureKind.Int64)
+	assert.False(t, browserRev.ComputerCaptureKind.Valid)
+
+	compRev, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: "user", ID: "rev-computer"})
+	require.NoError(t, err)
+	assert.False(t, compRev.CaptureKind.Valid)
+	require.True(t, compRev.ComputerCaptureKind.Valid)
+	assert.Equal(t, int64(leapmuxv1.ArtifactComputerCaptureKind_ARTIFACT_COMPUTER_CAPTURE_KIND_SCREENSHOT), compRev.ComputerCaptureKind.Int64)
+	assert.Equal(t, "ct-1", compRev.ComputerTabID.String)
+	assert.Equal(t, "disp-1", compRev.DisplayID.String)
+	assert.Equal(t, "Finder", compRev.AppName.String)
+	assert.Equal(t, "Desktop", compRev.WindowTitle.String)
+	assert.Equal(t, "AXButton Save", compRev.ComputerElementLabel.String)
+	assert.Equal(t, int64(2000), compRev.ComputerCapturedAtUnixMs.Int64)
+	assert.Equal(t, int64(1920), compRev.ComputerImageWidth.Int64)
+	assert.Equal(t, int64(1080), compRev.ComputerImageHeight.Int64)
+
+	// Verify ListGroupedArtifactsByRoots converts cleanly to ListArtifactFamiliesRow and preserves provenance.
+	grouped, err := q.ListGroupedArtifactsByRoots(ctx, db.ListGroupedArtifactsByRootsParams{
+		OwnerUserID: "user", RootGroupIds: []string{"grp-1"}, ExcludeArchived: 0,
+	})
+	require.NoError(t, err)
+	require.Len(t, grouped, 3)
+	for _, row := range grouped {
+		converted := db.ListArtifactFamiliesRow(row)
+		switch converted.ArtifactFamily.ID {
+		case "fam-plain":
+			assert.False(t, converted.CaptureKind.Valid)
+			assert.False(t, converted.ComputerCaptureKind.Valid)
+		case "fam-browser":
+			assert.True(t, converted.CaptureKind.Valid)
+			assert.False(t, converted.ComputerCaptureKind.Valid)
+		case "fam-computer":
+			assert.False(t, converted.CaptureKind.Valid)
+			assert.True(t, converted.ComputerCaptureKind.Valid)
+			assert.Equal(t, "Finder", converted.AppName.String)
+		}
+	}
+
+	// Verify CHECK constraints on artifact_snapshot_computer_provenance.
+	for name, sqlStmt := range map[string]string{
+		"zero capture_kind":            "UPDATE artifact_snapshot_computer_provenance SET capture_kind = 0 WHERE snapshot_id = 'snap-computer'",
+		"out of range capture_kind":    "UPDATE artifact_snapshot_computer_provenance SET capture_kind = 5 WHERE snapshot_id = 'snap-computer'",
+		"fractional capture_kind":      "UPDATE artifact_snapshot_computer_provenance SET capture_kind = 1.5 WHERE snapshot_id = 'snap-computer'",
+		"negative image_width":         "UPDATE artifact_snapshot_computer_provenance SET image_width = -1 WHERE snapshot_id = 'snap-computer'",
+		"negative captured_at_unix_ms": "UPDATE artifact_snapshot_computer_provenance SET captured_at_unix_ms = -1 WHERE snapshot_id = 'snap-computer'",
+		"over-length computer_tab_id":  "UPDATE artifact_snapshot_computer_provenance SET computer_tab_id = '" + strings.Repeat("c", 129) + "' WHERE snapshot_id = 'snap-computer'",
+	} {
+		_, err := connection.ExecContext(ctx, sqlStmt)
+		assert.ErrorContains(t, err, "CHECK constraint failed", name)
+	}
+}

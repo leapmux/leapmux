@@ -87,6 +87,8 @@ export function hubSpawnEnv(
     // No Worker of a test downloads the model catalog from leapmux.dev.
     LEAPMUX_HUB_MODEL_CATALOG_REFRESH: 'false',
     LEAPMUX_WORKER_MODEL_CATALOG_REFRESH: 'false',
+    // No Worker of a test launches the native desktop companion against this machine's display.
+    LEAPMUX_COMPUTER_SUPERVISOR: 'off',
     ...extra,
     // An agent can send its loopback calls through HTTP_PROXY even when
     // NO_PROXY lists loopback. Remove inherited and caller-supplied proxies.

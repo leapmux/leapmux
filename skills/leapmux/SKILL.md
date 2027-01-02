@@ -47,6 +47,7 @@ For status and milestones of your own tab, follow [Tab status](references/tab-st
 | Publish one file (read **leapmux-artifacts** first) | `leapmux artifact publish plan.md --json` |
 | Publish related files, such as a plan and its mockups | `leapmux artifact group publish <path>... --title "<title>" --json` |
 | Use a web page | `leapmux browser open <url>`, then `leapmux browser snapshot -i` |
+| Use a desktop | `leapmux computer open` |
 | Close an agent, and keep its checkout | `leapmux agent close "$A" --worktree keep` |
 
 ## 3. Select a target
@@ -198,12 +199,11 @@ Read the reference before you use one of these commands. `leapmux guide <referen
 
 Use your own shell for work on your own machine, and a terminal tab for a program that needs a screen. Get the user's authorization before you send files to another Worker, and before a remote command that cannot be undone or that changes something outside its checkout.
 
-## 10. Browser tabs
+## 10. Browser and Computer tabs
 
-`leapmux browser` controls a Chromium on your Worker, so it opens your dev server at `http://localhost:<port>`. Read [Browser commands](references/browser.md) (`leapmux guide browser`) before you use it.
-
-- Open a page with `leapmux browser open <url>`, and read it with `leapmux browser snapshot -i`. The snapshot gives each element a ref, such as `e5`. Take a new snapshot when a ref fails.
-- Never type a password or another secret. Give the tab to the user with `leapmux browser handoff "<message>" --wait`. When the user controls the page, wait with `leapmux browser wait --agent-control`.
+- **Browser:** `leapmux browser` drives Chromium on your Worker (`http://localhost:<port>`). Read [Browser commands](references/browser.md) (`leapmux guide browser`). Open with `browser open <url>`, read refs with `browser snapshot -i`, and refresh on stale refs.
+- **Computer:** `leapmux computer` (`cu`) drives an opted-in desktop session. Read [Computer Use](references/computer.md) (`leapmux guide computer`). Prefer `snapshot`/`find`/`windows` before `ocr`/`screenshot`; guard with `--expect-app`/`--expect-window`.
+- **Secrets & prompts:** Ask the user for sign-ins and permissions. Never type a secret they did not give you for it. Run `browser handoff "<msg>" --wait` or `computer handoff "<msg>" --wait`. When the user has control, run `wait --agent-control`.
 
 ## 11. Write Markdown That LeapMux Renders
 

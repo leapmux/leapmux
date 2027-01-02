@@ -98,7 +98,7 @@ func TestRelayWriter_ConfigMatchesSendqContract(t *testing.T) {
 	// The control reserve, measured as what the data path may not use.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, endpointChannel, "user-1", "conn-1")
 	parkTheDrain(t, w)
 	fillRelayDataBudget(t, w)
 	assert.Equal(t, sendq.DefaultMaxBytes-sendq.DefaultControlReserve, w.inner.QueuedBytes(),
@@ -125,7 +125,7 @@ func TestRelayWriter_DrawsItsByteBudgetFromThePool(t *testing.T) {
 	const capacity = 4 << 20 // 4 MiB -- far below the retired 32 MiB constant
 	pool := sendq.NewPool(sendq.PoolConfig{Capacity: capacity})
 	sheds := &shedRecorder{}
-	w := newRelayWriter(ctx, pool, parkForeverWrite, cancel, sheds.closeShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, pool, parkForeverWrite, cancel, sheds.closeShedChannel, endpointChannel, "user-1", "conn-1")
 
 	const chunk = 256 << 10
 	var (
@@ -162,7 +162,7 @@ func TestRelayWriter_LeavesThePoolCleanOnClose(t *testing.T) {
 	defer cancel()
 
 	pool := sendq.NewMaxBytesPoolForTest()
-	w := newRelayWriter(ctx, pool, parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, pool, parkForeverWrite, cancel, ignoreShedChannel, endpointChannel, "user-1", "conn-1")
 	// TWO frames, not one. The charge is released at pop, before the write, so
 	// with a single frame the drain goroutine can take it and drop the total
 	// back to zero before the precondition below reads it -- which made this
@@ -236,7 +236,7 @@ func TestRelayWriter_ShedsTheOverflowingChannelAndKeepsTheConnection(t *testing.
 	defer cancel()
 
 	sheds := &shedRecorder{}
-	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, sheds.closeShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, sheds.closeShedChannel, endpointChannel, "user-1", "conn-1")
 
 	const chunk = 1 << 20 // 1 MiB
 	frames := int(sendq.DefaultMaxBytes / int64(chunk))
@@ -306,7 +306,7 @@ func TestRelayWriter_LogsWhyItShedAChannel(t *testing.T) {
 			sheds := &shedRecorder{}
 			writers := make([]*relayWriter, tt.clients)
 			for i := range writers {
-				writers[i] = newRelayWriter(ctx, pool, parkForeverWrite, cancel, sheds.closeShedChannel, "user-1", fmt.Sprintf("conn-%d", i))
+				writers[i] = newRelayWriter(ctx, pool, parkForeverWrite, cancel, sheds.closeShedChannel, endpointChannel, "user-1", fmt.Sprintf("conn-%d", i))
 				parkTheDrain(t, writers[i])
 			}
 			// Every client falls behind at the same rate, until one channel is shed.
@@ -327,7 +327,7 @@ func TestRelayWriter_DisconnectsAClientWhoseBacklogHasNoChannel(t *testing.T) {
 	defer cancel()
 
 	sheds := &shedRecorder{}
-	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, sheds.closeShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, sheds.closeShedChannel, endpointChannel, "user-1", "conn-1")
 	var err error
 	for i := 0; err == nil && i < 64; i++ {
 		err = w.enqueue(&leapmuxv1.ChannelMessage{Ciphertext: make([]byte, 1<<20)})
@@ -354,7 +354,7 @@ func TestRelayWriter_ACloseSentinelAtTheBudgetIsAdmitted(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, endpointChannel, "user-1", "conn-1")
 	parkTheDrain(t, w)
 	fillRelayDataBudget(t, w)
 	queuedBytes, queuedLen := w.inner.QueuedBytes(), w.inner.QueuedLen()
@@ -377,7 +377,7 @@ func TestRelayWriter_ClosesTheConnectionWhenBothBudgetsRefuseAClose(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, endpointChannel, "user-1", "conn-1")
 	parkTheDrain(t, w)
 	fillRelayDataBudget(t, w)
 	closes := int(sendq.DefaultControlReserve / sendq.DefaultFrameOverhead)
@@ -400,7 +400,7 @@ func TestRelayWriter_ControlRefusalFiresOnGiveUp(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, endpointChannel, "user-1", "conn-1")
 	parkTheDrain(t, w)
 	fillRelayDataBudget(t, w)
 	closes := int(sendq.DefaultControlReserve / sendq.DefaultFrameOverhead)
@@ -420,7 +420,7 @@ func TestRelayWriter_AdmitsACloseInTheSharedBudgetAfterSpendingTheReserve(t *tes
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, endpointChannel, "user-1", "conn-1")
 	parkTheDrain(t, w)
 	closes := int(sendq.DefaultControlReserve / sendq.DefaultFrameOverhead)
 	for i := range closes {
@@ -442,7 +442,7 @@ func TestRelayWriter_EnqueueAfterCloseReports(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, endpointChannel, "user-1", "conn-1")
 	require.NoError(t, w.enqueue(relayTestFrame(1)))
 	w.close()
 
@@ -461,7 +461,7 @@ func TestRelayWriter_MapsSendqClosedToHubSentinel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
+	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, endpointChannel, "user-1", "conn-1")
 	w.close()
 	err := w.enqueue(relayTestFrame(1))
 	require.ErrorIs(t, err, errRelayWriterClosed)
@@ -597,7 +597,7 @@ func newRelayWriterPairWith(t *testing.T, received chan *leapmuxv1.ChannelMessag
 		}
 		return channelwire.WriteChannelMessage(writeCtx, conn, msg)
 	}
-	return newRelayWriter(ctx, pool, write, cancel, closeShedChannel, "user-1", "conn-1")
+	return newRelayWriter(ctx, pool, write, cancel, closeShedChannel, endpointChannel, "user-1", "conn-1")
 }
 
 // The close of a shed channel travels the same queue as the frames of the
@@ -701,7 +701,7 @@ func TestRelayWriter_StallStillDropsTheConnection(t *testing.T) {
 	sheds := &shedRecorder{}
 	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ChannelMessage) error {
 		return nil
-	}, cancel, sheds.closeShedChannel, "user-1", "conn-1")
+	}, cancel, sheds.closeShedChannel, endpointChannel, "user-1", "conn-1")
 	// One frame through the drain first. Flush returns once its write has
 	// finished, so the drain goroutine is idle before the test replaces its
 	// clock.
@@ -746,12 +746,12 @@ func TestRelayWriter_AWedgedTabDoesNotDropAHealthyOne(t *testing.T) {
 	wedgedCtx, wedgedCancel := context.WithCancel(context.Background())
 	defer wedgedCancel()
 	wedgedSheds := &shedRecorder{}
-	wedged := newRelayWriter(wedgedCtx, pool, parkForeverWrite, wedgedCancel, wedgedSheds.closeShedChannel, "user-1", "wedged")
+	wedged := newRelayWriter(wedgedCtx, pool, parkForeverWrite, wedgedCancel, wedgedSheds.closeShedChannel, endpointChannel, "user-1", "wedged")
 
 	healthyCtx, healthyCancel := context.WithCancel(context.Background())
 	defer healthyCancel()
 	healthySheds := &shedRecorder{}
-	healthy := newRelayWriter(healthyCtx, pool, parkForeverWrite, healthyCancel, healthySheds.closeShedChannel, "user-2", "healthy")
+	healthy := newRelayWriter(healthyCtx, pool, parkForeverWrite, healthyCancel, healthySheds.closeShedChannel, endpointChannel, "user-2", "healthy")
 
 	// Fill the wedged tab right up to what the pool will grant it. enqueue is
 	// the production path, so it stops by shedding the hoarding channel --
@@ -817,12 +817,57 @@ func TestRelayWriter_RefusesToBuildWithoutABudget(t *testing.T) {
 	defer cancel()
 
 	assert.PanicsWithValue(t, "newRelayWriter: pool is required", func() {
-		newRelayWriter(ctx, nil, parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
+		newRelayWriter(ctx, nil, parkForeverWrite, cancel, ignoreShedChannel, endpointChannel, "user-1", "conn-1")
 	})
 	assert.PanicsWithValue(t, "newRelayWriter: write is required", func() {
-		newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), nil, cancel, ignoreShedChannel, "user-1", "conn-1")
+		newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), nil, cancel, ignoreShedChannel, endpointChannel, "user-1", "conn-1")
 	})
 	assert.PanicsWithValue(t, "newRelayWriter: closeShedChannel is required", func() {
-		newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, nil, "user-1", "conn-1")
+		newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, nil, endpointChannel, "user-1", "conn-1")
 	})
+}
+
+// Each class of relay has its own pool, and only the pool of the control relay has a
+// setting. An operator therefore needs the endpoint in each record of a full queue.
+//
+// Not parallel: it captures the default logger.
+func TestRelayWriter_LogsItsEndpointWhenTheQueueIsFull(t *testing.T) {
+	for _, endpoint := range []string{endpointChannel, endpointChannelMedia} {
+		t.Run(endpoint, func(t *testing.T) {
+			logged := testutil.CaptureDefaultLogger(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			sheds := &shedRecorder{}
+			w := newRelayWriter(ctx, sendq.NewPool(sendq.PoolConfig{Capacity: 4 << 20}), parkForeverWrite, cancel,
+				sheds.closeShedChannel, endpoint, "user-1", "conn-"+t.Name())
+			t.Cleanup(w.close)
+
+			var err error
+			for i := 0; err == nil && i < 20; i++ {
+				err = w.enqueue(relayFrameOfSize(uint64(i), 256<<10))
+			}
+			require.ErrorIs(t, err, errRelayChannelShed)
+			sheds.waitFor(t, 1)
+			w.inner.GiveUp(sendq.GiveUpOverBudget, errRelayControlRefused)
+
+			for _, message := range []string{"channel relay shed a channel", "channel relay dropping connection"} {
+				line := logLineWith(t, logged.String(), message, "conn_id=conn-"+t.Name()+" ")
+				assert.Contains(t, line, "endpoint="+endpoint+" ")
+			}
+		})
+	}
+}
+
+// logLineWith returns the one record of logged whose text contains message and connection.
+// The logger belongs to the process, so a writer of an earlier test can still log its end.
+func logLineWith(t *testing.T, logged, message, connection string) string {
+	t.Helper()
+	var found []string
+	for line := range strings.SplitSeq(logged, "\n") {
+		if strings.Contains(line, message) && strings.Contains(line, connection) {
+			found = append(found, line)
+		}
+	}
+	require.Len(t, found, 1, message)
+	return found[0]
 }

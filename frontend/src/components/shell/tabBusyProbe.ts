@@ -1,9 +1,11 @@
+import type { ComputerState } from '~/generated/proto/leapmux/v1/computer_pb'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { Tab } from '~/stores/tab.types'
-import { workerAgent, workerTerminal } from '~/api/workerRpc'
+import { workerAgent, workerComputer, workerTerminal } from '~/api/workerRpc'
 import { BACKGROUND_TASK_ROLE_CAPABILITIES } from '~/generated/contracts/background-task-roles'
 import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerBlockedReason, ComputerSessionMode, ComputerSessionStatus } from '~/generated/proto/leapmux/v1/computer_pb'
 import { createLogger } from '~/lib/logger'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { isActiveBackgroundTaskStatus } from '~/stores/chatBackgroundTasks'
@@ -24,6 +26,8 @@ export type TabBusyReason
     activeChildAgents: readonly string[]
   }
   | { kind: 'terminal-processes', processes: readonly TabBusyTerminalProcess[], totalCount: number }
+  /** What the user loses with a Computer tab. At least one of the two is not false. */
+  | { kind: 'computer-use', recordings: 'running' | 'saved' | false, applications: boolean }
 
 /** One busy tab and the reason, for the aggregated bulk-close prompt. */
 export interface BusyTab {
@@ -46,9 +50,22 @@ export interface TabBusyProbeDeps {
 }
 
 /**
+ * Whether the session has a virtual desktop now. Applications can run there, and the state
+ * does not say whether one does. The desktop is gone after LeapMux Computer Use ended, and after
+ * somebody disabled Computer Use.
+ */
+function hasVirtualDesktop({ mode, status, blockedReason }: ComputerState): boolean {
+  return mode === ComputerSessionMode.VIRTUAL
+    && status !== ComputerSessionStatus.OFFLINE
+    && status !== ComputerSessionStatus.PREFLIGHT
+    && blockedReason !== ComputerBlockedReason.COMPANION_DISCONNECTED
+    && blockedReason !== ComputerBlockedReason.POLICY_DISABLED
+}
+
+/**
  * Answers "would closing this tab interrupt running work".
  *
- * BOTH kinds ask the Worker, and the answer is the Worker's exact word:
+ * EACH kind asks the Worker, and the answer is the Worker's exact word:
  *
  * - a TERMINAL asks because nothing watches a terminal's process tree
  *   continuously and nothing should: the answer is wanted once, at the moment
@@ -59,6 +76,8 @@ export interface TabBusyProbeDeps {
  *   the work finished. A guard reading it would raise a confirmation dialog over
  *   nothing, and would disagree with the CLI guard, which reads the exact
  *   state. One round trip per worker buys one answer for both surfaces.
+ * - a COMPUTER tab asks because a pane off screen closes its stream, so the
+ *   state that this client holds can be old.
  *
  * The agent round trip also REPAIRS the display store on its way past. It
  * already holds the Worker's own answer, so it corrects a level that drifted --
@@ -69,7 +88,8 @@ export interface TabBusyProbeDeps {
  * spinner early and a resume inside the window broadcasts nothing.
  *
  * Ordinary close callers use the available busy reasons. Destructive
- * worktree actions also need to know whether any Worker failed to answer.
+ * worktree actions also need to know whether any Worker failed to answer
+ * about a tab that can use the worktree.
  */
 export function createTabBusyProbe(deps: TabBusyProbeDeps) {
   /**
@@ -181,22 +201,55 @@ export function createTabBusyProbe(deps: TabBusyProbeDeps) {
   }
 
   /**
+   * Ask every worker that hosts one of these Computer tabs what the close deletes.
+   *
+   * The close deletes the recordings of the tab, and it ends a virtual desktop with its
+   * applications. The applications of a physical desktop stay. So the control of an agent
+   * is no reason, and neither are the control and the Private Entry of the user.
+   *
+   * The recordings are on the disk, so a tab without a session can have some.
+   *
+   * A failure goes only to the log. A Computer tab has no folder, so the missing answer
+   * says nothing about a worktree, and the close never depends on it.
+   */
+  const computerReasons = async (tabs: readonly Tab[]): Promise<Map<string, TabBusyReason>> => {
+    const out = new Map<string, TabBusyReason>()
+    await Promise.all(Array.from(idsByWorker(tabs, t => t.type === TabType.COMPUTER).keys(), async (workerId) => {
+      try {
+        // The reply holds every Computer tab of the worker. The caller reads only its own.
+        const { sessions, recordedTabIds } = await workerComputer.listComputerSessions(workerId, {})
+        for (const session of sessions) {
+          const { tabId, recording } = session
+          const recordings = recording ? 'running' : recordedTabIds.includes(tabId) && 'saved'
+          const applications = hasVirtualDesktop(session)
+          if (recordings || applications)
+            out.set(tabId, { kind: 'computer-use', recordings, applications })
+        }
+      }
+      catch (err) {
+        log.warn('Could not check Computer activity', err)
+      }
+    }))
+    return out
+  }
+
+  /**
    * The whole set at once, for the aggregated prompt a tile/grid/window close
    * shows before it starts closing.
    */
   const checkMany = async (tabs: readonly Tab[]): Promise<TabActivityCheck> => {
     const errors: unknown[] = []
-    // Both kinds concurrently: a tile that mixes them is still one round of
-    // requests, not two in sequence.
-    const [terminals, agents] = await Promise.all([
+    // All kinds concurrently: a tile that mixes them is still one round of
+    // requests, not several in sequence.
+    const reasonsByKind = await Promise.all([
       terminalReasons(tabs, errors),
       agentReasons(tabs, errors),
+      computerReasons(tabs),
     ])
     const out: BusyTab[] = []
     for (const tab of tabs) {
-      const reason = tab.type === TabType.TERMINAL
-        ? terminals.get(tab.id) ?? null
-        : agents.get(tab.id) ?? null
+      // A tab has one type, so at most one kind holds its ID.
+      const reason = reasonsByKind.find(reasons => reasons.has(tab.id))?.get(tab.id)
       if (reason) {
         out.push({
           tab,

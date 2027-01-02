@@ -3,7 +3,7 @@ title: "Criar um aplicativo integrado ao LeapMux"
 description: "Registre um aplicativo, obtenha um token com a permissão de uma pessoa e faça uma chamada a um Hub com curl. Veja o que funciona e o que não funciona por HTTPS."
 type: docs
 weight: 8
-source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
+source_blob: a616653965c2113bfdae0564d8ca0728180a3639
 ---
 
 Este guia leva você do zero a uma chamada que funciona: um aplicativo que lista os workspaces de uma pessoa. Ele usa apenas o `curl` e o `openssl`, portanto você vê cada solicitação.
@@ -112,6 +112,7 @@ O Hub responde apenas às chamadas que ele mesmo pode processar. Agentes, termin
 | `memory:read`, `memory:write` | Nada | A [memória compartilhada](/docs/workspace/shared-memory/) e as funções |
 | `automation:read`, `automation:write` | Nada | [Automações](/docs/automations/), os eventos e as execuções delas |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | Fechar uma aba desse tipo, em conjunto com `workspace:write` e `worker:read` | Todo o restante |
+| `computer:*` | Nada | Tudo |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Nada | Tudo |
 | `admin:*` | Tudo, exceto [seis ações](/docs/security/authentication/#elevation-on-the-command-line), como criar uma conta. O usuário deve ser um administrador, e a maioria das chamadas precisa de [step-up](/docs/reference/oauth-api/#step-up) (confirmação adicional de identidade). | |
 

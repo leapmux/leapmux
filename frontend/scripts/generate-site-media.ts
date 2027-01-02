@@ -1756,6 +1756,29 @@ async function captureBrowserTabViews(
   }
 }
 
+/** The groups whose scene an E2E spec already creates. The spec takes the pictures that `namesEnv` lists. */
+const SPEC_GROUPS: ReadonlyArray<{ group: ScreenshotGroup, spec: string, namesEnv: string }> = [
+  // The live turns and the failover state.
+  { group: 'phase2', spec: 'phase2-btw-failover-overview.spec.ts', namesEnv: 'LEAPMUX_PHASE2_SITE_MEDIA' },
+  // Persistent browser profiles, saved webhook events, and notification channels.
+  { group: 'phase3', spec: 'phase3-browser-profiles-webhooks-notifications.spec.ts', namesEnv: 'LEAPMUX_PHASE3_SITE_MEDIA' },
+  // The fake companion with an invented desktop.
+  { group: 'computer-tab', spec: 'computer-site-media.spec.ts', namesEnv: 'LEAPMUX_COMPUTER_SITE_MEDIA' },
+]
+
+async function captureWithSpec(spec: string, namesEnv: string, screenshots: ReadonlySet<string>): Promise<void> {
+  const code = await runCommand(process.execPath, ['run', 'test:e2e', `tests/e2e/${spec}`, '--workers=1'], {
+    cwd: join(ROOT, 'frontend'),
+    env: {
+      ...process.env,
+      [namesEnv]: [...screenshots].join(','),
+      LEAPMUX_TEST_REQUIRE_BROWSER: '1',
+    },
+  })
+  if (code !== 0)
+    throw new Error(`The site media capture of ${spec} exited with status ${code}`)
+}
+
 /** The groups that need neither the second Worker nor a seeded workspace. They run first, on a Hub without a workspace. */
 const EMPTY_HUB_GROUPS: ReadonlySet<ScreenshotGroup> = new Set(['agents', 'devtools', 'preferences', 'quick-start'])
 
@@ -1924,33 +1947,12 @@ async function main(runDir: string): Promise<void> {
       await captureAgentsViews(recordedClips)
     if (plan.groups.has('devtools'))
       await captureDevtoolsViews(recordedClips)
-    if (plan.groups.has('phase2')) {
-      // The native scenario already creates the live turns and failover state these pages show.
-      const code = await runCommand(process.execPath, ['run', 'test:e2e', 'tests/e2e/phase2-btw-failover-overview.spec.ts', '--workers=1'], {
-        cwd: join(ROOT, 'frontend'),
-        env: {
-          ...process.env,
-          LEAPMUX_PHASE2_SITE_MEDIA: [...plan.screenshots].join(','),
-          LEAPMUX_TEST_REQUIRE_BROWSER: '1',
-        },
-      })
-      if (code !== 0)
-        throw new Error(`Part A site media capture exited with status ${code}`)
+    for (const { group, spec, namesEnv } of SPEC_GROUPS) {
+      if (plan.groups.has(group))
+        await captureWithSpec(spec, namesEnv, plan.screenshots)
     }
-    if (plan.groups.has('phase3')) {
-      // The Phase 3 spec already creates persistent browser profiles, saved webhook events, and notification channels.
-      const code = await runCommand(process.execPath, ['run', 'test:e2e', 'tests/e2e/phase3-browser-profiles-webhooks-notifications.spec.ts', '--workers=1'], {
-        cwd: join(ROOT, 'frontend'),
-        env: {
-          ...process.env,
-          LEAPMUX_PHASE3_SITE_MEDIA: [...plan.screenshots].join(','),
-          LEAPMUX_TEST_REQUIRE_BROWSER: '1',
-        },
-      })
-      if (code !== 0)
-        throw new Error(`Part B site media capture exited with status ${code}`)
-    }
-    if (!plan.clips.length && [...plan.groups].every(g => g === 'agents' || g === 'devtools' || g === 'phase2' || g === 'phase3'))
+    const needsOwnServer = (group: ScreenshotGroup) => group !== 'agents' && group !== 'devtools' && !SPEC_GROUPS.some(entry => entry.group === group)
+    if (!plan.clips.length && ![...plan.groups].some(needsOwnServer))
       return
     console.log(`Creating deterministic fixture repos in ${runDir} ...`)
     const repos = createFixtureRepos(runDir)

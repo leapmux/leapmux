@@ -339,7 +339,8 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 			leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
 			leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
 			leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
-			leapmuxv1.TabType_TAB_TYPE_SEARCH:
+			leapmuxv1.TabType_TAB_TYPE_SEARCH,
+			leapmuxv1.TabType_TAB_TYPE_COMPUTER:
 			wt.viewers = append(wt.viewers, t.GetTab())
 		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 			// The Worker reports nothing for a tab of an unknown type.
@@ -508,12 +509,13 @@ type describedTabPayload interface {
 	GetPayload() *leapmuxv1.TabPayload
 	GetArtifactDetails() *leapmuxv1.ArtifactTabDetails
 	GetArtifactGroupDetails() *leapmuxv1.ArtifactGroupTabDetails
+	GetComputerDetails() *leapmuxv1.ComputerTabDetails
 }
 
 // viewerTabTitle derives labels from the same private payloads the browser
-// uses. The details describe the revision of an ARTIFACT payload and the group of an
-// ARTIFACT_GROUP payload. A missing or unexpected payload leaves the title unknown,
-// and so do missing details.
+// uses. The details describe the revision of an ARTIFACT payload, the group of an
+// ARTIFACT_GROUP payload, and the desktop of a COMPUTER payload. A missing or unexpected
+// payload leaves the title unknown, and so do missing details.
 func viewerTabTitle(kind leapmuxv1.TabType, described describedTabPayload) (string, bool) {
 	payload := described.GetPayload()
 	if file := payload.GetFile(); kind == leapmuxv1.TabType_TAB_TYPE_FILE && file != nil {
@@ -563,6 +565,9 @@ func viewerTabTitle(kind leapmuxv1.TabType, described describedTabPayload) (stri
 			return title, true
 		}
 		return browserTabTitle(browserPayload.GetUrl()), true
+	}
+	if details := described.GetComputerDetails(); kind == leapmuxv1.TabType_TAB_TYPE_COMPUTER && payload.GetComputer() != nil && details != nil {
+		return details.GetTitle(), true
 	}
 	return "", false
 }

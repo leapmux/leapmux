@@ -111,6 +111,7 @@ The Hub answers only the calls that it can handle itself. Agents, terminals, and
 | `memory:read`, `memory:write` | Nothing | The [shared memory](/docs/workspace/shared-memory/) and the roles |
 | `automation:read`, `automation:write` | Nothing | [Automations](/docs/automations/), their events, and their runs |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | Close a tab of this type, together with `workspace:write` and `worker:read` | Everything else |
+| `computer:*` | Nothing | Everything |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Nothing | Everything |
 | `admin:*` | Everything, except [six actions](/docs/security/authentication/#elevation-on-the-command-line) such as creating an account. The user must be an administrator, and most calls need [step-up](/docs/reference/oauth-api/#step-up). | |
 

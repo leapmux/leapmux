@@ -78,7 +78,7 @@ runs:
         GO_WORKSPACE_HASH: ${{ hashFiles('go.work', 'backend/go.mod', 'backend/go.sum', 'desktop/go/go.mod', 'desktop/go/go.sum', 'tools/*/go.mod', 'tools/*/go.sum') }}
         GO_SITE_HASH: ${{ hashFiles('site/go.mod', 'site/go.sum') }}
         BUN_HASH: ${{ hashFiles('frontend/bun.lock') }}
-        CARGO_HASH: ${{ hashFiles('desktop/rust/Cargo.lock') }}
+        CARGO_HASH: ${{ hashFiles('desktop/rust/Cargo.lock', 'computer/rust/Cargo.lock') }}
       run: |
         case "$GO_SCOPE" in
           site) go_kind=site-go-modules; go_hash="$GO_SITE_HASH"; go_directory=site; go_work=off ;;
@@ -214,13 +214,16 @@ runs:
     - name: Fetch the Cargo registry into the isolated payload
       # Without `--target`, `cargo fetch` reads the lockfile and fetches the
       # crates for every platform. The isolated CARGO_HOME keeps the Rust
-      # toolchain installation outside the download directory.
+      # toolchain installation outside the download directory. The desktop
+      # shell and the Computer Use companion are separate Rust workspaces.
       if: inputs.cargo == 'true' && inputs.populate == 'true' && steps.cargo.outputs.cache-hit != 'true'
       shell: bash
-      working-directory: desktop/rust
       env:
         CARGO_HOME: ${{ steps.paths.outputs.cargo-payload }}
-      run: cargo fetch --locked
+      run: |
+        for workspace in desktop/rust computer/rust; do
+          (cd "$workspace" && cargo fetch --locked)
+        done
 
     - name: Publish the Cargo registry to the active cache
       if: inputs.cargo == 'true' && inputs.populate == 'true' && steps.cargo.outputs.cache-hit != 'true'

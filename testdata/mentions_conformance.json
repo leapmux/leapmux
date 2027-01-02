@@ -29,6 +29,13 @@
       "id": "br_01"
     },
     {
+      "name": "computer with worker",
+      "uri": "leapmux:computer/cp_01,worker=wk_1",
+      "kind": "computer",
+      "id": "cp_01",
+      "params": { "worker": "wk_1" }
+    },
+    {
       "name": "tab with worker and kind",
       "uri": "leapmux:tab/tb_01,kind=agent,worker=wk_1",
       "canonicalUri": "leapmux:tab/tb_01,worker=wk_1,kind=agent",

@@ -116,7 +116,7 @@ function versionedRubyString(value, release) {
   const parts = [
     ...interpolations.keys(),
   ].toSorted((a, b) => b.length - a.length)
-  const pattern = new RegExp(parts.map(part => part.replace(/[.-]/g, '\\$&')).join('|'), 'g')
+  const pattern = new RegExp(parts.map(part => part.replace(/[\\.-]/g, '\\$&')).join('|'), 'g')
   const literal = rubyString(value)
   const versioned = literal.replace(pattern, part => interpolations.get(part))
   if (versioned === literal)
@@ -190,16 +190,21 @@ function archiveDirectory(asset) {
 /** Render the cask that installs the `leapmux` binary on macOS and Linux. */
 export function renderCliCask(release) {
   const names = homebrewNames(release.channel)
-  // The download and the two commands of one platform: `leapmux`, and its short name `lmx`.
+  // The download and the commands of one platform: `leapmux`, its short name `lmx`, and, with
+  // `companion`, the program `leapmux-computer-use` that a Worker needs for Computer tabs.
   // `requirement` is a stanza between them, in the order that `brew style` accepts.
-  const platform = (role, indent, requirement = []) => {
-    const binary = versionedRubyString(`${archiveDirectory(release.assets[role])}/leapmux`, release)
+  const platform = (role, indent, { requirement = [], companion = false } = {}) => {
+    const program = name => versionedRubyString(`${archiveDirectory(release.assets[role])}/${name}`, release)
+    // The archive link alone can outlive its target when Homebrew stages
+    // the selected artifacts. Point both commands at the real executable.
+    const cli = program(role === 'cli-macos-arm64-tar' ? 'LeapMux Service.app/Contents/MacOS/leapmux' : 'leapmux')
     return [
       ...downloadStanzas(release, role, indent),
       '',
       ...requirement.flatMap(stanza => [`${indent}${stanza}`, '']),
-      `${indent}binary ${binary}`,
-      `${indent}binary ${binary}, target: "lmx"`,
+      `${indent}binary ${cli}`,
+      `${indent}binary ${cli}, target: "lmx"`,
+      ...(companion ? [`${indent}binary ${program('leapmux-computer-use')}`] : []),
     ]
   }
   return `${[
@@ -207,16 +212,17 @@ export function renderCliCask(release) {
     `cask ${rubyString(names.cli_cask)} do`,
     `  version ${rubyString(caskVersion(release))}`,
     '',
-    // Each release holds one macOS build, for Apple Silicon.
+    // Keep the complete service app and its helper in the versioned Caskroom directory.
+    // Removing this cask must leave the desktop package and shared data intact.
     '  on_macos do',
-    ...platform('cli-macos-arm64-tar', '    ', ['depends_on arch: :arm64']),
+    ...platform('cli-macos-arm64-tar', '    ', { requirement: ['depends_on arch: :arm64'] }),
     '  end',
     '  on_linux do',
     '    on_arm do',
-    ...platform('cli-linux-arm64-tar', '      '),
+    ...platform('cli-linux-arm64-tar', '      ', { companion: true }),
     '    end',
     '    on_intel do',
-    ...platform('cli-linux-amd64-tar', '      '),
+    ...platform('cli-linux-amd64-tar', '      ', { companion: true }),
     '    end',
     '  end',
     '',
@@ -225,6 +231,7 @@ export function renderCliCask(release) {
     `  conflicts_with cask: ${rubyString(homebrewNames(otherChannel(release.channel)).cli_cask)}`,
     '',
     '  caveats <<~EOS',
+    '    On macOS, LeapMux Service.app includes LeapMux Computer Use and stays in the Caskroom.',
     '    A LeapMux service that already runs keeps the version that started it.',
     '    After an upgrade, restart it:',
     '      leapmux down',

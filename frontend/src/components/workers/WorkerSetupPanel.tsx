@@ -10,6 +10,7 @@ import Server from 'lucide-solid/icons/server'
 import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
 import { getCapabilities } from '~/api/platformBridge'
 import { Alert } from '~/components/common/Alert'
+import { CommandSnippet } from '~/components/common/CommandSnippet'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
@@ -22,31 +23,12 @@ import { extractUrlHost } from '~/lib/url'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText } from '~/styles/shared.css'
-import { CopyCommandButton } from './CopyCommandButton'
 import { cliAuthLoginCommand } from './workerRegistrationCommands'
 import * as styles from './WorkerSetupPanel.css'
 
 export function formatHubHost(origin: string): string {
   return extractUrlHost(origin) || origin
 }
-
-export interface CopyableCliLineProps {
-  command: string
-  tooltip: string
-  testId: string
-  copyTestId: string
-  class?: string
-}
-
-export const CopyableCliLine: Component<CopyableCliLineProps> = props => (
-  <div class={props.class
-    ? `${styles.cliRow} ${props.class}`
-    : styles.cliRow}
-  >
-    <pre class={styles.command} data-testid={props.testId}>{props.command}</pre>
-    <CopyCommandButton command={props.command} tooltip={props.tooltip} testId={props.copyTestId} />
-  </div>
-)
 
 export interface WorkerSetupPanelProps {
   purpose: WorkerSetupPurpose
@@ -506,7 +488,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                       </p>
                       <Show when={authCmd()}>
                         {cmd => (
-                          <CopyableCliLine
+                          <CommandSnippet
                             command={cmd()}
                             tooltip="Copy the CLI Sign-In Command"
                             testId="ssh-cli-auth-command"
@@ -514,7 +496,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                           />
                         )}
                       </Show>
-                      <CopyableCliLine
+                      <CommandSnippet
                         command="leapmux ssh bridge <host>"
                         tooltip="Copy the SSH Bridge Command"
                         testId="ssh-cli-bridge-command"

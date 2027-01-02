@@ -151,11 +151,34 @@ func (s *ChannelService) OpenChannel(
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "worker_id is required")
 	}
 
+	var channelClass leapmuxv1.ChannelClass
+	switch req.GetChannelClass() {
+	case leapmuxv1.ChannelClass_CHANNEL_CLASS_UNSPECIFIED, leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL:
+		channelClass = leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL
+	case leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA:
+		channelClass = leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA
+	default:
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "invalid channel_class")
+	}
+
 	// Verify access (and delegation scope) and fetch the live connection in one
 	// step, so the online check can never run ahead of the access check.
 	conn, err := s.requireOnlineWorker(ctx, user, workerID)
 	if err != nil {
 		return nil, err
+	}
+
+	var mediaConn *workermgr.Conn
+	var mediaConnID uint64
+	if channelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA {
+		mediaConn = conn.MediaConn()
+		if mediaConn == nil {
+			// Return plain CodeUnavailable (not errWorkerUnreachable): the
+			// worker itself is online, only its dedicated media stream is not
+			// currently attached.
+			return nil, connect.Errorf(connect.CodeUnavailable, "worker media stream is not connected")
+		}
+		mediaConnID = mediaConn.ConnID()
 	}
 
 	channelID := id.Generate()
@@ -164,7 +187,7 @@ func (s *ChannelService) OpenChannel(
 	// The credential identity is recorded so per-token revoke paths
 	// (CloseChannelsByBearer / CloseChannelsByUserRevocation) can find every
 	// channel an `lmx_…` token authorized.
-	if !s.channelMgr.RegisterForWorkerConn(channelID, workerID, conn.ConnID(), user.ID.String(), channelAuthInfo(user), nil) {
+	if !s.channelMgr.RegisterForWorkerConnWithClass(channelID, workerID, conn.ConnID(), mediaConnID, channelClass, user.ID.String(), channelAuthInfo(user), nil) {
 		return nil, connect.Errorf(connect.CodeInternal, "channel id collision")
 	}
 	openAttempted := false
@@ -199,6 +222,15 @@ func (s *ChannelService) OpenChannel(
 			if err := s.validateCurrentAuth(user); err != nil {
 				return err
 			}
+			// Re-verify the attached media connection after registering this
+			// channel so a media detach or replacement that raced registration
+			// cannot open a media channel pinned to a dead mediaConnID. Assign
+			// openReject and return nil so OpenChannel returns plain
+			// CodeUnavailable without errWorkerUnreachable's header.
+			if channelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA && conn.MediaConn() != mediaConn {
+				openReject = connect.Errorf(connect.CodeUnavailable, "worker media stream disconnected before channel open")
+				return nil
+			}
 			openAttempted = true
 			resp, sendErr := s.pending.SendAndWait(ctx, conn, &leapmuxv1.ConnectResponse{
 				Payload: &leapmuxv1.ConnectResponse_ChannelOpen{
@@ -227,6 +259,7 @@ func (s *ChannelService) OpenChannel(
 						RelayWorkerId:    user.Credential.WorkerScopeID(),
 						HandshakePayload: req.GetHandshakePayload(),
 						MaxMessageSize:   uint64(s.channelMgr.MaxMessageSize()),
+						ChannelClass:     channelClass,
 					},
 				},
 			})

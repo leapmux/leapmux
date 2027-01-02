@@ -1,9 +1,9 @@
 ---
 title: "Probleme mit LeapMux Desktop beheben"
-description: "Hilfe, wenn Connect deaktiviert bleibt, der Startbildschirm einen Fehler zeigt, Agents mit dem Fenster beendet werden oder der Befehl leapmux fehlt."
+description: "Hilfe, wenn Launch deaktiviert bleibt, der Startbildschirm einen Fehler zeigt, Agents mit dem Fenster beendet werden oder der Befehl leapmux fehlt."
 type: docs
 weight: 1
-source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
+source_blob: 5fe56f0b9e9f20747d0274bd831f9844a883198d
 ---
 
 Diese Seite hilft, wenn LeapMux Desktop nicht startet, keine Verbindung herstellt oder Ihre Agents beendet. Führen Sie jede Prüfung auf dem Computer aus, auf dem das Problem auftritt.
@@ -12,13 +12,7 @@ Der **Startbildschirm** ist der erste Bildschirm von LeapMux Desktop, mit den Ka
 
 ## Der Startbildschirm verlangt den Festplattenvollzugriff (macOS) {#the-start-screen-asks-for-full-disk-access-macos}
 
-Der Startbildschirm zeigt die Karte **Full Disk Access required** (Festplattenvollzugriff erforderlich), und Sie können nicht auf **Connect** klicken.
-
-Im Solo-Modus führt LeapMux Desktop Ihre Agents auf diesem Mac aus und zeigt die Ordner Ihres Home-Verzeichnisses an. macOS sperrt einige dieser Ordner, bis Sie LeapMux Desktop den Zugriff gewähren.
-
-1. Klicken Sie auf der Karte auf **Open System Settings**. Die Seite für den Festplattenvollzugriff öffnet sich.
-2. Aktivieren Sie **LeapMux Desktop** in der Liste.
-3. Kehren Sie zu LeapMux Desktop zurück. Die App startet kurz darauf von selbst neu, und **Connect** funktioniert.
+Wenn **Launch** deaktiviert bleibt, gewähren Sie **LeapMux Desktop** den [Festplattenvollzugriff (Full Disk Access)](/docs/getting-started/operating-system-permissions/#full-disk-access). In der Anleitung erfahren Sie auch, wie Sie vorgehen, wenn Sie auf „Ordner auswählen“ (**Choose Folders**) geklickt haben. Fehlende Berechtigungen für Computer Use deaktivieren **Launch** nie.
 
 Für **Distributed** benötigen Sie diesen Zugriff nicht, weil Ihre Agents dann auf anderen Rechnern laufen. Die Ausnahme ist die Einstellung **Run local Worker on this device**, die ebenfalls Agents auf diesem Mac ausführt. Wenn der Zugriff fehlt, zeigt **Preferences → Desktop** eine Warnung mit der Schaltfläche **Open Settings**. Beenden Sie LeapMux Desktop, nachdem Sie den Zugriff gewährt haben, und öffnen Sie die App erneut.
 
@@ -35,7 +29,7 @@ leapmux daemon solo status
 Wählen Sie dann eine der beiden Möglichkeiten:
 
 - **Die laufende Instanz behalten.** Wählen Sie auf dem Startbildschirm **Distributed**, geben Sie `http://127.0.0.1:4327` ein, klicken Sie auf **Connect** und melden Sie sich an. Sie können diese Adresse auch in einem Webbrowser öffnen. Sie sehen dieselben Workspaces.
-- **LeapMux Desktop verwenden.** Dies beendet die Agents und Terminals der laufenden Instanz. Führen Sie diese beiden Befehle aus und klicken Sie dann erneut auf **Connect**:
+- **LeapMux Desktop verwenden.** Dies beendet die Agents und Terminals der laufenden Instanz. Führen Sie diese beiden Befehle aus und klicken Sie dann erneut auf **Solo**:
 
   ```sh
   leapmux down

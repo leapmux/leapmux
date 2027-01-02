@@ -60,6 +60,11 @@ export function lastingLaunchLocation(
 function draftLaunchLocation(draft: DraftTab): LaunchLocation {
   if (draft.mode === 'file')
     return { workerId: draft.origin.workerId ?? '', workingDir: draft.origin.workingDir ?? '' }
+  if (draft.mode === 'computer') {
+    const { workerId } = draft.forms.computer
+    // The form has no folder. The one that the launcher took over still applies on its own machine.
+    return { workerId, workingDir: workerId === draft.origin.workerId ? draft.origin.workingDir ?? '' : '' }
+  }
   const form = draft.forms[draft.mode]
   // A Scratch folder belongs to the agent that uses it.
   const isScratchFolder = 'directoryChoice' in form && form.directoryChoice === 'retained'

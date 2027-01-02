@@ -1,5 +1,6 @@
 import type { LocalBusyWork, LocalWorkerStatus, RelayReceiver, TunnelConfig } from './platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
+import type { RelayReadResponse } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import type { SetDevtoolsRequest } from '~/generated/proto/leapmux/v1/setup_pb'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -23,10 +24,11 @@ import {
   HeaderValuesSchema,
   ProxyHttpResponseSchema,
   RelayCloseSchema,
+  RelayReadBatchResponseSchema,
   RelayReadResponseSchema,
   TunnelBindFailureReason,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
-import { ChannelService, OpenChannelRequestSchema, OpenChannelResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
+import { ChannelClass, ChannelService, OpenChannelRequestSchema, OpenChannelResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { SetDevtoolsRequestSchema, SetDevtoolsResponseSchema, SetupCliCommandState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setElevationPrompter } from '~/lib/elevationPrompt'
@@ -59,13 +61,12 @@ function encodeProxyResponseEnvelope(response: {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
 
-function encodeRelayRead(
-  cursor: bigint,
-  item:
-    | { data: Uint8Array }
+type RelayReadItem
+  = | { data: Uint8Array }
     | { close: { code: number, reason: string, wasClean: boolean } }
-    | { channelOverflow: string },
-): ArrayBuffer {
+    | { channelOverflow: string }
+
+function relayRead(cursor: bigint, item: RelayReadItem) {
   const value = 'data' in item
     ? { case: 'data' as const, value: item.data }
     : 'close' in item
@@ -74,11 +75,16 @@ function encodeRelayRead(
           value: create(RelayCloseSchema, item.close),
         }
       : { case: 'channelOverflow' as const, value: item.channelOverflow }
-  const bytes = toBinary(RelayReadResponseSchema, create(RelayReadResponseSchema, {
-    cursor,
-    item: value,
-  }))
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+  return create(RelayReadResponseSchema, { cursor, item: value })
+}
+
+/** The bytes of `view` alone, in a buffer that holds nothing else. */
+function exactBuffer(view: Uint8Array): ArrayBuffer {
+  return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer
+}
+
+function encodeRelayRead(cursor: bigint, item: RelayReadItem): ArrayBuffer {
+  return exactBuffer(toBinary(RelayReadResponseSchema, relayRead(cursor, item)))
 }
 
 describe('desktopFetch', () => {
@@ -1520,7 +1526,7 @@ describe('channel relay bridge', () => {
       throw new Error(`unmocked Tauri command: ${cmd}`)
     })
 
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     const delivered: (ArrayBuffer | CloseEvent)[] = []
     socket.onmessage = event => delivered.push(event.data as ArrayBuffer)
     socket.onclose = event => delivered.push(event)
@@ -1551,7 +1557,7 @@ describe('channel relay bridge', () => {
       }
       throw new Error(`unmocked Tauri command: ${cmd}`)
     })
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     const opened = deferred<void>()
     const frame = deferred<ArrayBuffer>()
     socket.onopen = () => opened.resolve()
@@ -1604,7 +1610,7 @@ describe('channel relay bridge', () => {
     }))
   })
 
-  // Only the channel relay carries channels. A shed on the user-events relay is
+  // Only the control and media relays carry channels. A shed on the user-events relay is
   // a protocol error, and closes that relay like any other.
   it.each([false, true])('rejects overflow on the user-events relay with overflow callback present %s', async (hasCallback) => {
     mockIPC((cmd) => {
@@ -1653,12 +1659,107 @@ describe('channel relay bridge', () => {
     mockIPC((cmd) => {
       throw new Error(`IPC refused the command: ${cmd}`)
     })
-    const socket = new TauriRelayWebSocket()
+    const socket = new TauriRelayWebSocket(ChannelClass.CONTROL)
     const failed = deferred<void>()
     socket.onclose = () => failed.resolve()
     await failed.promise
 
     expect(socket.readyState).toBe(WebSocket.CLOSED)
+  })
+})
+
+describe('media relay bridge', () => {
+  /** One reply of read_media_relay_batch, which holds `items` in order. */
+  const batch = (...items: RelayReadResponse[]) => exactBuffer(toBinary(
+    RelayReadBatchResponseSchema,
+    create(RelayReadBatchResponseSchema, { items }),
+  ))
+  const data = (cursor: bigint, value: number) => relayRead(cursor, { data: new Uint8Array([value]) })
+
+  /**
+   * Open a media relay whose reads answer `replies` by their `afterCursor`. A read
+   * that has no reply waits forever.
+   */
+  async function openMedia(replies: Record<string, ArrayBuffer>, abandonAfter = Infinity) {
+    const commands: string[] = []
+    mockIPC((cmd, args) => {
+      if (cmd === 'open_media_relay') {
+        commands.push(cmd)
+        return null
+      }
+      if (cmd === 'read_media_relay_batch') {
+        const { afterCursor } = args as { afterCursor: string }
+        commands.push(`read ${afterCursor}`)
+        return replies[afterCursor] ?? new Promise(() => {})
+      }
+      throw new Error(`unmocked Tauri command: ${cmd}`)
+    })
+    const delivered: string[] = []
+    await platformBridge.openMediaRelay(7, {
+      isAbandoned: () => delivered.length >= abandonAfter,
+      onMessage: message => delivered.push(message instanceof ArrayBuffer
+        ? `data:${Array.from(new Uint8Array(message)).join(',')}`
+        : `close:${message.code}:${message.reason}`),
+      onChannelOverflow: channelId => delivered.push(`overflow:${channelId}`),
+    })
+    return { commands, delivered }
+  }
+
+  beforeEach(() => {
+    window.__TAURI_INTERNALS__ = {}
+  })
+
+  afterEach(() => {
+    clearMocks()
+    delete window.__TAURI_INTERNALS__
+  })
+
+  it('delivers the items of a batch in order, and acknowledges the whole batch with the next read', async () => {
+    const { commands, delivered } = await openMedia({
+      0: batch(data(1n, 1), relayRead(2n, { channelOverflow: 'ch-1' }), data(3n, 2)),
+      3: batch(data(4n, 3)),
+    })
+
+    await vi.waitFor(() => expect(commands).toEqual(['open_media_relay', 'read 0', 'read 3', 'read 4']))
+    expect(delivered).toEqual(['data:1', 'overflow:ch-1', 'data:2', 'data:3'])
+  })
+
+  it('stops at a close in the middle of a batch', async () => {
+    const { commands, delivered } = await openMedia({
+      0: batch(data(1n, 1), relayRead(2n, { close: { code: 1008, reason: 'forbidden', wasClean: true } }), data(3n, 2)),
+    })
+
+    await vi.waitFor(() => expect(delivered).toEqual(['data:1', 'close:1008:forbidden']))
+    await settle()
+    expect(delivered).toHaveLength(2)
+    expect(commands).toEqual(['open_media_relay', 'read 0'])
+  })
+
+  it('delivers nothing after its receiver abandons the relay inside a batch', async () => {
+    const { commands, delivered } = await openMedia({
+      0: batch(data(1n, 1), data(2n, 2)),
+    }, 1)
+
+    await vi.waitFor(() => expect(delivered).toEqual(['data:1']))
+    await settle()
+    expect(delivered).toEqual(['data:1'])
+    expect(commands).toEqual(['open_media_relay', 'read 0'])
+  })
+
+  it.each([
+    { name: 'a cursor that does not advance', reply: batch(data(1n, 1), data(1n, 2)), before: ['data:1'], reason: /cursor did not advance/ },
+    { name: 'an empty batch', reply: batch(), before: [], reason: /returned no items/ },
+    { name: 'an item without a value', reply: batch(create(RelayReadResponseSchema, { cursor: 1n })), before: [], reason: /returned no item$/ },
+  ])('closes the relay with 1006 for $name, and reads no more', async ({ reply, before, reason }) => {
+    const { commands, delivered } = await openMedia({ 0: reply })
+
+    await vi.waitFor(() => expect(delivered).toHaveLength(before.length + 1))
+    expect(delivered.slice(0, -1)).toEqual(before)
+    expect(delivered.at(-1)).toMatch(/^close:1006:/)
+    expect(delivered.at(-1)).toMatch(reason)
+    await settle()
+    expect(delivered).toHaveLength(before.length + 1)
+    expect(commands).toEqual(['open_media_relay', 'read 0'])
   })
 })
 
@@ -2315,6 +2416,7 @@ describe('platformBridge beginSwitchMode and switch-mode coordination', () => {
               totalCount: 2,
             },
           ],
+          computers: [],
           sideChats: [],
         },
       },
@@ -2323,7 +2425,7 @@ describe('platformBridge beginSwitchMode and switch-mode coordination', () => {
       {
         kind: 'confirm',
         promptId: 10,
-        busyWork: { agents: [], terminals: [], sideChats: [] },
+        busyWork: { agents: [], terminals: [], computers: [], sideChats: [] },
       },
       null,
       'invalid',
@@ -2357,6 +2459,7 @@ describe('platformBridge beginSwitchMode and switch-mode coordination', () => {
             totalCount: 2,
           },
         ],
+        computers: [],
         sideChats: [],
       },
     })
@@ -2548,7 +2651,7 @@ describe('platformBridge resolveQuitConfirmation', () => {
 })
 
 describe('isLocalBusyWorkEmpty', () => {
-  const none: LocalBusyWork = { agents: [], terminals: [], sideChats: [] }
+  const none: LocalBusyWork = { agents: [], terminals: [], computers: [], sideChats: [] }
 
   it.each<[string, Partial<LocalBusyWork>, boolean]>([
     ['nothing', {}, true],
@@ -2557,6 +2660,9 @@ describe('isLocalBusyWorkEmpty', () => {
     ] }, false],
     ['a terminal', { terminals: [
       { tabId: 'term-1', title: 'Dev server', processes: [], totalCount: 1 },
+    ] }, false],
+    ['a recording', { computers: [
+      { tabId: 'screen', title: 'Workstation', recording: true, applications: false },
     ] }, false],
     ['a side chat', { sideChats: [
       { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
@@ -2573,6 +2679,7 @@ describe('parseQuitConfirmEvent', () => {
       busyWork: {
         agents: [],
         terminals: [],
+        computers: [],
         sideChats: [
           null,
           { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
@@ -2584,6 +2691,7 @@ describe('parseQuitConfirmEvent', () => {
       busyWork: {
         agents: [],
         terminals: [],
+        computers: [],
         sideChats: [
           { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
           { chatId: '', title: '' },
@@ -2602,6 +2710,7 @@ describe('parseQuitConfirmEvent', () => {
           { tabId: 'a1' },
         ],
         terminals: [],
+        computers: [],
         sideChats: [],
       },
     })).toBeNull()
@@ -2612,6 +2721,7 @@ describe('parseQuitConfirmEvent', () => {
           { tabId: 'a1' },
         ],
         terminals: [],
+        computers: [],
         sideChats: [],
       },
     })).toBeNull()
@@ -2622,6 +2732,7 @@ describe('parseQuitConfirmEvent', () => {
           { tabId: 'a1' },
         ],
         terminals: [],
+        computers: [],
         sideChats: [],
       },
     })).toBeNull()
@@ -2638,13 +2749,14 @@ describe('parseQuitConfirmEvent', () => {
     })).toBeNull()
     expect(parseQuitConfirmEvent({
       promptId: 1,
-      busyWork: { agents: [], terminals: [], sideChats: [] },
+      busyWork: { agents: [], terminals: [], computers: [], sideChats: [] },
     })).toBeNull()
     expect(parseQuitConfirmEvent({
       promptId: 1,
       busyWork: {
         agents: [null, 'bad'],
         terminals: [null],
+        computers: [],
         sideChats: [],
       },
     })).toBeNull()
@@ -2674,6 +2786,7 @@ describe('parseQuitConfirmEvent', () => {
             totalCount: 'bad',
           },
         ],
+        computers: [],
         sideChats: [],
       },
     })).toEqual({
@@ -2698,6 +2811,7 @@ describe('parseQuitConfirmEvent', () => {
             totalCount: 2,
           },
         ],
+        computers: [],
         sideChats: [],
       },
     })
@@ -3201,6 +3315,7 @@ describe('desktop local worker', () => {
               totalCount: 1,
             },
           ],
+          computers: [],
           sideChats: [],
         }
       }
@@ -3267,6 +3382,7 @@ describe('desktop local worker', () => {
             totalCount: 1,
           },
         ],
+        computers: [],
         sideChats: [],
       })
 
@@ -4481,11 +4597,12 @@ describe('platformBridge getRelaySeqFloors', () => {
     mockWindows('main')
     mockIPC((cmd) => {
       if (cmd === 'get_relay_seq_floors')
-        return { channel: 40960, userEvents: 12288 }
+        return { channel: 40960, media: 8192, userEvents: 12288 }
       return null
     })
     await expect(platformBridge.getRelaySeqFloors()).resolves.toEqual({
       channel: 40960,
+      media: 8192,
       userEvents: 12288,
     })
   })
@@ -4494,11 +4611,12 @@ describe('platformBridge getRelaySeqFloors', () => {
     mockWindows('main')
     mockIPC((cmd) => {
       if (cmd === 'get_relay_seq_floors')
-        return { channel: -5, userEvents: 'bad' }
+        return { channel: -5, media: -1, userEvents: 'bad' }
       return null
     })
     await expect(platformBridge.getRelaySeqFloors()).resolves.toEqual({
       channel: 0,
+      media: 0,
       userEvents: 0,
     })
 

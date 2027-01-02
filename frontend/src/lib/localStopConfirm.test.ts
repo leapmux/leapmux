@@ -23,7 +23,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
   }
 })
 
-const emptyWork: LocalBusyWork = { agents: [], terminals: [], sideChats: [] }
+const emptyWork: LocalBusyWork = { agents: [], terminals: [], computers: [], sideChats: [] }
 const busyWork: LocalBusyWork = {
   agents: [
     {
@@ -34,6 +34,7 @@ const busyWork: LocalBusyWork = {
     },
   ],
   terminals: [],
+  computers: [],
   sideChats: [],
 }
 

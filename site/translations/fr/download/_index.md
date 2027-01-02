@@ -4,12 +4,12 @@ description: "Téléchargez LeapMux Desktop pour macOS, Windows ou Linux, ou ins
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
+source_blob: 6ffc0b31fc077c673e4837e19825ae884882a39f
 ---
 
 ## Installer depuis une archive {#install-from-an-archive}
 
-Une archive contient la commande `leapmux` pour un seul système. Utilisez-la sous Windows, ou lorsque vous ne pouvez pas utiliser le script d’installation. Téléchargez le fichier correspondant à votre système dans la liste ci-dessus. Dans les commandes ci-dessous, remplacez `<version>`, `<os>` et `<arch>` par les parties correspondantes du nom du fichier.
+Une archive contient la commande `leapmux` pour un seul système. Les archives pour Linux et Windows contiennent aussi `leapmux-computer-use`, dont les onglets Computer ont besoin. Conservez les deux programmes dans le même dossier. Utilisez une archive sous Windows, ou lorsque vous ne pouvez pas utiliser le script d’installation. Téléchargez le fichier correspondant à votre système dans la liste ci-dessus. Dans les commandes ci-dessous, remplacez `<version>`, `<os>` et `<arch>` par les parties correspondantes du nom du fichier.
 
 {{< tabs >}}
 {{< tab name="macOS et Linux" selected=true >}}

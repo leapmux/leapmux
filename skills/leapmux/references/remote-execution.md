@@ -52,6 +52,7 @@ The first path is the source, and the second one is the exact destination. The r
 - **A missing parent directory:** pass `--mkdir`.
 - **Links and special files:** the command refuses them.
 - **Limits:** at most 2 GiB and 100,000 entries for each transfer. Both machines need free space for a temporary copy.
+- **Progress:** a transfer that takes longer than a few seconds prints progress on stderr (a live line in a terminal, or one line every 10 seconds otherwise). Pass `-q` to suppress it.
 - **A dry run** can read the whole source, and also a pipe, to measure it.
 
 Prefer a destination path to `> file`, because your shell empties the file before the command starts. When the command ends without a result, look at the destination before you copy again.

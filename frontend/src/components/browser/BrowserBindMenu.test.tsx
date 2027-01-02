@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { BrowserDevServerSchema } from '~/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { fakeAgentDirectory } from '~/test-support/agentDirectory'
 import { deferred, flush } from '~/test-support/async'
 import { BrowserBindMenu, browserBindSuggestions, groupAgentsByBranch, servingAgent } from './BrowserBindMenu'
 
@@ -28,14 +29,11 @@ const API = agent('a2', 'api', 'main', AgentProvider.CODEX)
 const DOCS = agent('a3', 'docs', 'fix-auth')
 
 function directory(agents: readonly AgentTab[], overrides: Partial<BrowserAgentDirectory> = {}): BrowserAgentDirectory {
-  return {
+  return fakeAgentDirectory({
     agents: () => agents,
     branchOf: a => ({ key: a.workingDir ?? '', label: a.workingDir ?? '(no branch)' }),
-    isWorking: () => false,
-    canSteer: () => false,
-    openAgentOnBranch: vi.fn(async () => undefined),
     ...overrides,
-  }
+  })
 }
 
 describe('browserBindSuggestions', () => {

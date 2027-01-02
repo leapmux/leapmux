@@ -3,7 +3,7 @@ title: "Einen Tab öffnen"
 description: "Öffnen Sie einen Agent, ein Terminal oder eine Webseite in einem neuen Tab: Launcher verwenden, Ordner wählen, Tabs unterordnen und Entwürfe wiederfinden."
 type: docs
 weight: 2
-source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
+source_blob: fcc2025d52131ba8e489304317a1402f22fd2257
 ---
 
 Ein neuer Agent, ein neues Terminal oder eine neue Webseite startet in einem eigenen Tab. Diese Seite zeigt, wie Sie einen Tab öffnen, in welchem Ordner er startet und wie Sie einen Hilfs-Tab unter seinem übergeordneten Tab einordnen.
@@ -12,13 +12,13 @@ Wie Sie einen geöffneten Tab schließen, wieder öffnen oder verschieben, besch
 
 ## Den Launcher verwenden {#use-the-launcher}
 
-1. Klicken Sie in der Tab-Leiste einer Kachel auf **New Agent**, **New Terminal** oder **New Browser**. Der **Launcher** öffnet sich in der Kachel. Der Launcher ist das Formular, mit dem Sie einen Tab starten.
+1. Klicken Sie in der Tab-Leiste einer Kachel auf **New Agent**, **New Terminal**, **New Browser** oder **New Computer**. Der **Launcher** öffnet sich in der Kachel. Der Launcher ist das Formular, mit dem Sie einen Tab starten.
 2. Füllen Sie das Formular aus.
 3. Klicken Sie auf die Schaltfläche des Formulars, zum Beispiel **Open Terminal**. Der neue Tab ersetzt das Formular.
 
 In der manuellen Reihenfolge folgt ein neuer Tab direkt auf den Tab, aus dem Sie ihn geöffnet haben, wenn beide nicht angeheftet sind und zur selben Liste gehören. Andernfalls steht er am Ende seiner Liste. Eine [automatische Sortierung](/docs/workspace/workspaces/#arrange-the-rows) kann ihn an einer anderen Stelle einordnen.
 
-Eine schmale Kachel und ein Smartphone haben anstelle der drei Schaltflächen eine einzige Schaltfläche **+**. Klicken Sie darauf und wählen Sie im Launcher **Agent**, **Terminal** oder **Browser**.
+Eine schmale Kachel und ein Smartphone haben anstelle der vier Schaltflächen eine einzige Schaltfläche **+**. Klicken Sie darauf und wählen Sie im Launcher **Agent**, **Terminal**, **Browser** oder **Computer**.
 
 {{< screenshot src="tab-bar-more-menu" alt="Schmale Kachel mit einer Schaltfläche + und einem geöffneten Menü, das Agents, Terminals mit drei Shells, Browser, Side Chats, Reopen Closed Tab und zwei Optionen unter Advanced auflistet" caption="Eine schmale Kachel zeigt die Schaltfläche + und das geöffnete Pfeilmenü." >}}
 

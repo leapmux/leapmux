@@ -425,7 +425,8 @@ func tabIdentEntityIDs(tabType leapmuxv1.TabType, tabID string) (agentID, termin
 		leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
 		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
 		leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
-		leapmuxv1.TabType_TAB_TYPE_SEARCH:
+		leapmuxv1.TabType_TAB_TYPE_SEARCH,
+		leapmuxv1.TabType_TAB_TYPE_COMPUTER:
 	}
 	return "", ""
 }
@@ -835,23 +836,14 @@ func (b *PrivateEventsBus) PublishSideChatChanged(owner userid.UserID, chatID, w
 	})
 }
 
-// PublishTabPayloadRegistered publishes the payload of a tab. details describes
-// the revision of an ARTIFACT payload, and groupDetails the group of an
-// ARTIFACT_GROUP payload. Each one is nil for every other payload.
-func (b *PrivateEventsBus) PublishTabPayloadRegistered(owner userid.UserID, tabID string, payload *leapmuxv1.TabPayload, details *leapmuxv1.ArtifactTabDetails, groupDetails *leapmuxv1.ArtifactGroupTabDetails) {
-	b.PublishState(owner, tabPayloadRegisteredUpdate(tabID, payload, details, groupDetails))
+// PublishTabPayloadRegistered publishes the payload of a tab, with what labels the tab.
+func (b *PrivateEventsBus) PublishTabPayloadRegistered(owner userid.UserID, tabID string, payload *leapmuxv1.TabPayload, details tabViewerDetails) {
+	b.PublishState(owner, tabPayloadRegisteredUpdate(tabID, payload, details))
 }
 
-func tabPayloadRegisteredUpdate(tabID string, payload *leapmuxv1.TabPayload, details *leapmuxv1.ArtifactTabDetails, groupDetails *leapmuxv1.ArtifactGroupTabDetails) *leapmuxv1.WorkerStateUpdate {
+func tabPayloadRegisteredUpdate(tabID string, payload *leapmuxv1.TabPayload, details tabViewerDetails) *leapmuxv1.WorkerStateUpdate {
 	return &leapmuxv1.WorkerStateUpdate{
-		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
-			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
-				TabId:                tabID,
-				Payload:              payload,
-				ArtifactDetails:      details,
-				ArtifactGroupDetails: groupDetails,
-			},
-		},
+		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{TabPayloadRegistered: details.registered(tabID, payload)},
 	}
 }
 

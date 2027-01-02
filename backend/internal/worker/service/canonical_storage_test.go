@@ -45,6 +45,11 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	zone := time.FixedZone("UTC+9", 9*60*60)
 	now := time.Now().In(zone)
 
+	require.NoError(t, queries.UpsertComputerWaylandRestoreToken(ctx, gendb.UpsertComputerWaylandRestoreTokenParams{
+		WaylandRestoreToken: "fixture",
+		UpdatedAt:           sqltime.NewSQLiteTime(now),
+	}))
+
 	require.NoError(t, queries.InsertScratchFolder(ctx, gendb.InsertScratchFolderParams{OwnerUserID: "owner", ScratchID: "folder", IdentityJson: `{"directory":{"Volume":1,"FileIndex":7}}`}))
 	// agents: created_at DEFAULT + closed_at via CloseAgent's strftime.
 	require.NoError(t, queries.CreateAgent(ctx, gendb.CreateAgentParams{

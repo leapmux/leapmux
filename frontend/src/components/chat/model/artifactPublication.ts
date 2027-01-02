@@ -8,14 +8,24 @@ import {
   MAX_ARTIFACT_SUMMARY_CHARS,
   MAX_ARTIFACT_TITLE_CHARS,
 } from '~/generated/contracts/artifacts'
-import { ArtifactBrowserCaptureKind, ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
+import {
+  ArtifactBrowserCaptureKind,
+  ArtifactComputerCaptureKind,
+  ArtifactKind,
+} from '~/generated/proto/leapmux/v1/artifact_pb'
 import { isObject } from '~/lib/jsonPick'
 
-const kinds = new Map<string, ArtifactKind>()
-for (const [name, kind] of Object.entries(ArtifactKind)) {
-  if (typeof kind === 'number' && kind !== ArtifactKind.UNSPECIFIED)
-    kinds.set(name.toLowerCase(), kind)
+/** The number of each value of an enum by its token, which is the name in lower case. `UNSPECIFIED` has none. */
+function enumTokens<E extends number>(values: Record<string, string | E>): ReadonlyMap<string, E> {
+  const tokens = new Map<string, E>()
+  for (const [name, value] of Object.entries(values)) {
+    if (typeof value === 'number' && name !== 'UNSPECIFIED')
+      tokens.set(name.toLowerCase(), value)
+  }
+  return tokens
 }
+
+const kinds = enumTokens<ArtifactKind>(ArtifactKind)
 
 /** The kind that a token of a Worker envelope states, such as "image". */
 export function artifactKindFromToken(token: unknown): ArtifactKind | undefined {
@@ -30,12 +40,10 @@ export function isArtifactIdentifier(value: unknown): value is string {
 }
 
 export type ArtifactBrowserCaptureKindToken = Lowercase<Exclude<keyof typeof ArtifactBrowserCaptureKind, 'UNSPECIFIED'>>
+export type ArtifactComputerCaptureKindToken = Lowercase<Exclude<keyof typeof ArtifactComputerCaptureKind, 'UNSPECIFIED'>>
 
-const BROWSER_CAPTURE_KINDS = new Set<ArtifactBrowserCaptureKindToken>()
-for (const [name, kind] of Object.entries(ArtifactBrowserCaptureKind)) {
-  if (typeof kind === 'number' && kind !== ArtifactBrowserCaptureKind.UNSPECIFIED)
-    BROWSER_CAPTURE_KINDS.add(name.toLowerCase() as ArtifactBrowserCaptureKindToken)
-}
+const BROWSER_CAPTURE_KINDS = enumTokens<ArtifactBrowserCaptureKind>(ArtifactBrowserCaptureKind)
+const COMPUTER_CAPTURE_KINDS = enumTokens<ArtifactComputerCaptureKind>(ArtifactComputerCaptureKind)
 
 export interface ArtifactPublicationBrowserProvenance {
   kind: 'browser'
@@ -50,6 +58,23 @@ export interface ArtifactPublicationBrowserProvenance {
   capturedAtUnixMs: number
 }
 
+export interface ArtifactPublicationComputerProvenance {
+  kind: 'computer'
+  captureKind: ArtifactComputerCaptureKindToken
+  tabId: string
+  displayId: string
+  appName: string
+  windowTitle: string
+  elementLabel: string
+  capturedAtUnixMs: number
+  imageWidth: number
+  imageHeight: number
+}
+
+export type ArtifactPublicationProvenance
+  = | ArtifactPublicationBrowserProvenance
+    | ArtifactPublicationComputerProvenance
+
 export interface ArtifactPublicationRow {
   kind: 'artifactPublication'
   artifactId: string
@@ -62,7 +87,7 @@ export interface ArtifactPublicationRow {
   mediaType: string
   fileName: string
   sourceSize: number
-  provenance?: ArtifactPublicationBrowserProvenance | undefined
+  provenance?: ArtifactPublicationProvenance | undefined
 }
 
 function isValidSanitizedUrl(raw: string): boolean {
@@ -109,7 +134,7 @@ function readBrowserProvenance(raw: unknown): ArtifactPublicationBrowserProvenan
     return undefined
   if (raw.kind !== 'browser')
     return undefined
-  if (typeof raw.captureKind !== 'string' || !BROWSER_CAPTURE_KINDS.has(raw.captureKind as ArtifactBrowserCaptureKindToken))
+  if (typeof raw.captureKind !== 'string' || !BROWSER_CAPTURE_KINDS.has(raw.captureKind))
     return undefined
   const tabId = readOptionalCappedString(raw.tabId, MAX_ARTIFACT_PROVENANCE_TAB_ID_CHARS)
   const pageId = readOptionalCappedString(raw.pageId, MAX_ARTIFACT_PROVENANCE_PAGE_ID_CHARS)
@@ -138,6 +163,39 @@ function readBrowserProvenance(raw: unknown): ArtifactPublicationBrowserProvenan
   }
 }
 
+function readComputerProvenance(raw: unknown): ArtifactPublicationComputerProvenance | undefined {
+  if (!isObject(raw))
+    return undefined
+  if (raw.kind !== 'computer')
+    return undefined
+  if (typeof raw.captureKind !== 'string' || !COMPUTER_CAPTURE_KINDS.has(raw.captureKind))
+    return undefined
+  const tabId = readOptionalCappedString(raw.tabId, MAX_ARTIFACT_PROVENANCE_TAB_ID_CHARS)
+  const displayId = readOptionalCappedString(raw.displayId, MAX_ARTIFACT_PROVENANCE_PAGE_ID_CHARS)
+  const appName = readOptionalCappedString(raw.appName, MAX_ARTIFACT_PROVENANCE_PAGE_TITLE_CHARS)
+  const windowTitle = readOptionalCappedString(raw.windowTitle, MAX_ARTIFACT_PROVENANCE_PAGE_TITLE_CHARS)
+  const elementLabel = readOptionalCappedString(raw.elementLabel, MAX_ARTIFACT_PROVENANCE_ELEMENT_LABEL_CHARS)
+  const capturedAtUnixMs = readOptionalNonNegativeInt(raw.capturedAtUnixMs)
+  const imageWidth = readOptionalNonNegativeInt(raw.imageWidth)
+  const imageHeight = readOptionalNonNegativeInt(raw.imageHeight)
+  if (tabId === undefined || displayId === undefined || appName === undefined || windowTitle === undefined
+    || elementLabel === undefined || capturedAtUnixMs === undefined || imageWidth === undefined || imageHeight === undefined) {
+    return undefined
+  }
+  return {
+    kind: 'computer',
+    captureKind: raw.captureKind as ArtifactComputerCaptureKindToken,
+    tabId,
+    displayId,
+    appName,
+    windowTitle,
+    elementLabel,
+    capturedAtUnixMs,
+    imageWidth,
+    imageHeight,
+  }
+}
+
 export function readArtifactPublication(value: unknown): ArtifactPublicationRow | undefined {
   if (!isObject(value) || !isObject(value.artifactPublication))
     return undefined
@@ -155,9 +213,11 @@ export function readArtifactPublication(value: unknown): ArtifactPublicationRow 
     || typeof sourceSize !== 'number' || sourceSize < 1 || sourceSize > MAX_ARTIFACT_SOURCE_BYTES || !Number.isSafeInteger(sourceSize)) {
     return undefined
   }
-  let parsedProvenance: ArtifactPublicationBrowserProvenance | undefined
+  let parsedProvenance: ArtifactPublicationProvenance | undefined
   if (provenance !== undefined) {
-    parsedProvenance = readBrowserProvenance(provenance)
+    parsedProvenance = isObject(provenance) && provenance.kind === 'computer'
+      ? readComputerProvenance(provenance)
+      : readBrowserProvenance(provenance)
     if (parsedProvenance === undefined)
       return undefined
   }

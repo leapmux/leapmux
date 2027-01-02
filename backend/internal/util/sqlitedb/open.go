@@ -3,6 +3,7 @@ package sqlitedb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -49,9 +50,9 @@ func Open(path string, cfg Config) (*sql.DB, error) {
 	}
 
 	// Force a connection to ensure the file is created before chmod.
-	if err := db.Ping(); err != nil {
+	if err := connectFirst(db, path); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("ping database: %w", err)
+		return nil, err
 	}
 
 	// Restrict file permissions to owner-only (0600).
@@ -62,6 +63,22 @@ func Open(path string, cfg Config) (*sql.DB, error) {
 	}
 
 	return db, nil
+}
+
+// connectFirst opens the first connection of db, which creates the file and changes it to
+// the WAL mode. Like the other lock waits of Open, this one has no practical limit.
+func connectFirst(db *sql.DB, path string) (err error) {
+	if path != ":memory:" {
+		release, lockErr := lockSetup(context.Background(), path)
+		if lockErr != nil {
+			return lockErr
+		}
+		defer func() { err = errors.Join(err, release()) }()
+	}
+	if err := db.Ping(); err != nil {
+		return fmt.Errorf("ping database: %w", err)
+	}
+	return nil
 }
 
 // readOnlyBusyTimeoutMs is how long a read-only connection waits for a lock.

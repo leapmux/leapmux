@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: 4a317fad0aa19db18c8896a0ec578f22e352d60f
+source_blob: 6da092cef73bb9a96b2b786ccc8c9face27373f1
 ---
 
 請在下列其中一個表格中找到您看到的情況，並執行旁邊列出的檢查。接著按一下該情況，即可開啟對應的解決方法。這些檢查都不會變更您的環境。
@@ -69,7 +69,7 @@ LeapMux 有 3 個元件，可以分別在 3 台不同的電腦上執行。只有
 | 看到的情況 | 優先檢查 |
 | --- | --- |
 | [應用程式無法開啟](/docs/troubleshooting/desktop-app/#leapmux-desktop-does-not-open) | 在 macOS 與 Linux 上，從終端機啟動應用程式，並查看其輸出。 |
-| [**Connect** 無法使用，且應用程式要求「完全取用磁碟」（Full Disk Access）權限](/docs/troubleshooting/desktop-app/#the-start-screen-asks-for-full-disk-access-macos) | 開啟「系統設定」→「隱私權與安全性」→「完全取用磁碟」（System Settings → Privacy & Security → Full Disk Access）。LeapMux Desktop 是否已啟用？ |
+| [**Launch** 無法使用，且應用程式要求「完全取用磁碟」（Full Disk Access）權限](/docs/getting-started/operating-system-permissions/#full-disk-access) | 開啟「系統設定」→「隱私權與安全性」→「完全取用磁碟」（System Settings → Privacy & Security → Full Disk Access）。LeapMux Desktop 是否已啟用？ |
 | [「the data directory is in use by another instance」](/docs/troubleshooting/desktop-app/#the-start-screen-says-the-data-directory-is-in-use-by-another-instance) | `leapmux daemon solo status` |
 | [「cannot reach Hub」](/docs/troubleshooting/desktop-app/#the-start-screen-says-cannot-reach-hub) | 在網頁瀏覽器中開啟相同的位址。 |
 | [應用程式開啟時連線至錯誤的 Hub](/docs/troubleshooting/desktop-app/#the-app-opens-in-the-wrong-mode-or-with-the-wrong-hub) | 在登入頁面上，查看「Hub:」後面的位址。 |

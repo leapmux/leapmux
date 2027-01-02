@@ -3,10 +3,11 @@ import type { ParentComponent } from 'solid-js'
 import type { BrowserAgentDirectory } from './BrowserBindMenu'
 import type { BrowserPaneProps } from './BrowserPane'
 import type { ToastAction } from '~/components/common/Toast'
-import type { BrowserEvent, BrowserInputEvent, BrowserPickSchema, SetBrowserPickerRequestSchema, WatchBrowserRequestSchema } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserEvent, BrowserInputEvent, BrowserPickSchema, SetBrowserPickerRequestSchema, WatchBrowserRequest, WatchBrowserRequestSchema } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import type { FakeStreamChannel } from '~/test-support/channelStreamFake'
-import { create } from '@bufbuild/protobuf'
+import type { FakeMediaRuntimeOptions, OffscreenDecoderFixture } from '~/test-support/mediaMocks'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -17,15 +18,18 @@ import { AgentActivityState, AgentInputKind, AgentProvider } from '~/generated/p
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { BrowserController, BrowserDialogKind, BrowserEventSchema, BrowserHistoryStep, BrowserReadField, BrowserRecordOperation, BrowserRectSchema, BrowserSessionStatus, BrowserStateSchema, BrowserWindowOperation, WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { MediaCodec, MediaPacketSchema, MediaRecordingFormat, MediaRecordingPageSchema } from '~/generated/proto/leapmux/v1/media_pb'
 import { setStorageAccount, setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { WORKER_STREAM_RECONNECT_BACKOFF } from '~/lib/workerPrivateEvents'
 import { focusBrowserPane, getBrowserPaneForElement, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
+import { fakeAgentDirectory } from '~/test-support/agentDirectory'
 import { deferred, flush, settle } from '~/test-support/async'
 import { installBrowserCanvasStubs } from '~/test-support/browserCanvas'
 import { fakeStreamChannel } from '~/test-support/channelStreamFake'
+import { ANNEX_B_START_CODE, inProcessDecoderClientModule, installOffscreenDecoder } from '~/test-support/mediaMocks'
 import { sideChatsFixture } from '~/test-support/sideChats'
 
 type WatchBrowserChannel = FakeStreamChannel<typeof WatchBrowserRequestSchema, typeof BrowserEventSchema>
@@ -45,6 +49,7 @@ function testChannel(): WatchBrowserChannel {
 // query keeps a test's answer for its own query.
 const inspectAnswers = vi.hoisted(() => new Map<string, unknown>())
 const rpc = vi.hoisted(() => ({
+  openMedia: vi.fn(),
   actOnBrowser: vi.fn(async () => ({})),
   setBrowserControl: vi.fn(async () => ({})),
   sendBrowserInput: vi.fn(async () => ({})),
@@ -52,7 +57,7 @@ const rpc = vi.hoisted(() => ({
     inspectAnswers.get(request.query.case) ?? {
       result: { case: undefined },
     }),
-  readBrowserRecording: vi.fn(async () => ({ frames: [], end: true, nextIndex: 0 })),
+  readBrowserRecording: vi.fn(async () => create(MediaRecordingPageSchema, { format: MediaRecordingFormat.MJPEG, stillsEnd: true })),
   getWorkerSystemInfo: vi.fn(async () => ({
     name: 'w',
     os: 'linux',
@@ -72,12 +77,27 @@ const rpc = vi.hoisted(() => ({
   steerQueuedAgentInput: vi.fn(),
   publishArtifact: vi.fn(),
   listArtifacts: vi.fn(async () => ({ entries: [], nextCursor: '' })),
+  registerMediaStream: vi.fn<(channelId: string, correlationId: number, kind: string, streamEpoch: number, port: MessagePort) => void>(),
+  unregisterMediaStream: vi.fn(),
+}))
+
+vi.mock('~/lib/media/mediaDecoderClient', async importOriginal => inProcessDecoderClientModule(await importOriginal()))
+
+vi.mock('~/lib/media/codecProbe', () => ({
+  probeMediaCodecs: async () => ({ videoCodecs: [MediaCodec.H264, MediaCodec.JPEG], audioCodecs: [] }),
 }))
 
 vi.mock('~/api/workerRpc', () => ({
   channelManager: {
     getOrOpenChannel: (workerId: string) => testChannel().channel.getOrOpenChannel(workerId),
+    getOrOpenMediaChannel: (workerId: string) => {
+      rpc.openMedia(workerId)
+      return testChannel().channel.getOrOpenChannel(workerId)
+    },
     stream: (...args: Parameters<WatchBrowserChannel['channel']['stream']>) => testChannel().channel.stream(...args),
+    fatalCloseInfo: () => null,
+    registerMediaStream: rpc.registerMediaStream,
+    unregisterMediaStream: rpc.unregisterMediaStream,
   },
   workerArtifact: {
     publishArtifact: rpc.publishArtifact,
@@ -193,14 +213,7 @@ const TERMINAL: Tab = {
 }
 
 function directory(overrides: Partial<BrowserAgentDirectory> = {}): BrowserAgentDirectory {
-  return {
-    agents: () => [OWNER, OTHER],
-    branchOf: () => ({ key: 'main', label: 'main' }),
-    isWorking: () => false,
-    canSteer: () => false,
-    openAgentOnBranch: vi.fn(async () => undefined),
-    ...overrides,
-  }
+  return fakeAgentDirectory({ agents: () => [OWNER, OTHER], ...overrides })
 }
 
 function stateEvent(state: BrowserStateInit): BrowserEvent {
@@ -228,9 +241,18 @@ function frameEvent(seq: bigint): BrowserEvent {
     event: {
       case: 'frame',
       value: {
-        seq,
         pageId: 'p1',
-        jpeg: new Uint8Array([0xFF, 0xD8]),
+        packet: {
+          packet: {
+            case: 'video',
+            value: {
+              seq,
+              codec: MediaCodec.JPEG,
+              keyframe: true,
+              data: new Uint8Array([0xFF, 0xD8]),
+            },
+          },
+        },
         deviceWidth: 1280,
         deviceHeight: 800,
         pageScaleFactor: 1,
@@ -333,6 +355,120 @@ async function openedPane(state: BrowserStateInit, overrides: Partial<BrowserPan
 }
 
 describe('BrowserPane', () => {
+  describe('with a decoder worker', () => {
+    let decoder: OffscreenDecoderFixture | undefined
+
+    afterEach(() => {
+      for (const call of rpc.registerMediaStream.mock.calls)
+        call[4].close()
+      decoder?.restore()
+      decoder = undefined
+    })
+
+    /** Open the pane with a page that takes typing, and give the media port of the open stream. */
+    async function openedOffscreenPane(options: FakeMediaRuntimeOptions = {}) {
+      decoder = installOffscreenDecoder(options)
+      await openedPane({ controller: BrowserController.USER })
+      return decoder
+    }
+
+    function postVideo(seq: bigint, codec: MediaCodec) {
+      const [, , , streamEpoch, port] = rpc.registerMediaStream.mock.lastCall!
+      port.postMessage({
+        type: 'packet',
+        streamEpoch,
+        packetBytes: toBinary(MediaPacketSchema, create(MediaPacketSchema, {
+          packet: { case: 'video', value: { seq, codec, keyframe: true, data: Uint8Array.of(...ANNEX_B_START_CODE, 0x65) } },
+        })),
+      })
+    }
+
+    /** Type two keys, of which the second one waits for the answer to the first. */
+    function typeWithAPendingBatch() {
+      const first = deferred<unknown>()
+      rpc.sendBrowserInput.mockReturnValueOnce(first.promise as never)
+      const keyboard = screen.getByTestId('browser-keyboard')
+      return {
+        type: async () => {
+          fireEvent.keyDown(keyboard, { key: 'a', code: 'KeyA' })
+          await waitFor(() => expect(rpc.sendBrowserInput).toHaveBeenCalledOnce())
+          fireEvent.keyDown(keyboard, { key: 'b', code: 'KeyB' })
+        },
+        answer: () => first.resolve({}),
+      }
+    }
+
+    it('recovers from a stream that it cannot decode without a new stream or the loss of typed input', async () => {
+      await openedOffscreenPane({ failsCodec: codec => codec.startsWith('avc1') })
+      const stream = channel.last()
+      const requests = () => (stream.send.mock.calls as unknown as Array<[WatchBrowserRequest]>)
+        .map(([request]) => request)
+        .filter(request => request.feedback?.requestKeyframe)
+      expect(stream.request.config?.supportedCodecs).toEqual([MediaCodec.H264, MediaCodec.JPEG])
+      const typing = typeWithAPendingBatch()
+      await typing.type()
+
+      postVideo(1n, MediaCodec.H264)
+      await waitFor(() => expect(requests()).toHaveLength(1))
+      expect(requests()[0]!.config).toBeUndefined()
+      postVideo(2n, MediaCodec.H264)
+      await waitFor(() => expect(requests()).toHaveLength(2))
+      expect(requests()[1]!.config?.supportedCodecs).toEqual([MediaCodec.JPEG])
+
+      typing.answer()
+      await waitFor(() => expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(2))
+      expect(channel.streams).toHaveLength(1)
+      expect(stream.cancel).not.toHaveBeenCalled()
+    })
+
+    it('keeps the first picture of a restarted browser that the worker drew before the page learned of the restart', async () => {
+      decoder = installOffscreenDecoder()
+      await openedPane({ restartId: 'first' })
+      const { ctx } = decoder.canvases[0]!
+      const viewport = screen.getByTestId('browser-viewport')
+      postVideo(1n, MediaCodec.JPEG)
+      channel.last().message(frameEvent(1n))
+      await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+
+      postVideo(2n, MediaCodec.JPEG)
+      await waitFor(() => expect(ctx.drawCalls).toHaveLength(2))
+      const cleared = ctx.clearCalls.length
+      channel.last().message(stateEvent({ restartId: 'second' }))
+      expect(viewport).not.toHaveAttribute('data-frame-seq')
+      channel.last().message(frameEvent(2n))
+      await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '2'))
+      // The worker answers a later frame after it took the clear.
+      postVideo(3n, MediaCodec.JPEG)
+      await waitFor(() => expect(ctx.drawCalls).toHaveLength(3))
+      expect(ctx.clearCalls).toHaveLength(cleared)
+    })
+
+    it('removes the picture of a browser that restarted, until the new one arrives', async () => {
+      decoder = installOffscreenDecoder()
+      await openedPane({ restartId: 'first' })
+      const { ctx } = decoder.canvases[0]!
+      postVideo(1n, MediaCodec.JPEG)
+      channel.last().message(frameEvent(1n))
+      await waitFor(() => expect(ctx.showsPicture).toBe(true))
+      channel.last().message(stateEvent({ restartId: 'second' }))
+      await waitFor(() => expect(ctx.showsPicture).toBe(false))
+      expect(screen.getByTestId('browser-viewport')).not.toHaveAttribute('data-frame-seq')
+    })
+
+    it('opens the stream again after the decoder worker fails, and keeps typed input', async () => {
+      const { worker, canvases } = await openedOffscreenPane()
+      const typing = typeWithAPendingBatch()
+      await typing.type()
+      worker.simulateCrash('The GPU process ended.')
+      await waitFor(() => expect(channel.streams).toHaveLength(2))
+      expect(rpc.registerMediaStream).toHaveBeenCalledTimes(2)
+      typing.answer()
+      await waitFor(() => expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(2))
+      postVideo(1n, MediaCodec.JPEG)
+      await waitFor(() => expect(canvases[1]?.ctx.drawCalls).toHaveLength(1))
+    })
+  })
+
   it('watches its tab on its Worker while on screen', async () => {
     renderPane()
     await waitFor(() => expect(channel.streams).toHaveLength(1))
@@ -603,7 +739,7 @@ describe('BrowserPane', () => {
   it('acknowledges each frame it paints', async () => {
     await openedPane({ controller: BrowserController.AGENT })
     channel.last().message(frameEvent(1n))
-    await waitFor(() => expect(channel.last().send).toHaveBeenCalledWith(expect.objectContaining({ ackFrameSeq: 1n })))
+    await waitFor(() => expect(channel.last().send).toHaveBeenCalledWith({ tabId: 'b1', feedback: { lastDecodedSeq: 1n, decodeQueueDepth: 0 } }))
     expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-seq', '1')
   })
 
@@ -650,7 +786,7 @@ describe('BrowserPane', () => {
       expect(decode).toHaveBeenCalledTimes(2)
       current.resolve(newBitmap)
       await vi.advanceTimersByTimeAsync(0)
-      expect(newStream.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ackFrameSeq: 1n }))
+      expect(newStream.send).toHaveBeenCalledExactlyOnceWith({ tabId: 'b1', feedback: { lastDecodedSeq: 1n, decodeQueueDepth: 0 } })
       expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-seq', '1')
       expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-aspect', '1.6')
     }
@@ -663,7 +799,7 @@ describe('BrowserPane', () => {
     vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error('bad jpeg'))
     await openedPane({ controller: BrowserController.AGENT })
     channel.last().message(frameEvent(1n))
-    await waitFor(() => expect(channel.last().send).toHaveBeenCalledWith(expect.objectContaining({ ackFrameSeq: 1n })))
+    await waitFor(() => expect(channel.last().send).toHaveBeenCalledWith({ tabId: 'b1', feedback: { lastDecodedSeq: 1n, decodeQueueDepth: 0 } }))
     expect(screen.getByTestId('browser-viewport')).not.toHaveAttribute('data-frame-seq')
   })
 
@@ -761,6 +897,21 @@ describe('BrowserPane', () => {
       ])
   })
 
+  // The control channel carries the input, and the media channel the stream. The control channel can
+  // fail alone, and the page then stays live.
+  it('sends an input batch again, and the later input, when only the input fails', async () => {
+    rpc.sendBrowserInput.mockRejectedValueOnce(new ChannelError('transport', 'channel disconnected'))
+    await openedPane({ controller: BrowserController.USER })
+    fireEvent.keyDown(screen.getByTestId('browser-keyboard'), { key: 'a', code: 'KeyA' })
+    await settle()
+    expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(2)
+    expect(rpc.sendBrowserInput.mock.calls[1]).toEqual(rpc.sendBrowserInput.mock.calls[0])
+    fireEvent.keyDown(screen.getByTestId('browser-keyboard'), { key: 'b', code: 'KeyB' })
+    await settle()
+    expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(3)
+    expect(channel.streams).toHaveLength(1)
+  })
+
   // The input queue lives as long as the stream: a batch that failed on the
   // way goes again, with its own seq, once the stream answers again.
   it('sends an input batch that failed on the way again when its stream answers again', async () => {
@@ -770,13 +921,13 @@ describe('BrowserPane', () => {
       toFake: ['setTimeout', 'clearTimeout', 'Date'],
     })
     try {
-      rpc.sendBrowserInput.mockRejectedValueOnce(new ChannelError('transport', 'The channel closed.'))
+      const failed = deferred<never>()
+      rpc.sendBrowserInput.mockReturnValueOnce(failed.promise)
       await openedPane({ controller: BrowserController.USER })
       fireEvent.keyDown(screen.getByTestId('browser-keyboard'), { key: 'a', code: 'KeyA' })
       await vi.advanceTimersByTimeAsync(0)
-      expect(rpc.sendBrowserInput).toHaveBeenCalledOnce()
-
       channel.last().error(new Error('The channel closed.'))
+      failed.reject(new ChannelError('transport', 'The channel closed.'))
       await vi.advanceTimersByTimeAsync(WORKER_STREAM_RECONNECT_BACKOFF.maxMs)
       expect(channel.streams).toHaveLength(2)
       expect(rpc.sendBrowserInput, 'a stream that has not answered resends nothing').toHaveBeenCalledOnce()
@@ -886,6 +1037,15 @@ describe('BrowserPane', () => {
       unreachableNetworkWorkerId: 'w-net',
     })
     expect(screen.getByTestId('browser-status-notice')).toHaveTextContent('The network Worker w-net is offline or unreachable.')
+  })
+
+  it('offers the setup command from a sandbox failure even when the initial probe passed', async () => {
+    const installCommand = 'leapmux daemon worker browser setup'
+    await openedPane({ status: BrowserSessionStatus.UNAVAILABLE, statusMessage: 'AppArmor refused the browser.', installCommand }, { workerId: 'w-sandbox' })
+    expect(screen.getByTestId('browser-install-command')).toHaveTextContent(installCommand)
+    expect(screen.getByTestId('browser-install-command-copy')).toHaveTextContent('Copy')
+    channel.last().message(stateEvent({ status: BrowserSessionStatus.READY }))
+    expect(screen.queryByTestId('browser-install-command')).toBeNull()
   })
 
   it('shows the install command that the Worker reports after Check again', async () => {
@@ -1579,7 +1739,7 @@ describe('BrowserPane', () => {
       expect(viewport).toHaveAttribute('data-frame-seq', '1')
       expect(canvas.width).toBeGreaterThan(0)
 
-      // A new persistent state.restartId changes previewKey and clears the canvas immediately.
+      // A new persistent state.restartId clears the canvas immediately.
       channel.last().message(stateEvent({
         controller: BrowserController.USER,
         restartId: 'second-restart',
@@ -2534,7 +2694,7 @@ describe('BrowserPane', () => {
 
     /** The acknowledgements that the pane sent on the stream. */
     function acks(): bigint[] {
-      return channel.last().send.mock.calls.map(call => (call[0] as { ackFrameSeq?: bigint }).ackFrameSeq ?? 0n)
+      return channel.last().send.mock.calls.map(([request]) => request.feedback?.lastDecodedSeq ?? 0n)
     }
 
     it('opens and closes the drawer from the toolbar', async () => {
@@ -2706,73 +2866,119 @@ describe('BrowserPane', () => {
       await openPlayer()
       expect(screen.getByTestId('browser-recording-player')).toHaveAttribute('data-recording-id', 'rec1')
       expect(screen.queryByTestId('browser-activity-panel')).toBeNull()
-      await waitFor(() => expect(rpc.readBrowserRecording).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      await waitFor(() => expect(rpc.readBrowserRecording).toHaveBeenCalledWith('w-1', {
         tabId: 'b1',
-        recordingId: 'rec1',
-        fromIndex: 0,
-        limit: 30,
-      })))
+        read: { recordingId: 'rec1', includeTimeline: true, range: { case: 'stills', value: { fromIndex: 0, limit: 30 } } },
+      }))
       fireEvent.click(screen.getByTestId('browser-recording-close'))
       expect(screen.queryByTestId('browser-recording-player')).toBeNull()
     })
 
-    // The player and the live page never both hold decoded bitmaps: the live
-    // frames wait undecoded and unacknowledged, so the Worker sends no more,
-    // and the newest one is drawn when the player closes.
-    it('holds the live frames while the player shows, and draws the newest when it closes', async () => {
+    // The live page costs no capture, no traffic and no decode behind the
+    // player: its view has no size, so the Worker sends no frame.
+    it('stops the live frames while the player shows, and asks for them again when it closes', async () => {
       FakeResizeObserver.instances = []
       vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-      await openedPane({ controller: BrowserController.AGENT })
+      await openedPane({ controller: BrowserController.USER })
       const viewport = screen.getByTestId('browser-viewport')
-      channel.last().message(frameEvent(1n))
+      const stream = channel.last()
+      const lastView = () => (stream.send.mock.lastCall as unknown as [{ view: { width: number, height: number } }])[0].view
+      stream.message(frameEvent(1n))
       await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
       await openPlayer()
+      await flush()
+      expect(lastView()).toMatchObject({ width: 0, height: 0 })
       const decoded = bitmaps.length
-      resizeViewport(500, 700)
 
-      channel.last().message(frameEvent(2n))
-      channel.last().message(frameEvent(3n))
+      // A new size behind the player starts nothing.
+      const sent = stream.send.mock.calls.length
+      resizeViewport(500, 700)
+      await flush()
+      expect(stream.send).toHaveBeenCalledTimes(sent)
+
+      // A frame that was on its way returns its credit and is not drawn.
+      stream.message(frameEvent(2n))
       await flush()
       await flush()
-      expect(viewport).toHaveAttribute('data-frame-seq', '1')
+      expect(acks()).toContain(2n)
       expect(bitmaps).toHaveLength(decoded)
-      expect(acks()).not.toContain(2n)
-      expect(acks()).not.toContain(3n)
+      expect(viewport).toHaveAttribute('data-frame-seq', '1')
 
       fireEvent.click(screen.getByTestId('browser-recording-close'))
+      await flush()
+      expect(lastView()).toMatchObject({ width: 500, height: 700 })
+      expect(channel.streams).toHaveLength(1)
+      stream.message(frameEvent(3n))
       await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '3'))
-      expect(acks()).toContain(3n)
-      expect(acks()).not.toContain(2n)
     })
 
-    it('drops a playback-held frame that belonged to a disconnected stream', async () => {
-      await openedPane({ controller: BrowserController.AGENT })
-      await openPlayer()
-      vi.useFakeTimers({
-        toFake: ['setTimeout', 'clearTimeout', 'Date'],
-      })
+    it('keeps the live frames stopped when the page of LeapMux shows again behind the player', async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+      const setVisibility = (state: DocumentVisibilityState) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
       try {
-        const oldStream = channel.last()
-        oldStream.message(frameEvent(1n))
-        oldStream.error(new Error('The channel closed.'))
-        await vi.advanceTimersByTimeAsync(WORKER_STREAM_RECONNECT_BACKOFF.maxMs)
-        const newStream = channel.last()
-        expect(newStream).not.toBe(oldStream)
-
-        fireEvent.click(screen.getByTestId('browser-recording-close'))
-        await vi.advanceTimersByTimeAsync(0)
-        const viewport = screen.getByTestId('browser-viewport')
-        expect(viewport).not.toHaveAttribute('data-frame-seq')
-        expect(newStream.send).not.toHaveBeenCalled()
-
-        newStream.message(frameEvent(1n))
-        await vi.advanceTimersByTimeAsync(0)
-        expect(viewport).toHaveAttribute('data-frame-seq', '1')
-        expect(newStream.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ackFrameSeq: 1n }))
+        await openedPane({ controller: BrowserController.AGENT })
+        await openPlayer()
+        await flush()
+        const { send } = channel.last()
+        const sent = send.mock.calls.length
+        setVisibility('hidden')
+        setVisibility('visible')
+        await flush()
+        expect(send).toHaveBeenCalledTimes(sent)
       }
       finally {
-        vi.useRealTimers()
+        if (descriptor)
+          Object.defineProperty(document, 'visibilityState', descriptor)
+        else
+          Reflect.deleteProperty(document, 'visibilityState')
       }
+    })
+
+    /** Play a recording of three pictures, one each second, and save the one that shows at 1.5 s. */
+    async function saveSecondFrame(format: MediaRecordingFormat) {
+      const stills = [0n, 1_000n, 2_000n].map((offsetMs, index) => ({
+        index,
+        offsetMs,
+        timeUnixMs: RECORDING.startUnixMs + offsetMs,
+        mediaType: 'image/jpeg',
+        image: Uint8Array.of(index),
+      }))
+      rpc.readBrowserRecording.mockResolvedValue(create(MediaRecordingPageSchema, {
+        format,
+        durationMs: 2_000n,
+        stillOffsetsMs: stills.map(still => still.offsetMs),
+        stills,
+        stillsEnd: true,
+      }))
+      rpc.publishArtifact.mockResolvedValue({})
+      await openedPane({ controller: BrowserController.USER })
+      await openPlayer()
+      const player = screen.getByTestId('browser-recording-player')
+      await waitFor(() => expect(player).toHaveAttribute('data-frame-index', '0'))
+      fireEvent.input(screen.getByTestId('browser-recording-scrubber'), { target: { value: '1500' } })
+      await waitFor(() => expect(player).toHaveAttribute('data-frame-index', '1'))
+      fireEvent.click(screen.getByTestId('browser-recording-save-frame'))
+      await waitFor(() => expect(rpc.publishArtifact).toHaveBeenCalledOnce())
+    }
+
+    it('states the time of the recorded picture as the capture time of a saved frame', async () => {
+      await saveSecondFrame(MediaRecordingFormat.FMP4)
+      expect(rpc.publishArtifact).toHaveBeenCalledWith('w-1', expect.objectContaining({
+        source: Uint8Array.of(1),
+        browserProvenance: expect.objectContaining({ capturedAtUnixMs: 2_000n }),
+      }))
+    })
+
+    it('lets the Worker save the picture that shows, by its index, from a recording of single pictures', async () => {
+      await saveSecondFrame(MediaRecordingFormat.MJPEG)
+      expect(rpc.publishArtifact).toHaveBeenCalledWith('w-1', expect.objectContaining({
+        browserCapture: expect.objectContaining({
+          capture: { case: 'recordingFrame', value: { recordingId: 'rec1', frame: { case: 'stillIndex', value: 1 } } },
+        }),
+      }))
     })
 
     it('sends no input to the page while the player shows', async () => {
@@ -3639,8 +3845,26 @@ describe('BrowserPane', () => {
       const sameUrlStep = deferred<Record<string, never>>()
       rpc.actOnBrowser.mockReturnValueOnce(sameUrlStep.promise)
       expect(handle.tryStepHistory?.(-1)).toBe('stepped')
+      expect(rpc.openMedia).toHaveBeenCalledWith('w-1')
       sameUrlStep.resolve({})
       await flush()
+      channel.last().message(frameEvent(1n))
+      await waitFor(() => expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-seq', '1'))
+      expect(handle.tryStepHistory?.(-1)).toBe('in-flight')
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        pages: [{
+          pageId: 'p1',
+          url: 'http://localhost:5173/page1',
+          title: 'Page 1',
+          canGoBack: true,
+          canGoForward: true,
+          loading: false,
+          historyRevision: 3n,
+        }],
+      }))
+      await flush()
+      expect(handle.tryStepHistory?.(-1)).toBe('stepped')
       channel.last().message(stateEvent({
         controller: BrowserController.USER,
         pages: [{
@@ -3649,8 +3873,7 @@ describe('BrowserPane', () => {
           title: 'Page 1',
           canGoBack: false,
           canGoForward: true,
-          loading: false,
-          historyRevision: 3n,
+          historyRevision: 4n,
         }],
       }))
       await flush()

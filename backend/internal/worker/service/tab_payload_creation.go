@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/computer"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"google.golang.org/protobuf/proto"
 )
@@ -92,8 +93,8 @@ func (svc *Service) resolveOfflineBrowserDocument(ctx context.Context, caller ch
 }
 
 // handleRegisterTabPayload is the RPC entry of RegisterTabPayload. It checks
-// the request and the caller, stamps a BROWSER payload's owner, and hands the
-// rest to registerTabPayloadCreation.
+// the request and the caller, stamps the owner of a BROWSER or COMPUTER
+// payload, and hands the rest to registerTabPayloadCreation.
 //
 // Recovery after a restart calls registerTabPayloadCreation, never this
 // entry: the stored request already holds the owner, and a recovered caller
@@ -125,12 +126,20 @@ func (svc *Service) handleRegisterTabPayload(ctx context.Context, caller channel
 		}
 		r = withBrowserOwner(caller, r)
 	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_COMPUTER {
+		if err := svc.authorizeComputerPayload(caller, r.GetPayload()); err != nil {
+			sendComputerError(sender, err)
+			return
+		}
+		r = svc.withComputerOwner(caller, r)
+	}
 	svc.registerTabPayloadCreation(ctx, caller, r, kind, sender)
 }
 
 // sendPayloadCreationError maps tab payload preparation and persistence errors
-// to RPC status codes, keeping ErrInvalidTabPayload as InvalidArgument and
-// delegating artifact and browser errors to sendArtifactOrBrowserError.
+// to RPC status codes, keeping ErrInvalidTabPayload as InvalidArgument, a Computer
+// refusal with its reason, and delegating artifact and browser errors to
+// sendArtifactOrBrowserError.
 func sendPayloadCreationError(sender channel.ResponseWriter, err error) {
 	if errors.Is(err, errAutomationGone) || errors.Is(err, errAttemptUnavailable) {
 		sendNotFoundError(sender, err.Error())
@@ -138,6 +147,10 @@ func sendPayloadCreationError(sender channel.ResponseWriter, err error) {
 	}
 	if errors.Is(err, ErrInvalidTabPayload) {
 		sendInvalidArgument(sender, err.Error())
+		return
+	}
+	if refusal, ok := errors.AsType[*computer.DomainError](err); ok {
+		sendComputerError(sender, refusal)
 		return
 	}
 	sendArtifactOrBrowserError(sender, err, rpcErrorFallback{
@@ -185,6 +198,12 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 				}
 			}
 			payload.Revision = 1
+		}
+		if payload := stored.GetComputer(); payload != nil {
+			if err := svc.checkComputerCreation(op.coordinator.ctx, payload); err != nil {
+				sendComputerError(sender, err)
+				return
+			}
 		}
 		if pin != nil {
 			// A trailing space can identify a different directory. The ordinary
@@ -269,12 +288,8 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 	if viewer := stored.GetArtifactGroup(); viewer != nil {
 		viewer.Source = &leapmuxv1.ArtifactGroupSource{Reference: &leapmuxv1.ArtifactGroupSource_TabId{TabId: op.key().tabID}}
 	}
-	blob, err := proto.Marshal(stored)
-	if err != nil {
-		return err
-	}
-
 	var (
+		err           error
 		tmpDir        string
 		tabDir        string
 		finalDocDir   string
@@ -314,6 +329,9 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 			svc.beforeBrowserBindingWriteFn(op.key().tabID)
 		}
 	}
+	if stored.GetComputer() != nil {
+		defer svc.computerTabs.lock(op.key().tabID)()
+	}
 	err = op.persistLocked(&payloadCreationRuntime{}, func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
 		if err := svc.checkViewerTarget(ctx, q, op, stored); err != nil {
 			return err
@@ -327,6 +345,21 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 			}
 			if err := svc.checkBrowserBinding(ctx, q, op.caller.UserID, "owner_tab_id", browserPayload.GetOwnerTabId()); err != nil {
 				return err
+			}
+		}
+		if computerPayload := stored.GetComputer(); computerPayload != nil {
+			if err := svc.checkComputerBinding(ctx, q, op.caller.UserID, computerPayload.GetBoundAgentId()); err != nil {
+				return err
+			}
+			if err := svc.checkComputerOwner(ctx, q, op.caller.UserID, computerPayload.GetOwnerTabId()); err != nil {
+				return err
+			}
+			if computerPayload.GetMode() == leapmuxv1.ComputerSessionMode_COMPUTER_SESSION_MODE_VIRTUAL {
+				place, err := nextVirtualDesktopPlace(ctx, q, op.caller.UserID)
+				if err != nil {
+					return err
+				}
+				computerPayload.Place = place
 			}
 		}
 		if origin != nil {
@@ -343,6 +376,10 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 		sqlWorkingDir := stored.WorkingDir
 		if !tabcreation.TabTypeParticipatesInGit(tabType) {
 			sqlWorkingDir = ""
+		}
+		blob, err := proto.Marshal(stored)
+		if err != nil {
+			return err
 		}
 		if err := q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{UserID: op.key().owner, TabID: op.key().tabID, TabType: int64(tabType), Payload: blob, WorkingDir: sqlWorkingDir}); err != nil {
 			return err
@@ -385,6 +422,9 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 		}
 		if stored.GetBrowser() != nil && sqlitedb.IsUniqueConstraint(err) {
 			return browserRefusal(codes.FailedPrecondition, "the browser tab ID is already in use on this Worker")
+		}
+		if stored.GetComputer() != nil && sqlitedb.IsUniqueConstraint(err) {
+			return computerRefusal(codes.FailedPrecondition, noComputerReason, "the Computer tab ID is already in use on this Worker")
 		}
 		return err
 	}

@@ -13,6 +13,7 @@ const TAB_NOUNS: Record<TabType, readonly [singular: string, plural?: string]> =
   [TabType.ARTIFACT_GROUP]: ['artifact group'],
   [TabType.ARTIFACTS]: ['artifact library', 'artifact libraries'],
   [TabType.BROWSER]: ['browser'],
+  [TabType.COMPUTER]: ['computer'],
   [TabType.USAGE]: ['usage tab'],
   [TabType.SIDE_CHATS]: ['side chats tab'],
   [TabType.MEMORY]: ['memory tab'],

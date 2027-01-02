@@ -316,3 +316,64 @@ func TestRegisterAuthenticatedLeaseLogsTheCountThatGuardedTheRefusal(t *testing.
 	assert.Contains(t, logged, "limit=2")
 	assert.Contains(t, logged, "user_id=user")
 }
+
+func TestRegisterAuthenticatedLeaseIndependentControlAndMediaBuckets(t *testing.T) {
+	t.Parallel()
+
+	c := &AuthContextRegistry{state: &authState{}}
+	c.SetMaxConnectionsPerUser(2)
+
+	u := func(sess string) *UserInfo {
+		return &UserInfo{
+			ID:         userid.MustNew("user-media-cap"),
+			Credential: SessionCredential(sess),
+		}
+	}
+
+	// Open max media leases BEFORE any control lease to verify zero dial-order dependency.
+	var mediaCancelled1, mediaCancelled2, ctrlCancelled1 bool
+	relM1, outM1 := c.RegisterAuthenticatedLeaseInBucket(context.Background(), u("s-shared"), LeaseBucketMedia, func() { mediaCancelled1 = true })
+	require.Equal(t, LeaseGranted, outM1)
+	defer relM1()
+
+	relM2, outM2 := c.RegisterAuthenticatedLeaseInBucket(context.Background(), u("s-other"), LeaseBucketMedia, func() { mediaCancelled2 = true })
+	require.Equal(t, LeaseGranted, outM2)
+	defer relM2()
+
+	// Third media lease is refused at the media cap.
+	_, outM3 := c.RegisterAuthenticatedLeaseInBucket(context.Background(), u("s-extra"), LeaseBucketMedia, func() {})
+	assert.Equal(t, LeaseRefusedTooManyConnections, outM3)
+
+	// Control bucket still has its full cap of 2 independent of media leases.
+	relC1, outC1 := c.RegisterAuthenticatedLeaseInBucket(context.Background(), u("s-shared"), LeaseBucketControl, func() { ctrlCancelled1 = true })
+	require.Equal(t, LeaseGranted, outC1)
+	defer relC1()
+
+	relC2, outC2 := c.RegisterAuthenticatedLeaseInBucket(context.Background(), u("s-other"), LeaseBucketControl, func() {})
+	require.Equal(t, LeaseGranted, outC2)
+	defer relC2()
+
+	// Third control lease is refused at the control cap.
+	_, outC3 := c.RegisterAuthenticatedLeaseInBucket(context.Background(), u("s-extra"), LeaseBucketControl, func() {})
+	assert.Equal(t, LeaseRefusedTooManyConnections, outC3)
+
+	// Revoking session "s-shared" tears down BOTH its control and media leases while sparing "s-other".
+	c.Evict("s-shared")
+	assert.True(t, mediaCancelled1, "media lease must be cancelled when its session is revoked")
+	assert.True(t, ctrlCancelled1, "control lease must be cancelled when its session is revoked")
+	assert.False(t, mediaCancelled2, "unrelated session's media lease must stay open")
+
+	// Releasing/evicting freed one slot in each bucket.
+	relM4, outM4 := c.RegisterAuthenticatedLeaseInBucket(context.Background(), u("s-new"), LeaseBucketMedia, func() {})
+	require.Equal(t, LeaseGranted, outM4)
+	defer relM4()
+	relC4, outC4 := c.RegisterAuthenticatedLeaseInBucket(context.Background(), u("s-new"), LeaseBucketControl, func() {})
+	require.Equal(t, LeaseGranted, outC4)
+	defer relC4()
+
+	// Each bucket is full again after that one lease.
+	for _, bucket := range []LeaseBucket{LeaseBucketMedia, LeaseBucketControl} {
+		_, outcome := c.RegisterAuthenticatedLeaseInBucket(context.Background(), u("s-extra"), bucket, func() {})
+		assert.Equal(t, LeaseRefusedTooManyConnections, outcome, bucket.String())
+	}
+}

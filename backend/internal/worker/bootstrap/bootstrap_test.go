@@ -38,6 +38,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/periodic"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/accountstore"
@@ -55,6 +56,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/internal/worker/hub/fakehubtest"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/mediarecord"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -443,15 +445,16 @@ func wireForTestWithKeypair(
 
 	homeDir := t.TempDir()
 	params := Params{
-		Ctx:            ctx,
-		Client:         client,
-		DB:             sqlDB,
-		CompositeKey:   key,
-		EncryptionMode: mode,
-		WorkerID:       "worker-1",
-		Name:           "test",
-		HomeDir:        homeDir,
-		DataDir:        shortWorkerDataDir(t),
+		Ctx:                        ctx,
+		Client:                     client,
+		DB:                         sqlDB,
+		CompositeKey:               key,
+		EncryptionMode:             mode,
+		WorkerID:                   "worker-1",
+		Name:                       "test",
+		HomeDir:                    homeDir,
+		DataDir:                    shortWorkerDataDir(t),
+		DisableComputerIPCListener: true,
 		SetupAccount: func(context.Context) (devtools.Account, error) {
 			return devtoolstest.WithDefaultDataRoot(devtools.Account{
 				ID:             "test",
@@ -558,7 +561,7 @@ func TestWire_BuildsTheBrowserManagerFromTheBrowserSettings(t *testing.T) {
 		availability := w.Service.Browsers.Availability(t.Context())
 		assert.False(t, availability.Available)
 		assert.Contains(t, availability.Reason, "--browser-download=false")
-		assert.Contains(t, availability.Reason, "leapmux daemon worker browser install", "the manager explains how to install the pinned browser into the cache")
+		assert.Equal(t, "leapmux daemon worker browser install", availability.InstallCommand, "the manager explains how to install the pinned browser into the cache")
 	})
 
 	t.Run("browser tabs turned off", func(t *testing.T) {
@@ -741,6 +744,7 @@ func TestWire_PropagatesMaxMessageSize(t *testing.T) {
 		HandshakePayload: msg1,
 		MaxMessageSize:   uint64(4 << 20), // hub larger than worker → worker wins
 		GrantedScopes:    testChannelGrant,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	})
 	require.Empty(t, resp.GetError())
 	assert.Equal(t, uint64(configured), resp.GetMaxMessageSize(),
@@ -2314,4 +2318,121 @@ func TestWire_SynchronizesTheAccountStoreOnAConnectionAndOnANudge(t *testing.T) 
 	cancel()
 	require.ErrorIs(t, <-result, context.Canceled)
 	assert.False(t, client.Connected())
+}
+
+// Wire shares one mediarecord.Recorder between the browser manager and the Computer
+// manager. The start keeps the recordings of both, and it deletes the directories of tabs
+// that no longer exist.
+func TestWire_BrowserAndComputerShareOneRecorderThatKeepsItsRecordings(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dataDir := shortWorkerDataDir(t)
+	sqlDB, err := workerdb.Open(":memory:", sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, workerdb.Migrate(ctx, sqlDB))
+	q := db.New(sqlDB)
+
+	// Seed one live Browser tab and one live Computer tab in worker_tab_payloads.
+	bBlob, err := proto.Marshal(&leapmuxv1.TabPayload{
+		Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: "http://localhost:3000/"}},
+	})
+	require.NoError(t, err)
+	cBlob, err := proto.Marshal(&leapmuxv1.TabPayload{
+		Kind: &leapmuxv1.TabPayload_Computer{Computer: &leapmuxv1.ComputerTabPayload{Mode: leapmuxv1.ComputerSessionMode_COMPUTER_SESSION_MODE_PHYSICAL}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{
+		UserID: "user-1", TabID: "b-live", TabType: int64(leapmuxv1.TabType_TAB_TYPE_BROWSER), Payload: bBlob, WorkingDir: "",
+	}))
+	require.NoError(t, q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{
+		UserID: "user-1", TabID: "c-live", TabType: int64(leapmuxv1.TabType_TAB_TYPE_COMPUTER), Payload: cBlob, WorkingDir: "",
+	}))
+
+	// Pre-populate existing recordings on disk under the shared recordings root for
+	// b-live, c-live, and an orphaned tab dead-tab before bootstrap.Wire starts.
+	recRoot := filepath.Join(dataDir, "recordings")
+	clk := quartz.NewMock(t)
+	seedRec := mediarecord.NewRecorder(mediarecord.Config{RootDir: recRoot, Clock: clk})
+	rBrowser, err := seedRec.Start(mediarecord.StartOptions{Kind: mediarecord.BrowserKind, TabID: "b-live", ByUser: true, Format: leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_MJPEG})
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(recRoot, "browser", "b-live", rBrowser.ID()), rBrowser.Dir())
+	seedRec.AppendMJPEGFrame(rBrowser, make([]byte, 4096), clk.Now().UnixMilli())
+	seedRec.Stop(rBrowser, "done")
+	clk.Advance(2 * time.Second).MustWait(ctx)
+	rComp, err := seedRec.Start(mediarecord.StartOptions{Kind: mediarecord.ComputerKind, TabID: "c-live", ByUser: true, Format: leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_MJPEG})
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(recRoot, "computer", "c-live", rComp.ID()), rComp.Dir())
+	seedRec.AppendMJPEGFrame(rComp, make([]byte, 4096), clk.Now().UnixMilli())
+	seedRec.Stop(rComp, "done")
+	clk.Advance(2 * time.Second).MustWait(ctx)
+	rOrphan, err := seedRec.Start(mediarecord.StartOptions{Kind: mediarecord.BrowserKind, TabID: "dead-tab", ByUser: true, Format: leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_MJPEG})
+	require.NoError(t, err)
+	seedRec.AppendMJPEGFrame(rOrphan, make([]byte, 2048), clk.Now().UnixMilli())
+	seedRec.Stop(rOrphan, "done")
+	seededBrowser, seededComputer := seedRec.List(mediarecord.BrowserKind, "b-live"), seedRec.List(mediarecord.ComputerKind, "c-live")
+	require.Len(t, seededBrowser, 1)
+	require.Len(t, seededComputer, 1)
+
+	key, err := noiseutil.GenerateCompositeKeypair()
+	require.NoError(t, err)
+	client := newTestHubClient(t, "http://127.0.0.1:0")
+	t.Cleanup(client.Stop)
+	homeDir := t.TempDir()
+	w := Wire(Params{
+		Ctx:                        ctx,
+		Client:                     client,
+		DB:                         sqlDB,
+		CompositeKey:               key,
+		EncryptionMode:             leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+		WorkerID:                   "worker-1",
+		Name:                       "test",
+		HomeDir:                    homeDir,
+		DataDir:                    dataDir,
+		DisableComputerIPCListener: true,
+	})
+	t.Cleanup(func() {
+		w.Shutdown()
+		w.WaitHandlers()
+	})
+
+	bm := w.browserMgr
+	require.NotNil(t, bm)
+	require.NotNil(t, w.Service.Computer)
+
+	// 1. Both Browser and Computer MUST share one mediarecord.Recorder instance: a recording
+	// that starts in the store of Browser is in the list of Computer.
+	shared := bm.MediaRecorder()
+	require.NotNil(t, shared)
+	_, err = w.Service.Queries.UpsertComputerLocalOptIn(ctx, db.UpsertComputerLocalOptInParams{
+		LocalOptInCeiling: leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_OBSERVE,
+		PolicyMode:        leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_OBSERVE,
+		UpdatedAt:         sqltime.NewSQLiteTime(clk.Now()),
+	})
+	require.NoError(t, err)
+	_, _, err = w.Service.Computer.ReloadPolicy(ctx)
+	require.NoError(t, err)
+	computerRecordings := func() []string {
+		t.Helper()
+		listed, err := w.Service.Computer.Recordings("c-live")
+		require.NoError(t, err)
+		var ids []string
+		for _, recording := range listed {
+			ids = append(ids, recording.GetRecordingId())
+		}
+		return ids
+	}
+	require.Contains(t, computerRecordings(), rComp.ID())
+
+	// 2. Startup must preserve both live Browser & Computer recordings, and reap dead-tab.
+	assert.NoDirExists(t, filepath.Join(recRoot, "browser", "dead-tab"), "orphaned recording dir must be reaped")
+	assert.Equal(t, seededBrowser, shared.List(mediarecord.BrowserKind, "b-live"), "live Browser recording must survive startup")
+	assert.Equal(t, seededComputer, shared.List(mediarecord.ComputerKind, "c-live"), "live Computer recording must survive startup")
+
+	// 3. A new recording joins the loaded ones.
+	rNewComp, err := shared.Start(mediarecord.StartOptions{Kind: mediarecord.ComputerKind, TabID: "c-live", ByUser: true, Format: leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_MJPEG})
+	require.NoError(t, err)
+	shared.AppendMJPEGFrame(rNewComp, make([]byte, 4096), clk.Now().UnixMilli())
+	shared.Stop(rNewComp, "done")
+	assert.Contains(t, computerRecordings(), rNewComp.ID())
 }

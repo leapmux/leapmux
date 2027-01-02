@@ -52,13 +52,6 @@ export const step = style({
   gap: 'var(--space-2)',
 })
 
-export const stepHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-3)',
-})
-
 export const stepTitle = style({
   margin: 0,
   fontSize: 'var(--text-7)',

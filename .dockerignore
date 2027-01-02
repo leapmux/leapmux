@@ -9,6 +9,8 @@ go.work.sum
 .task/
 leapmux
 leapmux.exe
+leapmux-computer-use
+leapmux-computer-use.exe
 leapmux-desktop
 leapmux-desktop-service-*
 LeapMux*.app/
@@ -55,6 +57,9 @@ docker/Dockerfile
 desktop/
 !desktop/go/go.mod
 !desktop/go/go.sum
+
+# Computer Use companion. The image holds no companion, and no build step in the image reads its source.
+computer/
 
 # Misc
 .DS_Store

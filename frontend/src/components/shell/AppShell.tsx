@@ -116,6 +116,7 @@ import { createWorkspaceRepositories } from '~/components/workspace/workspaceRep
 import { createWorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import { evictWorkspaceTreeCollapse } from '~/components/workspace/workspaceTabTreeCollapse'
 import { useAuth } from '~/context/AuthContext'
+import { CommandTerminalContext } from '~/context/CommandTerminalContext'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
@@ -161,6 +162,7 @@ import { createImperativeRef } from '~/lib/imperativeRef'
 import { readWorkerKeyPin } from '~/lib/keyPinStore'
 import { canNotifyOnTabCompletion, canParentTab, getLayoutBridge, ordinaryTabRecord, tabParentEligibility, tabWorkspaces } from '~/lib/layout'
 import { createLogger } from '~/lib/logger'
+import { isTabMentionKind, tabMentionKind } from '~/lib/mentions/mentionUri'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
 import { setDashboardTitle, setPendingWorkspaceTitle, setWorkspaceTitle } from '~/lib/pageTitle'
 import { flavorFromOs, relativeUnder } from '~/lib/paths'
@@ -195,6 +197,7 @@ import { shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createClosedTabsPersistence } from '~/stores/closedTabs.persistence'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
+import { computerStore } from '~/stores/computer.store'
 import { createControlStore, requestInstanceId } from '~/stores/control.store'
 import { startOverviewVisit } from '~/stores/digest.store'
 import { createDraftCommentsStore, DraftCommentsContext } from '~/stores/draftComments.store'
@@ -240,6 +243,7 @@ import { AppShellDialogs } from './AppShellDialogs'
 import { createAutomationSelection } from './automationSelection'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
 import { agentCommandsToPaletteSkills, paletteContent, skillTargetToCompletionContext } from './commandPalette'
+import { createCommandTerminals } from './commandTerminals'
 import { createSearchController } from './createSearchController'
 import { createWorkerReconnect } from './createWorkerReconnect'
 import { CustomTitlebar } from './CustomTitlebar'
@@ -276,7 +280,7 @@ import { createSideChatAgents } from './sideChatTarget'
 import { createTabBusyProbe } from './tabBusyProbe'
 import { tabDestinations } from './tabDestinations'
 import { TabDragProvider } from './TabDragContext'
-import { focusTile as focusTileShared } from './tileLifecycle'
+import { focusTile as focusTileShared, removeEmptyFloatingWindow } from './tileLifecycle'
 import { createTileRenderer } from './TileRenderer'
 import { createTurnEndRefreshGate } from './turnEndRefresh'
 import { useAgentOperations } from './useAgentOperations'
@@ -656,6 +660,7 @@ export const AppShell: Component = () => {
     pendingAckSeq: tabAttentionAck.pendingAckSeq,
     agentActivity: agentActivityStore,
     isWorkerOnline: workerOnline.isOnline,
+    workerName: workerInfoStore.getName,
     isDelegatedFailOpen: delegatedFailOpen.isFailOpen,
     hasLiveControlRequests: tabId => controlStore.getRequests(tabId).length > 0,
   })
@@ -1674,7 +1679,7 @@ export const AppShell: Component = () => {
   provideMentionActivation({
     activate: req => activateMentionInShell?.(req),
     resolveMetadata: (mention, label) => {
-      if (mention.kind === 'agent' || mention.kind === 'terminal' || mention.kind === 'browser' || mention.kind === 'tab') {
+      if (isTabMentionKind(mention.kind)) {
         const tab = allLiveTabs().find(t => t.id === mention.id)
         if (!tab) {
           return {
@@ -1771,15 +1776,8 @@ export const AppShell: Component = () => {
       }
       if (tab.type === TabType.ARTIFACT_GROUP && tab.artifactGroupAddress?.ref)
         out.push({ kind: 'artifact-group', id: tab.artifactGroupAddress.ref.groupId, label: tabDisplayLabel(tab), workerId: tab.workerId })
-      const kind = tab.type === TabType.AGENT
-        ? 'agent'
-        : tab.type === TabType.TERMINAL
-          ? 'terminal'
-          : tab.type === TabType.BROWSER
-            ? 'browser'
-            : 'tab'
       out.push({
-        kind,
+        kind: tabMentionKind(tab.type),
         id: tab.id,
         label: tabDisplayLabel(tab),
         detail: tab.workingDir || undefined,
@@ -2112,6 +2110,7 @@ export const AppShell: Component = () => {
     onScratchClosed,
     onTabsClosed: (wsId, items, o) => closedTabReopen.recordClosedItems(wsId, items, o),
     openBrowserDraft,
+    openComputerDraft,
     pins,
     creation,
     busyProbe,
@@ -2392,6 +2391,7 @@ export const AppShell: Component = () => {
       exactWorker: true,
     }),
     browser: tabOps.submitBrowserDraft,
+    computer: tabOps.submitComputerDraft,
     ensureWorkspace: workspaceCreation.ensureWorkspaceForDraft,
     onDraftClosed: (draft, atts, closeOpts) => closedTabReopen.recordClosedDraft(draft, atts, closeOpts),
     closedTabs,
@@ -2470,6 +2470,9 @@ export const AppShell: Component = () => {
   }
   function openBrowserDraft(target: NewTabTarget) {
     launcher.open('browser', target)
+  }
+  function openComputerDraft(target: NewTabTarget) {
+    launcher.open('computer', target)
   }
 
   // Read back the per-client pointers a reload wiped, so the user lands on the
@@ -2665,6 +2668,7 @@ export const AppShell: Component = () => {
       // So does a comment that the user did not save in the tab, and the side chat above the composer of an agent.
       draftComments.unsavedComments.dropTabs(retired)
       sideChats.dropTabs(retired)
+      computerStore.dropTabs(retired)
       // The same "was live, now is not" edge answers "a tab closed", and the
       // store re-asks its own question from it: has the LAST tab of some
       // directory gone, which is one of the two things that ends a quake
@@ -3405,11 +3409,11 @@ export const AppShell: Component = () => {
         ? sourceTabFor(link)
         : undefined)
       if (source) {
-        const { payload, artifactDetails, artifactGroupDetails } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
+        const reply = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
         if (!ownsDestination(link) || sourceTabFor(link)?.id !== source.id)
           return false
         const owner = { workerId: link.workerId, type: source.type }
-        const pin = tabPayloadView(payload, artifactDetails, artifactGroupDetails)
+        const pin = tabPayloadView(reply.payload, reply)
         if (isArtifactGroupLink(link)) {
           if (pin?.kind !== 'artifactGroup')
             return false
@@ -3533,6 +3537,7 @@ export const AppShell: Component = () => {
     onNewTerminalAt: at => atStartPoint(at, openTerminalDraft),
     onNewTerminalWithShellAt: (at, shell) => atStartPoint(at, target => void termOps.handleOpenTerminalWithShell(shell, target)),
     onNewBrowserAt: at => atStartPoint(at, target => tabOps.requestBrowserOpen(target)),
+    onNewComputerAt: at => atStartPoint(at, target => tabOps.requestComputerOpen(target)),
   }
 
   /**
@@ -3980,6 +3985,9 @@ export const AppShell: Component = () => {
     browserSession: id => browserStore.connection(id) === 'open'
       ? browserStore.state(id)
       : undefined,
+    computerSession: id => computerStore.connection(id) === 'open'
+      ? computerStore.state(id)
+      : undefined,
     layoutState,
     renderedTabs: () => projection()?.renderedTabs ?? [],
     tabLabel: tabDisplayLabel,
@@ -4386,6 +4394,7 @@ export const AppShell: Component = () => {
       launcher,
       openBrowser: target => tabOps.requestBrowserOpen(target),
       openSideChats: () => void tabOps.handleOpenSideChatsTab(),
+      openComputer: target => tabOps.requestComputerOpen(target),
       onReopenClosedTab: () => { void closedTabReopen.reopenLast() },
       canReopenClosedTab: () => closedTabReopen.canReopen(),
       onlineWorkerIds: () => workerSection.workers().filter(w => w.online).map(w => w.id),
@@ -4782,6 +4791,7 @@ export const AppShell: Component = () => {
     openAgentDraft,
     openTerminalDraft,
     openBrowserDraft,
+    openComputerDraft,
     launcher,
     onReopenClosedTab: () => closedTabReopen.reopenLast(),
     onOpenUsageTab: () => tabOps.handleOpenUsageTab(),
@@ -5305,6 +5315,7 @@ export const AppShell: Component = () => {
     />
   )
 
+  let floatingLayerElement: HTMLDivElement | undefined
   const DesktopShellLayer = () => (
     <div class={titlebarStyles.titlebarLayout}>
       <CustomTitlebar
@@ -5362,6 +5373,7 @@ export const AppShell: Component = () => {
           )}
           floatingWindowLayer={(
             <FloatingWindowLayer
+              ref={(element) => { floatingLayerElement = element }}
               floatingWindowStore={floatingWindowStore}
               view={tabView}
               selection={selection}
@@ -5494,7 +5506,39 @@ export const AppShell: Component = () => {
     </GridPopoverHostProvider>
   )
 
-  return (
+  const commandTerminals = createCommandTerminals({
+    tabs: tabView,
+    account: hubUserId,
+    workspace: workspace.activeWorkspaceId,
+    focusedTile: layoutStore.focusedTileId,
+    writable: isWorkspaceMutatableById,
+    available: (id, userId) => isWorkerAvailableForLaunch(id)
+      && workerSection.workers().some(worker => worker.id === id && worker.registeredBy === userId),
+    openTerminal: creation.openTerminal,
+    select: tab => tabOps.handleTabSelect(tab),
+    closePreferences,
+    failed: error => showWarnToast('Failed to open the setup terminal', error),
+    // A phone has no floating windows. The terminal then opens in the tile of the page.
+    floatingArea: () => {
+      const area = isMobileLayout() ? undefined : floatingLayerElement?.getBoundingClientRect()
+      return area && area.width > 0 && area.height > 0
+        ? { left: area.left, top: area.top, width: area.width, height: area.height }
+        : undefined
+    },
+    openWindow: (workspaceId, geometry) => workspace.activeWorkspaceId() === workspaceId
+      ? floatingWindowStore.addWindow(geometry)
+      : undefined,
+    closeEmptyWindow: (tileId, workspaceId) => void removeEmptyFloatingWindow(layoutStore, floatingWindowStore, tabView, tileId, workspaceId),
+    raise: (tab) => {
+      const windowId = tab.tileId ? floatingWindowStore.getWindowForTile(tab.tileId) : undefined
+      if (windowId)
+        floatingWindowStore.bringToFront(windowId)
+    },
+    preferencesBesideWorkspace: () => !preferencesCoverWorkspace(),
+    outputOffset: id => tabMetadata.get(id)?.lastOffset,
+  })
+
+  const shell = () => (
     <CheckoutPinsContext.Provider value={pins}>
       <AvailableProvidersContext.Provider value={providerStore}>
         <WorkerRegistryProvider registry={workerSection.registry}>
@@ -5687,4 +5731,5 @@ export const AppShell: Component = () => {
       </AvailableProvidersContext.Provider>
     </CheckoutPinsContext.Provider>
   )
+  return <CommandTerminalContext.Provider value={commandTerminals}>{shell()}</CommandTerminalContext.Provider>
 }

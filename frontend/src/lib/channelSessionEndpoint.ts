@@ -1,5 +1,6 @@
 import type { ChannelSessionOpts, PendingHandshake, SessionChannel } from './channelSession'
-import type { SessionCommand, SessionEvent } from './channelSessionProtocol'
+import type { MediaStreamKind, SessionCommand, SessionEvent } from './channelSessionProtocol'
+import type { MediaPortMessage } from './media/mediaDecoderEndpoint'
 import type { Session } from './noise'
 import type { WorkerKeyBundle } from './workerKeyBundle'
 import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
@@ -13,6 +14,7 @@ import { ChannelSessionInbound } from './channelSessionInbound'
 import { sessionErrorOf } from './channelSessionProtocol'
 import { formatErrorMessage } from './errors'
 import { createLogger, setDebugEnabled } from './logger'
+import { routeMediaPayload } from './media/mediaStreamRoutes'
 import { parseP521PublicKey } from './noise'
 
 // ---------------------------------------------------------------------------
@@ -79,15 +81,80 @@ function channelErrorFrom(err: unknown): ChannelError {
     : new ChannelError('transport', formatErrorMessage(err))
 }
 
+interface RegisteredMediaStream {
+  channelId: string
+  correlationId: number
+  kind: MediaStreamKind
+  streamEpoch: number
+  port: MessagePort
+}
+
+function mediaStreamKey(channelId: string, correlationId: number): string {
+  return `${channelId}:${correlationId}`
+}
+
 export function createChannelSessionEndpoint(
   deps: ChannelSessionEndpointDeps,
   options: ChannelSessionEndpointOptions = {},
 ): ChannelSessionEndpoint {
   const sessions = new Map<string, SessionChannel>()
   const handshakes = new Map<number, OpenHandshake>()
+  const mediaStreams = new Map<string, RegisteredMediaStream>()
   const idleRekeyIntervalMs = options.idleRekeyIntervalMs ?? IDLE_REKEY_INTERVAL_MS
   let idleRekeyTimer: ReturnType<typeof setInterval> | null = null
   let disposed = false
+
+  function postPortMessage(port: MessagePort, msg: MediaPortMessage, transfer: Transferable[] = []): void {
+    try {
+      port.postMessage(msg, transfer)
+    }
+    catch (err) {
+      log.warn('posting media message to decoder port failed', { error: formatErrorMessage(err) })
+    }
+  }
+
+  function closeMediaStream(key: string, reg: RegisteredMediaStream): void {
+    mediaStreams.delete(key)
+    postPortMessage(reg.port, {
+      type: 'clearFrame',
+      minStreamEpoch: reg.streamEpoch + 1,
+    })
+    try {
+      reg.port.close()
+    }
+    catch {
+      // Best-effort port close.
+    }
+  }
+
+  function closeMediaStreamsForChannel(channelId: string): void {
+    for (const [key, reg] of [...mediaStreams.entries()]) {
+      if (reg.channelId === channelId)
+        closeMediaStream(key, reg)
+    }
+  }
+
+  /**
+   * Post the decoder's part of one stream event to its port, and return the part
+   * for the main thread. `payload` can be detached afterwards.
+   */
+  function forwardToDecoder(reg: RegisteredMediaStream, payload: Uint8Array): Uint8Array {
+    const { rest, packetBytes, clearGeneration } = routeMediaPayload(reg.kind, payload)
+    if (packetBytes !== undefined) {
+      postPortMessage(reg.port, {
+        type: 'packet',
+        streamEpoch: reg.streamEpoch,
+        packetBytes,
+      }, [packetBytes.buffer])
+    }
+    if (clearGeneration !== undefined) {
+      postPortMessage(reg.port, {
+        type: 'clearFrame',
+        minGeneration: clearGeneration,
+      })
+    }
+    return rest
+  }
 
   const session = new ChannelSession({
     postFrame: (channelId, frame) => {
@@ -100,6 +167,16 @@ export function createChannelSessionEndpoint(
   const inbound = new ChannelSessionInbound({
     session,
     postDeliver: (ch, correlationId, delivery) => {
+      const streamKey = mediaStreamKey(ch.channelId, correlationId)
+      const mediaReg = delivery.case === 'stream' ? mediaStreams.get(streamKey) : undefined
+      if (mediaReg !== undefined && delivery.case === 'stream') {
+        if (delivery.value.end || delivery.value.error !== undefined) {
+          closeMediaStream(streamKey, mediaReg)
+        }
+        else if (delivery.value.payload.byteLength > 0) {
+          delivery.value.payload = forwardToDecoder(mediaReg, delivery.value.payload)
+        }
+      }
       // The payload can be a view into the decrypted or reassembled envelope.
       // The session no longer reads it. Keep the offset when moving its buffer.
       const transfer: Transferable[] = []
@@ -156,6 +233,7 @@ export function createChannelSessionEndpoint(
 
   /** Dispose `ch` and forget it, without telling the main thread. */
   function endWithoutEvent(ch: SessionChannel): void {
+    closeMediaStreamsForChannel(ch.channelId)
     session.dispose(ch)
     if (sessions.get(ch.channelId) === ch)
       sessions.delete(ch.channelId)
@@ -335,9 +413,34 @@ export function createChannelSessionEndpoint(
         return
       }
       case 'release': {
+        const key = mediaStreamKey(command.channelId, command.correlationId)
+        const existing = mediaStreams.get(key)
+        if (existing !== undefined)
+          closeMediaStream(key, existing)
         const ch = sessions.get(command.channelId)
         if (ch !== undefined)
           session.release(ch, command.correlationId)
+        return
+      }
+      case 'registerMediaStream': {
+        const key = mediaStreamKey(command.channelId, command.correlationId)
+        const previous = mediaStreams.get(key)
+        if (previous !== undefined)
+          closeMediaStream(key, previous)
+        mediaStreams.set(key, {
+          channelId: command.channelId,
+          correlationId: command.correlationId,
+          kind: command.kind,
+          streamEpoch: command.streamEpoch,
+          port: command.port,
+        })
+        return
+      }
+      case 'unregisterMediaStream': {
+        const key = mediaStreamKey(command.channelId, command.correlationId)
+        const existing = mediaStreams.get(key)
+        if (existing !== undefined)
+          closeMediaStream(key, existing)
         return
       }
       case 'inbound': {
@@ -372,6 +475,9 @@ export function createChannelSessionEndpoint(
     if (disposed)
       return
     disposed = true
+    for (const [key, reg] of [...mediaStreams.entries()])
+      closeMediaStream(key, reg)
+    mediaStreams.clear()
     for (const ch of sessions.values())
       session.dispose(ch)
     sessions.clear()

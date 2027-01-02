@@ -36,27 +36,35 @@ const (
 
 // Queue memory sizing constants.
 const (
-	// The Hub's outbound queues are budgeted in THREE pools -- browser channel
-	// relays, worker Connect streams, and user-event subscribers -- rather than
-	// one shared total.
+	// The Hub's outbound queues are budgeted in FIVE pools rather than one shared
+	// total: browser channel relays, worker Connect streams, user-event
+	// subscribers, browser media relays, and worker media streams.
 	//
 	// Sharing would let one class's backlog reclaim memory from another, and the
-	// three failures are not interchangeable. Dropping a channel relay costs a
+	// failures are not interchangeable. Dropping a channel relay costs a
 	// reconnect plus a Noise re-handshake per channel; dropping a worker takes
 	// every user's channels on that machine with it and has no replay in the
 	// frontend->worker direction; dropping a user-event subscriber costs a
 	// reconnect and a delta resume, and before its bootstrap frame is even on
 	// the wire it costs a snapshot instead of a delta, with no disconnect at
-	// all. A budget is the wrong place to make those compete, so the blast
-	// radius is bounded by construction instead.
+	// all. Dropping a media connection ends only its video streams, which must
+	// never cost a terminal or an agent. A budget is the wrong place to make
+	// those compete, so the blast radius is limited by construction instead.
 	//
 	// The *QueueMemoryShare constants are the shares of the process's memory
 	// basis each pool auto-sizes to, in QueueMemoryShareDenominator-ths.
-	// Together they come to a quarter of the basis.
+	// Together they come to 8/32 of the basis, which is 25%. On a small Hub, the
+	// minimums of the pools (see queueClass.minimum) come to more than that.
 	//
 	// Relay gets the most because it carries the bulk direction -- terminal
 	// output and agent events, one frame per PTY read -- where a Worker stream
 	// carries keystrokes, RPCs and control frames.
+	//
+	// RelayMedia is a thirty-second that Relay gave up, because the video left
+	// the connections of Relay. The worker-media pool has no share, so it gets
+	// its minimum. Its streams carry no video, only the requests and the short
+	// answers of the viewers, and a viewer answers only a picture that it got.
+	// No setting changes the media pools.
 	//
 	// User events gets an equal share to Worker despite carrying the least
 	// traffic, because throughput is not what binds it. Its steady-state frames
@@ -73,15 +81,15 @@ const (
 	//
 	// A numerator over a shared denominator rather than a float divisor: the
 	// arithmetic on a byte count stays exact, and the startup log can name the
-	// share as "4/32" instead of the "1/8" a reciprocal would print for one
-	// class and "1/16" for another. The denominator is 32 rather than 16 because
-	// every slice user events has gained came out of relay's share and left
-	// Worker untouched at the 1/16 it has always had; a coarser denominator
-	// would have forced the two to move together.
+	// share as "2/32" beside "3/32". The denominator is 32 rather than 16
+	// because user events and RelayMedia took their shares from Relay and left
+	// Worker at the 1/16 it has always had; a coarser denominator would have
+	// forced the shares to move together.
 	QueueMemoryShareDenominator = 32
-	RelayQueueMemoryShare       = 4
+	RelayQueueMemoryShare       = 3
 	WorkerQueueMemoryShare      = 2
 	UserEventsQueueMemoryShare  = 2
+	RelayMediaQueueMemoryShare  = 1
 
 	// UserEventsResidentFactor scales a /ws/userevents frame's marshaled byte
 	// length into the resident memory charged against the user-events sendq pool.
@@ -266,10 +274,10 @@ type MySQLConfig struct {
 // and not needlessly stingy on a 256 GiB host. See internal/util/memlimit for
 // the precedence between GOMEMLIMIT, cgroup limits and physical memory.
 //
-// The basis is a PARAMETER, and all three take the same one. Three shares of
-// ONE number is the invariant the x/32 denominator exists to express, and as an
-// accessor each call re-probed -- making it three shares of three independently
-// observed bases, equal only because nothing moved between the reads. A memo
+// The basis is a PARAMETER, and all of them take the same one. Shares of ONE
+// number is the invariant the x/32 denominator exists to express, and as an
+// accessor each call re-probed -- making them shares of independently observed
+// bases, equal only because nothing moved between the reads. A memo
 // made them equal again; a parameter makes re-probing inexpressible, and it
 // keeps a configuration value object from reading /proc at all. The caller
 // probes once (memlimit.Detect) and names the same figure in the startup log
@@ -285,6 +293,18 @@ func ResolveWorkerQueueMemoryBudget(configured int64, basis memlimit.Basis) Queu
 
 func ResolveUserEventsQueueMemoryBudget(configured int64, basis memlimit.Basis) QueueMemoryBudget {
 	return userEventsQueueClass(configured).resolve(basis)
+}
+
+func ResolveRelayMediaQueueMemoryBudget(configured int64, basis memlimit.Basis) QueueMemoryBudget {
+	class := ciphertextQueueClass(QueuePoolRelayMedia, RelayMediaQueueMemoryShare, configured)
+	class.maxBurst = channelwire.MaxStillPictureBytes
+	return class.resolve(basis)
+}
+
+// ResolveWorkerMediaQueueMemoryBudget gives the pool its minimum, because the
+// class has no share. See the *QueueMemoryShare constants.
+func ResolveWorkerMediaQueueMemoryBudget(configured int64, basis memlimit.Basis) QueueMemoryBudget {
+	return ciphertextQueueClass(QueuePoolWorkerMedia, 0, configured).resolve(basis)
 }
 
 // QueueBudgetFloor returns the smallest workable explicit budget for one
@@ -370,11 +390,13 @@ func (b QueueMemoryBudget) PoolConfig() sendq.PoolConfig {
 	}
 }
 
-// The names of the three outbound queue pools.
+// The names of the outbound queue pools.
 const (
-	QueuePoolRelay      = "relay"
-	QueuePoolWorker     = "worker"
-	QueuePoolUserEvents = "userevents"
+	QueuePoolRelay       = "relay"
+	QueuePoolWorker      = "worker"
+	QueuePoolUserEvents  = "userevents"
+	QueuePoolRelayMedia  = "relay-media"
+	QueuePoolWorkerMedia = "worker-media"
 )
 
 // queueClass is one pool's identity: the key an operator sets, the share it
@@ -383,7 +405,7 @@ const (
 // One value per class rather than three parallel lists (shares, frame bounds,
 // validation table). The pool name, the config key, the share and the frame
 // bound cannot disagree when they are fields of the same struct, and adding a
-// fourth pool is one constructor instead of edits in four places that a reader
+// pool is one constructor instead of edits in four places that a reader
 // has to diff against each other.
 type queueClass struct {
 	// name is the pool's identity, which the startup log states. A field
@@ -399,6 +421,10 @@ type queueClass struct {
 	// Config.Size plus Config.FrameOverhead, so a bound that covered only the
 	// payload would still leave the frame unadmittable at any occupancy.
 	maxFrame int64
+	// maxBurst is the size of the largest message that a connection of this class
+	// gets as many frames at once. It is 0 for a class whose data arrives frame by
+	// frame.
+	maxBurst int64
 }
 
 // queueFrameEnvelopeHeadroom covers what a payload gains on its way to being a
@@ -408,46 +434,42 @@ type queueClass struct {
 // this constant exists to close.
 const queueFrameEnvelopeHeadroom = 4 << 10 // 4 KiB
 
-func relayQueueClass(configured int64) queueClass {
+// ciphertextQueueClass is the class of a pool whose largest frame is a
+// ChannelMessage with ciphertext that the Hub relays. Every pool except the
+// user-events pool is one.
+//
+// The socket that such a frame came from limits it to WSReadLimit. The envelopes and
+// the queue's own charge add to that. So does the private control allowance: charge
+// tests `size > capacity - reserve`, so the reserve is headroom the data path never
+// sees.
+func ciphertextQueueClass(name string, share int, configured int64) queueClass {
 	return queueClass{
-		name:       QueuePoolRelay,
-		share:      RelayQueueMemoryShare,
+		name:       name,
+		share:      share,
 		configured: configured,
-		// A channel relay frame is the ciphertext the browser sent, bounded by
-		// the socket's own read limit.
-		//
-		// Plus the private control allowance, which the relay holds for the
-		// close of a shed channel: charge tests `size > capacity - reserve`, so
-		// the reserve is headroom the data path never sees.
 		maxFrame: channelwire.WSReadLimit + queueFrameEnvelopeHeadroom +
 			sendq.DefaultFrameOverhead + sendq.DefaultControlReserve,
 	}
 }
 
+func relayQueueClass(configured int64) queueClass {
+	return ciphertextQueueClass(QueuePoolRelay, RelayQueueMemoryShare, configured)
+}
+
+// workerQueueClass does NOT derive its largest frame from max_message_size. The Hub
+// never holds a whole application payload for a worker: it is a relay, and the only
+// large ConnectResponse it sends is a ChannelMessage carrying ciphertext read off
+// /ws/channel, whose socket is capped at WSReadLimit (ws_channel_relay.go). The
+// operator's max_message_size limits the REASSEMBLED message that the two endpoints
+// rebuild from those chunks, which no Hub queue ever materializes -- every other
+// variant (WorkerIdentity, ChannelOpen, Heartbeat, ReconcileNudge, and an empty
+// WorkerTabInventoryResponse) is a small control frame.
+//
+// Deriving it from max_message_size would make a 64 MiB setting demand a 64.25 MiB
+// worker budget and refuse a perfectly workable smaller one at startup, for a frame
+// that cannot exist.
 func workerQueueClass(configured int64) queueClass {
-	return queueClass{
-		name:       QueuePoolWorker,
-		share:      WorkerQueueMemoryShare,
-		configured: configured,
-		// NOT max_message_size. The Hub never holds a whole application payload
-		// for a worker: it is a relay, and the only large ConnectResponse it
-		// sends is a ChannelMessage carrying ciphertext read off /ws/channel,
-		// whose socket is capped at WSReadLimit (ws_channel_relay.go). The
-		// operator's max_message_size bounds the REASSEMBLED message that the
-		// two endpoints rebuild from those chunks, which no Hub queue ever
-		// materializes -- every other variant (WorkerIdentity, ChannelOpen,
-		// Heartbeat, ReconcileNudge, and an empty WorkerTabInventoryResponse)
-		// is a small control frame.
-		//
-		// Deriving this from max_message_size instead made a 64 MiB setting
-		// demand a 64.25 MiB worker budget and refuse a perfectly workable
-		// smaller one at startup, for a frame that cannot exist.
-		//
-		// Plus the private control allowance: charge tests `size > capacity -
-		// reserve`, so the reserve is headroom the data path never sees.
-		maxFrame: channelwire.WSReadLimit + queueFrameEnvelopeHeadroom +
-			sendq.DefaultFrameOverhead + sendq.DefaultControlReserve,
-	}
+	return ciphertextQueueClass(QueuePoolWorker, WorkerQueueMemoryShare, configured)
 }
 
 func userEventsQueueClass(configured int64) queueClass {
@@ -485,14 +507,18 @@ func userEventsQueueClass(configured int64) queueClass {
 //     never working on this deployment, because a frame bigger than the whole
 //     budget is unfittable at ANY occupancy.
 //   - MinQueueMembersAtFloor guaranteed working sets, so the dynamic branch of
-//     the admission rule actually engages. See MinQueueMembersAtFloor.
+//     the admission rule actually engages. See MinQueueMembersAtFloor. For a
+//     class with bursts, a working set holds at least one burst. One connection
+//     gets at most about half of its pool, so it can then hold two bursts. In a
+//     smaller pool, a slow viewer would lose its stream at each large still.
 //
-// Note what is NOT here: a flat byte floor. A fixed constant is the thing this
-// whole mechanism replaced, and as an auto-size minimum it undid the shares on
-// exactly the deployment memlimit exists to protect -- on a 512 MiB container
-// the old 64 MiB floor raised two of the three pools and took 208 MiB, 40% of
-// the limit, where the shares ask for 128 MiB. The shares are the design; the
-// minimum's job is only to keep a pool functional, not to second-guess them.
+// Note what is NOT here: a flat byte floor for every class. A fixed constant is
+// the thing this whole mechanism replaced, and as an auto-size minimum it undid
+// the shares on exactly the deployment memlimit exists to protect -- on a 512 MiB
+// container a 64 MiB floor would raise all five pools and take 320 MiB, 62.5% of
+// the limit, where the shares and these minimums take 148 MiB. The shares are the
+// design; the minimum's job is only to keep a pool functional, not to
+// second-guess them.
 //
 // The floor term reads sendq.DefaultMinFloor, and QueueMemoryBudget.PoolConfig
 // hands NewPool that same constant. Keeping the two equal is what makes
@@ -502,7 +528,7 @@ func userEventsQueueClass(configured int64) queueClass {
 // settings write path, whose validator asks QueueBudgetFloor for this same
 // number.
 func (q queueClass) minimum() int64 {
-	return max(q.maxFrame, MinQueueMembersAtFloor*sendq.DefaultMinFloor)
+	return max(q.maxFrame, MinQueueMembersAtFloor*max(sendq.DefaultMinFloor, q.maxBurst))
 }
 
 // resolve turns the class into the budget the Hub runs with: the configured

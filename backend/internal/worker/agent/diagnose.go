@@ -401,12 +401,12 @@ func diagnosticHint(
 	switch readiness {
 	case leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_NOT_FOUND:
 		if commandOverride != "" {
-			return fmt.Sprintf("The configured %s override (%s) was not found. Update or unset the override, then check again.", agentName, commandOverride)
+			return fmt.Sprintf("The configured %s override (`%s`) was not found. Update or unset the override, then check again.", agentName, commandOverride)
 		}
 		if len(executables) > 0 {
-			return fmt.Sprintf("The shell of this Worker does not find %s, although %s exists. Check the startup files of the shell.", command, executables[0].Path)
+			return fmt.Sprintf("The shell of this Worker does not find `%s`, although `%s` exists. Check the startup files of the shell.", command, executables[0].Path)
 		}
-		return fmt.Sprintf("Install %s on this Worker, or add its folder to the PATH of the login shell. Then check again.", agentName)
+		return fmt.Sprintf("Install %s on this Worker, or add its folder to the `PATH` of the login shell. Then check again.", agentName)
 	case leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_SIGNED_OUT:
 		if command == "" {
 			return fmt.Sprintf("Open %s on this Worker, and sign in. Then check again.", agentName)

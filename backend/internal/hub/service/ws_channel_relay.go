@@ -31,17 +31,19 @@ import (
 //   - Bearer: "Authorization: Bearer lmx_..." for the CLI / agents that
 //     hold api_tokens or delegation_tokens.
 //
-// URL: /ws/channel
+// URL: /ws/channel (control) or /ws/channel-media (media)
 type ChannelRelayHandler struct {
 	wsAuthenticator
+	channelClass    leapmuxv1.ChannelClass
 	workerMgr       *workermgr.Manager
 	channelMgr      *channelmgr.Manager
 	closeDispatcher channelCloseEnqueuer
 	// queuePool is the RELAY outbound queue budget every relay connection's
 	// writer draws from. Deliberately not shared with the worker Connect
-	// streams: reclaiming can only ever cost a member of the same pool, so a
-	// backed-up browser tab can only ever cost another browser tab. See
-	// sendq.Pool on membership as a blast radius.
+	// streams or the opposite channel class: reclaiming can only ever cost a
+	// member of the same pool, so a backed-up browser tab can only ever cost
+	// another browser tab, and media can never cost control. See sendq.Pool on
+	// membership as a blast radius.
 	queuePool *sendq.Pool
 }
 
@@ -51,7 +53,8 @@ type channelCloseEnqueuer interface {
 
 var errTerminalChannelRelay = errors.New("channel relay cannot continue")
 
-// NewChannelRelayHandler creates a new WebSocket relay handler.
+// NewChannelRelayHandler creates a new control WebSocket relay handler for
+// /ws/channel.
 func NewChannelRelayHandler(
 	st store.Store,
 	sessionHasher auth.SecretHasher,
@@ -62,21 +65,62 @@ func NewChannelRelayHandler(
 	secureCookie func(context.Context) bool,
 	queuePool *sendq.Pool,
 ) *ChannelRelayHandler {
+	return NewChannelRelayHandlerForClass(
+		st,
+		sessionHasher,
+		wMgr,
+		cMgr,
+		authContexts,
+		soloUser,
+		secureCookie,
+		queuePool,
+		leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
+	)
+}
+
+// NewChannelRelayHandlerForClass creates a WebSocket relay handler for the
+// specified channel class (CHANNEL_CLASS_CONTROL or CHANNEL_CLASS_MEDIA).
+func NewChannelRelayHandlerForClass(
+	st store.Store,
+	sessionHasher auth.SecretHasher,
+	wMgr *workermgr.Manager,
+	cMgr *channelmgr.Manager,
+	authContexts *auth.AuthContextRegistry,
+	soloUser *auth.UserInfo,
+	secureCookie func(context.Context) bool,
+	queuePool *sendq.Pool,
+	channelClass leapmuxv1.ChannelClass,
+) *ChannelRelayHandler {
 	if queuePool == nil {
 		panic("service: NewChannelRelayHandler requires a queue pool")
 	}
+	if channelClass != leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL && channelClass != leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA {
+		panic("service: NewChannelRelayHandlerForClass requires CONTROL or MEDIA channel class")
+	}
+	// worker:read is what OPENING a channel of either class needs: the socket
+	// carries a Noise tunnel to a machine. Every inner method then states its own
+	// scope, which the Worker enforces from the grant the Hub announces at the
+	// handshake -- see ChannelOpenRequest.granted_scopes.
+	wsAuth := newWSAuthenticator(st, sessionHasher, authContexts, soloUser, secureCookie,
+		leapmuxv1.Scope_SCOPE_WORKER_READ)
+	if channelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA {
+		wsAuth.authLease = newWebSocketAuthLeaseForBucket(authContexts, auth.LeaseBucketMedia)
+	}
 	return &ChannelRelayHandler{
-		// worker:read is what OPENING a channel needs: the socket carries a
-		// Noise tunnel to a machine. Every inner method then states its own
-		// scope, which the Worker enforces from the grant the Hub announces at
-		// the handshake -- see ChannelOpenRequest.granted_scopes.
-		wsAuthenticator: newWSAuthenticator(st, sessionHasher, authContexts, soloUser, secureCookie,
-			leapmuxv1.Scope_SCOPE_WORKER_READ),
+		wsAuthenticator: wsAuth,
+		channelClass:    channelClass,
 		workerMgr:       wMgr,
 		channelMgr:      cMgr,
 		closeDispatcher: newWorkerCloseDispatcher(wMgr),
 		queuePool:       queuePool,
 	}
+}
+
+func (h *ChannelRelayHandler) endpointAndSubprotocol() (string, string) {
+	if h.channelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA {
+		return endpointChannelMedia, contracts.WSSubprotocolChannelMediaRelay
+	}
+	return endpointChannel, contracts.WSSubprotocolChannelRelay
 }
 
 // WithChannelCloseEnqueuer shares the service's worker-close admission
@@ -104,7 +148,8 @@ func (h *ChannelRelayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	wsConn, ok := acceptWebSocket(w, r, endpointChannel, contracts.WSSubprotocolChannelRelay, channelwire.WSReadLimit, userSubject(user.ID.String()))
+	endpoint, subprotocol := h.endpointAndSubprotocol()
+	wsConn, ok := acceptWebSocket(w, r, endpoint, subprotocol, channelwire.WSReadLimit, userSubject(user.ID.String()))
 	if !ok {
 		return
 	}
@@ -137,19 +182,20 @@ func (h *ChannelRelayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		return channelwire.WriteChannelMessage(writeCtx, wsConn, msg)
 	}, cancel, func(channelID string) {
 		h.closeShedChannel(user.ID.String(), connID, channelID)
-	}, user.ID.String(), connID)
+	}, endpoint, user.ID.String(), connID)
 
-	// Register this connection for receiving channel messages.
-	h.channelMgr.BindUser(user.ID.String(), connID, func(msg *leapmuxv1.ChannelMessage) error {
+	// Register this connection for receiving channel messages of its class.
+	h.channelMgr.BindUserForClass(user.ID.String(), connID, h.channelClass, func(msg *leapmuxv1.ChannelMessage) error {
 		slog.Debug("relaying channel message to frontend",
 			"channel_id", msg.GetChannelId(),
+			"endpoint", endpoint,
 		)
 		return writer.enqueue(msg)
 	}, cancel)
 
-	slog.Info("channel relay connected", "user_id", user.ID, "conn_id", connID)
+	slog.Info("channel relay connected", "user_id", user.ID, "conn_id", connID, "endpoint", endpoint)
 	defer func() {
-		slog.Info("channel relay disconnected", "user_id", user.ID, "conn_id", connID)
+		slog.Info("channel relay disconnected", "user_id", user.ID, "conn_id", connID, "endpoint", endpoint)
 		// Stop accepting and discard the backlog BEFORE the socket goes, so
 		// no NEW frame starts once teardown has begun (pop refuses after
 		// close). It does not join the drain goroutine, so a write already
@@ -183,7 +229,7 @@ func (h *ChannelRelayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	// processed on the read path, so every statement between the two would be a
 	// window in which the probe cannot be answered and the loop would disconnect
 	// a healthy client for it.
-	h.keepalive.StartBesideAReadLoop(ctx, wskeepalive.Probe{Conn: wsConn, Cancel: cancel, Attrs: userSubject(user.ID.String()).logAttrs(endpointChannel)})
+	h.keepalive.StartBesideAReadLoop(ctx, wskeepalive.Probe{Conn: wsConn, Cancel: cancel, Attrs: userSubject(user.ID.String()).logAttrs(endpoint)})
 
 	// Read messages from frontend and route to the correct worker.
 	for {
@@ -202,31 +248,31 @@ func (h *ChannelRelayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 
-		// Verify the channel belongs to this user and, for delegation
-		// bearers, was opened by the same scoped bearer. Otherwise a
-		// delegated relay connection could attach to an unrestricted
-		// same-user channel by guessing its id.
+		// Verify the channel belongs to this user, matches this socket's
+		// channel class, and, for delegation bearers, was opened by the same
+		// scoped bearer. Otherwise a delegated relay connection could attach
+		// to an unrestricted same-user channel by guessing its id.
 		_, ok, relayErr := h.channelMgr.UseAuthorizedChannel(
 			channelID,
 			connID,
 			func(info channelmgr.ChannelInfo) bool {
-				return userCanUseChannel(user, info.AuthInfo, info.UserID)
+				return info.ChannelClass == h.channelClass && userCanUseChannel(user, info.AuthInfo, info.UserID)
 			},
 			func(info channelmgr.ChannelInfo) error {
 				return h.relayFrontendMessageToWorker(info, msg)
 			},
 		)
 		if !ok {
-			// ok=false is authorize failure, dead channel, or refuse-to-bind
-			// when the target conn is gone — not authorize-only.
+			// ok=false is authorize failure, dead channel, class mismatch, or
+			// refuse-to-bind when the target conn is gone — not authorize-only.
 			slog.Debug("channel relay: channel unavailable for user",
-				"channel_id", channelID, "user_id", user.ID)
+				"channel_id", channelID, "user_id", user.ID, "endpoint", endpoint)
 			h.answerUnavailableChannel(writer, channelID)
 			continue
 		}
 		if errors.Is(relayErr, errTerminalChannelRelay) {
 			closed := h.channelMgr.CloseByIDIf(channelID, func(info channelmgr.ChannelInfo) bool {
-				return userCanUseChannel(user, info.AuthInfo, info.UserID)
+				return info.ChannelClass == h.channelClass && userCanUseChannel(user, info.AuthInfo, info.UserID)
 			})
 			h.closeDispatcher.enqueueChannelCloses(closed)
 		}
@@ -312,7 +358,18 @@ func (h *ChannelRelayHandler) relayFrontendMessageToWorker(info channelmgr.Chann
 		return errTerminalChannelRelay
 	}
 
-	if err := conn.Send(&leapmuxv1.ConnectResponse{
+	target := conn
+	if info.ChannelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA {
+		mediaConn := conn.MediaConn()
+		if mediaConn == nil || mediaConn.ConnID() != info.MediaConnID {
+			slog.Warn("channel relay: worker media stream unavailable or replaced",
+				"channel_id", channelID, "worker_id", workerID, "expected_media_conn_id", info.MediaConnID)
+			return errTerminalChannelRelay
+		}
+		target = mediaConn
+	}
+
+	if err := target.Send(&leapmuxv1.ConnectResponse{
 		Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
 			ChannelMessage: msg,
 		},

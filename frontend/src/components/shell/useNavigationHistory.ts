@@ -29,7 +29,8 @@ import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { onCommandExecuted } from '~/lib/shortcuts/commands'
 import { isMac } from '~/lib/shortcuts/platform'
 import { draftTabLabel } from '~/stores/draftTabs.store'
-import { focusBrowserPane, getBrowserPaneForElement, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
+import { getBrowserPaneForElement, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
+import { focusTabPane, hasFocusablePane } from '~/stores/focusTabPane'
 import { createNavigationHistoryStore, isSameHistoryTarget, isSameSubLocation } from '~/stores/navigationHistory.store'
 import {
   chatHistoryPositionToSavedScroll,
@@ -124,7 +125,8 @@ export interface UseNavigationHistoryOpts {
     focusTile: (tileId: string, workspaceId?: string) => void
     focusEditor: () => void
     focusTerminal?: ((tabId: string) => void) | undefined
-    focusBrowser?: ((tabId: string) => void) | undefined
+    /** Focus the root of the pane of a Browser or Computer tab. */
+    focusTabPane?: ((type: TabType, tabId: string) => void) | undefined
     setLocationStatus: (text: string) => void
     locateReplacement?: ((retiredTabId: string, signal: AbortSignal) => Promise<string | undefined>) | undefined
     /** Optional hook invoked right before revealing a history destination (e.g. closing mobile overlays including `'drafts'`). */
@@ -208,7 +210,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   })
 
   const focusTerminal = actions.focusTerminal ?? (() => {})
-  const focusBrowser = actions.focusBrowser ?? focusBrowserPane
+  const focusPane = actions.focusTabPane ?? focusTabPane
   const getBrowserPaneForTarget = overrides?.getBrowserPaneForTarget ?? getBrowserPaneForElement
   const getFocusedBrowser = overrides?.getFocusedBrowser ?? getFocusedBrowserPane
   const isReducedMotion = overrides?.isReducedMotion ?? prefersReducedMotion
@@ -233,7 +235,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   let cancelAutoAck: (() => void) | null = null
   let autoAckPausedByBlur = false
   let cancelTileHighlight: (() => void) | null = null
-  let browserFocusRaf: number | null = null
+  let paneFocusRaf: number | null = null
   let disposed = false
 
   const clearDwellTimer = () => {
@@ -252,9 +254,9 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   }
 
   const clearBrowserFocusRaf = () => {
-    if (browserFocusRaf !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(browserFocusRaf)
-      browserFocusRaf = null
+    if (paneFocusRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(paneFocusRaf)
+      paneFocusRaf = null
     }
   }
 
@@ -317,7 +319,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     hasBlockingPrompt: state.hasBlockingPrompt,
     focusEditor: actions.focusEditor,
     focusTerminal,
-    focusBrowser,
+    focusTabPane: focusPane,
   })
 
   const resolution = createNavigationHistoryResolution({
@@ -749,18 +751,18 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
             },
           )
 
-          if (!shouldHoldFocus && liveTab.type === TabType.BROWSER) {
-            focusBrowser(liveTab.id)
+          if (!shouldHoldFocus && hasFocusablePane(liveTab.type)) {
+            focusPane(liveTab.type, liveTab.id)
             if (typeof requestAnimationFrame === 'function') {
-              const expectedTabId = liveTab.id
-              browserFocusRaf = requestAnimationFrame(() => {
-                browserFocusRaf = null
+              const { type: expectedType, id: expectedTabId } = liveTab
+              paneFocusRaf = requestAnimationFrame(() => {
+                paneFocusRaf = null
                 if (signal.aborted || disposed || untrack(isNavigationBlocked))
                   return
                 const current = untrack(state.displayedItem)
-                if (current?.kind !== 'crdt' || current.tab.type !== TabType.BROWSER || current.tab.id !== expectedTabId)
+                if (current?.kind !== 'crdt' || current.tab.type !== expectedType || current.tab.id !== expectedTabId)
                   return
-                focusBrowser(expectedTabId)
+                focusPane(expectedType, expectedTabId)
               })
             }
           }

@@ -345,10 +345,10 @@ func TestTransferSessionCleanupOnChannelLossAndShutdown(t *testing.T) {
 			direct.ChannelLifetime = channel.NewChannelLifetime(channelCtx)
 			dest := filepath.Join(dir, "dest")
 			up, err := m.UploadFiles(ctx, direct, &pb.UploadFilesRequest{
-				Open: &pb.TransferOptions{Path: dest, Size: 10},
+				Open: &pb.TransferOptions{Path: dest, Size: 8193},
 			}, 16384)
 			require.NoError(t, err)
-			_, err = m.UploadFiles(ctx, direct, &pb.UploadFilesRequest{Id: up.Id, Chunk: []byte("partial")}, 16384)
+			_, err = m.UploadFiles(ctx, direct, &pb.UploadFilesRequest{Id: up.Id, Chunk: bytes.Repeat([]byte("p"), int(up.ChunkLimit))}, 16384)
 			require.NoError(t, err)
 			down, err := m.DownloadFiles(ctx, direct, &pb.DownloadFilesRequest{
 				Open: &pb.TransferOptions{Path: source},
@@ -386,4 +386,139 @@ func observeTransferCleanup(s *session) <-chan struct{} {
 		cleanup()
 	}
 	return cleaned
+}
+
+func TestTransferOutOfOrderDuplicateGapAndBounds(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	m := New(dir, dir, testutil.NewQuartzMock(t))
+	defer m.Close()
+	c := channel.LocalIPCCaller(userid.MustNew("alice"))
+
+	const budget = 16384 // chunkLimit = 8192
+
+	t.Run("out of order upload and download", func(t *testing.T) {
+		payload := make([]byte, 3*8192+1)
+		for i := range payload {
+			payload[i] = byte((i*31 + 7) % 251)
+		}
+		dest := filepath.Join(dir, "ooo.bin")
+		up, err := m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+			Open: &pb.TransferOptions{Path: dest, Size: int64(len(payload))},
+		}, budget)
+		require.NoError(t, err)
+		require.EqualValues(t, 8192, up.ChunkLimit)
+
+		// Send chunk 2, then chunk 0, then chunk 1 out of order; verify unaligned/duplicate/wrong-size rejections.
+		_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{Id: up.Id, Offset: 1, Chunk: payload[1:8193]}, budget)
+		require.Error(t, err, "unaligned offset must be rejected")
+		_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{Id: up.Id, Offset: 0, Chunk: payload[:100]}, budget)
+		require.Error(t, err, "short non-final chunk must be rejected")
+		_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{Id: up.Id, Offset: int64(len(payload)), Chunk: []byte{1}}, budget)
+		require.Error(t, err, "offset past end must be rejected")
+
+		for _, idx := range []int{2, 0, 1} {
+			off := idx * 8192
+			_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+				Id: up.Id, Offset: int64(off), Chunk: payload[off : off+8192],
+			}, budget)
+			require.NoError(t, err)
+		}
+		// Duplicate chunk must be rejected.
+		_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+			Id: up.Id, Offset: 8192, Chunk: payload[8192 : 2*8192],
+		}, budget)
+		require.ErrorContains(t, err, "duplicate")
+		require.NoFileExists(t, dest)
+
+		// Final chunk (1 byte) with Finish publishes atomically.
+		_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+			Id: up.Id, Offset: 3 * 8192, Chunk: payload[3*8192:], Finish: true,
+		}, budget)
+		require.NoError(t, err)
+		got, err := os.ReadFile(dest)
+		require.NoError(t, err)
+		require.Equal(t, payload, got)
+
+		// Download out of order: request the final chunk (Eof=true) FIRST; session must stay alive until all chunks are served.
+		down, err := m.DownloadFiles(ctx, c, &pb.DownloadFilesRequest{
+			Open: &pb.TransferOptions{Path: dest},
+		}, budget)
+		require.NoError(t, err)
+		require.EqualValues(t, 8192, down.ChunkLimit)
+		require.EqualValues(t, len(payload), down.Size)
+
+		// Unaligned and out-of-bounds offsets must fail without retiring the session.
+		_, err = m.DownloadFiles(ctx, c, &pb.DownloadFilesRequest{Id: down.Id, Offset: 13}, budget)
+		require.Error(t, err)
+		_, err = m.DownloadFiles(ctx, c, &pb.DownloadFilesRequest{Id: down.Id, Offset: int64(len(payload))}, budget)
+		require.Error(t, err)
+
+		reassembled := make([]byte, len(payload))
+		for _, idx := range []int{3, 1, 2, 0} {
+			off := int64(idx * 8192)
+			res, err := m.DownloadFiles(ctx, c, &pb.DownloadFilesRequest{Id: down.Id, Offset: off}, budget)
+			require.NoError(t, err, "chunk %d", idx)
+			require.Equal(t, idx == 3, res.Eof)
+			copy(reassembled[off:], res.Chunk)
+			if idx == 3 {
+				// Duplicate read of an already-served chunk must fail while session is still open.
+				_, dupErr := m.DownloadFiles(ctx, c, &pb.DownloadFilesRequest{Id: down.Id, Offset: off}, budget)
+				require.ErrorContains(t, dupErr, "duplicate")
+			}
+		}
+		require.Equal(t, payload, reassembled)
+		// Session is retired once every chunk has been served.
+		_, err = m.DownloadFiles(ctx, c, &pb.DownloadFilesRequest{Id: down.Id, Offset: 0}, budget)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+	})
+
+	t.Run("gap before finish refuses publication", func(t *testing.T) {
+		dest := filepath.Join(dir, "gap.bin")
+		up, err := m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+			Open: &pb.TransferOptions{Path: dest, Size: 2*8192 + 5},
+		}, budget)
+		require.NoError(t, err)
+		// Upload chunk 0, skip chunk 1, send chunk 2 with Finish: true.
+		_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+			Id: up.Id, Offset: 0, Chunk: bytes.Repeat([]byte("a"), 8192),
+		}, budget)
+		require.NoError(t, err)
+		_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+			Id: up.Id, Offset: 2 * 8192, Chunk: []byte("12345"), Finish: true,
+		}, budget)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		require.NoFileExists(t, dest)
+	})
+
+	t.Run("exact one chunk and one chunk plus one byte", func(t *testing.T) {
+		for _, size := range []int{0, 8192, 8193} {
+			data := bytes.Repeat([]byte{'k'}, size)
+			dest := filepath.Join(dir, filepath.Base(t.Name())+string(rune('a'+size%26)))
+			up, err := m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+				Open: &pb.TransferOptions{Path: dest, Size: int64(size)},
+			}, budget)
+			require.NoError(t, err)
+			if size <= 8192 {
+				_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+					Id: up.Id, Offset: 0, Chunk: data, Finish: true,
+				}, budget)
+				require.NoError(t, err)
+			} else {
+				_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+					Id: up.Id, Offset: 0, Chunk: data[:8192],
+				}, budget)
+				require.NoError(t, err)
+				_, err = m.UploadFiles(ctx, c, &pb.UploadFilesRequest{
+					Id: up.Id, Offset: 8192, Chunk: data[8192:], Finish: true,
+				}, budget)
+				require.NoError(t, err)
+			}
+			got, err := os.ReadFile(dest)
+			require.NoError(t, err)
+			require.Equal(t, data, got)
+		}
+	})
 }

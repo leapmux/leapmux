@@ -152,13 +152,18 @@ func (a wsAuthenticator) authenticate(r *http.Request) (*auth.UserInfo, error) {
 
 type webSocketAuthLease struct {
 	registry *auth.AuthContextRegistry
+	bucket   auth.LeaseBucket
 }
 
 func newWebSocketAuthLease(registry *auth.AuthContextRegistry) webSocketAuthLease {
+	return newWebSocketAuthLeaseForBucket(registry, auth.LeaseBucketControl)
+}
+
+func newWebSocketAuthLeaseForBucket(registry *auth.AuthContextRegistry, bucket auth.LeaseBucket) webSocketAuthLease {
 	if registry == nil {
 		panic("service: WebSocket handler requires an auth context registry")
 	}
-	return webSocketAuthLease{registry: registry}
+	return webSocketAuthLease{registry: registry, bucket: bucket}
 }
 
 // bind creates the connection context and atomically registers it against the
@@ -188,7 +193,7 @@ func (l webSocketAuthLease) bind(
 	ctx, cancel := context.WithCancel(parent)
 	// Pass the parent context for the lease's off-lock DB expiry fallback: it must
 	// outlive this call (the derived ctx is the lease's own, cancelled on release).
-	release, outcome := l.registry.RegisterAuthenticatedLease(parent, user, cancel)
+	release, outcome := l.registry.RegisterAuthenticatedLeaseInBucket(parent, user, l.bucket, cancel)
 	if outcome != auth.LeaseGranted {
 		_ = conn.Close(websocket.StatusPolicyViolation, outcome.Label())
 		cancel()

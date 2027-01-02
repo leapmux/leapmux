@@ -94,14 +94,14 @@ func TestBrowserRun_RefusesTheWholeInputBeforeRunningALine(t *testing.T) {
 	}{
 		{"an unterminated quote", "click e1\nfill e3 \"a b\n", `line 2: a " quote is not closed`},
 		{"a trailing backslash", "click e1\nfill e3 a\\\n", "line 2: the line ends with a backslash"},
-		{"an unknown command", "click e1\nfrobnicate e2\n", `line 2: "frobnicate e2" is not a browser command`},
-		{"an abbreviation", "cli e1\n", `line 1: "cli e1" is not a browser command`},
-		{"a group without its command", "get e5\n", `line 1: "get e5" is not a browser command`},
+		{"an unknown command", "click e1\nfrobnicate e2\n", "line 2: the line does not start with a browser command"},
+		{"an abbreviation", "cli e1\n", "line 1: the line does not start with a browser command"},
+		{"a group without its command", "get e5\n", "line 1: the line does not start with a browser command"},
 		{"a line that starts with a flag", "--tab x click e1\n", "line 1: start the line with a browser command"},
 		{"run inside run", "click e1\nrun\n", "line 2: run cannot run itself"},
 		{"--stdin inside run", "fill e3 --stdin\n", "line 1: --stdin does not work inside run"},
-		{"an output flag on a line", "click e1 --json\n", "line 1: unknown flag: --json"},
-		{"an unknown flag", "click e1 --force\n", "line 1: unknown flag: --force"},
+		{"an output flag on a line", "click e1 --json\n", "line 1: unknown flag"},
+		{"an unknown flag", "click e1 --force\n", "line 1: unknown flag"},
 		{"a missing argument", "click\n", "line 1: missing argument <loc>"},
 		{"no command at all", "\n# nothing\n", "standard input holds no browser command"},
 	} {
@@ -113,6 +113,60 @@ func TestBrowserRun_RefusesTheWholeInputBeforeRunningALine(t *testing.T) {
 			assert.Empty(t, w.methods(), "no line runs")
 		})
 	}
+}
+
+// The text that a command types or fills in can be a password. An error goes to logs and to
+// the transcript of an agent.
+func TestBrowserUsageErrorsNeverRepeatTheCommandLine(t *testing.T) {
+	const secret = "hunter2-secret"
+	w := &fakeBrowserWorker{}
+	startBrowserIPC(t, &recordingHub{}, w)
+	for _, args := range [][]string{
+		{"fill", "e1", "--" + secret},
+		{"fill", "e1", "-" + secret},
+		{"fill", "e1", "my", secret},
+		{"fill", secret, "e1"},
+		{"fill", secret + ",1", "x"},
+		{"fill", "--" + secret, "e1"},
+		{"type", "my", secret},
+		{"type", "--" + secret},
+		{"type", "x", "--into", secret},
+		{"type", "x", "--delay-ms", secret},
+		{"press", "Enter", secret},
+		{"press", "Enter", "--on", secret},
+		{"get", secret},
+		{"get", "text", secret},
+		{secret},
+		{"click", secret},
+		{"click", "e1", "--button", secret},
+		{"click", "e1", "--modifiers", secret},
+		{"drag", "e1", secret},
+		{"viewport", secret},
+		{"wait", "--load", secret},
+		{"wait", "--timeout", secret},
+		{"console", "--level", secret},
+		{"screenshot", secret},
+		{"handoff", "Sign in", secret},
+	} {
+		out := runControl(t, append([]string{"browser"}, args...)...)
+		assert.Equal(t, cli.ExitUsage, out.Code, "%v: %s", args, out.Stderr)
+		assert.NotContains(t, out.Stdout+out.Stderr, "hunter2", "%v", args)
+	}
+	for _, line := range []string{
+		`fil e1 "` + secret + `"`,
+		secret,
+		"fill e1 my " + secret,
+		"fill e1 --" + secret,
+		"fill " + secret + " e1",
+		"type -" + secret,
+		"get " + secret,
+	} {
+		out := runControlIn(t, line+"\n", "browser", "run")
+		assert.Equal(t, cli.ExitUsage, out.Code, "%s: %s", line, out.Stderr)
+		assert.NotContains(t, out.Stdout+out.Stderr, "hunter2", line)
+		assert.Contains(t, out.Stderr, "line 1")
+	}
+	assert.Empty(t, w.methods())
 }
 
 // --tab and --page of run apply to each line that takes them and does not give

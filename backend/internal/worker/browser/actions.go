@@ -418,7 +418,9 @@ func (s *Session) checkControllerLocked(actor Actor, exempt bool) error {
 // actor holds control (unless exempt is true). For an agent caller, it arms
 // agentCancel so taking control cancels fn and surfaces msgUserTookControl.
 func (s *Session) withActionLock(ctx context.Context, actor Actor, exempt bool, fn func(context.Context) error) (err error) {
-	s.actionMu.Lock()
+	if err := s.actionMu.Lock(ctx); err != nil {
+		return context.Cause(ctx)
+	}
 	defer s.actionMu.Unlock()
 	s.mu.Lock()
 	if cause := context.Cause(ctx); cause != nil {
@@ -684,21 +686,29 @@ func (p *Page) dispatchActionInput(ctx context.Context, method string, params an
 }
 
 // resolveActionable resolves a locator to either a bare viewport point or an
-// actionable element, returning a release callback that the caller defers.
+// actionable element, returning a release callback that the caller defers. The
+// layout of the page stays locked until then (lockLayout).
 func (p *Page) resolveActionable(ctx context.Context, loc *leapmuxv1.BrowserLocator) (*element, point, []iframePlacement, func(), error) {
 	e, at, err := p.resolve(ctx, loc, false)
 	if err != nil {
 		return nil, point{}, nil, func() {}, err
 	}
 	if at != nil {
-		return nil, *at, nil, func() {}, nil
+		unlock, err := p.lockLayout(ctx)
+		if err != nil {
+			return nil, point{}, nil, func() {}, err
+		}
+		return nil, *at, nil, unlock, nil
 	}
-	target, placements, err := e.actionablePoint(ctx)
+	target, placements, unlock, err := e.actionablePoint(ctx)
 	if err != nil {
 		e.release(ctx)
 		return nil, point{}, nil, func() {}, err
 	}
-	return e, target, placements, func() { e.release(ctx) }, nil
+	return e, target, placements, func() {
+		unlock()
+		e.release(ctx)
+	}, nil
 }
 
 // pointer clicks or hovers an element or a point.
@@ -934,10 +944,11 @@ func (p *Page) check(ctx context.Context, a *leapmuxv1.BrowserCheckAction) error
 	if state.Radio && !a.GetChecked() {
 		return &ActionError{Message: "a radio button cannot be unchecked; check another one of its group"}
 	}
-	at, placements, err := e.actionablePoint(ctx)
+	at, placements, unlock, err := e.actionablePoint(ctx)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	if err := p.movePointer(ctx, at, 0); err != nil {
 		return err
 	}
@@ -968,6 +979,11 @@ func (p *Page) check(ctx context.Context, a *leapmuxv1.BrowserCheckAction) error
 // scroll turns the mouse wheel at an element's visible center, or at the
 // viewport's center.
 func (p *Page) scroll(ctx context.Context, a *leapmuxv1.BrowserScrollAction) error {
+	unlock, err := p.lockLayout(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	at := p.viewportCenter()
 	if a.GetLocator().GetLocator() != nil {
 		e, pt, err := p.resolve(ctx, a.GetLocator(), false)

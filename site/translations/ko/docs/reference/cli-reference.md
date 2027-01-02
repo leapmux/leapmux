@@ -3,7 +3,7 @@ title: "CLI 참조"
 description: "모든 leapmux 명령에 공통으로 적용되는 내용을 찾아봅니다. 짧은 이름, 전역 플래그, 종료 코드, Hub를 찾는 방법, 환경 변수, 사용하는 파일을 정리했습니다."
 type: docs
 weight: 1
-source_blob: c866f9552bb6e39473be29937264d08038cdebae
+source_blob: eb06dcf7f41f56d0bc77cb9f7e49a2f67bee67e5
 ---
 
 이 페이지에는 모든 `leapmux` 명령에 공통으로 적용되는 내용이 나와 있습니다. 명령 하나의 인수와 플래그는 [명령 참조](/docs/reference/commands/)에서 확인하세요. 명령을 처음 배운다면 [명령줄 사용하기](/docs/cli/cli-guide/)부터 읽으세요.
@@ -14,7 +14,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 
 | 그룹 | 명령 | 참조 |
 |---|---|---|
-| Daily Work | `tree`, `digest`, `search`, `show`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [워크스페이스와 탭](/docs/reference/commands/workspaces-and-tabs/), [검색](/docs/reference/commands/search/), [에이전트](/docs/reference/commands/agents/), [아티팩트](/docs/reference/commands/artifacts/), [터미널](/docs/reference/commands/terminals/), [브라우저](/docs/reference/commands/browser/), [이벤트](/docs/reference/commands/workers-and-events/), [사용량](/docs/reference/commands/usage/), [공유 메모리와 역할](/docs/reference/commands/memory/), [자동화](/docs/reference/commands/automations/) |
+| Daily Work | `tree`, `digest`, `search`, `show`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `computer`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [워크스페이스와 탭](/docs/reference/commands/workspaces-and-tabs/), [검색](/docs/reference/commands/search/), [에이전트](/docs/reference/commands/agents/), [아티팩트](/docs/reference/commands/artifacts/), [터미널](/docs/reference/commands/terminals/), [브라우저](/docs/reference/commands/browser/), [컴퓨터](/docs/reference/commands/computer/), [이벤트](/docs/reference/commands/workers-and-events/), [사용량](/docs/reference/commands/usage/), [공유 메모리와 역할](/docs/reference/commands/memory/), [자동화](/docs/reference/commands/automations/) |
 | Files & Git | `file`, `git`, `worktree` | [Git과 파일](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [레이아웃과 창](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [인증과 세션](/docs/reference/commands/auth-and-session/), [Worker](/docs/reference/commands/workers-and-events/), [개발자 도구](/docs/reference/commands/devtools/) |
@@ -53,7 +53,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 | 짧은 이름 | 명령 |
 |---|---|
 | `lmx` | `leapmux` |
-| `ag`, `term`, `br` | `agent`, `terminal`, `browser` |
+| `ag`, `term`, `br`, `cu` | `agent`, `terminal`, `browser`, `computer` |
 | `ws`, `wt`, `wk`, `win` | `workspace`, `worktree`, `worker`, `window` |
 | `ev`, `notif`, `tun`, `ctx` | `events`, `notification`, `tunnel`, `context` |
 | `pref`, `prefs`, `skills` | `settings`, `settings`, `skill` |
@@ -83,6 +83,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 | 5 | `self_target_refused`, `tab_busy_refused` | 그대로 실행하면 명령을 실행한 탭이 닫히거나 진행 중인 작업이 중단됩니다. | 기다리거나, 메시지에 나온 플래그를 지정하세요. |
 | 5 | `agent_waiting` | 에이전트가 답을 기다리고 있어서 메시지가 전송되지 않았습니다. | `leapmux agent requests`를 실행하세요. |
 | 5 | `browser_refused` | Worker가 `browser` 명령을 거부했습니다. | 메시지에서 이유를 확인하세요. |
+| 5 | `computer_refused` | Worker가 `computer` 명령을 거부했습니다. | 메시지에서 이유를 확인하세요. |
 | 5 | `conflict` | `git branch delete` 또는 `worktree remove`: 삭제하면 커밋이나 커밋하지 않은 변경 사항을 잃게 됩니다. | 작업 내용을 그대로 두거나, 내용을 확인한 뒤 `--force`를 지정하세요. |
 | 5 | `conflict` | `file put` 또는 `file get`: 대상 경로가 이미 있습니다. `worker exec`: 상태 파일이 이미 있습니다. `worktree preview` 또는 `verify`: 체크아웃이 변경되었거나 `--allow-transfer`가 없습니다. `worktree overlap --fail-on conflict`: 일부 병합을 테스트할 수 없었습니다. `worktree forget`: 실행이 아직 진행 중일 수 있습니다. | 다른 파일을 선택하거나, 메시지가 묻는 내용을 결정하세요. |
 | 6 | `timeout`, `not_found`, `conflict`, 또는 오류 없음 | 조건이 충족되기 전에 대기가 끝났습니다. `not_found`이면 탭이 닫혔거나 누군가 메시지를 삭제한 것입니다. `conflict`이면 스키마와 일치하는 응답이 없었던 것입니다. | 에이전트나 터미널을 확인하세요. |
@@ -104,7 +105,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 
 | 순서 | 출처 | 참고 |
 |---|---|---|
-| 1 | `--hub <url>` | 탭에서도 쓸 수 있습니다. 단, 탭에서 `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, 파일이나 매니페스트를 지정한 `artifact group revise`, `artifact group create`는 이 플래그를 거부하고, `admin`은 실행되지 않습니다. |
+| 1 | `--hub <url>` | 탭에서도 쓸 수 있습니다. 단, 탭에서 `browser`, `computer`, `artifact publish`, `artifact revise`, `artifact group publish`, 파일이나 매니페스트를 지정한 `artifact group revise`, `artifact group create`는 이 플래그를 거부하고, `admin`은 실행되지 않습니다. |
 | 2 | 탭 | `LEAPMUX_CONTROL_SOCK`이 탭 안의 명령을 그 탭의 Worker에 연결합니다. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | 저장된 Hub | `leapmux context use --hub <url>`이나 `leapmux auth use <url>`로 저장합니다. |
@@ -145,6 +146,7 @@ Worker 하나에서 실행되는 명령은 다음 중 가장 먼저 찾은 것�
 | `daemon worker deregister` | 이 컴퓨터에 있는 중지된 Worker의 등록을 제거합니다. |
 | `daemon worker cross-worker-pins` | 이 Worker가 저장한 다른 Worker의 키를 나열하고 제거합니다. |
 | `daemon worker browser` | 브라우저 탭에 쓰는 브라우저를 설치하고 확인합니다. |
+| `daemon worker computer` | [컴퓨터 탭](/docs/workspace/computer-setup/)에 쓰는 프로그램을 설치하고 확인하며, Computer Use를 켜거나 끕니다. |
 
 ### `status --json` {#status---json}
 
@@ -264,6 +266,8 @@ LeapMux는 자체 파일을 운영체제 계정별로 다음 다섯 폴더 아�
 | `<state>/<mode>/logs/` | 이번 실행과 그 이전 10회 실행의 로그 |
 | `<state>/<mode>/pending-registration.json` | 완료되지 않은 등록 정보이며, 개인 키가 들어 있습니다. 등록이 완료되거나 Hub가 등록을 거부하면 LeapMux가 이 파일을 삭제합니다. |
 | `<state>/<mode>/cross-worker-pins.json` | 이 Worker가 신뢰하는 다른 Worker의 키 |
+| `<state>/worker-directories/` | 이 컴퓨터에 있는 각 Worker의 데이터 디렉터리 위치를 기록한 정보입니다. `leapmux daemon worker computer`가 이 정보로 Worker를 찾습니다. |
+| `<data>/hub.db.setup.lock`, `<data>/worker.db.setup.lock` | 빈 파일입니다. 이 파일을 사용해 한 번에 프로그램 하나만 데이터베이스를 만들거나 업데이트합니다. |
 | `<runtime>/…/hub.sock`, `endpoints.json` | 실행 중인 서비스의 로컬 소켓과 주소 |
 
 계정의 데이터 폴더 밖에 있는 데이터 폴더를 선택하면 상태는 `<state>/instances/<id>/`에 저장됩니다. 스크립트에서는 이 파일들이 아니라 반드시 `status --json`으로 상태를 읽어야 합니다.
@@ -284,6 +288,8 @@ Solo 모드에서 LeapMux Desktop은 `solo` 모드의 파일을 사용하지만,
 ### 다운로드 {#downloads}
 
 `<cache>/browser/chrome/`에는 브라우저 탭에 쓰는 브라우저가, `<cache>/ssh-binaries/`에는 SSH 컴퓨터에 설치할 프로그램이 있습니다. 둘 다 삭제해도 됩니다. LeapMux가 다시 다운로드합니다.
+
+`<cache>/computer/`에는 컴퓨터 탭에 쓰는 프로그램이 있습니다. 삭제했다면 `leapmux daemon worker computer install`로 다시 설치하세요.
 
 백업 방법은 [업그레이드, 백업, 제거](/docs/self-hosting/upgrade-backup-remove/)에서 설명합니다.
 

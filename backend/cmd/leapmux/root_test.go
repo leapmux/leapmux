@@ -308,6 +308,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  artifact      Publish, download, and manage saved artifacts\n" +
 	"  terminal      Open, type into, read and resize terminals\n" +
 	"  browser       Open, read, and act on web pages in browser tabs that a Worker runs\n" +
+	"  computer      Open, observe, and control authorized desktop sessions in Computer tabs on a Worker\n" +
 	"  events        Print what happens in your workspaces as it happens, one event per line\n" +
 	"  notify        Show a notification in every LeapMux window that you have open\n" +
 	"  notification  Send, list and clear recent Worker notifications\n" +
@@ -792,7 +793,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 		topLevel[top] = true
 	}
 	for _, wantTop := range []string{
-		"tree", "digest", "search", "show", "agent", "memory", "role", "automation", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
+		"tree", "digest", "search", "show", "agent", "memory", "role", "automation", "artifact", "terminal", "browser", "computer", "tab", "workspace", "section", "events",
 		"notify", "notification", "usage", "file", "git", "worktree", "tile", "window",
 		"layout", "worker", "ssh", "tunnel", "whoami", "auth", "context", "settings",
 		"doctor", "up", "down", "daemon", "admin", "recover", "rpc", "guide",
@@ -1005,6 +1006,15 @@ var controlReferenceGroups = []controlReferenceGroup{
 		subtitle:    "Search across chats, code, artifacts, shared memory, reviews, and automations over E2EE.",
 		weight:      17,
 		commands:    []string{"search"},
+	},
+	{
+		slug:        "computer",
+		title:       "Computer",
+		description: "Reference for leapmux computer commands: inspect, act on, record, and manage authorized Computer Use tabs on opted-in Workers.",
+		icon:        "desktop-computer",
+		subtitle:    "Inspect, control, record, and manage authorized Computer Use tabs on opted-in Workers.",
+		weight:      18,
+		commands:    []string{"computer"},
 	},
 }
 

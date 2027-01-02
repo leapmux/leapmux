@@ -45,7 +45,7 @@ func newOrphanReconcilerHarness(t *testing.T, opts OrphanReconcilerOptions, appl
 	q := db.New(sqlDB)
 	bus := NewPrivateEventsBus()
 	t.Cleanup(bus.Stop)
-	files := NewTabPayloadStore(q, bus, &WorktreeLifecycle{})
+	files := NewTabPayloadStore(q, bus, &WorktreeLifecycle{}, func() string { return "imac" })
 
 	// Guarded: Run drives listFn on its own goroutine, so a test that changes
 	// the hub's answer while the reconciler is running (to model a channel
@@ -247,7 +247,8 @@ func (r *recordingTeardown) closeTab(tabType leapmuxv1.TabType, userID, tabID st
 		leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
 		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
 		leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
-		leapmuxv1.TabType_TAB_TYPE_SEARCH:
+		leapmuxv1.TabType_TAB_TYPE_SEARCH,
+		leapmuxv1.TabType_TAB_TYPE_COMPUTER:
 		r.fileTabs = append(r.fileTabs, tabID)
 		_ = r.files.RevokeRow(ctx, userID, tabID)
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP:

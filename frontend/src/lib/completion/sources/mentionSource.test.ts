@@ -82,6 +82,55 @@ describe('mentionSource', () => {
     expect(offlineRes.statusNote).toBe('dev-box is offline')
   })
 
+  it('offers a Computer tab as a tab, with its own kind, badge, and checkout folder', async () => {
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'computer', id: 'cp_1', label: 'Desktop', detail: '/home/dev/billing', workerId: 'wk_1' },
+      { kind: 'workspace', id: 'ws_1', label: 'Desktop work' },
+    ])
+    const match = { trigger: 'mention', prefix: '@', query: 'Desk', from: 0, to: 5 } as const
+    for (const scope of ['tab', 'computer']) {
+      const { items } = await resolveMentionCompletions({ ...match, scope }, {}, { category: 'all' })
+      expect(items).toEqual([expect.objectContaining({
+        label: 'Desktop',
+        badge: 'Computer',
+        detail: 'billing',
+        iconKind: 'computer',
+        category: 'tabs',
+        insertText: '[Desktop](leapmux:computer/cp_1,worker=wk_1) ',
+      })])
+    }
+    const browserOnly = await resolveMentionCompletions({ ...match, scope: 'browser' }, {}, { category: 'all' })
+    expect(browserOnly.items).toEqual([])
+  })
+
+  it('finds a tab by its kind as by a second name', async () => {
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'skill', id: 'compact', label: '/compact' },
+      { kind: 'computer', id: 'cp_1', label: 'imac · Display 1', boost: 150 },
+      { kind: 'agent', id: 'ag_1', label: 'Computer Use review' },
+      { kind: 'agent', id: 'ag_2', label: 'Billing Agent' },
+      { kind: 'browser', id: 'br_1', label: 'Dashboard' },
+      { kind: 'workspace', id: 'ws_1', label: 'Auth' },
+    ])
+    const labels = async (query: string) => (await resolveMentionCompletions(
+      { trigger: 'mention', prefix: '@', query, from: 0, to: query.length + 1 },
+      {},
+      { category: 'all' },
+    )).items.map(item => item.label)
+    expect(await labels('computer')).toEqual(['imac · Display 1', 'Computer Use review'])
+    expect(await labels('comp')).toEqual(['imac · Display 1', 'Computer Use review', '/compact'])
+    expect(await labels('Comp')).toEqual(['imac · Display 1', 'Computer Use review'])
+    // An agent that also has the word in its name comes first.
+    expect(await labels('agent')).toEqual(['Billing Agent', 'Computer Use review'])
+    // Two letters are the start of too many words.
+    expect(await labels('co')).toEqual(['Computer Use review', '/compact'])
+    expect(await labels('imac')).toEqual(['imac · Display 1'])
+    expect(await labels('brow')).toEqual(['Dashboard'])
+    // Only tabs have this rule, and only the start of the kind counts.
+    expect(await labels('workspace')).toEqual([])
+    expect(await labels('uter')).toEqual(['Computer Use review'])
+  })
+
   it('preserves the selected directory in links, menu identities and command arguments', async () => {
     setFindFilesRpcForTests(async () => create(FindFilesResponseSchema, {
       entries: [0, 1].map(rootIndex => create(FoundFileEntrySchema, { path: 'README.md', rootIndex })),

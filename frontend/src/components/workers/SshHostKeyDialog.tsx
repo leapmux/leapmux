@@ -6,6 +6,7 @@ import { createMemo, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
+import { CommandSnippet } from '~/components/common/CommandSnippet'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { KeyMaterialValue } from '~/components/common/KeyMaterial'
@@ -112,7 +113,7 @@ export const SshHostKeyDialog: Component<SshHostKeyDialogProps> = (props) => {
 
           <div class={styles.resetSection}>
             <span data-testid="ssh-host-key-reset-hint">{resetHint()}</span>
-            <pre class={styles.command} data-testid="ssh-host-key-reset-command">{resetCommand()}</pre>
+            <CommandSnippet command={resetCommand()} testId="ssh-host-key-reset-command" />
           </div>
         </Show>
 

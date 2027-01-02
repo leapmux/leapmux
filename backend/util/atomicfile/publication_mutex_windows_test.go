@@ -4,6 +4,7 @@ package atomicfile
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -12,15 +13,20 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/util/procutil"
 )
+
+// publicationTestLimit ends a test whose processes do not answer. A passing test does not
+// depend on its length. The package testutil has such limits, but it imports execfile, which
+// imports this package, so a test inside of this package cannot import it.
+const publicationTestLimit = 30 * time.Second
 
 func TestHelperWindowsPublication(t *testing.T) {
 	target := os.Getenv("LEAPMUX_TEST_PUBLICATION_TARGET")
@@ -49,19 +55,20 @@ func TestWindowsPublicationCoordinatesLiveAndKilledCreators(t *testing.T) {
 		t.Run(fmt.Sprintf("killed=%t", kill), func(t *testing.T) {
 			withOps(t, ops)
 			root := filepath.Join(canonicalTempDir(t), "published")
-			command := exec.CommandContext(testutil.WallClockContext(t), os.Args[0], "-test.run=^TestHelperWindowsPublication$")
+			ctx, cancel := context.WithTimeout(t.Context(), publicationTestLimit)
+			t.Cleanup(cancel)
+			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperWindowsPublication$")
 			command.Env = append(os.Environ(), "LEAPMUX_TEST_PUBLICATION_TARGET="+root)
 			output, err := command.StdoutPipe()
 			require.NoError(t, err)
 			input, err := command.StdinPipe()
 			require.NoError(t, err)
-			var diagnostics testutil.LogBuffer
-			command.Stderr = &diagnostics
+			command.Stderr = os.Stderr
 			owner := procutil.PrepareProcess(command)
 			require.NoError(t, owner.Start())
 			t.Cleanup(func() { _ = owner.Terminate(); _ = owner.Wait() })
 			line, err := bufio.NewReader(output).ReadString('\n')
-			require.NoError(t, err, diagnostics.String())
+			require.NoError(t, err)
 			require.Equal(t, "published", strings.TrimSpace(line))
 			before, err := os.ReadFile(recordPathAt(root))
 			require.NoError(t, err)
@@ -83,7 +90,7 @@ func TestWindowsPublicationCoordinatesLiveAndKilledCreators(t *testing.T) {
 			case <-waiting:
 			case <-done:
 				t.Fatalf("the contender did not wait for the live creator: %v", contenderErr)
-			case <-testutil.DeadlineContext(t).Done():
+			case <-ctx.Done():
 				t.Fatal("the contender never reached the publication mutex")
 			}
 			select {
@@ -97,7 +104,7 @@ func TestWindowsPublicationCoordinatesLiveAndKilledCreators(t *testing.T) {
 			} else {
 				_, err = input.Write([]byte{1})
 				require.NoError(t, err)
-				require.NoError(t, owner.Wait(), diagnostics.String())
+				require.NoError(t, owner.Wait())
 			}
 			<-done
 			if kill {

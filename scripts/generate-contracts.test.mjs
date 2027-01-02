@@ -922,13 +922,17 @@ describe('emitters', () => {
 
   it('emits the ws vocabulary and the noise/framing constants', () => {
     const go = emitGoWire(WIRE, deriveWire(WIRE))
-    expect(go).toContain('WSRouteUserEvents            = "/ws/userevents"')
-    expect(go).toContain('WSSubprotocolChannelRelay    = "channel-relay"')
-    expect(go).toContain('WSParamWorkspaceIDs          = "workspace_ids"')
-    expect(go).toContain('WSParamClientID              = "client_id"')
+    expect(go).toContain('WSRouteUserEvents              = "/ws/userevents"')
+    expect(go).toContain('WSRouteChannelMedia            = "/ws/channel-media"')
+    expect(go).toContain('WSSubprotocolChannelRelay      = "channel-relay"')
+    expect(go).toContain('WSSubprotocolChannelMediaRelay = "channel-media-relay"')
+    expect(go).toContain('WSParamWorkspaceIDs            = "workspace_ids"')
+    expect(go).toContain('WSParamClientID                = "client_id"')
     expect(go).toContain('const SoftNonceLimit = uint64(2147483647)')
     expect(go).toContain('const LengthPrefixBytes = 4')
     const ts = emitTsWire(WIRE, deriveWire(WIRE))
+    expect(ts).toContain('export const WS_CHANNEL_MEDIA_ROUTE = "/ws/channel-media" as const')
+    expect(ts).toContain('export const WS_SUBPROTOCOL_CHANNEL_MEDIA_RELAY = "channel-media-relay" as const')
     expect(ts).toContain('export const WS_PARAM_CLIENT_ID = "client_id" as const')
   })
 

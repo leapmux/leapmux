@@ -605,6 +605,7 @@ function AgentsSession(props: { scopeSignal: AbortSignal }) {
                                   )}
                                 >
                                   <AgentDiagnosticPanel
+                                    workerId={workerId}
                                     workerName={name()}
                                     workerVersion={version()}
                                     workerOs={os()}

@@ -628,10 +628,15 @@ var errWorkerCredentialReplaced = errors.New("the worker credential was replaced
 
 // workerIdentityFrame is the WorkerIdentity message for a worker that owner
 // registered. ownerUsername is empty when the username is unknown.
-func (s *WorkerConnectorService) workerIdentityFrame(owner, ownerUsername string) *leapmuxv1.ConnectResponse {
+func (s *WorkerConnectorService) workerIdentityFrame(owner, ownerUsername string, workerConnID uint64) *leapmuxv1.ConnectResponse {
 	return &leapmuxv1.ConnectResponse{
 		Payload: &leapmuxv1.ConnectResponse_WorkerIdentity{
-			WorkerIdentity: &leapmuxv1.WorkerIdentity{RegisteredBy: owner, RegisteredByUsername: ownerUsername, HubAuthorityId: s.hubAuthorityID},
+			WorkerIdentity: &leapmuxv1.WorkerIdentity{
+				RegisteredBy:         owner,
+				RegisteredByUsername: ownerUsername,
+				HubAuthorityId:       s.hubAuthorityID,
+				WorkerConnId:         workerConnID,
+			},
 		},
 	}
 }
@@ -683,9 +688,8 @@ func (s *WorkerConnectorService) RedeliverWorkerIdentity(owner string) {
 		// Keep the username each worker holds: a failed read is no news.
 		return
 	}
-	frame := s.workerIdentityFrame(owner, username)
 	for _, conn := range conns {
-		if err := conn.SendControl(frame); err != nil {
+		if err := conn.SendControl(s.workerIdentityFrame(owner, username, conn.ConnID())); err != nil {
 			slog.Debug("re-deliver the worker identity", "owner", owner, "error", err)
 		}
 	}
@@ -747,9 +751,12 @@ func (s *WorkerConnectorService) registerGreetedConn(
 		Pool:          s.queuePool,
 		Write:         send,
 		OnChannelShed: func(channelID string) { s.closeShedChannel(conn, worker.ID, channelID) },
-		Greeting:      s.workerIdentityFrame(owner, username),
 		Hello:         hello,
 	})
+	// Populate Greeting after NewConn assigns ConnID and before Register
+	// publishes conn, so WorkerIdentity.worker_conn_id always matches this
+	// exact active control connection.
+	conn.Greeting = s.workerIdentityFrame(owner, username, conn.ConnID())
 	replaced, err = s.workerMgr.Register(conn)
 	return conn, pump, replaced, err
 }
@@ -1131,23 +1138,21 @@ func (s *WorkerConnectorService) processWorkerMessage(
 		}
 	}
 
-	// Route channel messages from worker to frontend.
+	// Route control channel messages from worker to frontend. Media channels
+	// travel exclusively over /ws/worker-media.
 	if chMsg := msg.GetChannelMessageResp(); chMsg != nil {
 		if s.channelMgr != nil {
 			if channelwire.IsCloseNotification(chMsg) {
-				// The Worker already retired its session. Channel removal
-				// sends the sentinel to the bound frontend.
+				// The Worker already retired its control session. Channel
+				// removal sends the sentinel to the bound frontend.
 				s.channelMgr.CloseByIDIf(chMsg.GetChannelId(), func(info channelmgr.ChannelInfo) bool {
-					return info.WorkerID == workerID
+					return info.WorkerID == workerID && info.ChannelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL
 				})
 				return nil
 			}
 			matched, connID, err := s.channelMgr.RelayWorkerMessage(chMsg, workerID)
 			if !matched {
-				slog.Warn("channel relay: worker sent message for an unowned channel",
-					"worker_id", workerID,
-					"channel_id", chMsg.GetChannelId(),
-				)
+				logUnmatchedWorkerFrame(s.channelMgr, endpointWorker, workerID, chMsg.GetChannelId())
 				return nil
 			}
 			if err != nil {
@@ -1205,7 +1210,7 @@ func (s *WorkerConnectorService) closeShedChannel(conn *workermgr.Conn, workerID
 // nothing newer to protect and the worker check stands alone.
 func (s *WorkerConnectorService) closeWorkerChannel(conn *workermgr.Conn, workerID, connID, channelID string) {
 	closed := s.channelMgr.CloseByIDIf(channelID, func(info channelmgr.ChannelInfo) bool {
-		if info.WorkerID != workerID {
+		if info.WorkerID != workerID || info.ChannelClass != leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL {
 			return false
 		}
 		return connID == "" || info.ConnID == connID

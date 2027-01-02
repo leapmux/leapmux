@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { flushStorageWrites } from '~/lib/browserStorage'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_ACCOUNT } from '~/test-support/testAccount'
-import { relayClaim } from './relayClaim'
+import { mediaRelayClaim, relayClaim } from './relayClaim'
 
 // The reload cases below flush the relay mark to disk and re-import the
 // storage gateway, so they need a real database to reload it from.
@@ -97,5 +97,14 @@ describe('relayClaim', () => {
     const { relayClaim: reloaded } = await import('./relayClaim')
 
     expect(reloaded.claim()).toBeGreaterThan(second)
+  })
+
+  it('keeps mediaRelayClaim isolated from control relayClaim', () => {
+    const controlId = relayClaim.claim()
+    const mediaId = mediaRelayClaim.claim()
+    expect(mediaId).toBeGreaterThan(0)
+    // Claiming media must never displace the control relay owner.
+    expect(relayClaim.releaseIfClaimable(controlId)).toBe(true)
+    expect(mediaRelayClaim.releaseIfClaimable(mediaId)).toBe(true)
   })
 })

@@ -4,7 +4,7 @@ description: "LeapMux Hub와 Worker의 모든 키, 플래그, 환경 변수, 모
 type: docs
 weight: 14
 llms_full: false
-source_blob: d510095b6b923295e4e4063c699d8128710789a1
+source_blob: c829045244fe8a781921801c3a42c64c51cfb353
 ---
 
 이 페이지에는 LeapMux Hub와 Worker의 모든 옵션이 기본값, 허용 범위와 함께 나와 있습니다. 옵션을 설정하는 위치와 우선 적용되는 값은 [설정](/docs/self-hosting/configuration/)에서 설명합니다.
@@ -106,7 +106,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | --- | --- | --- | --- |
 | `timeouts` | `api_seconds` | `10` | `1`부터 `86400`까지입니다. API 요청 하나에 허용되는 최대 시간입니다. |
 | `timeouts` | `agent_startup_seconds` | `300` | `1`부터 `86400`까지입니다. 에이전트를 시작하는 데 허용되는 최대 시간입니다. |
-| `limits` | `max_connections_per_user` | `32` | 제한을 두지 않으려면 `0`, 제한하려면 `4` 이상을 지정합니다. |
+| `limits` | `max_connections_per_user` | `32` | 제한을 두지 않으려면 `0`, 제한하려면 `4` 이상을 지정합니다. Hub는 비디오용 연결을 따로 세고 같은 한도를 적용합니다. |
 | `limits` | `max_workers_per_user` | `64` | `0`은 제한이 없다는 뜻입니다. |
 | `max_message_size_bytes` | | `16777216`(16 MiB) | `65511`부터 `67108864`(64 MiB)까지입니다. 다시 시작한 뒤에 적용됩니다. |
 | `queue_budget` | `relay_bytes` | `0` | 자동이면 `0`, 직접 지정하면 4 MiB부터 8 GiB까지입니다. 다시 시작한 뒤에 적용됩니다. |
@@ -119,19 +119,21 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 ### 느린 연결을 위한 시스템 메모리 {#memory-for-slow-connections}
 
-클라이언트가 데이터를 느리게 읽는 동안 Hub는 그 데이터를 시스템 메모리에 보관합니다. `queue_budget` 설정은 연결 종류마다 시스템 메모리를 따로 할당하므로, 한 종류의 연결이 다른 종류의 연결을 막을 수 없습니다. 값이 `0`이면 Hub가 사용할 수 있는 시스템 메모리의 일정 비율을 할당합니다.
+클라이언트가 데이터를 느리게 읽는 동안 Hub는 그 데이터를 시스템 메모리에 보관합니다. 연결 종류마다 시스템 메모리가 따로 할당되므로, 한 종류의 연결이 다른 종류의 연결을 막을 수 없습니다. `queue_budget` 설정으로 그중 세 가지의 양을 바꿉니다. 필드의 값이 `0`이면 Hub가 사용할 수 있는 시스템 메모리의 일정 비율을 할당합니다.
 
 | 필드 | 연결 | `0`일 때의 비율 | 시스템 메모리가 가득 찼을 때 |
 | --- | --- | --- | --- |
-| `relay_bytes` | 웹 앱과 데스크톱 앱 | 12.5% | Hub는 대기 중인 데이터가 가장 많은 채널을 닫습니다. 클라이언트가 그 채널을 다시 엽니다. |
+| `relay_bytes` | 웹 앱과 데스크톱 앱 | 9.375% | Hub는 대기 중인 데이터가 가장 많은 채널을 닫습니다. 클라이언트가 그 채널을 다시 엽니다. |
 | `worker_bytes` | Worker | 6.25% | Hub는 대기 중인 데이터가 가장 많은 채널을 닫습니다. 클라이언트가 그 채널을 다시 엽니다. |
 | `userevents_bytes` | 워크스페이스와 탭의 실시간 업데이트 | 6.25% | Hub는 업데이트를 받을 수 없는 연결을 닫습니다. 클라이언트가 다시 연결해 전체 상태를 받습니다. |
+| 필드 없음 | 브라우저 탭과 컴퓨터 탭의 비디오(웹 앱과 데스크톱 앱으로 전송) | 3.125%, 최소 32 MiB | Hub는 대기 중인 데이터가 가장 많은 채널을 닫습니다. 클라이언트가 그 채널을 다시 엽니다. |
+| 필드 없음 | 이 비디오에 대한 요청(Worker로 전송) | 항상 4 MiB | Hub는 대기 중인 데이터가 가장 많은 채널을 닫습니다. 클라이언트가 그 채널을 다시 엽니다. |
 
-각 비율로 할당되는 시스템 메모리는 최대 8 GiB입니다. Hub는 `GOMEMLIMIT` 변수의 값을 자신이 사용할 수 있는 시스템 메모리로 봅니다. 이 변수가 없으면 컨테이너의 한도를, 컨테이너의 한도도 없으면 컴퓨터의 시스템 메모리를 기준으로 합니다. Hub는 시작할 때마다 할당한 양을 로그에 기록합니다.
+이 양을 모두 더하면 시스템 메모리의 약 25%입니다. 시스템 메모리가 1 GiB보다 적으면 더 큰 비율을 차지합니다. 연결 종류마다 필요한 최소량이 있기 때문입니다. Hub는 대기 중인 데이터가 있는 동안에만 이 시스템 메모리를 사용합니다. 각 비율로 할당되는 시스템 메모리는 최대 8 GiB입니다. Hub는 `GOMEMLIMIT` 변수의 값을 자신이 사용할 수 있는 시스템 메모리로 봅니다. 이 변수가 없으면 컨테이너의 한도를, 컨테이너의 한도도 없으면 컴퓨터의 시스템 메모리를 기준으로 합니다. Hub는 시작할 때마다 할당한 양을 로그에 기록합니다.
 
 [Hub의 로그](/docs/self-hosting/services/#check-status-and-logs)에서 바꿔야 할 이유가 확인될 때만 값을 변경하세요.
 
-- **`"reason":"pool_pressure"`가 있는 줄이 많을 때:** 시스템 메모리에 비해 연결이 너무 많습니다. 메시지가 `channel relay`로 시작하면 `relay_bytes`를, `worker connect stream`으로 시작하면 `worker_bytes`를 늘리세요.
+- **`"reason":"pool_pressure"`가 있는 줄이 많을 때:** 시스템 메모리에 비해 연결이 너무 많습니다. 연결 종류는 `endpoint` 필드에서 확인할 수 있습니다. `"endpoint":"channel"`이면 `relay_bytes`를, `"endpoint":"worker"`이면 `worker_bytes`를 늘리세요. `channel-media`와 `worker-media`의 양을 바꾸는 설정은 없습니다. `channel-media`라면 Hub에 1 GiB보다 많은 시스템 메모리를 제공하세요. `worker-media`의 양은 항상 4 MiB입니다.
 - **`userevents: shared queue memory is full` 또는 `"limit":"bytes"`가 있는 줄이 많을 때:** 실시간 업데이트에 할당된 시스템 메모리가 너무 적습니다. `userevents_bytes`를 늘리세요.
 - **`"reason":"over_budget"` 또는 `"limit":"frames"`가 있는 줄이 많을 때:** 데이터가 도착하는 속도보다 클라이언트가 읽는 속도가 느립니다. 터미널에서 큰 파일을 출력하는 경우가 그 예입니다. 시스템 메모리를 늘려도 효과가 오래가지 않습니다.
 

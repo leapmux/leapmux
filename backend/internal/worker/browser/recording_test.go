@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -22,7 +20,19 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/mediarecord"
 )
+
+// These values describe the files that the shared recorder writes.
+const (
+	recordingFramesFile   = "frames.bin"
+	recordingMetaFile     = "meta.json"
+	frameHeaderSize       = 12
+	maxRecordingReadBytes = mediarecord.MaxStillReadBytes
+	starterAgent          = "agent"
+)
+
+const msgRecordingEvicted = "The recording stopped, and the Worker deleted it to make room for a recording that the user started."
 
 // newManagerAt runs a manager whose browser is an in-process fake, on a data
 // directory that a test gives, so a second manager can start on the first
@@ -33,7 +43,7 @@ func newManagerAt(t *testing.T, dataDir string, clock quartz.Clock, live func(co
 		clock = quartz.NewReal()
 	}
 	f := &sessionFixture{t: t, server: newFakeCDPServer(), clock: clock, changes: map[string]int{}}
-	f.m = NewManager(ManagerConfig{Locate: LocateConfig{DataDir: dataDir}, Clock: clock, LiveTabIDs: live})
+	f.m = startManager(t, ManagerConfig{Locate: LocateConfig{DataDir: dataDir}, Clock: clock, LiveTabIDs: live})
 	f.m.startFn = func(context.Context) (*browserProcess, error) {
 		return inProcessBrowser(t, f.server, clock), nil
 	}
@@ -53,16 +63,14 @@ var (
 // `record start` action does after it opened the session.
 func startRecording(t *testing.T, f *sessionFixture, s *Session, actor Actor) *recording {
 	t.Helper()
-	require.NoError(t, f.m.recorder.start(t.Context(), s, actor))
-	rec := currentRecording(s)
+	require.NoError(t, f.m.recorder.start(s, actor))
+	rec := s.currentRecording()
 	require.NotNil(t, rec)
 	return rec
 }
 
-func currentRecording(s *Session) *recording {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.recording
+func appendRecordingFrame(r *recorder, rec *recording, jpeg []byte) {
+	r.append(rec, recordingFrame{jpeg: jpeg, capturedUnixMs: r.m.clock.Now().UnixMilli()})
 }
 
 // frameOf is a JPEG stand-in of size bytes whose content seed sets.
@@ -74,40 +82,24 @@ func frameOf(size int, seed byte) []byte {
 	return b
 }
 
-func setQuota(r *recorder, quota int64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.quota = quota
-}
-
 func isRunning(r *recorder, rec *recording) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return rec.running
-}
-
-func sizeOf(r *recorder, rec *recording) int64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return rec.quotaSize()
+	return r.store.IsRunning(rec.rec)
 }
 
 func frameCount(r *recorder, rec *recording) int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(rec.offsets)
+	for _, summary := range r.store.List(mediarecord.BrowserKind, filepath.Base(filepath.Dir(rec.dir))) {
+		if summary.GetRecordingId() == rec.id {
+			return int(summary.GetFrameCount())
+		}
+	}
+	return 0
 }
 
-func indexed(r *recorder, rec *recording) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.recordings[rec.tabID][rec.id] == rec
-}
-
-func totalOf(r *recorder) int64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.total
+// withQuota gives the manager a recorder with a small quota.
+func withQuota(quota int64) func(*ManagerConfig) {
+	return func(cfg *ManagerConfig) {
+		cfg.Recorder = mediarecord.NewRecorder(mediarecord.Config{RootDir: filepath.Join(cfg.Locate.DataDir, "recordings"), Quota: quota, Clock: cfg.Clock})
+	}
 }
 
 // holdCount is the number of holds of every tab.
@@ -121,44 +113,31 @@ func holdCount(m *Manager) int {
 	return total
 }
 
-// requireIndexMatchesTheDisk asserts that the quota's total is the sum of
-// the files of every recording on disk.
-func requireIndexMatchesTheDisk(t *testing.T, f *sessionFixture) {
+// requireListsMatchTheDisk asserts that the list of each tab gives the size of its files.
+func requireListsMatchTheDisk(t *testing.T, f *sessionFixture) {
 	t.Helper()
-	var onDisk int64
-	var seen []string
-	root := filepath.Join(f.dataDir(), "browser", "recordings")
-	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		onDisk += info.Size()
-		seen = append(seen, fmt.Sprintf("%s=%d", path, info.Size()))
-		return nil
-	})
-	if walkErr != nil && !errors.Is(walkErr, os.ErrNotExist) {
-		require.NoError(t, walkErr, "walk the recordings on disk")
+	root := filepath.Join(f.dataDir(), "recordings", "browser")
+	tabs, err := os.ReadDir(root)
+	if !errors.Is(err, os.ErrNotExist) {
+		require.NoError(t, err)
 	}
-	r := f.m.recorder
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var running int64
-	for _, byID := range r.recordings {
-		for _, rec := range byID {
-			if rec.running {
-				// The index of a running recording is written at its stop.
-				running += int64(len(rec.offsets)) * indexEntrySize
+	for _, tab := range tabs {
+		var onDisk, listed int64
+		require.NoError(t, filepath.WalkDir(filepath.Join(root, tab.Name()), func(_ string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
 			}
+			info, err := d.Info()
+			if err == nil {
+				onDisk += info.Size()
+			}
+			return err
+		}))
+		for _, summary := range f.m.recorder.store.List(mediarecord.BrowserKind, tab.Name()) {
+			listed += summary.Bytes
 		}
+		assert.Equal(t, onDisk, listed, "the recordings of %s", tab.Name())
 	}
-	assert.Equal(t, onDisk+running, r.total, "the quota's index matches the disk; walk saw %v", seen)
 }
 
 func TestRecordingFrameFormatAndFiles(t *testing.T) {
@@ -172,16 +151,17 @@ func TestRecordingFrameFormatAndFiles(t *testing.T) {
 	rec := startRecording(t, f, s, agentActor)
 	assert.Equal(t, rec.id, s.State().GetRecordingId())
 	assert.Len(t, rec.id, 16)
+	assert.Equal(t, filepath.Join(f.dataDir(), "recordings", "browser", s.tabID, rec.id), rec.dir)
 
 	first, second := frameOf(100, 1), frameOf(50, 2)
-	f.m.recorder.append(rec, first)
+	appendRecordingFrame(f.m.recorder, rec, first)
 	clock.Advance(1500 * time.Millisecond)
-	f.m.recorder.append(rec, second)
+	appendRecordingFrame(f.m.recorder, rec, second)
 	clock.Advance(500 * time.Millisecond)
 	require.NoError(t, f.m.recorder.stop(s, agentActor))
 	assert.Empty(t, s.State().GetRecordingId(), "the stop clears the state's recording")
 
-	dir := filepath.Join(f.dataDir(), "browser", "recordings", "tab-format", rec.id)
+	dir := filepath.Join(f.dataDir(), "recordings", "browser", "tab-format", rec.id)
 	raw, err := os.ReadFile(filepath.Join(dir, recordingFramesFile))
 	require.NoError(t, err)
 	require.Len(t, raw, 2*frameHeaderSize+150)
@@ -192,26 +172,20 @@ func TestRecordingFrameFormatAndFiles(t *testing.T) {
 	assert.Equal(t, uint32(50), binary.BigEndian.Uint32(raw[120:124]))
 	assert.Equal(t, second, raw[124:])
 
-	index, err := os.ReadFile(filepath.Join(dir, recordingIndexFile))
-	require.NoError(t, err)
-	require.Len(t, index, 2*indexEntrySize)
-	assert.Equal(t, uint64(0), binary.BigEndian.Uint64(index[0:8]))
-	assert.Equal(t, uint64(112), binary.BigEndian.Uint64(index[8:16]))
-
-	var meta recordingMeta
+	var meta mediarecord.Meta
 	metaRaw, err := os.ReadFile(filepath.Join(dir, recordingMetaFile))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(metaRaw, &meta))
-	assert.Equal(t, recordingMeta{Starter: starterAgent, AgentTabID: "agent-tab", StartUnixMs: start.UnixMilli(), EndUnixMs: start.Add(2 * time.Second).UnixMilli()}, meta)
+	assert.Equal(t, mediarecord.Meta{Starter: starterAgent, AgentTabID: "agent-tab", StartUnixMs: start.UnixMilli(), EndUnixMs: start.Add(2 * time.Second).UnixMilli(), Format: "mjpeg"}, meta)
 
-	list, err := s.Recordings(t.Context())
-	require.NoError(t, err)
+	list := s.Recordings()
 	require.Len(t, list.GetRecordings(), 1)
-	assert.Equal(t, &leapmuxv1.BrowserRecording{
+	assert.Equal(t, &leapmuxv1.MediaRecordingSummary{
 		RecordingId: rec.id, StartUnixMs: start.UnixMilli(), EndUnixMs: start.Add(2 * time.Second).UnixMilli(),
-		FrameCount: 2, Bytes: int64(len(raw) + len(index) + len(metaRaw)),
+		FrameCount: 2, StillCount: 2, Bytes: int64(len(raw) + len(metaRaw)),
+		Format: leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_MJPEG,
 	}, list.GetRecordings()[0])
-	requireIndexMatchesTheDisk(t, f)
+	requireListsMatchTheDisk(t, f)
 }
 
 func TestRecordingSkipsAnUnchangedFrame(t *testing.T) {
@@ -222,7 +196,7 @@ func TestRecordingSkipsAnUnchangedFrame(t *testing.T) {
 	rec := startRecording(t, f, s, userActor)
 	a, b := frameOf(10, 1), frameOf(10, 2)
 	for _, frame := range [][]byte{a, a, b, b, a, nil} {
-		f.m.recorder.append(rec, frame)
+		appendRecordingFrame(f.m.recorder, rec, frame)
 	}
 	assert.Equal(t, 3, frameCount(f.m.recorder, rec), "only a frame that differs from the one before it is kept")
 }
@@ -274,7 +248,7 @@ func TestRecordingKeepsTheScreencastAndAppendsItsFrames(t *testing.T) {
 	f.open(s)
 	_, err := s.Act(t.Context(), userActor, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_START}}}, ActionOptions{})
 	require.NoError(t, err)
-	rec := currentRecording(s)
+	rec := s.currentRecording()
 	require.NotNil(t, rec)
 	assert.Equal(t, 1, holdCount(f.m), "a recording in progress holds the session")
 
@@ -289,7 +263,7 @@ func TestRecordingKeepsTheScreencastAndAppendsItsFrames(t *testing.T) {
 	assert.Zero(t, holdCount(f.m), "the stop releases the hold")
 	eventually(t, "the screencast that ran only for the recording stops", func() bool { return f.server.called("Page.stopScreencast") >= 1 })
 
-	f.m.recorder.append(rec, frameOf(64, 9))
+	appendRecordingFrame(f.m.recorder, rec, frameOf(64, 9))
 	assert.Equal(t, 3, frameCount(f.m.recorder, rec), "a frame after the stop is dropped")
 }
 
@@ -299,260 +273,68 @@ func userIsRecording(s *Session) bool {
 	return s.recording != nil && s.recording.byUser
 }
 
-// quotaFixture holds a manager with a small quota and the recordings of the
-// quota cases.
-type quotaFixture struct {
-	*sessionFixture
-	r *recorder
-}
-
-func newQuotaFixture(t *testing.T, quota int64) *quotaFixture {
-	t.Helper()
-	f := newSessionFixture(t, nil)
+func TestRecordingThatIsEvictedTellsItsTabAndReleasesItsHold(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil, withQuota(5_000))
 	<-f.m.sweepDone
-	setQuota(f.m.recorder, quota)
-	return &quotaFixture{sessionFixture: f, r: f.m.recorder}
-}
-
-// recording starts a recording in a new tab and grows it to about size bytes.
-func (q *quotaFixture) recording(tabID string, actor Actor, size int64, finished bool) (*Session, *recording) {
-	q.t.Helper()
-	owner := ""
-	if !actor.User {
-		owner = actor.AgentTabID
+	r := f.m.recorder
+	agentTab := f.session("tab-agent", "agent-tab")
+	evicted := startRecording(t, f, agentTab, agentActor)
+	for seed := range byte(4) {
+		appendRecordingFrame(r, evicted, frameOf(1_000, seed))
 	}
-	s := q.session(tabID, owner)
-	rec := startRecording(q.t, q.sessionFixture, s, actor)
-	q.grow(rec, size)
-	if finished {
-		require.NoError(q.t, q.r.stop(s, userActor))
-	}
-	return s, rec
-}
+	userTab := f.session("tab-user", "")
+	kept := startRecording(t, f, userTab, userActor)
+	require.Equal(t, 2, holdCount(f.m))
 
-// grow appends frames until rec takes at least size bytes.
-func (q *quotaFixture) grow(rec *recording, size int64) {
-	q.t.Helper()
-	for seed := byte(0); sizeOf(q.r, rec) < size; seed++ {
-		need := size - sizeOf(q.r, rec) - frameHeaderSize - indexEntrySize
-		q.r.append(rec, frameOf(int(max(1, min(need, 1000))), seed))
-		require.True(q.t, isRunning(q.r, rec), "the fixture's recording stopped while it grew")
-	}
-}
-
-func (q *quotaFixture) gone(rec *recording) bool {
-	_, err := os.Stat(rec.dir)
-	return errors.Is(err, os.ErrNotExist) && !indexed(q.r, rec)
-}
-
-func (q *quotaFixture) kept(rec *recording) bool {
-	_, err := os.Stat(rec.dir)
-	return err == nil && indexed(q.r, rec)
-}
-
-func TestRecordingQuotaStopsOnlyARecordingThatAlonePassesIt(t *testing.T) {
-	t.Parallel()
-	q := newQuotaFixture(t, 10_000)
-	_, agentFinished := q.recording("tab-a1", agentActor, 1000, true)
-	_, userFinished := q.recording("tab-u1", userActor, 1000, true)
-	_, agentRunning := q.recording("tab-a2", Actor{AgentTabID: "agent-2"}, 1000, false)
-	userTab, big := q.recording("tab-u2", userActor, 1000, false)
-
-	// One frame larger than all that the rule may free.
-	q.r.append(big, frameOf(10_000, 7))
-	assert.False(t, isRunning(q.r, big), "the recording that alone passes the quota stops")
-	assert.Contains(t, userTab.State().GetStatusMessage(), "The recording stopped", "its tab says so")
-	assert.True(t, q.kept(agentFinished))
-	assert.True(t, q.kept(userFinished))
-	assert.True(t, q.kept(agentRunning))
-	assert.True(t, isRunning(q.r, agentRunning), "nothing else is touched")
-	requireIndexMatchesTheDisk(t, q.sessionFixture)
-}
-
-func TestRecordingAUsersFrameStopsAndEvictsAnAgentsRecordingInProgress(t *testing.T) {
-	t.Parallel()
-	// 400 MB, 95 MB, and a 500 MB quota, at 1/100,000 of the scale.
-	q := newQuotaFixture(t, 5000)
-	agentTab, agentRunning := q.recording("tab-agent", agentActor, 4000, false)
-	_, userFinished := q.recording("tab-user-old", userActor, 950, true)
-	_, userNew := q.recording("tab-user-new", userActor, 0, false)
-	require.Equal(t, 2, holdCount(q.m))
-
-	for seed := range byte(3) {
-		q.r.append(userNew, frameOf(300, seed))
-	}
-	assert.True(t, isRunning(q.r, userNew), "the user's recording goes on")
-	assert.Equal(t, 3, frameCount(q.r, userNew))
-	assert.True(t, q.gone(agentRunning), "the agent's recording stopped and was evicted")
-	assert.False(t, isRunning(q.r, agentRunning))
-	assert.Equal(t, msgRecordingEvicted, agentTab.State().GetStatusMessage())
+	appendRecordingFrame(r, kept, frameOf(1_000, 9))
+	assert.True(t, isRunning(r, kept))
+	assert.False(t, isRunning(r, evicted))
+	// The recorder reports an eviction from a goroutine.
+	eventually(t, "the end of the evicted recording", func() bool { return holdCount(f.m) == 1 })
+	eventually(t, "the message of the tab", func() bool { return agentTab.State().GetStatusMessage() == msgRecordingEvicted })
 	assert.Empty(t, agentTab.State().GetRecordingId())
-	assert.True(t, q.kept(userFinished), "the user's finished recording remains")
-	assert.Equal(t, 1, holdCount(q.m), "the evicted recording released its hold")
-	requireIndexMatchesTheDisk(t, q.sessionFixture)
-}
-
-func TestRecordingTwoAgentsThatPassTheQuotaStopTheOneWhoseFrameDoesNotFit(t *testing.T) {
-	t.Parallel()
-	q := newQuotaFixture(t, 5000)
-	_, first := q.recording("tab-a", Actor{AgentTabID: "agent-a"}, 3000, false)
-	_, second := q.recording("tab-b", Actor{AgentTabID: "agent-b"}, 1500, false)
-	q.r.append(second, frameOf(1000, 9))
-	assert.False(t, isRunning(q.r, second), "the frame that does not fit stops its own recording")
-	assert.True(t, isRunning(q.r, first), "an agent's frame never stops another recording")
-	assert.True(t, q.kept(first))
-	assert.True(t, q.kept(second), "a stopped recording is kept")
-}
-
-func TestRecordingAnAgentsFrameNeverEvictsAUsersRecording(t *testing.T) {
-	t.Parallel()
-	q := newQuotaFixture(t, 5000)
-	_, userFinished := q.recording("tab-user", userActor, 3000, true)
-	_, agentOld := q.recording("tab-agent-old", Actor{AgentTabID: "agent-old"}, 1000, true)
-	_, agent := q.recording("tab-agent", agentActor, 500, false)
-
-	// The agents' finished recording makes room for a frame once.
-	q.r.append(agent, frameOf(500, 1))
-	assert.True(t, isRunning(q.r, agent))
-	assert.True(t, q.gone(agentOld), "an agent's frame evicts the agents' finished recordings")
-	// Then nothing that the agent may free is left.
-	q.r.append(agent, frameOf(2000, 2))
-	assert.False(t, isRunning(q.r, agent))
-	assert.True(t, q.kept(userFinished), "the user's recording is never evicted for an agent's")
-	requireIndexMatchesTheDisk(t, q.sessionFixture)
-}
-
-func TestRecordingAUsersFrameEvictsInTheRulesOrder(t *testing.T) {
-	t.Parallel()
-	q := newQuotaFixture(t, 10_000)
-	_, userOld := q.recording("tab-u-old", userActor, 1500, true)
-	_, agentOld := q.recording("tab-a-old", Actor{AgentTabID: "agent-1"}, 1500, true)
-	_, agentSmall := q.recording("tab-a-small", Actor{AgentTabID: "agent-2"}, 1000, false)
-	_, agentLarge := q.recording("tab-a-large", Actor{AgentTabID: "agent-3"}, 2000, false)
-	_, user := q.recording("tab-u", userActor, 3000, false)
-
-	// Each frame passes the quota by a few hundred bytes, and the first
-	// recording of the order frees enough for it.
-	before := frameCount(q.r, user)
-	q.r.append(user, frameOf(1400, 1))
-	assert.True(t, q.gone(agentOld), "first the agents' finished recordings")
-	assert.True(t, q.kept(agentLarge) && q.kept(agentSmall) && q.kept(userOld))
-	q.r.append(user, frameOf(1400, 2))
-	assert.True(t, q.gone(agentLarge), "then the agents' recordings in progress, largest first")
-	assert.True(t, q.kept(agentSmall) && q.kept(userOld))
-	q.r.append(user, frameOf(1900, 3))
-	assert.True(t, q.gone(agentSmall))
-	assert.True(t, q.kept(userOld))
-	q.r.append(user, frameOf(1400, 4))
-	assert.True(t, q.gone(userOld), "last the users' finished recordings")
-	assert.True(t, isRunning(q.r, user))
-	assert.Equal(t, before+4, frameCount(q.r, user), "every frame of the user's recording was kept")
-	requireIndexMatchesTheDisk(t, q.sessionFixture)
-}
-
-func TestRecordingThatAReadHoldsIsNeverEvicted(t *testing.T) {
-	t.Parallel()
-	q := newQuotaFixture(t, 5000)
-	_, agentOld := q.recording("tab-agent", agentActor, 3000, true)
-	_, user := q.recording("tab-user", userActor, 1000, false)
-	read, err := q.r.acquireRead("tab-agent", agentOld.id, 0, 1)
-	require.NoError(t, err)
-
-	q.r.append(user, frameOf(1500, 1))
-	assert.True(t, q.kept(agentOld), "a read recording stays")
-	assert.False(t, isRunning(q.r, user), "with nothing else to free, the user's own recording stops")
-
-	q.r.releaseRead(read)
-	_, userNext := q.recording("tab-user-2", userActor, 0, false)
-	q.r.append(userNext, frameOf(1500, 2))
-	assert.True(t, q.gone(agentOld), "once the read ends, the recording can go")
-	assert.True(t, isRunning(q.r, userNext))
-}
-
-func TestRecordingEvictionRacesNeitherDeadlockNorRecreateADirectory(t *testing.T) {
-	t.Parallel()
-	q := newQuotaFixture(t, 20_000)
-	_, agent := q.recording("tab-agent", agentActor, 15_000, false)
-	_, user := q.recording("tab-user", userActor, 1000, false)
-	ctx := testutil.DeadlineContext(t)
-
-	// The agent appends until its recording stops: by its own frame at the
-	// quota, or by the user's eviction. The user's one large frame lands while
-	// the agent appends, and needs the agent's room in either order, so the
-	// outcome does not depend on the scheduling.
-	agentAppending := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		var once sync.Once
-		for seed := 0; ctx.Err() == nil && isRunning(q.r, agent); seed++ {
-			q.r.append(agent, frameOf(100, byte(seed)))
-			once.Do(func() { close(agentAppending) })
-		}
-		once.Do(func() { close(agentAppending) })
-	}()
-	go func() {
-		defer wg.Done()
-		<-agentAppending
-		q.r.append(user, frameOf(6000, 1))
-	}()
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-ctx.Done():
-		t.Fatal("the appends deadlocked")
-	}
-	require.NoError(t, ctx.Err())
-
-	assert.True(t, isRunning(q.r, user), "the user's recording keeps going")
-	assert.False(t, isRunning(q.r, agent))
-	assert.True(t, q.gone(agent), "the agent's recording was evicted")
-	q.r.append(agent, frameOf(500, 1))
-	_, err := os.Stat(agent.dir)
-	require.ErrorIs(t, err, os.ErrNotExist, "a late frame of the evicted recording creates nothing")
-	assert.Equal(t, 1, holdCount(q.m), "only the user's recording still holds a session")
-	require.NoError(t, q.r.stop(q.session("tab-user", ""), userActor))
-	assert.Zero(t, holdCount(q.m), "nothing holds the browser now, so the idle stop can run")
-	requireIndexMatchesTheDisk(t, q.sessionFixture)
-}
-
-func TestRecordingAFailedWriteStopsTheRecordingAndSaysSo(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	<-f.m.sweepDone
-	s := f.session("tab-disk", "")
-	rec := startRecording(t, f, s, userActor)
-	f.m.recorder.append(rec, frameOf(10, 1))
-	// A file that no longer takes a write stands for a full disk.
-	f.m.recorder.mu.Lock()
-	require.NoError(t, rec.file.Close())
-	f.m.recorder.mu.Unlock()
-	f.m.recorder.append(rec, frameOf(10, 2))
-	assert.False(t, isRunning(f.m.recorder, rec))
-	assert.Equal(t, 1, frameCount(f.m.recorder, rec), "the failed frame is not counted")
-	assert.Contains(t, s.State().GetStatusMessage(), "could not write")
-	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_STARTING, s.State().GetStatus(), "the session itself does not fail")
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_STARTING, agentTab.State().GetStatus(), "the session itself does not fail")
+	require.NoError(t, r.stop(userTab, userActor))
+	assert.Zero(t, holdCount(f.m), "nothing holds the browser now, so the idle stop can run")
 }
 
 func TestRecordingANewStartClearsTheStopMessage(t *testing.T) {
 	t.Parallel()
-	q := newQuotaFixture(t, 1000)
-	s, rec := q.recording("tab-msg", userActor, 0, false)
-	q.r.append(rec, frameOf(2000, 1))
-	require.NotEmpty(t, s.State().GetStatusMessage())
-	startRecording(t, q.sessionFixture, s, userActor)
+	f := newSessionFixture(t, nil, withQuota(1_000))
+	<-f.m.sweepDone
+	s := f.session("tab-msg", "")
+	rec := startRecording(t, f, s, userActor)
+	appendRecordingFrame(f.m.recorder, rec, frameOf(2_000, 1))
+	require.Contains(t, s.State().GetStatusMessage(), "The recording stopped", "its tab says so")
+	startRecording(t, f, s, userActor)
 	assert.Empty(t, s.State().GetStatusMessage())
 }
 
-// readFrames reads a recording through the session.
-func readFrames(t *testing.T, s *Session, id string, from, limit int32) (*leapmuxv1.ReadBrowserRecordingResponse, error) {
+// readFrames reads the pictures of a recording and its timeline through the session.
+func readFrames(t *testing.T, s *Session, id string, from, limit uint32) (*leapmuxv1.MediaRecordingPage, error) {
 	t.Helper()
-	return s.ReadRecording(t.Context(), &leapmuxv1.ReadBrowserRecordingRequest{TabId: s.TabID(), RecordingId: id, FromIndex: from, Limit: limit})
+	return s.ReadRecording(t.Context(), &leapmuxv1.MediaRecordingRead{
+		RecordingId:     id,
+		IncludeTimeline: true,
+		Range:           &leapmuxv1.MediaRecordingRead_Stills{Stills: &leapmuxv1.MediaRecordingStillRange{FromIndex: from, Limit: limit}},
+	})
+}
+
+// decodeFrom asks the companion for the pictures of a recording from offsetMs on.
+func decodeFrom(id string, offsetMs int64) *leapmuxv1.MediaRecordingRead {
+	return &leapmuxv1.MediaRecordingRead{
+		RecordingId: id,
+		Range:       &leapmuxv1.MediaRecordingRead_Decoded{Decoded: &leapmuxv1.MediaRecordingDecodedRange{FromOffsetMs: offsetMs}},
+	}
+}
+
+func stillAtIndex(id string, index uint32) *leapmuxv1.MediaRecordingFrameQuery {
+	return &leapmuxv1.MediaRecordingFrameQuery{RecordingId: id, Frame: &leapmuxv1.MediaRecordingFrameQuery_StillIndex{StillIndex: index}}
+}
+
+func pictureAtTime(id string, offsetMs int64) *leapmuxv1.MediaRecordingFrameQuery {
+	return &leapmuxv1.MediaRecordingFrameQuery{RecordingId: id, Frame: &leapmuxv1.MediaRecordingFrameQuery_OffsetMs{OffsetMs: offsetMs}}
 }
 
 func TestRecordingReads(t *testing.T) {
@@ -564,34 +346,36 @@ func TestRecordingReads(t *testing.T) {
 	rec := startRecording(t, f, s, userActor)
 	frames := [][]byte{frameOf(10, 1), frameOf(20, 2), frameOf(30, 3)}
 	for _, frame := range frames {
-		f.m.recorder.append(rec, frame)
+		appendRecordingFrame(f.m.recorder, rec, frame)
 	}
 
 	resp, err := readFrames(t, s, rec.id, 0, 0)
 	require.NoError(t, err)
-	require.Len(t, resp.GetFrames(), 3)
-	for i, frame := range resp.GetFrames() {
+	require.Len(t, resp.GetStills(), 3)
+	assert.Equal(t, leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_MJPEG, resp.GetFormat())
+	assert.Len(t, resp.GetStillOffsetsMs(), 3)
+	for i, frame := range resp.GetStills() {
 		assert.Equal(t, int32(i), frame.GetIndex())
-		assert.Equal(t, frames[i], frame.GetJpeg())
+		assert.Equal(t, frames[i], frame.GetImage())
+		assert.Equal(t, "image/jpeg", frame.GetMediaType())
 	}
-	assert.True(t, resp.GetEnd())
+	assert.True(t, resp.GetStillsEnd())
 
 	resp, err = readFrames(t, s, rec.id, 1, 1)
 	require.NoError(t, err)
-	require.Len(t, resp.GetFrames(), 1)
-	assert.Equal(t, frames[1], resp.GetFrames()[0].GetJpeg())
-	assert.False(t, resp.GetEnd())
-	assert.Equal(t, int32(2), resp.GetNextIndex())
+	require.Len(t, resp.GetStills(), 1)
+	assert.Equal(t, frames[1], resp.GetStills()[0].GetImage())
+	assert.False(t, resp.GetStillsEnd())
 
 	resp, err = readFrames(t, s, rec.id, 2, 10)
 	require.NoError(t, err)
-	assert.Len(t, resp.GetFrames(), 1, "a read across the end stops at the end")
-	assert.True(t, resp.GetEnd())
+	assert.Len(t, resp.GetStills(), 1, "a read across the end stops at the end")
+	assert.True(t, resp.GetStillsEnd())
 
 	resp, err = readFrames(t, s, rec.id, 7, 0)
 	require.NoError(t, err)
-	assert.Empty(t, resp.GetFrames(), "a read from past the end gives no frame")
-	assert.True(t, resp.GetEnd())
+	assert.Empty(t, resp.GetStills(), "a read from past the end gives no frame")
+	assert.True(t, resp.GetStillsEnd())
 
 	for _, id := range []string{"../x/y", "../tab-other/" + rec.id, "", "a/b"} {
 		_, err := readFrames(t, s, id, 0, 0)
@@ -601,18 +385,11 @@ func TestRecordingReads(t *testing.T) {
 	_, err = readFrames(t, other, rec.id, 0, 0)
 	var notFound *NotFoundError
 	require.ErrorAs(t, err, &notFound, "another tab's recording id reads nothing")
-	for _, limit := range []int32{-1, maxRecordingReadLimit + 1} {
-		_, err := readFrames(t, s, rec.id, 0, limit)
-		var argErr *ArgumentError
-		require.ErrorAs(t, err, &argErr, "limit %d", limit)
-	}
-	_, err = readFrames(t, s, rec.id, -1, 0)
 	var argErr *ArgumentError
+	_, err = readFrames(t, s, rec.id, 0, mediarecord.MaxStillLimit+1)
 	require.ErrorAs(t, err, &argErr)
-	r := f.m.recorder
-	r.mu.Lock()
-	assert.Zero(t, rec.readers, "every read released its registration")
-	r.mu.Unlock()
+	_, err = s.ReadRecording(t.Context(), &leapmuxv1.MediaRecordingRead{RecordingId: rec.id})
+	require.ErrorAs(t, err, &argErr, "a read needs a range")
 }
 
 func TestRecordingReadStopsBefore8MiB(t *testing.T) {
@@ -622,79 +399,18 @@ func TestRecordingReadStopsBefore8MiB(t *testing.T) {
 	s := f.session("tab-big", "")
 	rec := startRecording(t, f, s, userActor)
 	for seed := range byte(4) {
-		f.m.recorder.append(rec, frameOf(3<<20, seed))
+		appendRecordingFrame(f.m.recorder, rec, frameOf(3<<20, seed))
 	}
 	resp, err := readFrames(t, s, rec.id, 0, 0)
 	require.NoError(t, err)
-	assert.Len(t, resp.GetFrames(), 2, "a third 3 MiB frame would pass 8 MiB")
-	assert.False(t, resp.GetEnd())
-	assert.Equal(t, int32(2), resp.GetNextIndex())
+	assert.Len(t, resp.GetStills(), 2, "a third 3 MiB frame would pass 8 MiB")
+	assert.False(t, resp.GetStillsEnd())
 	assert.Less(t, proto.Size(resp), maxRecordingReadBytes)
 
-	resp, err = readFrames(t, s, rec.id, resp.GetNextIndex(), 0)
+	resp, err = readFrames(t, s, rec.id, uint32(len(resp.GetStills())), 0)
 	require.NoError(t, err)
-	assert.Len(t, resp.GetFrames(), 2)
-	assert.True(t, resp.GetEnd())
-}
-
-func TestRecordingAManagerRestartLoadsTheRecordingsOnDisk(t *testing.T) {
-	t.Parallel()
-	dataDir := t.TempDir()
-	first := newManagerAt(t, dataDir, nil, nil)
-	userTab := first.session("tab-user", "")
-	agentTab := first.session("tab-agent", "agent-tab")
-	lostTab := first.session("tab-lost", "agent-lost")
-	userRec := startRecording(t, first, userTab, userActor)
-	first.m.recorder.append(userRec, frameOf(1000, 1))
-	agentRec := startRecording(t, first, agentTab, agentActor)
-	first.m.recorder.append(agentRec, frameOf(1000, 2))
-	lostRec := startRecording(t, first, lostTab, Actor{AgentTabID: "agent-lost"})
-	first.m.recorder.append(lostRec, frameOf(1000, 3))
-	first.m.Shutdown(5 * time.Second)
-	// A recording whose meta.json is gone counts as the user's.
-	require.NoError(t, os.Remove(filepath.Join(lostRec.dir, recordingMetaFile)))
-	// A crash left the user's recording with no index and a torn last frame.
-	require.NoError(t, os.Remove(filepath.Join(userRec.dir, recordingIndexFile)))
-	torn, err := os.OpenFile(filepath.Join(userRec.dir, recordingFramesFile), os.O_APPEND|os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = torn.Write([]byte{0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0xff})
-	require.NoError(t, err)
-	require.NoError(t, torn.Close())
-
-	second := newManagerAt(t, dataDir, nil, nil)
-	r := second.m.recorder
-	requireIndexMatchesTheDisk(t, second)
-	r.mu.Lock()
-	loadedUser := r.recordings["tab-user"][userRec.id]
-	loadedAgent := r.recordings["tab-agent"][agentRec.id]
-	loadedLost := r.recordings["tab-lost"][lostRec.id]
-	r.mu.Unlock()
-	require.NotNil(t, loadedUser)
-	require.NotNil(t, loadedAgent)
-	require.NotNil(t, loadedLost)
-	assert.True(t, loadedUser.byUser)
-	assert.False(t, loadedAgent.byUser)
-	assert.True(t, loadedLost.byUser, "a recording with no meta.json counts as the user's")
-	assert.Len(t, loadedUser.offsets, 1, "the torn frame is cut off")
-	_, err = os.Stat(filepath.Join(userRec.dir, recordingIndexFile))
-	require.NoError(t, err, "the load rebuilt the index")
-	total := totalOf(r)
-
-	// An agent's frame that needs room evicts only the agents' recordings.
-	setQuota(r, total+500)
-	agentNew := startRecording(t, second, second.session("tab-agent-new", "agent-tab"), agentActor)
-	r.append(agentNew, frameOf(1000, 4))
-	assert.True(t, isRunning(r, agentNew))
-	q := &quotaFixture{sessionFixture: second, r: r}
-	assert.True(t, q.gone(loadedAgent))
-	assert.True(t, q.kept(loadedUser))
-	assert.True(t, q.kept(loadedLost))
-	requireIndexMatchesTheDisk(t, second)
-
-	resp, err := readFrames(t, second.session("tab-user", ""), userRec.id, 0, 0)
-	require.NoError(t, err)
-	require.Len(t, resp.GetFrames(), 1)
-	assert.Equal(t, frameOf(1000, 1), resp.GetFrames()[0].GetJpeg())
+	assert.Len(t, resp.GetStills(), 2)
+	assert.True(t, resp.GetStillsEnd())
 }
 
 func TestRecordingTheCloseOfATabDeletesItsRecordings(t *testing.T) {
@@ -702,9 +418,9 @@ func TestRecordingTheCloseOfATabDeletesItsRecordings(t *testing.T) {
 	dataDir := t.TempDir()
 	first := newManagerAt(t, dataDir, nil, nil)
 	closing := startRecording(t, first, first.session("tab-closing", ""), userActor)
-	first.m.recorder.append(closing, frameOf(100, 1))
+	appendRecordingFrame(first.m.recorder, closing, frameOf(100, 1))
 	kept := startRecording(t, first, first.session("tab-kept", ""), userActor)
-	first.m.recorder.append(kept, frameOf(100, 2))
+	appendRecordingFrame(first.m.recorder, kept, frameOf(100, 2))
 	first.m.Shutdown(5 * time.Second)
 
 	// A Worker restart: no session is registered for either tab.
@@ -712,83 +428,22 @@ func TestRecordingTheCloseOfATabDeletesItsRecordings(t *testing.T) {
 	_, registered := second.m.Registered("tab-closing")
 	require.False(t, registered)
 	second.m.CloseSession(userid.MustNew("user-1"), "tab-closing")
-	_, err := os.Stat(filepath.Join(dataDir, "browser", "recordings", "tab-closing"))
+	_, err := os.Stat(filepath.Join(dataDir, "recordings", "browser", "tab-closing"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = os.Stat(kept.dir)
 	require.NoError(t, err, "no other tab's recording is touched")
-	requireIndexMatchesTheDisk(t, second)
+	requireListsMatchTheDisk(t, second)
 
 	// A close of a tab whose recording runs stops it first.
 	s := second.session("tab-running", "")
 	running := startRecording(t, second, s, userActor)
-	second.m.recorder.append(running, frameOf(100, 3))
+	appendRecordingFrame(second.m.recorder, running, frameOf(100, 3))
 	second.m.CloseSession(s.UserID(), "tab-running")
 	assert.False(t, isRunning(second.m.recorder, running))
 	assert.Zero(t, holdCount(second.m))
 	_, err = os.Stat(running.dir)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	requireIndexMatchesTheDisk(t, second)
-}
-
-func TestRecordingFailedTabCleanupChargesOnlyTheRemainingFiles(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	<-f.m.sweepDone
-	s := f.session("tab-cleanup", "")
-	rec := startRecording(t, f, s, userActor)
-	r := f.m.recorder
-	r.append(rec, frameOf(100, 1))
-	r.removeAll = func(dir string) error {
-		if !assert.Equal(t, filepath.Dir(rec.dir), dir) {
-			return errors.New("unexpected cleanup path")
-		}
-		if err := os.Remove(filepath.Join(rec.dir, recordingIndexFile)); err != nil {
-			return err
-		}
-		return os.ErrPermission
-	}
-
-	f.m.CloseSession(s.UserID(), "tab-cleanup")
-	assert.False(t, isRunning(r, rec))
-	assert.Zero(t, holdCount(f.m))
-	assert.FileExists(t, filepath.Join(rec.dir, recordingFramesFile))
-	assert.NoFileExists(t, filepath.Join(rec.dir, recordingIndexFile))
-	assert.Positive(t, totalOf(r), "the remaining files still take quota")
-	requireIndexMatchesTheDisk(t, f)
-	list, err := r.list(t.Context(), "tab-cleanup")
-	require.NoError(t, err)
-	assert.Empty(t, list, "the closed tab's recordings are hidden")
-	_, err = r.acquireRead("tab-cleanup", rec.id, 0, 1)
-	var notFound *NotFoundError
-	require.ErrorAs(t, err, &notFound)
-
-	r.removeAll = os.RemoveAll
-	f.m.CloseSession(s.UserID(), "tab-cleanup")
-	assert.NoDirExists(t, rec.dir)
-	assert.Zero(t, totalOf(r))
-}
-
-func TestRecordingFailedIndexWriteReleasesTheReservationAtStopAndLoad(t *testing.T) {
-	t.Parallel()
-	dataDir := t.TempDir()
-	f := newManagerAt(t, dataDir, nil, nil)
-	s := f.session("tab-index", "")
-	rec := startRecording(t, f, s, userActor)
-	f.m.recorder.append(rec, frameOf(100, 1))
-	requireIndexMatchesTheDisk(t, f)
-	// A directory at index.bin prevents the atomic file replacement on all platforms.
-	require.NoError(t, os.Mkdir(filepath.Join(rec.dir, recordingIndexFile), 0o700))
-	require.NoError(t, f.m.recorder.stop(s, userActor))
-	requireIndexMatchesTheDisk(t, f)
-	list, err := f.m.recorder.list(t.Context(), "tab-index")
-	require.NoError(t, err)
-	require.Len(t, list, 1)
-	assert.Equal(t, totalOf(f.m.recorder), list[0].GetBytes())
-
-	f.m.Shutdown(5 * time.Second)
-	reloaded := newManagerAt(t, dataDir, nil, nil)
-	<-reloaded.m.sweepDone
-	requireIndexMatchesTheDisk(t, reloaded)
+	requireListsMatchTheDisk(t, second)
 }
 
 func TestRecordingTheShutdownStopsEveryRecording(t *testing.T) {
@@ -796,12 +451,15 @@ func TestRecordingTheShutdownStopsEveryRecording(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	<-f.m.sweepDone
 	rec := startRecording(t, f, f.session("tab-shutdown", ""), userActor)
-	f.m.recorder.append(rec, frameOf(100, 1))
+	appendRecordingFrame(f.m.recorder, rec, frameOf(100, 1))
 	f.m.Shutdown(5 * time.Second)
 	assert.False(t, isRunning(f.m.recorder, rec))
 	assert.Zero(t, holdCount(f.m))
-	_, err := os.Stat(filepath.Join(rec.dir, recordingIndexFile))
-	require.NoError(t, err, "the stop wrote the index")
+	raw, err := os.ReadFile(filepath.Join(rec.dir, recordingMetaFile))
+	require.NoError(t, err)
+	var meta mediarecord.Meta
+	require.NoError(t, json.Unmarshal(raw, &meta))
+	assert.Positive(t, meta.EndUnixMs, "the stop wrote the end")
 }
 
 func TestRecordingStartSweepRemovesOnlyTheDirectoriesOfTabsWithNoRow(t *testing.T) {
@@ -837,7 +495,7 @@ func TestRecordingStartSweepRemovesOnlyTheDirectoriesOfTabsWithNoRow(t *testing.
 
 	// A failure to list the live tabs removes nothing.
 	failing := func(context.Context) (map[string]struct{}, error) { return nil, errors.New("database closed") }
-	dir, err := TabDir(dataDir, TabDirRecordings, "tab-unknown")
+	dir, err := TabDir(dataDir, TabDirKinds[0], "tab-unknown")
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	newManagerAt(t, dataDir, nil, failing)
@@ -850,15 +508,13 @@ func TestRecordingNeedsADataDirectory(t *testing.T) {
 	f := newSessionFixture(t, nil, func(cfg *ManagerConfig) { cfg.Locate.DataDir = "" })
 	<-f.m.sweepDone
 	s := f.session("tab-no-data", "")
-	err := f.m.recorder.start(t.Context(), s, userActor)
+	err := f.m.recorder.start(s, userActor)
 	var unavailable *UnavailableError
 	require.ErrorAs(t, err, &unavailable)
 	assert.Contains(t, unavailable.Reason, "no data directory")
-	assert.Nil(t, currentRecording(s))
+	assert.Nil(t, s.currentRecording())
 	assert.Zero(t, holdCount(f.m), "a refused start holds nothing")
-	list, err := s.Recordings(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, list.GetRecordings())
+	assert.Empty(t, s.Recordings().GetRecordings())
 }
 
 func TestRecordingStartOfAClosedSessionIsRefused(t *testing.T) {
@@ -867,76 +523,10 @@ func TestRecordingStartOfAClosedSessionIsRefused(t *testing.T) {
 	<-f.m.sweepDone
 	s := f.session("tab-closed", "")
 	f.m.CloseSession(s.UserID(), "tab-closed")
-	require.ErrorIs(t, f.m.recorder.start(t.Context(), s, userActor), errSessionClosed)
+	require.ErrorIs(t, f.m.recorder.start(s, userActor), errSessionClosed)
 	assert.Zero(t, holdCount(f.m))
-	_, err := os.Stat(filepath.Join(f.dataDir(), "browser", "recordings", "tab-closed"))
+	_, err := os.Stat(filepath.Join(f.dataDir(), "recordings", "browser", "tab-closed"))
 	assert.ErrorIs(t, err, os.ErrNotExist, "a refused start creates no directory")
-}
-
-// A start, a list, and a read wait for the manager's start to load the
-// recordings on disk, and give up when the caller's context ends first.
-func TestRecordingCallsWaitForTheLoadOfTheRecordingsOnDisk(t *testing.T) {
-	t.Parallel()
-	gate := make(chan struct{})
-	release := sync.OnceFunc(func() { close(gate) })
-	t.Cleanup(release)
-	clock := quartz.NewReal()
-	f := &sessionFixture{t: t, server: newFakeCDPServer(), clock: clock, changes: map[string]int{}}
-	f.m = NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}, Clock: clock, LiveTabIDs: func(ctx context.Context) (map[string]struct{}, error) {
-		select {
-		case <-gate:
-		case <-ctx.Done():
-		}
-		return map[string]struct{}{}, nil
-	}})
-	f.m.startFn = func(context.Context) (*browserProcess, error) { return inProcessBrowser(t, f.server, clock), nil }
-	t.Cleanup(func() { f.m.Shutdown(5 * time.Second) })
-	s := f.session("tab-wait", "")
-
-	ended, cancel := context.WithCancel(t.Context())
-	cancel()
-	require.ErrorIs(t, f.m.recorder.start(ended, s, userActor), context.Canceled)
-	_, err := s.Recordings(ended)
-	require.ErrorIs(t, err, context.Canceled)
-	_, err = s.ReadRecording(ended, &leapmuxv1.ReadBrowserRecordingRequest{RecordingId: "abcdefghijklmnop"})
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Nil(t, currentRecording(s))
-
-	release()
-	ctx := testutil.DeadlineContext(t)
-	require.NoError(t, f.m.recorder.start(ctx, s, userActor), "the start goes on once the load ends")
-	list, err := s.Recordings(ctx)
-	require.NoError(t, err)
-	assert.Len(t, list.GetRecordings(), 1)
-}
-
-// A frame whose length runs past the end of frames.bin is damaged: the read
-// fails instead of sending the bytes after it.
-func TestRecordingReadOfADamagedFrameFails(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	<-f.m.sweepDone
-	s := f.session("tab-damaged", "")
-	rec := startRecording(t, f, s, userActor)
-	f.m.recorder.append(rec, frameOf(10, 1))
-	f.m.recorder.append(rec, frameOf(10, 2))
-	require.NoError(t, f.m.recorder.stop(s, userActor))
-	frames, err := os.OpenFile(filepath.Join(rec.dir, recordingFramesFile), os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = frames.WriteAt([]byte{0xff, 0xff, 0xff, 0xff}, 8)
-	require.NoError(t, err)
-	require.NoError(t, frames.Close())
-
-	_, err = readFrames(t, s, rec.id, 0, 0)
-	require.ErrorContains(t, err, "frame 0 of the recording is damaged")
-	resp, err := readFrames(t, s, rec.id, 1, 0)
-	require.NoError(t, err, "a read past the damaged frame still works")
-	require.Len(t, resp.GetFrames(), 1)
-	assert.Equal(t, frameOf(10, 2), resp.GetFrames()[0].GetJpeg())
-	r := f.m.recorder
-	r.mu.Lock()
-	assert.Zero(t, rec.readers, "a failed read released its registration")
-	r.mu.Unlock()
 }
 
 func TestRecordingStopsBeforeWritingAFrameAboveTheReadCap(t *testing.T) {
@@ -945,166 +535,18 @@ func TestRecordingStopsBeforeWritingAFrameAboveTheReadCap(t *testing.T) {
 	<-f.m.sweepDone
 	s := f.session("tab-huge", "")
 	rec := startRecording(t, f, s, userActor)
-	f.m.recorder.append(rec, frameOf(10, 1))
-	f.m.recorder.append(rec, frameOf(maxRecordingReadBytes-1, 2))
-	f.m.recorder.append(rec, frameOf(10, 3))
+	appendRecordingFrame(f.m.recorder, rec, frameOf(10, 1))
+	appendRecordingFrame(f.m.recorder, rec, frameOf(maxRecordingReadBytes-1, 2))
+	appendRecordingFrame(f.m.recorder, rec, frameOf(10, 3))
 
 	assert.False(t, isRunning(f.m.recorder, rec))
 	assert.Contains(t, s.State().GetStatusMessage(), "too large to read")
 	resp, err := readFrames(t, s, rec.id, 0, 0)
 	require.NoError(t, err)
-	require.Len(t, resp.GetFrames(), 1)
-	assert.Equal(t, frameOf(10, 1), resp.GetFrames()[0].GetJpeg())
-	assert.True(t, resp.GetEnd())
-	requireIndexMatchesTheDisk(t, f)
-}
-
-func TestRecordingRefusesToReadAnOversizedFrameAlreadyOnDisk(t *testing.T) {
-	t.Parallel()
-	dataDir := t.TempDir()
-	dir := filepath.Join(dataDir, "browser", "recordings", "tab-huge", "huge")
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-	writeRecordingFrames(t, dir, []int64{5, 6}, frameOf(10, 1), frameOf(maxRecordingReadBytes+1, 2))
-	f := newManagerAt(t, dataDir, nil, nil)
-	s := f.session("tab-huge", "")
-
-	first, err := readFrames(t, s, "huge", 0, 0)
-	require.NoError(t, err)
-	require.Len(t, first.GetFrames(), 1)
-	assert.Equal(t, int32(1), first.GetNextIndex())
-	assert.False(t, first.GetEnd())
-
-	resp, err := readFrames(t, s, "huge", first.GetNextIndex(), 0)
-	require.ErrorContains(t, err, "frame 1 of the recording is too large")
-	assert.Nil(t, resp)
-}
-
-// writeRecordingFrames writes frames.bin with one frame of each payload, at
-// the times given, and returns the offset of each frame.
-func writeRecordingFrames(t *testing.T, dir string, times []int64, payloads ...[]byte) []int64 {
-	t.Helper()
-	var raw []byte
-	var offsets []int64
-	for i, payload := range payloads {
-		offsets = append(offsets, int64(len(raw)))
-		raw = binary.BigEndian.AppendUint64(raw, uint64(times[i]))
-		raw = binary.BigEndian.AppendUint32(raw, uint32(len(payload)))
-		raw = append(raw, payload...)
-	}
-	require.NoError(t, os.WriteFile(filepath.Join(dir, recordingFramesFile), raw, 0o600))
-	return offsets
-}
-
-// The start's load reads each recording that a crash or a damaged file left
-// behind, and skips each directory that no recording made.
-func TestRecordingLoadReadsWhatADamagedRecordingLeft(t *testing.T) {
-	t.Parallel()
-	dataDir := t.TempDir()
-	root := filepath.Join(dataDir, "browser", "recordings")
-	recDir := func(tab, id string) string {
-		dir := filepath.Join(root, tab, id)
-		require.NoError(t, os.MkdirAll(dir, 0o700))
-		return dir
-	}
-	agentMeta := func(dir string, start, end int64) {
-		raw, err := json.Marshal(recordingMeta{Starter: starterAgent, AgentTabID: "agent-tab", StartUnixMs: start, EndUnixMs: end})
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(dir, recordingMetaFile), raw, 0o600))
-	}
-
-	garbled := recDir("tab-a", "garbledmeta00001")
-	require.NoError(t, os.WriteFile(filepath.Join(garbled, recordingMetaFile), []byte("not json"), 0o600))
-	writeRecordingFrames(t, garbled, []int64{1000}, frameOf(5, 1))
-	// With no readable meta.json, the directory's time is the start.
-	require.NoError(t, os.Chtimes(garbled, time.UnixMilli(500), time.UnixMilli(500)))
-	stranger := recDir("tab-a", "unknownstarter01")
-	strangerMeta := `{"starter":"robot","agent_tab_id":"agent-tab","start_unix_ms":5}`
-	require.NoError(t, os.WriteFile(filepath.Join(stranger, recordingMetaFile), []byte(strangerMeta), 0o600))
-	require.NoError(t, os.Chtimes(stranger, time.UnixMilli(800), time.UnixMilli(800)))
-	noFrames := recDir("tab-a", "noframes00000001")
-	agentMeta(noFrames, 7000, 0)
-	staleIndex := recDir("tab-b", "staleindex000001")
-	agentMeta(staleIndex, 100, 0)
-	offsets := writeRecordingFrames(t, staleIndex, []int64{150, 250}, frameOf(4, 1), frameOf(6, 2))
-	require.NoError(t, writeRecordingIndex(staleIndex, []int64{0, 3}))
-	matching := recDir("tab-b", "matchingindex001")
-	agentMeta(matching, 100, 900)
-	writeRecordingFrames(t, matching, []int64{150, 250}, frameOf(4, 3), frameOf(6, 4))
-	require.NoError(t, writeRecordingIndex(matching, []int64{0, 16}))
-	// Directories that no recording made: a name that is no tab id, a name that
-	// is no recording id, and a file where a recording's directory would be.
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "not a tab", "abcdefghijklmnop"), 0o700))
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "tab-a", "not an id"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "tab-a", "stray-file"), nil, 0o600))
-
-	f := newManagerAt(t, dataDir, nil, nil)
-	r := f.m.recorder
-	requireIndexMatchesTheDisk(t, f)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	assert.Len(t, r.recordings["tab-a"], 3, "only the three recordings of tab-a")
-	assert.Len(t, r.recordings["tab-b"], 2)
-	assert.NotContains(t, r.recordings, "not a tab")
-
-	g := r.recordings["tab-a"]["garbledmeta00001"]
-	require.NotNil(t, g)
-	assert.True(t, g.byUser, "a meta.json that does not parse counts as the user's")
-	assert.Equal(t, int64(len("not json")), g.metaBytes, "a damaged meta.json still takes room")
-	assert.Len(t, g.offsets, 1)
-	assert.Equal(t, int64(500), g.start, "the start is the directory's time")
-	assert.Equal(t, int64(1000), g.end, "the end is the time of the last frame")
-
-	u := r.recordings["tab-a"]["unknownstarter01"]
-	require.NotNil(t, u)
-	assert.True(t, u.byUser, "an unknown starter counts as the user's")
-	assert.Empty(t, u.agentTabID, "nothing of a meta.json with an unknown starter is read")
-	assert.Equal(t, int64(800), u.start, "the start is the directory's time, not the unread meta.json's")
-	assert.Equal(t, int64(len(strangerMeta)), u.metaBytes)
-	assert.Equal(t, u.start, u.end, "a recording with no frames ends where it starts")
-
-	n := r.recordings["tab-a"]["noframes00000001"]
-	require.NotNil(t, n)
-	assert.False(t, n.byUser)
-	assert.Equal(t, "agent-tab", n.agentTabID)
-	assert.Empty(t, n.offsets)
-	assert.Equal(t, int64(7000), n.end, "a recording with no frames file ends where it starts")
-
-	stale := r.recordings["tab-b"]["staleindex000001"]
-	require.NotNil(t, stale)
-	assert.Equal(t, offsets, stale.offsets, "an index that does not match frames.bin is rebuilt")
-	assert.Equal(t, int64(250), stale.end)
-	rebuilt, err := os.ReadFile(filepath.Join(staleIndex, recordingIndexFile))
-	require.NoError(t, err)
-	assert.Equal(t, uint64(offsets[1]), binary.BigEndian.Uint64(rebuilt[indexEntrySize:]), "the rebuilt index is written")
-
-	kept := r.recordings["tab-b"]["matchingindex001"]
-	require.NotNil(t, kept)
-	assert.Equal(t, []int64{0, 16}, kept.offsets)
-	assert.Equal(t, int64(900), kept.end, "the end of meta.json wins over the last frame's time")
-}
-
-// An eviction that cannot remove a recording's files keeps the recording in
-// the index, so the index keeps matching the disk, and the frame that needed
-// the room stops its own recording.
-func TestRecordingAnEvictionThatCannotRemoveStopsTheFrame(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("a directory's mode does not stop a removal on Windows")
-	}
-	if os.Geteuid() == 0 {
-		t.Skip("root removes files whatever the directory's mode")
-	}
-	q := newQuotaFixture(t, 5000)
-	_, agentOld := q.recording("tab-agent", agentActor, 3000, true)
-	userTab, user := q.recording("tab-user", userActor, 1000, false)
-	require.NoError(t, os.Chmod(agentOld.dir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(agentOld.dir, 0o700) })
-
-	q.r.append(user, frameOf(1500, 1))
-	assert.True(t, q.kept(agentOld), "the recording that could not be removed stays in the index")
-	assert.False(t, isRunning(q.r, user), "the frame still did not fit")
-	assert.Contains(t, userTab.State().GetStatusMessage(), "The recording stopped: the recordings on this Worker take all of their")
-	requireIndexMatchesTheDisk(t, q.sessionFixture)
+	require.Len(t, resp.GetStills(), 1)
+	assert.Equal(t, frameOf(10, 1), resp.GetStills()[0].GetImage())
+	assert.True(t, resp.GetStillsEnd())
+	requireListsMatchTheDisk(t, f)
 }
 
 // A recording takes the frames of the page that the screencast shows: a
@@ -1162,313 +604,509 @@ func TestReadRecordingFrame(t *testing.T) {
 	first := newManagerAt(t, dataDir, nil, nil)
 	s1 := first.session("tab-rec-frame", "")
 	rec := startRecording(t, first, s1, userActor)
-	first.m.recorder.append(rec, frameOf(32, 1))
-	first.m.recorder.append(rec, frameOf(32, 2))
+	appendRecordingFrame(first.m.recorder, rec, frameOf(32, 1))
+	appendRecordingFrame(first.m.recorder, rec, frameOf(32, 2))
 	first.m.Shutdown(5 * time.Second)
 
-	// Re-open on a fresh manager whose startup sweep is controlled by LiveTabIDs so
-	// we verify ReadRecordingFrame blocks on sweepDone (and honors context
-	// cancellation) without ever calling EnsureOpen.
-	gate := make(chan struct{})
-	release := sync.OnceFunc(func() { close(gate) })
-	t.Cleanup(release)
-	sweepEntered := make(chan struct{})
-	var enterOnce sync.Once
-	clock := quartz.NewReal()
-	second := &sessionFixture{t: t, server: newFakeCDPServer(), clock: clock, changes: map[string]int{}}
-	second.m = NewManager(ManagerConfig{
-		Locate: LocateConfig{DataDir: dataDir},
-		Clock:  clock,
-		LiveTabIDs: func(ctx context.Context) (map[string]struct{}, error) {
-			enterOnce.Do(func() { close(sweepEntered) })
-			select {
-			case <-gate:
-			case <-ctx.Done():
-			}
-			return map[string]struct{}{"tab-rec-frame": {}}, nil
-		},
+	// A later Worker reads the recording while no browser runs.
+	second := newManagerAt(t, dataDir, nil, func(context.Context) (map[string]struct{}, error) {
+		return map[string]struct{}{"tab-rec-frame": {}}, nil
 	})
-	second.m.startFn = func(context.Context) (*browserProcess, error) {
-		return inProcessBrowser(t, second.server, clock), nil
-	}
-	t.Cleanup(func() { second.m.Shutdown(5 * time.Second) })
 	s2 := second.session("tab-rec-frame", "")
-
-	ctx := testutil.DeadlineContext(t)
-	select {
-	case <-sweepEntered:
-	case <-ctx.Done():
-		t.Fatal("startup sweep did not start")
-	}
-
-	// While sweepDone is still open, a canceled context unblocks immediately.
-	canceledCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	_, err := s2.ReadRecordingFrame(canceledCtx, rec.id, 1)
-	require.ErrorIs(t, err, context.Canceled, "ReadRecordingFrame must wait on sweepDone and honor cancellation")
-
-	var (
-		readersDuringRead int
-		readHookCalls     int
-	)
-	second.m.recorder.onReadFrame = func(r *recording) {
-		second.m.recorder.mu.Lock()
-		readersDuringRead = r.readers
-		readHookCalls++
-		second.m.recorder.mu.Unlock()
-	}
-
-	type frameResult struct {
-		frame *leapmuxv1.BrowserRecordedFrame
-		err   error
-	}
-	done := make(chan frameResult, 1)
-	go func() {
-		frame, readErr := s2.ReadRecordingFrame(ctx, rec.id, 1)
-		done <- frameResult{frame: frame, err: readErr}
-	}()
-
-	release()
-	var res frameResult
-	select {
-	case res = <-done:
-	case <-ctx.Done():
-		t.Fatal("ReadRecordingFrame did not unblock after sweepDone closed")
-	}
-	require.NoError(t, res.err)
-	assert.Equal(t, int32(1), res.frame.GetIndex())
-	assert.Equal(t, frameOf(32, 2), res.frame.GetJpeg())
-	assert.Equal(t, 1, readHookCalls)
-	assert.Equal(t, 1, readersDuringRead, "ReadRecordingFrame must pin rec.readers while reading")
-	assert.Zero(t, second.server.called("Target.createBrowserContext"), "ReadRecordingFrame must not call EnsureOpen")
-
-	second.m.recorder.mu.Lock()
-	loaded := second.m.recorder.recordings["tab-rec-frame"][rec.id]
-	require.NotNil(t, loaded)
-	assert.Zero(t, loaded.readers, "ReadRecordingFrame must release rec.readers after reading")
-	second.m.recorder.mu.Unlock()
+	frame, err := s2.ReadRecordingFrame(t.Context(), stillAtIndex(rec.id, 1))
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), frame.GetIndex())
+	assert.Equal(t, frameOf(32, 2), frame.GetImage())
 
 	var notFound *NotFoundError
-	_, err = s2.ReadRecordingFrame(ctx, rec.id, 2)
+	_, err = s2.ReadRecordingFrame(t.Context(), stillAtIndex(rec.id, 2))
 	require.ErrorAs(t, err, &notFound)
-	second.m.recorder.mu.Lock()
-	assert.Zero(t, loaded.readers, "out-of-range ReadRecordingFrame must release rec.readers")
-	second.m.recorder.mu.Unlock()
-
-	_, err = s2.ReadRecordingFrame(ctx, "rec-missing", 0)
+	_, err = s2.ReadRecordingFrame(t.Context(), stillAtIndex("rec-missing", 0))
 	require.ErrorAs(t, err, &notFound)
-
 	var argErr *ArgumentError
-	_, err = s2.ReadRecordingFrame(ctx, "../bad", 0)
+	_, err = s2.ReadRecordingFrame(t.Context(), stillAtIndex("../bad", 0))
 	require.ErrorAs(t, err, &argErr)
-	assert.Zero(t, second.server.called("Target.createBrowserContext"), "ReadRecordingFrame must never call EnsureOpen")
+	assert.Zero(t, second.server.called("Target.createBrowserContext"), "a read of a recording starts no browser")
 }
 
-func TestReadRecordingFromTimeUnixMs(t *testing.T) {
+func TestReadRecordingChunkAndExtractClipValidation(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
 	f := newManagerAt(t, t.TempDir(), clock, nil)
 	s := f.session("tab-rec-seek", "")
 	rec := startRecording(t, f, s, userActor)
 
-	// Record 10 frames spaced 100ms apart starting at t0.
-	t0 := clock.Now().UnixMilli()
 	for i := range 10 {
 		if i > 0 {
 			clock.Advance(100 * time.Millisecond)
 		}
-		f.m.recorder.append(rec, frameOf(32, byte(i+1)))
+		appendRecordingFrame(f.m.recorder, rec, frameOf(32, byte(i+1)))
 	}
 	require.NoError(t, f.m.recorder.stop(s, userActor))
 
-	// 1. Validation: negative from_time_unix_ms or both from_index and from_time_unix_ms rejected.
+	// 1. An MJPEG recording has no video bytes, and it gives the time of each picture.
+	page, err := s.ReadRecording(t.Context(), &leapmuxv1.MediaRecordingRead{
+		RecordingId:     rec.id,
+		IncludeTimeline: true,
+		Range:           &leapmuxv1.MediaRecordingRead_Video{Video: &leapmuxv1.MediaRecordingVideoRange{}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_MJPEG, page.GetFormat())
+	assert.Zero(t, page.GetVideoBytes())
+	assert.Empty(t, page.GetMp4Bytes())
+	require.Len(t, page.GetStillOffsetsMs(), 10)
+	assert.Equal(t, int64(600), page.GetStillOffsetsMs()[6])
+
+	// 2. ExtractRecordingClip explicitly fails on MJPEG with RefusedError (FailedPrecondition).
+	var refErr *RefusedError
+	_, _, err = s.ExtractRecordingClip(rec.id, 0, 500, 10<<20)
+	require.ErrorAs(t, err, &refErr)
+	assert.Contains(t, err.Error(), "no fMP4 video track")
+
+	// 3. A time before the start, and a request for no picture, are invalid.
 	var argErr *ArgumentError
-	_, err := s.ReadRecording(t.Context(), &leapmuxv1.ReadBrowserRecordingRequest{
-		TabId:          s.TabID(),
-		RecordingId:    rec.id,
-		FromTimeUnixMs: -1,
-	})
+	_, err = s.ReadRecording(t.Context(), decodeFrom(rec.id, -1))
 	require.ErrorAs(t, err, &argErr)
-
-	_, err = s.ReadRecording(t.Context(), &leapmuxv1.ReadBrowserRecordingRequest{
-		TabId:          s.TabID(),
-		RecordingId:    rec.id,
-		FromIndex:      1,
-		FromTimeUnixMs: t0 + 200,
-	})
+	_, err = s.ReadRecordingFrame(t.Context(), pictureAtTime(rec.id, -1))
 	require.ErrorAs(t, err, &argErr)
-
-	// 2. Timestamp before frame 0 returns frame 0.
-	resp, err := s.ReadRecording(t.Context(), &leapmuxv1.ReadBrowserRecordingRequest{
-		TabId:          s.TabID(),
-		RecordingId:    rec.id,
-		FromTimeUnixMs: t0 - 500,
-		Limit:          3,
-	})
-	require.NoError(t, err)
-	require.Len(t, resp.GetFrames(), 3)
-	assert.Equal(t, int32(0), resp.GetFrames()[0].GetIndex())
-	assert.Equal(t, int32(3), resp.GetNextIndex())
-	assert.False(t, resp.GetEnd())
-
-	// 3. Timestamp between frames 6 and 7 starts at frame 6 (last frame <= target).
-	resp, err = s.ReadRecording(t.Context(), &leapmuxv1.ReadBrowserRecordingRequest{
-		TabId:          s.TabID(),
-		RecordingId:    rec.id,
-		FromTimeUnixMs: t0 + 650,
-		Limit:          3,
-	})
-	require.NoError(t, err)
-	require.Len(t, resp.GetFrames(), 3)
-	assert.Equal(t, int32(6), resp.GetFrames()[0].GetIndex())
-	assert.Equal(t, t0+600, resp.GetFrames()[0].GetTimeUnixMs())
-	assert.Equal(t, int32(9), resp.GetNextIndex())
-	assert.False(t, resp.GetEnd())
-
-	// 4. Exact frame timestamp lands on that frame.
-	resp, err = s.ReadRecording(t.Context(), &leapmuxv1.ReadBrowserRecordingRequest{
-		TabId:          s.TabID(),
-		RecordingId:    rec.id,
-		FromTimeUnixMs: t0 + 400,
-		Limit:          2,
-	})
-	require.NoError(t, err)
-	require.Len(t, resp.GetFrames(), 2)
-	assert.Equal(t, int32(4), resp.GetFrames()[0].GetIndex())
-	assert.Equal(t, int32(6), resp.GetNextIndex())
-	assert.False(t, resp.GetEnd())
-
-	// 5. Timestamp past the last frame returns the last frame and sets end=true.
-	resp, err = s.ReadRecording(t.Context(), &leapmuxv1.ReadBrowserRecordingRequest{
-		TabId:          s.TabID(),
-		RecordingId:    rec.id,
-		FromTimeUnixMs: t0 + 99_000,
-		Limit:          10,
-	})
-	require.NoError(t, err)
-	require.Len(t, resp.GetFrames(), 1)
-	assert.Equal(t, int32(9), resp.GetFrames()[0].GetIndex())
-	assert.Equal(t, int32(10), resp.GetNextIndex())
-	assert.True(t, resp.GetEnd())
-
-	// 6. Empty recording returns empty frames and end=true.
-	emptyRec := startRecording(t, f, s, userActor)
-	require.NoError(t, f.m.recorder.stop(s, userActor))
-	resp, err = s.ReadRecording(t.Context(), &leapmuxv1.ReadBrowserRecordingRequest{
-		TabId:          s.TabID(),
-		RecordingId:    emptyRec.id,
-		FromTimeUnixMs: t0 + 500,
-	})
-	require.NoError(t, err)
-	assert.Empty(t, resp.GetFrames())
-	assert.True(t, resp.GetEnd())
+	_, err = s.ReadRecordingFrame(t.Context(), &leapmuxv1.MediaRecordingFrameQuery{RecordingId: rec.id})
+	require.ErrorAs(t, err, &argErr)
 }
 
-// recorder.forgetTab must wait for active readers (rec.readers > 0) before
-// deleting the tab's recording directory, so concurrent ReadRecordingFrame
-// calls succeed instead of failing with os.ErrNotExist.
-func TestRecorderForgetTabWaitsForActiveReaders(t *testing.T) {
+func TestRecordingQueueKeepsFramesInOrderAndUsesCaptureTime(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	clock.Set(time.UnixMilli(1_000_000))
+	f := newSessionFixture(t, clock)
+	s := f.session("tab-queued-motion", "")
+	rec := startRecording(t, f, s, userActor)
+	// Queue several frames while the writer is stalled. Read only after
+	// releasing it so the capture clock differs from the write clock.
+	release := holdWrites(t, rec)
+	var acknowledged []int
+	for i := range 5 {
+		rec.enqueue(recordingFrame{jpeg: frameOf(5<<20, byte(i+1)), capturedUnixMs: clock.Now().UnixMilli()}, func() { acknowledged = append(acknowledged, i) })
+		clock.Advance(time.Millisecond).MustWait(t.Context())
+	}
+	assert.Equal(t, []int{0, 1, 2}, acknowledged, "a full queue tells Chromium to wait, and takes each frame")
+	release()
+	require.NoError(t, f.m.recorder.stop(s, userActor))
+	assert.Equal(t, []int{0, 1, 2, 3, 4}, acknowledged)
+	resp, err := readFrames(t, s, rec.id, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{0, 1, 2, 3, 4}, resp.GetStillOffsetsMs())
+}
+
+// holdWrites makes the writes of rec wait until release runs, as a slow disk does.
+func holdWrites(t *testing.T, rec *recording) (release func()) {
+	t.Helper()
+	started, held := make(chan struct{}), make(chan struct{})
+	rec.writes.Push(0, func() { close(started); <-held }, nil)
+	<-started
+	release = sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	return release
+}
+
+func TestRecordingThatStoppedReleasesTheScreencast(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil, withQuota(1_000))
+	<-f.m.sweepDone
+	s := f.session("tab-full-queue", "")
+	rec := startRecording(t, f, s, userActor)
+	release := holdWrites(t, rec)
+	acknowledged := 0
+	acknowledge := func() { acknowledged++ }
+	for i := range 5 {
+		rec.enqueue(recordingFrame{jpeg: frameOf(6<<20, byte(i+1)), capturedUnixMs: int64(i)}, acknowledge)
+	}
+	require.Equal(t, 2, acknowledged)
+	// The first frame passes the quota, so the recording stops with frames in its queue.
+	release()
+	rec.writes.Wait()
+	require.False(t, isRunning(f.m.recorder, rec))
+	assert.Equal(t, 5, acknowledged, "the viewers need the screencast after the recording")
+	rec.enqueue(recordingFrame{jpeg: frameOf(6<<20, 9)}, acknowledge)
+	assert.Equal(t, 6, acknowledged, "a late frame waits for nobody")
+}
+
+// gatedRecordingEncoder holds each encode until its gate closes.
+type gatedRecordingEncoder struct {
+	recordingBoundaryEncoder
+	gate chan struct{}
+}
+
+func (e *gatedRecordingEncoder) Encode(data []byte, offset int64, force bool) (mediarecord.FMP4Sample, []byte, error) {
+	<-e.gate
+	return e.recordingBoundaryEncoder.Encode(data, offset, force)
+}
+
+func TestRecordingStalledEncoderDelaysNoOtherEventOfThePage(t *testing.T) {
+	t.Parallel()
+	encoder := &gatedRecordingEncoder{gate: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(encoder.gate) })
+	defer release()
+	l := newLiveFixture(t, nil, "tab-stalled-recording")
+	l.encoder.recording = encoder
+	require.NoError(t, l.m.recorder.start(l.s, userActor))
+	l.s.updateScreencast()
+	for i := range 5 {
+		emitFrame(l.sessionFixture, l.p, i+1, string(frameOf(5<<20, byte(i+1))))
+	}
+	l.server.emit(l.p.sessionID, "Page.javascriptDialogOpening", map[string]any{"type": "alert", "message": "now"})
+	eventuallyWithin(t, 5*time.Second, "the dialog while the recording waits for its encoder", func() bool { return l.p.Dialog() != nil })
+	assert.Less(t, l.server.called("Page.screencastFrameAck"), 5, "Chromium must wait for the recording")
+	release()
+	eventuallyWithin(t, 5*time.Second, "the held acknowledgements", func() bool { return l.server.called("Page.screencastFrameAck") == 5 })
+	eventually(t, "every frame in the recording", func() bool { return frameCount(l.m.recorder, l.s.currentRecording()) == 5 })
+}
+
+func TestRecordingBesideAViewerOfAStaticPageGetsItsPicture(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	casts := recordScreencast(f)
+	s := f.session("tab-static-recording", "")
+	f.open(s)
+	// The viewer and the recording want the same screencast.
+	require.NoError(t, s.setViewport(t.Context(), &leapmuxv1.BrowserViewport{Width: 800, Height: 600, DeviceScaleFactor: 1}))
+	v := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+	defer v.Close()
+	s.updateScreencast()
+	p := pageOf(t, s, "p1")
+	emitFrame(f, p, 1, "static")
+	nextFrame(t, v)
+	starts := casts.startCount()
+
+	_, err := s.record(t.Context(), userActor, &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_START})
+	require.NoError(t, err)
+	assert.Equal(t, starts+1, casts.startCount(), "a new screencast sends the picture of a static page")
+	emitFrame(f, p, 2, "static")
+	rec := s.currentRecording()
+	require.NotNil(t, rec)
+	eventually(t, "the picture in the recording", func() bool { return frameCount(f.m.recorder, rec) == 1 })
+}
+
+func TestRecordingForcesAKeyframeForEachFragment(t *testing.T) {
+	t.Parallel()
+	store := mediarecord.NewRecorder(mediarecord.Config{RootDir: t.TempDir()})
+	r := &recorder{store: store}
+	active, err := store.Start(mediarecord.StartOptions{TabID: "keyframes", Kind: mediarecord.BrowserKind, Format: leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_FMP4})
+	require.NoError(t, err)
+	defer store.Stop(active, "")
+	// This encoder gives a keyframe only on request.
+	encoder := &recordingBoundaryEncoder{}
+	rec := &recording{rec: active, enc: encoder, writes: mediarecord.NewWriteQueue()}
+	defer rec.writes.Discard(nil)
+	for offset := int64(0); offset <= 12_000; offset += 300 {
+		r.append(rec, recordingFrame{capturedUnixMs: active.StartUnixMs() + offset, jpeg: frameOf(2_000, 1)})
+	}
+	assert.Equal(t, []int64{0, 2_100, 4_200, 6_300, 8_400, 10_200}, encoder.forced, "a still at 10200 ms also gives a keyframe")
+	clip, err := store.ExtractClip(mediarecord.BrowserKind, "keyframes", active.ID(), 7_000, 8_000, 0)
+	require.NoError(t, err)
+	full, err := store.ExtractClip(mediarecord.BrowserKind, "keyframes", active.ID(), 0, 8_000, 0)
+	require.NoError(t, err)
+	assert.Less(t, len(clip), len(full)/2, "a clip needs no earlier fragment")
+}
+
+type recordingBoundaryEncoder struct {
+	forced []int64
+	// during runs inside the next Encode.
+	during func()
+}
+
+func (e *recordingBoundaryEncoder) Encode(data []byte, offset int64, force bool) (mediarecord.FMP4Sample, []byte, error) {
+	if force {
+		e.forced = append(e.forced, offset)
+	}
+	if e.during != nil {
+		e.during()
+	}
+	return mediarecord.FMP4Sample{
+		OffsetMs: offset, Keyframe: force, Codec: leapmuxv1.MediaCodec_MEDIA_CODEC_H264,
+		EncodedWidth: 16, EncodedHeight: 16, CodecConfig: []byte{1, 66, 0, 10, 255, 225, 0, 4, 103, 66, 0, 10, 1, 0, 2, 104, 1}, Data: data,
+	}, data, nil
+}
+
+func (*recordingBoundaryEncoder) Close() error { return nil }
+
+// endingRecordingEncoder fails from the picture failsAt on, as the encoder of a companion
+// that ended.
+type endingRecordingEncoder struct {
+	recordingBoundaryEncoder
+	failsAt int
+	closed  int
+}
+
+func (e *endingRecordingEncoder) Encode(data []byte, offset int64, force bool) (mediarecord.FMP4Sample, []byte, error) {
+	if e.failsAt--; e.failsAt < 0 {
+		return mediarecord.FMP4Sample{}, nil, errors.New("computer companion is not connected")
+	}
+	return e.recordingBoundaryEncoder.Encode(data, offset, force)
+}
+
+func (e *endingRecordingEncoder) Close() error {
+	e.closed++
+	return nil
+}
+
+func TestARecordingEndsWithItsReasonWhenItsEncoderEnds(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	f := newSessionFixture(t, clock)
+	<-f.m.sweepDone
+	encoder := &endingRecordingEncoder{failsAt: 2}
+	f.m.SetTranscoder(&fakeLiveEncoder{recording: encoder})
+	s := f.session("tab-encoder-ended", "")
+	rec := startRecording(t, f, s, userActor)
+	acknowledged := 0
+	release := holdWrites(t, rec)
+	for i := range 4 {
+		rec.enqueue(recordingFrame{jpeg: frameOf(100, byte(i)), capturedUnixMs: clock.Now().UnixMilli()}, func() { acknowledged++ })
+		clock.Advance(time.Millisecond).MustWait(t.Context())
+	}
+	release()
+	rec.writes.Wait()
+	assert.False(t, isRunning(f.m.recorder, rec))
+	assert.Nil(t, s.currentRecording())
+	assert.Equal(t, 2, frameCount(f.m.recorder, rec), "the pictures before the end stay")
+	assert.Equal(t, 4, acknowledged, "the viewers still use the screencast")
+	assert.Equal(t, 1, encoder.closed)
+	assert.Equal(t, "The recording stopped because LeapMux Computer Use ended or could not encode a frame.", s.State().GetStatusMessage())
+}
+
+func TestRecordingActionBoundaryFollowsCaptureTime(t *testing.T) {
+	t.Parallel()
+	store := mediarecord.NewRecorder(mediarecord.Config{RootDir: t.TempDir()})
+	r := &recorder{store: store}
+	active, err := store.Start(mediarecord.StartOptions{TabID: "boundary", Kind: mediarecord.BrowserKind, Format: leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_FMP4})
+	require.NoError(t, err)
+	defer store.Stop(active, "")
+	encoder := &recordingBoundaryEncoder{}
+	rec := &recording{rec: active, enc: encoder, writes: mediarecord.NewWriteQueue()}
+	defer rec.writes.Discard(nil)
+	appendAt := func(offset int64) {
+		r.append(rec, recordingFrame{capturedUnixMs: active.StartUnixMs() + offset, jpeg: []byte{1, 2, 3}})
+	}
+	appendAt(0)
+	// Actions can finish in the opposite order from their timestamps.
+	for _, at := range []int64{40, 20} {
+		r.recordAction(rec, &leapmuxv1.BrowserActivityEntry{Verb: "click", TimeUnixMs: active.StartUnixMs() + at})
+	}
+	// The writer still has a frame that predates both actions.
+	for _, at := range []int64{10, 20, 30, 45, 50} {
+		appendAt(at)
+	}
+	assert.Equal(t, []int64{0, 20, 45}, encoder.forced)
+}
+
+func TestABurstOfActionsForcesOneStill(t *testing.T) {
+	t.Parallel()
+	store := mediarecord.NewRecorder(mediarecord.Config{RootDir: t.TempDir()})
+	r := &recorder{store: store}
+	active, err := store.Start(mediarecord.StartOptions{TabID: "burst", Kind: mediarecord.BrowserKind, Format: leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_FMP4})
+	require.NoError(t, err)
+	defer store.Stop(active, "")
+	encoder := &recordingBoundaryEncoder{}
+	rec := &recording{rec: active, enc: encoder, writes: mediarecord.NewWriteQueue()}
+	defer rec.writes.Discard(nil)
+	act := func(at int64) {
+		r.recordAction(rec, &leapmuxv1.BrowserActivityEntry{Verb: "click", TimeUnixMs: active.StartUnixMs() + at})
+	}
+	appendAt := func(offset int64) {
+		r.append(rec, recordingFrame{capturedUnixMs: active.StartUnixMs() + offset, jpeg: []byte{1, 2, 3}})
+	}
+	appendAt(0)
+	for at := range int64(20) {
+		act(10 + at)
+	}
+	for _, at := range []int64{30, 31, 32} {
+		appendAt(at)
+	}
+	assert.Equal(t, []int64{0, 30}, encoder.forced, "one picture shows the effect of each action")
+	assert.Equal(t, int32(2), store.List(mediarecord.BrowserKind, "burst")[0].GetStillCount())
+
+	// An action that ends during the encode happened before the picture, but the
+	// recording learns of it later. The next picture shows it.
+	act(35)
+	encoder.during = func() {
+		encoder.during = nil
+		act(36)
+	}
+	for _, at := range []int64{40, 41, 42} {
+		appendAt(at)
+	}
+	assert.Equal(t, []int64{0, 30, 40, 41}, encoder.forced)
+}
+
+// The store holds its lock while another recording writes to a slow disk.
+func TestARecordingBeginsAfterItsStartWaitedForTheDisk(t *testing.T) {
+	t.Parallel()
+	writing, held := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	defer release()
+	began := sync.OnceFunc(func() { close(writing) })
+	clock := quartz.NewMock(t)
+	f := newSessionFixture(t, clock, func(cfg *ManagerConfig) {
+		cfg.Recorder = mediarecord.NewRecorder(mediarecord.Config{RootDir: t.TempDir(), Clock: clock, Sync: func(file *os.File) error {
+			began()
+			<-held
+			return file.Sync()
+		}})
+	})
+	<-f.m.sweepDone
+	s := f.session("tab-start", "")
+	store := f.m.recorder.store
+	other, err := store.Start(mediarecord.StartOptions{TabID: "other", Kind: mediarecord.BrowserKind})
+	require.NoError(t, err)
+	go store.AppendMJPEGFrame(other, frameOf(100, 1), clock.Now().UnixMilli())
+	testutil.Receive(t, writing, "the write of the other recording")
+	started := make(chan error, 1)
+	go func() { started <- f.m.recorder.start(s, userActor) }()
+	select {
+	case err := <-started:
+		t.Fatalf("the start does not wait for the disk: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	clock.Advance(time.Millisecond)
+	release()
+	require.NoError(t, testutil.Receive(t, started, "the start"))
+	assert.Equal(t, clock.Now().UnixMilli(), s.currentRecording().rec.StartUnixMs())
+}
+
+// An action waits for its entry, and the store holds its lock during each write.
+func TestAnActionInARecordingWaitsForNoWriteOfThePictures(t *testing.T) {
+	t.Parallel()
+	writing, held := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	defer release()
+	began := sync.OnceFunc(func() { close(writing) })
+	store := mediarecord.NewRecorder(mediarecord.Config{RootDir: t.TempDir(), Sync: func(f *os.File) error {
+		began()
+		<-held
+		return f.Sync()
+	}})
+	r := &recorder{store: store}
+	active, err := store.Start(mediarecord.StartOptions{TabID: "busy", Kind: mediarecord.BrowserKind, Format: leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_FMP4})
+	require.NoError(t, err)
+	rec := &recording{rec: active, enc: &recordingBoundaryEncoder{}, writes: mediarecord.NewWriteQueue()}
+	rec.writes.Push(1, func() { r.append(rec, recordingFrame{capturedUnixMs: active.StartUnixMs(), jpeg: []byte{1}}) }, nil)
+	testutil.Receive(t, writing, "the write of the picture")
+	acted := make(chan struct{})
+	go func() {
+		defer close(acted)
+		r.recordAction(rec, &leapmuxv1.BrowserActivityEntry{Verb: "click", TimeUnixMs: active.StartUnixMs() + 10})
+	}()
+	testutil.Receive(t, acted, "the entry of the action while the disk is busy")
+	rec.writes.Discard(func() { store.Stop(active, "") })
+	release()
+	rec.writes.Wait()
+	page, err := store.ReadRecording(t.Context(), mediarecord.BrowserKind, "busy", &leapmuxv1.MediaRecordingRead{
+		RecordingId: active.ID(), IncludeTimeline: true, Range: &leapmuxv1.MediaRecordingRead_Stills{Stills: &leapmuxv1.MediaRecordingStillRange{Limit: 1}},
+	})
+	require.NoError(t, err)
+	require.Len(t, page.GetTimeline(), 1, "the end of a recording drops no entry of an action that ran")
+	assert.Equal(t, "click", page.GetTimeline()[0].GetLabel())
+}
+
+func TestAnActionStillThatWasNotStoredComesWithTheNextPicture(t *testing.T) {
+	t.Parallel()
+	store := mediarecord.NewRecorder(mediarecord.Config{RootDir: t.TempDir()})
+	r := &recorder{store: store}
+	active, err := store.Start(mediarecord.StartOptions{TabID: "retry", Kind: mediarecord.BrowserKind, Format: leapmuxv1.MediaRecordingFormat_MEDIA_RECORDING_FORMAT_FMP4})
+	require.NoError(t, err)
+	defer store.Stop(active, "")
+	encoder := &recordingBoundaryEncoder{}
+	rec := &recording{rec: active, enc: encoder, writes: mediarecord.NewWriteQueue()}
+	defer rec.writes.Discard(nil)
+	r.append(rec, recordingFrame{capturedUnixMs: active.StartUnixMs(), jpeg: []byte{1}})
+	r.recordAction(rec, &leapmuxv1.BrowserActivityEntry{Verb: "click", TimeUnixMs: active.StartUnixMs() + 10})
+	r.append(rec, recordingFrame{capturedUnixMs: active.StartUnixMs() + 20, jpeg: make([]byte, mediarecord.MaxStillReadBytes)})
+	r.append(rec, recordingFrame{capturedUnixMs: active.StartUnixMs() + 30, jpeg: []byte{2}})
+	r.append(rec, recordingFrame{capturedUnixMs: active.StartUnixMs() + 40, jpeg: []byte{3}})
+	assert.Equal(t, []int64{0, 20, 30}, encoder.forced)
+	assert.Equal(t, int32(2), store.List(mediarecord.BrowserKind, "retry")[0].GetStillCount())
+}
+
+// The race detector finds an access to the recording of a session outside its lock.
+func TestAStopBesideTheEndOfARecordingIsSafe(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-stop-race", "")
+	for range 50 {
+		rec := startRecording(t, f, s, userActor)
+		var wg sync.WaitGroup
+		wg.Go(func() { f.m.recorder.store.Stop(rec.rec, "the quota is full") })
+		wg.Go(func() { f.m.recorder.stopSession(s) })
+		wg.Go(func() {
+			for range 20 {
+				var refused *RefusedError
+				if err := f.m.recorder.stop(s, userActor); err != nil {
+					assert.ErrorAs(t, err, &refused)
+				}
+			}
+		})
+		wg.Wait()
+		eventually(t, "the end of the recording", func() bool { return s.currentRecording() == nil })
+	}
+}
+
+// failingDecoder is a companion that answers no decode.
+type failingDecoder struct{ err error }
+
+func (failingDecoder) Available() bool { return true }
+
+func (d failingDecoder) DecodeFrames(context.Context, string, int64, int32, int32) ([]mediarecord.DecodedFrame, error) {
+	return nil, d.err
+}
+
+func TestExtractRecordingClipGivesTheStartOfTheRecording(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
 	<-f.m.sweepDone
-	s := f.session("tab-forget-read", "")
-	f.open(s)
+	s := f.session("tab-clip", "")
+	f.m.SetTranscoder(&fakeLiveEncoder{recording: &recordingBoundaryEncoder{}})
 	rec := startRecording(t, f, s, userActor)
-	f.m.recorder.append(rec, frameOf(32, 1))
+	begin := rec.rec.StartUnixMs()
+	for offset := int64(0); offset <= 1_000; offset += 100 {
+		f.m.recorder.append(rec, recordingFrame{capturedUnixMs: begin + offset, jpeg: frameOf(100, 1)})
+	}
 	require.NoError(t, f.m.recorder.stop(s, userActor))
-
-	readEntered := make(chan struct{})
-	releaseRead := make(chan struct{})
-	f.m.recorder.onReadFrame = func(*recording) {
-		close(readEntered)
-		<-releaseRead
-	}
-
-	type readOutcome struct {
-		frame *leapmuxv1.BrowserRecordedFrame
-		err   error
-	}
-	readDone := make(chan readOutcome, 1)
-	go func() {
-		frame, err := s.ReadRecordingFrame(t.Context(), rec.id, 0)
-		readDone <- readOutcome{frame: frame, err: err}
-	}()
-	<-readEntered
-
-	forgetDone := make(chan struct{})
-	go func() {
-		f.m.recorder.forgetTab("tab-forget-read")
-		close(forgetDone)
-	}()
-	// Wait until forgetTab marks closedTab=true under r.mu.
-	eventually(t, "forgetTab to mark recording closed", func() bool {
-		f.m.recorder.mu.Lock()
-		defer f.m.recorder.mu.Unlock()
-		return rec.closedTab
-	})
-	// forgetTab must not have deleted the directory while reader is active.
-	select {
-	case <-forgetDone:
-		close(releaseRead)
-		out := <-readDone
-		t.Fatalf("forgetTab returned while rec.readers > 0 (read err=%v)", out.err)
-	default:
-	}
-
-	close(releaseRead)
-	out := <-readDone
-	require.NoError(t, out.err, "active ReadRecordingFrame must succeed while forgetTab waits")
-	assert.Equal(t, frameOf(32, 1), out.frame.GetJpeg())
-
-	select {
-	case <-forgetDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("forgetTab did not finish after reader released")
-	}
-	assert.NoDirExists(t, rec.dir)
-}
-
-type countingReaderAt struct {
-	data  []byte
-	reads int
-}
-
-func (c *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
-	c.reads++
-	if off < 0 || off >= int64(len(c.data)) {
-		return 0, io.EOF
-	}
-	n := copy(p, c.data[off:])
-	if n < len(p) {
-		return n, io.EOF
-	}
-	return n, nil
-}
-
-// scanFrames must batch consecutive small frame headers within its 4 KiB
-// window instead of issuing one ReadAt per frame, and must honor cancellation.
-func TestScanFramesBatchesSmallFramesAndRespectsCancellation(t *testing.T) {
-	t.Parallel()
-	const frameCount = 100
-	const payloadSize = 20
-	var raw []byte
-	var hdr [frameHeaderSize]byte
-	for i := range frameCount {
-		binary.BigEndian.PutUint64(hdr[0:8], uint64(1000+i))
-		binary.BigEndian.PutUint32(hdr[8:12], payloadSize)
-		raw = append(raw, hdr[:]...)
-		raw = append(raw, make([]byte, payloadSize)...)
-	}
-	r := &countingReaderAt{data: raw}
-	offsets, valid, lastTime, err := scanFrames(t.Context(), r, int64(len(raw)))
+	clip, start, err := s.ExtractRecordingClip(rec.id, 300, 700, mediarecord.MaxClipBytes)
 	require.NoError(t, err)
-	assert.Len(t, offsets, frameCount)
-	assert.Equal(t, int64(len(raw)), valid)
-	assert.Equal(t, int64(1000+frameCount-1), lastTime)
-	assert.Less(t, r.reads, 5, "100 small frames (~3.2 KiB) must be scanned in at most a couple of buffered ReadAt calls")
+	assert.NotEmpty(t, clip)
+	assert.Equal(t, begin, start)
+	_, _, err = s.ExtractRecordingClip("absent", 0, 100, mediarecord.MaxClipBytes)
+	assert.ErrorAs(t, err, new(*NotFoundError))
+}
 
-	canceled, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, _, _, err = scanFrames(canceled, r, int64(len(raw)))
-	require.ErrorIs(t, err, context.Canceled)
+func TestAFailedDecodeKeepsTheKindOfItsError(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	<-f.m.sweepDone
+	s := f.session("tab-decode-error", "")
+	f.m.SetTranscoder(&fakeLiveEncoder{recording: &recordingBoundaryEncoder{}})
+	rec := startRecording(t, f, s, userActor)
+	// The still is at 0 ms, so a request for 7 ms needs the decoder.
+	f.m.recorder.append(rec, recordingFrame{jpeg: frameOf(100, 1), capturedUnixMs: rec.rec.StartUnixMs()})
+	require.NoError(t, f.m.recorder.stop(s, userActor))
+	for _, tc := range []struct {
+		name string
+		err  error
+		want any
+	}{
+		{"no companion", &mediarecord.UnavailableError{Message: "gone"}, new(*UnavailableError)},
+		{"no picture", &mediarecord.NotFoundError{Message: "none"}, new(*NotFoundError)},
+		{"a bad request", &mediarecord.ArgumentError{Message: "bad"}, new(*ArgumentError)},
+		{"a refusal", &mediarecord.FailedPreconditionError{Message: "no"}, new(*RefusedError)},
+		{"a wrapped refusal", fmt.Errorf("decode: %w", &mediarecord.FailedPreconditionError{Message: "no"}), new(*RefusedError)},
+	} {
+		f.m.recorder.store.SetCompanionDecoder(failingDecoder{err: tc.err})
+		_, err := s.ReadRecording(t.Context(), decodeFrom(rec.id, 0))
+		assert.ErrorAs(t, err, tc.want, "%s: a page", tc.name)
+		_, err = s.ReadRecordingFrame(t.Context(), pictureAtTime(rec.id, 7))
+		assert.ErrorAs(t, err, tc.want, "%s: one picture", tc.name)
+	}
+	f.m.recorder.store.SetCompanionDecoder(failingDecoder{err: context.DeadlineExceeded})
+	_, err := s.ReadRecording(t.Context(), decodeFrom(rec.id, 0))
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }

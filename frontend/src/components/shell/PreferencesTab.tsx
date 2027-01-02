@@ -1,11 +1,13 @@
 import type { ParentProps } from 'solid-js'
+import type { CommandTerminals } from '~/context/CommandTerminalContext'
 import Columns2 from 'lucide-solid/icons/columns-2'
 import Maximize from 'lucide-solid/icons/maximize'
 import Settings from 'lucide-solid/icons/settings'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onMount, Show, useContext } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
+import { CommandTerminalContext } from '~/context/CommandTerminalContext'
 import { useViewportBelow } from '~/hooks/useViewportBelow'
 import { hasOpenMenuPopover, OPEN_DIALOG_SELECTOR } from '~/lib/textInputBehavior'
 import * as styles from './PreferencesTab.css'
@@ -14,13 +16,23 @@ import * as tabs from './TabBar.css'
 /** The router owns the section. Only the window knows where its settings tab is displayed. */
 const [host, setHost] = createSignal<HTMLElement>()
 export const preferencesHost = host
+const [commandTerminals, setCommandTerminals] = createSignal<CommandTerminals>()
+/** Command terminals from the shell that owns PreferencesSlot, bridged across the Portal boundary. */
+export const preferencesCommandTerminals = commandTerminals
 const [coversWorkspace, setCoversWorkspace] = createSignal(false)
 export const preferencesCoverWorkspace = coversWorkspace
 
 export function PreferencesSlot() {
   let slot!: HTMLDivElement
-  onMount(() => setHost(slot))
-  onCleanup(() => setHost(current => current === slot ? undefined : current))
+  const terminals = useContext(CommandTerminalContext)
+  onMount(() => {
+    setHost(slot)
+    setCommandTerminals(terminals)
+  })
+  onCleanup(() => {
+    setHost(current => current === slot ? undefined : current)
+    setCommandTerminals(current => current === terminals ? undefined : current)
+  })
   return <div ref={slot} class={styles.slot} />
 }
 
@@ -57,6 +69,7 @@ export function PreferencesTab(props: ParentProps<{ onClose: () => void }>) {
     <section
       ref={root}
       data-testid="preferences-tab"
+      data-command-page
       aria-label="Preferences"
       tabIndex={-1}
       class={styles.pane}

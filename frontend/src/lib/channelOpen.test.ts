@@ -4,7 +4,7 @@ import type { SessionHandshake } from './channelSessionClient'
 import type { WorkerKeyBundle } from './workerKeyBundle'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAX_MESSAGE_SIZE, MAX_CHUNK_SIZE, MAX_CONFIGURABLE_MESSAGE_SIZE } from '~/generated/contracts/wire'
-import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
+import { ChannelClass, EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { deferred, settle } from '~/test-support/async'
 import { testWorkerKeyBundle } from '~/test-support/keyPins'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -79,13 +79,15 @@ function openHarness(overrides?: {
     }),
   }
   const isCurrent = vi.fn(() => true)
-  const relay = {
+  const fakeRelay = (step: string) => ({
     isCurrent,
     ensureWebSocket: vi.fn(() => {
-      steps.push('ensureWebSocket')
+      steps.push(step)
       return { ready: overrides?.ensureWebSocket?.() ?? Promise.resolve(), isCurrent }
     }),
-  }
+  })
+  const relay = fakeRelay('ensureWebSocket')
+  const mediaRelay = fakeRelay('ensureWebSocket media')
   const pool = new ChannelPool<OpeningChannel>()
   const evictGhost = vi.fn((channel: OpeningChannel) => {
     pool.delete(channel.channelId)
@@ -96,7 +98,10 @@ function openHarness(overrides?: {
       confirmKeyPin: async () => 'reject',
     }),
     session,
-    relay,
+    relays: {
+      [ChannelClass.CONTROL]: relay,
+      [ChannelClass.MEDIA]: mediaRelay,
+    },
     pool,
     // Optional knobs: omit rather than pass an explicit undefined.
     ...(overrides?.testPayloadBudget === undefined
@@ -113,9 +118,10 @@ function openHarness(overrides?: {
   const scope: ChannelOpenScope = {
     identity: undefined,
     accountId: storageAccountId(),
-    signal: pool.closeSignal,
-    poolGeneration: pool.closeGeneration,
-    assertCurrent: () => pool.closeSignal.throwIfAborted(),
+    signal: pool.closeSignalFor(ChannelClass.CONTROL),
+    poolGeneration: pool.closeGenerationFor(ChannelClass.CONTROL),
+    channelClass: ChannelClass.CONTROL,
+    assertCurrent: () => pool.closeSignalFor(ChannelClass.CONTROL).throwIfAborted(),
   }
   return {
     open,
@@ -125,6 +131,7 @@ function openHarness(overrides?: {
     session,
     transport,
     relay,
+    mediaRelay,
     pool,
     evictGhost,
   }
@@ -236,6 +243,24 @@ describe('ChannelOpen openUncached', () => {
     }
   })
 
+  it('dials only the media relay for a scope of the media class', async () => {
+    const h = openHarness()
+    const signal = h.pool.closeSignalFor(ChannelClass.MEDIA)
+    const scope: ChannelOpenScope = {
+      ...h.scope,
+      channelClass: ChannelClass.MEDIA,
+      signal,
+      assertCurrent: () => signal.throwIfAborted(),
+    }
+
+    await h.open.openUncached('w1', scope, 'ordinary')
+
+    expect(h.mediaRelay.ensureWebSocket).toHaveBeenCalledOnce()
+    expect(h.relay.ensureWebSocket).not.toHaveBeenCalled()
+    expect(h.transport.openChannel).toHaveBeenCalledWith('w1', h.handshake.message1, ChannelClass.MEDIA)
+    expect(h.pool.get('ch-1')?.channelClass).toBe(ChannelClass.MEDIA)
+  })
+
   it('prepares the session worker before the first Hub request', async () => {
     const h = openHarness()
 
@@ -251,7 +276,7 @@ describe('ChannelOpen openUncached', () => {
     await expect(h.open.openUncached('w1', h.scope, 'ordinary')).resolves.toBe('ch-1')
 
     expect(h.session.beginHandshake).toHaveBeenCalledExactlyOnceWith('w1', EncryptionMode.POST_QUANTUM, keys)
-    expect(h.transport.openChannel).toHaveBeenCalledWith('w1', h.handshake.message1)
+    expect(h.transport.openChannel).toHaveBeenCalledWith('w1', h.handshake.message1, ChannelClass.CONTROL)
     expect(h.session.finishHandshake).toHaveBeenCalledExactlyOnceWith(h.handshake, {
       channelId: 'ch-1',
       payload: new Uint8Array([2]),

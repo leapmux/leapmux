@@ -27,6 +27,7 @@ This guide covers building, developing, testing, and maintaining LeapMux from so
 - [Daily Workflows](#daily-workflows)
   - [Running Task Pipelines](#running-task-pipelines)
   - [Code Generation & Preparation](#code-generation--preparation)
+  - [Text Recognition Models](#text-recognition-models)
   - [Model Catalog](#model-catalog)
   - [Building & Cleaning](#building--cleaning)
   - [Linting](#linting)
@@ -228,6 +229,7 @@ leapmux/
 │       ├── hub/         # Hub: auth, channel relay, pluggable store, keystore, OAuth
 │       └── worker/      # Worker: agents, terminals, file browser, git, E2EE channel
 │           └── agent/   # Neutral agent API + one package per provider in providers/
+├── computer/rust/       # Computer Use companion: the `leapmux-computer-use` binary of the Worker
 ├── contracts/           # Cross-language constant contracts (JSON + sibling JSON Schema)
 ├── desktop/             # Tauri v2 desktop app (Rust shell + Go sidecar)
 ├── docker/              # Dockerfile and s6-overlay service definitions
@@ -251,6 +253,7 @@ leapmux/
 - **Hub:** [Go](https://go.dev/), [ConnectRPC](https://connectrpc.com/), [coder/websocket](https://github.com/coder/websocket), [Protocol Buffers](https://protobuf.dev/), [Goose](https://pressly.github.io/goose/), [sqlc](https://sqlc.dev/) (SQLite, PostgreSQL, MySQL), [koanf](https://github.com/knadh/koanf)
 - **Worker:** [Go](https://go.dev/), [CIRCL](https://github.com/cloudflare/circl) (SLH-DSA), [coder/websocket](https://github.com/coder/websocket), [SQLite](https://sqlite.org/), [Git](https://git-scm.com/)
 - **Desktop:** [Tauri v2](https://v2.tauri.app/) (Rust + native WebView + Go sidecar)
+- **Computer Use companion:** Rust, with an Objective-C bridge on macOS
 - **Documentation site:** [Hugo](https://gohugo.io/) + [Hextra](https://imfing.github.io/hextra/)
 - **Build & lint tools:** [Task](https://taskfile.dev/), [dekit](https://github.com/pvolok/dekit), [buf](https://buf.build/), [golangci-lint](https://golangci-lint.run/), [oxlint](https://oxc.rs/docs/guide/usage/linter)
 
@@ -345,6 +348,7 @@ task generate-contracts  # Go/TS/Rust constants from contracts/*.json
 task generate-sqlc       # Type-safe SQL code from backend/internal/hub/store/*/db/queries/ and backend/internal/worker/db/queries/
 task generate-spinners   # Download spinner verb JSON files from awesome-claude-spinners
 task generate-model-catalog  # Merge the model data of five projects (see Model Catalog)
+task fetch-recognition-models  # Download the models that the Computer Use companion contains (see Text Recognition Models)
 ```
 
 Task caches generator checksums and skips unchanged inputs; run `task --force generate` to force regeneration.
@@ -361,6 +365,14 @@ task prepare-desktop   # Generate proto/contracts, build frontend, prepare backe
 Build targets invoke their required preparation targets automatically, so `task build` needs no separate `task prepare`.
 
 **Git hygiene:** Never commit generated files. `generated/` outputs (proto stubs, contracts, sqlc, embedded frontend) are gitignored; keep them excluded when staging.
+
+### Text Recognition Models
+
+`leapmux-computer-use` contains the models of its text recognition, 37 MB, so a user downloads nothing. [`computer/rust/models.sha256`](computer/rust/models.sha256) pins each file with its digest and with its URL on two hosts. Git ignores the files themselves.
+
+- **Each `task` target that compiles the companion fetches them.** A download stays in `~/.cache/leapmux-recognition-models`, so another worktree only copies it. In the CI, a cache snapshot holds the same directory.
+- **Before a direct call of `cargo`, run `task prepare-computer`.** It fetches the pinned models and, on Windows, generates the icon resource. When you cross-compile for Windows, also run `task generate-desktop-icons` on the build host.
+- **Measure each language again before you change a pin.** The tests in [`computer/rust/src/recognition/tests.rs`](computer/rust/src/recognition/tests.rs) require 98% correct characters in each language of the documentation.
 
 ### Model Catalog
 
@@ -389,6 +401,7 @@ The downloads stay in `~/.cache/leapmux-model-catalog`, and CI downloads them on
 task build              # Build backend, frontend, and desktop bundles
 task build-backend      # Build the Go `leapmux` binary
 task build-frontend     # Build frontend assets
+task build-computer     # Build the Computer Use companion, `leapmux-computer-use`
 task build-desktop      # Build Tauri v2 desktop bundles for the current platform
 task build-desktop-dev  # Fast unbundled debug desktop build for local iteration
 task run-desktop-dev    # Launch the unbundled debug desktop build
@@ -409,6 +422,7 @@ task clean          # Clean all modules
 task clean-backend  # Remove leapmux binaries and generated/ directories
 task clean-frontend # Remove .output, dist, node_modules, and generated/ directories
 task clean-desktop  # Remove desktop binaries, bundles, generated contracts, and Rust target/
+task clean-computer # Remove the leapmux-computer-use binary, its Rust target/, and its models
 ```
 
 ### Linting
@@ -422,16 +436,18 @@ task lint-backend     # Lint Go code (hub + worker)
 task lint-frontend    # TypeScript type check (bun check) + oxlint
 task lint-scripts     # oxlint on the JavaScript outside frontend/
 task lint-desktop     # Lint desktop Go sidecar (golangci-lint) + Tauri Rust shell (clippy + rustfmt)
+task lint-computer    # Lint the Computer Use companion (clippy + rustfmt)
 ```
 
 Auto-fix lint issues:
 
 ```bash
-task lint-fix           # Fix Go, frontend, scripts, and desktop
+task lint-fix           # Fix Go, frontend, scripts, desktop, and the companion
 task lint-fix-backend   # golangci-lint --fix
 task lint-fix-frontend  # oxlint --fix in frontend/
 task lint-fix-scripts   # oxlint --fix on the JavaScript outside frontend/
 task lint-fix-desktop   # Desktop Go + Rust (clippy --fix + cargo fmt)
+task lint-fix-computer  # Computer Use companion (clippy --fix + cargo fmt)
 ```
 
 #### JavaScript and TypeScript
@@ -475,14 +491,14 @@ Rules for working with the linter:
 
 #### Rust
 
-`[lints]` in [`desktop/rust/Cargo.toml`](desktop/rust/Cargo.toml) enables the `pedantic` group of Clippy and chosen lints of the other groups, with the reason for each exception.
+The repository has two Rust workspaces: the desktop shell in `desktop/rust/` and the Computer Use companion in `computer/rust/`. `[lints]` in [`desktop/rust/Cargo.toml`](desktop/rust/Cargo.toml) enables the `pedantic` group of Clippy and chosen lints of the other groups, with the reason for each exception. [`computer/rust/Cargo.toml`](computer/rust/Cargo.toml) has its own `[lints]`.
 
 - **State why each `unsafe` block is sound**, in a `// SAFETY:` comment directly above it.
 - **Suppress a finding with a reason:** `#[expect(clippy::<lint>, reason = "...")]`. Use `allow` only where one platform has the finding and another one does not.
-- **Log through `shell_log!`.** A print reaches no log file.
+- **Log through `shell_log!` in the desktop shell.** A print reaches no log file.
 - **Remember the other platforms.** Clippy reads only the code of the platform that it runs on. CI runs it on macOS, Linux, and Windows.
 
-Always lint Rust/desktop through `task lint-desktop`, never `cargo clippy` directly: the task first builds the Go sidecar that Tauri's bundle resources expect (`../go/bin/*`), and also runs `cargo fmt --check`. Without the sidecar, `cargo clippy` fails with a misleading build error.
+Always lint the desktop shell through `task lint-desktop`, never `cargo clippy` directly: the task first builds the Go sidecar that Tauri's bundle resources expect (`../go/bin/*`), and also runs `cargo fmt --check`. Without the sidecar, `cargo clippy` fails with a misleading build error.
 
 ### Documentation Site
 
@@ -831,6 +847,10 @@ task test-frontend -- src/lib/validate.test.ts -t "rejects empty input"
 # Desktop Go sidecar + Tauri Rust shell
 task test-desktop
 
+# Computer Use companion (Rust)
+task test-computer
+task test-computer -- flow::tests
+
 # Repository script tests (Bun)
 task test-scripts
 task test-scripts -- scripts/sync-versions.test.mjs
@@ -844,7 +864,7 @@ task test-e2e -- --grep "repaints the app"
 task test-docker IMAGE=leapmux:latest
 ```
 
-Passing explicit selectors to `test-frontend`, `test-backend`, `test-desktop`, or `test-e2e` automatically skips the full-repo lint prerequisite; unfiltered runs run lint first. Use `test-*-run` to invoke a runner directly without lint.
+Passing explicit selectors to `test-frontend`, `test-backend`, `test-desktop`, `test-computer`, or `test-e2e` automatically skips the full-repo lint prerequisite; unfiltered runs run lint first. Use `test-*-run` to invoke a runner directly without lint.
 
 ### Go Testing Conventions
 
@@ -853,7 +873,7 @@ Passing explicit selectors to `test-frontend`, `test-backend`, `test-desktop`, o
 - **Avoid process-global state in new tests.** Inject dependencies via structs (for example, `modeDependencies` in `cmd/leapmux`) and pass subprocess env overrides via `cmd.Env` rather than `t.Setenv` so new tests can run in parallel.
 - **Keep a test out of the home directory of the developer.** In a package whose tests start or inspect an instance, end `TestMain` with `os.Exit(accountpathstest.Run(m))`, which gives the tests a private state root. Give each test that uses the developer tools an account of its own through `SetupAccount` or `devtools.Config.Account`. Two guards enforce this: `accountpaths.StateDirForDataDir` panics in a test binary that selects the state root of the real account, and `devtools` refuses the real account there. `HOME` alone does not isolate `devtools`, because the account record holds the home directory.
 - **Call `testutil.ProtectDefaultHTTPPool` from `TestMain`** in a package whose parallel tests close an `httptest.Server` and also send plain HTTP requests through a client without its own `Transport` (`http.Get`, `http.DefaultClient`, `&http.Client{}`), directly or in the code under test. `httptest.Server.Close` closes the idle connections of `http.DefaultTransport`, and without this call it can fail the request of another test with `http: CloseIdleConnections called`.
-- **Support `testing.Short()` for slow external-process suites.** Real Chromium (`browsertest.Executable` / `testBrowserExecutable`), multi-shell matrices (`internal/util/shellwrap`), Docker containers (`testutil.RequireDocker`), and real SSH bootstrap E2E (`cmd/leapmux`) skip under `go test -short` unless forced by CI environment variables (`LEAPMUX_TEST_REQUIRE_BROWSER=1`, `LEAPMUX_REQUIRE_PROFILE_SHELLS`, `LEAPMUX_TEST_SKIP_DOCKER=0`). Default `go test` and CI run everything; local iteration can use `task test-backend-fast -- -short <pkgs>`.
+- **Support `testing.Short()` for slow external-process suites.** Real Chromium (`browsertest.Executable` / `testBrowserExecutable`), multi-shell matrices (`internal/util/shellwrap`), Docker containers (`testutil.RequireDocker`), and real SSH bootstrap E2E (`cmd/leapmux`) skip under `go test -short` unless forced by CI environment variables (`LEAPMUX_TEST_REQUIRE_BROWSER=1`, `LEAPMUX_REQUIRE_PROFILE_SHELLS`, `LEAPMUX_TEST_SKIP_DOCKER=0`). Default `go test` and CI run everything; local iteration can use `task test-backend-fast -- -short <pkgs>`. The test of the Worker against the real Computer Use companion skips without a current debug build of it. Run it with `task test-companion-protocol`, which builds the companion first and uses its simulated desktop. The Linux tests of the companion skip when a program of a private desktop or a codec is absent. The CI sets `LEAPMUX_TEST_REQUIRE_LINUX_DESKTOP=1` and `LEAPMUX_TEST_REQUIRE_LINUX_CODECS=1`, so such a test fails there. `LEAPMUX_OPENH264_PATH` gives the OpenH264 library to these tests: `cd backend && go run ./internal/worker/computer/cmd/openh264 <directory>` installs the pinned one and prints its path.
 - **Inject what ends a transient state; never size a window with a sleep.** Real sleeps flake under load (for example, Windows rounds timer sleeps up to ~15.6 ms, and loaded macOS runners overrun 5 ms backoffs). Inject a `quartz.Clock` (`quartz.NewReal()` in production) controlled through `internal/util/testutil` (`NewQuartzMock`, `DeadlineContext`, `WaitForTimer`), or use an explicit synchronization gate. For unasserted waits on real external work (such as starting a process or shell), use `testutil.WallClockContext` (30 s), never `DeadlineContext` (10 s, which guards only against deadlocks).
 - **Write test executables through `testutil.WriteExecutable`**, never plain `os.WriteFile`: a fork in a parallel test inherits the open file descriptor and causes random `text file busy` errors. `TestEveryExecutableGoesThroughWriteExecutable` enforces this.
 - **Dial `testutil.RefusedAddr` when a test needs a refused connection.** Never close a listener and dial its port, because the system can give the port to a parallel test first.
@@ -1063,7 +1083,7 @@ Every issue and pull request should carry at least one **kind** label and one or
   - `area:artifacts` — Artifact Library, previews, viewers, and exports
   - `area:files-git` — file viewer/browser, diff rendering, Git operations, and worktrees
   - `area:shell` — workspace shell, sidebar, tabs, tiles, shortcuts, and frontend persistence
-  - `area:worker` — Worker daemon, supervisor, SSH hosts, tunnels, and Worker diagnostics
+  - `area:worker` — Worker daemon, supervisor, SSH hosts, tunnels, Computer Use, and Worker diagnostics
   - `area:hub` — Hub server, SQL state sync, database stores, channels, relay, and E2EE
   - `area:desktop` — Tauri desktop app, Solo mode, local Worker, and installers
   - `area:cli` — Control CLI (`leapmux`), shell completion, and headless workflows

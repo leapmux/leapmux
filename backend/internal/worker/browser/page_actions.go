@@ -248,7 +248,9 @@ func (s *Session) setViewport(ctx context.Context, v *leapmuxv1.BrowserViewport)
 }
 
 func (s *Session) applyViewport(ctx context.Context, v *leapmuxv1.BrowserViewport) error {
-	s.castMu.Lock()
+	if err := s.castMu.Lock(ctx); err != nil {
+		return context.Cause(ctx)
+	}
 	defer s.castMu.Unlock()
 	viewport := proto.CloneOf(v)
 	if viewport.GetDeviceScaleFactor() == 0 {

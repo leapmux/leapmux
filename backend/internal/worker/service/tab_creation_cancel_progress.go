@@ -160,7 +160,7 @@ func (j *creationCancelJournal) prepare(ctx context.Context, row db.TabCreation)
 func (j *creationCancelJournal) retireAndApplyEffects(ctx context.Context) error {
 	snapshot := j.progress.Snapshot
 	key := newOwnedTabKey(snapshot.TabType, snapshot.TabID, snapshot.UserID)
-	unlock := j.svc.lockBrowserTabForRetirement(key)
+	unlock := j.svc.lockTabForRetirement(key)
 	defer unlock()
 	if err := j.retire(ctx); err != nil {
 		return err

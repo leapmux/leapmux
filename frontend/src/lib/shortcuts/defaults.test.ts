@@ -122,12 +122,19 @@ describe('default keybindings', () => {
   })
 
   // `resolve` takes the first binding whose `when` holds, so the ORDER is the
-  // contract: Select element must come first, or on Desktop the chord would
-  // open the external app from inside a Browser tab's pane.
-  it('gives $mod+Shift+e to Select Element in a Browser tab\'s pane, before the Desktop binding', () => {
+  // contract: Select Element (Browser and Computer) must come first, or on
+  // Desktop the chord would open the external app from inside the pane.
+  it('gives $mod+Shift+e to Select Element in Browser and Computer panes, before the Desktop binding', () => {
     expect(WORKSPACE_KEYBINDINGS.filter(b => b.key === '$mod+Shift+e')).toEqual([
       { key: '$mod+Shift+e', command: 'browser.selectElement', when: 'browserPaneFocused && !dialogOpen' },
+      { key: '$mod+Shift+e', command: 'computer.selectElement', when: 'computerPaneFocused && !dialogOpen' },
       { key: '$mod+Shift+e', command: 'app.openInExternalApp', when: '!dialogOpen && isDesktop' },
+    ])
+  })
+
+  it('binds $mod+Shift+u to app.configureComputerTab when !dialogOpen', () => {
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.configureComputerTab')).toEqual([
+      { key: '$mod+Shift+u', command: 'app.configureComputerTab', when: '!dialogOpen' },
     ])
   })
 

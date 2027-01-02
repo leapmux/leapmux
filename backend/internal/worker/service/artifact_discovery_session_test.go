@@ -79,6 +79,7 @@ func TestArtifactDiscoveryOldStartAndCloseCannotTouchReplacementSession(t *testi
 		opened := manager.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 			ChannelId: testChannelID, UserId: svc.RegisteredBy().String(), HandshakePayload: first,
 			MaxMessageSize: uint64(contracts.MaxMessageSize), GrantedScopes: testChannelGrant,
+			ChannelClass: leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 		})
 		require.Empty(t, opened.GetError())
 		initiator, err := handshake.Finish(opened.GetHandshakePayload())

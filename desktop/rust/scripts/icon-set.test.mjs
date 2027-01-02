@@ -6,15 +6,21 @@
 // installs whatever size it is given, into a directory it derives from the PNG
 // header, and a launcher that cannot find the icon says nothing either.
 
-import { readFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'bun:test'
+import process from 'node:process'
+import { afterEach, describe, expect, it } from 'bun:test'
 
+import { icoFrameSizes } from '../../../scripts/build-ico.mjs'
+import { scratchDirectories } from '../../../scripts/test-support.mjs'
 import {
   ALL_ICON_FILES,
   hicolorIconPath,
   ICO_FILE,
   LINUX_ICON_FILES,
+  MACOS_ICONSET,
   pixelSize,
   SHARED_ICON_FILES,
   TRAY_ICON_FILES,
@@ -221,5 +227,145 @@ describe('desktop entry', () => {
     const template = readFileSync(join(RUST_DIR, 'desktop-template.desktop'), 'utf8')
     const iconKey = /^Icon=(.*)$/m.exec(template)?.[1]
     expect(iconKey).toBe(linuxConfig.mainBinaryName)
+  })
+})
+
+describe('LeapMux Computer Use icons', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+
+  const root = resolve(RUST_DIR, '../..')
+  function generate(out) {
+    execFileSync(process.execPath, [join(RUST_DIR, 'scripts/generate-icons.mjs'), join(root, 'icons'), out, 'darwin'], {
+      env: { ...process.env, NODE_PATH: join(root, 'frontend/node_modules') },
+    })
+  }
+
+  it.each([
+    ['desktop', 'leapmux-icon'],
+    ['computer', 'leapmux-computer-use-icon'],
+  ])('keeps the %s Icon Composer layers in sync with the master', (artwork, master) => {
+    const sources = resolve(RUST_DIR, '../../icons')
+    const icon = join(sources, artwork, 'AppIcon.icon')
+    const config = JSON.parse(readFileSync(join(icon, 'icon.json'), 'utf8'))
+    const svg = readFileSync(join(sources, `${master}.svg`), 'utf8')
+    const [canvas, background, ...paths] = svg.trim().split('\n')
+    expect(canvas).toContain('viewBox="0 0 64 64"')
+    expect(paths.pop()).toBe('</svg>')
+    const [, color] = /^<rect width="64" height="64" rx="14" fill="#([\da-f]{6})"\/>$/i.exec(background.trim())
+    const components = color.match(/../g).map(byte => (Number.parseInt(byte, 16) / 255).toFixed(5))
+    expect(config.fill.solid).toBe(`extended-srgb:${components.join(',')},1.00000`)
+    expect(config.groups).toHaveLength(1)
+    const [{ layers }] = config.groups
+    expect(layers).toHaveLength(1)
+    const mark = readFileSync(join(icon, 'Assets', layers[0]['image-name']), 'utf8')
+    expect(mark).toContain('viewBox="0 0 1024 1024"')
+    expect(mark).toContain(`<g transform="scale(16)">\n${paths.join('\n')}\n</g>`)
+  })
+
+  it.skipIf(process.platform !== 'darwin')('installs complete ICNS files and the selected catalogs before signing', () => {
+    const root = scratch.create('mac-icons')
+    const scripts = join(root, 'desktop/rust/scripts')
+    const install = join(scripts, 'install-macos-icons.sh')
+    mkdirSync(scripts, { recursive: true })
+    copyFileSync(join(RUST_DIR, 'scripts/install-macos-icons.sh'), install)
+    symlinkSync(resolve(RUST_DIR, '../../icons'), join(root, 'icons'))
+    const output = join(root, 'desktop/rust/icons')
+    generate(output)
+    const apps = ['Desktop', 'Computer Use', 'Service'].map(name => join(root, `LeapMux ${name}.app`))
+    const args = [install]
+    for (const [i, app] of apps.entries()) {
+      mkdirSync(join(app, 'Contents'), { recursive: true })
+      writeFileSync(join(app, 'Contents/Info.plist'), `<plist version="1.0"><dict><key>CFBundleIconFile</key><string>icon ${i}.icns</string></dict></plist>`)
+      args.push(i === 1 ? 'computer' : 'desktop', app)
+    }
+    const run = (env = {}) => spawnSync('bash', args, { env: { ...process.env, ...env }, encoding: 'utf8' })
+    const catalog = app => join(app, 'Contents/Resources/Assets.car')
+    const context = execFileSync('bash', [install, '--context'], { encoding: 'utf8' })
+    if (!context.startsWith('icns/')) {
+      const built = run({ LEAPMUX_REQUIRE_MACOS_CATALOG: 'true' })
+      expect(built.status, built.stderr).toBe(0)
+      const [desktop, computer, service] = apps.map(app => readFileSync(catalog(app)))
+      expect(desktop.length).toBeGreaterThan(0)
+      expect(computer.length).toBeGreaterThan(0)
+      expect(desktop).not.toEqual(computer)
+      expect(service).toEqual(desktop)
+      for (const app of apps)
+        expect(readFileSync(join(app, 'Contents/Info.plist'), 'utf8')).toMatch(/<key>CFBundleIconName<\/key>\s*<string>AppIcon<\/string>/)
+    }
+
+    // An older Xcode still has actool but cannot compile .icon files.
+    writeFileSync(join(root, 'xcodebuild'), '#!/bin/sh\necho "Xcode 16.4"\n', { mode: 0o755 })
+    const PATH = `${root}:${process.env.PATH}`
+    const release = run({ PATH, LEAPMUX_REQUIRE_MACOS_CATALOG: 'true' })
+    expect(release.status).toBe(1)
+    expect(release.stderr).toContain('require Xcode')
+    const local = run({ PATH, LEAPMUX_REQUIRE_MACOS_CATALOG: 'false' })
+    expect(local.status, local.stderr).toBe(0)
+    expect(local.stderr.match(/Using ICNS icons only/g)).toHaveLength(1)
+    for (const [i, app] of apps.entries()) {
+      const plist = readFileSync(join(app, 'Contents/Info.plist'), 'utf8')
+      expect(plist).not.toContain('CFBundleIconName')
+      expect(plist).toContain(`<string>icon ${i}.icns</string>`)
+      expect(existsSync(catalog(app))).toBe(false)
+      const unpacked = join(root, `${i}.iconset`)
+      execFileSync('iconutil', ['-c', 'iconset', join(app, `Contents/Resources/icon ${i}.icns`), '-o', unpacked])
+      expect(readdirSync(unpacked).sort()).toEqual([...MACOS_ICONSET].sort())
+    }
+  }, 30000)
+
+  it('renders distinct images for the two applications at every shared size', () => {
+    const out = scratch.create('computer-icons')
+    generate(out)
+    const read = file => readFileSync(join(out, file))
+    // A full square gets a white plate in macOS permission dialogs. Check all
+    // four edges of the actual PNGs, including the rounded corners.
+    const { Resvg } = createRequire(join(root, 'frontend/package.json'))('@resvg/resvg-js')
+    for (const file of ['512x512@2x.png', 'computer.iconset/icon_512x512@2x.png']) {
+      const data = read(file).toString('base64')
+      const image = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><image width="1024" height="1024" href="data:image/png;base64,${data}"/></svg>`, { font: { loadSystemFonts: false } }).render()
+      const pixels = image.pixels
+      const alpha = (x, y) => pixels[(y * 1024 + x) * 4 + 3]
+      expect(alpha(512, 512), file).toBe(255)
+      for (const edge of [99, 924]) {
+        expect(alpha(edge, 512), file).toBe(0)
+        expect(alpha(512, edge), file).toBe(0)
+      }
+      for (const edge of [100, 923]) {
+        expect(alpha(edge, 512), file).toBe(255)
+        expect(alpha(512, edge), file).toBe(255)
+        expect(alpha(edge, edge), file).toBe(0)
+      }
+    }
+    const windows = read('computer.ico')
+    expect(icoFrameSizes(windows)).toEqual([16, 20, 24, 32, 40, 48, 64, 128, 256])
+    // Compare the embedded 256 px images, since the ICO directories differ.
+    const desktop = read(ICO_FILE)
+    const largest = (ico) => {
+      const entry = 6 + (icoFrameSizes(ico).length - 1) * 16
+      return ico.subarray(ico.readUInt32LE(entry + 12))
+    }
+    expect(largest(windows)).not.toEqual(largest(desktop))
+    for (const size of [16, 32, 128, 256, 512]) {
+      for (const density of ['', '@2x']) {
+        const name = `${size}x${size}${density}.png`
+        const png = read(`computer.iconset/icon_${name}`)
+        expect(png.readUInt32BE(16)).toBe(pixelSize(name))
+        expect(png.readUInt32BE(20)).toBe(pixelSize(name))
+        const desktopPng = read(`desktop.iconset/icon_${name}`)
+        expect(png).not.toEqual(desktopPng)
+        if (SHARED_ICON_FILES.includes(name))
+          expect(desktopPng).toEqual(read(name))
+      }
+    }
+  })
+
+  it('links the generated icon into Windows builds and tracks the source files', () => {
+    const read = path => readFileSync(resolve(RUST_DIR, '../..', path), 'utf8')
+    const tasks = Bun.YAML.parse(read('Taskfile.yaml')).tasks
+    expect(tasks['generate-desktop-icons'].sources).toContain('icons/leapmux-computer-use-icon.svg')
+    expect(tasks['build-computer'].sources.join(' ')).toContain('desktop/rust/icons/computer.ico')
+    expect(read('computer/rust/native/computer.rc')).toContain('ICON "../../desktop/rust/icons/computer.ico"')
+    expect(read('computer/rust/build.rs')).toContain('embed_resource::compile("native/computer.rc"')
   })
 })

@@ -3,7 +3,7 @@ title: "Démarrage rapide"
 description: "Installez LeapMux et exécutez deux agents côte à côte dans leurs worktrees Git en cinq minutes environ. Puis relisez une modification et terminez le travail."
 type: docs
 weight: 2
-source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
+source_blob: 7cd22b595495f380c4d64a7028e6b58a300d2914
 ---
 
 En cinq minutes environ, vous installez LeapMux et exécutez deux agents de programmation côte à côte sur un même dépôt. Vous relisez ensuite une modification et terminez le travail. Chaque agent travaille dans son propre dossier et sur sa propre branche : aucun des deux agents n’écrase donc les fichiers de l’autre.
@@ -24,9 +24,9 @@ Vous avez besoin des éléments suivants :
 
 Suivez les instructions de l’onglet qui correspond à votre système d’exploitation. Pour utiliser un navigateur web à la place de l’application de bureau, suivez celles du dernier onglet.
 
-LeapMux Desktop s’ouvre sur un écran de démarrage. Laissez-y **Solo** sélectionné. Le mode Solo exécute tout sur cet ordinateur et ne nécessite aucun compte.
+LeapMux Desktop s’ouvre sur un écran de démarrage. Cliquez sur **Solo**. Le mode Solo exécute tout sur cet ordinateur et ne nécessite aucun compte.
 
-{{< screenshot src="launcher-view" alt="Le premier écran de LeapMux avec les cartes Solo et Distributed et le bouton Connect. L’option Solo est sélectionnée." caption="L’écran de démarrage de LeapMux Desktop." >}}
+{{< screenshot src="launcher-view" alt="Le premier écran de LeapMux avec les cartes Solo et Distributed." caption="L’écran de démarrage de LeapMux Desktop." >}}
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
@@ -34,15 +34,14 @@ LeapMux Desktop s’ouvre sur un écran de démarrage. Laissez-y **Solo** sélec
 
    {{< install-command kind="homebrew-desktop" >}}
 
-2. Ouvrez **LeapMux Desktop**. La première fois, l’écran de démarrage affiche aussi la carte **Full Disk Access required** (accès complet au disque requis). LeapMux a besoin de cette autorisation pour lire les dossiers de votre dossier personnel.
-3. Cliquez sur **Open System Settings** et activez **LeapMux Desktop** dans la liste. LeapMux redémarre alors automatiquement.
-4. Cliquez sur **Connect**.
+2. Ouvrez **LeapMux Desktop** et cliquez sur **Solo**.
+3. Si l’application vous demande une autorisation, cliquez sur **Open System Settings** et [accordez l’accès complet au disque](/docs/getting-started/operating-system-permissions/#full-disk-access) (Full Disk Access) à **LeapMux Desktop**. Cliquez sur **Launch**. L’application redémarre une fois.
 {{< /tab >}}
 
 {{< tab name="Windows" >}}
 1. [Téléchargez LeapMux pour Windows](/download/#windows) et exécutez le fichier `.msi`. Il ne nécessite pas de droits d’administrateur.
 2. Le programme d’installation ne comporte pas de signature de code. Si Windows affiche un avertissement concernant un éditeur inconnu, vous pouvez [vérifier le fichier](/docs/getting-started/installation/#install-leapmux-desktop). Cliquez ensuite sur « Informations complémentaires » (More info), puis sur « Exécuter quand même » (Run anyway).
-3. Ouvrez **LeapMux Desktop** depuis le menu Démarrer (Start), puis cliquez sur **Connect**.
+3. Ouvrez **LeapMux Desktop** depuis le menu Démarrer (Start), puis cliquez sur **Solo**.
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
@@ -53,7 +52,7 @@ LeapMux Desktop s’ouvre sur un écran de démarrage. Laissez-y **Solo** sélec
    sudo apt install ./leapmux-desktop_*.deb
    ```
 
-3. Ouvrez **LeapMux Desktop** depuis le menu des applications de votre bureau, puis cliquez sur **Connect**.
+3. Ouvrez **LeapMux Desktop** depuis le menu des applications de votre bureau, puis cliquez sur **Solo**.
 {{< /tab >}}
 
 {{< tab name="Navigateur web" >}}
@@ -70,7 +69,7 @@ LeapMux Desktop s’ouvre sur un écran de démarrage. Laissez-y **Solo** sélec
    Si votre terminal ne trouve pas `leapmux`, exécutez `~/.local/bin/leapmux up`.
 
 3. La commande demande à quel moment LeapMux démarre automatiquement. Appuyez sur Entrée pour accepter la réponse suggérée : à l’ouverture de votre session ou, sur un serveur Linux sans bureau, au démarrage de l’ordinateur.
-4. À l’invite `Apply this configuration? [y/N]`, saisissez `y`. Si vous appuyez uniquement sur Entrée, LeapMux ne démarre pas. Sous Windows, LeapMux demande aussi le mot de passe de votre compte Windows.
+4. À l’invite `Apply this configuration? [y/N]`, saisissez `y`. Si vous appuyez uniquement sur Entrée, LeapMux ne démarre pas. Sous Windows, LeapMux ne vous demande le mot de passe de votre compte Windows que pour le démarrage avec le système.
 5. Lorsque la commande affiche `Solo started.`, ouvrez `http://127.0.0.1:4327` dans votre navigateur.
 6. Saisissez deux fois un nouveau mot de passe pour le compte `solo`, puis cliquez sur **Set Password**.
 
@@ -168,7 +167,7 @@ Lorsque vous démarrez de nouveau LeapMux, vous retrouvez vos onglets et vos con
 
 - **Votre agent n’apparaît pas, ou vous voyez « No agents available » :** vérifiez que la commande de l’agent fonctionne dans une nouvelle fenêtre de terminal. Ouvrez ensuite le menu des agents sous la zone de saisie et cliquez sur le bouton d’actualisation en haut de la liste. La page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshooting/agents-and-terminals/) propose d’autres vérifications.
 - **Aucun bouton de branche n’apparaît :** le dossier que vous avez sélectionné n’est pas le dossier racine d’un dépôt Git. Sélectionnez le dossier qui contient `.git`.
-- **Sur un Mac, vous ne pouvez pas cliquer sur Connect :** LeapMux ne dispose pas encore de l’« Accès complet au disque » (Full Disk Access). Effectuez de nouveau l’étape 3 de l’onglet macOS.
+- **Sur un Mac, vous ne pouvez pas cliquer sur Launch :** LeapMux ne dispose pas encore de l’« Accès complet au disque » (Full Disk Access). Effectuez de nouveau l’étape 3 de l’onglet macOS.
 - **Un agent ne peut ni compiler ni tester votre projet :** un nouveau worktree ne contient que les fichiers de votre dernier commit. Il n’a donc ni dossier `node_modules` ni fichier `.env`. La section [Préparer un nouveau worktree](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree) présente un message qui demande à l’agent de les ajouter.
 
 ## Étapes suivantes {#next-steps}

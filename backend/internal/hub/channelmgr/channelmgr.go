@@ -40,6 +40,8 @@ type channel struct {
 	ChannelID    string
 	WorkerID     string
 	WorkerConnID uint64
+	MediaConnID  uint64
+	ChannelClass leapmuxv1.ChannelClass
 	UserID       string
 	AuthInfo     AuthInfo
 	ConnID       string // Multiplexed connection that owns this channel (empty until first message).
@@ -63,6 +65,7 @@ type channel struct {
 
 // userConn represents a single multiplexed WebSocket connection for a user.
 type userConn struct {
+	class  leapmuxv1.ChannelClass
 	sendFn SendFunc
 	cancel context.CancelFunc
 }
@@ -173,9 +176,12 @@ type AuthInfo struct {
 // ChannelInfo is a lock-consistent snapshot of a registered channel's
 // routing and authentication basis.
 type ChannelInfo struct {
-	ChannelID string
-	WorkerID  string
-	UserID    string
+	ChannelID    string
+	WorkerID     string
+	WorkerConnID uint64
+	MediaConnID  uint64
+	ChannelClass leapmuxv1.ChannelClass
+	UserID       string
 	// ConnID is the frontend connection the channel is bound to RIGHT
 	// NOW. A predicate that acts on a failure observed against an earlier
 	// binding must check it: the frontend can rebind a channel to a fresh
@@ -185,17 +191,41 @@ type ChannelInfo struct {
 	AuthInfo AuthInfo
 }
 
-// RegisterForWorkerConn records the authentication basis and originating Worker
-// connection instance ID for a channel. OpenChannel callers must provide
-// UserAuthGeneration so user-wide revocation can use the persisted credential
-// epoch. UnregisterByWorkerConn uses workerConnID to tear down only channels
-// belonging to a specific Worker connection without touching channels on a
-// replacement connection. Returns false when channelID is already registered,
-// leaving existing state unchanged — callers must treat that as a programming
-// error (production IDs are unique).
+// RegisterForWorkerConn records a control channel with its authentication basis
+// and originating Worker connection instance ID. RegisterForWorkerConnWithClass
+// states the contract.
 func (m *Manager) RegisterForWorkerConn(
 	channelID, workerID string,
 	workerConnID uint64,
+	userID string,
+	authInfo AuthInfo,
+	cancel context.CancelFunc,
+) bool {
+	return m.RegisterForWorkerConnWithClass(
+		channelID,
+		workerID,
+		workerConnID,
+		0,
+		leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
+		userID,
+		authInfo,
+		cancel,
+	)
+}
+
+// RegisterForWorkerConnWithClass records a channel with its explicit class
+// (control or media), its authentication basis, and the originating Worker control
+// and media connection instance IDs. OpenChannel callers must provide
+// UserAuthGeneration so user-wide revocation can use the persisted credential
+// epoch. UnregisterByWorkerConn uses workerConnID, and UnregisterByMediaConn uses
+// mediaConnID, to tear down only channels belonging to a specific Worker connection
+// without touching channels on a replacement connection. Returns false when
+// channelID is already registered, leaving existing state unchanged — callers must
+// treat that as a programming error (production IDs are unique).
+func (m *Manager) RegisterForWorkerConnWithClass(
+	channelID, workerID string,
+	workerConnID, mediaConnID uint64,
+	class leapmuxv1.ChannelClass,
 	userID string,
 	authInfo AuthInfo,
 	cancel context.CancelFunc,
@@ -209,6 +239,8 @@ func (m *Manager) RegisterForWorkerConn(
 		ChannelID:    channelID,
 		WorkerID:     workerID,
 		WorkerConnID: workerConnID,
+		MediaConnID:  mediaConnID,
+		ChannelClass: class,
 		UserID:       userID,
 		AuthInfo:     authInfo,
 		expiryIndex:  -1,
@@ -289,10 +321,16 @@ func removeChannelIndex[K comparable](index map[K]map[string]struct{}, key K, ch
 	}
 }
 
-// BindUser registers a multiplexed WebSocket connection for a user.
-// Multiple connections can coexist for the same user (e.g. browser + test helper).
-// Each connection is identified by connID.
+// BindUser registers a multiplexed control WebSocket connection for a user.
 func (m *Manager) BindUser(userID, connID string, sendFn SendFunc, cancel context.CancelFunc) {
+	m.BindUserForClass(userID, connID, leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL, sendFn, cancel)
+}
+
+// BindUserForClass registers a multiplexed WebSocket connection for a user on
+// the specified channel class (control or media). Multiple connections can coexist
+// for the same user (e.g. browser + test helper). Each connection is identified by
+// connID. Channels can bind only to a relay connection of their own class.
+func (m *Manager) BindUserForClass(userID, connID string, class leapmuxv1.ChannelClass, sendFn SendFunc, cancel context.CancelFunc) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	conns := m.userSenders[userID]
@@ -300,7 +338,7 @@ func (m *Manager) BindUser(userID, connID string, sendFn SendFunc, cancel contex
 		conns = make(map[string]*userConn)
 		m.userSenders[userID] = conns
 	}
-	conns[connID] = &userConn{sendFn: sendFn, cancel: cancel}
+	conns[connID] = &userConn{class: class, sendFn: sendFn, cancel: cancel}
 }
 
 // UnbindUser removes a specific multiplexed WebSocket connection for a user.
@@ -729,6 +767,33 @@ func (m *Manager) UnregisterByWorkerConn(workerID string, workerConnID uint64) [
 	return ids
 }
 
+// UnregisterByMediaConn removes only CHANNEL_CLASS_MEDIA channels for workerID
+// bound to mediaConnID, leaving control channels and any replacement media
+// connection's channels untouched. Returns the closed channels so the caller
+// can enqueue ChannelCloseNotification on the live control stream.
+func (m *Manager) UnregisterByMediaConn(workerID string, mediaConnID uint64) []ClosedChannel {
+	if mediaConnID == 0 {
+		return nil
+	}
+	matchesMediaConn := func(ch *channel) bool {
+		return ch.ChannelClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA && ch.MediaConnID == mediaConnID
+	}
+	m.mu.RLock()
+	indexed := m.channelsByWorker[workerID]
+	channelIDs := make([]string, 0, len(indexed))
+	for chID := range indexed {
+		ch := m.channels[chID]
+		if ch != nil && matchesMediaConn(ch) {
+			channelIDs = append(channelIDs, chID)
+		}
+	}
+	m.mu.RUnlock()
+	if len(channelIDs) == 0 {
+		return nil
+	}
+	return m.closeChannelIDs(channelIDs, matchesMediaConn)
+}
+
 // ClosedChannel holds the IDs of a channel that was unregistered, so the
 // caller can notify the worker.
 type ClosedChannel struct {
@@ -1096,17 +1161,24 @@ func (m *Manager) SendToFrontendIf(msg *leapmuxv1.ChannelMessage, authorize func
 	return true
 }
 
-// RelayWorkerMessage validates worker ownership and chunk constraints, then
-// sends to the bound frontend while holding the channel operation lock, so no
-// teardown can come between validation and delivery.
+// RelayWorkerMessage validates control-channel ownership and chunk constraints,
+// then sends to the bound frontend while holding the channel operation lock.
 func (m *Manager) RelayWorkerMessage(msg *leapmuxv1.ChannelMessage, workerID string) (bool, string, error) {
+	return m.RelayWorkerMessageForClass(msg, workerID, leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL, 0)
+}
+
+// RelayWorkerMessageForClass validates worker ownership, expected channel
+// class, media connection, and chunk constraints, then sends to the bound frontend while holding
+// the channel operation lock so no teardown can interleave with delivery.
+func (m *Manager) RelayWorkerMessageForClass(msg *leapmuxv1.ChannelMessage, workerID string, expectedClass leapmuxv1.ChannelClass, mediaConnID uint64) (bool, string, error) {
 	ch, ok := m.acquireChannelOp(msg.GetChannelId())
 	if !ok {
 		return false, "", nil
 	}
 	defer ch.opMu.Unlock()
 	m.mu.RLock()
-	if !m.channelLiveLocked(msg.GetChannelId(), ch) || ch.WorkerID != workerID {
+	if !m.channelLiveLocked(msg.GetChannelId(), ch) || ch.WorkerID != workerID ||
+		ch.ChannelClass != expectedClass || ch.MediaConnID != mediaConnID {
 		m.mu.RUnlock()
 		return false, "", nil
 	}
@@ -1145,11 +1217,14 @@ func (m *Manager) GetChannelInfo(channelID string) (ChannelInfo, bool) {
 
 func channelInfo(ch *channel) ChannelInfo {
 	return ChannelInfo{
-		ChannelID: ch.ChannelID,
-		WorkerID:  ch.WorkerID,
-		UserID:    ch.UserID,
-		ConnID:    ch.ConnID,
-		AuthInfo:  ch.AuthInfo,
+		ChannelID:    ch.ChannelID,
+		WorkerID:     ch.WorkerID,
+		WorkerConnID: ch.WorkerConnID,
+		MediaConnID:  ch.MediaConnID,
+		ChannelClass: ch.ChannelClass,
+		UserID:       ch.UserID,
+		ConnID:       ch.ConnID,
+		AuthInfo:     ch.AuthInfo,
 	}
 }
 

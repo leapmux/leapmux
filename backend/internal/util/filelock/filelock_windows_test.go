@@ -9,6 +9,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
+
+	"github.com/leapmux/leapmux/util/useronly"
 )
 
 // A lock path that is a reparse point, or any non-regular object, is
@@ -31,4 +34,23 @@ func TestOpenRejectsReparsePoint(t *testing.T) {
 	after, err := os.Stat(target)
 	require.NoError(t, err)
 	assert.Equal(t, before.ModTime(), after.ModTime(), "the target behind the link is untouched")
+}
+
+func TestOpenCreatesLockOwnedByTokenUser(t *testing.T) {
+	t.Parallel()
+
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	for _, exclusive := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "runtime.lock")
+		file, err := Open(path, exclusive)
+		require.NoError(t, err)
+		require.NoError(t, file.Close())
+		descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+		require.NoError(t, err)
+		owner, _, err := descriptor.Owner()
+		require.NoError(t, err)
+		assert.Equal(t, user.User.Sid.String(), owner.String(), "exclusive=%t", exclusive)
+		assert.NoError(t, useronly.VerifyFile(path))
+	}
 }

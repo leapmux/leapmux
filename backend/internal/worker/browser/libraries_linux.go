@@ -221,11 +221,11 @@ func (r libraryResolver) check(ctx context.Context, exe string, managed bool) er
 		more = fmt.Sprintf(", and %d more", len(listed)-3)
 		listed = listed[:3]
 	}
-	subject := fmt.Sprintf("The browser at %s", exe)
+	subject := fmt.Sprintf("The browser at `%s`", exe)
 	if managed {
 		subject = "Chrome for Testing"
 	}
-	reason := fmt.Sprintf("%s needs libraries that this system lacks: %s%s.", subject, strings.Join(listed, ", "), more)
+	reason := fmt.Sprintf("%s needs libraries that this system lacks.\nMissing libraries include `%s`%s.", subject, strings.Join(listed, "`, `"), more)
 	if !managed {
 		return &UnavailableError{Reason: reason}
 	}
@@ -234,12 +234,11 @@ func (r libraryResolver) check(ctx context.Context, exe string, managed bool) er
 		return err
 	}
 	if !ok || len(packages) == 0 {
-		return &UnavailableError{Reason: reason + " Install the dependencies of your distribution's Chromium package, or run a -browser image of LeapMux."}
+		return &UnavailableError{Reason: reason + " Install the dependencies of your distribution's Chromium package, or run a `-browser` image of LeapMux."}
 	}
-	command := "sudo apt-get install --no-install-recommends " + strings.Join(packages, " ")
-	reason += " Install them with: " + command + " or run a -browser image of LeapMux."
+	reason += " You can also use a `-browser` image of LeapMux."
 	if len(unresolved) > 0 {
-		reason += fmt.Sprintf(" No package of this system provides: %s.", strings.Join(unresolved, ", "))
+		reason += fmt.Sprintf(" No package of this system provides `%s`.", strings.Join(unresolved, "`, `"))
 	}
-	return &UnavailableError{Reason: reason, InstallCommand: command}
+	return &UnavailableError{Reason: reason, InstallCommand: SetupCommand}
 }

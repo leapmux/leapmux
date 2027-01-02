@@ -1,18 +1,24 @@
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { Tab } from '~/stores/tab.types'
+import { create } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTabBusyProbe } from '~/components/shell/tabBusyProbe'
 import { AgentActivityState, BackgroundTaskRole } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerBlockedReason, ComputerController, ComputerSessionMode, ComputerSessionStatus, ListComputerSessionsResponseSchema } from '~/generated/proto/leapmux/v1/computer_pb'
 
 const mockInspect = vi.fn()
 const mockInspectAgentActivity = vi.fn()
+const mockListComputerSessions = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
   workerTerminal: {
     inspectTerminalProcesses: (...args: unknown[]) => mockInspect(...args),
   },
   workerAgent: {
     inspectAgentActivity: (...args: unknown[]) => mockInspectAgentActivity(...args),
+  },
+  workerComputer: {
+    listComputerSessions: (...args: unknown[]) => mockListComputerSessions(...args),
   },
 }))
 
@@ -29,6 +35,15 @@ function agentTab(id: string, extra: Partial<Tab> = {}): Tab {
 function terminalTab(id: string, workerId = 'w-1'): Tab {
   return {
     type: TabType.TERMINAL,
+    id,
+    workspaceId: 'ws-1',
+    workerId,
+  } as Tab
+}
+
+function computerTab(id: string, workerId = 'w-1'): Tab {
+  return {
+    type: TabType.COMPUTER,
     id,
     workspaceId: 'ws-1',
     workerId,
@@ -79,6 +94,8 @@ describe('createTabBusyProbe', () => {
     mockInspect.mockResolvedValue({ terminals: [] })
     mockInspectAgentActivity.mockReset()
     mockInspectAgentActivity.mockResolvedValue({ agents: [], verdicts: [] })
+    mockListComputerSessions.mockReset()
+    mockListComputerSessions.mockResolvedValue(create(ListComputerSessionsResponseSchema, {}))
   })
 
   describe('agent tabs', () => {
@@ -314,6 +331,78 @@ describe('createTabBusyProbe', () => {
       // A probe that cannot answer must never block a close. Refusing one nobody
       // can confirm strands a tab the user has no other way to shut.
       expect(await probe.probe(terminalTab('t1'))).toBeNull()
+    })
+  })
+
+  describe('computer tabs', () => {
+    const { AGENT, LOCAL, NOBODY, VIEWER } = ComputerController
+    const { PHYSICAL, VIRTUAL } = ComputerSessionMode
+    const { ACTIVE, AWAITING_HANDBACK, OFFLINE, PREFLIGHT } = ComputerSessionStatus
+
+    const use = (loses: { recordings?: 'running' | 'saved', applications?: true }) =>
+      ({ kind: 'computer-use', recordings: false, applications: false, ...loses })
+
+    it.each([
+      ['a recording', { controller: LOCAL, recording: true }, use({ recordings: 'running' })],
+      ['a recording under the control of an agent', { controller: AGENT, recording: true }, use({ recordings: 'running' })],
+      ['a recording under the control of the user', { controller: VIEWER, recording: true }, use({ recordings: 'running' })],
+      ['no use', { controller: LOCAL }, null],
+      // The applications of a physical desktop stay, and an agent can open another tab.
+      ['a physical desktop under the control of an agent', { controller: AGENT }, null],
+      ['a physical desktop under the control of the user', { controller: VIEWER }, null],
+      ['a physical desktop in Private Entry', { controller: VIEWER, privateEntry: true }, null],
+      ['a virtual desktop under the control of an agent', { mode: VIRTUAL, controller: AGENT }, use({ applications: true })],
+      ['a virtual desktop under the control of the user', { mode: VIRTUAL, controller: VIEWER }, use({ applications: true })],
+      // An agent loses its control after some minutes, and its applications stay.
+      ['a virtual desktop that nobody controls', { mode: VIRTUAL, controller: NOBODY }, use({ applications: true })],
+      ['a paused virtual desktop', { mode: VIRTUAL, status: AWAITING_HANDBACK, blockedReason: ComputerBlockedReason.LOCAL_KILL_SWITCH }, use({ applications: true })],
+      ['a virtual desktop with a recording', { mode: VIRTUAL, controller: AGENT, recording: true }, use({ recordings: 'running', applications: true })],
+      ['a virtual desktop without a session', { mode: VIRTUAL, status: OFFLINE }, null],
+      ['a virtual desktop that never started', { mode: VIRTUAL, status: PREFLIGHT, blockedReason: ComputerBlockedReason.COMPANION_DISCONNECTED }, null],
+      ['a virtual desktop that ended with LeapMux Computer Use', { mode: VIRTUAL, status: AWAITING_HANDBACK, blockedReason: ComputerBlockedReason.COMPANION_DISCONNECTED }, null],
+      ['a virtual desktop that ended with Computer Use', { mode: VIRTUAL, status: AWAITING_HANDBACK, blockedReason: ComputerBlockedReason.POLICY_DISABLED }, null],
+    ])('answers for %s', async (_name, state, reason) => {
+      const { probe } = makeProbe()
+      mockListComputerSessions.mockResolvedValue(create(ListComputerSessionsResponseSchema, {
+        sessions: [{ tabId: 'another-tab', recording: true }, { tabId: 'c1', mode: PHYSICAL, status: ACTIVE, controller: LOCAL, ...state }],
+      }))
+      expect(await probe.probe(computerTab('c1'))).toEqual(reason)
+    })
+
+    // The recordings are on the disk, and the close deletes them also when no session runs.
+    it.each([
+      ['without a session', { status: OFFLINE }, use({ recordings: 'saved' })],
+      ['under the control of an agent', { controller: AGENT }, use({ recordings: 'saved' })],
+      ['while one more runs', { recording: true }, use({ recordings: 'running' })],
+      ['beside a virtual desktop', { mode: VIRTUAL, status: ACTIVE }, use({ recordings: 'saved', applications: true })],
+    ])('reports saved recordings %s', async (_name, state, reason) => {
+      const { probe } = makeProbe()
+      mockListComputerSessions.mockResolvedValue(create(ListComputerSessionsResponseSchema, { sessions: [{ tabId: 'c1', ...state }], recordedTabIds: ['c1'] }))
+      expect(await probe.probe(computerTab('c1'))).toEqual(reason)
+    })
+
+    it('asks each Worker once, and lists the tabs that lose something beside the busy agents', async () => {
+      const { probe } = makeProbe()
+      agentIs('a1', AgentActivityState.WORKING)
+      mockListComputerSessions.mockImplementation(async (workerId: string) => create(ListComputerSessionsResponseSchema, {
+        sessions: workerId === 'w-1'
+          ? [{ tabId: 'c1', recording: true }, { tabId: 'c2', controller: AGENT }]
+          : [{ tabId: 'c3' }],
+        recordedTabIds: workerId === 'w-1' ? [] : ['c3'],
+      }))
+      const { busyTabs, errors } = await probe.checkMany([computerTab('c1'), agentTab('a1'), computerTab('c2'), computerTab('c3', 'w-2')])
+      expect(busyTabs.map(({ tab, reason }) => [tab.id, reason.kind])).toEqual([['c1', 'computer-use'], ['a1', 'agent-work'], ['c3', 'computer-use']])
+      expect(errors).toEqual([])
+      expect(mockListComputerSessions.mock.calls.map(([workerId]) => workerId)).toEqual(['w-1', 'w-2'])
+    })
+
+    // The Hub closes the tab without its Worker, and the session ends when the Worker connects again. The tab has no
+    // folder, so a missing answer says nothing about a worktree, and its deletion must not wait for the Worker.
+    it('fails open when the Worker cannot answer, as while it is offline, and reports no error', async () => {
+      const { probe } = makeProbe()
+      mockListComputerSessions.mockRejectedValue(new Error('worker is offline'))
+      expect(await probe.probe(computerTab('c1'))).toBeNull()
+      expect(await probe.checkMany([computerTab('c1')])).toEqual({ busyTabs: [], errors: [] })
     })
   })
 

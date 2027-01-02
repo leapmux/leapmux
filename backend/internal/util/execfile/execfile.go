@@ -2,12 +2,12 @@
 package execfile
 
 import (
-	"crypto/rand"
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"syscall"
+
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 // CreateExclusive creates a new program file at path with perm, has fill write
@@ -28,19 +28,19 @@ func Overwrite(path string, perm os.FileMode, fill func(io.Writer) error) error 
 }
 
 // Replace puts a new program file at path in one step, so a process that starts
-// path meanwhile gets the old program or the new one, and never a part of it.
-// It creates the new file next to path with CreateExclusive, which keeps every
-// fork of this process out, and then renames it. An existing file is kept on
-// error.
+// path meanwhile gets the old program or the new one, and never a part of it. An
+// existing file is kept on error.
+//
+// atomicfile.WriteStream writes the new file next to path, syncs it, and renames it.
+// On Windows it repeats a rename that fails because another process, such as a virus
+// scanner, holds path open. Replace adds the lock that keeps every fork of this
+// process out while the new file is open for writing; see write for details and the
+// ForkLock constraint on fill. Nothing else uses this lock on Windows, so the
+// repeated rename delays no other start.
 func Replace(path string, perm os.FileMode, fill func(io.Writer) error) error {
-	staged := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+rand.Text()+".tmp")
-	if err := CreateExclusive(staged, perm, fill); err != nil {
-		return err
-	}
-	if err := os.Rename(staged, path); err != nil {
-		return errors.Join(err, os.Remove(staged))
-	}
-	return nil
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return atomicfile.WriteStream(path, perm, fill)
 }
 
 // write opens path, runs fill under syscall.ForkLock.RLock, and closes it.
@@ -53,7 +53,7 @@ func Replace(path string, perm os.FileMode, fill func(io.Writer) error) error {
 // refuses to run a file that any process holds open for writing, so the start
 // fails even after the writer closed its own descriptor. A rename alone, as
 // atomicfile.WriteFile does it, does not help, because the copy still refers to
-// the same file.
+// the same file. Replace therefore combines the rename with this lock.
 //
 // syscall.forkExec holds the write side of syscall.ForkLock across each fork,
 // so the read side that write holds keeps every fork of this process out of

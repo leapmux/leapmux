@@ -1,5 +1,5 @@
-// Package wakelock keeps the computer awake while an agent works or a terminal
-// is active. An ActivityTracker takes the sleep lock of the operating system at
+// Package wakelock keeps the computer awake while an agent works, a terminal is
+// active, or somebody uses the desktop through LeapMux. An ActivityTracker takes the sleep lock of the operating system at
 // the first activity, and releases it when nothing needs it any more.
 package wakelock
 
@@ -28,17 +28,17 @@ type WakeLock interface {
 }
 
 // idleTimeout is how long the lock outlives the last activity, and how often the
-// tracker reviews whether an agent still works.
+// tracker reviews whether the work still runs.
 const idleTimeout = time.Minute
 
 // lockReason is the text that the operating system shows for the lock.
-const lockReason = "LeapMux agent or terminal active"
+const lockReason = "LeapMux agent, terminal, or desktop in use"
 
-// ActivityTracker holds a WakeLock while there is recent activity or while an
-// agent works, and releases it afterwards. Work holds the lock for as long as it
-// runs, also when it writes nothing.
+// ActivityTracker holds a WakeLock while there is recent activity or while work
+// runs, and releases it afterwards. Work holds the lock for as long as it runs, also
+// when it writes nothing.
 //
-// The tracker keeps no copy of the state of an agent. It asks the work check of
+// The tracker keeps no copy of the state of the work. It asks the work check of
 // SetWorkCheck each time the last activity is idleTimeout old. A missed event
 // can therefore not leave the lock held: the next review reads the real state.
 //
@@ -53,9 +53,8 @@ type ActivityTracker struct {
 	checks      sync.WaitGroup
 
 	mu sync.Mutex
-	// agentWorks reports whether an agent works. Nil means that only activity
-	// counts.
-	agentWorks   func(context.Context) bool
+	// workRuns is the work check. Nil means that only activity counts.
+	workRuns     func(context.Context) bool
 	lastActivity time.Time
 	// timer runs the next review. It is non-nil from the first activity until
 	// the release, also while a review runs.
@@ -78,16 +77,16 @@ func NewActivityTrackerWithLock(wl WakeLock, clock quartz.Clock) *ActivityTracke
 	return &ActivityTracker{wl: wl, clock: clock, checkCtx: ctx, cancelCheck: cancel}
 }
 
-// SetWorkCheck installs the function that reports whether an agent works at this
+// SetWorkCheck installs the function that reports whether work runs at this
 // moment. The tracker calls it on a goroutine of its own, without any lock of the
 // tracker, and at most once per idleTimeout. Its context ends when Close runs.
-func (t *ActivityTracker) SetWorkCheck(agentWorks func(context.Context) bool) {
+func (t *ActivityTracker) SetWorkCheck(workRuns func(context.Context) bool) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.agentWorks = agentWorks
+	t.workRuns = workRuns
 }
 
 // RecordActivity takes the lock if it is not held, and restarts the idle period.
@@ -110,7 +109,7 @@ func (t *ActivityTracker) RecordActivity() {
 }
 
 // review runs when the idle period can be over. It renews the lock while there
-// was recent activity or while an agent works, and releases it otherwise.
+// was recent activity or while work runs, and releases it otherwise.
 func (t *ActivityTracker) review() {
 	t.mu.Lock()
 	if t.closed {
@@ -124,14 +123,14 @@ func (t *ActivityTracker) review() {
 		t.mu.Unlock()
 		return
 	}
-	agentWorks := t.agentWorks
+	workRuns := t.workRuns
 	t.checks.Add(1)
 	t.mu.Unlock()
 	defer t.checks.Done()
 
 	// Without t.mu: the check takes the locks of the agents, and a caller of
 	// RecordActivity can hold one of them.
-	works := agentWorks != nil && agentWorks(t.checkCtx)
+	works := workRuns != nil && workRuns(t.checkCtx)
 
 	t.mu.Lock()
 	defer t.mu.Unlock()

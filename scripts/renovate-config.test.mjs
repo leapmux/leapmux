@@ -253,9 +253,11 @@ describe('trusted Renovate configuration', () => {
       'desktop/go/example.go',
     ])
       expect(config.postUpgradeTasks.fileFilters).toContain(path)
-    // Renovate's bun manager commits these lockfiles as its own artifacts. No post-upgrade
-    // task writes them, so the post-upgrade tasks must not commit them either.
+    // Renovate's managers commit these manifests and lockfiles as their own artifacts. No
+    // post-upgrade task writes them, so the post-upgrade tasks must not commit them either.
     for (const path of [
+      'computer/rust/Cargo.toml',
+      'computer/rust/Cargo.lock',
       '.github/renovate/package.json',
       '.github/renovate/bun.lock',
       'site/package.json',

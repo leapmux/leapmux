@@ -135,6 +135,17 @@ fn script_src_allows_wasm_compilation() {
 }
 
 #[test]
+fn recording_playback_allows_local_media_and_blob_urls() {
+    for (name, csp) in served_policies(&security_config()) {
+        assert_eq!(
+            directive_sources(&csp, "media-src"),
+            ["'self'", "blob:"],
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn worker_src_allows_self_and_blob() {
     let security = security_config();
     for (name, csp) in served_policies(&security) {

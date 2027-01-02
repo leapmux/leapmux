@@ -62,6 +62,12 @@ export interface CLITokenSource {
 const E2E_CLI_SCOPES: readonly string[] = Object.values(SCOPE_TOKENS)
 
 /**
+ * Service-account API tokens intentionally exclude `computer:*` scopes at the Hub built-in ceiling.
+ * Interactive Control CLI tokens (`mintInteractiveOAuthCLI`) carry the full `E2E_CLI_SCOPES` set.
+ */
+const E2E_SERVICE_ACCOUNT_SCOPES: readonly string[] = E2E_CLI_SCOPES.filter(scope => !scope.startsWith('computer:'))
+
+/**
  * Issue an administrator API token through the hub and save it in a new private credential directory.
  * Return the directory and token for later CLI requests. This avoids repeating the device-code or local-redirect login flow.
  * The recover command supports bootstrap only. Token issuance uses AdminUserService/IssueAPIToken.
@@ -73,7 +79,7 @@ export async function mintCLITokenForAdmin(
 ): Promise<CLIConfigDir> {
   const hubURL = source.hubUrl
   const cookie = source.adminToken
-  const scopes = options.scopes ?? E2E_CLI_SCOPES
+  const scopes = options.scopes ?? E2E_SERVICE_ACCOUNT_SCOPES
   const user = await mintStep('read the administrator', () => getCurrentUser(hubURL, cookie))
   if (!user.id)
     throw new Error('mintCLITokenForAdmin: the session user has no ID.')

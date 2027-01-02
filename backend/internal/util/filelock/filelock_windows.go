@@ -9,6 +9,8 @@ import (
 	"os"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/leapmux/leapmux/util/useronly"
 )
 
 // Open opens the lock file at path for reading and writing, and creates
@@ -40,10 +42,19 @@ func openRegular(path string, disposition uint32) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Windows uses these attributes only when creating the file. An existing
+	// lock keeps its owner and access list for the caller to verify.
+	var attributes *windows.SecurityAttributes
+	if disposition != windows.OPEN_EXISTING {
+		attributes, err = useronly.FileAttributes()
+		if err != nil {
+			return nil, &fs.PathError{Op: "prepare lock", Path: path, Err: err}
+		}
+	}
 	handle, err := windows.CreateFile(name,
 		windows.GENERIC_READ|windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, disposition,
+		attributes, disposition,
 		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}

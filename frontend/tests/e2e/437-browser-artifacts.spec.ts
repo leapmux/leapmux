@@ -15,6 +15,7 @@ import process from 'node:process'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
+import { listArtifactIds, waitForNewArtifactBytes } from './helpers/artifacts'
 import {
   browserCLI,
   browserEval,
@@ -28,7 +29,8 @@ import {
   waitForBrowserFrame,
   waitForNewBrowserPaneId,
 } from './helpers/browserTabs'
-import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { mintCLITokenForAdmin, mintInteractiveOAuthCLI } from './helpers/cli'
+import { setWorkerComputerPolicy, startFakeComputerCompanion } from './helpers/computerTabs'
 import { lastUserText } from './helpers/mockModelScript'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
 import { bashToolCall } from './helpers/providerToolCalls'
@@ -41,27 +43,6 @@ import { agentTabs, composerEditor, sendMessage, tabById, visibleOnly, waitForAg
 const executable = process.platform === 'win32'
   ? 'leapmux.exe'
   : 'leapmux'
-
-/** The number of artifacts currently stored for the active workspace. */
-async function artifactCount(cli: CLIConfigDir): Promise<number> {
-  // The specs of one run share the server, so the library can hold more than one page.
-  let count = 0
-  let cursor: string | undefined
-  do {
-    const page = await runCLI(cli, [
-      'artifact',
-      'list',
-      '--limit',
-      '100',
-      ...(cursor
-        ? ['--cursor', cursor]
-        : []),
-    ]) as { artifacts?: unknown[], nextCursor?: string }
-    count += page.artifacts?.length ?? 0
-    cursor = page.nextCursor
-  } while (cursor)
-  return count
-}
 
 /** Navigate a visible Browser tab to `url` and wait for a new screencast frame beyond its prior seq. */
 async function gotoAndWaitForFrame(page: Page, cli: CLIConfigDir, tabId: string, url: string): Promise<void> {
@@ -78,12 +59,12 @@ async function promoteSamplePdfDownload(page: Page, cli: CLIConfigDir, tabId: st
     return list.some(d => d.file_name === 'sample.pdf' && d.complete)
   }).toBe(true)
 
-  const countBefore = await artifactCount(cli)
+  const countBefore = (await listArtifactIds(cli)).length
   await pane.getByTestId('browser-downloads-trigger').click()
   const saveDlBtn = page.getByTestId('browser-downloads-menu').getByTestId('browser-download-save-artifact').first()
   await expect(saveDlBtn).toBeEnabled()
   await saveDlBtn.click()
-  await expect.poll(() => artifactCount(cli)).toBeGreaterThan(countBefore)
+  await expect.poll(async () => (await listArtifactIds(cli)).length).toBeGreaterThan(countBefore)
 }
 
 /** Wait for an offline canvas Browser tab to draw and verify its canvas pixels rendered while fetch was blocked. */
@@ -164,10 +145,10 @@ test.describe('browser tabs and artifacts integration', () => {
       return (res.requests ?? []).some(request => request.url === diagFetchUrl)
     }).toBe(true)
 
-    const countBeforeReport = await artifactCount(cli)
+    const countBeforeReport = (await listArtifactIds(cli)).length
     await pane.getByTestId('browser-more-menu-trigger').click()
     await page.getByTestId('browser-save-diagnostic-report-artifact').click()
-    await expect.poll(() => artifactCount(cli)).toBeGreaterThan(countBeforeReport)
+    await expect.poll(async () => (await listArtifactIds(cli)).length).toBeGreaterThan(countBeforeReport)
     const openReportAction = page.getByRole('button', { name: 'Open Artifact' }).last()
     await expect(openReportAction).toBeVisible()
     await openReportAction.click()
@@ -247,17 +228,17 @@ test.describe('browser tabs and artifacts integration', () => {
     await recordingRow.getByTestId('browser-recording-play').click()
     const player = pane.getByTestId('browser-recording-player')
     await expect(player).toBeVisible()
-    const countBeforeFrame = await artifactCount(cli)
+    const countBeforeFrame = (await listArtifactIds(cli)).length
     await player.getByTestId('browser-recording-save-frame').click()
-    await expect.poll(() => artifactCount(cli)).toBeGreaterThan(countBeforeFrame)
+    await expect.poll(async () => (await listArtifactIds(cli)).length).toBeGreaterThan(countBeforeFrame)
     await player.getByTestId('browser-recording-close').click()
 
     // 5. Pick an element and save its crop as an artifact.
     await gotoAndWaitForFrame(page, cli, tabId, pickPageUrl(testPages, 'plain.html'))
-    const countBeforeCrop = await artifactCount(cli)
+    const countBeforeCrop = (await listArtifactIds(cli)).length
     const popover = await pickPageElement(page, cli, tabId, 'css=#plain')
     await popover.getByTestId('browser-pick-save-artifact').click()
-    await expect.poll(() => artifactCount(cli)).toBeGreaterThan(countBeforeCrop)
+    await expect.poll(async () => (await listArtifactIds(cli)).length).toBeGreaterThan(countBeforeCrop)
     await popover.getByTestId('browser-pick-close').click()
 
     // 6. Download sample.pdf and promote it to Artifacts via the Downloads menu.
@@ -267,7 +248,7 @@ test.describe('browser tabs and artifacts integration', () => {
     // Close Browser tab and confirm all promoted artifacts stay listed with Browser · provenance and readable bytes in Artifacts Library.
     await browserCLI(cli, ['close', '--tab', tabId])
     await expect(pane).toHaveCount(0)
-    expect(await artifactCount(cli)).toBeGreaterThanOrEqual(5)
+    expect((await listArtifactIds(cli)).length).toBeGreaterThanOrEqual(5)
 
     const expandArtifactsBtn = visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first()
     await expect(expandArtifactsBtn).toBeEnabled()
@@ -294,11 +275,98 @@ test.describe('browser tabs and artifacts integration', () => {
     expect(readFileSync(savedPdfPath!).equals(readFileSync(join(TEST_PAGES_DIR, 'sample.pdf')))).toBe(true)
   })
 
-  test('uploads a saved artifact via From Artifacts file chooser and renders HTML in a hermetic offline Browser tab', async ({ page, authenticatedWorkspace, leapmuxServer, testPages, modelScript }) => {
+  test('publishes a Browser recording clip with a synthetic encoder', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintInteractiveOAuthCLI(leapmuxServer)
+    await setWorkerComputerPolicy(leapmuxServer, 'control')
+    try {
+      const companion = await startFakeComputerCompanion(leapmuxServer, cli)
+      try {
+        const tabId = await openBrowserPageViaUI(page, testPages.url('form.html'))
+        const pane = browserPane(page, tabId)
+        const record = pane.getByTestId('browser-record')
+        await record.click()
+        await expect(record).toHaveAttribute('aria-pressed', 'true')
+        await browserCLI(cli, ['fill', 'css=#email', 'clip@example.com', '--tab', tabId])
+        await expect.poll(async () => ((await browserCLI(cli, ['record', 'list', '--tab', tabId]) as BrowserRecordingList).recordings[0]?.frame_count ?? 0)).toBeGreaterThan(0)
+        await record.click()
+        await expect(record).toHaveAttribute('aria-pressed', 'false')
+        await pane.getByTestId('browser-activity-toggle').click()
+        await pane.getByTestId('browser-recording-play').first().click()
+        const player = pane.getByTestId('browser-recording-player')
+        const before = new Set(await listArtifactIds(cli))
+        await player.getByTestId('browser-recording-save-clip').click()
+        const clip = await waitForNewArtifactBytes(cli, before, 'browser-clip')
+        expect(clip.bytes.toString('ascii', 4, 8)).toBe('ftyp')
+        expect(clip.bytes.includes('avcC')).toBe(true)
+        expect(clip.bytes.includes('mdat')).toBe(true)
+      }
+      finally {
+        await companion.stop()
+      }
+    }
+    finally {
+      await setWorkerComputerPolicy(leapmuxServer, 'off')
+    }
+  })
+
+  test('uploads a saved artifact via From Artifacts file chooser and sends a page selection to an agent', async ({ page, authenticatedWorkspace, leapmuxServer, testPages, modelScript }) => {
     void authenticatedWorkspace
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const samplePdfBytes = readFileSync(join(TEST_PAGES_DIR, 'sample.pdf'))
 
+    // 1. Download sample.pdf in Browser tab and promote it to Artifacts, then upload it via "From Artifacts".
+    const tabId = await openBrowserPageViaUI(page, testPages.url('download.html'))
+    const pane = browserPane(page, tabId)
+    await promoteSamplePdfDownload(page, cli, tabId, pane)
+
+    // 1b. Wave 2 Item 2.4: Send an element pick to the active agent and verify rich BrowserPickCard renders in Chat.
+    await gotoAndWaitForFrame(page, cli, tabId, pickPageUrl(testPages, 'plain.html'))
+    const pickNote = modelScript.prompt('Check button contrast')
+    const pickStep = await modelScript.queue({ text: 'Acknowledged picked element.' })
+    const pickPopover = await pickPageElement(page, cli, tabId, 'css=#plain')
+    await pickPopover.getByTestId('browser-pick-to-trigger').click()
+    await page.locator('[data-testid^="browser-pick-to-suggestion-"]').first().click()
+    await pickPopover.getByTestId('browser-pick-note').fill(pickNote)
+    await pickPopover.getByTestId('browser-pick-send').click()
+    await modelScript.waitForSteps(pickStep + 1)
+    const pickRequest = await modelScript.requestAt(pickStep)
+    const outboundPickText = lastUserText(pickRequest.protocol, pickRequest.body)
+    expect(outboundPickText).toContain('```leapmux-browser-pick')
+    expect(outboundPickText).toContain(pickNote)
+    await waitForAgentIdle(page)
+    const pickCard = visibleOnly(page.getByTestId('browser-pick-card')).last()
+    await expect(pickCard).toBeVisible()
+    await pickCard.getByTestId('browser-pick-focus-tab').click()
+    await expect(pane).toBeVisible()
+
+    await gotoAndWaitForFrame(page, cli, tabId, testPages.url('controls.html'))
+    await clickPageElement(page, cli, tabId, 'css=#file')
+
+    const chooser = page.getByTestId('browser-file-chooser')
+    await expect(chooser).toBeVisible()
+    await chooser.getByRole('radio', { name: 'From Artifacts' }).click()
+    const artOption = chooser.locator('[data-testid^="browser-file-chooser-artifact-"]', { hasText: 'sample.pdf' }).first()
+    await expect(artOption).toBeVisible()
+    await artOption.click()
+    await chooser.getByTestId('browser-file-chooser-upload-artifacts').click()
+    await expect(chooser).toBeHidden()
+
+    // Verify exact uploaded bytes via file.arrayBuffer().
+    await expect.poll(() => browserEval(cli, tabId, `(async () => {
+          const f = document.querySelector('#file').files[0];
+          if (!f) return null;
+          const buf = new Uint8Array(await f.arrayBuffer());
+          return { name: f.name, bytes: Array.from(buf) };
+        })()`)).toEqual({
+      name: 'sample.pdf',
+      bytes: Array.from(samplePdfBytes),
+    })
+  })
+
+  test('renders HTML in a hermetic offline Browser tab', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
     // Start a local probe HTTP server on 127.0.0.1 to verify offline isolation.
     let probeHits = 0
     const probeServer = createServer((_req, res) => {
@@ -346,54 +414,6 @@ test.describe('browser tabs and artifacts integration', () => {
       await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= step + 2)
       await modelScript.waitForSteps(step + 2)
       await waitForAgentIdle(page)
-
-      // 1. Download sample.pdf in Browser tab and promote it to Artifacts, then upload it via "From Artifacts".
-      const tabId = await openBrowserPageViaUI(page, testPages.url('download.html'))
-      const pane = browserPane(page, tabId)
-      await promoteSamplePdfDownload(page, cli, tabId, pane)
-
-      // 1b. Wave 2 Item 2.4: Send an element pick to the active agent and verify rich BrowserPickCard renders in Chat.
-      await gotoAndWaitForFrame(page, cli, tabId, pickPageUrl(testPages, 'plain.html'))
-      const pickNote = 'Check button contrast'
-      const pickStep = await modelScript.queue({ text: 'Acknowledged picked element.' })
-      const pickPopover = await pickPageElement(page, cli, tabId, 'css=#plain')
-      await pickPopover.getByTestId('browser-pick-to-trigger').click()
-      await page.locator('[data-testid^="browser-pick-to-suggestion-"]').first().click()
-      await pickPopover.getByTestId('browser-pick-note').fill(pickNote)
-      await pickPopover.getByTestId('browser-pick-send').click()
-      await modelScript.waitForSteps(pickStep + 1)
-      const pickRequest = await modelScript.requestAt(pickStep)
-      const outboundPickText = lastUserText(pickRequest.protocol, pickRequest.body)
-      expect(outboundPickText).toContain('```leapmux-browser-pick')
-      expect(outboundPickText).toContain(pickNote)
-      await waitForAgentIdle(page)
-      const pickCard = visibleOnly(page.getByTestId('browser-pick-card')).last()
-      await expect(pickCard).toBeVisible()
-      await pickCard.getByTestId('browser-pick-focus-tab').click()
-      await expect(pane).toBeVisible()
-
-      await gotoAndWaitForFrame(page, cli, tabId, testPages.url('controls.html'))
-      await clickPageElement(page, cli, tabId, 'css=#file')
-
-      const chooser = page.getByTestId('browser-file-chooser')
-      await expect(chooser).toBeVisible()
-      await chooser.getByRole('radio', { name: 'From Artifacts' }).click()
-      const artOption = chooser.locator('[data-testid^="browser-file-chooser-artifact-"]', { hasText: 'sample.pdf' }).first()
-      await expect(artOption).toBeVisible()
-      await artOption.click()
-      await chooser.getByTestId('browser-file-chooser-upload-artifacts').click()
-      await expect(chooser).toBeHidden()
-
-      // Verify exact uploaded bytes via file.arrayBuffer().
-      await expect.poll(() => browserEval(cli, tabId, `(async () => {
-            const f = document.querySelector('#file').files[0];
-            if (!f) return null;
-            const buf = new Uint8Array(await f.arrayBuffer());
-            return { name: f.name, bytes: Array.from(buf) };
-          })()`)).toEqual({
-        name: 'sample.pdf',
-        bytes: Array.from(samplePdfBytes),
-      })
 
       // 2. Wave 3 Item 3.2: Open Offline Canvas E2E via BrowserStartPage launchpad.
       const blankTabId = await openBlankBrowserTabViaUI(page)

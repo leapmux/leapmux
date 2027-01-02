@@ -3,6 +3,7 @@ import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CommandTerminalContext } from '~/context/CommandTerminalContext'
 import {
   SetupCapability,
   SetupCapabilityState,
@@ -16,6 +17,101 @@ import { setupHost } from '~/test-support/devtools'
 import { MachineDetailPanel } from './MachineDetailPanel'
 
 describe('MachineDetailPanel', () => {
+  it.each(['worker', 'different'])('runs setup only for a verified destination (%s)', (reported) => {
+    const open = vi.fn()
+    const refresh = vi.fn()
+    render(() => (
+      <CommandTerminalContext.Provider value={{ canOpen: () => true, open }}>
+        <MachineDetailPanel
+          machine={{
+            workerId: 'worker',
+            route: 'worker',
+            label: 'Worker',
+            loading: false,
+            online: true,
+            os: 'linux',
+            status: setupHost('dest', { workerId: reported }),
+          }}
+          isNoteResolving={() => false}
+          onRefresh={refresh}
+          onResolveNotes={vi.fn()}
+          onLoadDiff={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </CommandTerminalContext.Provider>
+    ))
+    const button = screen.queryByRole('button', { name: 'Run in Terminal' })
+    if (reported === 'worker') {
+      expect(screen.getByText('leapmux setup')).toBeVisible()
+      fireEvent.click(button!)
+      expect(open).toHaveBeenCalledWith({ workerId: 'worker', title: 'Developer Tools' }, 'leapmux setup', expect.objectContaining({ onSettled: expect.any(Function) }))
+      // Preferences stays beside a floating terminal, so the terminal tells the panel to check.
+      open.mock.calls[0]![2].onSettled()
+      expect(refresh).toHaveBeenCalledOnce()
+    }
+    else {
+      expect(button).toBeNull()
+    }
+  })
+
+  it('shows leapmux setup with Run in Terminal for the Desktop Solo row via its local Worker alias, and Copy only when no local Worker exists', () => {
+    const open = vi.fn()
+    const refresh = vi.fn()
+    render(() => (
+      <CommandTerminalContext.Provider value={{ canOpen: () => true, open }}>
+        <MachineDetailPanel
+          machine={{
+            route: 'desktop',
+            label: 'This computer',
+            localWorkerAliasIds: ['solo-worker'],
+            loading: false,
+            online: true,
+            os: 'windows',
+            status: setupHost('dest', { workerId: '' }),
+          }}
+          isNoteResolving={() => false}
+          onRefresh={refresh}
+          onResolveNotes={vi.fn()}
+          onLoadDiff={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </CommandTerminalContext.Provider>
+    ))
+    expect(screen.getByText('leapmux setup')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Run in Terminal' }))
+    expect(open).toHaveBeenCalledWith(
+      { workerId: 'solo-worker', title: 'Developer Tools' },
+      'leapmux setup',
+      expect.objectContaining({ onSettled: expect.any(Function) }),
+    )
+    open.mock.calls[0]![2].onSettled()
+    expect(refresh).toHaveBeenCalledOnce()
+
+    cleanup()
+    render(() => (
+      <CommandTerminalContext.Provider value={{ canOpen: () => true, open }}>
+        <MachineDetailPanel
+          machine={{
+            route: 'desktop',
+            label: 'This computer',
+            localWorkerAliasIds: [],
+            loading: false,
+            online: true,
+            os: 'windows',
+            status: setupHost('dest', { workerId: '' }),
+          }}
+          isNoteResolving={() => false}
+          onRefresh={vi.fn()}
+          onResolveNotes={vi.fn()}
+          onLoadDiff={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </CommandTerminalContext.Provider>
+    ))
+    expect(screen.getByText('leapmux setup')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Run in Terminal' })).toBeNull()
+  })
+
   afterEach(cleanup)
 
   it('renders cli_bin_dir, shells with expandable include line, and inline note actions including diff and ConfirmButton', async () => {

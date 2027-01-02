@@ -64,7 +64,7 @@ func TestLocateWithDownloadsOffIsUnavailableWithTheRemedy(t *testing.T) {
 	var unavailable *UnavailableError
 	require.ErrorAs(t, err, &unavailable)
 	assert.Contains(t, unavailable.Reason, "--browser-download=false")
-	assert.Contains(t, unavailable.Reason, "leapmux daemon worker browser install")
+	assert.Contains(t, unavailable.Error(), "`leapmux daemon worker browser install`")
 	assert.Contains(t, unavailable.Reason, testPlatform)
 }
 
@@ -98,7 +98,7 @@ func TestProbeNeverDownloads(t *testing.T) {
 	availability = Probe(t.Context(), LocateConfig{DataDir: emptyDir, CacheDir: emptyDir, AllowDownload: false, pin: pin, HTTPClient: never})
 	assert.False(t, availability.Available)
 	assert.Contains(t, availability.Reason, "--browser-download=false")
-	assert.Contains(t, availability.Reason, "leapmux daemon worker browser install")
+	assert.Contains(t, availability.InstallCommand, "leapmux daemon worker browser install")
 
 	cacheDir := t.TempDir()
 	installed := installedVersion(t, ChromeDir(cacheDir), "158.0.8127.107")
@@ -122,7 +122,7 @@ func TestLocateRefusesADirectoryAsTheExplicitExecutable(t *testing.T) {
 	_, err := Locate(t.Context(), LocateConfig{ExplicitPath: dir})
 	var unavailable *UnavailableError
 	require.ErrorAs(t, err, &unavailable)
-	assert.Equal(t, "The browser executable "+dir+" is a directory.", unavailable.Reason)
+	assert.Equal(t, "The browser executable `"+dir+"` is a directory.", unavailable.Reason)
 }
 
 // The version of an explicit executable is informative only: an executable
@@ -207,9 +207,10 @@ func TestUnavailableKeepsTheReasonAndTheCommand(t *testing.T) {
 func TestDownloadOffMessage(t *testing.T) {
 	t.Parallel()
 	pin := Pin{Platform: testPlatform, Version: "158.0.8127.107"}
-	msg := downloadOffMessage(pin)
-	assert.Equal(t, "No browser is installed, and --browser-download=false forbids the download of Chrome for Testing 158.0.8127.107 for linux64. "+
-		"Run `leapmux daemon worker browser install`, or run the Worker with --browser-executable <path>.", msg)
+	msg := downloadOff(pin)
+	assert.Equal(t, "No browser is installed.\n`--browser-download=false` blocks the automatic download of Chrome for Testing `158.0.8127.107` for `linux64`. "+
+		"To use an existing browser, run the Worker with `--browser-executable <path>`.", msg.Reason)
+	assert.Equal(t, installCommand, msg.InstallCommand)
 }
 
 // executableIn reads the executable from the layout of each platform, and

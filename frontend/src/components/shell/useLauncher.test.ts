@@ -126,6 +126,7 @@ function setup(first: string, tile: string) {
     selectTab: vi.fn(),
     openChildFile,
     browser,
+    computer: vi.fn(async () => true),
     ensureWorkspace,
     onDraftClosed,
     closedTabs,

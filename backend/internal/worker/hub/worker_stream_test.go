@@ -69,7 +69,7 @@ func TestDialWorkerStreamLimitsTheHandshakeTime(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) })
-	_, err := dialWorkerStream(t.Context(), srv.Client(), srv.URL, "token", 50*time.Millisecond)
+	_, err := dialHubStream(t.Context(), srv.Client(), channelwire.WorkerStreamURL(srv.URL), channelwire.WSSubprotocolWorkerStream, "token", 50*time.Millisecond)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 

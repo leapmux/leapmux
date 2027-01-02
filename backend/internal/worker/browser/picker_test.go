@@ -406,7 +406,7 @@ func TestPickerIgnoresEventsFromAPreviousActivation(t *testing.T) {
 	// The event and navigation were dispatched before the first picker
 	// stopped, but their handlers run after the replacement starts.
 	p.onInspectNode(stale, p.sessionID, 42)
-	s.actionMu.Lock()
+	_ = s.actionMu.Lock(context.Background())
 	s.stopPicker(stale)
 	s.actionMu.Unlock()
 	assert.Same(t, active, current())
@@ -574,7 +574,7 @@ func TestPickCropPausesViewerScreencast(t *testing.T) {
 			}
 			assert.Equal(t, []string{"Page.startScreencast", "Page.stopScreencast", "Page.captureScreenshot", "Page.startScreencast"}, methods)
 			emitFrame(f, p, 1, "full viewport")
-			assert.Equal(t, []byte("full viewport"), nextFrame(t, viewer).GetJpeg())
+			assert.Equal(t, []byte("full viewport"), frameData(nextFrame(t, viewer)))
 		})
 	}
 }
@@ -829,7 +829,7 @@ func TestPickerRecordsNoPickOfANodeThatCannotBeRead(t *testing.T) {
 			eventually(t, "the picker to stop", func() bool { return !s.PickerActive() })
 			// The handler holds the action lock until it returns, so the read
 			// under the lock sees whatever it recorded.
-			s.actionMu.Lock()
+			_ = s.actionMu.Lock(context.Background())
 			result, err := s.Picks(UserCaller, &leapmuxv1.BrowserPicksQuery{IncludeRead: true})
 			s.actionMu.Unlock()
 			require.NoError(t, err)

@@ -886,9 +886,9 @@ tasks:
       - frontend/patches/**/*
       - versions.env
       - scripts/task-state.mjs
-      - icons/leapmux-icon-square.svg
       - icons/leapmux-icon.svg
       - icons/leapmux-icon-mono.svg
+      - icons/leapmux-computer-use-icon.svg
       - desktop/rust/scripts/generate-icons.mjs
       - desktop/rust/scripts/icon-set.mjs
       - scripts/build-ico.mjs
@@ -904,16 +904,14 @@ tasks:
         # Include both platform sets and the tray icons from icon-set.mjs.
         - desktop/rust/icons/*.png
         - desktop/rust/icons/icon.ico
+        - desktop/rust/icons/computer.ico
+        - desktop/rust/icons/desktop.iconset/*.png
+        - desktop/rust/icons/computer.iconset/*.png
     generates: *outputs_generate_desktop_icons
     status: *artifact_status
     cmds:
       - *forget_artifacts
-      # macOS applies its own mask. The square source prevents a second rounded corner.
-      # Linux and Windows use the rounded source. All platforms share the tray silhouette.
-      - cmd: NODE_PATH=frontend/node_modules bun desktop/rust/scripts/generate-icons.mjs icons/leapmux-icon-square.svg icons/leapmux-icon.svg icons/leapmux-icon-mono.svg desktop/rust/icons opaque
-        if: '[ "{{OS}}" = "darwin" ]'
-      - cmd: NODE_PATH=frontend/node_modules bun desktop/rust/scripts/generate-icons.mjs icons/leapmux-icon.svg icons/leapmux-icon.svg icons/leapmux-icon-mono.svg desktop/rust/icons transparent
-        if: '[ "{{OS}}" = "linux" ] || [ "{{OS}}" = "windows" ]'
+      - NODE_PATH=frontend/node_modules bun desktop/rust/scripts/generate-icons.mjs icons desktop/rust/icons {{OS}}
       - *record_artifacts
 
   # --- Build ---
@@ -1009,6 +1007,7 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
+      - &browser_policy backend/internal/worker/browser/leapmux-browser.apparmor
       - &shell_completion_source backend/cmd/leapmux/*.{elv,nu}
       - exclude: backend/**/*_test.go
     vars:
@@ -1049,6 +1048,7 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
+      - *browser_policy
       - *shell_completion_source
       - exclude: backend/**/*_test.go
     vars:
@@ -1089,6 +1089,7 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
+      - *browser_policy
       - *shell_completion_source
       - exclude: backend/**/*_test.go
     vars:
@@ -1184,7 +1185,7 @@ tasks:
 
   build-desktop-darwin:
     desc: Build desktop for macOS
-    deps: [build-backend, prepare-desktop, build-desktop-sidecar, prepare-dmg-tools]
+    deps: [build-backend, build-computer, prepare-desktop, build-desktop-sidecar, prepare-dmg-tools]
     sources:
       - .cargo/**/*
       - desktop/rust/.cargo/**/*
@@ -1206,19 +1207,27 @@ tasks:
       - desktop/rust/capabilities/**/*
       - desktop/rust/tauri.conf.json
       - desktop/rust/entitlements.plist
+      - icons/desktop/AppIcon.icon/**/*
+      - icons/computer/AppIcon.icon/**/*
+      - desktop/rust/macos/**/*
       - desktop/rust/icons/*
+      - desktop/rust/icons/desktop.iconset/*.png
+      - desktop/rust/icons/computer.iconset/*.png
       - desktop/rust/scripts/**/*
       - frontend/.output/**/*
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
       - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - leapmux
+      - leapmux-computer-use
     vars:
       GO_CONTEXT:
         sh: *go_context_command
       RUST_CONTEXT:
         sh: cd desktop/rust && rustc -vV && cargo --version
-      CACHE_CONTEXT: '{{.BUILD_CONTEXT}}/{{.GO_CONTEXT}}/{{OS}}/{{ARCH}}/{{.RUST_CONTEXT}}/{{.RUSTFLAGS | default ""}}/{{.CARGO_ENCODED_RUSTFLAGS | default ""}}/{{.CARGO_BUILD_TARGET | default ""}}/{{.MACOS_CODESIGN_IDENTITY | default ""}}'
+      SDK_CONTEXT:
+        sh: desktop/rust/scripts/install-macos-icons.sh --context
+      CACHE_CONTEXT: '{{.SDK_CONTEXT}}/{{.BUILD_CONTEXT}}/{{.GO_CONTEXT}}/{{OS}}/{{ARCH}}/{{.RUST_CONTEXT}}/{{.RUSTFLAGS | default ""}}/{{.CARGO_ENCODED_RUSTFLAGS | default ""}}/{{.CARGO_BUILD_TARGET | default ""}}/{{.MACOS_CODESIGN_IDENTITY | default ""}}'
       OUTPUTS: &outputs_build_desktop_darwin
         - "LeapMux Desktop.app/**/*"
         - "LeapMuxDesktop_{{.VERSION}}_{{.DMG_ARCH}}.dmg"
@@ -1231,11 +1240,25 @@ tasks:
       # Move sidecar from Resources/_up_/go/bin/ to MacOS/ for a cleaner bundle layout.
       - mv "desktop/rust/target/release/bundle/macos/LeapMux Desktop.app/Contents/Resources/_up_/go/bin/"* "desktop/rust/target/release/bundle/macos/LeapMux Desktop.app/Contents/MacOS/"
       - rm -rf "desktop/rust/target/release/bundle/macos/LeapMux Desktop.app/Contents/Resources/_up_"
-      # Embed the CLI in Contents/MacOS/.
-      # sign-macos.sh discovers this Mach-O binary and applies the same signing policy as the sidecar.
-      # The sidecar finds the CLI beside os.Executable() at startup.
-      - cp leapmux "desktop/rust/target/release/bundle/macos/LeapMux Desktop.app/Contents/MacOS/leapmux"
-      - chmod 0755 "desktop/rust/target/release/bundle/macos/LeapMux Desktop.app/Contents/MacOS/leapmux"
+      # Keep the service separate from the Desktop identity. The CLI download
+      # contains this same app, including its own version of Computer Use.
+      - |
+        set -euo pipefail
+        contents="desktop/rust/target/release/bundle/macos/LeapMux Desktop.app/Contents"
+        service="$contents/Helpers/LeapMux Service.app"
+        rm -rf "$service"
+        mkdir -p "$service/Contents/MacOS" "$service/Contents/Resources"
+        cp leapmux "$service/Contents/MacOS/leapmux"
+        chmod 0755 "$service/Contents/MacOS/leapmux"
+        ln -sf "../Helpers/LeapMux Service.app/Contents/MacOS/leapmux" "$contents/MacOS/leapmux"
+        sed "s/__VERSION__/{{.VERSION}}/g" desktop/rust/macos/LeapMuxService-Info.plist > "$service/Contents/Info.plist"
+        helper_app="$service/Contents/Helpers/LeapMux Computer Use.app"
+        mkdir -p "${helper_app}/Contents/MacOS" "${helper_app}/Contents/Resources"
+        cp leapmux-computer-use "${helper_app}/Contents/MacOS/leapmux-computer-use"
+        chmod 0755 "${helper_app}/Contents/MacOS/leapmux-computer-use"
+        sed "s/__VERSION__/{{.VERSION}}/g" desktop/rust/macos/LeapMuxComputer-Info.plist > "${helper_app}/Contents/Info.plist"
+        desktop_app="desktop/rust/target/release/bundle/macos/LeapMux Desktop.app"
+        desktop/rust/scripts/install-macos-icons.sh desktop "${desktop_app}" computer "${helper_app}" desktop "$service"
       # With MACOS_CODESIGN_IDENTITY, sign nested Mach-O code before the outer app.
       # Apply Developer ID, hardened runtime, and entitlements. Otherwise, use ad-hoc signing for local development.
       # The release notarization task signs again with the same identity.
@@ -1263,7 +1286,7 @@ tasks:
     cmds:
       # Re-sign every Mach-O inside the .app with Developer ID (replaces the
       # ad-hoc signature applied during build-desktop-darwin).
-      - MACOS_ENTITLEMENTS_PATH="$(pwd)/desktop/rust/entitlements.plist" desktop/rust/scripts/sign-macos.sh {{.APP_PATH}}
+      - MACOS_ENTITLEMENTS_PATH="$(pwd)/desktop/rust/entitlements.plist" desktop/rust/scripts/sign-macos.sh {{.APP_PATH}} --notarize
       # notarytool requires a flat archive, but stapler cannot attach a ticket to a ZIP file.
       # Submit with --no-staple, then staple the app bundle.
       - rm -f notarize-app.zip
@@ -1278,7 +1301,8 @@ tasks:
       # The spctl command below checks the outer app.
       # APP_PATH already includes quotes. Do not add quotes around a concatenated suffix.
       # Extra quotes split "LeapMux Desktop.app" into separate shell arguments.
-      - codesign --verify --strict --verbose=2 {{.APP_PATH}}/Contents/MacOS/leapmux
+      - codesign --verify --deep --strict --verbose=2 {{.APP_PATH}}/Contents/Helpers/"LeapMux Service.app"
+      - codesign --verify --deep --strict --verbose=2 {{.APP_PATH}}/Contents/Helpers/"LeapMux Service.app"/Contents/Helpers/"LeapMux Computer Use.app"
       # Confirm Gatekeeper accepts the now-stapled .app before we wrap it.
       - spctl --assess --verbose --type exec {{.APP_PATH}}
       # Rebuild the DMG from the stapled .app, then sign + notarize + staple
@@ -1289,41 +1313,30 @@ tasks:
       - spctl --assess --verbose --type install {{.DMG_PATH}}
 
   sign-and-notarize-darwin-cli:
-    desc: Re-sign the leapmux CLI with Developer ID, notarize, and produce the release tarball.
+    desc: Sign and notarize LeapMux Service and LeapMux Computer Use and package the CLI.
     preconditions:
       - sh: '[ -n "${MACOS_CODESIGN_IDENTITY:-}" ]'
         msg: "MACOS_CODESIGN_IDENTITY must be set"
       - sh: '[ -n "${APPLE_API_KEY_P8_PATH:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_KEY_ISSUER_ID:-}" ]'
         msg: "APPLE_API_KEY_P8_PATH, APPLE_API_KEY_ID, and APPLE_API_KEY_ISSUER_ID must be set"
     vars:
-      BIN: leapmux
+      APP_PATH: '"LeapMux Service.app"'
       DIR: 'leapmux_{{.VERSION}}_darwin_{{ARCH}}'
       TARBALL: 'leapmux_{{.VERSION}}_darwin_{{ARCH}}.tar.gz'
     cmds:
-      # Sign the bare binary with Developer ID + hardened runtime. No
-      # entitlements: the CLI server doesn't need JIT or unsigned-mem
-      # like the WKWebView desktop app does.
-      - codesign --force --options runtime --timestamp --sign "${MACOS_CODESIGN_IDENTITY}" {{.BIN}}
-      - codesign --verify --strict --verbose=2 {{.BIN}}
-      # notarytool requires a flat archive. stapler cannot attach a ticket to a raw Mach-O binary, so use --no-staple.
-      # Apple stores the binary hash, and Gatekeeper checks it online on first launch.
-      # A first launch offline requires a verification prompt. Only app, pkg, and dmg bundles can hold stapled tickets.
-      - rm -f notarize-cli.zip
-      - ditto -c -k {{.BIN}} notarize-cli.zip
-      - desktop/rust/scripts/notarize-macos.sh --no-staple notarize-cli.zip
-      - rm -f notarize-cli.zip
-      # Package the signed binary in the release archive.
-      # Set mode 0755 explicitly before tar, so signing or artifact transfer cannot leave the downloaded CLI without execute permission.
+      # Sign and staple the helper before sealing its parent.
+      - bash desktop/rust/scripts/sign-service.sh {{.APP_PATH}} --notarize
       - rm -rf dist/{{.DIR}}
       - mkdir -p dist/{{.DIR}}
-      - cp {{.BIN}} LICENSE.md NOTICE.md dist/{{.DIR}}/
-      - chmod 0755 dist/{{.DIR}}/{{.BIN}}
-      - ln -sf {{.BIN}} dist/{{.DIR}}/lmx
+      - ditto {{.APP_PATH}} dist/{{.DIR}}/{{.APP_PATH}}
+      - cp LICENSE.md NOTICE.md dist/{{.DIR}}/
+      - ln -s {{.APP_PATH}}/Contents/MacOS/leapmux dist/{{.DIR}}/leapmux
+      - ln -s leapmux dist/{{.DIR}}/lmx
       - tar -czf {{.TARBALL}} -C dist {{.DIR}}
 
   build-desktop-linux:
     desc: Build desktop for Linux
-    deps: [build-backend, prepare-desktop, build-desktop-sidecar]
+    deps: [build-backend, build-computer, prepare-desktop, build-desktop-sidecar]
     sources:
       - .cargo/**/*
       - desktop/rust/.cargo/**/*
@@ -1345,6 +1358,7 @@ tasks:
       - desktop/rust/capabilities/**/*
       - desktop/rust/tauri.conf.json
       - desktop/rust/tauri.linux.conf.json
+      - *browser_policy
       - desktop/rust/desktop-template.desktop
       - desktop/rust/icons/*
       - desktop/rust/scripts/**/*
@@ -1353,6 +1367,7 @@ tasks:
       - backend/internal/skills/generated/catalog/files/**/*
       - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - leapmux
+      - leapmux-computer-use
     vars:
       GO_CONTEXT:
         sh: *go_context_command
@@ -1371,7 +1386,7 @@ tasks:
       # Stage the allowlisted GStreamer plugins. `tauri build` passes GSTREAMER_PLUGINS_DIR to the GStreamer plugin of
       # linuxdeploy, which then deploys only those plugins. The stage lives under target/, outside this task's sources.
       - desktop/rust/scripts/appimage-gstreamer.mjs stage desktop/rust/target/leapmux-gstreamer-plugins
-      # The build-backend dependency supplies ../../leapmux for tauri.linux.conf.json's deb.files entry.
+      # The build-backend and build-computer dependencies supply ../../leapmux and ../../leapmux-computer-use for the deb.files entries of tauri.linux.conf.json.
       - cd desktop/rust && GSTREAMER_PLUGINS_DIR="$PWD/target/leapmux-gstreamer-plugins" ../../frontend/node_modules/.bin/tauri build --config '{"version":"{{.VERSION}}"}'
       # Place the AppImage binary beside the sidecar in /usr/lib/leapmux-desktop/, as the Debian package does.
       # Tauri starts with the Debian data tree, which places the app in usr/bin and the sidecar in usr/lib/leapmux-desktop/.
@@ -1396,6 +1411,16 @@ tasks:
         grep -q '^Exec=leapmux-desktop$' "$appdir"/*.desktop
         grep -q '^exec "$this_dir"/AppRun.wrapped' "$appdir/AppRun"
         mv "$appdir/usr/bin/leapmux-desktop" "$appdir/usr/lib/leapmux-desktop/leapmux-desktop"
+        # Tauri copies deb.files into the Debian package only, so the AppImage gets its companion here.
+        cp -f leapmux-computer-use "$appdir/usr/lib/leapmux-desktop/leapmux-computer-use"
+        chmod 0755 "$appdir/usr/lib/leapmux-desktop/leapmux-computer-use"
+        # The companion loads Pango with Cairo at runtime. Keep the libraries that
+        # linuxdeploy already prepared for GTK and supply any that it omitted.
+        for lib in libpangocairo-1.0.so.0 libpango-1.0.so.0 libcairo.so.2; do
+          if [ ! -s "$appdir/usr/lib/$lib" ]; then
+            cp -L "$(pkg-config --variable=libdir pangocairo)/$lib" "$appdir/usr/lib/$lib"
+          fi
+        done
         sed -i 's|^exec "$this_dir"/AppRun\.wrapped|export PATH="$this_dir/usr/lib/leapmux-desktop:$PATH"  # leapmux: app binary relocated under usr/lib for .deb parity\nexec "$this_dir"/AppRun.wrapped|' "$appdir/AppRun"
         test -x "$appdir/usr/lib/leapmux-desktop/leapmux-desktop"
         test ! -e "$appdir/usr/bin/leapmux-desktop"
@@ -1412,7 +1437,7 @@ tasks:
       - cp -f desktop/rust/target/release/bundle/deb/leapmux-desktop*.deb .
       - cp -f desktop/rust/target/release/bundle/appimage/leapmux-desktop*.AppImage .
       # Tauri fixes the Debian app location at /usr/bin/<mainBinaryName> and offers no configuration override.
-      # Move the app to /usr/lib/ so /usr/bin/leapmux remains the only CLI on PATH.
+      # Move the app to /usr/lib/, so /usr/bin holds only the programs of deb.files: the CLI and leapmux-computer-use.
       # Change the desktop Exec entry to the absolute relocated path, because the system launcher cannot find it through PATH.
       # AppImage reaches the same layout through its private AppRun PATH because linuxdeploy resolves that Exec entry.
       # dpkg-deb -R/-b regenerates md5sums. The grep check rejects an unchanged Exec entry if the substitution stops matching.
@@ -1439,7 +1464,7 @@ tasks:
 
   build-desktop-windows:
     desc: Build desktop for Windows
-    deps: [build-backend, prepare-desktop, build-desktop-sidecar]
+    deps: [build-backend, build-computer, prepare-desktop, build-desktop-sidecar]
     sources:
       - .cargo/**/*
       - desktop/rust/.cargo/**/*
@@ -1469,6 +1494,7 @@ tasks:
       - backend/internal/skills/generated/catalog/files/**/*
       - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - leapmux.exe
+      - leapmux-computer-use.exe
     vars:
       GO_CONTEXT:
         sh: *go_context_command
@@ -1485,7 +1511,7 @@ tasks:
     cmds:
       - *forget_artifacts
       # The build-backend dependency supplies the CLI for the custom WiX template in desktop/rust/windows/main.wxs.
-      # The template reads TAURI_LEAPMUX_CLI_PATH and TAURI_LEAPMUX_SIDECAR_PATH through WiX's environment preprocessor.
+      # The template reads TAURI_LEAPMUX_CLI_PATH, TAURI_LEAPMUX_COMPUTER_PATH and TAURI_LEAPMUX_SIDECAR_PATH through WiX's environment preprocessor.
       # Tauri clears candle.exe's environment except SYSTEMROOT/TMP/TEMP and variables whose uppercase keys start with TAURI.
       # Keep that prefix, or WiX cannot resolve the paths.
       #
@@ -1495,6 +1521,7 @@ tasks:
       # Use --verbose to retain candle/light diagnostics. Without it, Tauri reports only the compiler failure.
       - |
         export TAURI_LEAPMUX_CLI_PATH="$(pwd)/leapmux.exe"
+        export TAURI_LEAPMUX_COMPUTER_PATH="$(pwd)/leapmux-computer-use.exe"
         export TAURI_LEAPMUX_SIDECAR_PATH="$(pwd)/desktop/go/bin/leapmux-desktop-service-x86_64-pc-windows-msvc.exe"
         cd desktop/rust && ../../frontend/node_modules/.bin/tauri build \
           --verbose \
@@ -1568,6 +1595,7 @@ tasks:
       - task: test-frontend
       - task: test-backend
       - task: test-desktop
+      - task: test-computer
 
   test-ci:
     desc: Run the Linux amd64 CI tests without repeating lint
@@ -1575,6 +1603,7 @@ tasks:
       - task: test-ci-web
       - task: test-backend-run
       - task: test-desktop-run
+      - task: test-computer-run
 
   test-ci-web:
     desc: Validate schemas and test scripts and the frontend
@@ -1732,13 +1761,56 @@ tasks:
       - cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{.CLI_ARGS | default "./..."}}
       - cd desktop/rust && cargo test --locked
 
+  test-computer:
+    desc: Run Computer Use companion tests (skips lint when CLI_ARGS selects specific tests)
+    cmds:
+      - task: lint-computer
+        if: '[ -z {{.CLI_ARGS | shellQuote}} ]'
+      - task: test-computer-run
+        vars: { CLI_ARGS: '{{.CLI_ARGS}}' }
+
+  fetch-recognition-models:
+    desc: Obtain the models that the companion contains for the text recognition
+    # computer/rust/build.rs refuses a build without them. The script keeps each download in ~/.cache/leapmux-recognition-models,
+    # so another worktree only copies it.
+    status:
+      - node scripts/fetch-recognition-models.mjs --check
+    cmds:
+      - node scripts/fetch-recognition-models.mjs
+
+  prepare-computer:
+    desc: Prepare the embedded models and the Windows icon resource
+    deps: [fetch-recognition-models]
+    cmds:
+      - task: generate-desktop-icons
+        if: '[ "{{OS}}" = "windows" ]'
+
+  test-computer-run:
+    desc: Run Computer Use companion tests without running lint-computer
+    deps: [prepare-computer]
+    cmds:
+      - cd computer/rust && cargo test --locked {{.CLI_ARGS}}
+
+  test-companion-protocol:
+    desc: Test the Worker against the real companion with its simulated desktop
+    deps: [prepare-backend-code, prepare-computer]
+    env:
+      # The test then fails for a companion that is absent or older than its sources. Without the variable, it skips.
+      LEAPMUX_TEST_REQUIRE_COMPUTER: '1'
+    cmds:
+      # The test accepts the debug build only, because a build of a release takes minutes.
+      - cd computer/rust && cargo build --locked
+      - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off -count=1 -run '^TestRealFakeCompanionBinaryEndToEnd$' ./internal/worker/computer
+
   test-native:
     desc: Test native modules without portable validation covered by Linux CI
     cmds:
-      # CI runs these in separate jobs, because both together reach the time
-      # limit of a job when a new Rust version starts without a cache.
+      # CI runs these in separate jobs, because desktop and Computer Use
+      # together exceed the job time limit when a new Rust version or Cargo.lock
+      # change starts without a cache.
       - task: test-native-core
       - task: test-native-desktop
+      - task: test-native-computer
 
   test-native-core:
     desc: Test the native scripts and the backend without Docker
@@ -1761,6 +1833,14 @@ tasks:
       - task: test-cache-native
       # Linux cannot analyze Rust code behind macOS and Windows cfg attributes.
       - cd desktop/rust && cargo clippy --locked --all-targets -- -D warnings
+
+  test-native-computer:
+    desc: Test and lint the Computer Use companion on the host platform
+    cmds:
+      - task: test-computer-run
+      # Linux cannot analyze Rust code behind macOS and Windows cfg attributes.
+      # The runner has no rustfmt, so this job does not call lint-computer.
+      - cd computer/rust && cargo clippy --locked --all-targets -- -D warnings
 
   test-native-backend-shard:
     desc: Run a sharded slice of backend no-Docker tests selected by LEAPMUX_BACKEND_TEST_SHARD
@@ -1808,6 +1888,9 @@ tasks:
       - task: prepare-backend
       - task: test-backend-no-docker-run
       - task: test-desktop-run
+      - task: test-computer-run
+      # Build the debug companion here so the Worker tests the same protocol.
+      - task: test-companion-protocol
       - task: test-cache-native
 
   lint-native-linux:
@@ -1819,6 +1902,7 @@ tasks:
       - task: lint-backend-cross-os
       - task: lint-desktop
       - task: lint-desktop-cross-os
+      - task: lint-computer
 
   test-no-docker:
     desc: Run all tests, skipping the backend tests that need Docker
@@ -1830,6 +1914,7 @@ tasks:
       - task: test-frontend
       - task: test-backend-no-docker
       - task: test-desktop
+      - task: test-computer
 
   build-sshtestd:
     internal: true
@@ -1851,6 +1936,7 @@ tasks:
       - task: lint-frontend
         if: '[ -z {{.CLI_ARGS | shellQuote}} ]'
       - task: build-sshtestd
+      - task: build-computer
       - cd frontend && bun run test:e2e {{.CLI_ARGS}}
 
   bench-backend:
@@ -1882,6 +1968,7 @@ tasks:
       - lint-backend-cross-os
       - lint-desktop
       - lint-desktop-cross-os
+      - lint-computer
 
   lint:
     desc: Run all linters
@@ -2232,6 +2319,7 @@ tasks:
       - task: lint-fix-scripts
       - task: lint-fix-backend
       - task: lint-fix-desktop
+      - task: lint-fix-computer
 
   lint-fix-frontend:
     desc: Auto-fix frontend lint violations
@@ -2262,6 +2350,13 @@ tasks:
       # A fix runs on work in progress, so a tree with changes is the normal case.
       - cd desktop/rust && cargo clippy --fix --allow-dirty --all-targets
       - cd desktop/rust && cargo fmt
+
+  lint-fix-computer:
+    desc: Auto-fix Computer Use companion lint violations
+    deps: [prepare-computer]
+    cmds:
+      - cd computer/rust && cargo clippy --fix --allow-dirty --all-targets
+      - cd computer/rust && cargo fmt
 
   # --- Development ---
 
@@ -2297,6 +2392,73 @@ tasks:
       # generated Mermaid diagram assets whenever diagram sources change.
       - bun scripts/dev-site.mjs
 
+  lint-computer:
+    desc: Lint Computer Use companion Rust crate
+    deps: [prepare-computer]
+    sources: &computer_sources
+      - contracts/theme-default.json
+      - contracts/design-tokens.json
+      - .cargo/**/*
+      - versions.env
+      - scripts/task-state.mjs
+      - proto/**/*
+      - computer/rust/clippy.toml
+      - computer/rust/Cargo.toml
+      - computer/rust/Cargo.lock
+      - computer/rust/build.rs
+      # The build checks the models against these pins, so the pins stand for the files.
+      - computer/rust/models.sha256
+      - computer/rust/src/**/*.rs
+      - computer/rust/native/**/*
+      # Only a Windows build reads the ICO. Other platforms can generate it in parallel.
+      - '{{if eq OS "windows"}}desktop/rust/icons/computer.ico{{else}}icons/leapmux-computer-use-icon.svg{{end}}'
+      - computer/rust/testdata/**/*
+      - exclude: computer/rust/target/**/*
+    vars:
+      RUST_CONTEXT:
+        sh: cd computer/rust && rustc -vV && cargo --version
+      OUTPUTS: []
+      CACHE_CONTEXT: '{{.RUST_CONTEXT}}/{{.RUSTFLAGS | default ""}}/{{.CARGO_ENCODED_RUSTFLAGS | default ""}}/{{.CARGO_BUILD_TARGET | default ""}}'
+    status: *artifact_status
+    cmds:
+      - *forget_artifacts
+      - cd computer/rust && cargo fmt --check
+      - cd computer/rust && cargo clippy --locked --all-targets -- -D warnings
+      - *record_artifacts
+
+  build-computer:
+    desc: Build Computer Use companion binary
+    deps: [prepare-computer]
+    sources: *computer_sources
+    vars:
+      RUST_CONTEXT:
+        sh: cd computer/rust && rustc -vV && cargo --version
+      # The oldest macOS that has every framework class of the companion. native/macos_bridge.m links them directly, so an
+      # older macOS cannot start the binary. build.rs and LeapMuxComputer-Info.plist state the same version.
+      MACOS_MINIMUM_VERSION: '14.0'
+      CACHE_CONTEXT: '{{.BUILD_CONTEXT}}/{{OS}}/{{ARCH}}/{{.MACOS_MINIMUM_VERSION}}/{{.RUST_CONTEXT}}/{{.RUSTFLAGS | default ""}}/{{.CARGO_ENCODED_RUSTFLAGS | default ""}}/{{.CARGO_BUILD_TARGET | default ""}}'
+      OUTPUTS: &outputs_build_computer
+        - leapmux-computer-use{{if eq OS "windows"}}.exe{{end}}
+    generates: *outputs_build_computer
+    status: *artifact_status
+    env:
+      # rustc and the linker read this variable for macOS targets only.
+      MACOSX_DEPLOYMENT_TARGET: '{{.MACOS_MINIMUM_VERSION}}'
+      LEAPMUX_VERSION: '{{.VERSION}}'
+    cmds:
+      - *forget_artifacts
+      - cd computer/rust && cargo build --release --locked
+      # Replace the binary by a rename. macOS keeps the code signature of a file that ran, so it stops each new start
+      # after a copy changes the content of that file. A rename supplies a new file.
+      - |
+        set -euo pipefail
+        mkdir -p .tmp
+        binary="leapmux-computer-use{{if eq OS "windows"}}.exe{{end}}"
+        cp -f "computer/rust/target/release/$binary" ".tmp/$binary.new"
+        if [ "{{OS}}" != "windows" ]; then chmod 0755 ".tmp/$binary.new"; fi
+        mv -f ".tmp/$binary.new" "$binary"
+      - *record_artifacts
+
   build-desktop-sidecar:
     desc: Build desktop sidecar binary
     deps: [prepare-backend]
@@ -2318,6 +2480,7 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
+      - *browser_policy
       - exclude: backend/**/*_test.go
       - desktop/go/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
       - exclude: desktop/go/**/*_test.go
@@ -2640,7 +2803,8 @@ tasks:
     cmds:
       # The scripts read the terminals through the test hooks. A variable on a dependency does
       # not reach the dependencies of that dependency, so a second Task process builds them.
-      - LEAPMUX_TEST_HOOKS=true {{.TASK_EXE | shellQuote}} build-backend build-backend-linux
+      # The E2E specs that take a part of the pictures need the companion.
+      - LEAPMUX_TEST_HOOKS=true {{.TASK_EXE | shellQuote}} build-backend build-backend-linux build-computer
       # Run explicitly when the UI or screenshot fixtures change. Do not attach
       # to `task site`, so CI and Cloudflare deploys stay fast and Chromium-free.
       - bun frontend/scripts/generate-site-media.ts {{.CLI_ARGS}}
@@ -2672,6 +2836,7 @@ tasks:
     desc: Remove all build artifacts
     cmds:
       - task: clean-desktop
+      - task: clean-computer
       - task: clean-backend
       - task: clean-frontend
       - task: clean-site
@@ -2728,3 +2893,10 @@ tasks:
       - rm -rf desktop/rust/icons/
       - rm -rf desktop/rust/src/generated/
       - rm -rf desktop/rust/target/
+
+  clean-computer:
+    desc: Remove Computer Use companion build artifacts
+    cmds:
+      - rm -f  leapmux-computer-use leapmux-computer-use.exe
+      - rm -rf computer/rust/target/
+      - rm -rf computer/rust/models/

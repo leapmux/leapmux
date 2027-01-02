@@ -1,0 +1,10 @@
+# Managed by LeapMux. Put your changes in local/leapmux-browser.
+# LeapMux downloads Chrome for Testing into a versioned cache directory.
+# Any executable placed at a matching path receives the same permission.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile leapmux-browser "@{HOME}/.cache/leapmux/browser/chrome/[0-9]*.[0-9]*.[0-9]*.[0-9]*-{linux64/chrome-linux64,linux-arm64/chrome-linux-arm64}/chrome" flags=(unconfined) {
+  userns,
+  include if exists <local/leapmux-browser>
+}

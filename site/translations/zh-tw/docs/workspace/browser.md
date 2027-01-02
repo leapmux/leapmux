@@ -3,7 +3,7 @@ title: "瀏覽器分頁"
 description: "在代理程式旁邊開啟實際運作的網頁，自行使用或觀看代理程式操作，針對頁面上的元素提問，並在代理程式需要時登入。"
 type: docs
 weight: 10
-source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
+source_blob: 3309393a318b16b62bbccb1747304fd614d5d952
 ---
 
 **瀏覽器分頁**會在代理程式旁邊顯示實際運作的網頁。您與代理程式共用該頁面：一方控制，另一方觀看。瀏覽器在代理程式所在的機器上執行，因此 `localhost` 就是該機器。代理程式的開發伺服器不需要通道即可開啟，在遠端機器上也一樣。
@@ -88,7 +88,7 @@ source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
 ## 觀看、錄製與儲存 {#watch-record-and-save}
 
 - **Activity** 會列出代理程式在此分頁中執行的操作，但不會列出您自己的操作。
-- **Record** 會錄製分頁，直到您再次按一下為止。開啟 **Activity** 即可播放錄影。同一台機器的錄影共用 500 MB 的空間。空間用盡時，LeapMux 會刪除舊的錄影，並從代理程式的錄影開始刪除。
+- **Record** 會錄製分頁，直到您再次按一下為止。如果您在錄製期間調整頁面大小，錄影會維持第一個畫面的大小，並顯示黑邊。開啟 **Activity** 即可播放錄影。同一台機器的錄影共用 500 MB 的空間。空間用盡時，LeapMux 會刪除舊的錄影，並從代理程式的錄影開始刪除。
 - **Downloads** 會在頁面下載檔案後出現。選擇檔案，即可將其儲存到您的裝置。
 - **More**（`⋯`）可將頁面儲存為 [artifact](/docs/workspace/artifacts/)：螢幕擷取畫面、包含 3 種尺寸螢幕擷取畫面的報告，或診斷報告。診斷報告包含螢幕擷取畫面、主控台錯誤、請求與活動記錄。
 
@@ -140,7 +140,7 @@ source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
 
 ## 如果發生問題 {#if-something-goes-wrong}
 
-- **「This Worker cannot run a browser」（此 Worker 無法執行瀏覽器）：**\ 分頁會顯示原因。如果一個命令就能解決問題，分頁也會顯示該命令。在瀏覽器所在的機器上執行該命令，然後按一下 **Check Again**。請參閱 [Worker 上的瀏覽器支援](/docs/self-hosting/worker-browser/)。
+- **「This Worker cannot run a browser」（此 Worker 無法執行瀏覽器）：**\ 分頁會顯示原因。如果一個命令就能解決問題，分頁也會顯示該命令。按一下 **Run in Terminal** 即可在該 Worker 上執行命令，或按一下 **Copy** 後自行執行。終端機會在分頁旁的浮動視窗中開啟，命令完成後，分頁會自動重新檢查。在手機上，終端機則會在同一個 tile 中開啟，並於您返回分頁時重新檢查。請參閱 [Worker 上的瀏覽器支援](/docs/self-hosting/worker-browser/)。
 - **頁面的畫面不再更新：**\ 選擇 **More**（`⋯`）→ **Reload Session**，將分頁重新連線至瀏覽器。
 - **頁面當機：**\ LeapMux 會再次開啟頁面。如果頁面在載入前再次當機，請使用 **Pages** → **New Page** 開啟新頁面。
 - **「at most 16 browser tabs run at once on this Worker」（此 Worker 最多同時執行 16 個瀏覽器分頁）：**\ 關閉不需要的瀏覽器分頁。瀏覽器已停止的分頁也會計算在內，直到您將其關閉為止。

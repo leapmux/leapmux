@@ -99,9 +99,10 @@ type browserSessionActor interface {
 // browserEvidence covers session recordings, downloads, and file chooser
 // uploads.
 type browserEvidence interface {
-	Recordings(ctx context.Context) (*leapmuxv1.BrowserRecordingsResult, error)
-	ReadRecording(ctx context.Context, req *leapmuxv1.ReadBrowserRecordingRequest) (*leapmuxv1.ReadBrowserRecordingResponse, error)
-	ReadRecordingFrame(ctx context.Context, recordingID string, frameIndex uint32) (*leapmuxv1.BrowserRecordedFrame, error)
+	Recordings() *leapmuxv1.BrowserRecordingsResult
+	ReadRecording(ctx context.Context, read *leapmuxv1.MediaRecordingRead) (*leapmuxv1.MediaRecordingPage, error)
+	ReadRecordingFrame(ctx context.Context, query *leapmuxv1.MediaRecordingFrameQuery) (*leapmuxv1.MediaRecordedStill, error)
+	ExtractRecordingClip(recordingID string, startOffsetMs, endOffsetMs int64, maxBytes int) (clip []byte, startUnixMs int64, err error)
 	Downloads() *leapmuxv1.BrowserDownloadsResult
 	ReadDownload(req *leapmuxv1.ReadBrowserDownloadRequest) (*leapmuxv1.ReadBrowserDownloadResponse, error)
 	ReadDownloadAll(downloadID string, maxBytes int) ([]byte, *leapmuxv1.BrowserDownload, error)
@@ -121,8 +122,9 @@ type browserSession interface {
 
 // browserViewer is one watcher of a session's screencast.
 type browserViewer interface {
-	Frames() <-chan *leapmuxv1.BrowserFrame
+	Frames() <-chan *leapmuxv1.BrowserMediaFrame
 	Ack(seq uint64)
+	ApplyUpdate(config *leapmuxv1.MediaStreamConfig, feedback *leapmuxv1.MediaFeedback)
 	Resize(view browser.ViewSize)
 	Close()
 }
@@ -413,9 +415,8 @@ func normalizeOfflineDocumentMediaType(raw string) (string, bool) {
 	}
 }
 
-// checkBrowserBinding runs inside the binding write transaction. An existing
-// failover prevents new associations before it starts enumerating browsers.
-// A tab without a local agent row can belong to another Worker.
+// checkBrowserBinding runs inside the binding write transaction. A tab without
+// a local agent row can belong to another Worker.
 func (svc *Service) checkBrowserBinding(ctx context.Context, q *db.Queries, userID userid.UserID, field, agentID string) error {
 	if agentID == "" {
 		return nil
@@ -423,39 +424,20 @@ func (svc *Service) checkBrowserBinding(ctx context.Context, q *db.Queries, user
 	if !tabcreation.ValidTabID(agentID) {
 		return browserRefusal(codes.InvalidArgument, "%s is not a tab id", field)
 	}
-	owner, ok := userid.OwnerFilter(userID)
-	if !ok {
-		return errCreationOwnerMissing
-	}
-	if svc.HubAuthorityID != "" {
-		_, err := q.FindActiveAgentFailoverForAttempt(ctx, db.FindActiveAgentFailoverForAttemptParams{
-			OwnerUserID: owner, WorkerID: svc.WorkerID, HubAuthorityID: svc.HubAuthorityID, AgentID: agentID,
-		})
-		if err == nil {
-			return browserRefusal(codes.FailedPrecondition, "%s identifies an agent with a pending failover", field)
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-	}
-	row, err := q.GetAgentByID(ctx, agentID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+	binding, _, err := svc.readAgentBinding(ctx, q, userID, agentID)
 	if err != nil {
 		return err
 	}
-	if row.ClosedAt.Valid || row.ReplacedByAgentID != "" {
+	switch binding {
+	case agentInFailover:
+		return browserRefusal(codes.FailedPrecondition, "%s identifies an agent with a pending failover", field)
+	case agentClosed:
 		return browserRefusal(codes.InvalidArgument, "%s identifies a closed agent tab of this Worker", field)
-	}
-	creation, err := q.GetTabCreation(ctx, db.GetTabCreationParams{UserID: owner, WorkerID: svc.WorkerID, TabID: agentID})
-	if err == nil && creation.TabType == int64(leapmuxv1.TabType_TAB_TYPE_AGENT) && creation.TeardownPending {
+	case agentClosing:
 		return browserRefusal(codes.FailedPrecondition, "%s identifies an agent tab that is closing", field)
+	case agentBindable, agentElsewhere:
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	return err
+	return nil
 }
 
 // withBrowserOwner returns a copy of the request whose BROWSER payload states
@@ -592,23 +574,14 @@ func (svc *Service) checkBrowserTabsClose(ctx context.Context, caller channel.Ca
 // into one write.
 const browserPageRewriteDebounce = 2 * time.Second
 
-// browserTabState is the service's own state of the BROWSER tabs: a lock per
-// tab, pending updates to the page metadata, and the metadata that each row
-// was last read or written with.
-//
-// The tab's lock serializes the steps that read or write a tab's row against
-// each other and against the close: resolving a call's row and registering
-// its session, archive, binding, page metadata, evidence writes, and close.
-// A call for a tab whose row is gone fails with NotFound, so no session
-// registers after a close.
+// browserTabState is the service's own state of the BROWSER tabs: their
+// lifetime, the writes in flight, pending updates to the page metadata, and the
+// metadata that each row was last read or written with. tabLifetime.mu guards
+// every field. The tab's lock also orders the writes of the page metadata and
+// of evidence.
 type browserTabState struct {
-	mu        sync.Mutex
-	locks     map[string]*browserTabLock
-	uses      map[string]map[*browserUse]struct{}
-	closing   map[string]int
+	tabLifetime
 	mutations map[string]*browserTabMutations
-	inputMeta map[string]browserInputMeta
-	stopping  bool
 	rewrites  map[string]*browserPageRewrite // nil after shutdown stops scheduling
 	written   map[string]browserWrittenPage
 }
@@ -618,25 +591,10 @@ type browserWrittenPage struct {
 	offline bool
 }
 
-type browserTabLock struct {
-	mu   sync.Mutex
-	refs int
-}
-
 type browserTabMutations struct {
 	active  int
 	waiters int
 	done    chan struct{}
-}
-
-// browserInputMeta caches the immutable routing metadata of a committed,
-// unarchived Browser tab so handleSendBrowserInput can skip SQLite reads and
-// protobuf decoding on every input batch. Any close, archive, or cancellation
-// invalidates the entry under browserTabState.mu.
-type browserInputMeta struct {
-	owner    userid.UserID
-	routed   bool
-	profiled bool
 }
 
 // browserPageRewrite is a pending rewrite of one tab's page metadata.
@@ -646,36 +604,11 @@ type browserPageRewrite struct {
 
 func newBrowserTabState() *browserTabState {
 	return &browserTabState{
-		locks:     map[string]*browserTabLock{},
-		uses:      map[string]map[*browserUse]struct{}{},
-		closing:   map[string]int{},
-		mutations: map[string]*browserTabMutations{},
-		inputMeta: map[string]browserInputMeta{},
-		rewrites:  map[string]*browserPageRewrite{},
-		written:   map[string]browserWrittenPage{},
+		tabLifetime: newTabLifetime(browser.ErrShutdown),
+		mutations:   map[string]*browserTabMutations{},
+		rewrites:    map[string]*browserPageRewrite{},
+		written:     map[string]browserWrittenPage{},
 	}
-}
-
-func (b *browserTabState) beginClosing(tabID string) func() {
-	b.mu.Lock()
-	b.closing[tabID]++
-	delete(b.inputMeta, tabID)
-	b.mu.Unlock()
-	return sync.OnceFunc(func() {
-		b.mu.Lock()
-		if b.closing[tabID] <= 1 {
-			delete(b.closing, tabID)
-		} else {
-			b.closing[tabID]--
-		}
-		b.mu.Unlock()
-	})
-}
-
-func (b *browserTabState) isClosing(tabID string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.closing[tabID] > 0
 }
 
 func (b *browserTabState) beginMutation(tabID string) func() {
@@ -714,42 +647,6 @@ func (b *browserTabState) waitMutations(tabID string) {
 		<-done
 		b.mu.Lock()
 		m.waiters--
-		b.mu.Unlock()
-	}
-}
-
-func (b *browserTabState) rememberInputMeta(tabID string, meta browserInputMeta) {
-	b.mu.Lock()
-	if !b.stopping && b.closing[tabID] == 0 {
-		b.inputMeta[tabID] = meta
-	}
-	b.mu.Unlock()
-}
-
-func (b *browserTabState) invalidateInputMeta(tabID string) {
-	b.mu.Lock()
-	delete(b.inputMeta, tabID)
-	b.mu.Unlock()
-}
-
-// lock takes a tab's lock and returns its release.
-func (b *browserTabState) lock(tabID string) (unlock func()) {
-	b.mu.Lock()
-	l := b.locks[tabID]
-	if l == nil {
-		l = &browserTabLock{}
-		b.locks[tabID] = l
-	}
-	l.refs++
-	b.mu.Unlock()
-	l.mu.Lock()
-	return func() {
-		l.mu.Unlock()
-		b.mu.Lock()
-		l.refs--
-		if l.refs == 0 {
-			delete(b.locks, tabID)
-		}
 		b.mu.Unlock()
 	}
 }

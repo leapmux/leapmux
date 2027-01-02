@@ -52,15 +52,3 @@ export const resetSection = style({
   fontSize: 'var(--text-7)',
   color: 'var(--muted-foreground)',
 })
-
-export const command = style({
-  margin: 0,
-  padding: 'var(--space-2) var(--space-3)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--muted)',
-  color: 'var(--foreground)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-7)',
-  overflowX: 'auto',
-  userSelect: 'all',
-})

@@ -3,7 +3,7 @@ title: "업그레이드, 백업, 제거"
 description: "LeapMux Hub와 Worker를 백업하고 복원하는 방법, 올바른 순서로 새 버전을 설치하고 이전 버전으로 되돌리는 방법, 인스턴스를 완전히 제거하는 방법을 설명합니다."
 type: docs
 weight: 12
-source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
+source_blob: 26b3275ae658f611a57df798ec4ff713f0c7e036
 ---
 
 이 페이지에서는 Hub의 데이터를 백업하는 방법, 새 버전을 설치하는 방법, 서버에서 LeapMux를 제거하는 방법을 설명합니다. 자신의 컴퓨터에서 쓰는 LeapMux에 대해서는 설치 페이지의 [업데이트](/docs/getting-started/installation/#update)와 [제거](/docs/getting-started/installation/#remove)를 참고하세요.
@@ -56,6 +56,8 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 ```
 
 두 파일을 모두 보호하세요. `credentials.json`이 있으면 이 Worker로 행세할 수 있고, `worker.db`는 암호화되어 있지 않습니다. 저장소와 에이전트의 로그인 정보는 이 백업에 들어 있지 않습니다.
+
+macOS에서는 Worker를 백업할 때 `LeapMux Computer Use.app`을 제외해도 됩니다. Worker는 보조 앱을 시작할 때 LeapMux Desktop에서 보조 앱을 복사합니다. 데이터 디렉터리를 삭제하면 사본도 삭제되지만 [macOS 권한](/docs/workspace/computer-setup/#permissions-for-macos)은 그대로 유지됩니다.
 
 일부 Worker는 이 파일을 다른 디렉터리에 보관합니다.
 
@@ -244,7 +246,7 @@ docker run --rm --user root \
    컴퓨터와 함께 시작되는 서비스라면 이 단계에 `sudo`가 필요합니다. 계정에 이 권한이 없다면 먼저 다른 계정으로 `sudo usermod -aG sudo leapmux`를 실행하세요. 이미 로그인한 세션에는 이전 권한이 그대로 남으므로, Hub의 계정으로 다시 로그인하세요.
 
 4. 데이터 디렉터리와 상태 디렉터리를 삭제하세요. 기본 위치는 `~/.local/share/leapmux/<mode>`와 `~/.local/state/leapmux/<mode>`입니다. 다른 데이터 디렉터리를 지정했다면, 1단계에서 적은 경로에서 `logs/`의 상위 디렉터리가 상태 디렉터리입니다.
-5. 다른 인스턴스에서 쓰지 않는다면 `~/.config/leapmux`의 설정 파일, `~/.cache/leapmux`의 다운로드 파일, 그리고 프로그램을 삭제하세요: `sudo rm /usr/local/bin/leapmux /usr/local/bin/lmx`.
+5. 다른 인스턴스에서 쓰지 않는다면 `~/.config/leapmux`의 설정 파일, `~/.cache/leapmux`의 다운로드 파일, 그리고 프로그램을 삭제하세요: `sudo rm -f /usr/local/bin/leapmux /usr/local/bin/lmx /usr/local/bin/leapmux-computer-use`.
 
 컨테이너라면 `docker rm -f leapmux-hub`를 실행한 다음, `docker volume rm leapmux-hub`로 데이터를 삭제하세요.
 

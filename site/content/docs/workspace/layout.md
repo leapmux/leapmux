@@ -88,7 +88,7 @@ When you move the last tab out of a single-tile window, LeapMux closes the windo
 
 ## Use the launcher in a small tile
 
-An empty tile shows the launcher when you click the tile. A small tile has no space for the form, so it shows only the buttons **Agent**, **Terminal**, and **Browser**. A very small tile, or a tile whose form you already started to fill in, shows one button: **New Tab** or **Resume Draft**. Click a button, and LeapMux opens the form over all tiles. Press `Esc` or click **Exit Full View** to go back to the tile.
+An empty tile shows the launcher when you click the tile. A small tile has no space for the form, so it shows only the buttons **Agent**, **Terminal**, **Browser**, and **Computer**. A very small tile, or a tile whose form you already started to fill in, shows one button: **New Tab** or **Resume Draft**. Click a button, and LeapMux opens the form over all tiles. Press `Esc` or click **Exit Full View** to go back to the tile.
 
 To use the large form in any tile, press `⇧⌘F` / `Ctrl+Shift+F`.
 

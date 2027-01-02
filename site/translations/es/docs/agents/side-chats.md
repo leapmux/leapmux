@@ -3,7 +3,7 @@ title: "Preguntar en un chat paralelo"
 description: "Pregunte a un agente de programación al margen de su conversación, vea cómo encontró la respuesta, elija el modelo y vuelva a encontrar la pregunta."
 type: docs
 weight: 3
-source_blob: a8b4bbf62fb921032de169c82753226e6236572c
+source_blob: 0cbd64a3e666defed2f9c306cb95d4288f0ae576
 ---
 
 Un chat paralelo responde a una pregunta sin modificar la conversación. El agente continúa el turno, y tanto la pregunta como la respuesta quedan fuera del historial y de la cola de entrada del agente.
@@ -17,6 +17,8 @@ Un chat paralelo responde a una pregunta sin modificar la conversación. El agen
 {{< screenshot src="side-chat-selection" alt="Texto seleccionado en la respuesta de un agente. La etiqueta del último botón de la pequeña barra de herramientas que aparece encima dice Ask in Side Chat e indica el nombre del agente." >}}
 
 Para preguntar sobre el trabajo de un agente sin seleccionar nada, escriba `/btw <question>` en el composer de ese agente y envíe la pregunta, o haga clic en **/btw** debajo del composer. En ese caso, la tarjeta se abre encima del composer. El menú de un mensaje, el menú del objetivo de una sesión y el cuadro de un [elemento seleccionado de una página](/docs/workspace/browser/#ask-about-an-element) también tienen la opción **Ask in Side Chat…**.
+
+En una [pestaña de Computer](/docs/workspace/computer/#ask-about-an-element), use **Point & Ask** para hacer clic en un elemento o seleccionar una región. Haga clic en **Ask in Side Chat…** para abrir la tarjeta junto a la selección. La tarjeta incluye su nota y la descripción del elemento o el texto reconocido en la región. Un chat paralelo no recibe ninguna imagen. El chat paralelo no puede tomar el control, capturar la pantalla ni grabar el escritorio, incluso cuando el agente tiene el control.
 
 {{< screenshot src="side-chat" alt="Un chat paralelo encima del composer de un agente. Muestra la pregunta, la respuesta y los botones para copiar la respuesta y para pegarla en el chat, mientras el agente trabaja." >}}
 

@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
+source_blob: 6af37bc80679d85141ba7e480330f8ec51f7787f
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -126,6 +126,7 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | New Agent | `⌘N` | `Ctrl+N` | Ouvre le lanceur avec [le dossier de l’onglet actuel](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). |
 | New Terminal | `⌘T` | `Ctrl+T` | Fait de même pour un terminal. |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Ouvre le formulaire de création d’un onglet de navigateur. |
+| Configure Computer Tab | `⇧⌘U` | `Ctrl+Shift+U` | Ouvre le formulaire de création d’un [onglet Computer](/docs/workspace/computer/). |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` ou `⇧⌘N` | `Ctrl+Shift+T` ou `Ctrl+Shift+N` | |
 | Switch to Tab 1 à 9 | `⌘1` à `⌘9` | `Ctrl+1` à `Ctrl+9`, ou `Alt+1` à `Alt+9` | Compte les onglets dans l’ordre affiché dans la tuile qui a le focus, brouillons compris. Les chiffres du pavé numérique ne fonctionnent pas ici. |
@@ -148,7 +149,7 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 
 ### Lanceur {#launcher}
 
-Ces raccourcis fonctionnent dans le lanceur, le formulaire qui ouvre un agent, un terminal ou un onglet de navigateur.
+Ces raccourcis fonctionnent dans le lanceur, le formulaire qui ouvre un agent, un terminal, un onglet de navigateur ou un onglet Computer.
 
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
@@ -226,6 +227,12 @@ Ces touches fonctionnent lorsque la barre d’onglets ou une ligne de la barre l
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
 | Select Element | `⇧⌘E` | `Ctrl+Shift+E` | Active ou désactive le sélecteur d’éléments dans un onglet de navigateur qui a le focus. |
+
+### Onglets Computer {#computer-tabs}
+
+| Action | macOS | Windows / Linux | Remarques |
+| --- | --- | --- | --- |
+| Point & Ask | `⇧⌘E` | `Ctrl+Shift+E` | Active ou désactive Point & Ask dans un [onglet Computer](/docs/workspace/computer/) qui a le focus. |
 
 ### LeapMux Desktop {#leapmux-desktop}
 
@@ -312,7 +319,7 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 
 | Nom | Valeur |
 | --- | --- |
-| `activeTabType` | `"agent"`, `"terminal"`, `"browser"`, `"file"`, `"image"`, `"artifact"`, `"artifacts"` ou `"usage"` |
+| `activeTabType` | `"agent"`, `"terminal"`, `"browser"`, `"computer"`, `"file"`, `"image"`, `"artifact"`, `"artifact-group"`, `"artifacts"` ou `"usage"` |
 | `platform` | `"mac"`, `"windows"` ou `"linux"` |
 | `isDesktop` | Vrai dans LeapMux Desktop |
 | `dialogOpen` | Vrai lorsqu’une boîte de dialogue est ouverte |
@@ -326,13 +333,14 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 | `terminalFocused` | Vrai lorsqu’un terminal a le focus |
 | `browserFocused` | Vrai lorsque la page d’un onglet de navigateur a le focus |
 | `browserPaneFocused` | Vrai lorsqu’une partie quelconque d’un onglet de navigateur a le focus, comme sa barre d’outils |
+| `computerPaneFocused` | Vrai lorsqu’une partie quelconque d’un onglet Computer a le focus, comme sa barre d’outils |
 
 ### ID des commandes {#command-ids}
 
 | Groupe | ID |
 | --- | --- |
 | Application et espaces de travail | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.openGlobalSearch`, `app.findInPane`, `app.searchNextResult`, `app.searchPreviousResult`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
-| Onglets | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` à `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
+| Onglets | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.configureComputerTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` à `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | Navigation | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | Lanceur | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposition et affichage | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
@@ -340,6 +348,7 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 | Discussion | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
 | Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.sendCtrlK`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Onglets de navigateur | `browser.selectElement` |
+| Onglets Computer | `computer.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 
 ## Si un raccourci ne fait rien ou s’exécute par accident {#if-a-shortcut-does-nothing-or-runs-by-accident}

@@ -14,9 +14,12 @@ import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { Alert } from '~/components/common/Alert'
 import { ClippedText } from '~/components/common/ClippedText'
+import { CommandSnippet } from '~/components/common/CommandSnippet'
+import { HintText } from '~/components/common/HintText'
 import { Icon } from '~/components/common/Icon'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Spinner } from '~/components/common/Spinner'
+import { AgentProviderReadiness } from '~/generated/proto/leapmux/v1/agent_pb'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import {
   agentAlertVariant,
@@ -28,13 +31,13 @@ import {
   isAgentFault,
   isNotInstalledAgent,
   orderedDiagnosticProviders,
-  parseBacktickSegments,
   selectedExecutablePath,
 } from '~/lib/agentReadiness'
 import { formatAgentReport } from './agentReport'
 import * as styles from './Agents.css'
 
 export interface AgentDiagnosticPanelProps {
+  workerId?: string
   workerName: string
   workerVersion?: string | undefined
   workerOs?: string | undefined
@@ -43,19 +46,6 @@ export interface AgentDiagnosticPanelProps {
   checking: boolean
   onCheckWorker: () => void
   onCheckAgent: (provider: AgentProvider) => void
-}
-
-function HintText(props: { text: string }) {
-  const segments = createMemo(() => parseBacktickSegments(props.text))
-  return (
-    <For each={segments()}>
-      {seg => (
-        <Show when={seg.code} fallback={seg.text}>
-          <code class={styles.mono}>{seg.text}</code>
-        </Show>
-      )}
-    </For>
-  )
 }
 
 function ModelsValue(props: { diagnostic: AgentProviderDiagnostic }) {
@@ -208,7 +198,16 @@ function AgentRowHeader(props: AgentRowHeaderProps) {
   )
 }
 
+// Only the provider registry supplies command candidates. The hint can narrow
+// that list but can never supply a program, a path, or an argument.
+function signInCommand(diagnostic: AgentProviderDiagnostic) {
+  if (diagnostic.readiness !== AgentProviderReadiness.SIGNED_OUT || diagnostic.commandOverride || diagnostic.shellFunction)
+    return
+  return diagnostic.commands.find(command => /^[a-z][a-z0-9._-]*$/i.test(command) && diagnostic.hint.includes(`\`${command}\``))
+}
+
 interface AgentDiagnosticRowProps {
+  workerId?: string | undefined
   provider: AgentProvider
   entry: AgentCheckEntry
   expanded: boolean
@@ -226,7 +225,7 @@ function AgentDiagnosticRow(props: AgentDiagnosticRowProps) {
     : undefined)
 
   return (
-    <div class={styles.agentCard} data-testid={`agent-diagnostic-row-${props.provider}`}>
+    <div class={styles.agentCard} data-testid={`agent-diagnostic-row-${props.provider}`} data-command-context>
       <Switch>
         <Match when={props.entry.status === 'checking'}>
           <div class={styles.agentLine}>
@@ -311,6 +310,15 @@ function AgentDiagnosticRow(props: AgentDiagnosticRowProps) {
                         )}
                       </Show>
                     </Alert>
+                  </Show>
+                  <Show when={signInCommand(diag())}>
+                    {command => (
+                      <CommandSnippet
+                        command={command()}
+                        target={props.workerId ? { workerId: props.workerId, title: `${name()} Sign In` } : undefined}
+                        onSettled={props.onCheckAgent}
+                      />
+                    )}
                   </Show>
                   <DiagnosticFieldTable diagnostic={diag()} />
                 </Show>
@@ -459,6 +467,7 @@ export function AgentDiagnosticPanel(props: AgentDiagnosticPanelProps) {
                 <Show when={entry()}>
                   {current => (
                     <AgentDiagnosticRow
+                      workerId={props.workerId}
                       provider={provider}
                       entry={current()}
                       expanded={Boolean(expandedMap()[provider])}
@@ -478,7 +487,11 @@ export function AgentDiagnosticPanel(props: AgentDiagnosticPanelProps) {
           <div class={styles.sectionHeading}>Not installed</div>
           <p class={styles.helpText}>{notInstalledNames().join(', ')}</p>
           <p class={styles.helpText}>
-            To use one of these agents, install it on this Worker, or add its folder to the PATH of the login shell. Then check again.
+            To use one of these agents, install it on this Worker, or add its folder to the
+            {' '}
+            <code>PATH</code>
+            {' '}
+            of the login shell. Then check again.
           </p>
         </div>
       </Show>

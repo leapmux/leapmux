@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
+source_blob: 6af37bc80679d85141ba7e480330f8ec51f7787f
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -126,6 +126,7 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 | New Agent | `⌘N` | `Ctrl+N` | Öffnet den Launcher mit [dem Ordner des aktuellen Tabs](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). |
 | New Terminal | `⌘T` | `Ctrl+T` | Bewirkt dasselbe für ein Terminal. |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Öffnet das Formular für einen neuen Browser-Tab. |
+| Configure Computer Tab | `⇧⌘U` | `Ctrl+Shift+U` | Öffnet das Formular für einen neuen [Computer-Tab](/docs/workspace/computer/). |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` oder `⇧⌘N` | `Ctrl+Shift+T` oder `Ctrl+Shift+N` | |
 | Switch to Tab 1 bis 9 | `⌘1` bis `⌘9` | `Ctrl+1` bis `Ctrl+9` oder `Alt+1` bis `Alt+9` | Zählt die Tabs der fokussierten Kachel in der angezeigten Reihenfolge, einschließlich Entwürfen. Die Ziffern des Ziffernblocks funktionieren hier nicht. |
@@ -148,7 +149,7 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 
 ### Launcher {#launcher}
 
-Diese Tastenkürzel funktionieren im Launcher, dem Formular, mit dem Sie einen Agent, ein Terminal oder einen Browser-Tab öffnen.
+Diese Tastenkürzel funktionieren im Launcher, dem Formular, mit dem Sie einen Agent, ein Terminal, einen Browser-Tab oder einen Computer-Tab öffnen.
 
 | Aktion | macOS | Windows / Linux | Hinweise |
 | --- | --- | --- | --- |
@@ -226,6 +227,12 @@ Diese Tasten funktionieren, solange die Tab-Leiste oder eine Zeile in der linken
 | Aktion | macOS | Windows / Linux | Hinweise |
 | --- | --- | --- | --- |
 | Select Element | `⇧⌘E` | `Ctrl+Shift+E` | Startet oder stoppt die Elementauswahl in einem fokussierten Browser-Tab. |
+
+### Computer-Tabs {#computer-tabs}
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| Point & Ask | `⇧⌘E` | `Ctrl+Shift+E` | Startet oder stoppt Point & Ask in einem fokussierten [Computer-Tab](/docs/workspace/computer/). |
 
 ### LeapMux Desktop {#leapmux-desktop}
 
@@ -312,7 +319,7 @@ Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTa
 
 | Name | Wert |
 | --- | --- |
-| `activeTabType` | `"agent"`, `"terminal"`, `"browser"`, `"file"`, `"image"`, `"artifact"`, `"artifacts"` oder `"usage"` |
+| `activeTabType` | `"agent"`, `"terminal"`, `"browser"`, `"computer"`, `"file"`, `"image"`, `"artifact"`, `"artifact-group"`, `"artifacts"` oder `"usage"` |
 | `platform` | `"mac"`, `"windows"` oder `"linux"` |
 | `isDesktop` | Wahr in LeapMux Desktop |
 | `dialogOpen` | Wahr, solange ein Dialog geöffnet ist |
@@ -326,13 +333,14 @@ Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTa
 | `terminalFocused` | Wahr, solange ein Terminal den Fokus hat |
 | `browserFocused` | Wahr, solange die Seite eines Browser-Tabs den Fokus hat |
 | `browserPaneFocused` | Wahr, solange ein beliebiger Teil eines Browser-Tabs den Fokus hat, zum Beispiel seine Symbolleiste |
+| `computerPaneFocused` | Wahr, solange ein beliebiger Teil eines Computer-Tabs den Fokus hat, zum Beispiel seine Symbolleiste |
 
 ### Befehls-IDs {#command-ids}
 
 | Gruppe | IDs |
 | --- | --- |
 | App und Workspaces | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.openGlobalSearch`, `app.findInPane`, `app.searchNextResult`, `app.searchPreviousResult`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
-| Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` bis `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
+| Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.configureComputerTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` bis `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | Navigation | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout und Ansicht | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
@@ -340,6 +348,7 @@ Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTa
 | Chat | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
 | Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.sendCtrlK`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Browser-Tabs | `browser.selectElement` |
+| Computer-Tabs | `computer.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 
 ## Wenn ein Tastenkürzel nichts bewirkt oder versehentlich ausgelöst wird {#if-a-shortcut-does-nothing-or-runs-by-accident}

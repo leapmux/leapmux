@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
+source_blob: 6e6fa239f3be1ef846ae0225719944796c15dd61
 ---
 
 Una pestaña muestra un elemento, como una conversación con un agente o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -17,6 +17,7 @@ Las pestañas están en tiles. Un tile es un área rectangular de la ventana con
 | Agente | [Una conversación con un agente de programación](/docs/agents/chat/) |
 | Terminal | [Un shell](/docs/workspace/terminals/) |
 | Navegador | [Una página web en vivo que usan usted y sus agentes](/docs/workspace/browser/) |
+| Computer | [Un escritorio que usan usted y sus agentes](/docs/workspace/computer/) |
 | Archivo | [Un archivo o su diff de Git, de solo lectura](/docs/workspace/files-and-diffs/) |
 | Imagen | Una imagen de la respuesta de un agente |
 | Artefacto | [Una versión de un informe, un diagrama o un archivo](/docs/workspace/artifacts/) |
@@ -117,13 +118,13 @@ No puede anclar ni desanclar una pestaña de un espacio de trabajo archivado. De
 
 Haga clic en **×** en la pestaña, o haga clic en ella con el botón central. También puede presionar `⌘W` / `Ctrl+W`, pero un navegador web puede usar esta combinación de teclas para cerrar su propia página.
 
-Cuando la pestaña se cierra, su agente o su shell se detiene. Sus archivos permanecen en el disco.
+Cuando la pestaña se cierra, su agente o su shell se detiene. Sus archivos permanecen en el disco. El escritorio virtual de una pestaña de Computer termina con ella. Las aplicaciones de ese escritorio también terminan, y usted pierde el trabajo sin guardar que haya en ellas.
 
 LeapMux le pregunta antes en estos casos:
 
 | Cuadro de diálogo | Cuándo se abre |
 | --- | --- |
-| **Close Tab** | El agente sigue trabajando, o la terminal sigue ejecutando un programa. |
+| **Close Tab** | El agente sigue trabajando, o la terminal sigue ejecutando un programa. O bien una pestaña de Computer tiene un escritorio virtual o una grabación. |
 | **Close Last Tab** | La pestaña es la última de un worktree, o de una rama con trabajo que puede perder. Consulte [Cerrar la última pestaña de un checkout](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
 | **Close Tabs** | La pestaña tiene [pestañas hijas](/docs/workspace/open-a-tab/#open-a-child-tab), o usted cierra un tile que tiene pestañas. |
 

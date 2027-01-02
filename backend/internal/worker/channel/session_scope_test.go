@@ -33,6 +33,7 @@ func TestHandleOpen_RefusesAnAnnouncedGrantOfNothing(t *testing.T) {
 		ChannelId:        "ch-empty-grant",
 		UserId:           "user-1",
 		HandshakePayload: msg1,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 		// No GrantedScopes at all.
 	})
 	require.NotEmpty(t, resp.GetError(), "an open announcing no grant must be refused")
@@ -97,6 +98,7 @@ func TestHandleOpen_GivesEveryCallerTheRelayWorker(t *testing.T) {
 				MaxMessageSize:   uint64(contracts.MaxMessageSize),
 				GrantedScopes:    testChannelGrant,
 				RelayWorkerId:    relay,
+				ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 			})
 			require.Empty(t, resp.GetError())
 			sess, ok := mgr.getSession("ch-relay")

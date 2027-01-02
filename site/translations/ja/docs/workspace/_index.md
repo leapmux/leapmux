@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 7b860b0935abef01dfdcb373b625870e8ab96eb3
+source_blob: 2af699aabf8631fec682350ddb3e8489902a3afe
 ---
 
 ワークスペースは、エージェント、ターミナル、ファイル、Webページなど、1つの作業で使うタブをまとめたものです。このセクションの各ページでは、日々の作業で使うウィンドウについて説明します。
@@ -23,6 +23,8 @@ source_blob: 7b860b0935abef01dfdcb373b625870e8ab96eb3
   {{< card link="/docs/workspace/files-and-diffs/" title="ファイルと差分" icon="folder" subtitle="ファイルを閲覧したり、差分を確認したり、行を引用してエージェントに送ったりします。" >}}
   {{< card link="/docs/workspace/terminals/" title="ターミナル" icon="terminal" subtitle="シェルをタブで開くか、タブの上に重なるパネルで開きます。" >}}
   {{< card link="/docs/workspace/browser/" title="ブラウザータブ" icon="globe-alt" subtitle="実際のWebページを、エージェントと一緒に使います。" >}}
+  {{< card link="/docs/workspace/computer/" title="コンピュータータブ" icon="desktop-computer" subtitle="エージェントと交代でデスクトップを操作します。" >}}
+  {{< card link="/docs/workspace/computer-setup/" title="Computer Useをセットアップする" icon="cog" subtitle="マシンを準備し、Computer Useのオンとオフを切り替えます。" >}}
   {{< card link="/docs/workspace/artifacts/" title="アーティファクト" icon="chart-bar" subtitle="エージェントが作成したレポートや図を表示、引用、保管します。" >}}
   {{< card link="/docs/workspace/artifact-groups/" title="アーティファクトグループ" icon="photograph" subtitle="関連するスクリーンショットやレポートを順に閲覧したり、フォルダーを公開したりします。" >}}
   {{< card link="/docs/workspace/search/" title="検索" icon="search" subtitle="チャット、コード、アーティファクト、共有メモリ、レビュー、オートメーションを検索したり、任意のタブ内のテキストを探したりします。" >}}

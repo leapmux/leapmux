@@ -242,7 +242,7 @@ func TestInventorySegments_AcceptsEveryDeclaredTabType(t *testing.T) {
 		}
 		tabs = append(tabs, &leapmuxv1.TabIdent{TabType: kind, TabId: "tab-" + name})
 	}
-	require.GreaterOrEqual(t, last, leapmuxv1.TabType_TAB_TYPE_BROWSER)
+	require.GreaterOrEqual(t, last, leapmuxv1.TabType_TAB_TYPE_COMPUTER)
 
 	segments, err := inventorySegments(t.Context(), &leapmuxv1.WorkerTabInventory{Tabs: tabs})
 	require.NoError(t, err)

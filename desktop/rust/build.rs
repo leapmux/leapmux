@@ -10,6 +10,10 @@ fn main() {
         println!("cargo:rerun-if-changed={schema}");
     }
     let mut config = prost_build::Config::new();
+    config.type_attribute(
+        ".leapmux.desktop.v1.LauncherPermissions",
+        "#[derive(serde::Serialize)]",
+    );
     config.bytes([".leapmux.desktop.v1.ProxyHttpResponse.body"]);
     config
         .compile_protos(&schemas, &["../../proto"])

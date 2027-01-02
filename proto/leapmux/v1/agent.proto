@@ -2233,6 +2233,7 @@ enum SideChatSourceKind {
   SIDE_CHAT_SOURCE_KIND_GOAL = 2;
   SIDE_CHAT_SOURCE_KIND_BROWSER_ELEMENT = 3;
   SIDE_CHAT_SOURCE_KIND_SELECTION = 4; // A selection that no anchor can describe.
+  SIDE_CHAT_SOURCE_KIND_COMPUTER_ELEMENT = 5; // A desktop element or a region with recognized text.
 }
 
 message SideChatUnanchoredSource {

@@ -151,6 +151,7 @@ type workerImpact struct {
 	shells    map[string]terminal.LifecycleShell
 	quakes    map[string]uint64
 	browsers  map[string]browser.LifecycleSnapshot
+	computers map[string]uint64
 	bridges   []sshworker.ActiveBridge
 	agents    map[string]agentEvidence
 	creations map[string][]byte
@@ -165,7 +166,7 @@ type agentEvidence struct {
 
 func (i *workerImpact) equal(other *workerImpact) bool {
 	return other != nil && slices.EqualFunc(i.tabs, other.tabs, func(a, b *v1.WorkerLifecycleTab) bool { return proto.Equal(a, b) }) &&
-		maps.Equal(i.browsers, other.browsers) && maps.Equal(i.quakes, other.quakes) && maps.EqualFunc(i.creations, other.creations, bytes.Equal) &&
+		maps.Equal(i.browsers, other.browsers) && maps.Equal(i.computers, other.computers) && maps.Equal(i.quakes, other.quakes) && maps.EqualFunc(i.creations, other.creations, bytes.Equal) &&
 		slices.Equal(i.bridges, other.bridges) && reflect.DeepEqual(i.shells, other.shells) && reflect.DeepEqual(i.agents, other.agents)
 }
 
@@ -183,7 +184,7 @@ func (svc *Service) inspectWorkerImpact(ctx context.Context) (*workerImpact, err
 	if err != nil || inv == nil {
 		return nil, errIncompleteImpact
 	}
-	i := &workerImpact{browsers: map[string]browser.LifecycleSnapshot{}, quakes: map[string]uint64{}, agents: map[string]agentEvidence{}, creations: inv.creations}
+	i := &workerImpact{browsers: map[string]browser.LifecycleSnapshot{}, computers: map[string]uint64{}, quakes: map[string]uint64{}, agents: map[string]agentEvidence{}, creations: inv.creations}
 	tabs := make(map[lifecycleTabKey]*v1.WorkerLifecycleTab, len(inv.Tabs))
 	for _, tab := range inv.Tabs {
 		key := lifecycleTabKey{tab.GetTabType(), tab.GetTabId()}
@@ -241,6 +242,20 @@ func (svc *Service) inspectWorkerImpact(ctx context.Context) (*workerImpact, err
 			i.browsers[id] = state
 			key := lifecycleTabKey{v1.TabType_TAB_TYPE_BROWSER, id}
 			tabs[key] = &v1.WorkerLifecycleTab{Tab: &v1.TabIdent{TabType: key.kind, TabId: id}, Live: state.Live}
+		}
+	}
+	if svc.Computer != nil {
+		for _, session := range svc.Computer.ListSessions() {
+			id := session.GetTabId()
+			if id == "" {
+				continue
+			}
+			i.computers[id] = session.GetSessionGeneration()
+			key := lifecycleTabKey{v1.TabType_TAB_TYPE_COMPUTER, id}
+			tabs[key] = &v1.WorkerLifecycleTab{
+				Tab:  &v1.TabIdent{TabType: key.kind, TabId: id},
+				Live: session.GetStatus() == v1.ComputerSessionStatus_COMPUTER_SESSION_STATUS_ACTIVE || session.GetRecording(),
+			}
 		}
 	}
 	if svc.sshSupervisor != nil {

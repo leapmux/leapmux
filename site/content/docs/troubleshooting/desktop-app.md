@@ -1,6 +1,6 @@
 ---
 title: "Fix LeapMux Desktop Problems"
-description: "Fix LeapMux Desktop when Connect stays disabled, the start screen shows an error, agents stop with the window, or the leapmux command is missing."
+description: "Fix LeapMux Desktop when Launch stays disabled, the start screen shows an error, agents stop with the window, or the leapmux command is missing."
 type: docs
 weight: 1
 ---
@@ -11,13 +11,7 @@ The **start screen** is the first screen of LeapMux Desktop, with the cards **So
 
 ## The start screen asks for Full Disk Access (macOS)
 
-The start screen shows the card **Full Disk Access required**, and you cannot click **Connect**.
-
-In solo mode, LeapMux Desktop runs your agents on this Mac and shows the folders of your home directory. macOS blocks some of these folders until you give LeapMux Desktop access.
-
-1. On the card, click **Open System Settings**. The page for Full Disk Access opens.
-2. Turn on **LeapMux Desktop** in the list.
-3. Go back to LeapMux Desktop. It restarts by itself a moment later, and **Connect** works.
+If **Launch** stays disabled, [grant Full Disk Access](/docs/getting-started/operating-system-permissions/#full-disk-access) to **LeapMux Desktop**. The instructions also explain how to recover from **Choose Folders**. Missing Computer Use permissions never disable **Launch**.
 
 You do not need this access for **Distributed**, because your agents then run on other machines. The exception is the setting **Run local Worker on this device**, which also runs agents on this Mac. When the access is missing, **Preferences → Desktop** shows a warning with the button **Open Settings**. After you grant the access, quit LeapMux Desktop and open it again.
 
@@ -34,7 +28,7 @@ leapmux daemon solo status
 Then choose one:
 
 - **Keep the running instance.** Select **Distributed** on the start screen, enter `http://127.0.0.1:4327`, click **Connect**, and sign in. You can also open this address in a web browser. You see the same workspaces.
-- **Use LeapMux Desktop.** This stops the agents and terminals of the running instance. Run these two commands, and then click **Connect** again:
+- **Use LeapMux Desktop.** This stops the agents and terminals of the running instance. Run these two commands, and then click **Solo** again:
 
   ```sh
   leapmux down

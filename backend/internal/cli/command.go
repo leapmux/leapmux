@@ -30,6 +30,8 @@ type commandMeta struct {
 	quietUnsupported bool
 	localOnly        bool
 	localUnlessFlags []string
+	signedArgs       bool
+	privateInput     bool
 	abbreviationNote string
 	stateClassifier  StateClassifier
 }
@@ -120,6 +122,10 @@ type Leaf struct {
 	// output (such as streams or build-info dumps). When set, passing -q
 	// fails with ExitUsage before Run executes.
 	QuietUnsupported bool
+	// SignedArgs marks a command whose positional arguments can start with a
+	// negative number, such as the point "-120,40". Such an argument needs no
+	// "--" before it.
+	SignedArgs bool
 	// Destructive marks a command that deletes, closes, revokes, or resets
 	// state. Unknown-command suggestions require edit distance <= 1 for it.
 	Destructive bool
@@ -168,6 +174,7 @@ func NewLeaf(l Leaf) *cobra.Command {
 		m.mutates = l.Mutates
 		m.destructive = l.Destructive
 		m.quietUnsupported = l.QuietUnsupported
+		m.signedArgs = l.SignedArgs
 		if len(l.Next) > 0 {
 			m.next = slices.Clone(l.Next)
 		}
@@ -370,6 +377,24 @@ func IsLocalOnly(cmd *cobra.Command) bool {
 	defer commandMetaMu.RUnlock()
 	for c := cmd; c != nil; c = c.Parent() {
 		if m := commandMetaStore[weak.Make(c)]; m != nil && m.localOnly {
+			return true
+		}
+	}
+	return false
+}
+
+// MarkPrivateInput marks cmd (and its descendants) as commands whose command
+// line can hold private text, such as text to type. A usage error of the parser
+// then never repeats a part of the command line.
+func MarkPrivateInput(cmd *cobra.Command) {
+	editCommandMeta(cmd, func(m *commandMeta) {
+		m.privateInput = true
+	})
+}
+
+func hasPrivateInput(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if readCommandMeta(c, func(m *commandMeta) bool { return m.privateInput }) {
 			return true
 		}
 	}

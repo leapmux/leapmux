@@ -21,6 +21,8 @@ export const NOTICE_INPUTS = [
   'scripts/generate-contracts.mjs',
   'desktop/rust/Cargo.toml',
   'desktop/rust/Cargo.lock',
+  'computer/rust/Cargo.toml',
+  'computer/rust/Cargo.lock',
   'frontend/package.json',
   'frontend/bun.lock',
   'frontend/bunfig.toml',
@@ -55,6 +57,9 @@ export const NOTICE_INPUTS = [
   'scripts/cli-tools.sha256',
   'scripts/tauri-cli-version.mjs',
   'scripts/download-go-modules.mjs',
+  'scripts/fetch-recognition-models.mjs',
+  // The script reads its pins at run time.
+  'computer/rust/models.sha256',
   'scripts/go-tools.mjs',
   'scripts/ci-resource-monitor.mjs',
   'scripts/ci-resource-monitor/linux.mjs',

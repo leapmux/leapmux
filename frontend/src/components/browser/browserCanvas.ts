@@ -20,15 +20,16 @@ export function clearCanvas(canvas: HTMLCanvasElement): void {
 }
 
 /**
- * Decode a JPEG byte slice into an `ImageBitmap`, pass it to `use`, and close
+ * Decode an encoded image into an `ImageBitmap`, pass it to `use`, and close
  * the bitmap immediately afterward so decoded pixels do not wait for garbage
  * collection.
  */
-export function withDecodedJpeg<T>(
-  jpeg: Uint8Array,
+export function withDecodedImage<T>(
+  bytes: Uint8Array,
+  mimeType: string,
   use: (bitmap: ImageBitmap) => T,
 ): Promise<T> {
-  return createImageBitmap(new Blob([jpeg as BlobPart], { type: 'image/jpeg' })).then((bitmap) => {
+  return createImageBitmap(new Blob([bytes as BlobPart], { type: mimeType })).then((bitmap) => {
     try {
       return use(bitmap)
     }

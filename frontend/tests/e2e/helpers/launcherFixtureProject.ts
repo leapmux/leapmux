@@ -13,6 +13,7 @@ import { isObject } from '../../../src/lib/jsonPick'
 import { deferred } from '../../../src/test-support/async'
 import { withCleanup } from './cleanup'
 import { stopProcesses } from './process'
+import { LEAPMUX_COMPUTER_BINARY_NAME } from './runBinary'
 
 /**
  * A fixture project for the tests of the E2E launcher, `scripts/run-e2e.ts`.
@@ -363,9 +364,11 @@ export function createLauncherFixtureProject(policy: FixturePolicy = {}): string
   mkdirSync(records)
   symlinkSync(resolve(import.meta.dirname, '../../../node_modules'), join(frontend, 'node_modules'), 'junction')
   writeFileSync(join(frontend, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
-  writeFileSync(join(root, 'Taskfile.yaml'), 'version: \'3\'\ntasks:\n  build-backend:\n    cmds:\n      - node build.mjs\n')
+  writeFileSync(join(root, 'Taskfile.yaml'), 'version: \'3\'\ntasks:\n  build-backend:\n    cmds:\n      - node build.mjs\n  build-computer:\n    cmds:\n      - node build-computer.mjs\n')
   writeFileSync(join(root, WAIT_FOR_FILE_MODULE), waitForFileModule)
   writeFileSync(join(root, 'build.mjs'), buildScript)
+  // The launcher copies this file beside the LeapMux binary. No fixture case starts it.
+  writeFileSync(join(root, 'build-computer.mjs'), `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(LEAPMUX_COMPUTER_BINARY_NAME)}, 'companion-build')\n`)
   writeFileSync(join(records, 'policy.json'), JSON.stringify(policy))
   writeFileSync(join(frontend, 'playwright.config.mjs'), String.raw`
 import { join } from 'node:path'

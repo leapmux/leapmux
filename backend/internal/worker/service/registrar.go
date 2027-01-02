@@ -372,7 +372,8 @@ func refuseArchivedWrite(sender channel.ResponseWriter, scope leapmuxv1.Scope, a
 	}
 	switch scope {
 	case leapmuxv1.Scope_SCOPE_AGENT_WRITE, leapmuxv1.Scope_SCOPE_TERMINAL_WRITE,
-		leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE, leapmuxv1.Scope_SCOPE_BROWSER_WRITE:
+		leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE, leapmuxv1.Scope_SCOPE_BROWSER_WRITE,
+		leapmuxv1.Scope_SCOPE_COMPUTER_WRITE, leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN:
 		sendFailedPrecondition(sender, subject+" belongs to an archived workspace")
 		return true
 	default:

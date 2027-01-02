@@ -16,9 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -89,7 +91,7 @@ func newHarness(t *testing.T, configure ...func(*ManagerConfig)) *harness {
 	for _, fn := range configure {
 		fn(&cfg)
 	}
-	m := NewManager(cfg)
+	m := startManager(t, cfg)
 	// Registered before Shutdown so it runs after it (cleanup is LIFO).
 	// Windows holds Chromium's Collaboration/MessageDB for a moment after
 	// the process tree exits. t.TempDir's RemoveAll then fails the test even
@@ -880,13 +882,15 @@ setInterval(() => { document.getElementById('n').textContent = String(++n); }, 5
 		select {
 		case frame, ok := <-v.Frames():
 			require.True(t, ok)
-			assert.Greater(t, frame.GetSeq(), last)
-			last = frame.GetSeq()
-			require.Greater(t, len(frame.GetJpeg()), 2)
-			assert.Equal(t, []byte{0xFF, 0xD8}, frame.GetJpeg()[:2], "a frame is a JPEG")
+			seq := FrameSeq(frame)
+			assert.Greater(t, seq, last)
+			last = seq
+			data := frame.GetPacket().GetVideo().GetData()
+			require.Greater(t, len(data), 2)
+			assert.Equal(t, []byte{0xFF, 0xD8}, data[:2], "a frame is a JPEG")
 			assert.Equal(t, "p1", frame.GetPageId())
 			assert.Positive(t, frame.GetDeviceWidth())
-			v.Ack(frame.GetSeq())
+			v.Ack(seq)
 		case <-time.After(integrationTimeout):
 			t.Fatal("no frame arrived from the real page")
 		}
@@ -913,12 +917,12 @@ func TestScreencastSendsAFrameOfANewViewportSize(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 			defer cancel()
 			// next returns the next frame within limit, acknowledged as a pane does.
-			next := func(what string, limit time.Duration) *leapmuxv1.BrowserFrame {
+			next := func(what string, limit time.Duration) *leapmuxv1.BrowserMediaFrame {
 				t.Helper()
 				select {
 				case frame, ok := <-v.Frames():
 					require.True(t, ok, "the viewer closed before %s", what)
-					v.Ack(frame.GetSeq())
+					v.Ack(FrameSeq(frame))
 					return frame
 				case <-time.After(limit):
 					t.Fatalf("no frame arrived within %s: %s", limit, what)
@@ -938,7 +942,7 @@ func TestScreencastSendsAFrameOfANewViewportSize(t *testing.T) {
 						if !ok {
 							return
 						}
-						v.Ack(frame.GetSeq())
+						v.Ack(FrameSeq(frame))
 					case <-stopDrain:
 						return
 					}
@@ -1402,18 +1406,18 @@ func TestRecordingOfARealPageWithNoViewer(t *testing.T) {
 	id := s.State().GetRecordingId()
 	require.NotEmpty(t, id)
 	integrationEventually(t, "three recorded frames with no viewer", func() bool {
-		list, err := s.Recordings(ctx)
-		return err == nil && len(list.GetRecordings()) == 1 && list.GetRecordings()[0].GetFrameCount() >= 3
+		recordings := s.Recordings().GetRecordings()
+		return len(recordings) == 1 && recordings[0].GetFrameCount() >= 3
 	})
 	record(leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_STOP)
 	assert.Empty(t, s.State().GetRecordingId())
 
-	resp, err := s.ReadRecording(ctx, &leapmuxv1.ReadBrowserRecordingRequest{TabId: "tab-record", RecordingId: id})
+	resp, err := readFrames(t, s, id, 0, 0)
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(resp.GetFrames()), 3)
+	require.GreaterOrEqual(t, len(resp.GetStills()), 3)
 	var last int64
-	for _, frame := range resp.GetFrames() {
-		assert.Equal(t, []byte{0xff, 0xd8}, frame.GetJpeg()[:2], "each frame is a JPEG")
+	for _, frame := range resp.GetStills() {
+		assert.Equal(t, []byte{0xff, 0xd8}, frame.GetImage()[:2], "each frame is a JPEG")
 		assert.GreaterOrEqual(t, frame.GetTimeUnixMs(), last, "frames keep their order")
 		last = frame.GetTimeUnixMs()
 	}
@@ -1594,5 +1598,239 @@ func TestTextInputAt(t *testing.T) {
 		got, _, err := s.TextInputAt(t.Context(), "p1", at)
 		require.NoError(t, err)
 		assert.Equal(t, at.GetX() == 0, got)
+	}
+}
+
+func TestScreencastRetainsLogicalSizeAfterDPRChange(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<title>size</title><input id="email" style="position:absolute;left:120px;top:110px;width:100px;height:50px"><script>document.addEventListener("pointerdown",e=>document.title=[e.clientX,e.clientY].join(","))</script>`})
+	s := h.open("tab-dpr", srv.URL+"/")
+	v := s.Watch(ViewSize{Width: 710, Height: 550, DPR: 2})
+	v.ApplyUpdate(&leapmuxv1.MediaStreamConfig{EnableStillPatches: true}, nil)
+	defer v.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	for i, size := range []*leapmuxv1.BrowserViewport{
+		{Width: 390, Height: 844, DeviceScaleFactor: 1},
+		{Width: 710, Height: 550, DeviceScaleFactor: 2},
+	} {
+		require.NoError(t, s.setViewport(ctx, size))
+		for {
+			select {
+			case f := <-v.Frames():
+				require.NotNil(t, f)
+				v.Ack(FrameSeq(f))
+				patch := f.GetPacket().GetStillPatch()
+				if patch == nil || patch.GetFrameWidth() != size.GetWidth()*int32(size.GetDeviceScaleFactor()) {
+					continue
+				}
+				assert.Equal(t, float64(size.GetWidth()), f.GetDeviceWidth()/f.GetPageScaleFactor(), "width %g scale %g", f.GetDeviceWidth(), f.GetPageScaleFactor())
+				assert.Equal(t, float64(size.GetHeight()), f.GetDeviceHeight()/f.GetPageScaleFactor(), "height %g scale %g", f.GetDeviceHeight(), f.GetPageScaleFactor())
+				require.NoError(t, s.ApplyInput(ctx, "viewer", uint64(i+1), mouseClickBatch(162, 135)))
+				assert.Equal(t, `["email","162,135"]`, evalJSONOn(t, ctx, s, "[document.activeElement.id,document.title]"))
+			case <-ctx.Done():
+				t.Fatal("no settled screenshot at the requested pixel size")
+			}
+			break
+		}
+	}
+}
+
+// A PNG of noise needs three bytes for each pixel, which is more than a still may have.
+func TestAStillOfALargePhotoIsAJPEG(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<title>photo</title><body style="margin:0"><canvas width=2560 height=1600 style="width:1280px;height:800px;display:block"></canvas><script>
+		const g = document.querySelector("canvas").getContext("2d"), d = g.createImageData(2560, 1600), p = new Uint32Array(d.data.buffer)
+		for (let i = 0, x = 1; i < p.length; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; p[i] = x | 0xff000000 }
+		g.putImageData(d, 0, 0)</script>`})
+	s := h.open("tab-photo", srv.URL+"/")
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	require.NoError(t, s.setViewport(ctx, &leapmuxv1.BrowserViewport{Width: 1280, Height: 800, DeviceScaleFactor: 2}))
+	v := s.Watch(ViewSize{Width: 1280, Height: 800, DPR: 2})
+	defer v.Close()
+	v.ApplyUpdate(&leapmuxv1.MediaStreamConfig{EnableStillPatches: true}, nil)
+	for {
+		select {
+		case f := <-v.Frames():
+			require.NotNil(t, f)
+			v.Ack(FrameSeq(f))
+			still := f.GetPacket().GetStillPatch()
+			if still == nil {
+				continue
+			}
+			assert.Equal(t, leapmuxv1.StillImageFormat_STILL_IMAGE_FORMAT_JPEG, still.GetFormat())
+			assert.Equal(t, []byte{0xFF, 0xD8}, still.GetImage()[:2])
+			assert.Less(t, len(still.GetImage()), channelwire.MaxStillPictureBytes)
+			assert.Equal(t, [2]int32{2560, 1600}, [2]int32{still.GetWidth(), still.GetHeight()})
+			return
+		case <-ctx.Done():
+			t.Fatal("no still patch arrived")
+		}
+	}
+}
+
+// Chromium sends the picture of a static page again for each capture, at another scale
+// when the device scale factor is not 1. No such picture starts another capture.
+func TestScreencastOfAStaticPageSendsOnePictureAndOneStillPatch(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<title>static</title><body style="background:#246"><h1>Static page</h1>`})
+	for _, scale := range []float64{1, 1.5, 2, 3} {
+		t.Run(fmt.Sprintf("device scale factor %v", scale), func(t *testing.T) {
+			t.Parallel()
+			s := h.open(fmt.Sprintf("tab-static-page-%v", scale), srv.URL+"/")
+			waitState(t, s, "the loaded page", func(state *leapmuxv1.BrowserState) bool {
+				page := activePage(state)
+				return page != nil && !page.GetLoading() && page.GetTitle() == "static"
+			})
+			require.NoError(t, s.setViewport(t.Context(), &leapmuxv1.BrowserViewport{Width: 800, Height: 600, DeviceScaleFactor: scale}))
+			p := pageOf(t, s, "")
+			// The screencast starts when Chromium shows the page in its new size.
+			require.NoError(t, p.call(t.Context(), runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: composedFramesExpr, AwaitPromise: new(true)}, nil))
+			v := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 2})
+			defer v.Close()
+			v.ApplyUpdate(&leapmuxv1.MediaStreamConfig{EnableStillPatches: true}, nil)
+
+			// collect takes the frames until the page is quiet after a still, and counts the
+			// pictures. A defect captures the page again within twice settlePatchDelay, because
+			// each round starts with the delay of a quiet page.
+			collect := func(round int) int {
+				var pictures []string
+				patches := 0
+				timeout := time.After(integrationTimeout)
+				var quiet <-chan time.Time
+				for {
+					select {
+					case frame := <-v.Frames():
+						if patch := frame.GetPacket().GetStillPatch(); patch != nil {
+							patches++
+							assert.Equal(t, [2]int32{int32(800 * scale), int32(600 * scale)}, [2]int32{patch.GetWidth(), patch.GetHeight()}, "the still has each pixel of the page")
+						} else {
+							video := frame.GetPacket().GetVideo()
+							assert.Equal(t, [2]int32{800, 600}, [2]int32{video.GetEncodedWidth(), video.GetEncodedHeight()}, "round %d: picture %d has the scale of a capture", round, len(pictures))
+							pictures = append(pictures, string(video.GetData()))
+						}
+						if patches > 0 {
+							quiet = time.After(700 * time.Millisecond)
+						}
+						v.Ack(FrameSeq(frame))
+					case <-quiet:
+						assert.LessOrEqual(t, patches, len(pictures), "round %d: each still needs a new picture", round)
+						for i := 1; i < len(pictures); i++ {
+							assert.False(t, pictures[i-1] == pictures[i], "round %d: picture %d repeats the one before it", round, i)
+						}
+						return len(pictures)
+					case <-timeout:
+						t.Fatalf("round %d: no still patch arrived", round)
+					}
+				}
+			}
+			const changes = 4
+			total := collect(0)
+			for round := 1; round <= changes; round++ {
+				forgetStills(s)
+				require.NoError(t, p.call(t.Context(), runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: fmt.Sprintf("void (document.body.style.background = '#24%d')", round)}, nil))
+				total += collect(round)
+			}
+			// The first paint of a page can take two pictures. In about 1 of 180 rounds at a
+			// scale above 1, Chromium also sent a picture of the right size that differs
+			// slightly from the one before, and the page then gets one more still.
+			assert.LessOrEqual(t, total, 1+changes+2, "a page that does not change gets no more pictures")
+		})
+	}
+}
+
+// forgetStills gives the next still patch the delay of a page that was quiet for
+// maxSettlePatchDelay.
+func forgetStills(s *Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settleDelay, s.stillAt = 0, time.Time{}
+}
+
+// stillStarted reports whether a capture for a still patch started after forgetStills.
+func stillStarted(s *Session) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settleDelay > 0 || !s.stillAt.IsZero()
+}
+
+// A capture changes the page for a moment: its scale, or the place of its content when it
+// hides the scrollbars. A click of an agent must reach its target also then.
+func TestClicksOfAnAgentReachTheirTargetDuringCaptures(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	// The button is narrower than the scrollbar, and it is at the right edge.
+	srv := servePages(t, map[string]string{"/": `<!doctype html><title>target</title><body style="margin:0"><div style="height:3000px"></div>
+<button id="b" style="position:absolute;right:0;top:500px;width:10px;height:40px;padding:0">B</button>
+<script>window.hits = []; addEventListener('mousedown', e => hits.push(e.target.id || e.target.localName), true)</script>`})
+	agent := Actor{AgentTabID: "agent-1"}
+	for name, tc := range map[string]struct {
+		rounds int
+		stills bool
+		// during starts what captures the page before each click. It returns a wait for its end.
+		during func(t *testing.T, ctx context.Context, s *Session, round int) (wait func())
+	}{
+		"a still patch": {12, true, func(t *testing.T, ctx context.Context, s *Session, round int) func() {
+			p := pageOf(t, s, "")
+			forgetStills(s)
+			require.NoError(t, p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: fmt.Sprintf("void (document.body.style.background = '#ff%d')", round%10)}, nil))
+			// The still starts when the pointer rests for pointerRestDelay after the last click.
+			time.Sleep(pointerRestDelay + time.Duration(20+round%4*25)*time.Millisecond)
+			return func() {}
+		}},
+		"a full-page screenshot": {8, false, func(t *testing.T, ctx context.Context, s *Session, round int) func() {
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, agent)
+				done <- err
+			}()
+			time.Sleep(time.Duration(round%4) * 20 * time.Millisecond)
+			return func() { require.NoError(t, <-done) }
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+			defer cancel()
+			s := h.open("tab-agent-clicks-"+strings.ReplaceAll(name, " ", "-"), srv.URL+"/")
+			require.NoError(t, s.setViewport(ctx, &leapmuxv1.BrowserViewport{Width: 390, Height: 600, DeviceScaleFactor: 2}))
+			integrationEventually(t, "the page", func() bool {
+				return evalJSONOn(t, ctx, s, "document.readyState === 'complete' && !!window.hits") == "true"
+			})
+			require.NotEqual(t, "390", evalJSONOn(t, ctx, s, "document.documentElement.clientWidth"), "the page has a scrollbar that takes space")
+			var at [2]float64
+			require.NoError(t, json.Unmarshal([]byte(evalJSONOn(t, ctx, s, "(r => [r.x + r.width / 2, r.y + r.height / 2])(document.getElementById('b').getBoundingClientRect())")), &at))
+			v := s.Watch(ViewSize{Width: 390, Height: 600, DPR: 2})
+			defer v.Close()
+			v.ApplyUpdate(&leapmuxv1.MediaStreamConfig{EnableStillPatches: true}, nil)
+			go func() {
+				for frame := range v.Frames() {
+					v.Ack(FrameSeq(frame))
+				}
+			}()
+
+			s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
+			stills := 0
+			for round := range tc.rounds {
+				wait := tc.during(t, ctx, s, round)
+				_, err := s.Act(ctx, agent, clickRequestAt(pointLocator(at[0], at[1])), ActionOptions{})
+				require.NoError(t, err)
+				wait()
+				if stillStarted(s) {
+					stills++
+				}
+			}
+			s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+			var hits []string
+			require.NoError(t, json.Unmarshal([]byte(evalJSONOn(t, ctx, s, "window.hits")), &hits))
+			assert.Equal(t, slices.Repeat([]string{"b"}, tc.rounds), hits, "each click reaches the button")
+			if tc.stills {
+				assert.GreaterOrEqual(t, stills, tc.rounds/2, "a still started before most clicks")
+			}
+		})
 	}
 }

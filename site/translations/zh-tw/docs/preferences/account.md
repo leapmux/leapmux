@@ -3,7 +3,7 @@ title: "帳號與已連結的應用程式"
 description: "登入 LeapMux、新增密碼金鑰、變更密碼或電子郵件地址、復原無法登入的帳號，以及控制哪些應用程式可以使用您的帳號。"
 type: docs
 weight: 3
-source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
+source_blob: 19cfcc20e5358b8b34166ac7357fdad7e74dd366
 ---
 
 本頁說明如何登入、如何保護與復原您的帳號，以及如何控制可以使用該帳號的應用程式。
@@ -131,6 +131,8 @@ Hub 是連接您的瀏覽器與機器的伺服器。
 | `automation:write` | 建立與變更[自動化](/docs/automations/)，這些自動化之後會啟動代理程式並執行命令，即使應用程式未連線也是如此。包含 `automation:read` 與 `worker:exec`。 |
 | `file:write` | 建立與取代檔案。包含 `file:read`。 |
 | `browser:write` | 在您的瀏覽器分頁中執行動作，並取得其控制權。 |
+| `computer:write` | 在已選擇啟用 [Computer Use](/docs/workspace/computer/) 的 Worker 上點擊、輸入文字並控制應用程式。 |
+| `computer:admin` | 在各 Worker 本機選擇啟用的限制內，變更 Computer Use 設定。 |
 | `tunnel:open` | 存取您機器所在網路中的任何服務。 |
 
 具有 `account:write` 的應用程式可以變更您的個人資料與帳號設定。這類應用程式也可以變更您的密碼，但只有在您於瀏覽器中確認時才可以。請參閱[應用程式絕對無法執行的操作](/docs/security/authentication/#what-an-app-can-never-do)。

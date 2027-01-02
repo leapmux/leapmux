@@ -365,9 +365,14 @@ export function useTabCreation(options: UseTabCreationOptions) {
     }
   }
 
-  function selectionUnchanged(before: TabSelectionSnapshot | undefined, current: TabSelectionSnapshot): boolean {
+  function selectionUnchanged(before: TabSelectionSnapshot | undefined, current: TabSelectionSnapshot, createdKey?: string): boolean {
     // Recording a visible fallback fills the stored pointer without changing the visible selection.
-    return before !== undefined && (before.storedKey === current.storedKey || (current.storedKey === before.effectiveKey && current.effectiveKey === before.effectiveKey))
+    // An empty destination tile can also record the tab this attempt just published before the Worker replies.
+    return before !== undefined && (
+      before.storedKey === current.storedKey
+      || (current.storedKey === before.effectiveKey && current.effectiveKey === before.effectiveKey)
+      || (createdKey !== undefined && !before.storedKey && before.effectiveKey === null && current.storedKey === createdKey && current.effectiveKey === createdKey)
+    )
   }
 
   function effectiveFocusedTile(workspaceId: string): string | null {
@@ -537,6 +542,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
     const tileId = attempt.creation.placement?.destination.case === 'tileId'
       ? attempt.creation.placement.destination.value
       : undefined
+    const createdKey = tabKey({ type: attempt.operation.type, id: attempt.creation.tabId })
     return navigationRevision === frame.navigationRevision
       && (frame.interactionRevision === undefined || options.interactionRevision?.() === frame.interactionRevision)
       && options.activeWorkspaceId() === frame.activeWorkspace
@@ -545,7 +551,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       && (!frame.focusedTile || selectionUnchanged(frame.selectedFocusedTab, tileSelection(frame.focusedTile)))
       && effectiveFocusedTile(workspaceId) === observer.destinationFocus
       && selectionUnchanged(observer.selectedDestinationTab, workspaceSelection(workspaceId))
-      && (!tileId || selectionUnchanged(observer.selectedPlacementTab, tileSelection(tileId)))
+      && (!tileId || selectionUnchanged(observer.selectedPlacementTab, tileSelection(tileId), createdKey))
   }
 
   function focusAfterCompletion(observer: CreationObserver, tab: Tab) {

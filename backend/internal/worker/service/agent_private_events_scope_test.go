@@ -445,6 +445,41 @@ func TestPrivateEventVisible_TheAutomations(t *testing.T) {
 	assert.False(t, privateDomainAllowed(other, automationsDomain))
 }
 
+// An app gets the levels of the tabs that it can read, and the outcomes of the closes
+// that it can request, with only the scope of that kind of tab.
+func TestEveryTabKindOpensTheEventDomainsOfItsScope(t *testing.T) {
+	t.Parallel()
+	callerWith := func(scope leapmuxv1.Scope) channel.Caller {
+		return channel.NewCaller(userid.MustNew("u1"), authscope.MustNew(scope))
+	}
+	for ordinal := range leapmuxv1.TabType_name {
+		tabType := leapmuxv1.TabType(ordinal)
+		readScope, governed := tabTypeReadScope(tabType)
+		if !governed {
+			continue
+		}
+		reader := callerWith(readScope)
+		assert.True(t, privateDomainAllowed(reader, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_STATUSES), tabType)
+		assert.True(t, privateDomainAllowed(reader, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_NOTIFICATIONS), tabType)
+		if isPayloadTabType(tabType) {
+			assert.True(t, privateDomainAllowed(reader, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS), tabType)
+		}
+		assert.True(t, privateDomainAllowed(callerWith(authscope.TabCloseScope(tabType)), leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES), tabType)
+	}
+	for scope, domains := range map[leapmuxv1.Scope][]leapmuxv1.WorkerStateDomain{
+		leapmuxv1.Scope_SCOPE_TERMINAL_READ: {leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES},
+		leapmuxv1.Scope_SCOPE_COMPUTER_READ: {leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES},
+		leapmuxv1.Scope_SCOPE_WORKER_READ: {
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_STATUSES,
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_NOTIFICATIONS, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES,
+		},
+	} {
+		for _, domain := range domains {
+			assert.False(t, privateDomainAllowed(callerWith(scope), domain), "%v %v", scope, domain)
+		}
+	}
+}
+
 func TestPrivateEventVisibleRefusesAnEventWithoutAKind(t *testing.T) {
 	t.Parallel()
 

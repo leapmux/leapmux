@@ -376,7 +376,8 @@ func planBrowserStep(group *cobra.Command, line browserScriptLine, inherited []b
 	}
 	leaf, rest, err := group.Find(line.words)
 	if err != nil || leaf == group || !leaf.Runnable() {
-		return nil, false, fail("%q is not a browser command; give its full name", strings.Join(line.words, " ")).
+		// The line can hold secret text, so the error does not repeat it.
+		return nil, false, fail("the line does not start with a browser command; give its full name").
 			WithHint(`list the browser commands with "leapmux browser --help"`)
 	}
 	if leaf.Parent() == group && leaf.Name() == "run" {
@@ -384,7 +385,7 @@ func planBrowserStep(group *cobra.Command, line browserScriptLine, inherited []b
 	}
 	defer resetParsedFlags(leaf.Flags())
 	if err := leaf.ParseFlags(rest); err != nil {
-		return nil, false, fail("%v", err).
+		return nil, false, fail("%s", cli.FlagErrorMessage(leaf, err)).
 			WithHint("put output flags such as --json on run, not on a line")
 	}
 	if quiet && cli.IsQuietUnsupported(leaf) {

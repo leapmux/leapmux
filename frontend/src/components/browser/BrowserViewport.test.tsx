@@ -2,19 +2,26 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { BrowserFrameDelivery } from './browserStream'
 import type { BrowserViewportGeometry, BrowserViewportProps } from './BrowserViewport'
-import type { BrowserFrame, BrowserInputEvent } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserInputEvent, BrowserMediaFrame } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { MediaDecoderFeedback, MediaStreamDecoder } from '~/lib/media/offscreenDecoderHost'
 import type { BrowserFrameInfo } from '~/stores/browser.store'
 import type { StubCanvasContext, StubImageBitmap } from '~/test-support/browserCanvas'
-import { create } from '@bufbuild/protobuf'
+import type { FakeMediaRuntimeOptions, OffscreenDecoderFixture } from '~/test-support/mediaMocks'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, mergeProps } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BrowserFrameSchema, BrowserKeyAction, BrowserMouseAction } from '~/generated/proto/leapmux/v1/browser_pb'
+import { BrowserKeyAction, BrowserMediaFrameSchema, BrowserMouseAction } from '~/generated/proto/leapmux/v1/browser_pb'
+import { MediaCodec, MediaPacketSchema } from '~/generated/proto/leapmux/v1/media_pb'
 import * as platform from '~/lib/shortcuts/platform'
+import { browserFrameSeq } from '~/stores/browser.store'
 import { deferred, flush, settle } from '~/test-support/async'
 import { installBrowserCanvasStubs } from '~/test-support/browserCanvas'
+import { ANNEX_B_START_CODE, inProcessDecoderClientModule, installOffscreenDecoder } from '~/test-support/mediaMocks'
 import { CDP_MODIFIER } from './browserInputEvents'
 import { BrowserViewport } from './BrowserViewport'
+
+vi.mock('~/lib/media/mediaDecoderClient', async importOriginal => inProcessDecoderClientModule(await importOriginal()))
 
 /** The bitmaps that `createImageBitmap` handed out, so a test can see each one closed. */
 let bitmaps: StubImageBitmap[]
@@ -42,11 +49,20 @@ afterEach(() => {
 })
 
 /** A 1280x800 page frame: drawn at 640x400, from y=200, in the 640x800 pane. */
-function frame(seq: bigint, overrides: MessageInitShape<typeof BrowserFrameSchema> = {}): BrowserFrame {
-  return create(BrowserFrameSchema, {
-    seq,
+function frame(seq: bigint, overrides: MessageInitShape<typeof BrowserMediaFrameSchema> = {}): BrowserMediaFrame {
+  return create(BrowserMediaFrameSchema, {
     pageId: 'p1',
-    jpeg: new Uint8Array([0xFF, 0xD8, 0xFF]),
+    packet: create(MediaPacketSchema, {
+      packet: {
+        case: 'video',
+        value: {
+          seq,
+          codec: MediaCodec.JPEG,
+          keyframe: true,
+          data: new Uint8Array([0xFF, 0xD8, 0xFF]),
+        },
+      },
+    }),
     deviceWidth: 1280,
     deviceHeight: 800,
     pageScaleFactor: 1,
@@ -55,9 +71,10 @@ function frame(seq: bigint, overrides: MessageInitShape<typeof BrowserFrameSchem
 }
 
 const activeAttempt = () => true
-function deliver(frame: BrowserFrame, attemptId = 1): BrowserFrameDelivery {
+function deliver(frame: BrowserMediaFrame, attemptId = 1): BrowserFrameDelivery {
   return {
     frame,
+    seq: browserFrameSeq(frame),
     attemptId,
     isCurrent: activeAttempt,
     acknowledge: vi.fn(),
@@ -95,7 +112,7 @@ function renderViewport(overrides: Partial<BrowserViewportProps> = {}) {
     inputs,
     viewport,
     result,
-    draw: (f: BrowserFrame) => {
+    draw: (f: BrowserMediaFrame) => {
       if (!draw)
         throw new Error('the viewport took no draw function')
       draw(deliver(f))
@@ -158,6 +175,335 @@ function mouseEvents(inputs: BrowserInputEvent[]) {
 }
 
 describe('BrowserViewport', () => {
+  describe('with a decoder worker', () => {
+    let decoder: OffscreenDecoderFixture | undefined
+    const ports: MessagePort[] = []
+
+    afterEach(() => {
+      for (const port of ports.splice(0))
+        port.close()
+      decoder?.restore()
+      decoder = undefined
+    })
+
+    function renderOffscreen(options: FakeMediaRuntimeOptions = {}, overrides: Partial<BrowserViewportProps> = {}) {
+      const fixture = installOffscreenDecoder(options)
+      decoder = fixture
+      let handOver: ((delivery: BrowserFrameDelivery) => void) | undefined
+      let streamDecoder: MediaStreamDecoder | undefined
+      const onMediaFeedback = vi.fn<(feedback: MediaDecoderFeedback) => void>()
+      const onDecoderRestart = vi.fn()
+      const rendered = renderViewport(mergeProps({
+        frameRef: (fn: typeof handOver) => { handOver = fn },
+        mediaDecoderRef: (fn: MediaStreamDecoder | undefined) => { streamDecoder = fn },
+        onMediaFeedback,
+        onDecoderRestart,
+      }, overrides))
+      /** The media port of a stream, whose first half the session worker holds. */
+      const openStream = (attemptId: number) => {
+        const port = streamDecoder?.openPort(attemptId)
+        if (port === undefined)
+          throw new Error('the viewport gave no media port')
+        ports.push(port)
+        return port
+      }
+      const video = (seq: bigint, fields: { codec?: MediaCodec, keyframe?: boolean, width?: number, height?: number } = {}) => ({
+        seq,
+        codec: fields.codec ?? MediaCodec.JPEG,
+        keyframe: fields.keyframe ?? true,
+        encodedWidth: fields.width ?? 1280,
+        encodedHeight: fields.height ?? 800,
+      })
+      /** The image goes to the worker over the media port. */
+      const postImage = (port: MessagePort, attemptId: number, ...frame: Parameters<typeof video>) => {
+        const packet = create(MediaPacketSchema, {
+          packet: { case: 'video', value: { ...video(...frame), data: Uint8Array.of(...ANNEX_B_START_CODE, 0x65) } },
+        })
+        port.postMessage({ type: 'packet', streamEpoch: attemptId, packetBytes: toBinary(MediaPacketSchema, packet) })
+      }
+      /** The rest of the frame goes to the page over the stream. */
+      const postMetadata = (attemptId: number, overrides: MessageInitShape<typeof BrowserMediaFrameSchema>, ...fields: Parameters<typeof video>) => {
+        const delivery = deliver(frame(fields[0], {
+          packet: create(MediaPacketSchema, { packet: { case: 'video', value: video(...fields) } }),
+          ...overrides,
+        }), attemptId)
+        handOver!(delivery)
+        return delivery
+      }
+      return {
+        ...rendered,
+        ...fixture,
+        canvasElement: () => rendered.viewport.querySelector('canvas')!,
+        decoder: () => streamDecoder!,
+        openStream,
+        postImage,
+        postMetadata,
+        onMediaFeedback,
+        onDecoderRestart,
+      }
+    }
+
+    const press = (viewport: HTMLElement) =>
+      fireEvent.pointerDown(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+
+    it('acknowledges a frame when the worker takes it, and not when its metadata arrives', async () => {
+      const { media, openStream, postImage, postMetadata, onMediaFeedback, canvases } = renderOffscreen({ deferBitmaps: true })
+      const port = openStream(1)
+      const delivery = postMetadata(1, {}, 1n)
+      postImage(port, 1, 1n)
+      await vi.waitFor(() => expect(media.imageDecodes).toBe(1))
+      expect(delivery.acknowledge).not.toHaveBeenCalled()
+      expect(onMediaFeedback).not.toHaveBeenCalled()
+
+      media.flushPendingBitmaps()
+      await vi.waitFor(() => expect(onMediaFeedback).toHaveBeenCalledExactlyOnceWith({
+        streamEpoch: 1,
+        lastDecodedSeq: 1n,
+        decodeQueueDepth: 0,
+        requestKeyframe: false,
+      }))
+      expect(delivery.acknowledge).not.toHaveBeenCalled()
+      expect(canvases[0]!.ctx.drawCalls).toHaveLength(1)
+      media.assertAllClosed()
+    })
+
+    it('recovers from a decoding failure on the open stream, and gives up a codec that fails again', async () => {
+      const { decoder: streamDecoder, openStream, postImage, onMediaFeedback, onDecoderRestart } = renderOffscreen({
+        failsCodec: codec => codec.startsWith('avc1'),
+      })
+      const port = openStream(1)
+      const requests = () => onMediaFeedback.mock.calls.filter(([feedback]) => feedback.requestKeyframe)
+      postImage(port, 1, 1n, { codec: MediaCodec.H264 })
+      postImage(port, 1, 2n, { codec: MediaCodec.H264, keyframe: false })
+      await vi.waitFor(() => expect(requests()).toHaveLength(1))
+      expect(streamDecoder().acceptsCodec(MediaCodec.H264)).toBe(true)
+
+      postImage(port, 1, 3n, { codec: MediaCodec.H264 })
+      await vi.waitFor(() => expect(requests()).toHaveLength(2))
+      expect(streamDecoder().acceptsCodec(MediaCodec.H264)).toBe(false)
+      expect(onDecoderRestart).not.toHaveBeenCalled()
+    })
+
+    it('states a frame and unlocks the input only when the worker drew it', async () => {
+      const [streamPaused, setStreamPaused] = createSignal(false)
+      const { media, viewport, inputs, props, openStream, postImage, postMetadata } = renderOffscreen({ deferBitmaps: true }, {
+        get streamPaused() {
+          return streamPaused()
+        },
+      })
+      const port = openStream(1)
+      postMetadata(1, {}, 1n)
+      postImage(port, 1, 1n)
+      await vi.waitFor(() => expect(media.imageDecodes).toBe(1))
+      media.flushPendingBitmaps()
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+
+      setStreamPaused(true)
+      setStreamPaused(false)
+      postMetadata(1, {}, 2n)
+      postImage(port, 1, 2n)
+      await vi.waitFor(() => expect(media.imageDecodes).toBe(2))
+      press(viewport)
+      expect(inputs).toEqual([])
+      expect(viewport).toHaveAttribute('data-frame-seq', '1')
+
+      media.flushPendingBitmaps()
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '2'))
+      press(viewport)
+      expect(mouseEvents(inputs)).toHaveLength(1)
+      expect(vi.mocked(props.onFrameDone!).mock.calls.map(([info, painted]) => [info.seq, painted])).toEqual([[1n, true], [2n, true]])
+    })
+
+    it('keeps the input locked for a frame that was on its way before the pause', async () => {
+      const [streamPaused, setStreamPaused] = createSignal(false)
+      const { media, viewport, inputs, openStream, postImage, postMetadata } = renderOffscreen({ deferBitmaps: true }, {
+        get streamPaused() {
+          return streamPaused()
+        },
+      })
+      const port = openStream(1)
+      postMetadata(1, {}, 1n)
+      postImage(port, 1, 1n)
+      await vi.waitFor(() => expect(media.imageDecodes).toBe(1))
+      setStreamPaused(true)
+      setStreamPaused(false)
+      media.flushPendingBitmaps()
+      // The canvas shows the frame, so its place and its number must match.
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+      press(viewport)
+      expect(inputs).toEqual([])
+    })
+
+    it('maps the input with the frame on the canvas while a decoder holds newer ones', async () => {
+      const { viewport, inputs, openStream, postImage, postMetadata } = renderOffscreen({ heldOutputs: 1 })
+      const port = openStream(1)
+      for (const [seq, scrollOffsetX] of [[1n, 0], [2n, 500]] as const) {
+        postMetadata(1, { scrollOffsetX, offsetTop: Number(seq) * 10 }, seq, { codec: MediaCodec.H264, keyframe: seq === 1n })
+        postImage(port, 1, seq, { codec: MediaCodec.H264, keyframe: seq === 1n })
+      }
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+      await settle()
+      press(viewport)
+      const held = mouseEvents(inputs).at(-1)!
+
+      postMetadata(1, { offsetTop: 30 }, 3n, { codec: MediaCodec.H264, keyframe: false })
+      postImage(port, 1, 3n, { codec: MediaCodec.H264, keyframe: false })
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '2'))
+      press(viewport)
+      // The page is 10 px lower in frame 2, so the same place is a higher point.
+      expect(mouseEvents(inputs).at(-1)!.y).toBe(held.y - 10)
+    })
+
+    it('states a frame that the worker drew before its metadata arrived', async () => {
+      const { viewport, openStream, postImage, postMetadata, onMediaFeedback } = renderOffscreen()
+      const port = openStream(1)
+      postImage(port, 1, 1n)
+      await vi.waitFor(() => expect(onMediaFeedback).toHaveBeenCalled())
+      expect(viewport).not.toHaveAttribute('data-frame-seq')
+      postMetadata(1, {}, 1n)
+      expect(viewport).toHaveAttribute('data-frame-seq', '1')
+      expect(viewport).toHaveAttribute('data-frame-aspect', '1.6')
+    })
+
+    it('reports a frame that a newer one replaced as not painted', async () => {
+      const { media, viewport, props, openStream, postImage, postMetadata } = renderOffscreen({ deferBitmaps: true })
+      const port = openStream(1)
+      for (const seq of [1n, 2n, 3n]) {
+        postMetadata(1, {}, seq)
+        postImage(port, 1, seq)
+      }
+      await vi.waitFor(() => expect(media.imageDecodes).toBe(1))
+      media.flushPendingBitmaps()
+      await vi.waitFor(() => expect(media.imageDecodes).toBe(2))
+      media.flushPendingBitmaps()
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '3'))
+      expect(vi.mocked(props.onFrameDone!).mock.calls.map(([info, painted]) => [info.seq, painted])).toEqual([[1n, true], [2n, false], [3n, true]])
+    })
+
+    it('keeps the picture of a pane that passes through 0x0', async () => {
+      FakeResizeObserver.instances = []
+      vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+      const { viewport, canvases, canvasElement, inputs, openStream, postImage, postMetadata } = renderOffscreen()
+      const port = openStream(1)
+      postMetadata(1, {}, 1n)
+      postImage(port, 1, 1n)
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+
+      paneAt(0, 0)
+      FakeResizeObserver.instances[0]!.fire()
+      await settle()
+      expect(viewport).not.toHaveAttribute('data-frame-seq')
+      expect(canvasElement()).toHaveStyle({ visibility: 'hidden' })
+      press(viewport)
+      expect(mouseEvents(inputs)).toEqual([])
+
+      paneAt(640, 800)
+      FakeResizeObserver.instances[0]!.fire()
+      await settle()
+      expect(viewport).toHaveAttribute('data-frame-seq', '1')
+      expect(canvasElement()).toHaveStyle({ width: '640px', height: '400px', top: '200px' })
+      expect(canvasElement().style.visibility).toBe('')
+      expect(canvases[0]!.ctx.showsPicture).toBe(true)
+      expect(canvases[0]!.ctx.clearCalls).toEqual([])
+    })
+
+    it('returns the credit of each frame while the pane has no size', async () => {
+      paneAt(0, 0)
+      const { media, openStream, postImage, postMetadata, onMediaFeedback } = renderOffscreen({ deferBitmaps: true })
+      const port = openStream(1)
+      for (const seq of [1n, 2n]) {
+        postMetadata(1, {}, seq)
+        postImage(port, 1, seq)
+      }
+      for (const decodes of [1, 2]) {
+        await vi.waitFor(() => expect(media.imageDecodes).toBe(decodes))
+        media.flushPendingBitmaps()
+      }
+      await vi.waitFor(() => expect(onMediaFeedback).toHaveBeenLastCalledWith(expect.objectContaining({ lastDecodedSeq: 2n })))
+    })
+
+    it('keeps the preview when the stream ends, and clears it when the preview key changes', async () => {
+      const [previewKey, setPreviewKey] = createSignal('session-1')
+      const { viewport, canvases, openStream, postImage, postMetadata } = renderOffscreen({}, {
+        get previewKey() {
+          return previewKey()
+        },
+      })
+      const port = openStream(1)
+      postMetadata(1, {}, 1n)
+      postImage(port, 1, 1n)
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+
+      // The session worker posts this at the end of each stream.
+      port.postMessage({ type: 'clearFrame', minStreamEpoch: 2 })
+      await settle()
+      await settle()
+      expect(canvases[0]!.ctx.showsPicture).toBe(true)
+      expect(viewport).toHaveAttribute('data-frame-seq', '1')
+
+      setPreviewKey('session-2')
+      await vi.waitFor(() => expect(canvases[0]!.ctx.showsPicture).toBe(false))
+      expect(viewport).not.toHaveAttribute('data-frame-seq')
+    })
+
+    it('states no frame that the worker drew just before a clear', async () => {
+      const [previewKey, setPreviewKey] = createSignal('session-1')
+      const { viewport, canvases, openStream, postImage, postMetadata } = renderOffscreen({}, {
+        get previewKey() {
+          return previewKey()
+        },
+      })
+      const port = openStream(1)
+      const { ctx } = canvases[0]!
+      const drawImage = ctx.drawImage.bind(ctx)
+      // The preview changes while the report of the picture is on its way.
+      vi.spyOn(ctx, 'drawImage').mockImplementation((...args) => {
+        drawImage(...args)
+        queueMicrotask(() => setPreviewKey('session-2'))
+      })
+      postMetadata(1, {}, 1n)
+      postImage(port, 1, 1n)
+      await vi.waitFor(() => expect(ctx.clearCalls).toHaveLength(1))
+      await settle()
+      expect(canvases[0]!.ctx.showsPicture).toBe(false)
+      expect(viewport).not.toHaveAttribute('data-frame-seq')
+    })
+
+    it('mounts a new canvas and asks for the stream again when the worker fails', async () => {
+      const { viewport, worker, canvases, canvasElement, openStream, postImage, postMetadata, onDecoderRestart } = renderOffscreen()
+      const port = openStream(1)
+      postMetadata(1, {}, 1n)
+      postImage(port, 1, 1n)
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+      const failed = canvasElement()
+
+      worker.simulateCrash('The GPU process ended.')
+      expect(onDecoderRestart).toHaveBeenCalledOnce()
+      expect(canvasElement()).not.toBe(failed)
+      expect(viewport).not.toHaveAttribute('data-frame-seq')
+
+      const next = openStream(2)
+      postMetadata(2, {}, 1n)
+      postImage(next, 2, 1n)
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+      expect(canvases).toHaveLength(2)
+    })
+
+    it('draws the frames on the page after the worker fails to start 3 times', async () => {
+      const { worker, viewport, decoder: streamDecoder, openStream, postMetadata, onDecoderRestart } = renderOffscreen()
+      for (const attemptId of [1, 2, 3]) {
+        openStream(attemptId)
+        worker.simulateCrash('The worker script did not load.')
+      }
+      expect(onDecoderRestart).toHaveBeenCalledTimes(3)
+      expect(streamDecoder().openPort(4)).toBeUndefined()
+      const delivery = postMetadata(4, { packet: frame(1n).packet! }, 1n)
+      await vi.waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+      expect(delivery.acknowledge).toHaveBeenCalledOnce()
+      expect(context.drawImage).toHaveBeenCalledOnce()
+    })
+  })
+
   it('marks itself for the browserFocused shortcut context', () => {
     const { viewport } = renderViewport()
     expect(viewport).toHaveAttribute('data-browser-viewport')
@@ -215,12 +561,14 @@ describe('BrowserViewport', () => {
     const secondAck = vi.fn()
     pushDelivery!({
       frame: frame(1n),
+      seq: 1n,
       attemptId: 42,
       isCurrent: () => true,
       acknowledge: firstAck,
     })
     pushDelivery!({
       frame: frame(2n),
+      seq: 2n,
       attemptId: 42,
       isCurrent: () => true,
       acknowledge: secondAck,
@@ -277,6 +625,7 @@ describe('BrowserViewport', () => {
     let firstCurrent = true
     pushDelivery!({
       frame: frame(1n),
+      seq: 1n,
       attemptId: 100,
       isCurrent: () => firstCurrent,
       acknowledge: vi.fn(),
@@ -287,6 +636,7 @@ describe('BrowserViewport', () => {
     firstCurrent = false
     pushDelivery!({
       frame: frame(1n),
+      seq: 1n,
       attemptId: 101,
       isCurrent: () => true,
       acknowledge: vi.fn(),
@@ -1567,7 +1917,7 @@ describe('BrowserViewport', () => {
     })
 
     /** A painted viewport whose picker runs while `picking` holds. */
-    async function pickingViewport(painted: BrowserFrame = frame(1n)) {
+    async function pickingViewport(painted: BrowserMediaFrame = frame(1n)) {
       const [picking, setPicking] = createSignal(true)
       const [active, setActive] = createSignal(true)
       const [inputEnabled, setInputEnabled] = createSignal(true)
@@ -1723,10 +2073,7 @@ describe('BrowserViewport', () => {
         height: 800,
         close: vi.fn(),
       } as ImageBitmap)
-      const { viewport } = await pickingViewport(create(BrowserFrameSchema, {
-        seq: 1n,
-        pageId: 'p1',
-        jpeg: new Uint8Array([0xFF, 0xD8, 0xFF]),
+      const { viewport } = await pickingViewport(frame(1n, {
         deviceWidth: 640,
         deviceHeight: 800,
         pageScaleFactor: 1,

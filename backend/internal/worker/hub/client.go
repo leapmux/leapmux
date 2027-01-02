@@ -31,8 +31,9 @@ import (
 
 // Client manages the connection to the Hub.
 type Client struct {
-	connector  leapmuxv1connect.WorkerConnectorServiceClient
-	dialStream func(context.Context, string) (hubStream, error)
+	connector       leapmuxv1connect.WorkerConnectorServiceClient
+	dialStream      func(context.Context, string) (hubStream, error)
+	dialMediaStream func(context.Context, string) (hubMediaStream, error)
 	// Set from the durable registration before the first connection.
 	enrolledHubAuthority   string
 	endpoint               *hubtransport.Endpoint
@@ -108,12 +109,15 @@ type Client struct {
 	// after a usable identity. Set by bootstrap.Wire after it builds the service.
 	TabSyncProvider func(context.Context) (*leapmuxv1.WorkerTabInventory, error)
 
-	mu             sync.Mutex
-	writer         *sendq.Writer[*leapmuxv1.ConnectRequest]
-	connCancel     context.CancelCauseFunc // Ends the current connection with its cause.
-	stopOnce       sync.Once
-	tabSync        *inventoryUpload
-	tabSyncStopped bool
+	mu              sync.Mutex
+	writer          *sendq.Writer[*leapmuxv1.ConnectRequest]
+	connCancel      context.CancelCauseFunc // Ends the current connection with its cause.
+	mediaMu         sync.Mutex
+	mediaWriter     *sendq.Writer[*leapmuxv1.ConnectRequest]
+	mediaConnCancel context.CancelCauseFunc
+	stopOnce        sync.Once
+	tabSync         *inventoryUpload
+	tabSyncStopped  bool
 	// identityReceived is set when the Hub delivers a WorkerIdentity on the
 	// current connection and OnWorkerIdentity reports that the worker holds an
 	// owner. A watchdog (see watchForIdentity) force-closes the stream if none
@@ -180,6 +184,9 @@ func New(endpoint *hubtransport.Endpoint, opts ...ClientOption) *Client {
 	c.dialStream = func(ctx context.Context, token string) (hubStream, error) {
 		return DialWorkerStream(ctx, c.endpoint.WebSocketClient(), c.endpoint.BaseURL(), token)
 	}
+	c.dialMediaStream = func(ctx context.Context, token string) (hubMediaStream, error) {
+		return DialWorkerMediaStream(ctx, c.endpoint.WebSocketClient(), c.endpoint.BaseURL(), token)
+	}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -219,9 +226,13 @@ func (c *Client) Stop() {
 	})
 }
 
-// SetChannelMgr sets the encrypted channel manager for E2EE channel handling.
+// SetChannelMgr sets the encrypted channel manager for E2EE channel handling
+// and wires the dedicated media transport send hooks.
 func (c *Client) SetChannelMgr(mgr *channel.Manager) {
 	c.channelMgr = mgr
+	if mgr != nil {
+		mgr.SetMediaTransport(c.SendMedia, c.TrySendMediaOrReset)
+	}
 }
 
 // Clock returns the clock this client and its terminal manager share, so
@@ -361,29 +372,30 @@ const (
 // together.
 func (c *Client) trySendControl(msg *leapmuxv1.ConnectRequest) controlSendOutcome {
 	w := c.currentWriter()
-	return c.trySendControlOn(w, c.cancelConn, msg)
+	return c.trySendControlOn(hubConnectStreamLabel, w, c.cancelConn, msg)
 }
 
 func (c *Client) trySendControlOn(
+	stream streamLabel,
 	w *sendq.Writer[*leapmuxv1.ConnectRequest],
 	cancel context.CancelCauseFunc,
 	msg *leapmuxv1.ConnectRequest,
 ) controlSendOutcome {
 	if w == nil {
-		slog.Debug("dropped a hub control frame: the connection is gone")
+		slog.Debug("dropped a control frame: the connection is gone", "stream", stream)
 		return controlConnectionEnding
 	}
 	if w.TryEnqueueControl(msg) {
 		return controlQueued
 	}
 	if w.IsClosed() {
-		slog.Debug("dropped a hub control frame: the connection is ending")
+		slog.Debug("dropped a control frame: the connection is ending", "stream", stream)
 		return controlConnectionEnding
 	}
 	// The only place a saturated control reserve turns into a reconnect
 	// without any other trace. Logged because the disconnect it causes
 	// would otherwise look spontaneous from the outside.
-	slog.Warn("hub connect stream control queue saturated; resetting connection")
+	slog.Warn(string(stream) + " control queue saturated; resetting connection")
 	if cancel != nil {
 		cancel(errControlQueueSaturated)
 	}
@@ -474,25 +486,9 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 		}
 	}
 	silenceTimer := c.clock.NewTimer(hubSilenceTimeout, hubSilenceTimerTag)
-	go c.watchHubSilence(connCtx, silenceTimer, stream.PingReceived(), cancelCause)
+	go watchHubSilence(connCtx, silenceTimer, hubSilenceTimerTag, stream.PingReceived(), cancelCause)
 
-	writer := sendq.New(connCtx, sendq.Config[*leapmuxv1.ConnectRequest]{
-		Write: func(_ context.Context, m *leapmuxv1.ConnectRequest) error {
-			return stream.Send(context.Background(), m)
-		},
-		Size: func(m *leapmuxv1.ConnectRequest) int {
-			return proto.Size(m)
-		},
-		MaxBytes:       sendq.DefaultMaxBytes,
-		ControlReserve: sendq.DefaultControlReserve,
-		FrameOverhead:  sendq.DefaultFrameOverhead,
-		WriteTimeout:   sendq.DefaultWriteTimeout,
-		OnGiveUp:       c.connectWriterGiveUpHook(cancelCause),
-		OnDiscard: func(frames int, bytes int64) {
-			slog.Debug("hub connect stream discarded queued frames",
-				"frames", frames, "bytes", bytes)
-		},
-	})
+	writer := c.newStreamWriter(connCtx, stream, hubConnectStreamLabel, cancelCause)
 
 	c.mu.Lock()
 	c.writer = writer
@@ -501,7 +497,7 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 	var openExecutor *channelOpenExecutor
 	if c.channelMgr != nil {
 		openExecutor = newChannelOpenExecutor(connCtx, c.channelMgr, func(msg *leapmuxv1.ConnectRequest) controlSendOutcome {
-			return c.trySendControlOn(writer, cancelCause, msg)
+			return c.trySendControlOn(hubConnectStreamLabel, writer, cancelCause, msg)
 		})
 		defer openExecutor.stop()
 	}
@@ -534,7 +530,13 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 	go c.watchForIdentity(connCtx, cancelCause)
 
 	var upload *inventoryUpload
+	mediaCtx, mediaCancel := context.WithCancel(connCtx)
+	var mediaDone chan struct{}
 	defer func() {
+		mediaCancel()
+		if mediaDone != nil {
+			<-mediaDone
+		}
 		// Release a producer parked on queue admission before joining it.
 		if upload != nil {
 			upload.stop()
@@ -546,6 +548,8 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 		c.mu.Unlock()
 	}()
 	inventoryStarted := false
+	mediaStarted := false
+	workerStopping := func() bool { return ctx.Err() != nil }
 
 	// Main receive loop.
 	for {
@@ -555,9 +559,22 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 		}
 
 		c.handleStreamMessage(msg, openExecutor)
-		if msg.GetWorkerIdentity() != nil && c.identityReceived.Load() && !inventoryStarted {
-			inventoryStarted = true
-			upload = c.startTabSync(connCtx, writer)
+		if identity := msg.GetWorkerIdentity(); identity != nil && c.identityReceived.Load() {
+			if !inventoryStarted {
+				inventoryStarted = true
+				upload = c.startTabSync(connCtx, writer)
+			}
+			// Dial /ws/worker-media once per active worker_conn_id. Repeated
+			// WorkerIdentity redeliveries on account rename keep the same
+			// worker_conn_id and must not spawn duplicate media loops.
+			if connID := identity.GetWorkerConnId(); connID != 0 && !mediaStarted {
+				mediaStarted = true
+				mediaDone = make(chan struct{})
+				go func() {
+					defer close(mediaDone)
+					c.runMediaStreamLoop(mediaCtx, workerStopping, authToken, connID)
+				}()
+			}
 		}
 	}
 }
@@ -836,19 +853,54 @@ func writerGiveUpCancelsConnection(reason sendq.GiveUpReason, err error) bool {
 	return reason != sendq.GiveUpWriteError || (!errors.Is(err, net.ErrClosed) && !errors.Is(err, context.Canceled))
 }
 
-// connectWriterGiveUpHook builds the connect writer's OnGiveUp hook. It is a
+// streamLabel identifies one of the two streams to the Hub in a log message.
+type streamLabel string
+
+const (
+	hubConnectStreamLabel streamLabel = "hub connect stream"
+	hubMediaStreamLabel   streamLabel = "hub media stream"
+)
+
+// writerGiveUpHook builds the OnGiveUp hook for the writer of one stream. It is a
 // method so a test can drive the production hook.
-func (c *Client) connectWriterGiveUpHook(connCancel context.CancelCauseFunc) func(sendq.GiveUpReason, error) {
+func (c *Client) writerGiveUpHook(stream streamLabel, connCancel context.CancelCauseFunc) func(sendq.GiveUpReason, error) {
 	return func(reason sendq.GiveUpReason, err error) {
 		if !writerGiveUpCancelsConnection(reason, err) {
-			slog.Debug("hub connect stream writer gave up because the hub ended the stream; the receive loop reports why",
+			slog.Debug(string(stream)+" writer gave up because the hub ended the stream; the receive loop reports why",
 				"reason", reason.Label(), "error", err)
 			return
 		}
-		slog.Warn("hub connect stream writer gave up; reconnecting",
+		slog.Warn(string(stream)+" writer gave up; reconnecting",
 			"reason", reason.Label(), "error", err)
 		connCancel(fmt.Errorf("outbound queue gave up (%s): %w", reason.Label(), err))
 	}
+}
+
+// newStreamWriter starts the queue that writes one stream. It ends with ctx, and cancel
+// ends the connection of the stream when a write fails.
+func (c *Client) newStreamWriter(
+	ctx context.Context,
+	stream hubStream,
+	label streamLabel,
+	cancel context.CancelCauseFunc,
+) *sendq.Writer[*leapmuxv1.ConnectRequest] {
+	return sendq.New(ctx, sendq.Config[*leapmuxv1.ConnectRequest]{
+		Write: func(_ context.Context, m *leapmuxv1.ConnectRequest) error {
+			return stream.Send(context.Background(), m)
+		},
+		Size: func(m *leapmuxv1.ConnectRequest) int {
+			return proto.Size(m)
+		},
+		MaxBytes:       sendq.DefaultMaxBytes,
+		ControlReserve: sendq.DefaultControlReserve,
+		FrameOverhead:  sendq.DefaultFrameOverhead,
+		WriteTimeout:   sendq.DefaultWriteTimeout,
+		OnGiveUp:       c.writerGiveUpHook(label, cancel),
+		OnDiscard: func(frames int, bytes int64) {
+			slog.Debug(string(label)+" discarded queued frames",
+				"frames", frames, "bytes", bytes)
+		},
+	})
 }
 
 // hubStream is the stream seam used by deterministic tests of teardown races.
@@ -870,14 +922,16 @@ var (
 	errControlQueueSaturated = errors.New("hub control queue saturated")
 )
 
-func (c *Client) watchHubSilence(ctx context.Context, timer *quartz.Timer, pings <-chan struct{}, cancel context.CancelCauseFunc) {
-	defer timer.Stop(hubSilenceTimerTag)
+// watchHubSilence ends one stream when the Hub sends no ping on it for
+// hubSilenceTimeout. tag identifies the timer of that stream.
+func watchHubSilence(ctx context.Context, timer *quartz.Timer, tag string, pings <-chan struct{}, cancel context.CancelCauseFunc) {
+	defer timer.Stop(tag)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-pings:
-			timer.Reset(hubSilenceTimeout, hubSilenceTimerTag)
+			timer.Reset(hubSilenceTimeout, tag)
 		case <-timer.C:
 			cancel(errHubStoppedPinging)
 			return

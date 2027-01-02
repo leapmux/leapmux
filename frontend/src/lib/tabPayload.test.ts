@@ -2,7 +2,8 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { ArtifactAddressSchema, ArtifactGroupAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { ArtifactGroupTabDetailsSchema, ArtifactTabDetailsSchema, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
+import { ArtifactGroupTabDetailsSchema, ArtifactTabDetailsSchema, ComputerTabDetailsSchema, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import {
   artifactGroupTabPayload,
   artifactLibraryTabPayload,
@@ -68,7 +69,7 @@ describe('tabPayloadView', () => {
     expect(tabPayloadTypeForView(view!)).toBe(TabType.ARTIFACT_GROUP)
 
     const details = create(ArtifactGroupTabDetailsSchema, { title: 'Checkout', itemCount: 6, originAgentId: 'agent-1' })
-    expect(tabPayloadView(payload, undefined, details)).toEqual({ kind: 'artifactGroup', workingDir: '', address, details })
+    expect(tabPayloadView(payload, { artifactGroupDetails: details })).toEqual({ kind: 'artifactGroup', workingDir: '', address, details })
     for (const incomplete of [
       create(ArtifactGroupAddressSchema, { ref: { groupId: 'g1' } }),
       create(ArtifactGroupAddressSchema, { ref: { groupId: 'g1' }, source: { reference: { case: 'library', value: false } } }),
@@ -94,7 +95,7 @@ describe('tabPayloadView', () => {
 
     // The Worker describes the revision beside the payload.
     const details = create(ArtifactTabDetailsSchema, { title: 'Rollout plan', ordinal: 2n, originAgentId: 'agent-1' })
-    expect(tabPayloadView(artifactPayload, details)).toEqual({
+    expect(tabPayloadView(artifactPayload, { artifactDetails: details })).toEqual({
       kind: 'artifact',
       workingDir: '',
       address,
@@ -176,6 +177,16 @@ describe('tabPayloadView', () => {
     })
     expect(tabPayloadView(payload)).toMatchObject({ kind: 'browser', ownerTabId: 'agent-7' })
   })
+
+  it('takes the title of a Computer tab from what the Worker sends beside the payload', () => {
+    const payload = create(TabPayloadSchema, {
+      kind: { case: 'computer', value: { workerId: 'w-1', mode: ComputerSessionMode.VIRTUAL, place: 'Virtual', boundAgentId: 'agent-1' } },
+    })
+    const view = { kind: 'computer', workingDir: '', workerId: 'w-1', mode: ComputerSessionMode.VIRTUAL, displayId: '', ownerTabId: '', boundAgentId: 'agent-1' }
+    expect(tabPayloadView(payload)).toEqual(view)
+    expect(tabPayloadView(payload, { computerDetails: create(ComputerTabDetailsSchema, { title: 'imac · Virtual' }) })).toEqual({ ...view, title: 'imac · Virtual' })
+  })
+
   it('returns null for an absent payload', () => {
     expect(tabPayloadView(undefined)).toBeNull()
   })

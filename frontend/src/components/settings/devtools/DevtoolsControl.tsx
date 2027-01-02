@@ -16,6 +16,7 @@ import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-po
 import { batch, createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
 import { devtoolsClient, inspectMachine, inspectMachines } from '~/api/devtools'
 import { Alert } from '~/components/common/Alert'
+import { CommandSnippet } from '~/components/common/CommandSnippet'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
@@ -33,7 +34,6 @@ import { pluralize } from '~/lib/plural'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { statusDotDanger, statusDotSuccess } from '~/styles/statusDot.css'
-import { CommandSnippet } from './CommandSnippet'
 import * as styles from './Devtools.css'
 import { MachineDetailPanel } from './MachineDetailPanel'
 import { RepairButton, RepairTrigger } from './RepairButton'
@@ -97,7 +97,7 @@ function ResultView(props: { result: VerifiedResult }) {
                 <div class={styles.detailSection}>
                   <strong>{change.summary}</strong>
                   <For each={change.paths}>{path => <CommandSnippet command={path} copyLabel="Copy Path" />}</For>
-                  <Show when={change.backupPath}><CommandSnippet command={change.backupPath} copyLabel="Copy Backup Path" /></Show>
+                  <Show when={change.backupPath}><CommandSnippet command={change.backupPath} copyLabel="Copy Backup Path" testId="devtools-backup-path" /></Show>
                 </div>
               )}
             </For>

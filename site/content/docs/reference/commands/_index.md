@@ -83,4 +83,5 @@ Commands that act on this computer only, such as `guide`, `context show`, `daemo
   {{< card link="/docs/reference/commands/daemon/" title="Daemon" icon="server" subtitle="Start, stop, and configure LeapMux as a service on this computer." >}}
   {{< card link="/docs/reference/commands/recover/" title="Recover" icon="shield-check" subtitle="Repair a Hub that nobody can sign in to, and manage its keys and database." >}}
   {{< card link="/docs/reference/commands/search/" title="Search" icon="search" subtitle="Search across chats, code, artifacts, shared memory, reviews, and automations over E2EE." >}}
+  {{< card link="/docs/reference/commands/computer/" title="Computer" icon="desktop-computer" subtitle="Inspect, control, record, and manage authorized Computer Use tabs on opted-in Workers." >}}
 {{< /cards >}}

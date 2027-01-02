@@ -1831,7 +1831,7 @@ func TestPrivateBatchSizeAndCompletion(t *testing.T) {
 			err := bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{BatchSnapshot: true}, func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 				var result PrivateSnapshotResult
 				for i := range n {
-					result.Updates = append(result.Updates, tabPayloadRegisteredUpdate(fmt.Sprint(i), filePayloadFor("/repo/x"), nil, nil))
+					result.Updates = append(result.Updates, tabPayloadRegisteredUpdate(fmt.Sprint(i), filePayloadFor("/repo/x"), tabViewerDetails{}))
 				}
 				return result, nil
 			}, func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
@@ -1990,13 +1990,13 @@ func TestPrivateEventsBus_FlushReusedPayloadVersion(t *testing.T) {
 	owner := userid.MustNew("user-1")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	bus.PublishTabPayloadRegistered(owner, "A", filePayloadFor("/repo/old"), nil, nil)
+	bus.PublishTabPayloadRegistered(owner, "A", filePayloadFor("/repo/old"), tabViewerDetails{})
 	var events []*leapmuxv1.WorkerPrivateEvent
 	err := bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{ClientID: "c"}, func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 		versions, rev := bus.captureDomainVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
 		bus.PublishTabPayloadRevoked(owner, "A", leapmuxv1.TabType_TAB_TYPE_FILE)
 		// The read sees no A. The registration that follows reuses version one.
-		bus.PublishTabPayloadRegistered(owner, "A", filePayloadFor("/repo/new"), nil, nil)
+		bus.PublishTabPayloadRegistered(owner, "A", filePayloadFor("/repo/new"), tabViewerDetails{})
 		bus.PublishWorkerIdentity(owner, "after", "", 0, "c", 1)
 		return PrivateSnapshotResult{Versions: versions, payloadCaptureRev: rev}, nil
 	}, func(_ context.Context, e *leapmuxv1.WorkerPrivateEvent) error {

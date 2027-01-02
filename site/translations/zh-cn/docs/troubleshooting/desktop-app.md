@@ -1,9 +1,9 @@
 ---
 title: "解决 LeapMux Desktop 问题"
-description: "解决 LeapMux Desktop 中 Connect 始终不可点击、启动界面显示错误、智能体随窗口一起停止，或缺少 leapmux 命令等问题。"
+description: "解决 LeapMux Desktop 中 Launch 始终不可点击、启动界面显示错误、智能体随窗口一起停止，或缺少 leapmux 命令等问题。"
 type: docs
 weight: 1
-source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
+source_blob: 5fe56f0b9e9f20747d0274bd831f9844a883198d
 ---
 
 如果 LeapMux Desktop 无法启动、无法连接，或者使您的智能体停止运行，请参阅本页。所有检查都要在出现问题的电脑上执行。
@@ -12,13 +12,7 @@ source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
 
 ## 启动界面要求授予“完全磁盘访问权限”（macOS） {#the-start-screen-asks-for-full-disk-access-macos}
 
-启动界面显示 **Full Disk Access required** 卡片，并且您无法点击 **Connect**。
-
-在 Solo 模式下，LeapMux Desktop 在这台 Mac 上运行您的智能体，并显示主目录中的文件夹。在您向 LeapMux Desktop 授予访问权限之前，macOS 会阻止访问其中的部分文件夹。
-
-1. 在卡片上点击 **Open System Settings**。系统会打开“完全磁盘访问权限”（Full Disk Access）页面。
-2. 在列表中开启 **LeapMux Desktop**。
-3. 返回 LeapMux Desktop。片刻之后，它会自动重启，**Connect** 随即可用。
+如果 **Launch** 始终处于禁用状态，请向 **LeapMux Desktop** [授予“完全磁盘访问权限”（Full Disk Access）](/docs/getting-started/operating-system-permissions/#full-disk-access)。该指南还说明了误选“选取文件夹”（**Choose Folders**）后的处理方法。缺少 Computer Use 权限不会导致 **Launch** 被禁用。
 
 使用 **Distributed** 时不需要此访问权限，因为此时您的智能体在其他机器上运行。例外情况是开启了 **Run local Worker on this device** 设置，此时也会在这台 Mac 上运行智能体。如果缺少此访问权限，**Preferences → Desktop** 会显示一条警告和 **Open Settings** 按钮。授予访问权限后，请退出 LeapMux Desktop，然后重新打开。
 
@@ -35,7 +29,7 @@ leapmux daemon solo status
 然后选择以下方式之一：
 
 - **保留正在运行的实例。**\ 在启动界面上选择 **Distributed**，输入 `http://127.0.0.1:4327`，点击 **Connect**，然后登录。也可以在网页浏览器中打开此地址。您会看到相同的工作空间。
-- **使用 LeapMux Desktop。**\ 此操作会停止正在运行的实例中的智能体和终端。运行以下两条命令，然后再次点击 **Connect**：
+- **使用 LeapMux Desktop。**\ 此操作会停止正在运行的实例中的智能体和终端。运行以下两条命令，然后再次点击 **Solo**：
 
   ```sh
   leapmux down

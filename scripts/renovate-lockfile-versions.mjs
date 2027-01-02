@@ -25,6 +25,7 @@ export const DEPENDENCY_LOCKFILES = Object.freeze([
   lockfile('.github/renovate/bun.lock', 'npm'),
   lockfile('site/bun.lock', 'npm'),
   lockfile('desktop/rust/Cargo.lock', 'crates'),
+  lockfile('computer/rust/Cargo.lock', 'crates'),
   lockfile('backend/go.mod', 'go'),
   lockfile('desktop/go/go.mod', 'go'),
   lockfile('site/go.mod', 'go'),

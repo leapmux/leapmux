@@ -3,7 +3,7 @@ title: "Vertrauensmodell"
 description: "Was ein LeapMux-Hub sehen kann, warum die Verschlüsselung nicht vor einem kompromittierten Hub schützt und was Agents, Tabs und SSH-Rechner erreichen können."
 type: docs
 weight: 1
-source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
+source_blob: e296ddcfcc2ba4b60bb1c0dfb629d849deed47c9
 ---
 
 Diese Seite beschreibt, was der Hub sehen kann, wovor die Verschlüsselung Sie nicht schützt und was ein Agent erreichen kann. Der Hub ist der Server zwischen Ihrer App und Ihren Rechnern. Auf der Startseite von LeapMux heißt er Relay-Server.
@@ -92,6 +92,8 @@ Der Schlüssel hat Grenzen:
 - **Ein kompromittierter Hub** kann weiterhin auf dem echten Worker in Ihrem Namen handeln, auch ohne einen anderen Schlüssel.
 
 ## Was ein Agent erreichen kann {#what-an-agent-can-reach}
+
+Die [Berechtigungen des Betriebssystems](/docs/getting-started/operating-system-permissions/) gelten für die Programme, mit denen Sie Ihre Agents starten. Unter macOS kann eine Shell oder ein Agent den Festplattenvollzugriff (Full Disk Access) von dem Programm erben, das die Shell oder den Agent startet.
 
 Ein Agent ist ein Programm auf dem Rechner des Workers. Er läuft unter dem Betriebssystemkonto des Workers:
 

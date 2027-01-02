@@ -25,6 +25,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -53,6 +54,9 @@ type artifactPublicationProvenance struct {
 	PageID           string `json:"pageId,omitempty"`
 	SanitizedURL     string `json:"sanitizedUrl,omitempty"`
 	PageTitle        string `json:"pageTitle,omitempty"`
+	DisplayID        string `json:"displayId,omitempty"`
+	AppName          string `json:"appName,omitempty"`
+	WindowTitle      string `json:"windowTitle,omitempty"`
 	ViewportWidth    int32  `json:"viewportWidth,omitempty"`
 	ViewportHeight   int32  `json:"viewportHeight,omitempty"`
 	ElementLabel     string `json:"elementLabel,omitempty"`
@@ -166,6 +170,15 @@ func artifactPublicationDigest(
 		if err != nil {
 			return nil, err
 		}
+		writeArtifactDigestPart(h, []byte("browser_provenance:v1"))
+		writeArtifactDigestPart(h, rawProv)
+	}
+	if prov := req.GetComputerProvenance(); prov != nil {
+		rawProv, err := proto.MarshalOptions{Deterministic: true}.Marshal(prov)
+		if err != nil {
+			return nil, err
+		}
+		writeArtifactDigestPart(h, []byte("computer_provenance:v1"))
 		writeArtifactDigestPart(h, rawProv)
 	}
 	return h.Sum(nil), nil
@@ -339,15 +352,33 @@ func (svc *Service) runArtifactPublication(
 			return nil, err
 		}
 	}
+	if stated := in.provenance.GetComputer(); stated != nil {
+		if err := svc.checkStatedComputerProvenance(ctx, caller, stated); err != nil {
+			return nil, err
+		}
+	}
 	if req.GetBrowserCapture() != nil {
 		in, err = svc.resolveBrowserCapture(ctx, caller, req, in)
 		if err != nil {
 			return nil, err
 		}
 	}
+	var capture *computerCapture
+	if req.GetComputerCapture() != nil {
+		in, capture, err = svc.resolveComputerCapture(ctx, caller, req, in)
+		if err != nil {
+			return nil, err
+		}
+		defer capture.call.release()
+	}
 	prepared, err := principal.prepare(ctx, caller, req, in)
 	if err != nil {
 		return nil, err
+	}
+	if capture != nil {
+		if err := capture.check(); err != nil {
+			return nil, err
+		}
 	}
 	result, err := principal.commit(ctx, caller, prepared)
 	if result.committed {
@@ -359,9 +390,60 @@ func (svc *Service) runArtifactPublication(
 	return result.view, err
 }
 
+// readCapturePublicationInput reads a request whose content the Worker captures itself.
+// captures is false for a request that gives its content, and its other results are then empty.
+func (svc *Service) readCapturePublicationInput(caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, callerScope string) (in artifactPublicationInput, captures bool, err error) {
+	refuse := func(err error) (artifactPublicationInput, bool, error) { return artifactPublicationInput{}, true, err }
+	var (
+		capture proto.Message
+		field   string
+		check   func(channel.Caller, *leapmuxv1.PublishArtifactRequest) error
+	)
+	switch browser, computer := req.GetBrowserCapture(), req.GetComputerCapture(); {
+	case browser != nil && computer != nil:
+		return refuse(artifactInvalid("browser_capture and computer_capture are mutually exclusive"))
+	case browser != nil:
+		capture, field, check = browser, "browser_capture", checkBrowserCaptureRequest
+	case computer != nil:
+		capture, field, check = computer, "computer_capture", checkComputerCaptureRequest
+	default:
+		return artifactPublicationInput{}, false, nil
+	}
+	if err := validateArtifactRequestID(req.GetRequestId()); err != nil {
+		return refuse(err)
+	}
+	if len(req.GetSource()) > 0 || req.GetSourcePath() != "" {
+		return refuse(artifactInvalid(field + " cannot be combined with source or source_path"))
+	}
+	if req.GetBrowserProvenance() != nil || req.GetComputerProvenance() != nil {
+		return refuse(artifactInvalid(field + " cannot be combined with browser_provenance or computer_provenance"))
+	}
+	if err := check(caller, req); err != nil {
+		return refuse(err)
+	}
+	canonicalWorkingDir, err := svc.canonicalizeOptionalArtifactPath(req.GetWorkingDir())
+	if err != nil {
+		return refuse(err)
+	}
+	digest, err := artifactCaptureDigest(req, canonicalWorkingDir, field+":v1", capture)
+	if err != nil {
+		return refuse(err)
+	}
+	return artifactPublicationInput{
+		kind:                req.GetKind(),
+		mediaType:           req.GetMediaType(),
+		fileName:            req.GetFileName(),
+		title:               req.GetTitle(),
+		summary:             req.GetSummary(),
+		canonicalWorkingDir: canonicalWorkingDir,
+		callerScope:         callerScope,
+		digest:              digest,
+	}, true, nil
+}
+
 func (svc *Service) readInlinePublicationInput(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, callerScope string) (artifactPublicationInput, error) {
-	if req.GetBrowserCapture() != nil {
-		return svc.readBrowserCapturePublicationInput(caller, req, callerScope)
+	if in, captures, err := svc.readCapturePublicationInput(caller, req, callerScope); captures || err != nil {
+		return in, err
 	}
 	if err := validateArtifactRequestID(req.GetRequestId()); err != nil {
 		return artifactPublicationInput{}, err
@@ -379,8 +461,8 @@ func (svc *Service) readInlinePublicationInput(ctx context.Context, caller chann
 
 func (svc *Service) readDirectPublicationInput(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest) (artifactPublicationInput, error) {
 	callerScope := "user:" + caller.UserID.String()
-	if req.GetBrowserCapture() != nil {
-		return svc.readBrowserCapturePublicationInput(caller, req, callerScope)
+	if in, captures, err := svc.readCapturePublicationInput(caller, req, callerScope); captures || err != nil {
+		return in, err
 	}
 	if err := validateArtifactRequestID(req.GetRequestId()); err != nil {
 		return artifactPublicationInput{}, err
@@ -429,9 +511,18 @@ func (svc *Service) buildPublicationInput(
 	if err != nil {
 		return artifactPublicationInput{}, err
 	}
+	if req.GetBrowserProvenance() != nil && req.GetComputerProvenance() != nil {
+		return artifactPublicationInput{}, artifactInvalid("browser_provenance and computer_provenance are mutually exclusive")
+	}
 	provenance, err := svc.parseOptionalBrowserProvenance(caller, req.GetBrowserProvenance())
 	if err != nil {
 		return artifactPublicationInput{}, err
+	}
+	if provenance == nil && req.GetComputerProvenance() != nil {
+		provenance, err = svc.parseOptionalComputerProvenance(caller, req.GetComputerProvenance())
+		if err != nil {
+			return artifactPublicationInput{}, err
+		}
 	}
 	// Resolve the effective kind for digest computation before checking the
 	// idempotency receipt without requiring a still-open base TabId so an
@@ -476,7 +567,7 @@ func (svc *Service) parseOptionalBrowserProvenance(caller channel.Caller, prov *
 		return nil, browserRefusal(codes.PermissionDenied, "attaching browser provenance needs the browser:read permission")
 	}
 	kind := prov.GetCaptureKind()
-	if browserCaptureKindToken(kind) == "" {
+	if captureKindToken(kind) == "" {
 		return nil, artifactInvalid("browser_provenance requires a valid capture_kind")
 	}
 	capturedAt := prov.GetCapturedAtUnixMs()
@@ -533,10 +624,28 @@ func browserCaptureSpecFor(capture *leapmuxv1.ArtifactBrowserCapture) (browserCa
 		if source.RecordingFrame.GetRecordingId() == "" {
 			return browserCaptureSpec{}, artifactInvalid("browser recording frame capture requires recording_id")
 		}
+		if source.RecordingFrame.GetFrame() == nil {
+			return browserCaptureSpec{}, artifactInvalid("browser recording frame capture requires still_index or offset_ms")
+		}
+		if source.RecordingFrame.GetOffsetMs() < 0 {
+			return browserCaptureSpec{}, artifactInvalid("browser recording frame offset_ms must not be negative")
+		}
 		return browserCaptureSpec{
 			requiredScope: leapmuxv1.Scope_SCOPE_BROWSER_READ,
 			expectedKind:  leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE,
 			label:         "browser recording frame capture",
+		}, nil
+	case *leapmuxv1.ArtifactBrowserCapture_RecordingClip:
+		if source.RecordingClip.GetRecordingId() == "" {
+			return browserCaptureSpec{}, artifactInvalid("browser recording clip capture requires recording_id")
+		}
+		if source.RecordingClip.GetStartOffsetMs() < 0 || source.RecordingClip.GetEndOffsetMs() < source.RecordingClip.GetStartOffsetMs() {
+			return browserCaptureSpec{}, artifactInvalid("browser recording clip requires valid non-negative start_offset_ms <= end_offset_ms")
+		}
+		return browserCaptureSpec{
+			requiredScope: leapmuxv1.Scope_SCOPE_BROWSER_READ,
+			expectedKind:  leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
+			label:         "browser recording clip capture",
 		}, nil
 	case *leapmuxv1.ArtifactBrowserCapture_DiagnosticReport:
 		return browserCaptureSpec{
@@ -555,71 +664,44 @@ func browserCaptureSpecFor(capture *leapmuxv1.ArtifactBrowserCapture) (browserCa
 	}
 }
 
-func (svc *Service) readBrowserCapturePublicationInput(caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, callerScope string) (artifactPublicationInput, error) {
-	if err := validateArtifactRequestID(req.GetRequestId()); err != nil {
-		return artifactPublicationInput{}, err
-	}
-	if len(req.GetSource()) > 0 || req.GetSourcePath() != "" {
-		return artifactPublicationInput{}, artifactInvalid("browser_capture cannot be combined with source or source_path")
-	}
-	if req.GetBrowserProvenance() != nil {
-		return artifactPublicationInput{}, artifactInvalid("browser_capture cannot be combined with browser_provenance")
-	}
-	capture := req.GetBrowserCapture()
+// checkBrowserCaptureRequest checks what only a browser_capture has: its permissions, its
+// source and the kind of the artifact.
+func checkBrowserCaptureRequest(caller channel.Caller, req *leapmuxv1.PublishArtifactRequest) error {
 	if !caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ) {
-		return artifactPublicationInput{}, browserRefusal(codes.PermissionDenied, "publishing a browser capture needs the browser:read permission")
+		return browserRefusal(codes.PermissionDenied, "publishing a browser capture needs the browser:read permission")
 	}
-	spec, err := browserCaptureSpecFor(capture)
+	spec, err := browserCaptureSpecFor(req.GetBrowserCapture())
 	if err != nil {
-		return artifactPublicationInput{}, err
+		return err
 	}
 	if !caller.Allows(spec.requiredScope) {
 		token, _ := authscope.Token(spec.requiredScope)
-		return artifactPublicationInput{}, browserRefusal(codes.PermissionDenied, "capturing a %s needs the %s permission", spec.label, token)
+		return browserRefusal(codes.PermissionDenied, "capturing a %s needs the %s permission", spec.label, token)
 	}
-	reqKind := req.GetKind()
 	if spec.expectedKind != leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
-		if err := requireCaptureKind(reqKind, spec.expectedKind, spec.label); err != nil {
-			return artifactPublicationInput{}, err
-		}
-	} else if reqKind != leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
-		if _, ok := leapmuxv1.ArtifactKind_name[int32(reqKind)]; !ok {
-			return artifactPublicationInput{}, artifactInvalid("artifact kind is invalid")
-		}
+		return requireCaptureKind(req.GetKind(), spec.expectedKind, spec.label)
 	}
-	canonicalWorkingDir, err := svc.canonicalizeOptionalArtifactPath(req.GetWorkingDir())
-	if err != nil {
-		return artifactPublicationInput{}, err
+	if _, ok := leapmuxv1.ArtifactKind_name[int32(req.GetKind())]; !ok {
+		return artifactInvalid("artifact kind is invalid")
 	}
-	digest, err := artifactBrowserCaptureDigest(req, canonicalWorkingDir)
-	if err != nil {
-		return artifactPublicationInput{}, err
-	}
-	return artifactPublicationInput{
-		kind:                reqKind,
-		mediaType:           req.GetMediaType(),
-		fileName:            req.GetFileName(),
-		title:               req.GetTitle(),
-		summary:             req.GetSummary(),
-		canonicalWorkingDir: canonicalWorkingDir,
-		callerScope:         callerScope,
-		digest:              digest,
-	}, nil
+	return nil
 }
 
-func artifactBrowserCaptureDigest(req *leapmuxv1.PublishArtifactRequest, canonicalWorkingDir string) ([]byte, error) {
+// artifactCaptureDigest covers a request whose content the Worker captures itself. tag
+// separates the two kinds of capture, because their encoded messages can be equal.
+func artifactCaptureDigest(req *leapmuxv1.PublishArtifactRequest, canonicalWorkingDir, tag string, capture proto.Message) ([]byte, error) {
 	base, err := proto.MarshalOptions{Deterministic: true}.Marshal(req.GetBase())
 	if err != nil {
 		return nil, err
 	}
-	capture, err := proto.MarshalOptions{Deterministic: true}.Marshal(req.GetBrowserCapture())
+	rawCapture, err := proto.MarshalOptions{Deterministic: true}.Marshal(capture)
 	if err != nil {
 		return nil, err
 	}
 	h := sha256.New()
 	writePublicationPlacementDigest(h, req)
 	for _, part := range [][]byte{
-		[]byte("browser_capture:v1"),
+		[]byte(tag),
 		binary.BigEndian.AppendUint32(nil, uint32(req.GetKind())),
 		[]byte(req.GetMediaType()),
 		[]byte(req.GetFileName()),
@@ -627,7 +709,7 @@ func artifactBrowserCaptureDigest(req *leapmuxv1.PublishArtifactRequest, canonic
 		[]byte(req.GetSummary()),
 		[]byte(canonicalWorkingDir),
 		base,
-		capture,
+		rawCapture,
 	} {
 		writeArtifactDigestPart(h, part)
 	}
@@ -791,17 +873,22 @@ func (svc *Service) resolveBrowserCapture(
 		})
 
 	case *leapmuxv1.ArtifactBrowserCapture_RecordingFrame:
-		frame, capErr := call.session.ReadRecordingFrame(call.ctx, source.RecordingFrame.GetRecordingId(), source.RecordingFrame.GetFrameIndex())
+		frame, capErr := call.session.ReadRecordingFrame(call.ctx, source.RecordingFrame)
 		if err := browserCaptureError(call.ctx, capErr); err != nil {
 			return in, err
 		}
-		in.source = frame.GetJpeg()
+		in.source = frame.GetImage()
 		in.kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE
+		mediaType := frame.GetMediaType()
 		if in.mediaType == "" {
-			in.mediaType = "image/jpeg"
+			in.mediaType = mediaType
+		}
+		ext := ".jpg"
+		if mediaType == "image/png" {
+			ext = ".png"
 		}
 		if in.fileName == "" {
-			in.fileName = fmt.Sprintf("recording-frame-%d.jpg", frame.GetIndex())
+			in.fileName = fmt.Sprintf("recording-frame-%d%s", frame.GetIndex(), ext)
 		}
 		if in.title == "" {
 			in.title = fmt.Sprintf("Recording frame %d", frame.GetIndex()+1)
@@ -810,13 +897,40 @@ func (svc *Service) resolveBrowserCapture(
 		if capturedAt <= 0 {
 			capturedAt = nowMs
 		}
-		imgW, imgH := decodeImageDimensions(frame.GetJpeg())
+		imgW, imgH := decodeImageDimensions(frame.GetImage())
 		in.provenance = buildBrowserProvenance(browserProvenanceSpec{
 			captureKind:      leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_RECORDING_FRAME,
 			tabID:            call.tabID,
 			capturedAtUnixMs: capturedAt,
 			imageWidth:       imgW,
 			imageHeight:      imgH,
+		})
+
+	case *leapmuxv1.ArtifactBrowserCapture_RecordingClip:
+		clip, recordingStart, capErr := call.session.ExtractRecordingClip(
+			source.RecordingClip.GetRecordingId(),
+			source.RecordingClip.GetStartOffsetMs(),
+			source.RecordingClip.GetEndOffsetMs(),
+			contracts.MaxArtifactSourceBytes,
+		)
+		if err := browserCaptureError(call.ctx, capErr); err != nil {
+			return in, err
+		}
+		in.source = clip
+		in.kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY
+		if in.mediaType == "" {
+			in.mediaType = "video/mp4"
+		}
+		if in.fileName == "" {
+			in.fileName = fmt.Sprintf("recording-clip-%s.mp4", source.RecordingClip.GetRecordingId())
+		}
+		if in.title == "" {
+			in.title = "Recording clip"
+		}
+		in.provenance = buildBrowserProvenance(browserProvenanceSpec{
+			captureKind:      leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_RECORDING_CLIP,
+			tabID:            call.tabID,
+			capturedAtUnixMs: recordingStart + source.RecordingClip.GetStartOffsetMs(),
 		})
 
 	case *leapmuxv1.ArtifactBrowserCapture_DiagnosticReport:
@@ -951,39 +1065,57 @@ func buildBrowserProvenance(spec browserProvenanceSpec) *leapmuxv1.ArtifactProve
 }
 
 func artifactPublicationProvenanceFromProto(prov *leapmuxv1.ArtifactProvenance) *artifactPublicationProvenance {
-	b := prov.GetBrowser()
-	if b == nil {
-		return nil
+	if b := prov.GetBrowser(); b != nil {
+		token := captureKindToken(b.GetCaptureKind())
+		if token == "" {
+			return nil
+		}
+		return &artifactPublicationProvenance{
+			Kind:             "browser",
+			CaptureKind:      token,
+			TabID:            b.GetTabId(),
+			PageID:           b.GetPageId(),
+			SanitizedURL:     b.GetSanitizedUrl(),
+			PageTitle:        b.GetPageTitle(),
+			ViewportWidth:    b.GetViewportWidth(),
+			ViewportHeight:   b.GetViewportHeight(),
+			ElementLabel:     b.GetElementLabel(),
+			CapturedAtUnixMs: b.GetCapturedAtUnixMs(),
+			ImageWidth:       b.GetImageWidth(),
+			ImageHeight:      b.GetImageHeight(),
+		}
 	}
-	token := browserCaptureKindToken(b.GetCaptureKind())
-	if token == "" {
-		return nil
+	if c := prov.GetComputer(); c != nil {
+		token := captureKindToken(c.GetCaptureKind())
+		if token == "" {
+			return nil
+		}
+		return &artifactPublicationProvenance{
+			Kind:             "computer",
+			CaptureKind:      token,
+			TabID:            c.GetTabId(),
+			DisplayID:        c.GetDisplayId(),
+			AppName:          c.GetAppName(),
+			WindowTitle:      c.GetWindowTitle(),
+			ElementLabel:     c.GetElementLabel(),
+			CapturedAtUnixMs: c.GetCapturedAtUnixMs(),
+			ImageWidth:       c.GetImageWidth(),
+			ImageHeight:      c.GetImageHeight(),
+		}
 	}
-	return &artifactPublicationProvenance{
-		Kind:             "browser",
-		CaptureKind:      token,
-		TabID:            b.GetTabId(),
-		PageID:           b.GetPageId(),
-		SanitizedURL:     b.GetSanitizedUrl(),
-		PageTitle:        b.GetPageTitle(),
-		ViewportWidth:    b.GetViewportWidth(),
-		ViewportHeight:   b.GetViewportHeight(),
-		ElementLabel:     b.GetElementLabel(),
-		CapturedAtUnixMs: b.GetCapturedAtUnixMs(),
-		ImageWidth:       b.GetImageWidth(),
-		ImageHeight:      b.GetImageHeight(),
-	}
+	return nil
 }
 
-func browserCaptureKindToken(kind leapmuxv1.ArtifactBrowserCaptureKind) string {
-	if kind == leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_UNSPECIFIED {
+// captureKindToken returns the name of a capture kind in a chat card, such as "pick_crop".
+// A kind that the protocol does not define has the empty name.
+func captureKindToken(kind protoreflect.Enum) string {
+	values := kind.Descriptor().Values()
+	value := values.ByNumber(kind.Number())
+	if value == nil || value.Number() == 0 {
 		return ""
 	}
-	name, ok := leapmuxv1.ArtifactBrowserCaptureKind_name[int32(kind)]
-	if !ok {
-		return ""
-	}
-	return strings.ToLower(strings.TrimPrefix(name, "ARTIFACT_BROWSER_CAPTURE_KIND_"))
+	prefix := strings.TrimSuffix(string(values.ByNumber(0).Name()), "UNSPECIFIED")
+	return strings.ToLower(strings.TrimPrefix(string(value.Name()), prefix))
 }
 
 func stripNUL(s string) string {
@@ -1098,6 +1230,22 @@ func writeArtifactSnapshotAndRevision(
 			PageTitle:        prov.GetPageTitle(),
 			ViewportWidth:    int64(prov.GetViewportWidth()),
 			ViewportHeight:   int64(prov.GetViewportHeight()),
+			ElementLabel:     prov.GetElementLabel(),
+			CapturedAtUnixMs: prov.GetCapturedAtUnixMs(),
+			ImageWidth:       int64(prov.GetImageWidth()),
+			ImageHeight:      int64(prov.GetImageHeight()),
+		}); err != nil {
+			return db.ArtifactRevision{}, err
+		}
+	}
+	if prov := prepared.provenance.GetComputer(); prov != nil {
+		if err := q.CreateArtifactSnapshotComputerProvenance(ctx, db.CreateArtifactSnapshotComputerProvenanceParams{
+			SnapshotID:       snapshotID,
+			CaptureKind:      int64(prov.GetCaptureKind()),
+			ComputerTabID:    prov.GetTabId(),
+			DisplayID:        prov.GetDisplayId(),
+			AppName:          prov.GetAppName(),
+			WindowTitle:      prov.GetWindowTitle(),
 			ElementLabel:     prov.GetElementLabel(),
 			CapturedAtUnixMs: prov.GetCapturedAtUnixMs(),
 			ImageWidth:       int64(prov.GetImageWidth()),

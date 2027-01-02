@@ -60,6 +60,7 @@ const VIEWER_TAB_LABELS: ReadonlyArray<readonly [TabType, string]> = [
   [TabType.ARTIFACT, 'artifact'],
   [TabType.ARTIFACT_GROUP, 'artifact group'],
   [TabType.BROWSER, 'browser'],
+  [TabType.COMPUTER, 'computer'],
 ]
 
 /** Tally tabs by `TabType` for `BranchStatusInfo`'s `affectedTabs`. */

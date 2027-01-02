@@ -7,7 +7,8 @@
 
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { ArtifactGroupTabDetails, ArtifactTabDetails, BrowserArtifactDocumentSchema, TabPayload, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
+import type { ArtifactGroupTabDetails, ArtifactTabDetails, BrowserArtifactDocumentSchema, TabPayload, TabPayloadRegistered, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { assertNever } from '~/lib/assertNever'
 
@@ -67,6 +68,21 @@ export type TabPayloadView
       /** The Worker's revision. An optimistic creation has no revision yet. */
       revision?: bigint
     }
+    | {
+      kind: 'computer'
+      /** The tab shows a desktop, so it has no folder. */
+      workingDir: ''
+      workerId: string
+      mode: ComputerSessionMode
+      displayId: string
+      ownerTabId: string
+      boundAgentId: string
+      /** What the Worker calls the tab. A payload that this client creates has no title. */
+      title?: string
+    }
+
+/** What the Worker sends beside a payload to label its tab. */
+export type TabPayloadDetails = Partial<Pick<TabPayloadRegistered, 'artifactDetails' | 'artifactGroupDetails' | 'computerDetails'>>
 
 /**
  * The tab type that a payload creates.
@@ -102,6 +118,8 @@ export function tabPayloadTypeForView(payload: TabPayloadView): TabType {
       return TabType.SEARCH
     case 'browser':
       return TabType.BROWSER
+    case 'computer':
+      return TabType.COMPUTER
     default:
       return assertNever(payload)
   }
@@ -112,13 +130,11 @@ export function tabPayloadTypeForView(payload: TabPayloadView): TabType {
  * oneof case this client does not know — a tab kind added by a newer peer, which
  * must render as "not supported" rather than as a broken FILE tab.
  *
- * `details` and `groupDetails` are the descriptions that the Worker sends beside an
- * ARTIFACT payload and beside an ARTIFACT_GROUP payload.
+ * `details` is the event or the reply that holds the payload, with what labels its tab.
  */
 export function tabPayloadView(
   payload: TabPayload | undefined,
-  details?: ArtifactTabDetails,
-  groupDetails?: ArtifactGroupTabDetails,
+  { artifactDetails: details, artifactGroupDetails: groupDetails, computerDetails }: TabPayloadDetails = {},
 ): TabPayloadView | null {
   const kind = payload?.kind
   if (!kind)
@@ -202,6 +218,18 @@ export function tabPayloadView(
       ...(kind.value.revision > 0n
         ? { revision: kind.value.revision }
         : {}),
+    }
+  }
+  if (kind.case === 'computer') {
+    return {
+      kind: 'computer',
+      workingDir: '',
+      workerId: kind.value.workerId,
+      mode: kind.value.mode,
+      displayId: kind.value.displayId,
+      ownerTabId: kind.value.ownerTabId,
+      boundAgentId: kind.value.boundAgentId,
+      ...(computerDetails?.title ? { title: computerDetails.title } : {}),
     }
   }
   return null
@@ -322,6 +350,26 @@ export function browserTabPayload(browser: {
         ...(browser.initialDocument !== undefined
           ? { initialDocument: browser.initialDocument }
           : {}),
+      },
+    },
+  }
+}
+
+/** Build the COMPUTER case for `registerTabPayload`. */
+export function computerTabPayload(computer: {
+  workerId: string
+  mode: ComputerSessionMode
+  displayId?: string
+  boundAgentId?: string
+}): MessageInitShape<typeof TabPayloadSchema> {
+  return {
+    kind: {
+      case: 'computer',
+      value: {
+        workerId: computer.workerId,
+        mode: computer.mode,
+        displayId: computer.displayId ?? '',
+        boundAgentId: computer.boundAgentId ?? '',
       },
     },
   }

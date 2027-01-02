@@ -95,6 +95,8 @@ function draftWorkerId({ mode, forms }: DraftTab): string {
 export function draftWorkspaceTitle(draft: DraftTab): string {
   if (draft.mode === 'browser' || draft.mode === 'file')
     return titleFromLaunch({ workingDir: draft.forms.browser.workingDir })
+  if (draft.mode === 'computer')
+    return 'Computer'
   const form = draft.forms[draft.mode]
   return titleFromLaunch({
     ...(draft.mode === 'agent'
@@ -427,6 +429,7 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
           },
           terminal: { ...fresh.terminal, initialCommand: saved.forms.terminal.initialCommand, git: initialIntentForMode(GitMode.Current) },
           browser: { ...fresh.browser, url: saved.forms.browser.url },
+          computer: { ...fresh.computer, mode: saved.forms.computer.mode },
         },
       })
     })

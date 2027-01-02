@@ -3,7 +3,7 @@ title: "Ouvrir un onglet"
 description: "Ouvrez un agent, un terminal ou une page web dans un nouvel onglet : lanceur, choix du dossier, onglets enfants et brouillons."
 type: docs
 weight: 2
-source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
+source_blob: fcc2025d52131ba8e489304317a1402f22fd2257
 ---
 
 Un nouvel agent, un nouveau terminal ou une nouvelle page web démarre dans son propre onglet. Cette page explique comment en ouvrir un, dans quel dossier il démarre et comment placer un onglet auxiliaire sous son parent.
@@ -12,13 +12,13 @@ Pour fermer, rouvrir ou déplacer un onglet ouvert, consultez la page [Onglets](
 
 ## Utiliser le lanceur {#use-the-launcher}
 
-1. Dans la barre d’onglets d’une tuile, cliquez sur **New Agent**, **New Terminal** ou **New Browser**. Le **lanceur** s’ouvre dans la tuile. Le lanceur est le formulaire qui permet d’ouvrir un onglet.
+1. Dans la barre d’onglets d’une tuile, cliquez sur **New Agent**, **New Terminal**, **New Browser** ou **New Computer**. Le **lanceur** s’ouvre dans la tuile. Le lanceur est le formulaire qui permet d’ouvrir un onglet.
 2. Remplissez le formulaire.
 3. Cliquez sur le bouton du formulaire, par exemple **Open Terminal**. Le nouvel onglet remplace le formulaire.
 
 Dans l’ordre manuel, un nouvel onglet suit l’onglet depuis lequel vous l’avez ouvert lorsqu’aucun des deux n’est épinglé et qu’ils appartiennent à la même liste. Sinon, il se place à la fin de sa liste. Un [tri automatique](/docs/workspace/workspaces/#arrange-the-rows) peut le placer ailleurs.
 
-Une tuile étroite et un téléphone n’ont qu’un bouton **+** à la place des trois boutons. Cliquez dessus, puis choisissez **Agent**, **Terminal** ou **Browser** dans le lanceur.
+Une tuile étroite et un téléphone n’ont qu’un bouton **+** à la place des quatre boutons. Cliquez dessus, puis choisissez **Agent**, **Terminal**, **Browser** ou **Computer** dans le lanceur.
 
 {{< screenshot src="tab-bar-more-menu" alt="Tuile étroite avec un seul bouton + et un menu ouvert qui répertorie des agents, des terminaux avec trois shells, Browser, Side Chats, Reopen Closed Tab et deux options Advanced" caption="Une tuile étroite avec le bouton + et le menu de la flèche ouvert." >}}
 

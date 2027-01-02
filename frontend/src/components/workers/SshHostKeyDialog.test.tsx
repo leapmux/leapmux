@@ -69,6 +69,8 @@ describe('SshHostKeyDialog', () => {
     expect(screen.getByTestId('ssh-host-key-changed-warning')).toHaveTextContent(/WARNING: The host key for "gpu-box" has changed/)
     expect(screen.getByTestId('ssh-host-key-presented')).toHaveTextContent('ssh-ed25519 SHA256:9zW1vBkT8qM')
     expect(screen.getByTestId('ssh-host-key-reset-command')).toHaveTextContent('ssh-keygen -R 10.0.0.42')
+    expect(screen.getByTestId('ssh-host-key-reset-command-copy')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Run in Terminal' })).toBeNull()
     expect(screen.queryByTestId('ssh-host-key-trust')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByTestId('ssh-host-key-close'))

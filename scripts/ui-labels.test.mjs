@@ -31,6 +31,8 @@ const TWO_SPELLINGS = new Set([
   'exit plan mode',
   // A command, and the title of a tool call of Pi.
   'send message',
+  // The Computer action and the description of a Codex tool call.
+  'resume agent',
   // The menu item, and the title of a workspace whose launch says nothing about its work.
   'new workspace',
   // The field of a new branch, and the menu that chooses the base of a review.

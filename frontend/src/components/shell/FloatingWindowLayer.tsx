@@ -28,6 +28,8 @@ interface FloatingWindowLayerProps {
   onFileDrop?: (dataTransfer: DataTransfer, shiftKey: boolean) => void
   /** What a file drop on the chat area does. */
   fileDropMode: FileDropMode
+  /** The layer covers the workspace area where the windows open. */
+  ref?: (element: HTMLDivElement) => void
 }
 
 /**
@@ -54,7 +56,7 @@ export const FloatingWindowLayer: Component<FloatingWindowLayerProps> = (props) 
   }
 
   return (
-    <div class={styles.floatingLayer} data-testid="floating-window-layer">
+    <div ref={element => props.ref?.(element)} class={styles.floatingLayer} data-testid="floating-window-layer">
       <For each={props.floatingWindowStore.state.windows}>
         {(win, idx) => (
           <FloatingWindowContainer

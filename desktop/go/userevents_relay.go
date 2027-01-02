@@ -79,9 +79,13 @@ func (a *App) OpenUserEventsRelay(requestCtx context.Context, relayID uint64, wo
 		// itself outright -- before the dial (an open that ran entirely late
 		// must not even tear the successor down) and again at install (a newer
 		// open may have installed its relay while we dialed) -- see
-		// rejectIfSuperseded.
+		// wsRelay.rejectOlderOpen.
 		policy: func(connection *desktopConnection) (handled bool, err error) {
-			return false, a.rejectIfSuperseded(connection, relayID)
+			current := connection.userEventsRelay
+			if current == nil {
+				return false, nil
+			}
+			return false, current.rejectOlderOpen(relayID, "userevents relay")
 		},
 		// Force-restart: any prior relay is detached (without draining under the
 		// lock) before we dial again.
@@ -105,20 +109,6 @@ func (a *App) OpenUserEventsRelay(requestCtx context.Context, relayID uint64, wo
 	})
 }
 
-// rejectIfSuperseded reports an error when a NEWER open (a larger relay id, since the
-// frontend hands ids out in dispatch order) already owns the userevents relay, so a
-// stale open abandons itself instead of restarting over its successor. Checked both
-// before the dial -- an open that ran entirely late must not even tear the successor
-// down -- and again at install, where the successor may have landed while we dialed.
-// Caller holds lifecycleMu.
-func (a *App) rejectIfSuperseded(connection *desktopConnection, relayID uint64) error {
-	current := connection.userEventsRelay
-	if current == nil || current.ownerNow() <= relayID {
-		return nil
-	}
-	return fmt.Errorf("userevents relay superseded by a newer open")
-}
-
 // CloseUserEventsRelay tears down the relay IF relayID still owns it. A stale close
 // must not tear down its successor: the frontend's tearDown/open pair dispatches the
 // close first, but the sidecar may run it second, and the resulting teardown is
@@ -136,7 +126,7 @@ func (a *App) CloseUserEventsRelay(relayID uint64) error {
 
 // closeUserEventsRelay detaches the current userevents relay and clears the slot,
 // returning the done channel for the caller to drainRelay after releasing
-// lifecycleMu (nil if none was installed). Mirrors closeChannelRelay.
+// lifecycleMu (nil if none was installed). Mirrors relayKind.detachFrom.
 func (a *App) closeUserEventsRelay() <-chan struct{} {
 	// Caller holds a.lifecycleMu for writing.
 	return closeUserEventsRelayOn(a.connection)
@@ -144,7 +134,7 @@ func (a *App) closeUserEventsRelay() <-chan struct{} {
 
 // closeUserEventsRelayOn is closeUserEventsRelay against an EXPLICIT connection,
 // for the teardown that has already claimed it out of the App (see
-// beginDisconnect). Mirrors closeChannelRelayOn.
+// beginDisconnect). Mirrors relayKind.detachFrom.
 //
 // Caller holds a.lifecycleMu for writing.
 func closeUserEventsRelayOn(connection *desktopConnection) <-chan struct{} {

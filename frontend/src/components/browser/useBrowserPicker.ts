@@ -1,13 +1,14 @@
 import type { Accessor } from 'solid-js'
 import type { BrowserAgentDirectory } from './BrowserBindMenu'
-import type { PickSend } from './BrowserPickPopover'
+import type { PickSend } from './PickPopover'
 import type { BrowserPick, BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { SendAgentInputResult } from '~/lib/sendAgentInput'
-import { createEffect, createSignal, on, onCleanup, onMount } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import { workerBrowser } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
 import { randomUUID } from '~/lib/idGenerator'
+import { createPickerActivation } from '~/lib/pickerActivation'
 import { sendAgentInput } from '~/lib/sendAgentInput'
 import { formatPickMessage, pickAttachments } from './browserPick'
 
@@ -48,7 +49,6 @@ export interface BrowserPickerController {
  * (`sendAgentInput`).
  */
 export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerController {
-  const [pickerBusy, setPickerBusy] = createSignal(false)
   const [openPick, setOpenPick] = createSignal<OpenPick>()
 
   // The input id of the last send of the open pick, kept while its note and
@@ -58,125 +58,23 @@ export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerCo
   let sendAttempt: { pickId: string, agentId: string, note: string, inputId: string } | undefined
 
   const pickerActivationId = () => opts.state()?.pickerActivationId ?? ''
-  const pickerActive = () => pickerActivationId() !== ''
   // Not disabled while a call is on its way: a focused button that turns
   // disabled hands the focus to the document, and the Esc that should cancel
-  // the picker then never reaches the pane. setPicker queues a request that
-  // arrives meanwhile.
+  // the picker then never reaches the pane. `createPickerActivation` keeps a
+  // request that arrives meanwhile.
   const pickerEnabled = () => !opts.archived()
     && opts.workerId() !== ''
     && opts.state()?.status === BrowserSessionStatus.READY
 
-  // A request that arrived while another call was on its way. The Worker's
-  // state can report the picker on before the reply to the start arrives, so
-  // an Esc in between asks to stop while the start still runs; dropping that
-  // ask would leave the picker on after an Esc that the pane consumed.
-  let wantedPicker: { active: boolean, stopActivationId: string } | undefined
-  // What the call on its way asks for.
-  let requestedPicker = false
-
-  let ownedPicker: {
-    workerId: string
-    tabId: string
-    activationId: string
-    start: Promise<unknown>
-    observed: boolean
-  } | undefined
-
-  const setPicker = (active: boolean, stopActivationId = pickerActivationId()) => {
-    const workerId = opts.workerId()
-    const tabId = opts.tabId()
-    if (!workerId || !opts.onScreen())
-      return
-    if (pickerBusy()) {
-      wantedPicker = { active, stopActivationId }
-      return
-    }
-    const activationId = active
-      ? randomUUID()
-      : stopActivationId
-    if (!activationId)
-      return
-    requestedPicker = active
-    setPickerBusy(true)
-    let succeeded = false
-    const request = workerBrowser.setBrowserPicker(workerId, { tabId, active, activationId })
-    if (active) {
-      ownedPicker = {
-        workerId,
-        tabId,
-        activationId,
-        start: request,
-        observed: false,
-      }
-    }
-    void request.then(() => {
-      succeeded = true
-      if (!active && ownedPicker?.activationId === activationId)
-        ownedPicker = undefined
-    }).catch((err: unknown) => {
-      if (active && ownedPicker?.activationId === activationId)
-        ownedPicker = undefined
-      showWarnToast(active
-        ? 'Cannot start selecting an element'
-        : 'Cannot stop selecting an element', err)
-    }).finally(() => {
-      setPickerBusy(false)
-      const next = wantedPicker
-      wantedPicker = undefined
-      if (workerId !== opts.workerId() || tabId !== opts.tabId())
-        return
-      if (next && (!next.active || (!(active && succeeded) && (!pickerActive() || (!active && succeeded)))))
-        setPicker(next.active, next.stopActivationId)
-    })
-  }
-
-  /**
-   * Select element: start the picker, or stop it while it runs. While a call
-   * is on its way, it toggles what the user asked for last, which the
-   * Worker's state does not show yet.
-   */
-  const togglePicker = () => {
-    const on = pickerBusy()
-      ? wantedPicker?.active ?? requestedPicker
-      : pickerActive()
-    if (on) {
-      setPicker(false, pickerBusy() && requestedPicker
-        ? ownedPicker?.activationId
-        : pickerActivationId())
-    }
-    else if (pickerEnabled()) {
-      setPicker(true)
-    }
-  }
-
-  createEffect(() => {
-    const active = pickerActivationId()
-    if (!ownedPicker)
-      return
-    if (ownedPicker.activationId === active)
-      ownedPicker.observed = true
-    else if (ownedPicker.observed)
-      ownedPicker = undefined
+  const picker = createPickerActivation({
+    workerId: opts.workerId,
+    tabId: opts.tabId,
+    onScreen: opts.onScreen,
+    reportedActivationId: pickerActivationId,
+    canStart: pickerEnabled,
+    setPicker: ({ workerId, ...request }) => workerBrowser.setBrowserPicker(workerId, request),
+    onError: (starting, err) => showWarnToast(starting ? 'Cannot start selecting an element' : 'Cannot stop selecting an element', err),
   })
-
-  // Leaving the screen or disposing the pane releases its own activation.
-  // Wait for its start to settle even when the stream never reported it.
-  createEffect(on([opts.workerId, opts.tabId, opts.onScreen], ([, , visible]) => {
-    if (!visible)
-      return
-    onCleanup(() => {
-      const picker = ownedPicker
-      ownedPicker = undefined
-      wantedPicker = undefined
-      if (!picker)
-        return
-      const { workerId, tabId, activationId, start } = picker
-      const release = () => workerBrowser.setBrowserPicker(workerId, { tabId, active: false, activationId })
-      void start.then(release, () => {})
-        .catch((err: unknown) => showWarnToast('Cannot stop selecting an element', err))
-    })
-  }))
 
   // Esc stops the picker while focus is anywhere in the pane. A menu or a
   // dialog inside the pane closes itself on Esc first, one layer per press.
@@ -186,14 +84,14 @@ export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerCo
     swallowedEscape = false
   }
   const onKeyDownCapture = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || e.isComposing || !pickerActive())
+    if (e.key !== 'Escape' || e.isComposing || !picker.active())
       return
     if (e.target instanceof Element && e.target.closest('[popover], dialog'))
       return
     e.preventDefault()
     e.stopPropagation()
     swallowedEscape = true
-    setPicker(false)
+    picker.stop()
   }
   // The release of that Esc goes nowhere either: the page never saw its press.
   const onKeyUpCapture = (e: KeyboardEvent) => {
@@ -325,9 +223,9 @@ export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerCo
 
   return {
     pickerActivationId,
-    pickerActive,
+    pickerActive: picker.active,
     pickerEnabled,
-    togglePicker,
+    togglePicker: picker.toggle,
     openPick,
     showPick,
     dismissPick,

@@ -25,7 +25,7 @@ import { isSubagentTab, tabDisplayLabel, tabKey, tabTypeDisplayLabel } from '~/s
  * Solid component, so tests, stores, and menus read the tree's shape without
  * loading UI row components.
  */
-import { isAgentTab, isArtifactViewerTabType, isBrowserTab, isFileTab, isTerminalTab, isUtilityTabType, tabScratchId } from '~/stores/tab.types'
+import { isAgentTab, isArtifactViewerTabType, isBrowserTab, isComputerTab, isFileTab, isTerminalTab, isUtilityTabType, tabScratchId } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import {
   branchKey,
@@ -84,7 +84,9 @@ function isViewerPlaceTab(tab: Tab): boolean {
 }
 
 export function isKnownViewer(tab: Tab): boolean {
-  return isViewerPlaceTab(tab) || (isBrowserTab(tab) && !tab.workingDir && (Boolean(tab.url) || tab.offline === true))
+  return isViewerPlaceTab(tab)
+    || (isBrowserTab(tab) && !tab.workingDir && (Boolean(tab.url) || tab.offline === true))
+    || isComputerTab(tab)
 }
 
 /**

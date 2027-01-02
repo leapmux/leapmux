@@ -365,7 +365,8 @@ func (e *startError) Unwrap() []error { return []error{e.unavailable, e.cause} }
 func startFailure(cfg processConfig, p *browserProcess, cause error) error {
 	output := p.stderr.String()
 	if isSandboxFailure(output) {
-		return &startError{unavailable: &UnavailableError{Reason: sandboxMessage(cfg.exe.Path)}, cause: cause}
+		problem := sandboxProblem(cfg.exe)
+		return &startError{unavailable: problem, cause: cause}
 	}
 	reason := fmt.Sprintf("The browser %s did not start: %v.", cfg.exe.Path, cause)
 	if trimmed := strings.TrimSpace(lastLines(output, 8)); trimmed != "" {
@@ -378,9 +379,18 @@ func startFailure(cfg processConfig, p *browserProcess, cause error) error {
 // session's context would otherwise send by itself.
 const disabledFeatures = "SearchEnginePreconnect2,PreconnectToSearch,AimServerRequestOnStartupEnabled"
 
-// rootSandboxMessage is the remedy of a browser that refuses to run as root.
-const rootSandboxMessage = "The browser refuses to run as root with its sandbox. Run the Worker as a user other than root, " +
-	"or run it with --browser-no-sandbox, which runs every page without the sandbox."
+const (
+	rootSandboxMessage = "The browser refuses to run as root with its sandbox.\nRun the Worker as a user other than root."
+	sandboxHelpURL     = "https://leapmux.dev/docs/self-hosting/worker-browser/#other-ways-to-run-the-browser"
+)
+
+// The CLI can take a flag. Desktop users need the instructions for their mode.
+func sandboxFailure(reason string) *UnavailableError {
+	return &UnavailableError{
+		Reason:    reason + " As a last resort, `--browser-no-sandbox` runs every page without a sandbox.",
+		tabReason: reason + "\n" + sandboxHelpURL,
+	}
+}
 
 // isSandboxFailure reports whether the browser refused to start because of
 // its sandbox.

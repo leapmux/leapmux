@@ -1275,7 +1275,7 @@ func TestClientWriteFailureCancelsConnection(t *testing.T) {
 	c.writer = sendq.New(ctx, sendq.Config[*leapmuxv1.ConnectRequest]{
 		Write: func(context.Context, *leapmuxv1.ConnectRequest) error { return failure },
 		Size:  connectReqSize, MaxBytes: sendq.DefaultMaxBytes, FrameOverhead: sendq.DefaultFrameOverhead,
-		OnGiveUp: c.connectWriterGiveUpHook(c.cancelConn),
+		OnGiveUp: c.writerGiveUpHook(hubConnectStreamLabel, c.cancelConn),
 	})
 	t.Cleanup(c.writer.Close)
 	require.NoError(t, c.Send(inventoryMsg()))

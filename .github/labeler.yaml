@@ -75,6 +75,7 @@ area:worker:
           - backend/internal/tunnelflow/**
           - backend/internal/worker/bootstrap/**
           - backend/internal/worker/channel/**
+          - backend/internal/worker/computer/**
           - backend/internal/worker/config/**
           - backend/internal/worker/controlenv/**
           - backend/internal/worker/controlipc/**
@@ -82,8 +83,10 @@ area:worker:
           - backend/internal/worker/db/**
           - backend/internal/worker/eventjournal/**
           - backend/internal/worker/hub/**
+          - backend/internal/worker/mediarecord/**
           - backend/internal/worker/service/**
           - backend/internal/worker/wakelock/**
+          - computer/**
           - frontend/src/components/workers/**
 
 area:hub:

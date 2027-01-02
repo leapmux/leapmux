@@ -145,7 +145,8 @@ func TestWaitForSelectorFindsALaterVisibleMatch(t *testing.T) {
 		return activePage(state).GetTitle() == "Ready"
 	})
 	response, err := s.Wait(t.Context(), &leapmuxv1.WaitForBrowserRequest{
-		TimeoutMs: 500,
+		// A busy host needs seconds for the first answer of Chromium.
+		TimeoutMs: int32(integrationTimeout.Milliseconds()),
 		Condition: &leapmuxv1.WaitForBrowserRequest_Selector{Selector: ".ready"},
 	})
 	require.NoError(t, err)

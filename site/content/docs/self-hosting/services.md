@@ -15,6 +15,12 @@ The commands are the same for every [mode](/docs/self-hosting/run-modes/): `solo
 Do not put `sudo` in front of `leapmux`, and do not work as `root`. The service runs as the account that starts it. As `root`, every agent and every terminal has all rights on the machine. LeapMux calls `sudo` itself for the steps that need it.
 {{< /callout >}}
 
+{{< callout type="warning" >}}
+When you approve boot startup, Windows grants the selected account the **Log on as a service** right. The account keeps this right after you remove the service.
+
+If you approve boot startup for someone else, Windows runs that person’s copy of LeapMux with full administrator rights during setup. Approve the request only if you trust that person and their copy of LeapMux.
+{{< /callout >}}
+
 1. Log in as the account that owns your code or your Hub.
 2. For a Worker, [register it](/docs/machines/outbound-worker/) first.
 3. Start the mode:
@@ -64,7 +70,17 @@ leapmux daemon hub start --startup=boot
 
 With login startup, LeapMux continues to run when you lock the screen or disconnect a remote desktop.
 
-On Windows, LeapMux asks for the password of your Windows account, because Windows needs it to start LeapMux in the background. LeapMux gives the password to Windows and does not save it. Windows can also ask for administrator rights.
+On Windows, login startup runs in your signed-in session and stops when you sign out of that session. It needs neither a password nor administrator approval. Boot startup requires your Windows account password and administrator approval. LeapMux gives the password to Windows and does not save it.
+
+### Permissions for a service
+
+On a Mac, choose one program to start solo mode at login. If macOS reopens LeapMux Desktop and also starts the service, only one can use the same data directory.
+
+On macOS, `enable` and `start` for `worker`, `solo` and `dev` offer [Full Disk Access and optional Computer Use](/docs/getting-started/operating-system-permissions/#macos). Before login, macOS cannot show a prompt. Grant Full Disk Access to **LeapMux Service** before boot startup if your agents need protected files. A plain executable, such as a Worker that LeapMux copies over SSH, can lose access after an update that changes its path.
+
+Press `Enter` while the command waits to skip a permission. The service still works with the access it has. With `--yes`, over SSH, or without a terminal, permission setup opens no window. Run `leapmux daemon worker status` to see missing permissions. Replace `worker` with your mode.
+
+If you decline Computer Use, LeapMux does not ask again. To enable it, [use the local command](/docs/workspace/computer-setup/#turn-computer-use-on). On Windows, choose login startup for Computer Use. Boot startup cannot control your desktop. See [Windows permissions](/docs/getting-started/operating-system-permissions/#windows).
 
 ## Everyday commands
 
@@ -162,7 +178,7 @@ A script cannot answer the questions of `start`, so give the answers as flags:
 leapmux daemon worker start --startup=boot --yes
 ```
 
-- `--yes` confirms the installation of the service. It does not give `sudo` or Windows a password. A person must type it, for example over `ssh -t`.
+- `--yes` confirms the installation of the service. It cannot supply a password for `sudo` or Windows boot startup. A person must type it, for example over `ssh -t`.
 - `--timeout` changes how long a command waits. By default, it is 1 minute for `start`, 3 minutes for `stop`, 4 minutes for `restart`, and 3 seconds for `status`. After the time, LeapMux can still continue to start or stop. Run `status` before you try again.
 - The operating system ends LeapMux by force when a shutdown takes more than 3 minutes.
 

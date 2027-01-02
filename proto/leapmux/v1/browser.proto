@@ -3,6 +3,7 @@ package leapmux.v1;
 
 import "google/protobuf/timestamp.proto";
 import "leapmux/v1/access.proto";
+import "leapmux/v1/media.proto";
 
 // WorkerBrowserService drives the Chromium that a Worker runs for its BROWSER
 // tabs. The Worker serves it inside an E2EE channel and on the tab control
@@ -15,8 +16,8 @@ service WorkerBrowserService {
   // Streams one tab to a viewer: the full BrowserState first, then each
   // change of it, then the screencast frames of the active page. The viewer
   // revises the stream with InnerStreamRequest follow-ups that carry a
-  // WatchBrowserRequest for the same tab_id: a new view size, and the seq of
-  // the last frame that it painted.
+  // WatchBrowserRequest for the same tab_id: a new view size, a new
+  // configuration, and the last frame that it took.
   rpc WatchBrowser(WatchBrowserRequest) returns (stream BrowserEvent) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
   }
@@ -64,7 +65,7 @@ service WorkerBrowserService {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
   }
   // Reads the frames of a recording, in order.
-  rpc ReadBrowserRecording(ReadBrowserRecordingRequest) returns (ReadBrowserRecordingResponse) {
+  rpc ReadBrowserRecording(ReadBrowserRecordingRequest) returns (MediaRecordingPage) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
   }
   // Gives files to the open file chooser of the active page. Refused unless
@@ -263,6 +264,8 @@ message BrowserState {
   string profile_name = 21;
   string bound_agent_id = 22;
   string profile_session_id = 23;
+  // The local setup command when this browser failed to start.
+  string install_command = 24;
 }
 
 // ---- WatchBrowser ---------------------------------------------------------------
@@ -273,31 +276,32 @@ message BrowserViewSize {
   double device_pixel_ratio = 3;
 }
 
+// Opens the stream, and also revises an open one. A revision changes only what it
+// states.
 message WatchBrowserRequest {
   string tab_id = 1;
   BrowserViewSize view = 2;
-  // The seq of the last frame that the viewer painted; 0 before the first.
-  uint64 ack_frame_seq = 3;
+  // Absent in the first request selects JPEG without still patches.
+  MediaStreamConfig config = 3;
+  MediaFeedback feedback = 4;
 }
 
-message BrowserFrame {
-  // Increases by one for each frame that this stream sends.
-  uint64 seq = 1;
-  string page_id = 2;
-  bytes jpeg = 3;
+message BrowserMediaFrame {
+  string page_id = 1;
+  MediaPacket packet = 2;
   // CDP Page.ScreencastFrameMetadata, in CSS px.
-  double device_width = 4;
-  double device_height = 5;
-  double page_scale_factor = 6;
-  double offset_top = 7;
-  double scroll_offset_x = 8;
-  double scroll_offset_y = 9;
+  double device_width = 3;
+  double device_height = 4;
+  double page_scale_factor = 5;
+  double offset_top = 6;
+  double scroll_offset_x = 7;
+  double scroll_offset_y = 8;
 }
 
 message BrowserEvent {
   oneof event {
     BrowserState state = 1;
-    BrowserFrame frame = 2;
+    BrowserMediaFrame frame = 2;
     BrowserPick pick = 3;
   }
 }
@@ -1047,23 +1051,10 @@ message BrowserDownloadsResult {
   repeated BrowserDownload downloads = 1;
 }
 
-message BrowserRecording {
-  string recording_id = 1;
-  int64 start_unix_ms = 2;
-  int64 end_unix_ms = 3;
-  int32 frame_count = 4;
-  int64 bytes = 5;
-}
-
 message BrowserRecordingsQuery {}
 
 message BrowserRecordingsResult {
-  repeated BrowserRecording recordings = 1;
-}
-
-message BrowserRecordingFrameQuery {
-  string recording_id = 1;
-  uint32 frame_index = 2;
+  repeated MediaRecordingSummary recordings = 1;
 }
 
 message BrowserDiagnosticReportQuery {
@@ -1085,28 +1076,7 @@ message BrowserViewportMatrixQuery {
 
 message ReadBrowserRecordingRequest {
   string tab_id = 1;
-  string recording_id = 2;
-  int32 from_index = 3;
-  // 0 selects 30; the maximum is 120.
-  int32 limit = 4;
-  // Optional seek timestamp in unix ms. When positive (with from_index == 0),
-  // the Worker binary-searches for the last frame at or before this time (or
-  // frame 0 if every frame is later) and reads up to limit frames from there.
-  int64 from_time_unix_ms = 5;
-}
-
-message BrowserRecordedFrame {
-  int32 index = 1;
-  int64 time_unix_ms = 2;
-  bytes jpeg = 3;
-}
-
-message ReadBrowserRecordingResponse {
-  // At most limit frames, and stops before the response passes 8 MiB.
-  repeated BrowserRecordedFrame frames = 1;
-  bool end = 2;
-  // The from_index of the next read; meaningful when end is false.
-  int32 next_index = 3;
+  MediaRecordingRead read = 2;
 }
 
 message BrowserFileChooser {

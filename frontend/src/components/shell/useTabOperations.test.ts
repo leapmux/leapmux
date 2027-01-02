@@ -24,6 +24,7 @@ import { BACKGROUND_CHAT_TRIM_GRACE_MS, useTabOperations } from '~/components/sh
 import { AgentProvider, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import { GitCheckoutDiscovery, InspectLastTabCloseResponseSchema, InspectTabsCloseResponseSchema, LastTabCloseTarget, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition, TabCloseReviewedPushSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   CloseArtifactViewerResponseSchema,
@@ -168,6 +169,7 @@ vi.mock('~/api/workerRpc', () => ({
         artifactGroup: TabType.ARTIFACT_GROUP,
         artifactLibrary: TabType.ARTIFACTS,
         browser: TabType.BROWSER,
+        computer: TabType.COMPUTER,
         usage: TabType.USAGE,
         sideChats: TabType.SIDE_CHATS,
         memory: TabType.MEMORY,
@@ -322,6 +324,7 @@ function setup(
     closeGuard: opts.closeGuard,
     reviewBaseRef: opts.reviewBaseRef,
     openBrowserDraft,
+    openComputerDraft: vi.fn(),
     pins: opts.pins,
     onCheckoutRemoved: opts.onCheckoutRemoved,
     ...(opts.onScratchClosed
@@ -355,7 +358,7 @@ function setup(
     getActiveWorkspaceId: opts.getActiveWorkspaceId ?? (() => 'ws-test'),
     busyProbe: {
       probe: async () => opts.busyReason ?? null,
-      checkMany: async () => ({ busyTabs: [], errors: [] }),
+      checkMany: async tabs => ({ busyTabs: opts.busyReason ? tabs.map(tab => ({ tab, title: tab.id, reason: opts.busyReason! })) : [], errors: [] }),
     },
     workerOnlineState,
     creation,
@@ -624,6 +627,42 @@ describe('useTabOperations', () => {
           }
           finally { dispose() }
         })
+      })
+    })
+
+    it('opens a Computer tab without the pin and the folder of the launch location', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, view } = setup()
+          const draft = newDraft({
+            workspaceId: 'ws-test',
+            tileId: 'tile',
+            mode: 'computer',
+            workerId: 'w-1',
+            workingDir: '/repo',
+            checkoutPinId: 'pin-1',
+          }, 0)
+          await ops.submitComputerDraft(draft, {
+            workspaceId: 'ws-test',
+            workerId: 'w-1',
+            retryKey: 'test',
+            onError: vi.fn(),
+          })
+          expect(mockRegisterTabPayload.mock.calls[0]?.[1]).toMatchObject({
+            checkoutPinId: '',
+            payload: {
+              workingDir: '',
+              kind: {
+                case: 'computer',
+                value: { workerId: 'w-1', mode: ComputerSessionMode.PHYSICAL, displayId: '', ownerTabId: '' },
+              },
+            },
+          })
+          const opened = view.all().filter(t => t.type === TabType.COMPUTER)
+          expect(opened).toHaveLength(1)
+          expect(opened[0]?.workingDir).toBeUndefined()
+        }
+        finally { dispose() }
       })
     })
 
@@ -1956,6 +1995,56 @@ describe('useTabOperations', () => {
       totalCount: 1,
     }
 
+    describe('a Computer tab', () => {
+      const IN_USE: TabBusyReason = { kind: 'computer-use', recordings: 'saved', applications: false }
+
+      function setupComputer(busyReason: TabBusyReason | null, onTabsClosed?: Parameters<typeof useTabOperations>[0]['onTabsClosed']) {
+        const pane = setup(undefined, undefined, { busyReason, ...(onTabsClosed ? { onTabsClosed } : {}) })
+        addTestTab({ type: TabType.COMPUTER, id: 'computer-1', tileId: pane.tileId, position: 'z', workerId: 'w-1' })
+        const isOpen = () => pane.view.all().some(tab => tab.id === 'computer-1')
+        return { ...pane, isOpen, tab: pane.view.getById(TabType.COMPUTER, 'computer-1')! }
+      }
+
+      it.each([[false], [true]])('asks when the close deletes something, and the answer %s decides', async (confirmed) => {
+        await createRoot(async (dispose) => {
+          try {
+            const { isOpen, ops, tab } = setupComputer(IN_USE)
+            const closing = ops.handleTabClose(tab)
+            await flush()
+            expect(ops.busyTabConfirmDialog.value()!.reason).toEqual(IN_USE)
+            expect(isOpen()).toBe(true)
+            ops.busyTabConfirmDialog.value()!.resolve(confirmed)
+            expect(await closing).toBe(confirmed)
+            await flush()
+            expect(isOpen()).toBe(!confirmed)
+            expect(mockShowWarnToast).not.toHaveBeenCalled()
+            // A Computer tab has no folder, so nobody asks about its checkout.
+            expect(mockInspectLastTabClose).not.toHaveBeenCalled()
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      it('closes at once when nothing gets lost, and offers to open it again', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const onTabsClosed = vi.fn()
+            const { isOpen, ops, tab } = setupComputer(null, onTabsClosed)
+            expect(await ops.handleTabClose(tab)).toBe(true)
+            await flush()
+            expect(ops.busyTabConfirmDialog.value()).toBeNull()
+            expect(isOpen()).toBe(false)
+            expect(onTabsClosed).toHaveBeenCalledExactlyOnceWith('ws-test', [expect.anything()], { showUndoToast: true })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+    })
+
     it('asks before closing a tab that is running work, and cancel leaves it open', async () => {
       await createRoot(async (dispose) => {
         try {
@@ -2257,6 +2346,35 @@ describe('useTabOperations', () => {
         await confirmation
         await expect(closed).resolves.toBe(true)
         expect(closing()).toEqual([])
+      }
+      finally {
+        mockInspectTabsClose.mockReset()
+        dispose()
+      }
+    })
+  })
+
+  it('marks a Computer tab below a closing parent, and shows its use in the review without a question about a checkout', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const IN_USE: TabBusyReason = { kind: 'computer-use', recordings: false, applications: true }
+        const { view, ops } = setup(undefined, undefined, { busyReason: IN_USE })
+        publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+        publisher.publish(TabType.COMPUTER, 'computer-1', { workerId: 'w-1', parentTabId: 'agent-a' })
+        mockInspectTabsClose.mockResolvedValue(makeReviewedCheckout('agent-a'))
+
+        const closed = ops.handleTabClose(view.getAgentTab('agent-a')!)
+        expect([...ops.closingTabKeys()].sort()).toEqual([`${TabType.AGENT}:agent-a`, `${TabType.COMPUTER}:computer-1`].sort())
+        await settle()
+        const tree = ops.closeTree()!
+        if (tree.kind !== 'close')
+          throw new Error('expected close review')
+        expect(tree.review.tabs.map(tab => tab.id).sort()).toEqual(['agent-a', 'computer-1'])
+        expect(tree.review.busy.map(({ tab, reason }) => [tab.id, reason])).toContainEqual(['computer-1', IN_USE])
+        expect(mockInspectTabsClose.mock.calls.map(([, request]) => request.tabs)).toEqual([[{ tabType: TabType.AGENT, tabId: 'agent-a' }]])
+        await tree.confirm(new Set())
+        await expect(closed).resolves.toBe(true)
+        expect(view.all().some(tab => tab.id === 'computer-1' || tab.id === 'agent-a')).toBe(false)
       }
       finally {
         mockInspectTabsClose.mockReset()
@@ -3722,6 +3840,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
     const ops = useTabOperations({
       diffView: () => 'unified',
       openBrowserDraft: vi.fn(),
+      openComputerDraft: vi.fn(),
       view: stores.view,
       metadata: stores.metadata,
       selection: stores.selection,
@@ -3873,6 +3992,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
       const ops = useTabOperations({
         diffView: () => 'unified',
         openBrowserDraft: vi.fn(),
+        openComputerDraft: vi.fn(),
         view,
         metadata,
         selection,
@@ -3941,6 +4061,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
       const ops = useTabOperations({
         diffView: () => 'unified',
         openBrowserDraft: vi.fn(),
+        openComputerDraft: vi.fn(),
         view,
         metadata,
         selection,
@@ -4003,6 +4124,7 @@ function setupWithFloatingWindow(existingHarness?: TestLayoutBridgeHandle) {
   const ops = useTabOperations({
     diffView: () => 'unified',
     openBrowserDraft: vi.fn(),
+    openComputerDraft: vi.fn(),
     view,
     metadata,
     selection,
@@ -5839,6 +5961,7 @@ describe('useTabOperations.closeTabWithAction', () => {
     const ops = useTabOperations({
       diffView: () => 'unified',
       openBrowserDraft: vi.fn(),
+      openComputerDraft: vi.fn(),
       view: stores.view,
       metadata: stores.metadata,
       selection: stores.selection,
@@ -5949,6 +6072,7 @@ function setupForFocusMigration() {
   const ops = useTabOperations({
     diffView: () => 'unified',
     openBrowserDraft: vi.fn(),
+    openComputerDraft: vi.fn(),
     view,
     metadata,
     selection,
@@ -7410,6 +7534,7 @@ describe('useTabOperations artifacts library tab', () => {
           const ops2 = useTabOperations({
             diffView: () => 'unified',
             openBrowserDraft: vi.fn(),
+            openComputerDraft: vi.fn(),
             onTabsClosed,
             view: stores2.view,
             metadata: stores2.metadata,

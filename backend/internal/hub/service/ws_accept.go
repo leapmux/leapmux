@@ -5,18 +5,23 @@ import (
 	"net/http"
 
 	"github.com/coder/websocket"
+
+	"github.com/leapmux/leapmux/internal/hub/workermgr"
 )
 
-// Endpoint names, and the only producer of these values.
+// Endpoint names, and the only producer of these values for this package. The two
+// worker names come from workermgr, whose connections log them too.
 //
 // Each is a log field and a control-limiter label, spelled at the acceptWebSocket call
 // and again where the keepalive is armed. Two literals per endpoint is how the
 // accept log and the keepalive log come to disagree about which socket they
 // describe.
 const (
-	endpointChannel    = "channel"
-	endpointUserEvents = "userevents"
-	endpointWorker     = "worker"
+	endpointChannel      = "channel"
+	endpointChannelMedia = "channel-media"
+	endpointUserEvents   = "userevents"
+	endpointWorker       = workermgr.EndpointWorker
+	endpointWorkerMedia  = workermgr.EndpointWorkerMedia
 )
 
 // wsSubject supplies the authenticated identity in upgrade and probe logs.

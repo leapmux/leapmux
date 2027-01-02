@@ -4,6 +4,7 @@ import type { GetWorkerSystemInfoResponse } from '~/generated/proto/leapmux/v1/w
 import type { BuildComparisonResult } from '~/lib/buildComparison'
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { CommandSnippet } from '~/components/common/CommandSnippet'
 import { Dialog } from '~/components/common/Dialog'
 import { WorkerRef } from '~/components/common/EntityRef'
 import { SshBinarySource } from '~/generated/proto/leapmux/v1/ssh_types_pb'
@@ -13,7 +14,6 @@ import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { sshHostDisplayName } from './sshHostFormat'
 import * as workerStyles from './workerSection.css'
-import { CopyableCliLine } from './WorkerSetupPanel'
 
 const RESTART_WORKER_CMD = 'leapmux daemon worker restart'
 const SAFE_CLI_ARG_RE = /^[\w.@:/+-]+$/
@@ -149,7 +149,7 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
                   : ' Bring the gateway online to review the refresh options, or use the CLI.'}
               </p>
             </Show>
-            <CopyableCliLine
+            <CommandSnippet
               class={workerStyles.mismatchCliRow}
               command={remediationCommand()}
               tooltip={isSshWorker()

@@ -3,14 +3,17 @@ import type { ServerInfo } from './fixtures'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { DESKTOP, EXPORT_BUTTON_CENTER, writeComputerScene } from '../../scripts/site-media/computerDesktop'
 import { capturePhase2 } from '../../scripts/site-media/phase2'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { escapeRegExp } from '../../src/lib/regexp'
 import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
 import { chooseInNewTabMenu, openBrowserPageViaUI, pickPageElement } from './helpers/browserTabs'
-import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { mintCLITokenForAdmin, mintInteractiveOAuthCLI, runCLI } from './helpers/cli'
+import { bindComputerAgentViaUI, computerPane, openComputerTabViaUI, setWorkerComputerPolicy, startFakeComputerCompanion, waitForComputerFrame } from './helpers/computerTabs'
 import { readToolCall } from './helpers/providerToolCalls'
+import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { askSideChat, expectSideChatAnswers, floatingSideChat } from './helpers/sideChats'
 import { typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
@@ -335,6 +338,66 @@ test('moves a floating card into the tab with its unsent text', async ({ page, a
   await tabById(page, agentId).click()
   await expect(assistantBubbles(page).filter({ hasText: 'full jitter' }).first()).toBeVisible()
   await expect(chat).toHaveCount(0)
+})
+
+test('asks about a desktop element and the text of a selected region', async ({ page, browser, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  const cli = await mintInteractiveOAuthCLI(leapmuxServer)
+  const scene = createTestDirectory('side-chat-screen-')
+  await writeComputerScene(browser, scene, 'light')
+  await setWorkerComputerPolicy(leapmuxServer, 'control')
+  try {
+    const companion = await startFakeComputerCompanion(leapmuxServer, cli, { scene })
+    try {
+      const id = await openComputerTabViaUI(page)
+      const pane = computerPane(page, id)
+      await waitForComputerFrame(page, id)
+      await bindComputerAgentViaUI(page, id, authenticatedWorkspace.agentId)
+      await pane.getByTestId('computer-take-control').click()
+      const pick = pane.getByTestId('computer-pick-button')
+      const popover = pane.getByTestId('computer-pick-popover')
+      await pick.click()
+      await expect(pick).toHaveAttribute('aria-pressed', 'true')
+      const area = (await pane.getByTestId('computer-canvas').boundingBox())!
+      const x = (px: number) => area.x + area.width * px / DESKTOP.width
+      const y = (px: number) => area.y + area.height * px / DESKTOP.height
+      await page.mouse.click(x(EXPORT_BUTTON_CENTER.x), y(EXPORT_BUTTON_CENTER.y))
+      const note = modelScript.prompt('What does this button export?')
+      await popover.getByTestId('computer-pick-note').fill(note)
+      await popover.getByTestId('computer-pick-side-chat').click()
+      const chat = floatingSideChat(page)
+      await expect(chat.getByTestId('side-chat-source')).toContainText('button "Export CSV" in Billing on')
+      await expect(sideChatField(chat)).toContainText(note, { useInnerText: true })
+      await modelScript.queue({ text: 'A CSV file.' })
+      await chat.getByTestId('side-chat-ask').click()
+      await expectSideChatAnswers(chat, ['A CSV file.'])
+      await chat.getByTestId('side-chat-close').click()
+      await pick.click()
+      await expect(pick).toHaveAttribute('aria-pressed', 'true')
+      // The heading of the invoice list lies above the Export button.
+      await page.mouse.move(x(256), y(112))
+      await page.mouse.down()
+      await page.mouse.move(x(664), y(164), { steps: 6 })
+      await page.mouse.up()
+      await expect(popover.getByTestId('computer-pick-ocr')).toContainText('Invoices')
+      await popover.getByTestId('computer-pick-side-chat').click()
+      await expect(chat.getByTestId('side-chat-source')).toContainText('Invoices')
+      await expect(chat.getByTestId('side-chat-source').locator('img')).toHaveCount(0)
+      await modelScript.queue({ text: 'December.' })
+      await askSideChat(chat, modelScript.prompt('Which month?'))
+      await expectSideChatAnswers(chat, ['December.'])
+      await chat.getByTestId('side-chat-open-tab').click()
+      const tab = visibleOnly(page.getByTestId('side-chats-tab'))
+      await expect(tab.getByTestId('side-chats-row')).toHaveCount(2)
+      await expect(tab.getByTestId('side-chats-row').first()).toContainText('Region')
+      await expect(tab.getByTestId('side-chats-row').last()).toContainText('Export CSV')
+    }
+    finally {
+      await companion.stop()
+    }
+  }
+  finally {
+    await setWorkerComputerPolicy(leapmuxServer, 'off')
+  }
 })
 
 test('asks from the message menu, a picked Browser element, and the Quake terminal', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript, testPages }) => {

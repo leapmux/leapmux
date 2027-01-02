@@ -1098,7 +1098,7 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 			return &leapmuxv1.ListBrowserDevServersRequest{}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure, leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure, func() proto.Message {
-			return &leapmuxv1.ReadBrowserRecordingRequest{TabId: "browser-1", RecordingId: "recording1"}
+			return &leapmuxv1.ReadBrowserRecordingRequest{TabId: "browser-1", Read: readStills("recording1")}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure, leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure, func() proto.Message {
 			return &leapmuxv1.ReadBrowserDownloadRequest{TabId: "browser-1", DownloadId: "download1"}
@@ -1147,6 +1147,60 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		}},
 		ownerGuardedProbe{leapmuxv1connect.SshHostServiceEnsureSshHostProcedure, leapmuxv1connect.SshHostServiceEnsureSshHostProcedure, func() proto.Message {
 			return &leapmuxv1.EnsureSshHostRequest{Config: &leapmuxv1.SshHostConfig{Target: "devbox"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceGetComputerAvailabilityProcedure, leapmuxv1connect.WorkerComputerServiceGetComputerAvailabilityProcedure, func() proto.Message {
+			return &leapmuxv1.GetComputerAvailabilityRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceListComputerSessionsProcedure, leapmuxv1connect.WorkerComputerServiceListComputerSessionsProcedure, func() proto.Message {
+			return &leapmuxv1.ListComputerSessionsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceWatchComputerProcedure, leapmuxv1connect.WorkerComputerServiceWatchComputerProcedure, func() proto.Message {
+			return &leapmuxv1.WatchComputerRequest{TabId: "comp-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceInspectComputerProcedure, leapmuxv1connect.WorkerComputerServiceInspectComputerProcedure, func() proto.Message {
+			return computerQuery("comp-1", "windows")
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceHitTestComputerElementProcedure, leapmuxv1connect.WorkerComputerServiceHitTestComputerElementProcedure, func() proto.Message {
+			return &leapmuxv1.HitTestComputerElementRequest{TabId: "comp-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceWaitForComputerProcedure, leapmuxv1connect.WorkerComputerServiceWaitForComputerProcedure, func() proto.Message {
+			return &leapmuxv1.WaitForComputerRequest{TabId: "comp-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceSendComputerInputProcedure, leapmuxv1connect.WorkerComputerServiceSendComputerInputProcedure, func() proto.Message {
+			return &leapmuxv1.SendComputerInputRequest{TabId: "comp-1", ViewerId: "v1", SessionGeneration: 1}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceActOnComputerProcedure, leapmuxv1connect.WorkerComputerServiceActOnComputerProcedure, func() proto.Message {
+			return &leapmuxv1.ActOnComputerRequest{TabId: "comp-1", SessionGeneration: 1}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceHandOffComputerProcedure, leapmuxv1connect.WorkerComputerServiceHandOffComputerProcedure, func() proto.Message {
+			return &leapmuxv1.HandOffComputerRequest{TabId: "comp-1", SessionGeneration: 1, Reason: "Sign in"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceSetComputerRecordingProcedure, leapmuxv1connect.WorkerComputerServiceSetComputerRecordingProcedure, func() proto.Message {
+			return &leapmuxv1.SetComputerRecordingRequest{TabId: "comp-1", SessionGeneration: 1}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceSetComputerControlProcedure, leapmuxv1connect.WorkerComputerServiceSetComputerControlProcedure, func() proto.Message {
+			return &leapmuxv1.SetComputerControlRequest{TabId: "comp-1", SessionGeneration: 1}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceBindComputerTabProcedure, leapmuxv1connect.WorkerComputerServiceBindComputerTabProcedure, func() proto.Message {
+			return &leapmuxv1.BindComputerTabRequest{TabId: "comp-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceSetComputerPickerProcedure, leapmuxv1connect.WorkerComputerServiceSetComputerPickerProcedure, func() proto.Message {
+			return &leapmuxv1.SetComputerPickerRequest{TabId: "comp-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceListComputerRecordingsProcedure, leapmuxv1connect.WorkerComputerServiceListComputerRecordingsProcedure, func() proto.Message {
+			return &leapmuxv1.ListComputerRecordingsRequest{TabId: "comp-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceReadComputerRecordingProcedure, leapmuxv1connect.WorkerComputerServiceReadComputerRecordingProcedure, func() proto.Message {
+			return &leapmuxv1.ReadComputerRecordingRequest{TabId: "comp-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceListComputerAuditLogProcedure, leapmuxv1connect.WorkerComputerServiceListComputerAuditLogProcedure, func() proto.Message {
+			return &leapmuxv1.ListComputerAuditLogRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceSetComputerPolicyProcedure, leapmuxv1connect.WorkerComputerServiceSetComputerPolicyProcedure, func() proto.Message {
+			return &leapmuxv1.SetComputerPolicyRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerComputerServiceCheckComputerCloseProcedure, leapmuxv1connect.WorkerComputerServiceCheckComputerCloseProcedure, func() proto.Message {
+			return &leapmuxv1.CheckComputerCloseRequest{TabIds: []string{"comp-1"}}
 		}},
 	)
 	return probes
@@ -2113,8 +2167,9 @@ func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 	methods := d.Methods()
 	require.NotEmpty(t, methods)
 	excluded := map[leapmuxv1.Scope]int{
-		leapmuxv1.Scope_SCOPE_WORKER_ADMIN: 0,
-		leapmuxv1.Scope_SCOPE_WORKER_SETUP: 0,
+		leapmuxv1.Scope_SCOPE_WORKER_ADMIN:   0,
+		leapmuxv1.Scope_SCOPE_WORKER_SETUP:   0,
+		leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN: 0,
 	}
 	for _, method := range methods {
 		_, gated := gates[method]

@@ -82,15 +82,16 @@ type App struct {
 }
 
 type desktopConnection struct {
-	ctx    context.Context
-	stop   context.CancelFunc
-	proxy  *HubProxy
-	solo   *soloRuntime
-	relay  *ChannelRelay
-	hubURL string
+	ctx        context.Context
+	stop       context.CancelFunc
+	proxy      *HubProxy
+	solo       *soloRuntime
+	relay      *ChannelRelay
+	mediaRelay *ChannelRelay
+	hubURL     string
 	// browserAuthRedemptionMu serializes token exchanges on this proxy's jar.
 	browserAuthRedemptionMu ctxutil.Mutex
-	// Both relays carry their own owner id (see wsRelay.owner), so ownership dies
+	// All relays carry their own owner id (see wsRelay.owner), so ownership dies
 	// with the relay it named rather than lingering on the connection.
 	userEventsRelay *UserEventsRelay
 }
@@ -324,25 +325,9 @@ func (a *App) CloseRelayForUndeliverableEvent(event *desktoppb.Event) {
 	}
 	switch event.GetPayload().(type) {
 	case *desktoppb.Event_ChannelMessage:
-		a.closeUndeliverableRelay(
-			func(c *desktopConnection) *wsRelay {
-				if c.relay == nil {
-					return nil
-				}
-				return &c.relay.wsRelay
-			},
-			emitterOwner,
-			a.closeChannelRelay,
-			"channel relay frame was undeliverable; closing the relay so the frontend re-handshakes",
-			&desktoppb.Event{
-				Payload: &desktoppb.Event_ChannelClose{
-					ChannelClose: &desktoppb.ChannelCloseEvent{
-						Code:     uint32(websocket.StatusInternalError),
-						Reason:   "sidecar could not deliver a channel frame",
-						WasClean: false,
-					},
-				},
-			})
+		a.closeUndeliverableRelayOfKind(controlRelayKind, emitterOwner)
+	case *desktoppb.Event_MediaMessage:
+		a.closeUndeliverableRelayOfKind(mediaRelayKind, emitterOwner)
 	case *desktoppb.Event_UserEventsMessage:
 		a.closeUndeliverableRelay(
 			func(c *desktopConnection) *wsRelay {
@@ -366,8 +351,18 @@ func (a *App) CloseRelayForUndeliverableEvent(event *desktoppb.Event) {
 	}
 }
 
+func (a *App) closeUndeliverableRelayOfKind(kind *relayKind, emitterOwner uint64) {
+	a.closeUndeliverableRelay(
+		kind.installed,
+		emitterOwner,
+		func() <-chan struct{} { return kind.detachFrom(a.connection) },
+		kind.label+" frame was undeliverable; closing the relay so the frontend re-handshakes",
+		kind.closeEvent(uint32(websocket.StatusInternalError), "the sidecar could not deliver a frame of the "+kind.label, false),
+	)
+}
+
 // closeUndeliverableRelay is the shared lock/gate/close/drain/log/emit
-// choreography behind CloseRelayForUndeliverableEvent's two arms; the arms
+// choreography behind the cases of CloseRelayForUndeliverableEvent; the cases
 // differ only in which relay slot they name, the owning wrapper id, what the
 // log says, and which close event the frontend receives, so those ride as
 // parameters the way wsRelay.emitClose takes its event builder.
@@ -556,7 +551,7 @@ func (a *App) rejectIfCannotConnect() error {
 // released. Returning the unlock -- rather than leaving the lock silently held
 // on one return path -- puts the asymmetric postcondition in the signature, so
 // a caller cannot compile without deciding what to do with the lock it may
-// hold. Shared by the channel and userevents relay opens so the post-dial
+// hold. Shared by the control, media and userevents relay opens so the post-dial
 // install guard cannot drift between them.
 func (a *App) reacquireConnectionForInstall(connection *desktopConnection) (unlock func(), err error) {
 	unlock, err = a.acquireLifecycleLock()
@@ -715,12 +710,11 @@ func (a *App) finishDisconnect(connection *desktopConnection) {
 	if connection != nil {
 		connection.stop()
 	}
-	// Detach both relays without draining under the lock: this is a full teardown,
+	// Detach the relays without draining under the lock: this is a full teardown,
 	// so no successor relay is installed and the detached read-loop goroutines
 	// self-clean once their force-closed sockets error out. Draining here would
 	// freeze every lifecycle reader for relayDrainTimeout (see wsRelay.detach).
-	_ = closeChannelRelayOn(connection)
-	_ = closeUserEventsRelayOn(connection)
+	detachRelays(connection)
 	a.lifecycleMu.Unlock()
 
 	// The transition gate keeps a successor connection from committing while

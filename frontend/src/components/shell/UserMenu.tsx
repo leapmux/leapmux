@@ -7,10 +7,11 @@ import { ContextSelectionComposer } from '~/components/common/ContextSelectionAc
 import { showWarnToast } from '~/components/common/Toast'
 import { closeMemory, closeNoticeReview, closeQuestion, memoryShell, memoryTarget, noticeTarget, questionTarget } from '~/components/memory/memoryShell'
 import { useAuth } from '~/context/AuthContext'
+import { CommandTerminalContext } from '~/context/CommandTerminalContext'
 import { formatErrorMessage } from '~/lib/errors'
 import { registerTestResetHook } from '~/lib/testResetHooks'
 import { memory } from '~/stores/memory.store'
-import { preferencesHost } from './PreferencesTab'
+import { preferencesCommandTerminals, preferencesHost } from './PreferencesTab'
 import { closePreferences, openPreferences, showPreferencesDialog } from './UserMenuState'
 
 /** A dialog whose module loads with its first opening. */
@@ -155,7 +156,9 @@ export const UserMenuDialogs: Component = () => {
               <Show when={preferencesHost()} keyed fallback={<DialogComponent category={category()} onCategory={openPreferences} onClose={closePreferences} />}>
                 {host => (
                   <Portal mount={host} ref={el => el.style.display = 'contents'}>
-                    <DialogComponent inTab category={category()} onCategory={openPreferences} onClose={closePreferences} />
+                    <CommandTerminalContext.Provider value={preferencesCommandTerminals()}>
+                      <DialogComponent inTab category={category()} onCategory={openPreferences} onClose={closePreferences} />
+                    </CommandTerminalContext.Provider>
                   </Portal>
                 )}
               </Show>

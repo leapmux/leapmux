@@ -412,3 +412,53 @@ func TestSystemctlFailureExplainsAShellWithoutALogin(t *testing.T) {
 	}
 	assert.Empty(t, cliHints(systemctlFailure([]string{"show", "unit"}, true, "Unit not found.\n", cause)))
 }
+
+func TestSystemdRemovedFailedUnitAndBootExecFailure(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []struct {
+		name, load, active, file, result, code, status string
+		boot, help                                     bool
+	}{
+		{"removed failed unit", "not-found", "failed", "", "exit-code", "1", "203", true, false},
+		{"boot exec", "loaded", "failed", "enabled", "exit-code", "1", "203", true, true},
+		{"login exec", "loaded", "failed", "enabled", "exit-code", "1", "203", false, false},
+		{"other status", "loaded", "failed", "enabled", "exit-code", "1", "1", true, false},
+		{"signal", "loaded", "failed", "enabled", "signal", "2", "203", true, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			m := newStubbedSystemd()
+			spec, err := LaunchSpecFromService(testSpec())
+			require.NoError(t, err)
+			if scenario.boot {
+				spec.Startup = lifecycle.StartupBoot
+			}
+			m.runSystemctl = func(context.Context, []string, bool, bool) ([]byte, error) {
+				return fmt.Appendf(nil, "LoadState=%s\nActiveState=%s\nUnitFileState=%s\nResult=%s\nExecMainCode=%s\nExecMainStatus=%s\n", scenario.load, scenario.active, scenario.file, scenario.result, scenario.code, scenario.status), nil
+			}
+			status, err := m.Inspect(t.Context(), spec)
+			require.NoError(t, err)
+			if scenario.load == "not-found" {
+				assert.Equal(t, "not installed", status.State)
+				assert.Empty(t, status.Failure)
+			}
+			if scenario.help {
+				assert.Contains(t, status.Failure, "SELinux")
+				assert.Contains(t, status.Failure, "/usr/local/bin/leapmux")
+			} else {
+				assert.NotContains(t, status.Failure, "SELinux")
+			}
+		})
+	}
+}
+
+func TestBootServiceInstallationHint(t *testing.T) {
+	t.Parallel()
+	script := bootInstallHint("/home/jo/.local/bin/leapmux")
+	require.Contains(t, script, "sudo env LEAPMUX_INSTALL_DIR=/usr/local/bin sh")
+	require.NotContains(t, script, "sudo install ")
+	require.NotContains(t, script, "restorecon")
+	brew := bootInstallHint("/home/linuxbrew/.linuxbrew/bin/leapmux")
+	require.Contains(t, brew, "sudo install -o root -g root -m 0755 /home/linuxbrew/.linuxbrew/bin/leapmux /usr/local/bin/leapmux")
+	require.Contains(t, brew, "each Homebrew upgrade")
+}

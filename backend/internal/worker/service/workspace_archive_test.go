@@ -21,8 +21,10 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/computer"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/mediarecord"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -688,13 +690,16 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		Shell: testutil.TestShell(), Cols: 80, Rows: 24, Screen: []byte{},
 	}))
 	const browserTabID = "archived-browser"
+	const computerTabID = "archived-computer"
 	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{UserID: testTabOwner.String(), TabID: browserTabID, Payload: browserTabPayload("http://localhost:5173/", agentID, "agent-original")}))
+	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{UserID: testTabOwner.String(), TabID: computerTabID, Payload: &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Computer{Computer: &leapmuxv1.ComputerTabPayload{Mode: leapmuxv1.ComputerSessionMode_COMPUTER_SESSION_MODE_PHYSICAL}}}}))
 	_, err := svc.ApplyTabArchiveState(ctx, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
 		testTabOwner,
 		[]*leapmuxv1.TabIdent{
 			{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agentID},
 			{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: terminalID},
 			{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: browserTabID},
+			{TabType: leapmuxv1.TabType_TAB_TYPE_COMPUTER, TabId: computerTabID},
 		})
 	require.NoError(t, err)
 	// The archive check runs before the availability check: a Worker with no
@@ -759,6 +764,14 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		{leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, &leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: browserTabID}},
 		{leapmuxv1connect.WorkerBrowserServiceCheckBrowserCloseProcedure, &leapmuxv1.CheckBrowserCloseRequest{TabIds: []string{browserTabID}}},
 		{leapmuxv1connect.WorkerBrowserServiceCaptureBrowserViewportMatrixProcedure, &leapmuxv1.CaptureBrowserViewportMatrixRequest{Target: &leapmuxv1.BrowserTarget{TabId: browserTabID}}},
+		{leapmuxv1connect.WorkerComputerServiceActOnComputerProcedure, &leapmuxv1.ActOnComputerRequest{TabId: computerTabID, SessionGeneration: 1}},
+		{leapmuxv1connect.WorkerComputerServiceHandOffComputerProcedure, &leapmuxv1.HandOffComputerRequest{TabId: computerTabID, SessionGeneration: 1, Reason: "Sign in"}},
+		{leapmuxv1connect.WorkerComputerServiceSetComputerRecordingProcedure, &leapmuxv1.SetComputerRecordingRequest{TabId: computerTabID, SessionGeneration: 1, Active: true}},
+		{leapmuxv1connect.WorkerComputerServiceSendComputerInputProcedure, &leapmuxv1.SendComputerInputRequest{TabId: computerTabID, ViewerId: "viewer-1", SessionGeneration: 1}},
+		{leapmuxv1connect.WorkerComputerServiceSetComputerControlProcedure, &leapmuxv1.SetComputerControlRequest{TabId: computerTabID, Controller: leapmuxv1.ComputerController_COMPUTER_CONTROLLER_AGENT, SessionGeneration: 1}},
+		{leapmuxv1connect.WorkerComputerServiceBindComputerTabProcedure, &leapmuxv1.BindComputerTabRequest{TabId: computerTabID, BoundAgentId: "agent-proposed"}},
+		{leapmuxv1connect.WorkerComputerServiceSetComputerPickerProcedure, &leapmuxv1.SetComputerPickerRequest{TabId: computerTabID, Active: true}},
+		{leapmuxv1connect.WorkerComputerServiceCheckComputerCloseProcedure, &leapmuxv1.CheckComputerCloseRequest{TabIds: []string{computerTabID}}},
 	}
 	for _, tc := range refused {
 		t.Run(tc.method, func(t *testing.T) {
@@ -860,6 +873,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure:               "configures Worker-wide browser profiles, not a tab or workspace",
 		leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:               "configures Worker-wide browser profiles, not a tab or workspace",
 		leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure: "TestNotificationChannel_ResolveMessagingActionRefusesArchivedWorkspace checks the target agent archive state after authenticating the listener relay and action token",
+		leapmuxv1connect.WorkerComputerServiceSetComputerPolicyProcedure:                 "configures Worker-wide Computer Use policy, not a tab or workspace",
 	}
 	gates := registerAllWithGuards(channel.NewDispatcher(), svc)
 	for method := range gates {
@@ -872,7 +886,8 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		}
 		switch scope {
 		case leapmuxv1.Scope_SCOPE_AGENT_WRITE, leapmuxv1.Scope_SCOPE_TERMINAL_WRITE,
-			leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE, leapmuxv1.Scope_SCOPE_BROWSER_WRITE:
+			leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE, leapmuxv1.Scope_SCOPE_BROWSER_WRITE,
+			leapmuxv1.Scope_SCOPE_COMPUTER_WRITE, leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN:
 		default:
 			continue
 		}
@@ -1189,4 +1204,32 @@ func TestWorkspaceArchive_TerminalClosedBroadcastUsesLiveExitCode(t *testing.T) 
 		return false
 	}, 30*time.Second, 10*time.Millisecond, "archiving an exited terminal must broadcast TerminalClosed")
 	assert.Equal(t, int32(wantCode), closed.GetExitCode())
+}
+
+func TestWorkspaceArchive_PreservesComputerRecording(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, _, fake := setupComputerServiceTest(t, true)
+	const tabID = "archived-computer-recording"
+	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{
+		UserID: testTabOwner.String(), TabID: tabID,
+		Payload: &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Computer{Computer: &leapmuxv1.ComputerTabPayload{
+			Mode: leapmuxv1.ComputerSessionMode_COMPUTER_SESSION_MODE_PHYSICAL,
+		}}},
+	}))
+	st, err := svc.Computer.OpenSession(ctx, computer.SessionOptions{TabID: tabID, Mode: leapmuxv1.ComputerSessionMode_COMPUTER_SESSION_MODE_PHYSICAL})
+	require.NoError(t, err)
+	_, err = svc.Computer.SetRecording(ctx, computer.Actor{Kind: leapmuxv1.ComputerAuditActorKind_COMPUTER_AUDIT_ACTOR_KIND_VIEWER, ID: testTabOwner.String()},
+		&leapmuxv1.SetComputerRecordingRequest{TabId: tabID, SessionGeneration: st.GetSessionGeneration(), Active: true})
+	require.NoError(t, err)
+	require.True(t, svc.Computer.SessionState(tabID).GetRecording())
+
+	applyArchive(t, svc, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
+		&leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_COMPUTER, TabId: tabID})
+	require.Nil(t, svc.Computer.SessionState(tabID))
+	fake.mu.Lock()
+	stopped := append([]uint64(nil), fake.stoppedGenerations...)
+	fake.mu.Unlock()
+	require.Contains(t, stopped, st.GetSessionGeneration())
+	require.Len(t, fake.recorder.List(mediarecord.ComputerKind, tabID), 1)
 }

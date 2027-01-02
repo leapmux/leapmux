@@ -113,11 +113,13 @@ export const WIRE_GO_NAMES = {
   wsRouteChannel: 'WSRouteChannel',
   automationDoorbellPath: 'AutomationDoorbellPath',
   automationMailboxPath: 'AutomationMailboxPath',
+  wsRouteChannelMedia: 'WSRouteChannelMedia',
   wsParamWorkspaceIds: 'WSParamWorkspaceIDs',
   wsParamClientId: 'WSParamClientID',
   wsParamLayoutSync: 'WSParamLayoutSync',
   wsSubprotocolUserEventsRelay: 'WSSubprotocolUserEventsRelay',
   wsSubprotocolChannelRelay: 'WSSubprotocolChannelRelay',
+  wsSubprotocolChannelMediaRelay: 'WSSubprotocolChannelMediaRelay',
   softNonceLimit: 'SoftNonceLimit',
   hardNonceLimit: 'HardNonceLimit',
   p521PublicKeySizeBytes: 'P521PublicKeySize',
@@ -160,11 +162,13 @@ export const WIRE_TS_NAMES = {
   wsRouteChannel: 'WS_CHANNEL_ROUTE',
   automationDoorbellPath: 'AUTOMATION_DOORBELL_PATH',
   automationMailboxPath: 'AUTOMATION_MAILBOX_PATH',
+  wsRouteChannelMedia: 'WS_CHANNEL_MEDIA_ROUTE',
   wsParamWorkspaceIds: 'WS_PARAM_WORKSPACE_IDS',
   wsParamClientId: 'WS_PARAM_CLIENT_ID',
   wsParamLayoutSync: 'WS_PARAM_LAYOUT_SYNC',
   wsSubprotocolUserEventsRelay: 'WS_SUBPROTOCOL_USER_EVENTS_RELAY',
   wsSubprotocolChannelRelay: 'WS_SUBPROTOCOL_CHANNEL_RELAY',
+  wsSubprotocolChannelMediaRelay: 'WS_SUBPROTOCOL_CHANNEL_MEDIA_RELAY',
   softNonceLimit: 'SOFT_NONCE_LIMIT',
   hardNonceLimit: 'HARD_NONCE_LIMIT',
   p521PublicKeySizeBytes: 'P521_PUBLIC_KEY_SIZE',
@@ -208,11 +212,13 @@ function flattenWire(w, d) {
     wsRouteChannel: w.ws.routes.channel,
     automationDoorbellPath: w.automationWebhookRoutes.doorbell,
     automationMailboxPath: w.automationWebhookRoutes.mailbox,
+    wsRouteChannelMedia: w.ws.routes.channelMedia,
     wsParamWorkspaceIds: w.ws.queryParams.workspaceIds,
     wsParamClientId: w.ws.queryParams.clientId,
     wsParamLayoutSync: w.ws.queryParams.layoutSync,
     wsSubprotocolUserEventsRelay: w.ws.subprotocols.userEventsRelay,
     wsSubprotocolChannelRelay: w.ws.subprotocols.channelRelay,
+    wsSubprotocolChannelMediaRelay: w.ws.subprotocols.channelMediaRelay,
     softNonceLimit: w.noise.softNonceLimit,
     hardNonceLimit: w.noise.hardNonceLimit,
     p521PublicKeySizeBytes: w.noise.p521PublicKeySizeBytes,
@@ -7033,6 +7039,10 @@ ${goConstBlock([
     value: jsonString(flat.automationMailboxPath),
   },
   {
+    name: WIRE_GO_NAMES.wsRouteChannelMedia,
+    value: jsonString(flat.wsRouteChannelMedia),
+  },
+  {
     name: WIRE_GO_NAMES.wsParamWorkspaceIds,
     value: jsonString(flat.wsParamWorkspaceIds),
   },
@@ -7051,6 +7061,10 @@ ${goConstBlock([
   {
     name: WIRE_GO_NAMES.wsSubprotocolChannelRelay,
     value: jsonString(flat.wsSubprotocolChannelRelay),
+  },
+  {
+    name: WIRE_GO_NAMES.wsSubprotocolChannelMediaRelay,
+    value: jsonString(flat.wsSubprotocolChannelMediaRelay),
   },
 ])}
 )
@@ -7150,11 +7164,13 @@ ${line('wsRouteUserEvents')}
 ${line('wsRouteChannel')}
 ${line('automationDoorbellPath')}
 ${line('automationMailboxPath')}
+${line('wsRouteChannelMedia')}
 ${line('wsParamWorkspaceIds')}
 ${line('wsParamClientId')}
 ${line('wsParamLayoutSync')}
 ${line('wsSubprotocolUserEventsRelay')}
 ${line('wsSubprotocolChannelRelay')}
+${line('wsSubprotocolChannelMediaRelay')}
 
 // Noise session rekey triggers (nonce count; the counter is uint32, and the
 // hard limit is the wrap bound itself).

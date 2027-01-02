@@ -12,6 +12,7 @@ import ImageIcon from 'lucide-solid/icons/image'
 import LayoutDashboard from 'lucide-solid/icons/layout-dashboard'
 import Library from 'lucide-solid/icons/library'
 import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
+import Monitor from 'lucide-solid/icons/monitor'
 import RotateCcwClock from 'lucide-solid/icons/rotate-ccw-clock'
 import Search from 'lucide-solid/icons/search'
 import Terminal from 'lucide-solid/icons/terminal'
@@ -171,6 +172,9 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
         </Match>
         <Match when={props.tab.type === TabType.BROWSER}>
           <Icon icon={Globe} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.COMPUTER}>
+          <Icon icon={Monitor} size={tokenSize()} {...classProps()} />
         </Match>
       </Switch>
     </Show>

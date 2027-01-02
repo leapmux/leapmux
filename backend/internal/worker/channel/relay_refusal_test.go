@@ -24,6 +24,7 @@ func relayOpenRequest(t *testing.T, ck *noiseutil.CompositeKeypair, channelID, r
 	return &leapmuxv1.ChannelOpenRequest{
 		ChannelId: channelID, UserId: "user-1", HandshakePayload: msg1, GrantedScopes: testChannelGrant,
 		MaxMessageSize: uint64(contracts.MaxMessageSize), RelayWorkerId: relayWorkerID,
+		ChannelClass: leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	}
 }
 

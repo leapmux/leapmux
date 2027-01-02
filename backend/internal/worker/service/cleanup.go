@@ -22,6 +22,8 @@ const (
 	sideChatRetention = 30 * 24 * time.Hour
 	cleanupJitter     = 5 * time.Minute
 	cleanupBatchDelay = 50 * time.Millisecond
+	// computerAuditRetention is how long the activity log of the desktops keeps an entry.
+	computerAuditRetention = 90 * 24 * time.Hour
 )
 
 // StartCleanupLoop starts a background goroutine that periodically deletes what
@@ -42,6 +44,7 @@ func (svc *Service) StartCleanupLoop(ctx context.Context) <-chan struct{} {
 //   - the tasks for AGENTS.md that the user started longer than
 //     memoryIncorporationRetention ago
 //   - the side chats whose last question is older than sideChatRetention
+//   - the Computer activity log entries older than computerAuditRetention
 //   - the rows of the queued inputs that someone removed longer than
 //     inputqueue.RemovedInputRetention ago
 //
@@ -150,6 +153,9 @@ func runCleanupWithSearch(ctx context.Context, database *sql.DB, inputs *inputqu
 			}
 		}
 		return driver.RowsAffected(len(deleted)), err
+	})
+	cleanupStep(ctx, "activity of desktops", func() (sql.Result, error) {
+		return queries.DeleteComputerAuditLogBefore(ctx, now.Add(-computerAuditRetention).UnixMilli())
 	})
 	// The queue computes its own cutoff, from the clock that stamped each
 	// removal, with its own retention.

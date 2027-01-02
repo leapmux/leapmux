@@ -68,6 +68,7 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		{"worker_tab_payloads.tab_type", "UPDATE worker_tab_payloads SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM worker_tab_payloads", int64(leapmuxv1.TabType_TAB_TYPE_FILE), int64(lastDeclaredOrdinal(t, leapmuxv1.TabType_name)), nil, false},
 		{"artifact_snapshots.kind", "UPDATE artifact_snapshots SET kind = ?", "SELECT typeof(kind), kind FROM artifact_snapshots", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.ArtifactKind_name)), nil, false},
 		{"artifact_snapshot_provenance.capture_kind", "UPDATE artifact_snapshot_provenance SET capture_kind = ?", "SELECT typeof(capture_kind), capture_kind FROM artifact_snapshot_provenance", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.ArtifactBrowserCaptureKind_name)), nil, false},
+		{"artifact_snapshot_computer_provenance.capture_kind", "UPDATE artifact_snapshot_computer_provenance SET capture_kind = ?", "SELECT typeof(capture_kind), capture_kind FROM artifact_snapshot_computer_provenance", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.ArtifactComputerCaptureKind_name)), nil, false},
 		{"artifact_snapshots.content_compression", fmt.Sprintf("UPDATE artifact_snapshots SET content_compression = ?1, uncompressed_size = CASE WHEN ?1 = %d THEN 2 ELSE 1 END", leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), "SELECT typeof(content_compression), content_compression FROM artifact_snapshots", int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"artifact_snapshots.markdown_preview_compression", fmt.Sprintf(`UPDATE artifact_snapshots
 			SET kind = %d, markdown_preview = X'01', markdown_preview_compression = ?1,
@@ -144,6 +145,10 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		{"automation_webhook_deliveries.mode", "UPDATE automation_webhook_deliveries SET mode = ?", "SELECT typeof(mode), mode FROM automation_webhook_deliveries", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookMode_name)), nil, false},
 		{"automation_webhook_deliveries.status", "UPDATE automation_webhook_deliveries SET status = ?", "SELECT typeof(status), status FROM automation_webhook_deliveries", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookDeliveryStatus_name)), nil, false},
 		{"search_dirty.kind", "UPDATE search_dirty SET kind = ? WHERE source_id = 'enum-search-dirty'", "SELECT typeof(kind), kind FROM search_dirty WHERE source_id = 'enum-search-dirty'", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.SearchDirtyKind_name)), nil, false},
+		{"computer_policy.local_opt_in_ceiling", "UPDATE computer_policy SET local_opt_in_ceiling = ?", "SELECT typeof(local_opt_in_ceiling), local_opt_in_ceiling FROM computer_policy", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.ComputerPolicyMode_name)), nil, false},
+		{"computer_policy.policy_mode", "UPDATE computer_policy SET policy_mode = ?", "SELECT typeof(policy_mode), policy_mode FROM computer_policy", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.ComputerPolicyMode_name)), nil, false},
+		{"computer_audit_log.actor_kind", "UPDATE computer_audit_log SET actor_kind = ?", "SELECT typeof(actor_kind), actor_kind FROM computer_audit_log", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.ComputerAuditActorKind_name)), nil, false},
+		{"computer_audit_log.event_kind", "UPDATE computer_audit_log SET event_kind = ?", "SELECT typeof(event_kind), event_kind FROM computer_audit_log", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.ComputerAuditEventKind_name)), nil, false},
 	}
 }
 
@@ -160,6 +165,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload) VALUES ('user', 'payload-tab', 3, X'')",
 		"INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size) VALUES ('snapshot', 1, 1, 'text/plain', X'01', 1, 1)",
 		"INSERT INTO artifact_snapshot_provenance (snapshot_id, capture_kind) VALUES ('snapshot', 1)",
+		"INSERT INTO artifact_snapshot_computer_provenance (snapshot_id, capture_kind) VALUES ('snapshot', 1)",
 		"INSERT INTO messages (id, agent_id, seq, source, content, content_compression) VALUES ('enum-message', 'enum-owner', 1, 1, X'7b7d', 1)",
 		"INSERT INTO agent_input_queue_items (id, agent_id, order_index, kind, state, idempotency_key) VALUES ('enum-input', 'enum-owner', 1, 1, 1, 'enum-key')",
 		"INSERT INTO control_deliveries (id, agent_id, kind, operation_id, instance_id, state) VALUES ('enum-response', 'enum-owner', 1, 'enum-request', 'enum-claim', 1)",
@@ -192,6 +198,8 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO automation_runs (id, automation_id, event_id, status, title, agent_id, input_id, notify_when_done, started_at) VALUES ('enum-run', 'enum-automation', 'enum-event', 1, 'run', 'enum-run-agent', 'enum-run-input', 0, '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO automation_webhook_deliveries (id, automation_id, event_id, mode, status) VALUES ('enum-delivery', 'enum-automation', 'enum-event', 1, 1)",
 		"INSERT INTO search_dirty (kind, source_id) VALUES (1, 'enum-search-dirty')",
+		"INSERT INTO computer_policy (id, local_opt_in_ceiling, policy_mode, updated_at) VALUES (1, 1, 1, '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO computer_audit_log (occurred_unix_ms, actor_kind, event_kind) VALUES (1, 1, 1)",
 	} {
 		_, err := store.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
@@ -664,9 +672,15 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 		},
 		{
 			column:       "artifact_snapshot_provenance.capture_kind",
-			check:        "CHECK (capture_kind BETWEEN 1 AND 6)",
-			lastAccepted: int32(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX),
+			check:        "CHECK (capture_kind BETWEEN 1 AND 7)",
+			lastAccepted: int32(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_RECORDING_CLIP),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ArtifactBrowserCaptureKind_name),
+		},
+		{
+			column:       "artifact_snapshot_computer_provenance.capture_kind",
+			check:        "CHECK (capture_kind BETWEEN 1 AND 4)",
+			lastAccepted: int32(leapmuxv1.ArtifactComputerCaptureKind_ARTIFACT_COMPUTER_CAPTURE_KIND_RECORDING_CLIP),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ArtifactComputerCaptureKind_name),
 		},
 		{
 			column:       "worker_settings.color",
@@ -810,6 +824,30 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastAccepted: int32(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_TERMINAL),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.SearchDirtyKind_name),
 		},
+		{
+			column:       "computer_policy.local_opt_in_ceiling",
+			check:        "CHECK (local_opt_in_ceiling BETWEEN 1 AND 3)",
+			lastAccepted: int32(leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_CONTROL),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ComputerPolicyMode_name),
+		},
+		{
+			column:       "computer_policy.policy_mode",
+			check:        "CHECK (policy_mode BETWEEN 1 AND 3)",
+			lastAccepted: int32(leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_CONTROL),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ComputerPolicyMode_name),
+		},
+		{
+			column:       "computer_audit_log.actor_kind",
+			check:        "CHECK (actor_kind BETWEEN 1 AND 4)",
+			lastAccepted: int32(leapmuxv1.ComputerAuditActorKind_COMPUTER_AUDIT_ACTOR_KIND_SYSTEM),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ComputerAuditActorKind_name),
+		},
+		{
+			column:       "computer_audit_log.event_kind",
+			check:        "CHECK (event_kind BETWEEN 1 AND 9)",
+			lastAccepted: int32(leapmuxv1.ComputerAuditEventKind_COMPUTER_AUDIT_EVENT_KIND_INTERRUPTION),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ComputerAuditEventKind_name),
+		},
 	} {
 		t.Run(c.column, func(t *testing.T) {
 			// Count rather than Contains: a CHECK that a second column copied
@@ -823,7 +861,8 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 				assert.Equal(t, 1, strings.Count(snapshot, c.check))
 				declarations = before + after
 			} else if strings.HasPrefix(c.column, "usage_") || strings.HasPrefix(c.column, "automation") ||
-				strings.HasPrefix(c.column, "side_chat_turns.") || c.column == "control_deliveries.state" || c.column == "agent_todos.status" {
+				strings.HasPrefix(c.column, "side_chat_turns.") || c.column == "control_deliveries.state" || c.column == "agent_todos.status" ||
+				strings.HasPrefix(c.column, "computer_") || strings.HasPrefix(c.column, "artifact_snapshot_") {
 				table, _, found := strings.Cut(c.column, ".")
 				require.True(t, found)
 				_, after, found := strings.Cut(sql, "CREATE TABLE "+table+" (")
@@ -1049,8 +1088,8 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	require.True(t, found)
 	assert.Contains(t, declaration, "CHECK (state BETWEEN 1 AND 6)")
 	assert.Equal(t, int32(6), lastDeclaredOrdinal(t, leapmuxv1.TabCreationState_name))
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 15)")
-	assert.Equal(t, int32(15), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 16)")
+	assert.Equal(t, int32(16), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
 	assert.Contains(t, declaration, "CHECK (cancel_action BETWEEN 1 AND 2)")
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
 	assert.Contains(t, declaration, "CHECK (cancel_mode BETWEEN 1 AND 4)")
@@ -1152,6 +1191,7 @@ func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
 		int64(leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT),
 		int64(leapmuxv1.TabType_TAB_TYPE_OVERVIEW),
 		int64(leapmuxv1.TabType_TAB_TYPE_SEARCH),
+		int64(leapmuxv1.TabType_TAB_TYPE_COMPUTER),
 	}, kinds)
 
 	data, err := os.ReadFile(workerMigration)
@@ -1160,7 +1200,7 @@ func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
 	require.True(t, found)
 	declaration, _, found := strings.Cut(suffix, "\n);")
 	require.True(t, found)
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 3 AND 15)")
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 3 AND 16)")
 
 	store := integerEnumStore(t)
 	var admitted []int64
@@ -1176,7 +1216,7 @@ func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
 	}
 	assert.Equal(t, kinds, admitted, "the CHECK admits exactly the payload kinds")
 }
-func TestBrowserTabIDIndexesUseTheBrowserOrdinal(t *testing.T) {
+func TestPayloadTabIDIndexesUseTheirTabTypeOrdinals(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile(workerMigration)
 	require.NoError(t, err)
@@ -1184,6 +1224,9 @@ func TestBrowserTabIDIndexesUseTheBrowserOrdinal(t *testing.T) {
 		assert.Contains(t, string(data), fmt.Sprintf(
 			"CREATE UNIQUE INDEX idx_%s_browser_id ON %s(CASE WHEN tab_type = %d THEN lower(tab_id) END);",
 			table, table, leapmuxv1.TabType_TAB_TYPE_BROWSER))
+		assert.Contains(t, string(data), fmt.Sprintf(
+			"CREATE UNIQUE INDEX idx_%s_computer_id ON %s(CASE WHEN tab_type = %d THEN lower(tab_id) END);",
+			table, table, leapmuxv1.TabType_TAB_TYPE_COMPUTER))
 	}
 }
 func TestSemanticEventEnumColumnsMatchProto(t *testing.T) {
@@ -1295,7 +1338,7 @@ func TestTabLocationsPayloadFilterMatchesProtoOrdinals(t *testing.T) {
 	assert.Contains(t, string(content), expected)
 
 	store := integerEnumStore(t)
-	for kind := leapmuxv1.TabType_TAB_TYPE_FILE; kind <= leapmuxv1.TabType_TAB_TYPE_SEARCH; kind++ {
+	for kind := leapmuxv1.TabType_TAB_TYPE_FILE; kind <= leapmuxv1.TabType_TAB_TYPE_COMPUTER; kind++ {
 		_, err := store.ExecContext(t.Context(),
 			"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', ?, ?, '/repo', X'')",
 			kind.String(), kind)

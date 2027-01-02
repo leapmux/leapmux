@@ -81,6 +81,7 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newArtifactCommand(),
 		newTerminalCommand(),
 		newBrowserCommand(),
+		newComputerCommand(),
 		newEventsCommand(),
 		newNotifyCommand(),
 		newNotificationCommand(),

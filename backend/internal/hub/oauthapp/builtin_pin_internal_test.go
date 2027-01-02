@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 )
 
@@ -23,8 +24,13 @@ func TestBuiltInCeilingsMatchTheGrantableVocabulary(t *testing.T) {
 	got := ControlCLIScopes
 	assert.ElementsMatch(t, strings.Fields(want), strings.Fields(got),
 		"the control CLI's ceiling must list every grantable token; update it beside scope.proto")
-	assert.Equal(t, ControlCLIScopes, ServiceAccountScopes,
-		"the service account's ceiling documents itself as the whole grantable vocabulary")
+	wantService := authscope.EveryGrantableScope().Without(
+		leapmuxv1.Scope_SCOPE_COMPUTER_READ,
+		leapmuxv1.Scope_SCOPE_COMPUTER_WRITE,
+		leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN,
+	).SortedTokens()
+	assert.ElementsMatch(t, wantService, strings.Fields(ServiceAccountScopes),
+		"the service account's ceiling must cover every grantable token except computer:*")
 	require.NotEmpty(t, want)
 }
 

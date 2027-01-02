@@ -3,7 +3,7 @@ title: "应用授权"
 description: "注册向用户请求 LeapMux Hub 访问权限的程序，选择它可以请求的权限，为其担保，并在不再信任它时将其停用。"
 type: docs
 weight: 10
-source_blob: 7de6a76f5d689bb3afe079594b7d54c37238f9eb
+source_blob: d44b1225168391e90b76bedfef26a345caee0c56
 ---
 
 本页向管理员介绍如何为 Hub 上的所有用户注册应用、限制其权限以及终止其访问。应用是指在用户允许后使用该用户账户的程序。`leapmux` 命令和 LeapMux Desktop 也采用这种方式。
@@ -83,13 +83,16 @@ leapmux admin app register "Release board" \
 | `tunnel:open` | Open network connections from inside your private network to any address it can reach.（从您的专用网络内部，向该网络可以访问的任何地址建立网络连接。） | `worker:read` |
 | `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests.（查看您的浏览器标签页中的页面，包括其文本、屏幕截图、控制台消息和网络请求。） | `worker:read` |
 | `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them.（控制您的浏览器标签页，在其中打开页面、点击、输入、上传文件和运行脚本。） | `browser:read` |
+| `computer:read` | See your desktop screens, window and accessibility metadata, recordings, and Computer Use audit logs on opted-in Workers.（查看已启用 Computer Use 的 Worker 上的桌面画面、窗口和辅助功能元数据、录制内容以及 Computer Use 审计日志。） | `worker:read` |
+| `computer:write` | Click and type, start programs, and control applications on opted-in Workers.（在已启用 Computer Use 的 Worker 上点击、输入、启动程序并控制应用程序。） | `computer:read` |
+| `computer:admin` | Change Computer Use policy settings, such as mode restrictions and the stop shortcut, within your local opt-in limit.（在您的本地启用限制范围内更改 Computer Use 策略设置，例如模式限制和停止快捷键。） | `computer:write` |
 | `admin:read` | Read this hub's administration: every account, setting, worker and credential.（读取此 Hub 的管理信息：所有账户、设置、Worker 和凭据。） | |
 | `admin:users` | Administer every account on this hub, including resetting passwords.（管理此 Hub 上的所有账户，包括重置密码。） | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers.（更改此 Hub 的设置，包括其安全策略和登录提供方。） | `admin:read` |
 | `admin:workers` | Administer every worker on this hub.（管理此 Hub 上的所有 Worker。） | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations.（注册、编辑、担保、停用和删除此 Hub 的应用注册。） | `admin:read` |
 
-`worker:exec`、`terminal:write`、`agent:write`、`automation:write`、`file:write`、`browser:write` 和 `worker:setup` 允许应用以 Worker 账户的权限在机器上执行操作。`file:write` 也在其中，因为应用可以写入由您的 shell 运行的文件。`automation:write` 还可以在应用断开连接后启动智能体和运行命令。对于只运行命令的应用，请选择 `worker:exec`，因为它不提供对终端的访问权限。`memory:write` 本身不会运行任何内容，但您的智能体会遵循这类应用编写的指令。
+`worker:exec`、`terminal:write`、`agent:write`、`automation:write`、`file:write`、`browser:write`、`computer:write`、`computer:admin` 和 `worker:setup` 允许应用以 Worker 账户的权限在机器上执行操作。`file:write` 也在其中，因为应用可以写入由您的 shell 运行的文件。`automation:write` 还可以在应用断开连接后启动智能体和运行命令。`computer:read`、`computer:write` 和 `computer:admin` 绝不会包含在默认权限集中，且必须在 Worker 机器本地显式启用。对于只运行命令的应用，请选择 `worker:exec`，因为它不提供对终端的访问权限。`memory:write` 本身不会运行任何内容，但您的智能体会遵循这类应用编写的指令。
 
 [浏览器标签页](/docs/cli/agent-browser/)中的两项操作还需要另一项权限：上传 Worker 上的文件需要 `file:read`，使用另一个 Worker 的网络需要 `tunnel:open`。
 

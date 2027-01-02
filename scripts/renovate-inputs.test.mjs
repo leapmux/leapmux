@@ -70,6 +70,7 @@ describe('isDependencyInput', () => {
     expect(isDependencyInput('bun', '.github/renovate/package.json')).toBe(true)
     expect(isDependencyInput('bun', 'site/package.json')).toBe(true)
     expect(isDependencyInput('cargo', 'desktop/rust/Cargo.toml')).toBe(true)
+    expect(isDependencyInput('cargo', 'computer/rust/Cargo.toml')).toBe(true)
     for (const [manager, path] of [
       ['unknown', 'versions.env'],
       ['gomod', '../go.mod'],

@@ -40,7 +40,11 @@ func serviceName(spec LaunchSpec) string {
 }
 
 func windowsServiceArguments(spec LaunchSpec) []string {
-	return append([]string{WindowsServiceEntryFlag, serviceName(spec)}, spec.RunArguments()...)
+	return windowsServiceArgumentsAt(spec, lifecycle.PathsOf(spec.DataDirectory).ServiceSpec)
+}
+
+func windowsServiceArgumentsAt(spec LaunchSpec, specification string) []string {
+	return append([]string{WindowsServiceEntryFlag, serviceName(spec)}, spec.runArgumentsAt(specification)...)
 }
 
 func validateWindowsLaunch(ctx context.Context, spec LaunchSpec, startup lifecycle.StartupKind) error {

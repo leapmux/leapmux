@@ -97,7 +97,7 @@ func DescribeElevation(startup lifecycle.StartupKind, platform string) Elevation
 		if startup == lifecycle.StartupBoot {
 			return Elevation{Required: true, Mechanism: "UAC", Reason: "Windows requests administrator authorization to create or repair this service and grant the selected account the service logon right if needed."}
 		}
-		return Elevation{Mechanism: "UAC", Reason: "The noninteractive login task requires the account password and the batch logon right. Windows may request administrator authorization to grant that right or repair task permissions."}
+		return Elevation{Reason: "LeapMux starts on your signed-in desktop without a password. It stops when you sign out of that session."}
 	}
 	switch startup {
 	case lifecycle.StartupBoot:

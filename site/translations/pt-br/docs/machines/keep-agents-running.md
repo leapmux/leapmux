@@ -3,7 +3,7 @@ title: "O que para e o que continua em execução"
 description: "O que acontece com agentes, terminais e mensagens na fila ao fechar a janela, encerrar, suspender ou fazer logout, e duas formas de manter os agentes ativos."
 type: docs
 weight: 1
-source_blob: e28a53127dcf0e34725f9bca6a86081b072c9f51
+source_blob: 7b8598cad9b05c01810ba0322e901c4f21224ac8
 ---
 
 Esta página mostra quais ações encerram seus agentes e terminais, o que reaparece depois e como mantê-los em execução.
@@ -114,6 +114,7 @@ O LeapMux impede a suspensão do computador nestes casos:
 
 - **Um agente está trabalhando:** durante um turno e enquanto um subagente ou um comando em segundo plano do agente está em execução. Isso vale também para um build longo que não exibe nada.
 - **Um terminal está ativo:** enquanto um programa nele exibe algo ou enquanto você digita.
+- **Alguém usa a área de trabalho do computador:** enquanto ela aparece na tela de um observador em uma [aba de Computer](/docs/workspace/computer/), enquanto você a grava ou enquanto um agente age nela.
 
 Cerca de um minuto após o fim do último desses trabalhos, o computador pode ser suspenso novamente.
 

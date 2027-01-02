@@ -77,17 +77,12 @@ func runShowAddress(inv *cli.Invocation) (any, error) {
 }
 
 func isHubLookupMentionKind(kind string) bool {
-	switch kind {
-	case "agent", "terminal", "browser", "tab", "worker", "workspace":
-		return true
-	default:
-		return false
-	}
+	return mentions.IsTabKind(kind) || kind == "worker" || kind == "workspace"
 }
 
 func enrichShowResultFromSession(s *session, parsed mentions.Mention, res *showResult) {
-	switch parsed.Kind {
-	case "agent", "terminal", "browser", "tab":
+	switch {
+	case mentions.IsTabKind(parsed.Kind):
 		targetKind := resolve.KindTab
 		switch parsed.Kind {
 		case "agent":
@@ -107,7 +102,7 @@ func enrichShowResultFromSession(s *session, parsed mentions.Mention, res *showR
 		if row.WorkerID != "" {
 			res.WorkerID = row.WorkerID
 		}
-	case "worker":
+	case parsed.Kind == "worker":
 		resolved, err := s.resolveWorkerForGet(res.URI)
 		if err != nil {
 			return
@@ -136,7 +131,7 @@ func enrichShowResultFromSession(s *session, parsed mentions.Mention, res *showR
 			res.Title = name
 			res.Worker = name
 		}
-	case "workspace":
+	case parsed.Kind == "workspace":
 		got, err := resolve.Canonical(s.ctx, s.listing(), resolve.KindWorkspace, res.URI)
 		if err != nil {
 			return
@@ -168,6 +163,9 @@ func suggestedCommandsForMention(m mentions.Mention) []string {
 		suggest("tab", "get", m.ID)
 	case "browser":
 		suggest("browser", "snapshot", "-i", "--tab", m.ID)
+		suggest("tab", "get", m.ID)
+	case "computer":
+		suggest("computer", "snapshot", "--tab", m.ID)
 		suggest("tab", "get", m.ID)
 	case "tab", "worker", "memory", "role", "automation":
 		suggest(m.Kind, "get", m.ID)

@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: e81b58e61586d57e59006fedde6d67f1393aed73
+source_blob: 5f1fc2bc34cb53f9afd3eb8134f601ece855cbf3
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -166,7 +166,7 @@ LeapMux 中您看得到的部分，也就是瀏覽器中的網頁，或 LeapMux 
 
 ### Launcher（啟動器） {#launcher}
 
-用來開啟代理程式、終端機或瀏覽器分頁的表單。您可以在其中選取機器、資料夾與選項。請參閱[啟動代理程式](/docs/agents/start-an-agent/)。
+用來開啟代理程式、終端機、瀏覽器分頁或電腦分頁的表單。您可以在其中選取機器、資料夾與選項。請參閱[啟動代理程式](/docs/agents/start-an-agent/)。
 
 ### `leapmux` command（命令） {#leapmux-command}
 

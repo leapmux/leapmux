@@ -68,7 +68,10 @@ test.describe('the element picker', () => {
       const rect = image.getBoundingClientRect()
       const x = Math.floor((point.x - rect.left) * image.width / rect.width)
       const y = Math.floor((point.y - rect.top) * image.height / rect.height)
-      return image.getContext('2d')!.getImageData(x, y, 1, 1).data[0]
+      // The decoder worker owns the canvas, so the page can only copy its picture.
+      const copy = new OffscreenCanvas(1, 1).getContext('2d')!
+      copy.drawImage(image, x, y, 1, 1, 0, 0, 1, 1)
+      return copy.getImageData(0, 0, 1, 1).data[0]
     }, position)
     const sampleRed = () => sampleRedAt(sample)
     await expect.poll(sampleRed).toBeGreaterThan(240)
@@ -77,9 +80,10 @@ test.describe('the element picker', () => {
     await page.mouse.move(center.x, center.y)
     await expect.poll(sampleRed, { message: 'the picker paints teal over the white button' }).toBeLessThan(220)
 
-    const canvasRect = await canvas.boundingBox()
-    expect(canvasRect).not.toBeNull()
-    await page.mouse.move(canvasRect!.x + 1, center.y)
+    // The canvas covers only the page, so the letterbox is the part of the viewport beside it.
+    const viewportBox = (await viewport.boundingBox())!
+    expect((await canvas.boundingBox())!.x).toBeGreaterThan(viewportBox.x + 2)
+    await page.mouse.move(viewportBox.x + 1, center.y)
     await expect.poll(sampleRed, { message: 'moving into the letterbox clears the highlight' }).toBeGreaterThan(240)
 
     await page.mouse.move(center.x, center.y)

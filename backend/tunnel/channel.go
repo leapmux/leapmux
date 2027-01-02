@@ -512,6 +512,7 @@ func OpenChannel(ctx context.Context, hubURL, workerID string, opts *OpenChannel
 	openReq := &leapmuxv1.OpenChannelRequest{
 		WorkerId:         workerID,
 		HandshakePayload: msg1,
+		ChannelClass:     leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 	}
 	openResp, err := channelClient.OpenChannel(opts.authedCtx(ctx), openReq)
 	if err != nil {

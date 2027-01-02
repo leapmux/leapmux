@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/internal/cli/clitest"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
+	"github.com/leapmux/leapmux/internal/util/memlimit"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/spf13/pflag"
@@ -752,4 +754,49 @@ func TestEncryptionKeyPathFlagAndPrecedence(t *testing.T) {
 		assert.Equal(t, cliKey, cfg.EncryptionKeyPath)
 		assert.Equal(t, cliKey, cfg.EncryptionKeyFilePath())
 	})
+}
+
+// The comment on the *QueueMemoryShare constants and the documentation ("Memory for
+// slow connections" in configuration-reference.md) state these shares and their
+// total. A change of a share must update both.
+func TestQueueMemoryBudgets_ShareTheBasisAsDocumented(t *testing.T) {
+	t.Parallel()
+	const gib = int64(1) << 30
+	// 32 GiB is far from the maximum of each pool, and from the minimum of each pool
+	// that has a share.
+	basis := memlimit.Basis{Bytes: 32 * gib}
+	total := int64(0)
+	for _, tc := range []struct {
+		budget QueueMemoryBudget
+		name   string
+		want   int64
+	}{
+		{ResolveRelayQueueMemoryBudget(0, basis), QueuePoolRelay, 3 * gib},
+		{ResolveWorkerQueueMemoryBudget(0, basis), QueuePoolWorker, 2 * gib},
+		{ResolveUserEventsQueueMemoryBudget(0, basis), QueuePoolUserEvents, 2 * gib},
+		{ResolveRelayMediaQueueMemoryBudget(0, basis), QueuePoolRelayMedia, gib},
+		{ResolveWorkerMediaQueueMemoryBudget(0, basis), QueuePoolWorkerMedia, 4 << 20},
+	} {
+		assert.Equal(t, tc.name, tc.budget.Name)
+		assert.Equal(t, tc.want, tc.budget.Capacity, tc.name)
+		total += tc.budget.Capacity
+	}
+	assert.Equal(t, basis.Bytes/4+4<<20, total, "the shares together are 25% of the basis")
+}
+
+// The minimums of the pools take more than 25% of a small basis.
+func TestQueueMemoryBudgets_KeepEachPoolUsableOnASmallHub(t *testing.T) {
+	t.Parallel()
+	const mib = int64(1) << 20
+	basis := memlimit.Basis{Bytes: 512 * mib}
+	relayMedia := ResolveRelayMediaQueueMemoryBudget(0, basis)
+	assert.Equal(t, 48*mib, ResolveRelayQueueMemoryBudget(0, basis).Capacity)
+	assert.Equal(t, 32*mib, ResolveWorkerQueueMemoryBudget(0, basis).Capacity)
+	assert.Equal(t, 32*mib, ResolveUserEventsQueueMemoryBudget(0, basis).Capacity/mib*mib)
+	assert.Equal(t, 32*mib, relayMedia.Capacity)
+	assert.Equal(t, 4*mib, ResolveWorkerMediaQueueMemoryBudget(0, basis).Capacity)
+
+	// A lone slow viewer gets about half of its pool. A second picture of the
+	// largest size must still fit.
+	assert.GreaterOrEqual(t, relayMedia.Capacity/2, int64(2*channelwire.MaxStillPictureBytes))
 }

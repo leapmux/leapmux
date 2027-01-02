@@ -223,31 +223,20 @@ test.describe('fit to pane on a high-DPR display', () => {
       const expectedHeight = Math.round(height)
       await expect.poll(() => browserEval(cli, tabId, '[innerWidth, innerHeight, devicePixelRatio]')).toEqual([expectedWidth, expectedHeight, 2])
 
-      // JPEG pixels are opaque. Sample just inside each corner so a 1× JPEG
-      // letterboxed on the 2× canvas fails even when its aspect is correct.
-      await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) => {
-        const { width, height } = element
-        const context = element.getContext('2d')
-        const edge = 8
-        if (!context || width <= edge * 2 || height <= edge * 2)
-          return undefined
-        const alpha = (x: number, y: number) => context.getImageData(x, y, 1, 1).data[3]
-        return {
-          width,
-          height,
-          filled: [
-            alpha(edge, edge),
-            alpha(width - edge, edge),
-            alpha(edge, height - edge),
-            alpha(width - edge, height - edge),
-          ]
-            .every(value => value === 255),
-        }
-      })).toEqual({
-        width: Math.round(width * 2),
-        height: Math.round(height * 2),
-        filled: true,
-      })
+      await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) => [element.width, element.height]))
+        .toEqual([Math.round(width * 2), Math.round(height * 2)])
+      // The canvas holds only the frame, so a letterbox shows as a canvas box that is smaller than the pane.
+      // The page has a size in whole CSS pixels, so the two boxes can differ by one pixel.
+      await expect.poll(async () => {
+        const area = (await viewport.boundingBox())!
+        const picture = (await canvas.boundingBox())!
+        return Math.max(
+          Math.abs(picture.x - area.x),
+          Math.abs(picture.y - area.y),
+          Math.abs(picture.width - area.width),
+          Math.abs(picture.height - area.height),
+        )
+      }).toBeLessThanOrEqual(1)
       return { width, height }
     }
 
@@ -266,6 +255,8 @@ test.describe('fit to pane on a high-DPR display', () => {
     await expectCurrentFit()
 
     await clickPageElement(page, cli, tabId, 'css=#email')
+    await expect(pane.getByTestId('browser-keyboard')).toBeFocused()
+    await expect.poll(() => browserEval(cli, tabId, 'document.activeElement.id')).toBe('email')
     await page.keyboard.insertText('retina@example.com')
     await expect.poll(() => browserEval(cli, tabId, 'document.querySelector("#email").value')).toBe('retina@example.com')
   })

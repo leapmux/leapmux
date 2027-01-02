@@ -162,6 +162,7 @@ func executeModeStatus(ctx context.Context, printer *cli.Printer, line lifecycle
 	ctx, cancel := context.WithTimeout(ctx, options.timeout)
 	defer cancel()
 	status, observeErr := observeLifecycleModeWithController(ctx, configuration, deps.controller)
+	addServicePermissions(ctx, &status, configuration, deps)
 	if printer != nil && printer.Format != cli.FormatText {
 		// The report is the result of the command, so it takes the envelope
 		// of every other --json result: {"data": <status>} (or ndjson/tsv).

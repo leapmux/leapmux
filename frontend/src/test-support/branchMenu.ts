@@ -31,6 +31,7 @@ export function stubNewTabActions(): StubNewTabActions {
     onNewTerminalWithShell: vi.fn(),
     onNewTerminalAdvanced: vi.fn(),
     onNewBrowser: vi.fn(),
+    onNewComputer: vi.fn(),
   }
 }
 
@@ -74,5 +75,6 @@ export function stubWorkspaceStartActions(): StubWorkspaceStartActions {
     onNewTerminalAt: vi.fn(),
     onNewTerminalWithShellAt: vi.fn(),
     onNewBrowserAt: vi.fn(),
+    onNewComputerAt: vi.fn(),
   }
 }

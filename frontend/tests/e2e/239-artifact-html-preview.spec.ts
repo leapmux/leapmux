@@ -5,12 +5,12 @@ import type { WorkspaceFixture } from './helpers/workspace'
 import { mkdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
-import { fromBinary, fromJson } from '@bufbuild/protobuf'
+import { fromBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { CORRELATION_ID_BYTES, MAX_CHUNK_SIZE, WS_CHANNEL_ROUTE } from '~/generated/contracts/wire'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ChannelMessageSchema, ChannelService, OpenChannelResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
+import { ChannelMessageSchema, ChannelService, OpenChannelRequestSchema, OpenChannelResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { HTML_PREVIEW_LIMITS } from '~/lib/artifactHtmlProtocol'
 import { unframeBytes } from '~/lib/channelFraming'
 import { procedureOf } from '~/lib/rpcProcedure'
@@ -18,6 +18,7 @@ import { excludedCssLiterals, previewCssLiterals } from '~/test-support/artifact
 import { test as base } from './fixtures'
 import { browserEval, browserPane, browserPaneIds, waitForBrowserFrame, waitForNewBrowserPaneId } from './helpers/browserTabs'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { requestMessage, responseMessage } from './helpers/connectCodec'
 import { settleFrames } from './helpers/frames'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
 import { withNativeWorker } from './helpers/nativeWorker'
@@ -881,12 +882,12 @@ for (const timing of ['before', 'after']) {
         ]) as { id: string }
         const channelOpening = page.waitForResponse(response =>
           response.ok() && new URL(response.url()).pathname === procedureOf(ChannelService.method.openChannel)
-          && response.request().postDataJSON()?.workerId === workerId)
+          && requestMessage(OpenChannelRequestSchema, response.request()).workerId === workerId)
         await loginViaToken(page, server.adminToken)
         await openWorkspace(page, workspaceId)
         const tab = tabById(page, id)
         await tab.click()
-        const openResponse = fromJson(OpenChannelResponseSchema, await (await channelOpening).json())
+        const openResponse = await responseMessage(OpenChannelResponseSchema, await channelOpening)
         expect(openResponse.maxMessageSize).toBe(BigInt(MAX_CHUNK_SIZE))
         selectedChannelId = openResponse.channelId
         const file = visibleOnly(page.getByTestId('file-viewer-content'))
@@ -1203,11 +1204,11 @@ test('preserves viewer position while a retired report waits for replacement ima
       ]) as { id: string }
       const opening = page.waitForResponse(response => response.ok()
         && new URL(response.url()).pathname === procedureOf(ChannelService.method.openChannel)
-        && response.request().postDataJSON()?.workerId === workerId)
+        && requestMessage(OpenChannelRequestSchema, response.request()).workerId === workerId)
       await loginViaToken(page, server.adminToken)
       await openWorkspace(page, workspaceId)
       await tabById(page, id).click()
-      channel = fromJson(OpenChannelResponseSchema, await (await opening).json()).channelId
+      channel = (await responseMessage(OpenChannelResponseSchema, await opening)).channelId
       const file = visibleOnly(page.getByTestId('file-viewer-content'))
       const run = file.getByRole('button', { name: 'Run Preview' })
       const ready = async () => {

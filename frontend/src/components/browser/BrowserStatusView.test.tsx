@@ -2,6 +2,7 @@ import type { BrowserStatusViewProps } from './BrowserStatusView'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CommandTerminalContext } from '~/context/CommandTerminalContext'
 import { BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
 import { settle } from '~/test-support/async'
 import { BrowserStatusView, RESTART_NOTICE_MS } from './BrowserStatusView'
@@ -151,6 +152,29 @@ describe('BrowserStatusView', () => {
     expect(screen.queryByTestId('browser-status-error')).toBeNull()
   })
 
+  // The last state stays in the store after the stream ended, so it says
+  // nothing about the present, and its own button could not work.
+  it.each([
+    ['no state', undefined],
+    ['a ready session', BrowserSessionStatus.READY],
+    ['a suspended session', BrowserSessionStatus.SUSPENDED],
+  ])('states what the user can do about a refused connection after %s, and claims no new try', (_name, status) => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { ...window.location, reload })
+    try {
+      renderStatus({ status, connection: 'refused', connectionError: 'LeapMux is open in too many places for your account. Close another tab.' })
+      const refused = screen.getByTestId('browser-status-refused')
+      expect(refused).toHaveTextContent('Cannot reach the browser. LeapMux is open in too many places for your account. Close another tab.')
+      expect(refused).not.toHaveTextContent('Trying again')
+      expect(screen.queryByTestId('browser-status-suspended')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Reload LeapMux' }))
+      expect(reload).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('covers nothing while the stream is open and no state arrived yet', () => {
     renderStatus({ status: undefined, connection: 'open' })
     for (const testId of [
@@ -285,5 +309,75 @@ describe('BrowserStatusView', () => {
     const stack = screen.getByTestId('browser-notice-stack')
     expect(stack).toContainElement(screen.getByTestId('browser-status-notice'))
     expect(stack).toContainElement(screen.getByTestId('browser-restart-notice'))
+  })
+})
+
+it.each(['setup', 'install', 'setup && something'])('keeps the command separate from literal status text (%s)', (suffix) => {
+  const [visible, setVisible] = createSignal(true)
+  const open = vi.fn()
+  const check = vi.fn()
+  const command = `leapmux daemon worker browser ${suffix}`
+  render(() => (
+    <CommandTerminalContext.Provider value={{ canOpen: () => true, open }}>
+      <BrowserStatusView
+        workerId="host"
+        tabId="tab"
+        status={BrowserSessionStatus.UNAVAILABLE}
+        statusMessage={'AppArmor blocks the browser sandbox.\nSee `/opt/chrome` and `<b>setting</b>`.'}
+        installCommand={command}
+        onScreen={visible()}
+        connection="open"
+        connectionError={undefined}
+        networkWorkerName={undefined}
+        restartId={undefined}
+        onCheckAgain={check}
+        onStartAgain={vi.fn()}
+        onDismissRestartNotice={vi.fn()}
+      />
+    </CommandTerminalContext.Provider>
+  ))
+  expect(screen.getByTestId('browser-status-message').textContent).toBe('AppArmor blocks the browser sandbox.')
+  expect(screen.getByText('/opt/chrome').tagName).toBe('CODE')
+  expect(screen.getByText('<b>setting</b>').tagName).toBe('CODE')
+  const run = screen.queryByRole('button', { name: 'Run in Terminal' })
+  if (suffix.includes('&')) {
+    expect(run).toBeNull()
+    expect(screen.getByTestId('browser-install-command-copy')).toBeVisible()
+    return
+  }
+  fireEvent.click(run!)
+  expect(open).toHaveBeenCalledExactlyOnceWith({ workerId: 'host', tabId: 'tab', title: 'Browser Setup' }, command, expect.objectContaining({ onSettled: expect.any(Function) }))
+  setVisible(false)
+  expect(check).not.toHaveBeenCalled()
+  setVisible(true)
+  expect(check).toHaveBeenCalledOnce()
+  // Beside a floating terminal the page stays visible, so the terminal tells it to check.
+  open.mock.calls[0]![2].onSettled()
+  expect(check).toHaveBeenCalledTimes(2)
+})
+
+describe('sandbox instructions', () => {
+  const url = 'https://leapmux.dev/docs/self-hosting/worker-browser/#other-ways-to-run-the-browser'
+
+  it.each([true, false])('links to the manual without offering a sandbox switch (setup available: %s)', (setup) => {
+    renderStatus({
+      status: BrowserSessionStatus.UNAVAILABLE,
+      statusMessage: `Sandbox failed.\nCheck \`/opt/chrome\`.\n${url}`,
+      installCommand: setup ? 'leapmux daemon worker browser setup' : undefined,
+    })
+    const link = screen.getByRole('link', { name: 'Other ways to run the browser' })
+    expect(link).toHaveAttribute('href', url)
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(link.parentElement?.textContent).toBe(setup
+      ? 'If the command does not help, see Other ways to run the browser.'
+      : 'See Other ways to run the browser.')
+    expect(screen.getByText('/opt/chrome').tagName).toBe('CODE')
+    expect(screen.getByTestId('browser-status-unavailable')).not.toHaveTextContent(/https:|--browser-no-sandbox/)
+  })
+
+  it('leaves other URLs in browser output as plain text', () => {
+    renderStatus({ status: BrowserSessionStatus.UNAVAILABLE, statusMessage: `Failed.\n${url}?other` })
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.getByTestId('browser-status-unavailable')).toHaveTextContent(`${url}?other`)
   })
 })

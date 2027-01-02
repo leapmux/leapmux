@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 7b860b0935abef01dfdcb373b625870e8ab96eb3
+source_blob: 2af699aabf8631fec682350ddb3e8489902a3afe
 ---
 
 Un espace de travail contient les onglets d’un même travail : vos agents, vos terminaux, vos fichiers et vos pages web. Les pages de cette section décrivent la fenêtre dans laquelle vous travaillez au quotidien.
@@ -23,6 +23,8 @@ Un espace de travail contient les onglets d’un même travail : vos agents, vo
   {{< card link="/docs/workspace/files-and-diffs/" title="Fichiers et diffs" icon="folder" subtitle="Parcourez les fichiers, lisez un diff et citez des lignes à un agent." >}}
   {{< card link="/docs/workspace/terminals/" title="Terminaux" icon="terminal" subtitle="Ouvrez un shell dans un onglet ou dans un panneau au-dessus de vos onglets." >}}
   {{< card link="/docs/workspace/browser/" title="Onglets de navigateur" icon="globe-alt" subtitle="Partagez une page web en direct avec vos agents." >}}
+  {{< card link="/docs/workspace/computer/" title="Onglets Computer" icon="desktop-computer" subtitle="Partagez le contrôle de votre bureau avec un agent." >}}
+  {{< card link="/docs/workspace/computer-setup/" title="Configurer Computer Use" icon="cog" subtitle="Préparez une machine, et activez ou désactivez Computer Use." >}}
   {{< card link="/docs/workspace/artifacts/" title="Artefacts" icon="chart-bar" subtitle="Consultez, citez et conservez les rapports et les diagrammes de vos agents." >}}
   {{< card link="/docs/workspace/artifact-groups/" title="Groupes d’artefacts" icon="photograph" subtitle="Parcourez des captures d’écran et des rapports liés, et publiez un dossier." >}}
   {{< card link="/docs/workspace/search/" title="Recherche" icon="search" subtitle="Recherchez dans vos discussions, code, artefacts, mémoire, relectures et automatisations, ou trouvez du texte dans tout onglet." >}}

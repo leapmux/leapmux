@@ -23,9 +23,14 @@
       },
       "deb": {
         "desktopTemplate": "desktop-template.desktop",
+        "depends": ["libpangocairo-1.0-0"],
         "recommends": ["libayatana-appindicator3-1"],
+        "postInstallScript": "scripts/browser-profile.sh",
+        "preRemoveScript": "scripts/browser-profile.sh",
         "files": {
-          "/usr/bin/leapmux": "../../leapmux"
+          "/usr/share/leapmux/leapmux-browser.apparmor": "../../backend/internal/worker/browser/leapmux-browser.apparmor",
+          "/usr/bin/leapmux": "../../leapmux",
+          "/usr/bin/leapmux-computer-use": "../../leapmux-computer-use"
         }
       }
     }

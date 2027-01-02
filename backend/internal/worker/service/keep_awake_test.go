@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/computer"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 )
@@ -249,4 +250,84 @@ func TestAnyAgentWorks_CanceledCheckReportsNoWork(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	assert.False(t, svc.anyAgentWorks(ctx))
+}
+
+const awakeTabID = "comp-awake"
+
+// openAwakeDesktop opens the desktop of a tab that nobody watches yet.
+func (p *awakeProbe) openAwakeDesktop() *fakeServiceCompanion {
+	p.t.Helper()
+	fake := installTestComputerManager(p.t, p.svc, true)
+	seedOwnedComputerAgent(p.t, p.svc, "user-1", "agent-1", false, false)
+	registerTestComputerTab(p.t, p.svc, awakeTabID, "agent-1")
+	ensureComputer(p.t, p.svc, awakeTabID, physicalMode, "agent-1")
+	return fake
+}
+
+func (p *awakeProbe) watchDesktop(config *leapmuxv1.MediaStreamConfig, signedIn bool) *computer.Watcher {
+	p.t.Helper()
+	watcher, err := p.svc.Computer.Watch(p.t.Context(), &leapmuxv1.WatchComputerRequest{TabId: awakeTabID, ViewerId: "viewer", Config: config}, signedIn)
+	require.NoError(p.t, err)
+	p.t.Cleanup(watcher.Close)
+	return watcher
+}
+
+// Nobody can wake the computer from another place.
+func TestKeepAwake_VisibleDesktopHoldsTheLockWhileItIsSeen(t *testing.T) {
+	t.Parallel()
+	p := newAwakeProbe(t)
+	fake := p.openAwakeDesktop()
+	visible := &leapmuxv1.MediaStreamConfig{MaxWidth: 1280, MaxHeight: 720}
+	require.False(t, p.lock.held.Load(), "an open tab without a view")
+	p.watchDesktop(visible, false)
+	require.False(t, p.lock.held.Load(), "the stream of an agent")
+
+	watcher := p.watchDesktop(visible, true)
+	require.True(t, p.lock.held.Load(), "the first picture takes the lock")
+	require.True(t, p.awakeAfter(longSilence), "the user looks, and sends nothing")
+
+	require.Nil(t, watcher.ApplyFeedback(t.Context(), "", &leapmuxv1.MediaStreamConfig{}, nil))
+	require.False(t, p.awakeAfter(releaseDelay), "the view is hidden")
+	require.Nil(t, watcher.ApplyFeedback(t.Context(), "", visible, nil))
+	require.True(t, p.awakeAfter(longSilence), "the view shows again")
+
+	loseComputerAuthority(t, p.svc, fake, awakeTabID)
+	require.False(t, p.awakeAfter(releaseDelay), "a paused session shows nothing")
+	eventuallyTrue(t, "the handback", func() bool { return handBackComputer(p.svc, awakeTabID) == nil })
+	require.True(t, p.awakeAfter(longSilence), "the same view continues")
+
+	watcher.Close()
+	assert.False(t, p.awakeAfter(releaseDelay))
+}
+
+func TestKeepAwake_RecordingOfADesktopHoldsTheLockUntilItStops(t *testing.T) {
+	t.Parallel()
+	p := newAwakeProbe(t)
+	p.openAwakeDesktop()
+	record := func(active bool) {
+		t.Helper()
+		_, err := p.svc.Computer.SetRecording(t.Context(), computer.Actor{Kind: leapmuxv1.ComputerAuditActorKind_COMPUTER_AUDIT_ACTOR_KIND_VIEWER, ID: "user-1"},
+			&leapmuxv1.SetComputerRecordingRequest{TabId: awakeTabID, SessionGeneration: p.svc.Computer.SessionState(awakeTabID).GetSessionGeneration(), Active: active})
+		require.NoError(t, err)
+	}
+	record(true)
+	require.True(t, p.lock.held.Load())
+	require.True(t, p.awakeAfter(longSilence), "nobody watches, and the recording runs")
+	record(false)
+	assert.False(t, p.awakeAfter(releaseDelay))
+}
+
+func TestKeepAwake_ActionOnADesktopHoldsTheLockForTheDelayOnly(t *testing.T) {
+	t.Parallel()
+	p := newAwakeProbe(t)
+	p.openAwakeDesktop()
+	giveComputerControl(t, p.svc, awakeTabID, agentController, "", false)
+	require.False(t, p.lock.held.Load(), "the agent has control, and does nothing")
+	_, err := p.svc.Computer.Act(t.Context(), leapmuxv1.ComputerAuditActorKind_COMPUTER_AUDIT_ACTOR_KIND_AGENT, "agent-1", &leapmuxv1.ActOnComputerRequest{
+		TabId: awakeTabID, SessionGeneration: p.svc.Computer.SessionState(awakeTabID).GetSessionGeneration(), Actions: []*leapmuxv1.ComputerAction{computerClick(1, 1)},
+	})
+	require.NoError(t, err)
+	require.True(t, p.lock.held.Load())
+	require.True(t, p.awakeAfter(releaseDelay-time.Second))
+	assert.False(t, p.awakeAfter(time.Second))
 }

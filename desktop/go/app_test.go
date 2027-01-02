@@ -400,6 +400,7 @@ func idleTestRelay(t *testing.T, parent context.Context) *ChannelRelay {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ws.CloseNow() })
 	return &ChannelRelay{
+		kind:   controlRelayKind,
 		ws:     ws,
 		ctx:    ctx,
 		cancel: cancel,

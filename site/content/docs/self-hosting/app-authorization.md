@@ -82,13 +82,16 @@ This table shows the text that a person reads when the app asks for access. Most
 | `tunnel:open` | Open network connections from inside your private network to any address it can reach. | `worker:read` |
 | `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests. | `worker:read` |
 | `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them. | `browser:read` |
+| `computer:read` | See your desktop screens, window and accessibility metadata, recordings, and Computer Use audit logs on opted-in Workers. | `worker:read` |
+| `computer:write` | Click and type, start programs, and control applications on opted-in Workers. | `computer:read` |
+| `computer:admin` | Change Computer Use policy settings, such as mode restrictions and the stop shortcut, within your local opt-in limit. | `computer:write` |
 | `admin:read` | Read this hub's administration: every account, setting, worker and credential. | |
 | `admin:users` | Administer every account on this hub, including resetting passwords. | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers. | `admin:read` |
 | `admin:workers` | Administer every worker on this hub. | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. | `admin:read` |
 
-`worker:exec`, `terminal:write`, `agent:write`, `automation:write`, `file:write`, `browser:write`, and `worker:setup` let an app act on a machine with the rights of the Worker account. `file:write` is one of them, because an app can write a file that your shell runs. `automation:write` can also start agents and run commands after the app disconnects. For an app that only runs commands, choose `worker:exec`, because it gives no access to terminals. `memory:write` runs nothing itself, but your agents follow the instructions that such an app writes.
+`worker:exec`, `terminal:write`, `agent:write`, `automation:write`, `file:write`, `browser:write`, `computer:write`, `computer:admin`, and `worker:setup` let an app act on a machine with the rights of the Worker account. `file:write` is one of them, because an app can write a file that your shell runs. `automation:write` can also start agents and run commands after the app disconnects. `computer:read`, `computer:write`, and `computer:admin` are never included in the default permission set and require explicit local opt-in on the Worker machine. For an app that only runs commands, choose `worker:exec`, because it gives no access to terminals. `memory:write` runs nothing itself, but your agents follow the instructions that such an app writes.
 
 Two actions in a [browser tab](/docs/cli/agent-browser/) need a second permission: `file:read` to upload a file of the Worker, and `tunnel:open` to use the network of another Worker.
 

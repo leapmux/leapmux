@@ -35,15 +35,17 @@ func captureLogs() (*slog.Logger, func() string) {
 	return logger, buf.String
 }
 
-// budgetsOf resolves the three queue budgets the way NewServer does -- from
+// budgetsOf resolves the five queue budgets the way NewServer does -- from
 // the queue_budget settings key's configured values, where a zero field means
-// auto -- so these tests read the Source strings config actually produces
+// auto, and with no setting for the two media pools -- so these tests read the Source strings config actually produces
 // rather than ones spelled here that could drift away from it.
 func budgetsOf(configured settings.QueueBudgetValue, basis memlimit.Basis) []config.QueueMemoryBudget {
 	return []config.QueueMemoryBudget{
 		config.ResolveRelayQueueMemoryBudget(configured.RelayBytes, basis),
 		config.ResolveWorkerQueueMemoryBudget(configured.WorkerBytes, basis),
 		config.ResolveUserEventsQueueMemoryBudget(configured.UserEventsBytes, basis),
+		config.ResolveRelayMediaQueueMemoryBudget(0, basis),
+		config.ResolveWorkerMediaQueueMemoryBudget(0, basis),
 	}
 }
 
@@ -82,7 +84,7 @@ func TestLogQueueMemoryBudgetsReportsAProbeFailureOnce(t *testing.T) {
 
 	out := logged()
 	assert.Equal(t, 1, strings.Count(out, "permission denied"),
-		"one probe, one failure, one mention -- three budgets each carrying it is the defect this exists to prevent")
+		"one probe, one failure, one mention -- every budget carrying it is the defect this exists to prevent")
 	assert.Equal(t, 1, strings.Count(out, basis.Figure()),
 		"the basis and its source belong to the process, so they are stated once")
 
@@ -136,10 +138,13 @@ func TestLogQueueMemoryBudgetsAccountsForEveryBudget(t *testing.T) {
 		out := logged()
 		// End to end, through the real resolver: the budgets and the line they
 		// are logged on divide the SAME basis, so a budget that went back to
-		// rendering it would show up here as four occurrences of one figure.
+		// rendering it would show up here as more than one occurrence of the figure.
 		assert.Equal(t, 1, strings.Count(out, basis.Figure()),
 			"the figure is the process's, stated once, not once per share of it")
-		for _, pool := range []string{config.QueuePoolRelay, config.QueuePoolWorker, config.QueuePoolUserEvents} {
+		for _, pool := range []string{
+			config.QueuePoolRelay, config.QueuePoolWorker, config.QueuePoolUserEvents,
+			config.QueuePoolRelayMedia, config.QueuePoolWorkerMedia,
+		} {
 			assert.Contains(t, out, pool+"=")
 		}
 		assert.Contains(t, out, "source=auto", "an operator must be able to tell a guess from a setting")
@@ -160,8 +165,8 @@ func TestLogQueueMemoryBudgetsAccountsForEveryBudget(t *testing.T) {
 		out := logged()
 		assert.Equal(t, 3, strings.Count(out, "source=config"),
 			"each of the three has to account for itself")
-		assert.NotContains(t, out, "of basis",
-			"a configured budget took no share of anything")
+		assert.Equal(t, 2, strings.Count(out, "of basis"),
+			"a configured budget took no share of anything, and only the two media pools have no setting")
 		assert.Contains(t, out, "321.0 MiB")
 		assert.Contains(t, out, "222.0 MiB")
 		assert.Contains(t, out, "111.0 MiB")

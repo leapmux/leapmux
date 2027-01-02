@@ -2,16 +2,20 @@ import type { Component } from 'solid-js'
 import type { FrameMetrics, PaneRect, Point } from './browserGeometry'
 import type { TouchTap } from './browserInputEvents'
 import type { BrowserFrameDelivery, BrowserViewSize } from './browserStream'
-import type { BrowserFrame, BrowserInputEvent, BrowserPage } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserInputEvent, BrowserMediaFrame, BrowserPage } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { MediaDecoderFeedback, MediaStreamDecoder } from '~/lib/media/offscreenDecoderHost'
 import type { BrowserFrameInfo } from '~/stores/browser.store'
-import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { BrowserMouseAction } from '~/generated/proto/leapmux/v1/browser_pb'
+import { MediaCodec } from '~/generated/proto/leapmux/v1/media_pb'
 import { clamp } from '~/lib/clamp'
 import { createLogger } from '~/lib/logger'
+import { stillMimeType } from '~/lib/media/codecs'
+import { createOffscreenDecoderHost } from '~/lib/media/offscreenDecoderHost'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { isMac } from '~/lib/shortcuts/platform'
-import { browserFrameInfo } from '~/stores/browser.store'
-import { blitCanvasBitmap, clearCanvas, currentDevicePixelRatio, withDecodedJpeg } from './browserCanvas'
+import { browserFrameInfo, browserFrameSeq } from '~/stores/browser.store'
+import { blitCanvasBitmap, clearCanvas, currentDevicePixelRatio, withDecodedImage } from './browserCanvas'
 import { fitFrame, pagePxPerPanePx, pageViewportHeight, paneToPage } from './browserGeometry'
 import { attachTextInput, clickInputs, createClickCounter, createTouchGestures, hoverInput, modifiersOf, mouseInput, pickerPointerLeaveInput, wheelDelta, wheelInput } from './browserInputEvents'
 import * as styles from './BrowserPane.css'
@@ -26,6 +30,13 @@ export interface BrowserViewportGeometry {
   metrics: FrameMetrics | undefined
 }
 
+/** A frame whose image is with the decoder worker, and whose metadata is here. */
+interface UndrawnFrame {
+  frame: BrowserMediaFrame
+  /** The value of `generation` when the frame arrived, or -1 for a paused stream. */
+  drawGeneration: number
+}
+
 interface TouchKeyboardCheck {
   page: Point
   acceptsText?: boolean
@@ -36,15 +47,21 @@ export interface BrowserViewportProps {
   /**
    * The tab is on screen and shows the live stream. While inactive, the
    * viewport keeps the last painted frame as a read-only preview until
-   * `previewKey` changes or the pane unmounts.
+   * `previewKey` or `restartId` changes or the pane unmounts.
    */
   active: boolean
   /**
-   * Identity key for the retained preview frame (account, Worker, tab, stream
-   * generation, and browser session restart). Any change clears the canvas and
-   * drops the saved frame immediately.
+   * Identity key for the retained preview frame (account, Worker, tab, and
+   * stream generation). Any change clears the canvas and drops the saved frame
+   * immediately. A change also ends the stream.
    */
   previewKey: string
+  /**
+   * The restart of the browser that the stream reported last. A change clears
+   * the frames of the browser before it. The stream goes on, and the decoder
+   * worker can already hold a frame of the new browser, which stays.
+   */
+  restartId?: string | undefined
   /**
    * True while the stream is paused (tab off-screen or document hidden).
    * Decoupled from `active` so overlaying the recording player over an active
@@ -71,8 +88,8 @@ export interface BrowserViewportProps {
   frameRef: (draw: ((delivery: BrowserFrameDelivery) => void) | undefined) => void
   /**
    * A frame of the current attempt is done: drawn (`painted`) or dropped.
-   * The viewport acknowledges either, because the Worker sends at most two
-   * frames that wait for an acknowledgement.
+   * This is not the acknowledgement. The viewport acknowledges each frame that
+   * it decodes itself, and `onMediaFeedback` acknowledges the others.
    */
   onFrameDone?: ((frame: BrowserFrameInfo, painted: boolean) => void) | undefined
   /** The viewport's size changed; the screencast follows it. */
@@ -86,6 +103,21 @@ export interface BrowserViewportProps {
   onCopy: () => void
   /** Take the function that reads where the frame is drawn now; undefined after unmount. */
   geometryRef?: (read: (() => BrowserViewportGeometry) | undefined) => void
+  /** The decoder worker failed, and the media port of the stream with it: open the stream again. */
+  onDecoderRestart?: () => void
+  /** Take the decoder that gives each stream its media port; undefined after unmount. */
+  mediaDecoderRef?: (decoder: MediaStreamDecoder | undefined) => void
+  /** Send what the decoder worker took, and its request for a keyframe, on the stream of `streamEpoch`. */
+  onMediaFeedback?: (feedback: MediaDecoderFeedback) => void
+}
+
+function inlineImageBytesOf(frame: BrowserMediaFrame): { bytes: Uint8Array, mimeType: string } | undefined {
+  const pkt = frame.packet?.packet
+  if (pkt?.case === 'video' && pkt.value.codec === MediaCodec.JPEG && pkt.value.data.byteLength > 0)
+    return { bytes: pkt.value.data, mimeType: 'image/jpeg' }
+  if (pkt?.case === 'stillPatch' && pkt.value.image.byteLength > 0)
+    return { bytes: pkt.value.image, mimeType: stillMimeType(pkt.value.format) }
+  return undefined
 }
 
 /**
@@ -99,12 +131,16 @@ const TAP_ACTION_FINGER_PX = 48
  * The live page of a Browser tab: each screencast frame drawn on a canvas,
  * scaled to fit and letterboxed, and the user's input mapped back to the page.
  *
- * Each frame is decoded with `createImageBitmap`, drawn, and its bitmap closed
- * at once: an unclosed bitmap holds its pixels until garbage collection, and a
- * frame arrives up to 60 times a second. Frames are drawn in the order they
- * arrive, one at a time; the Worker keeps at most two in flight. The last
- * frame's JPEG bytes stay as a read-only preview across hides and resizes until
- * `previewKey` changes or the viewport unmounts.
+ * A decoder worker draws the frames where the browser can move the canvas to
+ * it. The viewport then gets only the metadata of a frame, and applies it when
+ * the worker reports that the picture is on the canvas. Elsewhere the viewport
+ * decodes each JPEG frame with `createImageBitmap`, one at a time and in order,
+ * and closes the bitmap at once: an unclosed bitmap holds its pixels until
+ * garbage collection, and a frame arrives up to 60 times a second.
+ *
+ * The last picture stays as a read-only preview across hides, resizes and the
+ * end of a stream, until `previewKey` or `restartId` changes or the viewport
+ * unmounts.
  *
  * The element carries `data-browser-viewport`, which is what the shortcut
  * context `browserFocused` reads. Tests read `data-frame-seq` and
@@ -119,7 +155,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   let paneOrigin: { left: number, top: number } | undefined
   let drawn: PaneRect | null = null
   let metrics: FrameMetrics | undefined
-  let lastFrame: BrowserFrame | undefined
+  let lastFrame: BrowserMediaFrame | undefined
   let lastPaintedSize = { width: 0, height: 0 }
   let lastPaintedFitToPane: boolean | undefined
   let drawing: Promise<void> = Promise.resolve()
@@ -127,6 +163,14 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   let lastAttemptId: number | undefined
   let lastAspectAttr: string | undefined
   let resetTextInput: (() => void) | undefined
+  // The frames that the worker did not draw yet, by sequence. A frame reaches
+  // the worker and this thread over two ports, so either can be first.
+  const undrawnFrames = new Map<bigint, UndrawnFrame>()
+  let newestDrawnSeq = 0n
+  // The newest frame of the open stream whose metadata arrived here.
+  let newestSeenSeq = 0n
+  const [canvasKey, setCanvasKey] = createSignal(1)
+  const [canvasRectStyle, setCanvasRectStyle] = createSignal<Record<string, string> | undefined>(undefined)
   const [previewStale, setPreviewStale] = createSignal(false)
   const [tapAction, setTapAction] = createSignal<{ tap: TouchTap, kind: 'pick' | 'keyboard' }>()
   let keyboardCheck: TouchKeyboardCheck | undefined
@@ -145,6 +189,13 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   // cancelled pointer gives no release point.
   const pressed = new Map<number, { pointerId: number, count: number, point: Point }>()
 
+  const decoderHost = createOffscreenDecoderHost({
+    keepPictureAtEnd: true,
+    onFeedback: feedback => props.onMediaFeedback?.(feedback),
+    onDrawn: stats => onOffscreenFrameDrawn(stats.lastDecodedSeq),
+    onRestart: restartDecoder,
+  })
+
   const syncFrameAttributes = (seq?: bigint, aspect?: number) => {
     if (!container)
       return
@@ -162,27 +213,36 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     }
   }
 
-  const resetPaint = () => {
+  /** Show no picture, or only one that is newer than `throughSeq` and that the decoder worker drew already. */
+  const resetPaint = (throughSeq?: bigint) => {
     cancelTouchKeyboard()
     drawn = null
     metrics = undefined
     lastPaintedSize = { width: 0, height: 0 }
     lastPaintedFitToPane = undefined
     syncFrameAttributes()
-    clearCanvas(canvas)
+    setCanvasRectStyle(undefined)
+    if (!decoderHost.ownsCanvas()) {
+      if (canvas)
+        clearCanvas(canvas)
+    }
+    else if (throughSeq === undefined) {
+      decoderHost.clearFrame()
+    }
+    else {
+      decoderHost.clearThrough(throughSeq)
+    }
   }
 
-  const clearRetainedPreview = () => {
+  const clearRetainedPreview = (throughSeq?: bigint) => {
     generation++
+    undrawnFrames.clear()
     lastFrame = undefined
     setPreviewStale(false)
-    resetPaint()
+    resetPaint(throughSeq)
   }
 
-  const paint = (bitmap: ImageBitmap, frame: BrowserFrame): boolean => {
-    const dpr = currentDevicePixelRatio()
-    // The JPEG supplies the aspect ratio. A fixed viewport also limits the
-    // drawing to the page's CSS size and the JPEG's decoded size.
+  const computeLetterboxRect = (sourceWidth: number, sourceHeight: number, frame: BrowserMediaFrame): PaneRect | null => {
     const fitToPane = props.fitToPane
     const availableSize = fitToPane
       ? paneSize
@@ -190,17 +250,21 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
           width: Math.min(paneSize.width, frame.deviceWidth),
           height: Math.min(paneSize.height, frame.deviceHeight),
         }
-    const rectangle = fitFrame(availableSize, {
-      width: bitmap.width / dpr,
-      height: bitmap.height / dpr,
-    }, fitToPane)
-    if (!rectangle || !(frame.deviceWidth > 0 && frame.deviceHeight > 0)) {
+    const rectangle = fitFrame(availableSize, { width: sourceWidth, height: sourceHeight }, fitToPane)
+    if (!rectangle || !(frame.deviceWidth > 0 && frame.deviceHeight > 0))
+      return null
+    rectangle.x = (paneSize.width - rectangle.width) / 2
+    rectangle.y = (paneSize.height - rectangle.height) / 2
+    return rectangle
+  }
+
+  const paint = (bitmap: ImageBitmap, frame: BrowserMediaFrame): boolean => {
+    const dpr = currentDevicePixelRatio()
+    const rectangle = computeLetterboxRect(bitmap.width / dpr, bitmap.height / dpr, frame)
+    if (!rectangle) {
       resetPaint()
       return false
     }
-
-    rectangle.x = (paneSize.width - rectangle.width) / 2
-    rectangle.y = (paneSize.height - rectangle.height) / 2
     if (!blitCanvasBitmap(canvas, bitmap, paneSize, rectangle, dpr)) {
       resetPaint()
       return false
@@ -209,12 +273,88 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       cancelTouchKeyboard()
     drawn = rectangle
     metrics = frame
-    syncFrameAttributes(frame.seq, rectangle.width / rectangle.height)
+    syncFrameAttributes(browserFrameSeq(frame), rectangle.width / rectangle.height)
     return true
   }
 
+  /**
+   * Place the canvas of the decoder worker for `frame`, whose picture it shows.
+   * Returns false when the pane has no place for the picture. The canvas then
+   * hides and keeps its pixels, because no other copy of the picture exists.
+   */
+  const placeOffscreenFrame = (frame: BrowserMediaFrame): boolean => {
+    if (lastFrame?.pageId !== frame.pageId)
+      cancelTouchKeyboard()
+    lastFrame = frame
+    lastPaintedSize = { width: paneSize.width, height: paneSize.height }
+    lastPaintedFitToPane = props.fitToPane
+    const dpr = currentDevicePixelRatio()
+    const pkt = frame.packet?.packet
+    const encodedW = pkt?.case === 'video' ? pkt.value.encodedWidth : pkt?.case === 'stillPatch' ? pkt.value.frameWidth : 0
+    const encodedH = pkt?.case === 'video' ? pkt.value.encodedHeight : pkt?.case === 'stillPatch' ? pkt.value.frameHeight : 0
+    const srcW = encodedW > 0 ? encodedW / dpr : frame.deviceWidth
+    const srcH = encodedH > 0 ? encodedH / dpr : frame.deviceHeight
+    const rectangle = computeLetterboxRect(srcW, srcH, frame)
+    if (!rectangle) {
+      cancelTouchKeyboard()
+      drawn = null
+      metrics = undefined
+      syncFrameAttributes()
+      setCanvasRectStyle({ visibility: 'hidden' })
+      return false
+    }
+    drawn = rectangle
+    metrics = frame
+    setCanvasRectStyle({
+      left: `${rectangle.x}px`,
+      top: `${rectangle.y}px`,
+      width: `${rectangle.width}px`,
+      height: `${rectangle.height}px`,
+    })
+    syncFrameAttributes(browserFrameSeq(frame), rectangle.width / rectangle.height)
+    return true
+  }
+
+  /** The canvas shows `frame` now. Input unlocks only for a frame that arrived after the last pause. */
+  const showOffscreenFrame = ({ frame, drawGeneration }: UndrawnFrame) => untrack(() => {
+    const painted = placeOffscreenFrame(frame)
+    if (painted && props.active && !props.streamPaused && drawGeneration === generation)
+      setPreviewStale(false)
+    props.onFrameDone?.(browserFrameInfo(frame), painted)
+  })
+
+  /** Keep the metadata of a frame until the worker reports that it drew the frame, or a newer one. */
+  const awaitOffscreenFrame = (undrawn: UndrawnFrame) => {
+    const seq = browserFrameSeq(undrawn.frame)
+    if (seq > newestDrawnSeq)
+      undrawnFrames.set(seq, undrawn)
+    else if (seq === newestDrawnSeq)
+      showOffscreenFrame(undrawn)
+    else
+      props.onFrameDone?.(browserFrameInfo(undrawn.frame), false)
+  }
+
+  function onOffscreenFrameDrawn(drawnSeq: bigint) {
+    newestDrawnSeq = drawnSeq
+    // The map holds the frames in the order of their sequences.
+    for (const [seq, undrawn] of undrawnFrames) {
+      if (seq > drawnSeq)
+        return
+      undrawnFrames.delete(seq)
+      awaitOffscreenFrame(undrawn)
+    }
+  }
+
+  /** The decoder worker failed. Show nothing until the stream opens again on a new canvas. */
+  function restartDecoder(nextCanvasKey: number) {
+    // First the new canvas: the page cannot clear the one of the worker.
+    setCanvasKey(nextCanvasKey)
+    clearRetainedPreview()
+    props.onDecoderRestart?.()
+  }
+
   /** Decode and draw one frame, with no delivery when redrawing saved pixels. */
-  const drawFrame = (frame: BrowserFrame, drawGeneration: number, delivery?: BrowserFrameDelivery): Promise<void> => {
+  const drawFrame = (frame: BrowserMediaFrame, drawGeneration: number, delivery?: BrowserFrameDelivery): Promise<void> => {
     const canPaint = () => props.active
       && !disposed
       && drawGeneration === generation
@@ -233,7 +373,12 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       finish(false)
       return Promise.resolve()
     }
-    return withDecodedJpeg(frame.jpeg, bitmap => untrack(() => {
+    const inline = inlineImageBytesOf(frame)
+    if (!inline || decoderHost.ownsCanvas()) {
+      finish(false)
+      return Promise.resolve()
+    }
+    return withDecodedImage(inline.bytes, inline.mimeType, bitmap => untrack(() => {
       let painted = false
       if (canPaint()) {
         painted = paint(bitmap, frame)
@@ -250,7 +395,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       finish(painted)
     })).then(undefined, (err: unknown) => {
       if (!settled) {
-        log.debug('a frame did not decode', { seq: frame.seq, err })
+        log.debug('a frame did not decode', { seq: browserFrameSeq(frame), err })
         finish(false)
       }
     })
@@ -269,6 +414,11 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     const drawGeneration = props.streamPaused
       ? -1
       : generation
+    if (decoderHost.decodesStream(delivery.attemptId)) {
+      newestSeenSeq = delivery.seq
+      awaitOffscreenFrame({ frame: delivery.frame, drawGeneration })
+      return
+    }
     drawing = drawing.then(() => drawFrame(delivery.frame, drawGeneration, delivery))
   }
 
@@ -296,6 +446,10 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   const redrawLastFrame = () => {
     if (!lastFrame)
       return
+    if (decoderHost.ownsCanvas()) {
+      placeOffscreenFrame(lastFrame)
+      return
+    }
     const drawGeneration = generation
     drawing = drawing.then(() => (lastFrame
       ? drawFrame(lastFrame, drawGeneration)
@@ -305,8 +459,13 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   createEffect(on(() => props.fitToPane, redrawLastFrame, { defer: true }))
 
   // Clear the retained preview whenever the session identity or account changes
-  // (`previewKey` encodes the account epoch as well as worker/tab/stream/restart).
-  createRenderEffect(on(() => props.previewKey, clearRetainedPreview, { defer: true }))
+  // (`previewKey` encodes the account epoch as well as worker/tab/stream).
+  createRenderEffect(on(() => props.previewKey, () => clearRetainedPreview(), { defer: true }))
+
+  // The report of a restart follows the metadata of each frame before it. A
+  // frame that the worker drew and that this thread did not see yet is a newer
+  // one, and a static page sends no other frame after it.
+  createRenderEffect(on(() => props.restartId, () => clearRetainedPreview(newestSeenSeq), { defer: true }))
 
   // Mark the retained preview stale and invalidate in-flight decodes whenever
   // the stream pauses (off-screen or hidden document), decoupled from
@@ -610,7 +769,21 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     props.onInput(wheelInput(point, delta, modifiersOf(e)))
   }
 
+  const mountCanvas = (el: HTMLCanvasElement) => {
+    canvas = el
+    decoderHost.mountCanvas(el)
+  }
+
   onMount(() => {
+    props.mediaDecoderRef?.({
+      openPort: (streamEpoch) => {
+        undrawnFrames.clear()
+        newestDrawnSeq = 0n
+        newestSeenSeq = 0n
+        return decoderHost.openPort(streamEpoch)
+      },
+      acceptsCodec: decoderHost.acceptsCodec,
+    })
     props.frameRef(enqueue)
     props.geometryRef?.(() => {
       const origin = readPaneOrigin()
@@ -654,7 +827,9 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       detachText()
       props.frameRef(undefined)
       props.geometryRef?.(undefined)
+      props.mediaDecoderRef?.(undefined)
       lastFrame = undefined
+      decoderHost.dispose()
       resetPaint()
     })
   })
@@ -684,7 +859,18 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
           e.preventDefault()
       }}
     >
-      <canvas ref={canvas} class={styles.canvas} width={0} height={0} aria-hidden="true" />
+      <For each={[canvasKey()]}>
+        {() => (
+          <canvas
+            ref={mountCanvas}
+            class={styles.canvas}
+            style={canvasRectStyle()}
+            width={0}
+            height={0}
+            aria-hidden="true"
+          />
+        )}
+      </For>
       <textarea
         ref={textarea}
         class={styles.keyboardSink}

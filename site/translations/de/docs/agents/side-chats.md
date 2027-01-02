@@ -3,7 +3,7 @@ title: "In einem Nebenchat fragen"
 description: "Stellen Sie einem Coding-Agent neben der Unterhaltung eine Frage, sehen Sie den Weg zur Antwort, wählen Sie das Modell und finden Sie die Frage wieder."
 type: docs
 weight: 3
-source_blob: a8b4bbf62fb921032de169c82753226e6236572c
+source_blob: 0cbd64a3e666defed2f9c306cb95d4288f0ae576
 ---
 
 Ein Nebenchat beantwortet eine Frage, ohne die Unterhaltung zu verändern. Der Agent setzt seinen Durchgang fort, und Ihre Frage und die Antwort gelangen weder in seinen Chatverlauf noch in seine Eingabewarteschlange.
@@ -17,6 +17,8 @@ Ein Nebenchat beantwortet eine Frage, ohne die Unterhaltung zu verändern. Der A
 {{< screenshot src="side-chat-selection" alt="Markierter Text in der Antwort eines Agents. Die Beschriftung der letzten Schaltfläche in der kleinen Symbolleiste darüber lautet Ask in Side Chat und nennt den Namen des Agents." >}}
 
 Um ohne Auswahl eine Frage zur Arbeit eines Agents zu stellen, geben Sie `/btw <question>` in seinen Composer ein und senden Sie die Frage, oder klicken Sie unter dem Composer auf **/btw**. Die Karte öffnet sich dann über dem Composer. Auch das Menü einer Nachricht, das Menü des Ziels einer Sitzung und das Popover eines [ausgewählten Seitenelements](/docs/workspace/browser/#ask-about-an-element) enthalten **Ask in Side Chat…**.
+
+Klicken Sie in einem [Computer-Tab](/docs/workspace/computer/#ask-about-an-element) mit **Point & Ask** auf ein Element oder wählen Sie einen Bereich aus. Klicken Sie auf **Ask in Side Chat…**, um die Karte neben der Auswahl zu öffnen. Die Karte enthält Ihre Notiz und die Beschreibung des Elements oder den erkannten Text aus dem ausgewählten Bereich. Ein Nebenchat erhält kein Bild. Er kann weder die Steuerung übernehmen noch den Bildschirm erfassen oder den Desktop aufzeichnen, selbst wenn der Agent die Steuerung hat.
 
 {{< screenshot src="side-chat" alt="Ein Nebenchat über dem Composer eines Agents. Er zeigt die Frage, die Antwort und die Schaltflächen zum Kopieren der Antwort und zum Einfügen in den Chat, während der Agent arbeitet." >}}
 

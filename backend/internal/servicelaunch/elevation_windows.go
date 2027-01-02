@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -38,15 +39,16 @@ const (
 	nativePreparedInstallTask    nativeOperation = "install-prepared-task"
 	nativeInstallService         nativeOperation = "install-service"
 	nativeRemoveService          nativeOperation = "remove-service"
-	nativeGrantBatchRight        nativeOperation = "grant-batch-right"
 	nativeInstallTask            nativeOperation = "install-task"
 	nativeRemoveTask             nativeOperation = "remove-task"
 )
 
 type nativeOperationRequest struct {
-	Operation nativeOperation `json:"operation"`
-	Spec      LaunchSpec      `json:"spec"`
-	Password  []byte          `json:"password"`
+	Directory     windows.Handle  `json:"directory"`
+	Specification string          `json:"specification"`
+	Operation     nativeOperation `json:"operation"`
+	Spec          LaunchSpec      `json:"spec"`
+	Password      []byte          `json:"password"`
 }
 
 type nativeOperationReply struct {
@@ -89,6 +91,7 @@ func runElevatedOperationWithHelper(ctx context.Context, helper string, request 
 }
 
 type preparedNativeOperation struct {
+	directory  *os.File
 	connection net.Conn
 	reader     *bufio.Reader
 	process    windows.Handle
@@ -97,12 +100,28 @@ type preparedNativeOperation struct {
 }
 
 // The caller owns any password used by an in-process operation until Close.
-func prepareNativeOperation(ctx context.Context, helper string, request nativeOperationRequest) (op *preparedNativeOperation, result error) {
+func prepareNativeOperation(ctx context.Context, helper string, request nativeOperationRequest) (_ *preparedNativeOperation, result error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := validateNativeOperation(request, lifecycle.CurrentAccountID()); err != nil {
 		return nil, err
+	}
+	p := &preparedNativeOperation{}
+	defer p.closeOnFailure(&result)
+	// Removal identifies the native definition by account and instance.
+	// It checks the registered owner and stopped state even after a move.
+	if !request.Operation.removal() {
+		directory, err := holdDataDirectory(request.Spec.DataDirectory)
+		if err != nil {
+			return nil, err
+		}
+		p.directory = directory
+		request.Directory = windows.Handle(directory.Fd())
+	}
+	request.setSpecification()
+	if request.Operation.install() && (!localServicePath(request.Spec.Executable) || !localServicePath(request.Specification)) {
+		return nil, errDrive
 	}
 	request.Spec.RuntimeArguments = nil
 	request.Spec.RuntimeEnvironment = nil
@@ -114,7 +133,8 @@ func prepareNativeOperation(ctx context.Context, helper string, request nativeOp
 		if request.Operation.install() && !sameWindowsFile(helper, request.Spec.Executable) {
 			return nil, errors.New("the native installation request must run this LeapMux executable")
 		}
-		return &preparedNativeOperation{local: func(ctx context.Context) error { return executeNativeOperation(ctx, request) }}, nil
+		p.local = func(ctx context.Context) error { return executeNativeOperation(ctx, request) }
+		return p, nil
 	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -129,13 +149,6 @@ func prepareNativeOperation(ctx context.Context, helper string, request nativeOp
 	if err != nil {
 		return nil, err
 	}
-	p := &preparedNativeOperation{}
-	defer func() {
-		if result != nil {
-			result = errors.Join(result, p.Close())
-			op = nil
-		}
-	}()
 	defer func() { result = errors.Join(result, listener.Close()) }()
 	p.process, err = launchElevatedHelper(helper, pipe, os.Getpid())
 	if err != nil {
@@ -171,6 +184,12 @@ func prepareNativeOperation(ctx context.Context, helper string, request nativeOp
 	return p, nil
 }
 
+func (p *preparedNativeOperation) closeOnFailure(result *error) {
+	if *result != nil {
+		*result = errors.Join(*result, p.Close())
+	}
+}
+
 func (p *preparedNativeOperation) exchange(ctx context.Context, message any) error {
 	conn := p.connection
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -191,6 +210,11 @@ func (p *preparedNativeOperation) exchange(ctx context.Context, message any) err
 func (p *preparedNativeOperation) check() error {
 	if p.finished {
 		return errUnprepared
+	}
+	if p.directory != nil {
+		if err := verifyDataDirectory(windows.Handle(p.directory.Fd()), p.directory.Name()); err != nil {
+			return err
+		}
 	}
 	if p.local != nil {
 		return nil
@@ -250,6 +274,10 @@ func (p *preparedNativeOperation) Close() error {
 		result = errors.Join(result, waitNativeHelper(ctx, p.process), windows.CloseHandle(p.process))
 		p.process = 0
 	}
+	if p.directory != nil {
+		result = errors.Join(result, p.directory.Close())
+		p.directory = nil
+	}
 	p.local = nil
 	p.finished = true
 	return result
@@ -285,16 +313,34 @@ func (op nativeOperation) install() bool {
 	}
 }
 
+// The saved path belongs to the requesting account. The helper must never
+// resolve it in the approving account's profile or open the file as administrator.
+// managedRun verifies the private file and its exact location as the service user.
+func (r *nativeOperationRequest) setSpecification() {
+	if r.Operation.install() {
+		r.Specification = lifecycle.PathsOf(r.Spec.DataDirectory).ServiceSpec
+	}
+}
+
 func validateNativeOperation(request nativeOperationRequest, account string) error {
+	if !request.Operation.removal() {
+		if !localServicePath(request.Spec.DataDirectory) {
+			return errDrive
+		}
+		canonical, err := lifecycle.CanonicalDir(request.Spec.DataDirectory)
+		if err != nil || canonical != request.Spec.DataDirectory {
+			return errChangedData
+		}
+	}
+	return validateNativeIdentity(request, account)
+}
+
+func validateNativeIdentity(request nativeOperationRequest, account string) error {
 	spec := request.Spec
 	if err := ValidateLaunchSpec(spec); err != nil {
 		return err
 	}
-	canonical, err := lifecycle.CanonicalDir(spec.DataDirectory)
-	if err != nil {
-		return err
-	}
-	if account != spec.AccountID || canonical != spec.DataDirectory || spec.InstanceID != lifecycle.NewInstanceID(account, spec.Mode, canonical).String() {
+	if filepath.Clean(spec.DataDirectory) != spec.DataDirectory || account != spec.AccountID || spec.InstanceID != lifecycle.NewInstanceID(account, spec.Mode, spec.DataDirectory).String() {
 		return fmt.Errorf("the native request does not match its originating account and data directory")
 	}
 	if err := verifyWindowsAccount(spec); err != nil {
@@ -305,18 +351,18 @@ func validateNativeOperation(request nativeOperationRequest, account string) err
 		if spec.Startup != lifecycle.StartupBoot {
 			return fmt.Errorf("a Windows service requires boot startup")
 		}
-	case nativeGrantBatchRight, nativeInstallTask, nativePreparedInstallTask, nativeRemoveTask:
+	case nativeInstallTask, nativePreparedInstallTask, nativeRemoveTask:
 		if spec.Startup != lifecycle.StartupLogin {
-			return fmt.Errorf("the batch logon right requires login startup")
+			return fmt.Errorf("a Windows task requires login startup")
 		}
 	default:
 		return fmt.Errorf("the native operation is not supported")
 	}
-	installation := request.Operation.install()
-	if installation && len(request.Password) == 0 {
+	needsPassword := request.Operation.install() && spec.Startup == lifecycle.StartupBoot
+	if needsPassword && len(request.Password) == 0 {
 		return fmt.Errorf("service setup requires the selected account password")
 	}
-	if !installation && len(request.Password) != 0 {
+	if !needsPassword && len(request.Password) != 0 {
 		return fmt.Errorf("this native operation does not accept a password")
 	}
 	return nil
@@ -325,9 +371,9 @@ func validateNativeOperation(request nativeOperationRequest, account string) err
 type nativeOperationActions struct {
 	grant          func(LaunchSpec, string) error
 	logon          func(LaunchSpec, []byte, uint32) error
-	installService func(context.Context, LaunchSpec, []byte) error
+	installService func(context.Context, LaunchSpec, []byte, string) error
 	removeService  func(context.Context, LaunchSpec) error
-	installTask    func(context.Context, LaunchSpec, []byte) error
+	installTask    func(context.Context, LaunchSpec, string) error
 	removeTask     func(context.Context, LaunchSpec) error
 }
 
@@ -335,7 +381,7 @@ func executeNativeOperation(ctx context.Context, request nativeOperationRequest)
 	actions := nativeOperationActions{
 		grant: grantWindowsLogonRight, logon: validateWindowsLogon,
 		installService: upsertWindowsService, removeService: removeWindowsService,
-		installTask: upsertWindowsTask, removeTask: removeWindowsTask,
+		installTask: upsertWindowsTaskAt, removeTask: removeWindowsTask,
 	}
 	return actions.execute(ctx, request)
 }
@@ -351,10 +397,9 @@ func (a nativeOperationActions) execute(ctx context.Context, request nativeOpera
 		if err := a.logon(request.Spec, request.Password, 5); err != nil {
 			return err
 		}
-		return a.installService(ctx, request.Spec, request.Password)
-	case nativePreparedInstallTask:
-		// upsertWindowsTask validates batch logon before registering the task.
-		return a.installTask(ctx, request.Spec, request.Password)
+		return a.installService(ctx, request.Spec, request.Password, request.Specification)
+	case nativePreparedInstallTask, nativeInstallTask:
+		return a.installTask(ctx, request.Spec, request.Specification)
 	case nativeInstallService:
 		if err := a.grant(request.Spec, "SeServiceLogonRight"); err != nil {
 			return err
@@ -362,16 +407,9 @@ func (a nativeOperationActions) execute(ctx context.Context, request nativeOpera
 		if err := a.logon(request.Spec, request.Password, 5); err != nil {
 			return err
 		}
-		return a.installService(ctx, request.Spec, request.Password)
+		return a.installService(ctx, request.Spec, request.Password, request.Specification)
 	case nativeRemoveService:
 		return a.removeService(ctx, request.Spec)
-	case nativeGrantBatchRight:
-		return a.grant(request.Spec, "SeBatchLogonRight")
-	case nativeInstallTask:
-		if err := a.grant(request.Spec, "SeBatchLogonRight"); err != nil {
-			return err
-		}
-		return a.installTask(ctx, request.Spec, request.Password)
 	case nativeRemoveTask:
 		return a.removeTask(ctx, request.Spec)
 	default:
@@ -408,13 +446,31 @@ func RunNativeHelper(args []string) (bool, error) {
 	}
 	defer func() { _ = connection.Close() }()
 	checks := nativeHelperChecks{
+		owner:   nativePipeOwner,
 		peer:    func(c net.Conn) (uint32, error) { return pipePeerProcess(c, false) },
 		account: nativeParentAccount, executable: sameWindowsExecutable,
 	}
 	return true, serveNativeHelper(ctx, connection, uint32(parent), parentStart, checks, executeNativeOperation, func() { os.Exit(1) })
 }
 
+func nativePipeOwner(connection net.Conn) (string, error) {
+	file, ok := connection.(interface{ Fd() uintptr })
+	if !ok {
+		return "", errors.New("the native pipe has no security handle")
+	}
+	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return "", err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil {
+		return "", errors.New("the native pipe has no owner")
+	}
+	return owner.String(), nil
+}
+
 type nativeHelperChecks struct {
+	owner      func(net.Conn) (string, error)
 	peer       func(net.Conn) (uint32, error)
 	account    func(uint32, uint64) (string, error)
 	executable func(string) bool
@@ -442,8 +498,36 @@ func serveNativeHelper(ctx context.Context, connection net.Conn, parent uint32, 
 	if request.Spec.RuntimeArguments != nil || request.Spec.RuntimeEnvironment != nil || request.Spec.EnvironmentFile != nil {
 		return errors.New("a native helper cannot accept runtime overrides")
 	}
-	if err := validateNativeOperation(request, account); err != nil {
+	owner, err := checks.owner(connection)
+	if err != nil || owner != account || owner != request.Spec.AccountID {
+		return rejectPreparation(connection, errors.New("the native pipe owner does not match the requesting account"))
+	}
+	if err := validateNativeIdentity(request, account); err != nil {
 		return err
+	}
+	if request.Operation.install() {
+		path := request.Specification
+		if !localServicePath(path) || filepath.Base(path) != "service.yaml" || strings.ContainsAny(path, "\x00\r\n\"") {
+			return rejectPreparation(connection, errStateLocation)
+		}
+	} else if request.Specification != "" {
+		return rejectPreparation(connection, errStateLocation)
+	}
+	var directory windows.Handle
+	if !request.Operation.removal() {
+		if !localServicePath(request.Spec.DataDirectory) {
+			return rejectPreparation(connection, errDrive)
+		}
+		directory, err = parentDirectory(peer, parentStart, request.Directory)
+		if err != nil {
+			return rejectPreparation(connection, errOpenData)
+		}
+		defer func() { _ = windows.CloseHandle(directory) }()
+		if err := verifyDataDirectory(directory, request.Spec.DataDirectory); err != nil {
+			return rejectPreparation(connection, errChangedData)
+		}
+	} else if request.Directory != 0 {
+		return rejectPreparation(connection, errChangedData)
 	}
 	if request.Operation.install() && !checks.executable(request.Spec.Executable) {
 		return errors.New("the native installation request must run this LeapMux executable")
@@ -469,6 +553,11 @@ func serveNativeHelper(ctx context.Context, connection net.Conn, parent uint32, 
 	}
 	if confirmedAccount != account {
 		return errors.New("the native helper parent account changed")
+	}
+	if directory != 0 {
+		if err := verifyDataDirectory(directory, request.Spec.DataDirectory); err != nil {
+			return rejectPreparation(connection, errChangedData)
+		}
 	}
 	execution, finish := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer finish()
@@ -516,6 +605,11 @@ func serveNativeHelper(ctx context.Context, connection net.Conn, parent uint32, 
 	closeErr := connection.Close()
 	<-watcherDone
 	return errors.Join(writeErr, closeErr)
+}
+
+// Only fixed messages cross the account boundary, never a filesystem error.
+func rejectPreparation(connection net.Conn, reason error) error {
+	return json.NewEncoder(connection).Encode(nativeOperationReply{Error: reason.Error()})
 }
 
 func nativeParentAccount(processID uint32, expectedStart uint64) (string, error) {

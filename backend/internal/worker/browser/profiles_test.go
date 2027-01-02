@@ -68,7 +68,7 @@ func TestPersistentProfile(t *testing.T) {
 	require.NoError(t, err)
 	require.DirExists(t, dir)
 
-	reopenedManager := NewManager(h.manager.cfg)
+	reopenedManager := startManager(t, h.manager.cfg)
 	t.Cleanup(func() { reopenedManager.Shutdown(10 * time.Second) })
 	reopened := open(reopenedManager, "profile-tab", "persistent", "/read")
 	waitTitle(reopened, "saved:saved")
@@ -85,7 +85,7 @@ func TestPersistentProfile(t *testing.T) {
 func TestPersistentProfileCDPProxyDefaultContext(t *testing.T) {
 	t.Parallel()
 	server := newFakeCDPServer()
-	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
+	m := startManager(t, ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
 	m.profileStartFn = func(_ context.Context, dir, _ string) (*browserProcess, error) {
 		proc := inProcessBrowser(t, server, nil)
 		proc.profileDir = dir
@@ -272,7 +272,7 @@ func TestPersistentProfileProtections(t *testing.T) {
 	netFake := &fakeNet{}
 	netFake.setAnswer("rebind.example", "93.184.216.34")
 	server := newFakeCDPServer()
-	m := NewManager(ManagerConfig{
+	m := startManager(t, ManagerConfig{
 		Locate: LocateConfig{DataDir: t.TempDir()},
 		Dialer: newTestDialer(netFake),
 	})

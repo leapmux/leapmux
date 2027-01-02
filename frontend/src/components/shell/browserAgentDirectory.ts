@@ -2,7 +2,7 @@ import type { NewTabTarget } from './AppShellDialogs'
 import type { BrowserAgentDirectory } from '~/components/browser/BrowserBindMenu'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { RepoGitStore } from '~/stores/repoGit'
-import type { AgentTab, BrowserTab, Tab } from '~/stores/tab.types'
+import type { AgentTab, BrowserTab, ComputerTab, Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { tabBranchKey } from '~/components/workspace/branchKeys'
 import { NO_BRANCH_LABEL } from '~/components/workspace/workspaceTabTree.model'
@@ -45,7 +45,7 @@ function isCandidate(tab: Tab): tab is AgentTab {
  */
 export function createBrowserAgentDirectory(
   deps: BrowserAgentDirectoryDeps,
-  browserTab: () => BrowserTab | undefined,
+  browserTab: () => BrowserTab | ComputerTab | undefined,
 ): BrowserAgentDirectory {
   const isWorking = (agentId: string) => activityInterruptsWork(deps.agentActivityStore.publishedState(agentId))
   return {

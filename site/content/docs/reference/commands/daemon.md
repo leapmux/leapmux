@@ -15,6 +15,8 @@ Run these commands on the computer that runs LeapMux, because they act on that c
 
 Start LeapMux on this computer in the background (same as daemon solo start).
 
+On macOS, the command offers Full Disk Access for the service and optional Computer Use. Press Enter while waiting to skip a permission. With `--yes`, over SSH, or without a terminal, the permission setup prints a hint without opening Settings. Use status to check permissions and daemon worker computer enable to turn on Computer Use after declining.
+
 _Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
@@ -67,6 +69,8 @@ Run Hub + Worker locally for single-user use.
 #### `leapmux daemon solo start`
 
 Start as a background service and wait until it is ready.
+
+On macOS, the command offers Full Disk Access for the service and optional Computer Use. Press Enter while waiting to skip a permission. With `--yes`, over SSH, or without a terminal, the permission setup prints a hint without opening Settings. Use status to check permissions and daemon worker computer enable to turn on Computer Use after declining.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -183,6 +187,8 @@ leapmux daemon solo logs -f -n 50
 #### `leapmux daemon solo enable`
 
 Install the service for startup at login or boot, without starting it.
+
+On macOS, the command offers Full Disk Access for the service and optional Computer Use. Press Enter while waiting to skip a permission. With `--yes`, over SSH, or without a terminal, the permission setup prints a hint without opening Settings. Use status to check permissions and daemon worker computer enable to turn on Computer Use after declining.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -623,6 +629,8 @@ Run a Worker connected to a Hub.
 
 Start as a background service and wait until it is ready.
 
+On macOS, the command offers Full Disk Access for the service and optional Computer Use. Press Enter while waiting to skip a permission. With `--yes`, over SSH, or without a terminal, the permission setup prints a hint without opening Settings. Use status to check permissions and daemon worker computer enable to turn on Computer Use after declining.
+
 _Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
@@ -791,6 +799,8 @@ leapmux daemon worker logs -f -n 50
 #### `leapmux daemon worker enable`
 
 Install the service for startup at login or boot, without starting it.
+
+On macOS, the command offers Full Disk Access for the service and optional Computer Use. Press Enter while waiting to skip a permission. With `--yes`, over SSH, or without a terminal, the permission setup prints a hint without opening Settings. Use status to check permissions and daemon worker computer enable to turn on Computer Use after declining.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -1109,6 +1119,124 @@ leapmux daemon worker browser check
 leapmux daemon worker browser check --exe /usr/local/bin/leapmux-browser --stray-traffic
 ```
 
+##### `leapmux daemon worker browser setup`
+
+Prepare the browser on the Worker machine. On Debian and Ubuntu, review the system packages and AppArmor profile before sudo runs. Without a terminal or if you decline, the command prints the steps. A profile also lets other programs placed at its matching browser paths create user namespaces.
+
+Use `--dir` for an installation made with browser install `--dir`. An explicit browser executable in the Worker settings is checked without changing it.
+
+_Mutates state._
+
+```text
+leapmux daemon worker browser setup [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--dir string` | the directory used with browser install `--dir` |
+
+_Common: `--config`, `--data-dir` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux daemon worker browser setup
+```
+
+#### `leapmux daemon worker computer`
+
+Install, check, and opt in or out of Computer Use on this Worker.
+
+##### `leapmux daemon worker computer install`
+
+Install or verify the leapmux-computer-use companion binary.
+
+_Mutates state._
+
+```text
+leapmux daemon worker computer install [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--dir string` | target directory for leapmux-computer-use (default: LeapMux cache directory, where each Worker looks) |
+| `--source string` | copy an existing local leapmux-computer-use executable into the target directory |
+| `--url string` | optional verified download URL for a pinned leapmux-computer-use binary (requires `--sha256`) |
+| `--sha256 string` | expected SHA-256 hex digest for `--url` |
+| `--bzip2` | decompress `--url` payload as bzip2 |
+| `--systemd-user-unit` | on Linux, write the per-user graphical session unit without starting or enabling it |
+| `--launch-agent` | on macOS, write a per-user Aqua LaunchAgent plist for the staged companion app |
+| `--launch-agent-dir string` | override LaunchAgents directory for `--launch-agent` (default: ~/Library/LaunchAgents) |
+
+_Common: `--config`, `--data-dir` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux daemon worker computer install
+leapmux daemon worker computer install --source ./target/release/leapmux-computer-use
+```
+
+##### `leapmux daemon worker computer check`
+
+Check local leapmux-computer-use availability, opt-in policy, and host prerequisites.
+
+```text
+leapmux daemon worker computer check [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--yes` | on Linux, skip the optional keyboard access prompt without changing group membership |
+
+_Common: `--config`, `--data-dir` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux daemon worker computer check
+```
+
+##### `leapmux daemon worker computer enable`
+
+Opt this host Worker in to Computer Use.
+
+With "observe", an agent can see the desktop and read its text. With "control", an agent can also use the mouse and the keyboard. This has no exception for a prompt of the system: an agent with control can answer password and administrator prompts, and it can unlock the screen when it knows the password.
+
+_Mutates state._
+
+```text
+leapmux daemon worker computer enable [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--yes` | on Linux, skip the optional keyboard access prompt without changing group membership |
+| `--mode string` | local opt-in mode: observe or control (default: the saved mode, or control when Computer Use is off) (one of: observe, control) |
+| `--allow-openh264-download` | allow on-demand download of Cisco's pinned OpenH264 library on Linux when no hardware encoder is available (pass --allow-openh264-download=false to disable and stay on JPEG fallback) (default: true) |
+
+_Common: `--config`, `--data-dir` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux daemon worker computer enable --mode control
+leapmux daemon worker computer enable --mode observe
+leapmux daemon worker computer enable --mode control --allow-openh264-download=false
+```
+
+##### `leapmux daemon worker computer disable`
+
+Turn Computer Use off in each Worker on this machine, and end its sessions.
+
+With `--data-dir`, the command changes only that Worker.
+
+The command exits with 1 when a Worker does not take the change, or when it cannot find out whether another Worker runs. Computer Use can then still be on. The command changes the other Workers also in this case, and it shows what failed and what to do.
+
+_Mutates state._
+
+```text
+leapmux daemon worker computer disable [flags]
+```
+
+_Common: `--config`, `--data-dir` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux daemon worker computer disable
+```
+
 ### `leapmux daemon dev`
 
 Run Hub + Worker for development.
@@ -1116,6 +1244,8 @@ Run Hub + Worker for development.
 #### `leapmux daemon dev start`
 
 Start as a background service and wait until it is ready.
+
+On macOS, the command offers Full Disk Access for the service and optional Computer Use. Press Enter while waiting to skip a permission. With `--yes`, over SSH, or without a terminal, the permission setup prints a hint without opening Settings. Use status to check permissions and daemon worker computer enable to turn on Computer Use after declining.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -1233,6 +1363,8 @@ leapmux daemon dev logs -f -n 50
 
 Install the service for startup at login or boot, without starting it.
 
+On macOS, the command offers Full Disk Access for the service and optional Computer Use. Press Enter while waiting to skip a permission. With `--yes`, over SSH, or without a terminal, the permission setup prints a hint without opening Settings. Use status to check permissions and daemon worker computer enable to turn on Computer Use after declining.
+
 _Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
@@ -1300,7 +1432,7 @@ Several commands on this page take these arguments and flags. The section of eac
 | Argument or flag | Description |
 |---|---|
 | `--timeout duration` | maximum wait for the operation, such as 30s, 5m, or 1d (default: 1m) |
-| `--startup string` | when the service starts by itself: login is when you log in, and boot is when the computer starts, before anybody logs in (default: the saved choice, or else a question) (one of: login, boot) |
+| `--startup string` | login starts the service when you sign in. Boot starts it when the computer starts. On Windows, login runs on your desktop without a password and ends at sign-out. Boot requires your Windows password and runs without a desktop (default: the saved choice, or else a question) (one of: login, boot) |
 | `--yes` | apply the service configuration without a question |
 | `--environment-file string` | absolute path of a YAML file with a map of environment variables for the service |
 | `-n, --lines int` | number of trailing log lines to print (0 = all) (default: 100) |

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	cdpbrowser "github.com/chromedp/cdproto/browser"
@@ -88,6 +89,8 @@ type Page struct {
 	// dialogSignal is closed while a JavaScript dialog is open, which ends
 	// every page call in flight.
 	dialogSignal chan struct{}
+	// navigated is closed and replaced each time the page opens another document.
+	navigated chan struct{}
 	// pendingViewport and pendingScrollbars hold the changes of the device
 	// metrics that an open JavaScript dialog blocked: a viewport to restore,
 	// and scrollbars to show again. applyPendingMetrics makes them when the
@@ -98,13 +101,15 @@ type Page struct {
 	// page. A screenshot beyond the viewport changes the scrollbar type and the
 	// height for a moment, and this value never holds those changes.
 	metricsOverride *emulation.SetDeviceMetricsOverrideParams
-	// captureEnded is closed when Chromium ended the last capture of this page;
-	// nil when no capture can still run. castMu guards it.
-	captureEnded chan struct{}
-	console      *ring[*leapmuxv1.BrowserConsoleEntry]
-	network      *ring[*networkEntry]
-	requests     map[network.RequestID]*networkEntry
-	children     map[string]*childTarget
+	// running is the last capture of this page; nil when no capture can still run.
+	// castMu guards it.
+	running *runningCapture
+	// onCaptureStart is a test hook called right before Page.captureScreenshot starts.
+	onCaptureStart atomic.Pointer[func()]
+	console        *ring[*leapmuxv1.BrowserConsoleEntry]
+	network        *ring[*networkEntry]
+	requests       map[network.RequestID]*networkEntry
+	children       map[string]*childTarget
 	// preparing is true for an attached popup whose setup has not yet finished.
 	preparing bool
 	stopped   bool
@@ -204,6 +209,7 @@ func newPage(s *Session, proc *browserProcess, number int, targetID target.ID, s
 
 		browserTargetURL: AboutBlank,
 		dialogSignal:     make(chan struct{}),
+		navigated:        make(chan struct{}),
 	}
 	// A request that leaves the ring leaves the index too, so the index of a
 	// long-lived page stays as small as its ring. The ring adds under the
@@ -284,6 +290,13 @@ func (p *Page) openDialogSignal() <-chan struct{} {
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
 	return p.dialogSignal
+}
+
+// navigationSignal is closed when the page opens another document.
+func (p *Page) navigationSignal() <-chan struct{} {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	return p.navigated
 }
 
 // start enables what the session reads from the page and starts its event
@@ -459,7 +472,13 @@ func deviceMetrics(v *leapmuxv1.BrowserViewport) *emulation.SetDeviceMetricsOver
 	if scale <= 0 {
 		scale = 1
 	}
-	return &emulation.SetDeviceMetricsOverrideParams{Width: int64(v.GetWidth()), Height: int64(v.GetHeight()), DeviceScaleFactor: scale, Mobile: false}
+	width, height := int64(v.GetWidth()), int64(v.GetHeight())
+	return &emulation.SetDeviceMetricsOverrideParams{
+		Width: width, Height: height, DeviceScaleFactor: scale, Mobile: false,
+		// Without them, the page sees the screen of the browser, such as 800 by 600 for a
+		// browser without a window, and can take itself for a page on a phone.
+		ScreenWidth: width, ScreenHeight: height,
+	}
 }
 
 // stop ends the page's event loop and its child streams. It closes nothing in
@@ -679,9 +698,14 @@ func (p *Page) frameNavigated(sessionID string, frame *cdp.Frame, restored bool)
 	previousLoader := p.s.refs.RecordFrameNavigated(p.id, frame.ID, frame.LoaderID)
 	main := frame.ParentID == "" && sessionID == p.sessionID
 	popupClosed := p.clearSelectPopupForFrameLocked(frame.ID)
+	pendingMetrics := false
 	if main {
+		// The new document has no dialog, and a later close event then finds none to close.
+		pendingMetrics = p.dialog != nil && p.hasPendingMetricsLocked()
 		p.mainFrameID = frame.ID
 		p.navigations++
+		close(p.navigated)
+		p.navigated = make(chan struct{})
 		p.recordCommittedLoaderLocked(frame.LoaderID)
 		p.recordCommittedURLLocked(frame.URL + frame.URLFragment)
 		p.setDialogLocked(nil)
@@ -711,6 +735,9 @@ func (p *Page) frameNavigated(sessionID string, frame *cdp.Frame, restored bool)
 	}
 	p.s.mu.Unlock()
 	p.s.finishPickerAsync(picker)
+	if pendingMetrics {
+		go p.applyPendingMetrics()
+	}
 	if main {
 		p.scheduleHistoryRefresh()
 	}
@@ -920,7 +947,7 @@ func (p *Page) setDialog(dialog *leapmuxv1.BrowserDialog) {
 	p.s.mu.Lock()
 	closed := dialog == nil && p.dialog != nil
 	p.setDialogLocked(dialog)
-	pendingMetrics := closed && !p.stopped && (p.pendingViewport != nil || p.pendingScrollbars)
+	pendingMetrics := closed && !p.stopped && p.hasPendingMetricsLocked()
 	p.s.mu.Unlock()
 	if closed {
 		p.syncWorldModes()
@@ -929,6 +956,10 @@ func (p *Page) setDialog(dialog *leapmuxv1.BrowserDialog) {
 		}
 	}
 	p.s.changed()
+}
+
+func (p *Page) hasPendingMetricsLocked() bool {
+	return p.pendingViewport != nil || p.pendingScrollbars
 }
 
 // deferMetrics records a change of the device metrics that a dialog blocked.
@@ -948,9 +979,9 @@ func (p *Page) deferMetrics(record func()) {
 // blocked. When another dialog opens, the rest waits for the close of that one.
 func (p *Page) applyPendingMetrics() {
 	s := p.s
-	s.actionMu.Lock()
+	_ = s.actionMu.Lock(context.Background())
 	defer s.actionMu.Unlock()
-	s.castMu.Lock()
+	_ = s.castMu.Lock(context.Background())
 	defer s.castMu.Unlock()
 	s.mu.Lock()
 	ready := !p.stopped && s.readyPageLocked(p.id) == p && p.dialog == nil

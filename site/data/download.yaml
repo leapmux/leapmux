@@ -77,7 +77,8 @@ binary:
     open `http://127.0.0.1:4327` in a web browser.
   script_note: >-
     The install script works on macOS and Linux. It compares the SHA-256 checksum of the
-    download, and installs `leapmux` and its short name `lmx` into `~/.local/bin`.
+    download, and installs `leapmux` and its short name `lmx` into `~/.local/bin`. On Linux, it
+    also installs `leapmux-computer-use`, which Computer tabs need.
   files:
     - role: "cli-macos-arm64-tar"
       label: "macOS, Apple Silicon (.tar.gz)"

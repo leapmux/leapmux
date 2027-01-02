@@ -165,7 +165,7 @@ Your account-wide starting agent, model, effort, and permission settings in **Pr
 
 ### Launcher
 
-The form that opens an agent, a terminal, or a browser tab. You choose the machine, the folder, and the options in it. See [Start an Agent](/docs/agents/start-an-agent/).
+The form that opens an agent, a terminal, a browser tab, or a Computer tab. You choose the machine, the folder, and the options in it. See [Start an Agent](/docs/agents/start-an-agent/).
 
 ### `leapmux` command
 

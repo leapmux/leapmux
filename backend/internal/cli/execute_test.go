@@ -861,3 +861,58 @@ func TestMutatingLeaf_UsesStandardTextRendering(t *testing.T) {
 		assert.Equal(t, "summary line\n", stdout)
 	})
 }
+
+func TestSeparateSignedArgs(t *testing.T) {
+	t.Parallel()
+	flags := func(fs *pflag.FlagSet) {
+		fs.String("at", "", "a point")
+		fs.Bool("fast", false, "move at once")
+	}
+	signed := NewLeaf(Leaf{Use: "move <from> <to>", Flags: flags, SignedArgs: true})
+	for _, tc := range []struct{ args, want []string }{
+		{[]string{"-1,2", "3,4"}, []string{"--", "-1,2", "3,4"}},
+		{[]string{"1,2", "-.5,4", "--fast"}, []string{"--fast", "--", "1,2", "-.5,4"}},
+		{[]string{"--at", "-9,9", "-1,2", "--at=-3", "3,4"}, []string{"--at", "-9,9", "--at=-3", "--", "-1,2", "3,4"}},
+		{[]string{"-1,2", "--", "-3,4"}, []string{"--", "-1,2", "-3,4"}},
+		{[]string{"--at", "-9,9", "1,2", "3,4"}, []string{"--at", "-9,9", "1,2", "3,4"}},
+		{[]string{"1,2", "--", "--fast"}, []string{"1,2", "--", "--fast"}},
+		{[]string{"-x", "1,2"}, []string{"-x", "1,2"}},
+		{nil, nil},
+	} {
+		assert.Equal(t, tc.want, SeparateSignedArgs(signed, tc.args), "%q", tc.args)
+	}
+	plain := NewLeaf(Leaf{Use: "send <text>", Flags: flags})
+	assert.Equal(t, []string{"-1,2"}, SeparateSignedArgs(plain, []string{"-1,2"}))
+}
+
+func TestExecute_APrivateCommandLineStaysOutOfUsageErrors(t *testing.T) {
+	t.Parallel()
+	root := Group("tool", "A tool", Group("desk", "A desk",
+		NewLeaf(Leaf{
+			Use: "type <text>", Short: "Type text",
+			Flags: func(fs *pflag.FlagSet) { fs.Int("count", 1, "the repetitions") },
+			Run:   func(*Invocation) (any, error) { return nil, nil },
+		}),
+		NewLeaf(Leaf{Use: "tap", Short: "Tap", Run: func(*Invocation) (any, error) { return nil, nil }}),
+	))
+	desk := root.Commands()[0]
+	MarkPrivateInput(desk)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"desk", "type", "my", "hunter2"}, "takes at most 1, and this command line has 2"},
+		{[]string{"desk", "type", "-hunter2"}, "unknown flag"},
+		{[]string{"desk", "type", "--hunter2"}, "unknown flag"},
+		{[]string{"desk", "type", "--=hunter2"}, "unknown flag"},
+		{[]string{"desk", "type", "a", "--count", "hunter2"}, "the value of --count is not valid"},
+		{[]string{"desk", "type", "a", "--count"}, "--count needs a value"},
+		{[]string{"desk", "hunter2"}, "unknown command"},
+		{[]string{"desk", "t"}, "ambiguous command for"},
+	} {
+		var stdout, stderr bytes.Buffer
+		assert.Equal(t, ExitUsage, Execute(t.Context(), root, tc.args, strings.NewReader(""), &stdout, &stderr))
+		assert.Contains(t, stderr.String(), tc.want)
+		assert.NotContains(t, stderr.String()+stdout.String(), "hunter2")
+	}
+}

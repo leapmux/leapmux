@@ -1120,9 +1120,15 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
   })
 
   it('checks out the supplied release ref in every artifact job', () => {
-    const jobs = Object.values(yaml('.github/workflows/desktop-artifacts.yaml').jobs)
-    expect(jobs).toHaveLength(5)
-    for (const job of jobs) {
+    const { 'compare-macos-helpers': comparison, ...artifacts } = yaml('.github/workflows/desktop-artifacts.yaml').jobs
+    expect(comparison.needs).toEqual(['macos-app-sign', 'macos-cli-sign'])
+    for (const signingJob of comparison.needs) {
+      const signing = artifacts[signingJob]
+      expect(signing.outputs.helper).toBe(expression('steps.identity.outputs.helper'))
+      expect(signing.steps.find(step => step.id === 'identity').run).toContain('macos-helper-identity.sh')
+    }
+    expect(Object.keys(artifacts)).toHaveLength(5)
+    for (const job of Object.values(artifacts)) {
       const checkout = job.steps.find(step => String(step.uses).startsWith('actions/checkout@'))
       expect(checkout.with.ref).toBe(expression('inputs.ref'))
     }
@@ -1494,7 +1500,7 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     writeFileSync(join(moduleDir('current.mod'), 'v2.0.0.info'), 'current\n')
     const activation = await activateCacheSnapshot({
       kind: 'go-modules',
-      key: `go-modules-2-Linux-${'a'.repeat(64)}`,
+      key: `go-modules-3-Linux-${'a'.repeat(64)}`,
       writer: true,
       workspace: root,
       env: moduleEnv,
@@ -1509,7 +1515,7 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     writeFileSync(join(payloadRoot, 'cache', 'download', 'current.mod', '@v', 'v2.0.0', 'v2.0.0.info'), 'current\n')
     const prepared = await prepareCacheSnapshot({
       kind: 'go-modules',
-      key: `go-modules-2-Linux-${'a'.repeat(64)}`,
+      key: `go-modules-3-Linux-${'a'.repeat(64)}`,
       workspace: root,
       env: moduleEnv,
       log: message => operations.push(`prepare: ${message}`),
@@ -1556,7 +1562,7 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
       executed.prepare++
       const prepared = await prepareCacheSnapshot({
         kind: 'native-go',
-        key: `go-build-2-Linux-X64-ubuntu24-go1.27.1-${'a'.repeat(64)}-2027-W01`,
+        key: `go-build-3-Linux-X64-ubuntu24-go1.27.1-${'a'.repeat(64)}-2027-W01`,
         workspace: root,
         env: {
           ...inheritedEnvironment(),
@@ -1604,6 +1610,15 @@ describe('renovate workflow and protection', () => {
     const patterns = raw('.dockerignore').split('\n').filter(line => line.includes('node_modules')).map(line => `${line.replace(/\/$/, '')}/**`)
     for (const file of ['frontend/node_modules/bun/package.json', '.github/renovate/node_modules/renovate/package.json', 'tools/nested/node_modules/package/index.js'])
       expect(patterns.some(pattern => new Bun.Glob(pattern).match(file)), file).toBe(true)
+  })
+  it('excludes the Computer Use companion from the Docker context, and keeps the Worker package of the same name', () => {
+    // Docker matches a pattern from the root of the context, and a matched directory excludes everything below it.
+    const patterns = raw('.dockerignore').split('\n').map(line => line.trim().replace(/\/$/, '')).filter(line => line && !line.startsWith('#') && !line.startsWith('!'))
+    const excluded = file => patterns.some(pattern => new Bun.Glob(pattern).match(file) || new Bun.Glob(`${pattern}/**`).match(file))
+    for (const file of ['computer/rust/target/release/leapmux-computer-use', 'computer/rust/src/main.rs', 'leapmux-computer-use', 'leapmux-computer-use.exe'])
+      expect(excluded(file), file).toBe(true)
+    for (const file of ['backend/internal/worker/computer/manager.go', 'frontend/src/components/computer/ComputerPane.tsx', 'proto/leapmux/v1/computer.proto'])
+      expect(excluded(file), file).toBe(false)
   })
   it('installs and validates before it creates installation tokens', () => {
     const workflow = yaml('.github/workflows/renovate.yaml')
@@ -2232,6 +2247,29 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
     expect(rootActivePath('model-catalog', 'sources', { RUNNER_OS: 'Linux', HOME: '/home/fixture' }, '/work')).toBe('/home/fixture/.cache/leapmux-model-catalog/sources')
   })
 
+  it('gives every job that compiles the companion the models that its build needs', () => {
+    const steps = setupSteps()
+    const at = name => steps.findIndex(step => step.name === name)
+    const restore = at('Restore the models of the text recognition')
+    const fetch = at('Put the models of the text recognition into the companion')
+    const save = at('Save the models of the text recognition')
+    expect([restore, fetch, save]).toEqual([restore, restore + 1, restore + 2])
+    expect(steps[restore].with).toEqual({
+      kind: 'recognition-models',
+      key: expression('steps.tool-keys.outputs[\'recognition-models\']'),
+      writer: 'true',
+    })
+    expect(steps[fetch].run).toBe('node scripts/fetch-recognition-models.mjs')
+    // The script runs after a hit also, because the snapshot holds the user cache and the build reads the crate.
+    expect(steps[fetch].if).toBe(steps[restore].if)
+    expect(steps[save].with).toEqual({ kind: 'recognition-models', key: steps[restore].with.key })
+    expect(steps[save].if).toBe('steps.recognition-models-restore.outputs.save-required == \'true\'')
+    // The same condition installs Rust.
+    expect(steps.find(step => step.name === 'Setup Rust').if).toBe(steps[restore].if)
+    const keys = steps.find(step => step.id === 'tool-keys')
+    expect(keys.env.RECOGNITION_MODELS_HASH).toContain('computer/rust/models.sha256')
+  })
+
   it('restores and saves the compiled Renovate RE2 engine around the extraction', () => {
     const steps = yaml('.github/workflows/ci.yaml').jobs.linux.steps
     const index = name => steps.findIndex(step => step.name === name)
@@ -2322,7 +2360,7 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
       return /^key=(.*)$/m.exec(outputFile(weekDir))?.[1]
     }))
     expect(rustRuns.size).toBe(1)
-    expect([...rustRuns][0]).toContain('rust-build-2-Linux-ARM64-ubuntu24-rust1.99.0-')
+    expect([...rustRuns][0]).toContain('rust-build-3-Linux-ARM64-ubuntu24-rust1.99.0-')
   })
 
   it('classifies the installer caches and leaves them out of every project snapshot', () => {
@@ -2415,6 +2453,39 @@ describe('cache workflow execution', () => {
     const result = execute(actionSteps('.github/actions/setup-build/action.yaml').find(step => step.id === 'rust-build'), dir, env)
     expect(result.status, result.stderr).toBe(0)
     expect(() => validateCacheKey('native-rust', fields(outputFile(dir)).key, env)).not.toThrow()
+  })
+
+  it('hashes the lockfile of each Rust workspace in both Rust cache keys', () => {
+    const lockfiles = ['desktop/rust/Cargo.lock', 'computer/rust/Cargo.lock']
+    const downloads = actionSteps('.github/actions/dependency-caches/action.yaml').find(step => step.id === 'paths').env.CARGO_HASH
+    const build = actionSteps('.github/actions/setup-build/action.yaml').find(step => step.id === 'rust-build').run
+    for (const lockfile of lockfiles) {
+      expect(downloads).toContain(`'${lockfile}'`)
+      expect(build).toContain(`'${lockfile}'`)
+      // The features of a manifest select the compiled outputs, and a lockfile does not record them.
+      expect(build).toContain(`'${lockfile.replace('.lock', '.toml')}'`)
+    }
+  })
+
+  it('fetches the crates of each Rust workspace into one payload, and fails when one of them fails', () => {
+    const step = actionSteps('.github/actions/dependency-caches/action.yaml').find(entry => entry.name === 'Fetch the Cargo registry into the isolated payload')
+    expect(step['working-directory']).toBeUndefined()
+    for (const failing of ['', 'desktop/rust', 'computer/rust']) {
+      const dir = fixture()
+      for (const workspace of ['desktop/rust', 'computer/rust'])
+        mkdirSync(join(dir, workspace), { recursive: true })
+      const bin = join(dir, 'bin')
+      mkdirSync(bin)
+      writeFileSync(join(bin, 'cargo'), '#!/bin/sh\nworkspace="$(basename "$(dirname "$PWD")")/$(basename "$PWD")"\nprintf "%s %s %s\\n" "$workspace" "$CARGO_HOME" "$*" >> "$FIXTURE_ROOT/fetched"\n[ "$workspace" != "$FIXTURE_FAILING" ]\n')
+      chmodSync(join(bin, 'cargo'), 0o755)
+      const result = execute(step, dir, { ...environment(dir), FIXTURE_ROOT: dir, FIXTURE_FAILING: failing }, {
+        fakeBin: bin,
+        outputs: { paths: { 'cargo-payload': '/payload' } },
+      })
+      expect(result.status === 0, result.stderr).toBe(failing === '')
+      if (failing === '')
+        expect(readFileSync(join(dir, 'fetched'), 'utf8')).toBe('desktop/rust /payload fetch --locked\ncomputer/rust /payload fetch --locked\n')
+    }
   })
 
   it('populates the selected site dependency payload', () => {
@@ -2551,6 +2622,7 @@ describe('cache workflow execution', () => {
           'tauri': 'tauri-tools',
           'spinners': 'spinners',
           'model-catalog': 'model-catalog',
+          'recognition-models': 'recognition-models',
         },
       ],
       [
@@ -2778,7 +2850,7 @@ describe('cache workflow execution', () => {
       ...environment(dir),
       GOMODCACHE: join(dir, 'active'),
     }
-    const key = `go-modules-2-Linux-${contentHash}`
+    const key = `go-modules-3-Linux-${contentHash}`
     const payload = join(dir, '.tmp', 'ci-cache', 'snapshots', 'go-modules', 'payload')
     mkdirSync(payload, { recursive: true })
     writeFileSync(join(payload, 'partial'), 'missing required root')

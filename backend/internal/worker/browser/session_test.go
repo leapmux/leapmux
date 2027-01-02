@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -27,6 +28,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
+	"github.com/leapmux/leapmux/internal/worker/mediarecord"
 )
 
 // sessionFixture runs a manager whose browser is an in-process fake.
@@ -39,6 +41,23 @@ type sessionFixture struct {
 	mu      sync.Mutex
 	proxies []string
 	changes map[string]int
+}
+
+// startManager calls NewManager. Without a recorder in cfg, it adds one for the data
+// directory of cfg, and loads the recordings there, as the Worker does.
+func startManager(t *testing.T, cfg ManagerConfig) *Manager {
+	t.Helper()
+	if cfg.Recorder == nil {
+		root := ""
+		if cfg.Locate.DataDir != "" {
+			root = filepath.Join(cfg.Locate.DataDir, "recordings")
+		}
+		cfg.Recorder = mediarecord.NewRecorder(mediarecord.Config{RootDir: root, Clock: cfg.Clock})
+		cfg.Recorder.Load(t.Context())
+	}
+	m, err := NewManager(cfg)
+	require.NoError(t, err)
+	return m
 }
 
 // newSessionFixture builds the fixture; each configure function adjusts the
@@ -71,7 +90,7 @@ func newSessionFixture(t *testing.T, clock quartz.Clock, configure ...func(*Mana
 	for _, fn := range configure {
 		fn(&cfg)
 	}
-	f.m = NewManager(cfg)
+	f.m = startManager(t, cfg)
 	f.m.startFn = func(context.Context) (*browserProcess, error) {
 		return inProcessBrowser(t, f.server, clock), nil
 	}
@@ -1086,16 +1105,17 @@ func TestPageEvictsARequestFromItsIndexWithTheRing(t *testing.T) {
 
 func TestSessionStatusAfterAnUnavailableStart(t *testing.T) {
 	t.Parallel()
-	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
+	m := startManager(t, ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
 	t.Cleanup(func() { m.Shutdown(time.Second) })
 	m.startFn = func(context.Context) (*browserProcess, error) {
-		return nil, &UnavailableError{Reason: "no browser here"}
+		return nil, &UnavailableError{Reason: "no browser here", InstallCommand: "leapmux daemon worker browser setup"}
 	}
 	s, err := m.Session(t.Context(), SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-none"})
 	require.NoError(t, err)
 	require.Error(t, s.EnsureOpen(t.Context()))
 	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_UNAVAILABLE, s.State().GetStatus())
 	assert.Equal(t, "no browser here", s.State().GetStatusMessage())
+	assert.Equal(t, "leapmux daemon worker browser setup", s.State().GetInstallCommand())
 	assert.Equal(t, AboutBlank, s.URL(), "an empty payload URL reads as about:blank")
 }
 
@@ -1520,7 +1540,7 @@ func TestSessionReleasesPickerWhenTheLastPageEnds(t *testing.T) {
 	require.True(t, s.PickerActive())
 	require.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, s.Controller())
 	func() {
-		s.actionMu.Lock()
+		_ = s.actionMu.Lock(context.Background())
 		defer s.actionMu.Unlock()
 		s.onTargetDestroyed(p1.proc, p1.targetID, pageClosed)
 		assert.False(t, s.PickerActive(), "the picker ends before the replacement opens")

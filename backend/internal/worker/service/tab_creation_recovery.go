@@ -57,16 +57,27 @@ func decodeCreationRecoveryInputs(payload []byte) (creationRecoveryInputs, error
 
 // PrepareTabInventory resolves exact publication and cancellation admission.
 // The Worker continues already admitted cleanup independently of the report.
+//
+// A creation that it cannot resolve does not stop the report of the other tabs. The
+// report states this tab also, because its row exists, so the Hub keeps the tab and its
+// receipt. The background recovery after the report tries the creation again.
 func (svc *Service) PrepareTabInventory(ctx context.Context) error {
-	return svc.resolvePendingTabCreations(ctx, false)
+	return svc.resolvePendingTabCreations(ctx, false, func(tabID string, err error) {
+		slog.Warn("a pending tab creation stays unresolved in the tab inventory", "tab_id", tabID, "error", err)
+	})
 }
 
-// ResolvePendingTabCreations also joins local cleanup during background recovery.
+// ResolvePendingTabCreations also joins local cleanup during background recovery. It
+// tries every creation, and returns the failures of all of them.
 func (svc *Service) ResolvePendingTabCreations(ctx context.Context) error {
-	return svc.resolvePendingTabCreations(ctx, true)
+	var failures []error
+	err := svc.resolvePendingTabCreations(ctx, true, func(tabID string, err error) {
+		failures = append(failures, fmt.Errorf("resolve the pending creation of tab %s: %w", tabID, err))
+	})
+	return errors.Join(append(failures, err)...)
 }
 
-func (svc *Service) resolvePendingTabCreations(ctx context.Context, waitForCleanup bool) error {
+func (svc *Service) resolvePendingTabCreations(ctx context.Context, waitForCleanup bool, failed func(tabID string, err error)) error {
 	validatedOwner, ownerOK := userid.OwnerFilter(svc.RegisteredBy())
 	if !ownerOK {
 		return errCreationOwnerMissing
@@ -78,6 +89,19 @@ func (svc *Service) resolvePendingTabCreations(ctx context.Context, waitForClean
 	if err != nil {
 		return err
 	}
+	for _, row := range rows {
+		err := svc.resolvePendingTabCreation(ctx, row, waitForCleanup)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			failed(row.TabID, err)
+		}
+	}
+	return nil
+}
+
+func (svc *Service) resolvePendingTabCreation(ctx context.Context, row db.TabCreation, waitForCleanup bool) error {
 	finishCancellation := func(row db.TabCreation) error {
 		if waitForCleanup {
 			_, err := svc.finishPendingCreationCancellation(ctx, row)
@@ -89,33 +113,28 @@ func (svc *Service) resolvePendingTabCreations(ctx context.Context, waitForClean
 		_, err := svc.startCreationCancellation(row)
 		return err
 	}
-	for _, row := range rows {
-		switch row.State {
-		case creationCancelRequested:
-			if err := finishCancellation(row); err != nil {
-				return err
-			}
-			continue
-		case creationCanceled, creationRejected:
-			if waitForCleanup {
-				if err := svc.resumeTabCreation(ctx, row); err != nil {
-					return err
-				}
-			}
-			continue
+	switch row.State {
+	case creationCancelRequested:
+		return finishCancellation(row)
+	case creationCanceled, creationRejected:
+		if !waitForCleanup {
+			return nil
 		}
-		if err := svc.resumeTabCreation(ctx, row); err != nil {
-			return err
-		}
-		current, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID})
-		if err != nil {
-			return err
-		}
-		if current.State == creationCancelRequested {
-			if err := finishCancellation(current); err != nil {
-				return err
-			}
-		}
+		return svc.resumeTabCreation(ctx, row)
+	}
+	if err := svc.resumeTabCreation(ctx, row); err != nil {
+		return err
+	}
+	owner, ok := userid.New(row.UserID)
+	if !ok {
+		return errCreationOwnerMissing
+	}
+	current, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: owner.String(), WorkerID: row.WorkerID, TabID: row.TabID})
+	if err != nil {
+		return err
+	}
+	if current.State == creationCancelRequested {
+		return finishCancellation(current)
 	}
 	return nil
 }
@@ -196,6 +215,11 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 			return errors.New("pending browser creation has no creation grant")
 		}
 		request = &leapmuxv1.RegisterTabPayloadRequest{}
+	case kind == leapmuxv1.TabType_TAB_TYPE_COMPUTER:
+		if !callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_COMPUTER) || !caller.Allows(leapmuxv1.Scope_SCOPE_COMPUTER_WRITE) {
+			return errors.New("pending computer creation has no creation grant")
+		}
+		request = &leapmuxv1.RegisterTabPayloadRequest{}
 	case tabcreation.IsArtifactViewerTabType(kind):
 		if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) ||
 			!caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) ||
@@ -232,6 +256,11 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 		}
 		if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 			if err := svc.authorizeBrowserPayloadGrants(caller, request.GetPayload()); err != nil {
+				return err
+			}
+		}
+		if kind == leapmuxv1.TabType_TAB_TYPE_COMPUTER {
+			if err := svc.authorizeComputerPayloadGrants(caller, request.GetPayload()); err != nil {
 				return err
 			}
 		}

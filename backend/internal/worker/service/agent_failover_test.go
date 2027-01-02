@@ -29,6 +29,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/computer"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 )
@@ -716,4 +717,154 @@ func TestFailoverCancelsScheduledAutoRetries(t *testing.T) {
 	sourceQueue, err := svc.InputQueue.Snapshot(ctx, failoverFixtureSource)
 	require.NoError(t, err)
 	assert.Empty(t, sourceQueue.Items)
+}
+
+func seedFailoverComputer(t *testing.T, svc *Service, tabID, ownerTabID, boundAgentID string) {
+	t.Helper()
+	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{
+		UserID: svc.RegisteredBy().String(), TabID: tabID,
+		Payload: &v1.TabPayload{Kind: &v1.TabPayload_Computer{Computer: &v1.ComputerTabPayload{
+			WorkerId: svc.WorkerID, DisplayId: "fake-1", Mode: v1.ComputerSessionMode_COMPUTER_SESSION_MODE_PHYSICAL,
+			OwnerTabId: ownerTabID, BoundAgentId: boundAgentID,
+		}}},
+	}))
+}
+
+func assertFailoverComputer(t *testing.T, svc *Service, tabID, ownerTabID, boundAgentID string) *v1.TabPayload {
+	t.Helper()
+	payload, err := svc.TabPayloads.Get(t.Context(), svc.RegisteredBy().String(), tabID)
+	require.NoError(t, err)
+	c := payload.GetComputer()
+	require.NotNil(t, c)
+	assert.Equal(t, ownerTabID, c.GetOwnerTabId(), tabID)
+	assert.Equal(t, boundAgentID, c.GetBoundAgentId(), tabID)
+	assert.Equal(t, svc.WorkerID, c.GetWorkerId())
+	assert.Equal(t, "fake-1", c.GetDisplayId())
+	assert.Equal(t, v1.ComputerSessionMode_COMPUTER_SESSION_MODE_PHYSICAL, c.GetMode())
+	return payload
+}
+
+func TestFailoverComputerControl(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	hub := newRecoveryPublicationHub(t)
+	dir := t.TempDir()
+	database := openRecoveryDatabase(t, filepath.Join(dir, "worker.db"))
+	svc, dispatcher := newRecoveryService(t, useFailoverHub(hub.config(database, dir), hub))
+	fake := installTestComputerManager(t, svc, true)
+	seedFailoverSource(t, hub, svc, dir, nil)
+	svc.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		svc.Agents.PutAgentForTest(opts.AgentID, agenttest.NewRunningAgent("replacement-session"))
+		return nil, nil
+	}
+	const old = failoverFixtureSource
+	seedFailoverComputer(t, svc, "both", old, old)
+	seedFailoverComputer(t, svc, "owner", old, "other")
+	seedFailoverComputer(t, svc, "binding", "", old)
+	seedFailoverComputer(t, svc, "unrelated", "other", "")
+	seedFailoverComputer(t, svc, "closed", old, old)
+	require.NoError(t, svc.TabPayloads.RevokeRow(ctx, hub.owner.String(), "closed"))
+	state, err := svc.Computer.OpenSession(ctx, computer.SessionOptions{TabID: "both", Mode: v1.ComputerSessionMode_COMPUTER_SESSION_MODE_PHYSICAL, DisplayID: "fake-1", BoundAgentID: old})
+	require.NoError(t, err)
+	original := state.GetSessionGeneration()
+	handback := func(gen uint64) error {
+		_, err := svc.Computer.SetControl(ctx, hub.owner.String(), &v1.SetComputerControlRequest{
+			TabId: "both", Controller: v1.ComputerController_COMPUTER_CONTROLLER_AGENT,
+			SessionGeneration: gen, ExplicitHandback: true,
+		})
+		return err
+	}
+	watcher, err := svc.Computer.Watch(ctx, &v1.WatchComputerRequest{TabId: "both", ViewerId: "owner"}, true)
+	require.NoError(t, err)
+	defer watcher.Close()
+	private, err := svc.Computer.SetControl(ctx, hub.owner.String(), &v1.SetComputerControlRequest{
+		TabId: "both", SessionGeneration: original, Controller: v1.ComputerController_COMPUTER_CONTROLLER_VIEWER,
+		ViewerId: "owner", PrivateEntry: true,
+	})
+	require.NoError(t, err)
+	require.True(t, private.GetPrivateEntry())
+	use, release := svc.computerTabs.beginUse(ctx, "both", tabUse{owner: hub.owner})
+	defer release()
+	events := subscribeTestPrivateEvents(t, svc.PrivateEvents, hub.owner, v1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
+	request := &v1.FailoverAgentRequest{AgentId: old, TargetProvider: v1.AgentProvider_AGENT_PROVIDER_CODEX, RequestId: "transfer-computer"}
+	run := func() *testResponseWriter {
+		w := newTestWriter()
+		dispatchRecoveryRequest(ctx, svc, dispatcher, rpc.WorkerAgentServiceFailoverAgentProcedure, request, w)
+		return w
+	}
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_transfer BEFORE UPDATE ON agent_failovers
+		WHEN NEW.state = 4 AND NEW.response_payload IS NOT NULL BEGIN SELECT RAISE(ABORT, 'rollback'); END`)
+	require.NoError(t, err)
+	require.Len(t, run().rejections(), 1)
+	// Recovery starts as soon as the RPC fails. Hold the tab lock just
+	// as the control handler does while reading and using the generation.
+	func() {
+		defer svc.computerTabs.lock("both")()
+		assertFailoverComputer(t, svc, "both", old, old)
+		paused := svc.Computer.SessionState("both")
+		require.Equal(t, v1.ComputerSessionStatus_COMPUTER_SESSION_STATUS_AWAITING_HANDBACK, paused.GetStatus())
+		require.Equal(t, old, paused.GetBoundAgentId())
+		require.False(t, paused.GetPrivateEntry())
+		require.Empty(t, paused.GetLeaseHolderId())
+		require.Equal(t, v1.ComputerController_COMPUTER_CONTROLLER_LOCAL, paused.GetController())
+		require.Greater(t, paused.GetSessionGeneration(), original)
+		require.ErrorIs(t, use.Err(), context.Canceled)
+		_, err = database.ExecContext(ctx, "DROP TRIGGER fail_transfer")
+		require.NoError(t, err)
+		require.NoError(t, handback(paused.GetSessionGeneration()))
+	}()
+	result := run()
+	require.Empty(t, result.rejections())
+	receipt := decodeQueueResponse(t, result, &v1.FailoverAgentResponse{})
+	next := receipt.GetAgent().GetId()
+	require.NotEmpty(t, next)
+	want := map[string]*v1.TabPayload{
+		"both":    assertFailoverComputer(t, svc, "both", next, next),
+		"owner":   assertFailoverComputer(t, svc, "owner", next, "other"),
+		"binding": assertFailoverComputer(t, svc, "binding", "", next),
+	}
+	assertFailoverComputer(t, svc, "unrelated", "other", "")
+	_, err = svc.TabPayloads.Get(ctx, hub.owner.String(), "closed")
+	require.ErrorIs(t, err, ErrTabPayloadNotFound)
+	current := svc.Computer.SessionState("both")
+	require.Equal(t, next, current.GetBoundAgentId())
+	require.Equal(t, v1.ComputerController_COMPUTER_CONTROLLER_LOCAL, current.GetController())
+	require.False(t, current.GetPrivateEntry())
+	gen := current.GetSessionGeneration()
+	act := func(id string, generation uint64) error {
+		_, err := svc.Computer.Act(ctx, v1.ComputerAuditActorKind_COMPUTER_AUDIT_ACTOR_KIND_AGENT, id, &v1.ActOnComputerRequest{
+			TabId: "both", SessionGeneration: generation, Actions: []*v1.ComputerAction{computerClick(22, 21)},
+		})
+		return err
+	}
+	require.Error(t, handback(original))
+	require.Error(t, act(next, gen))
+	require.NoError(t, handback(gen))
+	require.Error(t, act(old, original))
+	require.Error(t, act(next, original))
+	require.Error(t, act("side-question-"+next, gen))
+	require.NoError(t, act(next, gen))
+	fake.mu.Lock()
+	count := len(fake.executed)
+	fake.mu.Unlock()
+	require.Equal(t, 1, count)
+	replay := run()
+	require.Empty(t, replay.rejections())
+	require.True(t, proto.Equal(receipt, decodeQueueResponse(t, replay, &v1.FailoverAgentResponse{})))
+	require.Equal(t, gen, svc.Computer.SessionState("both").GetSessionGeneration())
+	// A final registration puts a marker after every event from the replay.
+	seedFailoverComputer(t, svc, "marker", "", "")
+	for {
+		reg := testutil.Receive(t, events, "Computer tab publication").GetStateUpdate().GetTabPayloadRegistered()
+		if reg.GetTabId() == "marker" {
+			break
+		}
+		if reg == nil {
+			continue
+		}
+		require.Contains(t, want, reg.GetTabId())
+		require.True(t, proto.Equal(want[reg.GetTabId()], reg.GetPayload()))
+		delete(want, reg.GetTabId())
+	}
+	require.Empty(t, want)
 }

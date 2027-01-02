@@ -185,6 +185,11 @@ describe('hubSpawnEnv', () => {
     expect(env.LEAPMUX_WORKER_MODEL_CATALOG_REFRESH).toBe('false')
   })
 
+  it('disables native Computer Use companion auto-launch in spawned hubs and workers', () => {
+    const env = hubSpawnEnv()
+    expect(env.LEAPMUX_COMPUTER_SUPERVISOR).toBe('off')
+  })
+
   it('lets a caller choose the browser window setting', () => {
     expect(hubSpawnEnv({ LEAPMUX_HUB_BROWSER_WINDOW: 'on' }).LEAPMUX_HUB_BROWSER_WINDOW).toBe('on')
     expect(hubSpawnEnv({ LEAPMUX_WORKER_BROWSER_WINDOW: 'on' }).LEAPMUX_WORKER_BROWSER_WINDOW).toBe('on')

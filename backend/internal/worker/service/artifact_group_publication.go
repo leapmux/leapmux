@@ -1131,17 +1131,26 @@ func (c *artifactGroupChange) sameAsHead(ctx context.Context, item *preparedGrou
 		return false, nil
 	}
 	existingProv := artifactProvenanceFromColumns(artifactProvenanceColumns{
-		captureKind:      existing.CaptureKind,
-		browserTabID:     existing.BrowserTabID,
-		pageID:           existing.PageID,
-		sanitizedURL:     existing.SanitizedUrl,
-		pageTitle:        existing.PageTitle,
-		viewportWidth:    existing.ViewportWidth,
-		viewportHeight:   existing.ViewportHeight,
-		elementLabel:     existing.ElementLabel,
-		capturedAtUnixMs: existing.CapturedAtUnixMs,
-		imageWidth:       existing.ImageWidth,
-		imageHeight:      existing.ImageHeight,
+		captureKind:              existing.CaptureKind,
+		browserTabID:             existing.BrowserTabID,
+		pageID:                   existing.PageID,
+		sanitizedURL:             existing.SanitizedUrl,
+		pageTitle:                existing.PageTitle,
+		viewportWidth:            existing.ViewportWidth,
+		viewportHeight:           existing.ViewportHeight,
+		elementLabel:             existing.ElementLabel,
+		capturedAtUnixMs:         existing.CapturedAtUnixMs,
+		imageWidth:               existing.ImageWidth,
+		imageHeight:              existing.ImageHeight,
+		computerCaptureKind:      existing.ComputerCaptureKind,
+		computerTabID:            existing.ComputerTabID,
+		displayID:                existing.DisplayID,
+		appName:                  existing.AppName,
+		windowTitle:              existing.WindowTitle,
+		computerElementLabel:     existing.ComputerElementLabel,
+		computerCapturedAtUnixMs: existing.ComputerCapturedAtUnixMs,
+		computerImageWidth:       existing.ComputerImageWidth,
+		computerImageHeight:      existing.ComputerImageHeight,
 	})
 	if !proto.Equal(existingProv, item.publication.provenance) {
 		return false, nil

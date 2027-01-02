@@ -3,6 +3,7 @@
 package servicelaunch
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -212,14 +213,12 @@ func TestTaskDefinitionArguments(t *testing.T) {
 	require.NoError(t, err)
 	spec.DataDirectory = root
 	spec.InstanceID = lifecycle.NewInstanceID(spec.AccountID, spec.Mode, root).String()
-	password := []byte("private-password")
-	manager := newWindowsTaskManager(func(context.Context, string) ([]byte, error) { return password, nil })
+	manager := newWindowsTaskManager()
 	calls := 0
-	manager.upsertTask = func(_ context.Context, actual LaunchSpec, credential []byte) error {
+	manager.upsertTask = func(_ context.Context, actual LaunchSpec) error {
 		calls++
 		assert.Equal(t, spec, actual)
-		assert.Equal(t, "private-password", string(credential))
-		arguments := windows.ComposeCommandLine(actual.RunArguments())
+		arguments := windows.ComposeCommandLine(taskArguments(actual, actual.RunArguments()))
 		data, err := taskDefinitionXML(actual, arguments)
 		require.NoError(t, err)
 		var definition windowsTaskDefinition
@@ -227,10 +226,10 @@ func TestTaskDefinitionArguments(t *testing.T) {
 		require.Len(t, definition.Actions.Items, 1)
 		decoded, err := windows.DecomposeCommandLine(definition.Actions.Items[0].Arguments)
 		require.NoError(t, err)
-		assert.Equal(t, actual.RunArguments(), decoded)
+		assert.Equal(t, taskArguments(actual, actual.RunArguments()), decoded)
 		assert.Contains(t, decoded, root)
 		assert.Contains(t, decoded, lifecycle.PathsOf(root).ServiceSpec)
-		assert.Equal(t, actual.Executable, definition.Actions.Items[0].Command)
+		assert.Equal(t, taskConsoleHost, definition.Actions.Items[0].Command)
 		assert.Equal(t, actual.WorkingDirectory, definition.Actions.Items[0].WorkingDirectory)
 		assert.NotContains(t, string(data), "private-password")
 		return nil
@@ -238,45 +237,31 @@ func TestTaskDefinitionArguments(t *testing.T) {
 	manager.startTask = func(context.Context, LaunchSpec) error { t.Fatal("configuration must not start the task"); return nil }
 	require.NoError(t, manager.Install(t.Context(), spec))
 	assert.Equal(t, 1, calls)
-	assert.Equal(t, make([]byte, len(password)), password)
 }
 
 func TestTaskRequestsOnlyTheRequiredAuthorization(t *testing.T) {
-	for _, code := range []uint32{5, 1385, 1326} {
-		t.Run(fmt.Sprint(code), func(t *testing.T) {
+	for _, installed := range []bool{false, true} {
+		t.Run(fmt.Sprint(installed), func(t *testing.T) {
+			manager := newWindowsTaskManager()
 			spec := windowsSpec(t, lifecycle.StartupLogin)
-			manager := newWindowsTaskManager(func(context.Context, string) ([]byte, error) { return []byte("password"), nil })
-			calls := 0
-			manager.upsertTask = func(context.Context, LaunchSpec, []byte) error {
-				calls++
-				if calls == 1 {
-					return syscall.Errno(code)
-				}
-				return nil
+			manager.inspectTask = func(context.Context, LaunchSpec) (NativeStatus, error) {
+				return NativeStatus{Installed: installed}, nil
 			}
-			var operations []nativeOperation
-			manager.elevate = func(_ context.Context, request nativeOperationRequest) error {
-				operations = append(operations, request.Operation)
-				if request.Operation == nativeGrantBatchRight {
-					assert.Empty(t, request.Password)
-				} else {
-					assert.NotEmpty(t, request.Password)
-				}
+			manager.upsertTask = func(context.Context, LaunchSpec) error { return syscall.Errno(5) }
+			calls := 0
+			manager.elevate = func(_ context.Context, req nativeOperationRequest) error {
+				calls++
+				assert.Equal(t, nativeInstallTask, req.Operation)
+				assert.Empty(t, req.Password)
 				return nil
 			}
 			err := manager.Install(t.Context(), spec)
-			switch code {
-			case 5:
+			if installed {
 				require.NoError(t, err)
-				assert.Equal(t, []nativeOperation{nativeInstallTask}, operations)
-			case 1385:
-				require.NoError(t, err)
-				assert.Equal(t, []nativeOperation{nativeGrantBatchRight}, operations)
-				assert.Equal(t, 2, calls)
-			default:
-				require.Error(t, err)
-				assert.Empty(t, operations)
 				assert.Equal(t, 1, calls)
+			} else {
+				require.ErrorIs(t, err, syscall.Errno(5))
+				assert.Zero(t, calls)
 			}
 		})
 	}
@@ -290,7 +275,13 @@ func TestWindowsServiceExitCodesMatchSDK(t *testing.T) {
 func TestWindowsPreparedRestart(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []lifecycle.StartupKind{lifecycle.StartupLogin, lifecycle.StartupBoot} {
-		for _, scenario := range []string{"unchanged", "direct", "denied", "right", "wrong password", "expired", "disabled", "cancel", "late refusal", "second helper refused", "lost helper", "commit denied"} {
+		scenarios := []string{"unchanged", "direct", "cancel", "second helper refused", "lost helper", "commit denied"}
+		if kind == lifecycle.StartupBoot {
+			scenarios = append(scenarios, "denied", "right", "wrong password", "expired", "disabled", "late refusal")
+		} else {
+			scenarios = append(scenarios, "repair")
+		}
+		for _, scenario := range scenarios {
 			t.Run(string(kind)+"/"+scenario, func(t *testing.T) {
 				t.Parallel()
 				spec := windowsSpec(t, kind)
@@ -303,7 +294,7 @@ func TestWindowsPreparedRestart(t *testing.T) {
 				secret := []byte("private-password")
 				reads, grants, mutations, helpers, checks := 0, 0, 0, 0, 0
 				read := func(context.Context, string) ([]byte, error) { reads++; return secret, nil }
-				adapter := &windowsAdapter{task: newWindowsTaskManager(read), service: newWindowsServiceManager()}
+				adapter := &windowsAdapter{task: newWindowsTaskManager(), service: newWindowsServiceManager()}
 				adapter.service.credential = read
 				inspect := func(context.Context, LaunchSpec) (NativeStatus, error) {
 					return NativeStatus{Installed: true, DefinitionMatches: true}, nil
@@ -312,11 +303,8 @@ func TestWindowsPreparedRestart(t *testing.T) {
 				grant := func(_ context.Context, req nativeOperationRequest) error {
 					grants++
 					assert.Empty(t, req.Password)
-					if kind == lifecycle.StartupBoot {
-						assert.Equal(t, nativeGrantServiceRight, req.Operation)
-					} else {
-						assert.Equal(t, nativeGrantBatchRight, req.Operation)
-					}
+					assert.Equal(t, lifecycle.StartupBoot, kind)
+					assert.Equal(t, nativeGrantServiceRight, req.Operation)
 					if scenario == "denied" {
 						return errOfCode(5)
 					}
@@ -325,7 +313,7 @@ func TestWindowsPreparedRestart(t *testing.T) {
 				adapter.task.elevate, adapter.service.elevate = grant, grant
 				mutate := func(context.Context) error { mutations++; return nil }
 				adapter.task.removeTask = func(ctx context.Context, _ LaunchSpec) error { return mutate(ctx) }
-				adapter.task.upsertTask = func(ctx context.Context, _ LaunchSpec, _ []byte) error { return mutate(ctx) }
+				adapter.task.upsertTask = func(ctx context.Context, _ LaunchSpec) error { return mutate(ctx) }
 				var first *preparedNativeOperation
 				var held []byte
 				var committed []nativeOperation
@@ -386,15 +374,20 @@ func TestWindowsPreparedRestart(t *testing.T) {
 					assert.Zero(t, helpers)
 					return
 				}
-				assert.Equal(t, 1, reads)
-				assert.Equal(t, make([]byte, len(secret)), secret)
+				if kind == lifecycle.StartupBoot {
+					assert.Equal(t, 1, reads)
+					assert.Equal(t, make([]byte, len(secret)), secret)
+				} else {
+					assert.Zero(t, reads)
+					assert.Zero(t, checks)
+				}
 				if scenario == "denied" || scenario == "right" {
 					assert.Equal(t, 1, grants)
 				} else {
 					assert.Zero(t, grants)
 				}
 				switch scenario {
-				case "right", "direct", "late refusal", "lost helper", "commit denied":
+				case "repair", "right", "direct", "late refusal", "lost helper", "commit denied":
 					require.NoError(t, err)
 					start := p.(*preparedWindowsStart)
 					if scenario == "lost helper" {
@@ -419,20 +412,20 @@ func TestWindowsPreparedRestart(t *testing.T) {
 						} else {
 							require.NoError(t, installErr)
 							assert.Equal(t, 2, mutations)
-							if scenario == "right" {
+							if scenario == "right" || scenario == "repair" {
 								assert.Equal(t, []nativeOperation{remove, install}, committed)
 							}
 						}
 					}
 					require.NoError(t, p.Close())
-					assert.Equal(t, make([]byte, len(start.password)), start.password)
+					assert.Empty(t, bytes.Trim(start.password, "\x00"))
 				default:
 					require.Error(t, err)
 					if scenario == "second helper refused" {
 						require.NotNil(t, first)
 						assert.True(t, first.finished)
 					}
-					assert.Equal(t, make([]byte, len(held)), held)
+					assert.Empty(t, bytes.Trim(held, "\x00"))
 					assert.NotContains(t, err.Error(), "private-password")
 					assert.Zero(t, mutations)
 				}

@@ -12,6 +12,8 @@ import (
 	ole "github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
 	"golang.org/x/sys/windows"
+
+	"github.com/leapmux/leapmux/lifecycle"
 )
 
 func withTaskFolder(ctx context.Context, use func(*ole.IDispatch) error) (result error) {
@@ -228,14 +230,16 @@ func inspectWindowsTask(ctx context.Context, spec LaunchSpec) (NativeStatus, err
 	return status, err
 }
 
-func upsertWindowsTask(ctx context.Context, spec LaunchSpec, password []byte) error {
+func upsertWindowsTask(ctx context.Context, spec LaunchSpec) error {
+	return upsertWindowsTaskAt(ctx, spec, lifecycle.PathsOf(spec.DataDirectory).ServiceSpec)
+}
+
+func upsertWindowsTaskAt(ctx context.Context, spec LaunchSpec, specification string) error {
 	if err := verifyWindowsAccount(spec); err != nil {
 		return err
 	}
-	if err := validateWindowsLogon(spec, password, 4); err != nil {
-		return err
-	}
-	definition, err := taskDefinitionXML(spec, windows.ComposeCommandLine(spec.RunArguments()))
+	arguments := spec.runArgumentsAt(specification)
+	definition, err := taskDefinitionXML(spec, windows.ComposeCommandLine(taskArguments(spec, arguments)))
 	if err != nil {
 		return err
 	}
@@ -248,7 +252,7 @@ func upsertWindowsTask(ctx context.Context, spec LaunchSpec, password []byte) er
 			if snapshot.Identity.PrincipalSID != spec.AccountID {
 				return fmt.Errorf("the existing scheduled task belongs to another account")
 			}
-			if snapshot.active() && !snapshot.matches(spec) {
+			if snapshot.active() && !snapshot.matchesArguments(spec, arguments) {
 				return errStopTaskBeforeChange
 			}
 			if snapshot.State == 0 {
@@ -263,11 +267,10 @@ func upsertWindowsTask(ctx context.Context, spec LaunchSpec, password []byte) er
 			return err
 		}
 		security := windowsTaskSecurityDescriptor(spec.AccountID)
-		// Password is a COM argument in this process, never part of the task
-		// XML, a child command line, a saved specification, or diagnostic text.
-		// The explicit descriptor supplies the principal's access. Prevent Task
-		// Scheduler from adding another context-principal entry.
-		value, err := oleutil.CallMethod(folder, "RegisterTask", taskName(spec), string(definition), windowsTaskRegistrationFlags, spec.AccountName, string(password), 1, security)
+		// TASK_LOGON_INTERACTIVE_TOKEN requires an existing session for this
+		// account. The XML uses the same principal and least privilege.
+		const interactiveToken = 3
+		value, err := oleutil.CallMethod(folder, "RegisterTask", taskName(spec), string(definition), windowsTaskRegistrationFlags, spec.AccountName, nil, interactiveToken, security)
 		if value != nil {
 			err = errors.Join(err, value.Clear())
 		}

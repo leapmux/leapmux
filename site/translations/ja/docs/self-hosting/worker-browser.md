@@ -3,7 +3,7 @@ title: "Workerのブラウザー対応"
 description: "ブラウザータブを使えるようにマシンを準備する方法です。Workerが実行するブラウザー、各プラットフォームとコンテナーで必要なもの、ページの接続先、設定できる制限を説明します。"
 type: docs
 weight: 8
-source_blob: ecab471f82766016e467c9932828294907c8de81
+source_blob: 360ed08422231d592e1cd8270ea38cab47bfef9c
 ---
 
 [ブラウザータブ](/docs/workspace/browser/)を使うには、Workerにブラウザーが必要です。最初のブラウザータブを開いたときにWorkerがブラウザーをダウンロードするため、macOSとWindows（x64）では、準備は必要ありません。Linuxでは、ブラウザーにシステムライブラリも必要です。コンテナーには、ブラウザーを含むイメージが必要です。このページでは、そのようなマシンを準備する方法、ページから接続できる範囲、制限の設定方法を説明します。
@@ -15,7 +15,7 @@ Workerは、次のいずれかのブラウザーを実行します。
 1. `--browser-executable <path>`で設定したブラウザー。
 2. 設定していない場合は、特定の1つのバージョンのChrome for Testing。Workerはこれをダウンロードし（約200 MB）、既知のSHA-256チェックサムと照合して、`~/.cache/leapmux/browser/chrome/`に保存します。Windowsでは、ディレクトリは`%LOCALAPPDATA%\leapmux\cache\browser\chrome`です。
 
-Workerが、マシン上にあるChrome、Chromium、Edgeを実行することはありません。Chrome for Testingは独立したアプリケーションなので、組織がChromeに設定したポリシーは適用されません。
+Workerがインストール済みのChrome、Chromium、Edgeを自動的に選ぶことはありません。Chrome for Testingは独立したアプリケーションなので、組織がChromeに設定したポリシーは適用されません。
 
 ## マシンを準備する {#prepare-the-machine}
 
@@ -28,39 +28,52 @@ Workerが、マシン上にあるChrome、Chromium、Edgeを実行すること�
 | コンテナー | `-browser`イメージを使ってください（「[コンテナー](#containers)」を参照）。 |
 | そのほかのプラットフォーム | ChromiumまたはChromeをインストールしてから、`--browser-executable <path>`を設定してください。 |
 
-DebianとUbuntuでは、Workerのマシンで、Workerを実行するユーザーとして次のコマンドを実行します。
+DebianとUbuntuでは、Workerを実行するアカウントで、Workerのマシン上のターミナルを開いてください。次のコマンドを実行すると、Chrome for Testingをダウンロードし、不足しているライブラリをインストールして、サンドボックスをセットアップします。最後にブラウザーが起動するかどうかを確認します。
 
-1. ブラウザーをダウンロードします。次の手順でブラウザーのライブラリの一覧を読み取るため、この時点で必要です。
+```sh
+leapmux daemon worker browser setup
+```
 
-   ```sh
-   leapmux daemon worker browser install
-   ```
+ブラウザータブにセットアップ用のコマンドが表示されたら、Workerで実行するには**Run in Terminal**を、自分で実行するには**Copy**をクリックしてください。ターミナルはタブの横のフローティングウィンドウに開き、コマンドが終了するとタブが自動的に再チェックを行います。スマートフォンではターミナルが同じタイルに開き、タブに戻ったときに再チェックが行われます。
 
-2. ブラウザーに必要なライブラリをインストールします。このコマンドには`sudo`が必要です。
+**Yes**と答える前に、システムへの変更内容を確認してください。承認しなかった場合や、ターミナルを使わずに実行した場合は、自分で実行するコマンドが表示されます。セットアップをもう一度実行して結果を確認してください。確認に成功すると、ブラウザーのバージョンが表示されます。
 
-   ```sh
-   sudo apt-get install --no-install-recommends $(leapmux daemon worker browser deps)
-   ```
-
-3. Workerと同じ方法で、ブラウザーを一度起動します。コマンドは、ブラウザーのバージョン、または起動できない理由を出力します。
-
-   ```sh
-   leapmux daemon worker browser check
-   ```
-
-4. 確認でサンドボックスの問題が報告された場合は、次のセクションに進みます。
-
-`install --dir <path>`を使って別のディレクトリにブラウザーをインストールする場合は、あわせて、コマンドが出力するパスを`--browser-executable`に指定してください。Workerは、そのディレクトリにあるブラウザーを自動的には見つけられません。
+`browser install --dir <path>`を使った場合は、`browser setup --dir`にも同じディレクトリを指定してください。`--browser-executable`には、セットアップ時に表示された実行ファイルのパスを指定してください。`--dir`を指定しない場合、明示的に設定したブラウザーがあれば、セットアップ時にはそのブラウザーを置き換えずに動作を確認します。
 
 ### Ubuntu 23.10以降のサンドボックス {#the-sandbox-on-ubuntu-2310-and-later}
 
-ブラウザーは、有害なページがマシンのほかの部分にアクセスできないように、各ページをサンドボックス内で実行します。Ubuntu 23.10以降では、パッケージからインストールしていないブラウザーの場合、このサンドボックスがブロックされます（`kernel.apparmor_restrict_unprivileged_userns=1`）。その結果、ブラウザーが起動しません。
+Ubuntuでは、Chromeのサンドボックスに必要なユーザー名前空間の使用が制限されることがあります。この制限があるシステムでは、LeapMux Desktopの`.deb`パッケージがデフォルトのAppArmorプロファイルをインストールします。ほかの方法でインストールした場合や、独自のキャッシュを使う場合は、Workerのマシンで`leapmux daemon worker browser setup`を実行してください。
 
-ブラウザー用のAppArmorプロファイルで、サンドボックスを許可してください。プロファイルについては、Chromiumのガイド「[AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md)」で説明されています。ブラウザーのパスにはバージョンが含まれるため、`~/.cache/leapmux/browser/chrome/`以下のすべてのバージョンを対象にしたプロファイルを作成してください。
+このプロファイルは、Chrome for Testingに加えて、LeapMuxのブラウザーディレクトリ内でパスが条件に一致するほかのすべてのプログラムにも、ユーザー名前空間の作成を許可します。プロファイルを削除するコマンドと、`.deb`パッケージを削除したときの動作については、「[Ubuntuでのブラウザータブ](/docs/getting-started/operating-system-permissions/#browser-tabs-on-ubuntu)」を参照してください。
+
+### ブラウザーを実行するほかの方法 {#other-ways-to-run-the-browser}
+
+**まず、インストール済みのGoogle ChromeまたはChromiumを使ってください。** この方法では、サンドボックスを有効にしたまま使えます。LeapMuxでは、特定のバージョンのChrome for Testingで動作を確認しています。インストール済みのバージョンは、これと異なる場合があります。LeapMuxにはChromeまたはChromiumが必要なため、Firefoxは使えません。snap版のChromiumでは動作を確認していません。
+
+1. Workerのマシンで実行ファイルを探します。Ubuntu 24.04と26.04では、パッケージからインストールしたGoogle Chromeをおすすめします。LeapMuxのAppArmorプロファイルがなくてもサンドボックスが動作します。
+2. 次の表にある設定ファイルに、実行ファイルのパスを追加します。たとえば、`browser_executable: /opt/google/chrome/chrome`と指定します。
+3. 表の手順に従って再起動し、ブラウザータブをもう一度開きます。
+
+**サンドボックスを使わない場合**
 
 {{< callout type="warning" >}}
-**手間を省く目的でサンドボックスを無効にしないでください。** サンドボックスがないと、有害なページがブラウザーのバグを利用し、Workerのユーザーとしてコマンドを実行できてしまいます。その結果、そのユーザーのコードと認証情報を読み取られるおそれがあります。`--browser-no-sandbox`は、コンテナー内、またはサンドボックスを使えない環境に限り使ってください。
+サンドボックスがないと、有害なページがブラウザーのバグを利用して、Workerのアカウントでコマンドを実行できてしまいます。その結果、そのアカウントのコードと認証情報を読み取られるおそれがあります。サンドボックスを無効にするのは、コンテナー内か、サンドボックスが動作しない環境に限ってください。
 {{< /callout >}}
+
+構成に応じて、次の表の設定ファイルに`browser_no_sandbox: true`を追加してください。コンテナーの場合は、代わりに環境変数を使ってください。
+
+| 構成 | 設定ファイルまたは環境変数 | 再起動の方法 |
+| --- | --- | --- |
+| Workerのサービス | `~/.config/leapmux/worker/worker.yaml` | `leapmux daemon worker restart`を実行します。 |
+| `leapmux up`で起動したSoloモードのサービス | `~/.config/leapmux/solo/solo.yaml` | `leapmux daemon solo restart`を実行します。 |
+| SoloモードのLeapMux Desktop | `~/.config/leapmux/solo/solo.yaml` | トレイまたはメニューバーのアイコンから**Quit LeapMux**を選択し、LeapMux Desktopをもう一度開きます。ウィンドウを閉じるだけでは、Workerが動作し続けることがあります。 |
+| コンテナー | Workerの場合は`LEAPMUX_WORKER_BROWSER_NO_SANDBOX=true`、Soloモードの場合は`LEAPMUX_HUB_BROWSER_NO_SANDBOX=true` | 新しい環境変数を指定してコンテナーを作り直します。 |
+
+Windowsでは、`~/.config`を`%APPDATA%`に置き換えてください。独自のパスを使う場合は、「[設定](/docs/self-hosting/configuration/)」を参照してください。
+
+サービスの場合は、設定ファイルを変更せずに、`leapmux daemon worker restart --browser-no-sandbox`または`leapmux daemon solo restart --browser-no-sandbox`を実行することもできます。サービスはこのフラグを保存します。フラグは設定ファイルよりも優先されます。サンドボックスを再び有効にするには、`--browser-no-sandbox=false`を指定して再起動してください。
+
+DistributedモードのLeapMux Desktopで動作するローカルのWorkerでは、どちらの設定も使えません。Ubuntuでは、このマシンで`leapmux daemon worker browser setup`を実行し、ブラウザータブに戻ってください。
 
 ### コンテナー {#containers}
 
@@ -133,13 +146,13 @@ LinuxとWindowsでは、どの値を設定しても、ブラウザーのウィ�
 
 ブラウザータブに、**This Worker cannot run a browser**というメッセージと、その理由が表示されます。よくある理由は次のとおりです。
 
-- **「Chrome for Testing needs libraries that this system lacks」:** タブに表示されたコマンド、または「[マシンを準備する](#prepare-the-machine)」の手順2を実行してください。
+- **「Chrome for Testing needs libraries that this system lacks」:** タブに表示されたコマンドを実行するか、「[マシンを準備する](#prepare-the-machine)」の手順に従ってください。
 - **AppArmorと`kernel.apparmor_restrict_unprivileged_userns=1`に関するメッセージ:** 「[Ubuntu 23.10以降のサンドボックス](#the-sandbox-on-ubuntu-2310-and-later)」を参照してください。
 - **「The browser refuses to run as root with its sandbox」:** `root`以外のユーザーとしてWorkerを実行してください。
-- **「No browser is installed, and --browser-download=false forbids the download」:** `leapmux daemon worker browser install`を実行するか、`--browser-executable`を設定してください。
+- **「No browser is installed」:** `leapmux daemon worker browser install`を実行するか、`--browser-executable`を設定してください。
 - **New Browserボタンが無効になっている:** ボタンにポインターを合わせると、理由が表示されます。LeapMuxがこのボタンを無効にするのは、ブラウザーを実行できるオンラインのWorkerが1つもない場合だけです。
 
-原因を取り除いたら、タブの**Check Again**をクリックしてください。
+ブラウザータブに戻ると、自動的に再チェックが行われます。タブを開いたままにしていた場合は、**Check Again**をクリックしてください。
 
 ## 関連ページ {#related}
 

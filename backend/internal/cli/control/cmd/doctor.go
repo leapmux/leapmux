@@ -52,9 +52,11 @@ func newDoctorCommand(workerTimeout time.Duration) *cobra.Command {
 			{Comment: "Inspect diagnostics as JSON.", Command: "leapmux doctor --json"},
 			{Comment: "Check one coding agent across your Workers.", Command: "leapmux doctor --provider codex"},
 			{Comment: "Check every coding agent on one Worker.", Command: "leapmux doctor --provider all --worker self"},
+			{Comment: "Check Computer Use companion, permissions, and hardware encoders across Workers.", Command: "leapmux doctor --computer"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("provider", "", `check one agent provider (such as codex) or "all"`)
+			fs.Bool("computer", false, "check Computer Use companion, permissions, policy, and hardware encoders on Workers")
 			addWorkerFilterFlag(fs)
 			fs.Bool("refresh", false, "ignore cached provider probes of the last minute (requires --provider)")
 		},
@@ -66,7 +68,7 @@ func newDoctorCommand(workerTimeout time.Duration) *cobra.Command {
 		},
 	}), commandSshPolicy{
 		temporaryCheck: func(inv *cli.Invocation) (bool, bool) {
-			return inv.Changed("provider"), false
+			return inv.Changed("provider") || boolFlag(inv, "computer"), false
 		},
 	})
 }
@@ -211,8 +213,18 @@ func (r doctorReport) RenderText(w io.Writer) error {
 
 func runDoctor(inv *cli.Invocation, workerTimeout time.Duration) (any, error) {
 	providerRaw := strings.TrimSpace(stringFlag(inv, "provider"))
+	computerMode := boolFlag(inv, "computer")
 	hasWorker := inv.Changed(workerFlag)
 	refresh := boolFlag(inv, "refresh")
+	if computerMode && (providerRaw != "" || inv.Changed("provider")) {
+		return nil, cli.Usagef("--computer and --provider exclude each other")
+	}
+	if computerMode {
+		if refresh {
+			return nil, cli.Usagef("--refresh requires --provider")
+		}
+		return runDoctorComputer(inv, workerTimeout)
+	}
 	if providerRaw != "" || inv.Changed("provider") {
 		if providerRaw == "" {
 			return nil, cli.Usagef("--provider requires a provider name or \"all\"")
@@ -220,7 +232,7 @@ func runDoctor(inv *cli.Invocation, workerTimeout time.Duration) (any, error) {
 		return runDoctorProvider(inv, providerRaw, refresh)
 	}
 	if hasWorker || refresh {
-		return nil, cli.Usagef("--worker and --refresh require --provider")
+		return nil, cli.Usagef("--worker requires --provider or --computer, and --refresh requires --provider")
 	}
 
 	report := doctorReport{
@@ -951,4 +963,195 @@ func probeDoctorWorkers(ctx context.Context, c control.Peer, workers []*leapmuxv
 		gatewayHosts = append(gatewayHosts, gp.hosts...)
 	}
 	return results, gatewayHosts, len(enabledProbes)
+}
+
+type doctorComputerWorkerCheck struct {
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+	Online bool   `json:"online"`
+	Status string `json:"status"` // "ok", "warn", "fail"
+	// The availability is absent when the Worker did not report it.
+	*computerAvailabilityView
+	Warnings []string `json:"warnings,omitempty"`
+	Error    string   `json:"error,omitempty"`
+}
+
+func (c *doctorComputerWorkerCheck) warn(format string, args ...any) {
+	c.Status = "warn"
+	c.Warnings = append(c.Warnings, fmt.Sprintf(format, args...))
+}
+
+type doctorComputerReport struct {
+	CLIVersion string                      `json:"cli_version"`
+	Healthy    bool                        `json:"healthy"`
+	Workers    []doctorComputerWorkerCheck `json:"workers"`
+}
+
+func (r doctorComputerReport) PrimaryListKey() string { return "workers" }
+
+func (r doctorComputerReport) RenderText(w io.Writer) error {
+	if _, err := fmt.Fprintf(w, "LeapMux doctor --computer (CLI %s)\n\n", termsanitize.SingleLine(r.CLIVersion)); err != nil {
+		return err
+	}
+	if len(r.Workers) == 0 {
+		_, err := fmt.Fprintln(w, "  [info] no Workers registered")
+		return err
+	}
+	for _, wk := range r.Workers {
+		label := cmp.Or(wk.Name, cli.ShortID(wk.ID))
+		if !wk.Online {
+			if _, err := fmt.Fprintf(w, "  [warn] %-18s offline\n", termsanitize.SingleLine(label)); err != nil {
+				return err
+			}
+			continue
+		}
+		if wk.Error != "" {
+			if _, err := fmt.Fprintf(w, "  [fail] %-18s %s\n", termsanitize.SingleLine(label), termsanitize.SingleLine(wk.Error)); err != nil {
+				return err
+			}
+			continue
+		}
+		tag := "[" + wk.Status + "]"
+		detail := fmt.Sprintf("os=%s policy=%s/%s companion=%v/%v perms=screen:%v,ax:%v",
+			wk.OS, wk.EffectivePolicy, wk.LocalOptInCeiling,
+			wk.CompanionInstalled, wk.CompanionConnected,
+			wk.ScreenRecordingGranted, wk.AccessibilityGranted,
+		)
+		if len(wk.HWEncoders) > 0 {
+			detail += " hw=" + strings.Join(wk.HWEncoders, ",")
+		}
+		if wk.VirtualModeAvailable && wk.VirtualBackend != "" {
+			detail += " virtual=" + wk.VirtualBackend
+		}
+		if _, err := fmt.Fprintf(w, "  %-6s %-18s %s\n", tag, termsanitize.SingleLine(label), termsanitize.SingleLine(detail)); err != nil {
+			return err
+		}
+		for _, warn := range wk.Warnings {
+			if _, err := fmt.Fprintf(w, "         warn: %s\n", termsanitize.SingleLine(warn)); err != nil {
+				return err
+			}
+		}
+		for _, diag := range wk.Diagnostics {
+			if _, err := fmt.Fprintf(w, "         note: %s\n", termsanitize.SingleLine(diag)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// runDoctorComputer probes Computer Use availability on online Workers with a
+// strict per-Worker deadline so offline companions never stall diagnostics.
+func runDoctorComputer(inv *cli.Invocation, workerTimeout time.Duration) (any, error) {
+	if workerTimeout <= 0 || workerTimeout > doctorCheckTimeout {
+		workerTimeout = doctorCheckTimeout
+	}
+	s, err := openSessionWith(inv, func(ctx context.Context) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, workerTimeout*2)
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+
+	workers, err := listAllWorkers(s.ctx, s.c)
+	if err != nil {
+		return nil, err
+	}
+	if s.hasActiveWorkerFilter() {
+		workerID, resolveErr := s.resolveFilterWorker()
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		selected := slices.IndexFunc(workers, func(wk *leapmuxv1.Worker) bool { return wk.GetId() == workerID })
+		if selected < 0 {
+			return nil, cli.Newf(cli.CodeNotFound, "Worker %s not found", workerID)
+		}
+		workers = workers[selected : selected+1]
+		if !workers[0].GetOnline() {
+			return nil, cli.Newf(cli.CodeWorkerOffline, "Worker %s is offline", cli.ShortID(workerID))
+		}
+	}
+
+	report := doctorComputerReport{
+		CLIVersion: version.Format(),
+		Healthy:    true,
+		Workers:    make([]doctorComputerWorkerCheck, len(workers)),
+	}
+	for i, wk := range workers {
+		if !wk.GetOnline() {
+			report.Workers[i] = doctorComputerWorkerCheck{
+				ID:     wk.GetId(),
+				Online: false,
+				Status: "warn",
+			}
+		}
+	}
+
+	probeOnlineWorkers(s.ctx, s.c, workers, workerProbeOptions{
+		limit: defaultWorkerProbeLimit,
+	}, func(probeCtx context.Context, idx int, wk *leapmuxv1.Worker, call workerCall, openErr error) {
+		check := doctorComputerWorkerCheck{
+			ID:     wk.GetId(),
+			Online: true,
+			Status: "ok",
+		}
+		if openErr != nil {
+			check.Status = "fail"
+			check.Error = openErr.Error()
+			report.Workers[idx] = check
+			return
+		}
+		workerCtx, cancel := context.WithTimeout(probeCtx, workerTimeout)
+		defer cancel()
+
+		var infoResp leapmuxv1.GetWorkerSystemInfoResponse
+		if call.Call(workerCtx, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &infoResp) == nil {
+			check.Name = infoResp.GetName()
+		}
+
+		var avail leapmuxv1.ComputerAvailability
+		if err := call.Call(workerCtx, leapmuxv1connect.WorkerComputerServiceGetComputerAvailabilityProcedure, &leapmuxv1.GetComputerAvailabilityRequest{}, &avail); err != nil {
+			check.Status = "fail"
+			check.Error = err.Error()
+			report.Workers[idx] = check
+			return
+		}
+		view := computerAvailabilityViewOf(&avail)
+		check.computerAvailabilityView = &view
+
+		if view.PhysicalUnavailableReason != "" {
+			check.warn("%s", view.PhysicalUnavailableReason)
+		}
+		if view.WorkerHasMacOSTCCWarn {
+			check.warn("the Worker binary itself holds macOS TCC grants; remove TCC permissions from the Worker and grant them only to leapmux-computer-use")
+		}
+		switch {
+		case !view.CompanionInstalled || !view.CompanionConnected:
+			check.warn(`companion not connected; run "leapmux daemon worker computer check" on this Worker`)
+		default:
+			for _, help := range view.permissionHelp() {
+				check.warn("%s", help)
+			}
+		}
+		if avail.GetEffectivePolicy() == leapmuxv1.ComputerPolicyMode_COMPUTER_POLICY_MODE_OFF {
+			check.warn(`Computer Use is disabled by local opt-in policy; run "%s" on the host`,
+				cmp.Or(avail.GetEnableCommand(), "leapmux daemon worker computer enable")+" --mode control")
+		}
+		report.Workers[idx] = check
+	})
+
+	for _, wk := range report.Workers {
+		if wk.Status == "fail" {
+			report.Healthy = false
+			break
+		}
+	}
+	if !report.Healthy {
+		if err := inv.Printer.Result(report); err != nil {
+			return nil, err
+		}
+		return nil, &cli.ExitStatus{Code: cli.ExitFailure}
+	}
+	return report, nil
 }

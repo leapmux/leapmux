@@ -3,7 +3,7 @@ title: "以 LeapMux 為基礎開發應用程式"
 description: "註冊應用程式、在使用者同意後取得權杖，並使用 curl 對 LeapMux Hub 發出第一個呼叫。接著了解哪些功能可以透過 HTTPS 使用，哪些不行。"
 type: docs
 weight: 8
-source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
+source_blob: a616653965c2113bfdae0564d8ca0728180a3639
 ---
 
 本指南會帶您從零開始，做出一個能成功發出呼叫的應用程式：列出使用者的工作空間。過程只使用 `curl` 與 `openssl`，因此您可以看到每個請求。
@@ -112,6 +112,7 @@ Hub 只會回應可以自行處理的呼叫。代理程式、終端機與檔案�
 | `memory:read`、`memory:write` | 無 | [共享記憶](/docs/workspace/shared-memory/)與角色 |
 | `automation:read`、`automation:write` | 無 | [自動化](/docs/automations/)、其事件與其執行 |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | 關閉該類型的分頁，須同時具備 `workspace:write` 與 `worker:read` | 其他所有功能 |
+| `computer:*` | 無 | 所有功能 |
 | `git:*`、`tunnel:open`、`worker:exec`、`worker:setup` | 無 | 所有功能 |
 | `admin:*` | 所有功能，但不包括建立帳號等 [6 項操作](/docs/security/authentication/#elevation-on-the-command-line)。使用者必須是管理員，且大多數呼叫需要 [step-up（額外身分驗證）](/docs/reference/oauth-api/#step-up)。 | |
 

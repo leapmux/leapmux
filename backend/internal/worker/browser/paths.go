@@ -14,8 +14,6 @@ import (
 type TabDirKind string
 
 const (
-	// TabDirRecordings holds a tab's recordings.
-	TabDirRecordings TabDirKind = "recordings"
 	// TabDirDownloads holds the files that a tab's pages downloaded.
 	TabDirDownloads TabDirKind = "downloads"
 	// TabDirUploads holds the Worker's copies of the files that a tab's pages
@@ -28,7 +26,7 @@ const (
 
 // TabDirKinds are every kind of per-tab directory, for a close and for the
 // manager's start sweep, which remove them all.
-var TabDirKinds = []TabDirKind{TabDirRecordings, TabDirDownloads, TabDirUploads, TabDirDocuments}
+var TabDirKinds = []TabDirKind{TabDirDownloads, TabDirUploads, TabDirDocuments}
 
 // ProfileDir gives a persistent profile its own directory outside the tab sweeper.
 func ProfileDir(dataDir, profileID string) (string, error) {
@@ -44,7 +42,7 @@ func ProfileDir(dataDir, profileID string) (string, error) {
 // path outside its directory.
 func TabDir(dataDir string, kind TabDirKind, tabID string) (string, error) {
 	switch kind {
-	case TabDirRecordings, TabDirDownloads, TabDirUploads, TabDirDocuments:
+	case TabDirDownloads, TabDirUploads, TabDirDocuments:
 	default:
 		return "", fmt.Errorf("%q is not a kind of browser tab directory", kind)
 	}
@@ -54,7 +52,7 @@ func TabDir(dataDir string, kind TabDirKind, tabID string) (string, error) {
 	return filepath.Join(dataDir, "browser", string(kind), tabID), nil
 }
 
-// ChildDir joins an id that the Worker generated (a recording, a download, a
+// ChildDir joins an id that the Worker generated (a download, a
 // file chooser, an upload) under parent, with TabDir's rule.
 func ChildDir(parent, id string) (string, error) {
 	if !tabcreation.ValidTabID(id) {

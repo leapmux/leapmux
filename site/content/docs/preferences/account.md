@@ -146,6 +146,8 @@ When a program asks for access, your Hub shows this page in the browser. Check t
 | `automation:write` | Create and change [Automations](/docs/automations/) that start agents and run commands later, also when the app is not connected. It includes `automation:read` and `worker:exec`. |
 | `file:write` | Create and replace files. It includes `file:read`. |
 | `browser:write` | Act in your browser tabs, and take control of them. |
+| `computer:write` | Click, type, and control applications on Workers that opted in to [Computer Use](/docs/workspace/computer/). |
+| `computer:admin` | Change Computer Use settings within the local opt-in limit of each Worker. |
 | `tunnel:open` | Reach any service in the network of your machine. |
 
 An app with `account:write` can change your profile and your account settings. It can also change your password, but only when you confirm this in the browser. See [What an app can never do](/docs/security/authentication/#what-an-app-can-never-do).

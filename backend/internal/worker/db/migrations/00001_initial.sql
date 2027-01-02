@@ -965,7 +965,7 @@ CREATE TABLE worker_tab_payloads (
     -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE,
     -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER, 8 = USAGE, 9 = ARTIFACT_GROUP,
     -- 10 = SIDE_CHATS, 11 = MEMORY, 12 = AUTOMATION, 13 = PREVIOUS_ATTEMPT,
-    -- 14 = OVERVIEW, 15 = SEARCH.
+    -- 14 = OVERVIEW, 15 = SEARCH, 16 = COMPUTER.
     -- TestWorkerTabPayloadTypesMatchThePayloadKinds pins the set to the kinds
     -- of TabPayload's oneof. Stored rather than derived from the payload so
     -- tab_locations can project it without decoding a blob, and so a row whose
@@ -978,7 +978,7 @@ CREATE TABLE worker_tab_payloads (
     -- newOwnedTabKey and bootstrap's payload-tab filter -- have no default
     -- case, so an out-of-range row would be keyed against nothing in the hub's
     -- tab list and reaped as an orphan.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 15),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 16),
     -- The serialized leapmux.v1.TabPayload. Opaque here on purpose: the shared
     -- columns beside it are exactly what shared code reads, and the kind-
     -- specific half belongs to the kind. Adding a payload kind is a proto
@@ -1099,13 +1099,27 @@ CREATE TABLE artifact_snapshots (
 CREATE TABLE artifact_snapshot_provenance (
     snapshot_id TEXT PRIMARY KEY REFERENCES artifact_snapshots(id) ON DELETE CASCADE,
     -- ArtifactBrowserCaptureKind ordinal; guarded by enum_column_numbering_test.go.
-    capture_kind INTEGER NOT NULL CHECK (typeof(capture_kind) = 'integer') CHECK (capture_kind BETWEEN 1 AND 6),
+    capture_kind INTEGER NOT NULL CHECK (typeof(capture_kind) = 'integer') CHECK (capture_kind BETWEEN 1 AND 7),
     browser_tab_id TEXT NOT NULL DEFAULT '' CHECK (length(browser_tab_id) <= 128),
     page_id TEXT NOT NULL DEFAULT '' CHECK (length(page_id) <= 64),
     sanitized_url TEXT NOT NULL DEFAULT '' CHECK (length(sanitized_url) <= 2048),
     page_title TEXT NOT NULL DEFAULT '' CHECK (length(page_title) <= 256),
     viewport_width INTEGER NOT NULL DEFAULT 0 CHECK (typeof(viewport_width) = 'integer') CHECK (viewport_width >= 0),
     viewport_height INTEGER NOT NULL DEFAULT 0 CHECK (typeof(viewport_height) = 'integer') CHECK (viewport_height >= 0),
+    element_label TEXT NOT NULL DEFAULT '' CHECK (length(element_label) <= 256),
+    captured_at_unix_ms INTEGER NOT NULL DEFAULT 0 CHECK (typeof(captured_at_unix_ms) = 'integer') CHECK (captured_at_unix_ms >= 0),
+    image_width INTEGER NOT NULL DEFAULT 0 CHECK (typeof(image_width) = 'integer') CHECK (image_width >= 0),
+    image_height INTEGER NOT NULL DEFAULT 0 CHECK (typeof(image_height) = 'integer') CHECK (image_height >= 0)
+);
+
+CREATE TABLE artifact_snapshot_computer_provenance (
+    snapshot_id TEXT PRIMARY KEY REFERENCES artifact_snapshots(id) ON DELETE CASCADE,
+    -- ArtifactComputerCaptureKind ordinal; guarded by enum_column_numbering_test.go.
+    capture_kind INTEGER NOT NULL CHECK (typeof(capture_kind) = 'integer') CHECK (capture_kind BETWEEN 1 AND 4),
+    computer_tab_id TEXT NOT NULL DEFAULT '' CHECK (length(computer_tab_id) <= 128),
+    display_id TEXT NOT NULL DEFAULT '' CHECK (length(display_id) <= 64),
+    app_name TEXT NOT NULL DEFAULT '' CHECK (length(app_name) <= 128),
+    window_title TEXT NOT NULL DEFAULT '' CHECK (length(window_title) <= 256),
     element_label TEXT NOT NULL DEFAULT '' CHECK (length(element_label) <= 256),
     captured_at_unix_ms INTEGER NOT NULL DEFAULT 0 CHECK (typeof(captured_at_unix_ms) = 'integer') CHECK (captured_at_unix_ms >= 0),
     image_width INTEGER NOT NULL DEFAULT 0 CHECK (typeof(image_width) = 'integer') CHECK (image_width >= 0),
@@ -1268,11 +1282,12 @@ CREATE INDEX idx_worker_tab_payloads_working_dir ON worker_tab_payloads(working_
 -- Covers ListWorkerTabPayloadsByUserAndType (WHERE user_id = ? AND tab_type = ?
 -- ORDER BY created_at DESC, rowid DESC) via a backward index scan with no temp sort.
 CREATE INDEX idx_worker_tab_payloads_user_type_created_at ON worker_tab_payloads(user_id, tab_type, created_at);
--- Browser sessions and their directories use the tab ID across Worker owners.
+-- Browser and Computer sessions and their directories use the tab ID across Worker owners.
 -- Distinct IDs that share a directory on a case-insensitive volume must fail.
 -- Other payload kinds use NULL, which a unique index allows in multiple rows.
--- TestBrowserTabIDIndexesUseTheBrowserOrdinal pins the literal below.
+-- TestPayloadTabIDIndexesUseTheirTabTypeOrdinals pins the literals below.
 CREATE UNIQUE INDEX idx_worker_tab_payloads_browser_id ON worker_tab_payloads(CASE WHEN tab_type = 7 THEN lower(tab_id) END);
+CREATE UNIQUE INDEX idx_worker_tab_payloads_computer_id ON worker_tab_payloads(CASE WHEN tab_type = 16 THEN lower(tab_id) END);
 
 -- Provider-neutral to-do rows. Populated incrementally by the worker
 -- output handler in response to Claude TodoWrite/Task*, Codex
@@ -1414,7 +1429,7 @@ CREATE TABLE tab_creations (
     worker_id TEXT NOT NULL CHECK (worker_id <> ''),
     tab_id TEXT NOT NULL,
     -- TabType ordinal. TestTabCreationEnumColumnsMatchProto pins the range.
-    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 15),
+    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 16),
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
     request_payload BLOB NOT NULL,
     publication_payload BLOB NOT NULL,
@@ -1467,9 +1482,10 @@ CREATE TABLE tab_creations (
 CREATE INDEX idx_tab_creations_pending ON tab_creations(worker_id, state);
 CREATE INDEX idx_tab_creations_resource ON tab_creations(tab_id, tab_type);
 CREATE INDEX idx_tab_creations_teardown_pending ON tab_creations(worker_id, user_id, created_at, tab_id) WHERE teardown_pending = 1;
--- Keep the browser ID claim after the payload is retired.
--- TestBrowserTabIDIndexesUseTheBrowserOrdinal pins the literal below.
+-- Keep the claim of a Browser or Computer ID after the payload is retired.
+-- TestPayloadTabIDIndexesUseTheirTabTypeOrdinals pins the literals below.
 CREATE UNIQUE INDEX idx_tab_creations_browser_id ON tab_creations(CASE WHEN tab_type = 7 THEN lower(tab_id) END);
+CREATE UNIQUE INDEX idx_tab_creations_computer_id ON tab_creations(CASE WHEN tab_type = 16 THEN lower(tab_id) END);
 
 -- One journal per Worker database. The append transaction maintains the counters.
 CREATE TABLE semantic_event_journal (
@@ -2407,6 +2423,34 @@ BEGIN
 END;
 -- +goose StatementEnd
 
+-- Singleton Computer Use policy and local opt-in ceiling for this Worker.
+-- local_opt_in_ceiling and policy_mode store ComputerPolicyMode ordinals (1..3; pinned in enum_column_numbering_test.go).
+CREATE TABLE computer_policy (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    local_opt_in_ceiling INTEGER NOT NULL CHECK (typeof(local_opt_in_ceiling) = 'integer') CHECK (local_opt_in_ceiling BETWEEN 1 AND 3) DEFAULT 1,
+    policy_mode INTEGER NOT NULL CHECK (typeof(policy_mode) = 'integer') CHECK (policy_mode BETWEEN 1 AND 3) DEFAULT 1,
+    panic_hotkey TEXT NOT NULL DEFAULT 'Ctrl+Alt+Escape',
+    allow_openh264_download INTEGER NOT NULL CHECK (typeof(allow_openh264_download) = 'integer') CHECK (allow_openh264_download IN (0, 1)) DEFAULT 1,
+    wayland_restore_token TEXT NOT NULL DEFAULT '',
+    updated_at DATETIME NOT NULL
+);
+
+-- Redacted Computer Use audit trail. Never stores raw typed text, secrets, or clipboard contents.
+-- actor_kind stores ComputerAuditActorKind (1..4); event_kind stores ComputerAuditEventKind (1..9). enum_column_numbering_test.go pins both ranges.
+-- tab_id is empty for an event that concerns no tab, such as a change of the policy.
+CREATE TABLE computer_audit_log (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    occurred_unix_ms INTEGER NOT NULL,
+    tab_id TEXT NOT NULL DEFAULT '' CHECK (length(tab_id) <= 128),
+    actor_kind INTEGER NOT NULL CHECK (typeof(actor_kind) = 'integer') CHECK (actor_kind BETWEEN 1 AND 4),
+    actor_id TEXT NOT NULL DEFAULT '',
+    event_kind INTEGER NOT NULL CHECK (typeof(event_kind) = 'integer') CHECK (event_kind BETWEEN 1 AND 9),
+    surface_app TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    session_generation INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_computer_audit_log_occurred ON computer_audit_log(occurred_unix_ms);
+
 -- +goose Down
 DROP TRIGGER IF EXISTS trg_search_dirty_terminals_delete;
 DROP TRIGGER IF EXISTS trg_search_dirty_terminals_update;
@@ -2425,6 +2469,8 @@ DROP TRIGGER IF EXISTS trg_search_dirty_messages_delete;
 DROP TRIGGER IF EXISTS trg_search_dirty_messages_update;
 DROP TRIGGER IF EXISTS trg_search_dirty_messages_insert;
 DROP TABLE IF EXISTS search_dirty;
+DROP TABLE IF EXISTS computer_audit_log;
+DROP TABLE IF EXISTS computer_policy;
 DROP TABLE IF EXISTS messaging_sent_cards;
 DROP TABLE IF EXISTS messaging_action_tokens;
 DROP TABLE IF EXISTS web_push_subscriptions;
@@ -2470,6 +2516,7 @@ DROP TABLE IF EXISTS artifact_revision_links;
 DROP TRIGGER IF EXISTS trg_artifact_revisions_after_update_created_at;
 DROP TRIGGER IF EXISTS trg_artifact_revisions_after_insert;
 DROP TABLE IF EXISTS artifact_revisions;
+DROP TABLE IF EXISTS artifact_snapshot_computer_provenance;
 DROP TABLE IF EXISTS artifact_snapshot_provenance;
 DROP TABLE IF EXISTS artifact_snapshots;
 DROP TABLE IF EXISTS artifact_families;

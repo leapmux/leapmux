@@ -28,7 +28,7 @@ import type { TabView } from '~/stores/tabView'
 import type { UsageStore } from '~/stores/usage.store'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import type { WorkerStreamDiagnostic, WorkerStreamStatusStore } from '~/stores/workerStreamStatus.store'
-import { batch, createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { dismissNotificationToast } from '~/components/common/Toast'
@@ -67,6 +67,8 @@ type ChatStoreLike = ReturnType<typeof createChatStore>
 type AgentSessionStoreLike = ReturnType<typeof createAgentSessionStore>
 
 const MAX_RETIRED_TAB_IDS = 2048
+/** How long an opening waits for a tab or a workspace that this client does not hold yet. */
+const OPENING_LIMIT_MS = 5_000
 
 function settledActivityState(level: { publishedActivityState: AgentActivityState, lastSettleCause: AgentSettleCause }): AgentActivityState {
   if (level.publishedActivityState === AgentActivityState.WAITING_FOR_USER)
@@ -298,25 +300,55 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   let prevTabs: LayoutState['tabs'] | undefined
   let prevOwnerTenant: string | undefined
   const retiredTabIds = new Set<string>()
-  /** The number of the newest reveal command or opened notification, over every Worker. */
-  let lastOpening = 0
+  /** Ends the wait of the newest reveal command or opened notification, over every Worker. */
+  let stopOpening: (() => void) | undefined
 
   /**
-   * Open a tab or a workspace that this client holds. `open` answers whether it does. A workspace
-   * of the archive arrives only when the client asks for it, so `load` does that first. A later
-   * opening wins over one that still loads.
+   * Open a tab or a workspace that this client holds. `find` returns it. A command can beat the
+   * CRDT operation that adds its tab, so the opening waits for a short time. A workspace of the
+   * archive arrives only when the client asks for it, so `load` does that, and the time counts
+   * from its end. A later opening wins over one that still waits.
    */
-  function openOrLoad(isCurrent: () => boolean, open: () => boolean, load: () => Promise<void> | undefined) {
-    const opening = ++lastOpening
-    if (open())
+  function openOrLoad<T>(isCurrent: () => boolean, find: () => T | undefined, open: (found: T) => void, load: () => Promise<void> | undefined) {
+    stopOpening?.()
+    const held = find()
+    if (held !== undefined) {
+      open(held)
       return
-    load()?.then(
-      () => {
-        if (isCurrent() && opening === lastOpening)
-          open()
-      },
-      (err: unknown) => log.warn('Failed to load an archived workspace to open', { err }),
-    )
+    }
+    createRoot((dispose) => {
+      stopOpening = dispose
+      let ended = false
+      let limit: ReturnType<typeof setTimeout> | undefined
+      onCleanup(() => {
+        ended = true
+        clearTimeout(limit)
+      })
+      createEffect(() => {
+        if (!isCurrent()) {
+          dispose()
+          return
+        }
+        if (find() === undefined)
+          return
+        // Open it outside of this effect. The shell sets the cause of the history entry only during
+        // the call, and Solid delays the effect of the history until this one ends.
+        queueMicrotask(() => {
+          if (ended)
+            return
+          dispose()
+          const arrived = find()
+          if (isCurrent() && arrived !== undefined)
+            open(arrived)
+        })
+      })
+      void Promise.resolve(load())
+        .catch((err: unknown) => log.warn('Failed to load an archived workspace to open', { err }))
+        .then(() => {
+          if (!ended)
+            limit = setTimeout(dispose, OPENING_LIMIT_MS)
+        })
+    })
   }
 
   function publishControls(workerId: string, agentId: string, requests: readonly AgentControlRequest[]) {
@@ -439,6 +471,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   // Tear down on owner-component dispose (HMR, route teardown). Without
   // this the WebSocket streams outlive the AppShell that created them.
   onCleanup(() => {
+    stopOpening?.()
     closeAllStreams()
     clearTrackedGateways()
   })
@@ -645,12 +678,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             run: () => {
               if (!isCurrent())
                 return
-              openOrLoad(isCurrent, () => {
-                const held = opts.state()?.workspaces[target.value] !== undefined
-                if (held)
-                  opts.revealWorkspace(target.value)
-                return held
-              }, () => opts.loadArchivedWorkspace?.(target.value))
+              openOrLoad(
+                isCurrent,
+                () => opts.state()?.workspaces[target.value],
+                () => opts.revealWorkspace(target.value),
+                () => opts.loadArchivedWorkspace?.(target.value),
+              )
             },
           }
         }
@@ -671,12 +704,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           run: () => {
             if (!isCurrent())
               return
-            openOrLoad(isCurrent, () => {
-              const current = findTab()
-              if (current)
-                opts.revealTab(current)
-              return current !== undefined
-            }, () => opts.loadArchivedWorkspaceOfTab?.(tabId))
+            openOrLoad(isCurrent, findTab, opts.revealTab, () => opts.loadArchivedWorkspaceOfTab?.(tabId))
           },
         }
       }
@@ -1267,16 +1295,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           // A tab this client does not know is not an error: the command
           // reaches every window of the account, and this one may not have
           // received the tab yet.
-          openOrLoad(isCurrent, () => {
-            const tab = placedTabOnWorker(opts.view, workerId, evt.tabId)
-            if (tab) {
-              if (opts.onExternalTabReveal)
-                opts.onExternalTabReveal(tab)
-              else
-                opts.revealTab(tab)
-            }
-            return tab !== undefined
-          }, () => opts.loadArchivedWorkspaceOfTab?.(evt.tabId))
+          openOrLoad(
+            isCurrent,
+            () => placedTabOnWorker(opts.view, workerId, evt.tabId),
+            opts.onExternalTabReveal ?? opts.revealTab,
+            () => opts.loadArchivedWorkspaceOfTab?.(evt.tabId),
+          )
         },
         onTabPayloadRevoked: (evt) => {
           if (!isCurrent())

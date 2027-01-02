@@ -8,6 +8,7 @@ import { useDragDropContext } from '@thisbeyond/solid-dnd'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMobileOverlayState } from '~/components/shell/MobileLayout'
+import { PendingLaunches } from '~/components/shell/PendingLaunches'
 import { SectionDragProvider } from '~/components/shell/SectionDragContext'
 import { TabBar } from '~/components/shell/TabBar'
 import * as tabBarStyles from '~/components/shell/TabBar.css'
@@ -16,6 +17,7 @@ import { PreferencesProvider } from '~/context/PreferencesContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentActivityState, AgentProvider, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import { SetupCapabilityState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -2644,6 +2646,25 @@ it('offers frozen recovery in the mobile sheet with a hidden pending Browser lau
   expect(sheet.queryByText('Scratch')).toBeNull()
   fireEvent.click(sheet.getByRole('button', { name: 'Retry Same Launch' }))
   expect(retry).toHaveBeenCalledOnce()
+})
+
+it('states the host and the session mode of a pending Computer launch', async () => {
+  const drafts = createDraftTabStore()
+  const draft = drafts.openDraft({ tileId: 'tile-1', workspaceId: 'ws-1', mode: 'computer', workerId: 'host' })
+  drafts.edit(draft.id, { mode: ComputerSessionMode.VIRTUAL })
+  drafts.originFor(draft).onPrepared('published', TabType.COMPUTER, 'host', vi.fn(async () => false))
+  drafts.fail(draft.id, 'Connection lost', false)
+  render(() => (
+    <PendingLaunches
+      launcher={{
+        drafts,
+        workspaceBlock: () => undefined,
+        workspaceLabel: (id: string) => id,
+      } as unknown as Launcher}
+    />
+  ))
+  expect(screen.getByText('Host Worker: host')).toBeVisible()
+  expect(screen.getByText('Session mode: Virtual')).toBeVisible()
 })
 
 it('restores a surviving mobile control when closing the final draft dismisses the sheet', async () => {

@@ -40,6 +40,7 @@ describe('repositoryInputEnv', () => {
     for (const [path, content] of [
       ['site/content/page.md', 'one'],
       ['skills/a/SKILL.md', 'skill'],
+      ['computer/rust/src/session.rs', 'first limit'],
     ]) {
       mkdirSync(join(root, path, '..'), { recursive: true })
       writeFileSync(join(root, path), content)
@@ -61,6 +62,14 @@ describe('repositoryInputEnv', () => {
     writeFileSync(join(root, 'site/content/ignored.md'), 'x')
     writeFileSync(join(root, 'site/hugo.yaml'), 'x')
     expect(repositoryInputEnv(root)).toEqual(edited)
+  })
+
+  it('invalidates the Go wire test when the companion changes its picture limit', () => {
+    const root = repository()
+    const before = repositoryInputEnv(root)
+    writeFileSync(join(root, 'computer/rust/src/session.rs'), 'second limit')
+    const after = repositoryInputEnv(root)
+    expect(after.LEAPMUX_TEST_INPUT_COMPUTER).not.toBe(before.LEAPMUX_TEST_INPUT_COMPUTER)
   })
 
   it('notices a new, a renamed, and a deleted file', () => {

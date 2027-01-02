@@ -128,6 +128,9 @@ type relayWriter struct {
 // exercise budget accounting without a socket pass a park-until-cancelled
 // stub.
 //
+// endpoint identifies the class of the relay in each log record, because each class
+// draws from its own pool.
+//
 // closeShedChannel closes one channel that the queue shed, end to end. It
 // runs on a goroutine of its own, and the writer refuses the channel's frames
 // until it returns. It never runs inline: an enqueue that sheds can come
@@ -140,7 +143,7 @@ func newRelayWriter(
 	write func(context.Context, *leapmuxv1.ChannelMessage) error,
 	cancel context.CancelFunc,
 	closeShedChannel func(channelID string),
-	userID, connID string,
+	endpoint, userID, connID string,
 ) *relayWriter {
 	if write == nil {
 		panic("newRelayWriter: write is required")
@@ -162,7 +165,7 @@ func newRelayWriter(
 		Lane: func(msg *leapmuxv1.ChannelMessage) string { return msg.GetChannelId() },
 		OnLaneShed: func(channelID string, reason sendq.GiveUpReason, frames int, bytes int64) {
 			slog.Warn("channel relay shed a channel that held the most queued bytes",
-				"user_id", userID, "conn_id", connID, "channel_id", channelID,
+				"endpoint", endpoint, "user_id", userID, "conn_id", connID, "channel_id", channelID,
 				"reason", reason.Label(), "frames", frames, "bytes", bytes)
 			go func() {
 				closeShedChannel(channelID)
@@ -191,14 +194,14 @@ func newRelayWriter(
 		MaxStall:      relayMaxStall,
 		OnGiveUp: func(reason sendq.GiveUpReason, err error) {
 			slog.Warn("channel relay dropping connection",
-				"user_id", userID, "conn_id", connID,
+				"endpoint", endpoint, "user_id", userID, "conn_id", connID,
 				"reason", reason.Label(), "error", err)
 			cancel()
 		},
 		OnDiscard: func(frames int, _ int64) {
 			if frames > 0 {
 				slog.Debug("channel relay discarded queued frames",
-					"user_id", userID, "conn_id", connID, "count", frames)
+					"endpoint", endpoint, "user_id", userID, "conn_id", connID, "count", frames)
 			}
 		},
 	})

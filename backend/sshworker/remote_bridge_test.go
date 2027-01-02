@@ -179,6 +179,40 @@ func TestDetachedWorkerGetsItsOwnRegistrationLifetime(t *testing.T) {
 	}
 }
 
+func TestWorkerDataDirsFindsEachDirectoryThatRemoteDataDirPathSelects(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	persistent, ephemeral, err := WorkerDataDirs(base)
+	require.NoError(t, err, "a machine without SSH Workers is no error")
+	assert.Empty(t, persistent)
+	assert.Empty(t, ephemeral)
+
+	hubDir, err := RemoteDataDirPath(BootstrapEnvelope{RemoteDataDir: base, HubKey: "0123456789abcdef"})
+	require.NoError(t, err)
+	runDir, err := RemoteDataDirPath(BootstrapEnvelope{RemoteDataDir: base, Ephemeral: true, EphemeralRunID: "run1"})
+	require.NoError(t, err)
+	for _, dir := range []string{hubDir, runDir} {
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(hubDir), "notes"), nil, 0o600))
+	persistent, ephemeral, err = WorkerDataDirs(base)
+	require.NoError(t, err)
+	assert.Equal(t, []string{hubDir}, persistent)
+	assert.Equal(t, []string{runDir}, ephemeral)
+}
+
+func TestWorkerDataDirsReportsADirectoryThatItCannotRead(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{persistentWorkersDir, ephemeralWorkersDir} {
+		base := t.TempDir()
+		// A file is no directory, so reading its entries fails on each system.
+		path := filepath.Join(base, name)
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		_, _, err := WorkerDataDirs(base)
+		require.ErrorContains(t, err, path)
+	}
+}
+
 func TestRemoteBridgeLifecycle(t *testing.T) {
 	t.Run("BridgeSocketPath reserves +9-byte suffix inside (Max-9, Max] and falls back to /tmp", func(t *testing.T) {
 		hubKey := "0123456789abcdef"

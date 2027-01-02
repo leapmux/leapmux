@@ -210,6 +210,10 @@ describe('LocalWorkerSettingRow', () => {
     render(() => <LocalWorkerSettingRow />)
 
     expect(await screen.findByTestId('local-worker-fda-notice')).toHaveTextContent('macOS Full Disk Access not granted')
+    expect(screen.getByRole('link', { name: 'Full Disk Access instructions' })).toHaveAttribute(
+      'href',
+      'https://leapmux.dev/docs/troubleshooting/desktop-app/#the-start-screen-asks-for-full-disk-access-macos',
+    )
     fireEvent.click(screen.getByTestId('local-worker-open-fda'))
     expect(mockOpenFda).toHaveBeenCalledOnce()
 

@@ -15,13 +15,13 @@ To close, reopen, or move a tab that is open, see [Tabs](/docs/workspace/tabs/).
 Double-click an empty part of the tab bar to open the launcher.
 {{< /tip-of-the-day >}}
 
-1. In the tab bar of a tile, click **New Agent**, **New Terminal**, or **New Browser**. The **launcher** opens in the tile. The launcher is the form that starts a tab.
+1. In the tab bar of a tile, click **New Agent**, **New Terminal**, **New Browser**, or **New Computer**. The **launcher** opens in the tile. The launcher is the form that starts a tab.
 2. Fill in the form.
 3. Click the button of the form, for example **Open Terminal**. The new tab replaces the form.
 
 In the manual order, a new tab follows the tab you opened it from when both are unpinned and belong to the same list. Otherwise it goes last in its list. An [automatic sort](/docs/workspace/workspaces/#arrange-the-rows) can put it elsewhere.
 
-A narrow tile and a phone have one **+** button in place of the three buttons. Click it, and choose **Agent**, **Terminal**, or **Browser** in the launcher.
+A narrow tile and a phone have one **+** button in place of the four buttons. Click it, and choose **Agent**, **Terminal**, **Browser**, or **Computer** in the launcher.
 
 {{< screenshot src="tab-bar-more-menu" alt="Narrow tile with one + button and an open menu that lists agents, terminals with three shells, Browser, Side Chats, Reopen Closed Tab, and two Advanced options" caption="A narrow tile with the + button and the open arrow menu." >}}
 

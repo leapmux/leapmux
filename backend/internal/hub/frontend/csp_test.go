@@ -216,6 +216,7 @@ func TestPolicy(t *testing.T) {
 		"the embedded frontend must yield a policy; an empty one means the derivation failed and the app ships undefended")
 	assert.False(t, p.ReportOnly, "the shipped policy is enforced, not advisory")
 	assert.Equal(t, "Content-Security-Policy", p.Header())
+	assert.Equal(t, "'self' blob:", directive(t, p.CSP, "media-src"))
 
 	t.Run("authorizes the app's own scripts and nothing inline", func(t *testing.T) {
 		scriptSrc := directive(t, p.CSP, "script-src")

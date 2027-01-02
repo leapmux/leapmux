@@ -3,6 +3,7 @@ import { createRoot } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 import * as storage from '~/lib/browserStorage'
 import * as storageDb from '~/lib/browserStorageDb'
 import {
@@ -79,6 +80,16 @@ function makeAllVariantItems(workspaceId: string): ClosedTabItem[] {
       tileId: 'tile-1',
     },
     {
+      kind: 'computer',
+      originalTabId: 'c-1',
+      label: 'Computer',
+      workerId: 'w-1',
+      mode: ComputerSessionMode.VIRTUAL,
+      displayId: 'display-2',
+      parentTabId: 'p-1',
+      tileId: 'tile-1',
+    },
+    {
       kind: 'file',
       originalTabId: 'f-1',
       label: 'README.md',
@@ -130,6 +141,22 @@ function makeAllVariantItems(workspaceId: string): ClosedTabItem[] {
       workingDir: '/repo',
       tileId: 'tile-1',
     },
+    {
+      kind: 'sideChats',
+      originalTabId: 'side-chats-1',
+      label: 'Side Chats',
+      workerId: 'w-1',
+      workingDir: '/repo',
+      tileId: 'tile-1',
+    },
+    {
+      kind: 'usage',
+      originalTabId: 'usage-1',
+      label: 'Usage',
+      workerId: 'w-1',
+      workingDir: '/repo',
+      tileId: 'tile-1',
+    },
   ]
 }
 
@@ -146,7 +173,7 @@ describe('closedTabs.persistence', () => {
     await storage.resetBrowserStorageForTests()
   })
 
-  it('round-trips all ten ClosedTabItem variants across multiple workspaces', () => {
+  it('round-trips every ClosedTabItem variant across multiple workspaces', () => {
     const store = createClosedTabStore()
     const ws1Items = makeAllVariantItems('ws-1')
     store.push({
@@ -180,7 +207,7 @@ describe('closedTabs.persistence', () => {
 
     expect(Object.keys(restored).sort()).toEqual(['ws-1', 'ws-2'])
     expect(restored['ws-1']).toHaveLength(1)
-    expect(restored['ws-1']![0]!.items).toHaveLength(10)
+    expect(restored['ws-1']![0]!.items).toHaveLength(ws1Items.length)
     const restoredDraft = restored['ws-1']![0]!.items[0]!
     expect(restoredDraft.kind).toBe('draft')
     if (restoredDraft.kind === 'draft')
@@ -203,6 +230,26 @@ describe('closedTabs.persistence', () => {
     })
     expect(restored['ws-1']![0]!.items).toStrictEqual([
       { kind: 'file', originalTabId: 'f-1', label: 'a.ts', workerId: 'w-1', workingDir: '/repo', filePath: '/repo/a.ts' },
+    ])
+  })
+
+  it.each([undefined, ComputerSessionMode.UNSPECIFIED, 99, 'virtual'])('restores a Computer tab without its mode when the stored mode is %j', (mode) => {
+    const restored = deserializeClosedTabs({
+      byWorkspace: {
+        'ws-1': [{
+          id: 'e-1',
+          workspaceId: 'ws-1',
+          closedAt: 1,
+          label: 'Computer',
+          items: [
+            { kind: 'computer', originalTabId: 'c-1', workerId: 'w-1', mode },
+            { kind: 'computer', originalTabId: 'c-2', workerId: '', mode },
+          ],
+        }],
+      },
+    })
+    expect(restored['ws-1']![0]!.items).toStrictEqual([
+      { kind: 'computer', originalTabId: 'c-1', label: 'Computer', workerId: 'w-1' },
     ])
   })
 

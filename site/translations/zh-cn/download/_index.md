@@ -4,12 +4,12 @@ description: "下载适用于 macOS、Windows 或 Linux 的 LeapMux Desktop，�
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
+source_blob: 6ffc0b31fc077c673e4837e19825ae884882a39f
 ---
 
 ## 使用压缩包安装 {#install-from-an-archive}
 
-每个压缩包包含适用于一种系统的 `leapmux` 命令。请在 Windows 上使用压缩包，或者在无法使用安装脚本时使用。从上方的列表中下载适用于您的系统的文件。在以下命令中，将 `<version>`、`<os>` 和 `<arch>` 替换为文件名中的相应部分。
+每个压缩包包含适用于一种系统的 `leapmux` 命令。适用于 Linux 和 Windows 的压缩包还包含电脑标签页所需的 `leapmux-computer-use`。请将这两个程序放在同一个文件夹中。请在 Windows 上使用压缩包，或者在无法使用安装脚本时使用。从上方的列表中下载适用于您的系统的文件。在以下命令中，将 `<version>`、`<os>` 和 `<arch>` 替换为文件名中的相应部分。
 
 {{< tabs >}}
 {{< tab name="macOS 和 Linux" selected=true >}}

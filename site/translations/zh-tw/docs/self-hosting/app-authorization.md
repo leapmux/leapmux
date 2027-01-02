@@ -3,7 +3,7 @@ title: "應用程式授權"
 description: "註冊會向使用者要求 LeapMux Hub 存取權的程式、選擇該程式可以要求的權限、為其擔保，並在不再信任時將其淘汰。"
 type: docs
 weight: 10
-source_blob: 7de6a76f5d689bb3afe079594b7d54c37238f9eb
+source_blob: d44b1225168391e90b76bedfef26a345caee0c56
 ---
 
 本頁說明管理員如何為 Hub 上的所有人註冊應用程式、如何限制應用程式，以及如何終止應用程式的存取權。應用程式是在使用者允許後，使用該使用者帳號的程式。`leapmux` 命令與 LeapMux Desktop 也以這種方式運作。
@@ -83,13 +83,16 @@ leapmux admin app register "Release board" \
 | `tunnel:open` | Open network connections from inside your private network to any address it can reach.（從您的私人網路內部建立網路連線，連往該網路可存取的任何位址。） | `worker:read` |
 | `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests.（查看您瀏覽器分頁中的頁面，包括文字、螢幕擷取畫面、主控台訊息與網路請求。） | `worker:read` |
 | `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them.（取得您瀏覽器分頁的控制權，並在其中開啟頁面、點擊、輸入文字、上傳檔案與執行指令碼。） | `browser:read` |
+| `computer:read` | See your desktop screens, window and accessibility metadata, recordings, and Computer Use audit logs on opted-in Workers.（查看已選擇啟用的 Worker 上的桌面畫面、視窗與輔助使用中繼資料、錄影，以及 Computer Use 稽核記錄。） | `worker:read` |
+| `computer:write` | Click and type, start programs, and control applications on opted-in Workers.（在已選擇啟用的 Worker 上點擊、輸入文字、啟動程式，並控制應用程式。） | `computer:read` |
+| `computer:admin` | Change Computer Use policy settings, such as mode restrictions and the stop shortcut, within your local opt-in limit.（在您本機選擇啟用的限制內，變更 Computer Use 原則設定，例如模式限制與停止快速鍵。） | `computer:write` |
 | `admin:read` | Read this hub's administration: every account, setting, worker and credential.（讀取此 Hub 的管理資料：所有帳號、設定、Worker 與認證資訊。） | |
 | `admin:users` | Administer every account on this hub, including resetting passwords.（管理此 Hub 上的所有帳號，包括重設密碼。） | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers.（變更此 Hub 的設定，包括安全性原則與登入提供者。） | `admin:read` |
 | `admin:workers` | Administer every worker on this hub.（管理此 Hub 上的所有 Worker。） | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations.（註冊、編輯、擔保、淘汰與刪除此 Hub 的應用程式註冊。） | `admin:read` |
 
-`worker:exec`、`terminal:write`、`agent:write`、`automation:write`、`file:write`、`browser:write` 與 `worker:setup` 可讓應用程式以 Worker 帳號所擁有的權限在機器上執行操作。`file:write` 也是其中之一，因為應用程式可以寫入您的 shell 會執行的檔案。`automation:write` 在應用程式中斷連線後仍可啟動代理程式並執行命令。如果應用程式只需要執行命令，請選擇 `worker:exec`，因為此權限不會提供終端機的存取權。`memory:write` 本身不會執行任何內容，但您的代理程式會遵循這類應用程式所撰寫的指示。
+`worker:exec`、`terminal:write`、`agent:write`、`automation:write`、`file:write`、`browser:write`、`computer:write`、`computer:admin` 與 `worker:setup` 可讓應用程式以 Worker 帳號所擁有的權限在機器上執行操作。`file:write` 也是其中之一，因為應用程式可以寫入您的 shell 會執行的檔案。`automation:write` 在應用程式中斷連線後仍可啟動代理程式並執行命令。`computer:read`、`computer:write` 與 `computer:admin` 絕不包含在預設權限集中，且必須在 Worker 機器上於本機明確選擇啟用。如果應用程式只需要執行命令，請選擇 `worker:exec`，因為此權限不會提供終端機的存取權。`memory:write` 本身不會執行任何內容，但您的代理程式會遵循這類應用程式所撰寫的指示。
 
 [瀏覽器分頁](/docs/cli/agent-browser/)中的兩種操作需要第二個權限：上傳 Worker 的檔案需要 `file:read`，使用其他 Worker 的網路則需要 `tunnel:open`。
 

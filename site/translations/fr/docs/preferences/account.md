@@ -3,7 +3,7 @@ title: "Compte et applications connectées"
 description: "Connectez-vous à LeapMux, ajoutez une clé d’accès, changez de mot de passe ou d’adresse e-mail, récupérez un compte et contrôlez l’accès des applications."
 type: docs
 weight: 3
-source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
+source_blob: 19cfcc20e5358b8b34166ac7357fdad7e74dd366
 ---
 
 Cette page explique comment vous connecter, comment protéger et récupérer votre compte, et comment contrôler les applications qui peuvent l’utiliser.
@@ -131,6 +131,8 @@ Lorsqu’un programme demande l’accès, votre Hub affiche cette page dans le n
 | `automation:write` | Créer et modifier des [automatisations](/docs/automations/) qui démarrent des agents et exécutent des commandes ultérieurement, même lorsque l’application n’est pas connectée. Cette autorisation inclut `automation:read` et `worker:exec`. |
 | `file:write` | Créer et remplacer des fichiers. Cette autorisation inclut `file:read`. |
 | `browser:write` | Agir dans vos onglets de navigateur et en prendre le contrôle. |
+| `computer:write` | Cliquer, saisir du texte et contrôler des applications sur les Workers ayant activé [Computer Use](/docs/workspace/computer/). |
+| `computer:admin` | Modifier les paramètres de Computer Use dans la limite de l’activation locale de chaque Worker. |
 | `tunnel:open` | Accéder à n’importe quel service du réseau de votre machine. |
 
 Une application dotée de l’autorisation `account:write` peut modifier votre profil et les paramètres de votre compte. Elle peut aussi changer votre mot de passe, mais uniquement lorsque vous confirmez cette action dans le navigateur. Consultez la section [Ce qu’une application ne peut jamais faire](/docs/security/authentication/#what-an-app-can-never-do).

@@ -578,7 +578,7 @@ func TestWorkerBrowserCheckReportsABrowserThatCannotStart(t *testing.T) {
 	absent := filepath.Join(t.TempDir(), "absent")
 	o = runBrowserCLI(t, t.TempDir(), "check", "--exe", absent)
 	assert.Equal(t, cli.ExitUnavailable, o.code)
-	assert.Contains(t, o.stderr, "The browser executable "+absent+" does not exist")
+	assert.Contains(t, o.stderr, "The browser executable `"+absent+"` does not exist")
 }
 
 func TestWorkerBrowserCheckDownloadsNothing(t *testing.T) {
@@ -592,13 +592,18 @@ func TestWorkerBrowserCheckDownloadsNothing(t *testing.T) {
 	o := runBrowserCLI(t, dataDir, "check")
 	assert.Equal(t, cli.ExitNotFound, o.code)
 	assert.Contains(t, o.stderr, "no browser is installed yet")
-	assert.Contains(t, o.stderr, "leapmux daemon worker browser install")
+	if runtime.GOOS == "linux" {
+		assert.Contains(t, o.stderr, browser.SetupCommand)
+	} else {
+		assert.Contains(t, o.stderr, "leapmux daemon worker browser install")
+	}
 	assert.NoDirExists(t, browser.DefaultChromeDir(), "the check downloads nothing")
 
 	t.Setenv("LEAPMUX_WORKER_BROWSER_DOWNLOAD", "false")
 	o = runBrowserCLI(t, dataDir, "check")
 	assert.Equal(t, cli.ExitUnavailable, o.code)
-	assert.Contains(t, o.stderr, "--browser-download=false", "the message is the one that a browser tab shows")
+	assert.Contains(t, o.stderr, "`--browser-download=false`")
+	assert.Contains(t, o.stderr, "`leapmux daemon worker browser install`")
 }
 
 func TestWorkerBrowserCheckFailsWhenTheBrowserMakesAnExtraConnection(t *testing.T) {

@@ -3,7 +3,7 @@ title: "Autorização de aplicativos"
 description: "Registre um programa que solicita às pessoas acesso ao seu Hub do LeapMux, escolha o que ele pode pedir, avalize-o e descontinue-o ao deixar de confiar nele."
 type: docs
 weight: 10
-source_blob: 7de6a76f5d689bb3afe079594b7d54c37238f9eb
+source_blob: d44b1225168391e90b76bedfef26a345caee0c56
 ---
 
 Esta página mostra a um administrador como registrar um aplicativo para todas as pessoas do Hub, como limitá-lo e como encerrar o registro dele. Um aplicativo é um programa que usa a conta de uma pessoa depois que ela permite. O comando `leapmux` e o LeapMux Desktop também funcionam assim.
@@ -83,13 +83,16 @@ Esta tabela mostra o texto que uma pessoa lê quando o aplicativo solicita acess
 | `tunnel:open` | Open network connections from inside your private network to any address it can reach. (Abrir conexões de rede de dentro da sua rede privada para qualquer endereço que ela alcance.) | `worker:read` |
 | `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests. (Ver as páginas nas suas abas de navegador, inclusive texto, capturas de tela, mensagens do console e solicitações de rede.) | `worker:read` |
 | `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them. (Assumir o controle das suas abas de navegador, abrir páginas, clicar, digitar, enviar arquivos e rodar scripts nelas.) | `browser:read` |
+| `computer:read` | See your desktop screens, window and accessibility metadata, recordings, and Computer Use audit logs on opted-in Workers. (Ver as telas da sua área de trabalho, metadados de janelas e acessibilidade, gravações e logs de auditoria do Computer Use em Workers com o recurso ativado.) | `worker:read` |
+| `computer:write` | Click and type, start programs, and control applications on opted-in Workers. (Clicar, digitar, iniciar programas e controlar aplicativos em Workers com o recurso ativado.) | `computer:read` |
+| `computer:admin` | Change Computer Use policy settings, such as mode restrictions and the stop shortcut, within your local opt-in limit. (Alterar configurações de política do Computer Use, como restrições de modo e o atalho de parada, dentro do seu limite de ativação local.) | `computer:write` |
 | `admin:read` | Read this hub's administration: every account, setting, worker and credential. (Ler os dados de administração deste Hub: todas as contas, configurações, Workers e credenciais.) | |
 | `admin:users` | Administer every account on this hub, including resetting passwords. (Administrar todas as contas deste Hub, inclusive redefinir senhas.) | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers. (Alterar as configurações deste Hub, inclusive a política de segurança e os provedores de login dele.) | `admin:read` |
 | `admin:workers` | Administer every worker on this hub. (Administrar todos os Workers deste Hub.) | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. (Registrar, editar, avalizar, descontinuar e excluir os registros de aplicativos do Hub.) | `admin:read` |
 
-`worker:exec`, `terminal:write`, `agent:write`, `automation:write`, `file:write`, `browser:write` e `worker:setup` permitem que um aplicativo atue em uma máquina com os direitos da conta do Worker. `file:write` é uma dessas permissões porque um aplicativo pode gravar um arquivo que o seu shell roda. `automation:write` também pode iniciar agentes e rodar comandos depois que o aplicativo se desconecta. Para um aplicativo que só roda comandos, escolha `worker:exec`, porque essa permissão não dá acesso aos terminais. `memory:write` por si só não roda nada, mas os seus agentes seguem as instruções que um aplicativo com essa permissão escreve.
+`worker:exec`, `terminal:write`, `agent:write`, `automation:write`, `file:write`, `browser:write`, `computer:write`, `computer:admin` e `worker:setup` permitem que um aplicativo atue em uma máquina com os direitos da conta do Worker. `file:write` é uma dessas permissões porque um aplicativo pode gravar um arquivo que o seu shell roda. `automation:write` também pode iniciar agentes e rodar comandos depois que o aplicativo se desconecta. `computer:read`, `computer:write` e `computer:admin` nunca fazem parte do conjunto padrão de permissões e exigem ativação local explícita na máquina do Worker. Para um aplicativo que só roda comandos, escolha `worker:exec`, porque essa permissão não dá acesso aos terminais. `memory:write` por si só não roda nada, mas os seus agentes seguem as instruções que um aplicativo com essa permissão escreve.
 
 Duas ações em uma [aba de navegador](/docs/cli/agent-browser/) exigem uma segunda permissão: `file:read` para enviar um arquivo do Worker e `tunnel:open` para usar a rede de outro Worker.
 

@@ -568,7 +568,7 @@ func (s *Session) claimKeepAliveSyncLocked() bool {
 // updateKeepAlive starts and stops the pages' keep-alive screencasts. castMu
 // serializes it with the viewers' screencast, so a page never has two.
 func (s *Session) updateKeepAlive() {
-	s.castMu.Lock()
+	_ = s.castMu.Lock(context.Background())
 	defer s.castMu.Unlock()
 	s.applyKeepAliveLocked()
 }

@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 看得到與看不到哪些資料、Hub 遭入侵時加密為何無法保護您，以及代理程式、分頁與 SSH 機器可存取的範圍。"
 type: docs
 weight: 1
-source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
+source_blob: e296ddcfcc2ba4b60bb1c0dfb629d849deed47c9
 ---
 
 本頁說明 Hub 看得到哪些資料、加密無法防範哪些風險，以及代理程式可存取的範圍。Hub 是位於應用程式與您的機器之間的伺服器。LeapMux 首頁將其稱為中繼伺服器。
@@ -92,6 +92,8 @@ LeapMux Desktop 與 `leapmux` 命令可消除其中一項風險。兩者執行�
 - **遭入侵的 Hub：**\ 不需要其他金鑰，仍然能以您的身分在真正的 Worker 上執行操作。
 
 ## 代理程式可存取的範圍 {#what-an-agent-can-reach}
+
+[作業系統權限](/docs/getting-started/operating-system-permissions/)適用於執行代理程式的程式。在 macOS 上，如果某個程式有「完全取用磁碟」（Full Disk Access）權限，該程式啟動的 shell 或代理程式就可以繼承此權限。
 
 代理程式是 Worker 機器上的程式，以 Worker 的作業系統帳號執行：
 

@@ -1,0 +1,336 @@
+syntax = "proto3";
+package leapmux.computer_ipc.v1;
+
+import "leapmux/v1/channel.proto";
+import "leapmux/v1/computer.proto";
+import "leapmux/v1/media.proto";
+
+// Length-prefixed (4-byte big-endian) framed messages over mode-0600 Unix socket
+// or SDDL peer-verified Windows Named Pipe. Companion connects outbound to Worker.
+// An encoded envelope takes at most 32 MiB in each direction.
+//
+// A request that carries a session_generation must carry the current one. The
+// companion refuses every other value, also 0, with COMPUTER_GENERATION_STALE. It
+// reads the generation of the IPC message, not the one of a request inside it.
+//
+// Every point and rectangle uses the desktop space that ComputerRect defines.
+message IpcEnvelope {
+  // Links a reply to its request. A request that fails gets an IpcErrorResponse.
+  // 0 marks a one-way message, which gets no reply. Each side can send one.
+  uint64 request_id = 1;
+  oneof body {
+    // Handshake & capabilities
+    CompanionHello companion_hello = 2;
+    WorkerHelloAck worker_hello_ack = 3;
+    // Session lifecycle & generation fencing
+    StartSessionRequest start_session = 4;
+    StartSessionResponse start_session_resp = 5;
+    StopSessionRequest stop_session = 6;
+    StopSessionResponse stop_session_resp = 7;
+    // Live media streaming & feedback
+    UpdateStreamConfigRequest update_stream_config = 8;
+    MediaFeedbackPush media_feedback = 9;
+    MediaPacketEvent media_packet = 10;
+    // Separate recording encoder (also emits indexed stills for pure-Go extraction/AppImage fallback)
+    StartRecordingEncoderRequest start_recording_encoder = 11;
+    StopRecordingEncoderRequest stop_recording_encoder = 12;
+    RecordingMediaChunkEvent recording_media_chunk = 13;
+    // Browser tab optional HW transcoding (JPEG -> H.264/HEVC)
+    TranscodeFrameRequest transcode_frame = 14;
+    TranscodeFrameResponse transcode_frame_resp = 15;
+    // Inspection, hit-test, OCR, screenshot
+    InspectRequest inspect = 16;
+    InspectResponse inspect_resp = 17;
+    HitTestRequest hit_test = 18;
+    HitTestResponse hit_test_resp = 19;
+    // Input injection & held-input release
+    ExecuteActionRequest execute_action = 20;
+    ExecuteActionResponse execute_action_resp = 21;
+    ReleaseHeldInputsRequest release_held_inputs = 22;
+    ReleaseHeldInputsResponse release_held_inputs_resp = 23;
+    // The indicator and Private Entry
+    UpdateOverlayRequest update_overlay = 24;
+    // The loss and the return of the session authority, and the stop shortcut
+    SessionAuthorityEvent session_authority_event = 25;
+    // Wayland single-use portal restore_token persistence
+    PersistWaylandRestoreTokenRequest persist_wayland_restore_token = 26;
+    PersistWaylandRestoreTokenResponse persist_wayland_restore_token_resp = 27;
+    // Exact fMP4 frame / range decode for Save Frame and Linux AppImage no-<video> playback fallback
+    DecodeRecordingFramesRequest decode_recording_frames = 28;
+    DecodeRecordingFramesResponse decode_recording_frames_resp = 29;
+    // Host-only local admin reload (triggered by `leapmux daemon worker computer enable|disable`)
+    ReloadPolicyRequest reload_policy = 30;
+    ReloadPolicyResponse reload_policy_resp = 31;
+    // Generic error reply for request_id
+    IpcErrorResponse error_resp = 32;
+    UpdatePolicyRequest update_policy = 33;
+    UpdatePolicyResponse update_policy_resp = 34;
+    // Availability after the handshake
+    GetAvailabilityRequest get_availability = 35;
+    GetAvailabilityResponse get_availability_resp = 36;
+    // Success replies to update_stream_config and start_recording_encoder
+    UpdateStreamConfigResponse update_stream_config_resp = 37;
+    StartRecordingEncoderResponse start_recording_encoder_resp = 38;
+    // End of a stream of transcode_frame requests
+    EndTranscodeStreamRequest end_transcode_stream = 39;
+    // Success reply to stop_recording_encoder
+    StopRecordingEncoderResponse stop_recording_encoder_resp = 40;
+    SessionInterruptionEvent session_interruption_event = 41;
+  }
+}
+
+message CompanionHello {
+  // The version of LeapMux that the companion belongs to. The Worker writes it to its log.
+  string version = 1;
+  // The state at the handshake. GetAvailabilityRequest reads the present state.
+  leapmux.v1.ComputerAvailability availability = 2;
+}
+
+message WorkerHelloAck {
+  string panic_hotkey = 1;
+  string wayland_restore_token = 2;
+}
+
+// Reads the present availability. The Worker sends it to the companion, because a user
+// can grant a permission after the handshake. `leapmux daemon worker computer check` sends
+// it to the Worker, as the first and only request of its connection.
+message GetAvailabilityRequest {
+  // Only an explicit local enable command can ask macOS for Screen Recording.
+  bool request_screen_recording = 1;
+}
+
+message GetAvailabilityResponse {
+  leapmux.v1.ComputerAvailability availability = 1;
+}
+
+message StartSessionRequest {
+  string tab_id = 1;
+  leapmux.v1.ComputerSessionMode mode = 2;
+  string display_id = 3;
+  uint64 session_generation = 4;
+}
+
+message StartSessionResponse {
+  uint64 session_generation = 1;
+  repeated leapmux.v1.ComputerDisplay displays = 2;
+  string active_display_id = 3;
+}
+
+message StopSessionRequest {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+}
+
+message StopSessionResponse {}
+
+// The Worker sets a request_id when it needs the result, as for a display
+// switch. UpdateStreamConfigResponse means that the session now captures and
+// controls display_id. An IpcErrorResponse means that the session kept its
+// display, or that it paused, which a SessionAuthorityEvent reports. A failure of
+// the low tier alone is not an error of this request.
+message UpdateStreamConfigRequest {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  // Empty keeps the present display.
+  string display_id = 3;
+  leapmux.v1.MediaStreamConfig stream_config = 4;
+  // When both tiers are active, this second stream serves lower bandwidth viewers.
+  leapmux.v1.MediaStreamConfig low_tier_config = 5;
+}
+
+message UpdateStreamConfigResponse {}
+
+message MediaFeedbackPush {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  leapmux.v1.MediaFeedback feedback = 3;
+  bool low_tier = 4;
+}
+
+message MediaPacketEvent {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  leapmux.v1.MediaPacket packet = 3;
+  bool low_tier = 4;
+}
+
+// The Worker sets a request_id. StartRecordingEncoderResponse means that the
+// recording runs. An IpcErrorResponse means that it does not run.
+message StartRecordingEncoderRequest {
+  string tab_id = 1;
+  string recording_id = 2;
+  uint64 session_generation = 3;
+  int32 keyframe_interval_ms = 4;
+}
+
+message StartRecordingEncoderResponse {}
+
+message StopRecordingEncoderRequest {
+  string tab_id = 1;
+  string recording_id = 2;
+}
+
+// The companion sends each remaining picture of the recording before this reply.
+message StopRecordingEncoderResponse {}
+
+message RecordingMediaChunkEvent {
+  string tab_id = 1;
+  string recording_id = 2;
+  uint64 session_generation = 3;
+  leapmux.v1.MediaPacket packet = 4;
+  // Populated on keyframes and action boundaries for pure-Go ReadRecordingFrame & AppImage fallback.
+  bytes still_image = 5;
+  string still_media_type = 6;
+  int64 captured_unix_us = 7;
+}
+
+// The first request of a stream_id opens an encoder. The companion keeps it for
+// the later requests of the stream, until EndTranscodeStreamRequest.
+message TranscodeFrameRequest {
+  string stream_id = 1;
+  bytes jpeg = 2;
+  leapmux.v1.MediaCodec target_codec = 3;
+  bool force_keyframe = 4;
+  int32 target_bitrate_kbps = 5;
+  // Scale the picture into this size, and fill the rest with black bars. A recording
+  // keeps the size of its first picture with it. Both 0 keep the size of the picture.
+  int32 fit_width = 6;
+  int32 fit_height = 7;
+}
+
+message TranscodeFrameResponse {
+  leapmux.v1.MediaVideoFrame frame = 1;
+}
+
+// Releases the encoder of a transcode stream. One-way. An unknown stream_id has
+// no effect. A later TranscodeFrameRequest with the same stream_id opens a new
+// encoder, whose first frame is a keyframe.
+message EndTranscodeStreamRequest {
+  string stream_id = 1;
+}
+
+message InspectRequest {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  leapmux.v1.InspectComputerRequest req = 3;
+}
+
+message InspectResponse {
+  leapmux.v1.InspectComputerResponse resp = 1;
+}
+
+message HitTestRequest {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  leapmux.v1.HitTestComputerElementRequest req = 3;
+}
+
+message HitTestResponse {
+  leapmux.v1.ComputerPick pick = 1;
+}
+
+message ExecuteActionRequest {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  leapmux.v1.ComputerAction action = 3;
+  // Compare the screen before and after the action to find its effect. When
+  // false, the companion captures nothing and reports UNVERIFIED. The Worker sets
+  // it for an action of an agent, but not for the input of a viewer.
+  bool verify_effect = 4;
+}
+
+message ExecuteActionResponse {
+  leapmux.v1.ComputerActionEffect effect = 1;
+  // The point that the action used, after the companion resolved an element ref,
+  // a screenshot pixel or a normalized point. For a drag, the end point. Absent
+  // when the action does not use the pointer, such as press and window_move.
+  leapmux.v1.ComputerPosition pointer = 2;
+}
+
+message ReleaseHeldInputsRequest {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+}
+
+message ReleaseHeldInputsResponse {
+  // True when no key and no button of this session is still down. The system can refuse
+  // a release, for example while a program with higher rights has the focus. The
+  // companion then repeats the release by itself, and the Worker gives control to
+  // nobody before it succeeded.
+  bool held_inputs_released = 1;
+}
+
+// Policy applies to the companion as a whole, even if no tab is open.
+message UpdatePolicyRequest {
+  string panic_hotkey = 1;
+  // Only the local Worker supplies a verified Linux library after download consent.
+  string openh264_path = 2;
+}
+
+message UpdatePolicyResponse {}
+
+message UpdateOverlayRequest {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  bool active_control = 3;
+  string controller_label = 4;
+  bool private_entry = 5;
+}
+
+message SessionAuthorityEvent {
+  string tab_id = 1; // Empty applies to all physical sessions on this companion.
+  uint64 session_generation = 2;
+  bool authority_available = 3;
+  leapmux.v1.ComputerBlockedReason reason = 4;
+  string message = 5;
+}
+
+// The system itself takes the picture or the input away for a time, such as Windows with its
+// separate desktop for a permission. The session continues without a handback when it ends.
+message SessionInterruptionEvent {
+  string tab_id = 1;
+  uint64 session_generation = 2;
+  string message = 3; // Empty at the end of the interruption.
+}
+
+message PersistWaylandRestoreTokenRequest {
+  string restore_token = 1; // Empty string clears a rejected/spent token.
+}
+
+message PersistWaylandRestoreTokenResponse {
+  bool saved = 1;
+}
+
+message DecodeRecordingFramesRequest {
+  string mp4_path = 1;
+  // The first returned frame is the first one at or after this time.
+  int64 start_offset_ms = 2;
+  int32 max_frames = 3;
+  int32 target_fps = 4; // 0 decodes exact single frame at start_offset_ms.
+}
+
+message DecodeRecordingFramesResponse {
+  // Can hold fewer than max_frames, because the reply must fit an envelope. For a
+  // target_fps above 0, an empty page means that no frame follows start_offset_ms.
+  repeated leapmux.v1.MediaRecordedStill frames = 1;
+}
+
+message ReloadPolicyRequest {
+  // Only an explicit local enable command can ask macOS for Screen Recording.
+  bool request_screen_recording = 1;
+}
+
+message ReloadPolicyResponse {
+  leapmux.v1.ComputerPolicyMode effective_policy = 1;
+  uint32 torn_down_sessions = 2;
+}
+
+message IpcErrorResponse {
+  int32 code = 1;
+  leapmux.v1.RpcErrorReason reason = 2;
+  string message = 3;
+  // For a text that stopped: the number of its characters (Unicode code points) that
+  // arrived. The Worker adds the earlier parts of the text, and writes the count into
+  // the message of the caller.
+  uint32 typed_characters = 4;
+}

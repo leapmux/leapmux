@@ -77,9 +77,9 @@ func TestCheckLibrariesGivesTheInstallCommand(t *testing.T) {
 	err := fakeResolver(lddTwoMissing, map[string]bool{"libnss3": true, "libgbm1t64": true}, true).check(t.Context(), exe, true)
 	var unavailable *UnavailableError
 	require.ErrorAs(t, err, &unavailable)
-	assert.Contains(t, unavailable.Reason, "libnss3.so, libgbm.so.1")
-	assert.Equal(t, "sudo apt-get install --no-install-recommends libnss3 libgbm1t64", unavailable.InstallCommand)
-	assert.Contains(t, unavailable.Reason, "No package of this system provides: libgone0")
+	assert.Contains(t, unavailable.Reason, "`libnss3.so`, `libgbm.so.1`")
+	assert.Equal(t, "leapmux daemon worker browser setup", unavailable.InstallCommand)
+	assert.Contains(t, unavailable.Reason, "No package of this system provides `libgone0`")
 
 	// An explicit executable lists only the libraries.
 	err = fakeResolver(lddTwoMissing, map[string]bool{"libnss3": true}, true).check(t.Context(), exe, false)
@@ -123,14 +123,14 @@ func TestCheckLibrariesListsAtMostThreeLibraries(t *testing.T) {
 		ldd  string
 		want string
 	}{
-		{notFound("a.so", "b.so", "c.so"), "needs libraries that this system lacks: a.so, b.so, c.so."},
-		{notFound("a.so", "b.so", "c.so", "d.so"), "needs libraries that this system lacks: a.so, b.so, c.so, and 1 more."},
-		{notFound("a.so", "b.so", "c.so", "d.so", "e.so"), "needs libraries that this system lacks: a.so, b.so, c.so, and 2 more."},
+		{notFound("a.so", "b.so", "c.so"), "needs libraries that this system lacks.\nMissing libraries include `a.so`, `b.so`, `c.so`."},
+		{notFound("a.so", "b.so", "c.so", "d.so"), "needs libraries that this system lacks.\nMissing libraries include `a.so`, `b.so`, `c.so`, and 1 more."},
+		{notFound("a.so", "b.so", "c.so", "d.so", "e.so"), "needs libraries that this system lacks.\nMissing libraries include `a.so`, `b.so`, `c.so`, and 2 more."},
 	} {
 		err := fakeResolver(tc.ldd, nil, true).check(t.Context(), exe, false)
 		var unavailable *UnavailableError
 		require.ErrorAs(t, err, &unavailable)
-		assert.Equal(t, "The browser at "+exe+" "+tc.want, unavailable.Reason)
+		assert.Equal(t, "The browser at `"+exe+"` "+tc.want, unavailable.Reason)
 	}
 }
 
@@ -226,7 +226,7 @@ func TestCheckLibrariesWithNoResolvedPackage(t *testing.T) {
 	err := fakeResolver(lddTwoMissing, nil, true).check(t.Context(), exe, true)
 	var unavailable *UnavailableError
 	require.ErrorAs(t, err, &unavailable)
-	assert.Equal(t, "Chrome for Testing needs libraries that this system lacks: libnss3.so, libgbm.so.1. "+
-		"Install the dependencies of your distribution's Chromium package, or run a -browser image of LeapMux.", unavailable.Reason)
+	assert.Equal(t, "Chrome for Testing needs libraries that this system lacks.\nMissing libraries include `libnss3.so`, `libgbm.so.1`. "+
+		"Install the dependencies of your distribution's Chromium package, or run a `-browser` image of LeapMux.", unavailable.Reason)
 	assert.Empty(t, unavailable.InstallCommand)
 }

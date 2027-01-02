@@ -127,7 +127,8 @@ test.describe('Autocompletion and Command Palette skills', () => {
 
       // A value works without its command, and the prompt after it stays.
       await page.keyboard.type('fix the bug')
-      await page.keyboard.press('Home')
+      // On macOS, Home scrolls and does not move the caret.
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home')
       await page.keyboard.type('/low')
       await page.keyboard.type(' ')
       await page.keyboard.press('ArrowLeft')

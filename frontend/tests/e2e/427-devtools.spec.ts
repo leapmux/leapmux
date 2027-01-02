@@ -329,9 +329,12 @@ test('shows only actionable shell issues on a cached SSH Worker', setupFixtureRe
 })
 
 async function expectTrailingDot(item: Locator) {
-  const dot = await stableBox(item.getByTestId('devtools-attention'))
-  const right = await item.evaluate(button => button.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(button).paddingRight))
-  expect(Math.abs(right - dot.x - dot.width)).toBeLessThan(1)
+  // One step reads both edges, because a menu that opens still moves.
+  await expect.poll(() => item.evaluate((button) => {
+    const dot = button.querySelector('[data-testid="devtools-attention"]')
+    const right = button.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(button).paddingRight)
+    return dot ? Math.abs(right - dot.getBoundingClientRect().right) : Number.POSITIVE_INFINITY
+  })).toBeLessThan(1)
 }
 
 test('aligns the Developer Tools dot at the right of the app menu and section picker', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
@@ -453,7 +456,8 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
 
       const changes = deepPanel.getByRole('button', { name: /^Changes \(/ })
       await changes.click()
-      const saved = await deepPanel.getByRole('button', { name: 'Copy Backup Path' }).locator('..').locator('code').textContent()
+      await expect(deepPanel.getByRole('button', { name: 'Copy Backup Path' })).toBeVisible()
+      const saved = await deepPanel.getByTestId('devtools-backup-path').textContent()
       expect(await readFile(fixturePath(join(saved!, 'SKILL.md')), 'utf8')).toBe('# Local edit on Build\n')
 
       const copies = [first, second].flatMap(worker => ['leapmux', 'leapmux-review'].map(name => fixturePath(join(worker.home, '.agents', 'skills', name, 'SKILL.md'))))
@@ -489,7 +493,7 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await secondChanges.click()
       const sectionBackups = secondResult.getByRole('button', { name: 'Copy Backup Path', exact: true })
       await expect(sectionBackups).toHaveCount(2)
-      const sectionBackupPaths = sectionBackups.locator('..').locator('code')
+      const sectionBackupPaths = secondResult.getByTestId('devtools-backup-path')
       const sectionBackupContents = await Promise.all((await sectionBackupPaths.allTextContents()).map((path) => {
         expect(isInsideDirectory(path, second.home, { allowEqual: false }), path).toBe(true)
         return readFile(fixturePath(join(path, 'SKILL.md')), 'utf8')
@@ -559,12 +563,11 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await expect(studioBackups).toHaveCount(2)
       await expect(buildBackups).toHaveCount(1)
       const contents = []
-      for (const button of await studioBackups.all()) {
-        const path = await button.locator('..').locator('code').textContent()
-        contents.push(await readFile(fixturePath(join(path!, 'SKILL.md')), 'utf8'))
+      for (const path of await firstResult.getByTestId('devtools-backup-path').allTextContents()) {
+        contents.push(await readFile(fixturePath(join(path, 'SKILL.md')), 'utf8'))
       }
       expect(contents.sort()).toEqual(pendingEdits.slice(0, 2))
-      const buildBackupPath = await buildBackups.locator('..').locator('code').textContent()
+      const buildBackupPath = await secondResult.getByTestId('devtools-backup-path').textContent()
       expect(await readFile(fixturePath(join(buildBackupPath!, 'SKILL.md')), 'utf8')).toBe(pendingEdits[2])
       expect(await deepPanel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       await second.stop()
@@ -793,5 +796,60 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
   }
   finally {
     await remote.dispose()
+  }
+})
+
+test('delivers a real mouse click on a Developer Tools control after Run in Terminal opens a floating window beside Preferences', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  const worker = await startDevtoolsWorker(leapmuxServer, 'DevBox')
+  try {
+    // Open a tab so the workspace has a tile for Preferences -> Run in Terminal.
+    const terminalLauncher = await openTerminalLauncher(page)
+    await pickMenuOption(terminalLauncher, 'worker-select-menu', worker.workerId)
+    await setWorkingDir(page, worker.home)
+    await terminalLauncher.getByTestId('launch-terminal').click()
+    await expect(terminalTabs(page)).toHaveCount(1)
+
+    const panel = await openDevtools(page)
+    const row = panel.getByTestId(`devtools-row-${worker.workerId}`)
+    await expect(row).toBeVisible()
+    await row.getByRole('button', { name: /DevBox/ }).first().click()
+    const detail = panel.getByTestId('devtools-detail')
+    await expect(detail).toBeVisible()
+
+    // Run in Terminal opens a floating window beside Preferences without closing Preferences.
+    await detail.getByRole('button', { name: 'Run in Terminal' }).click()
+    const floatWin = page.getByTestId('floating-window').filter({ has: page.locator('[data-testid="terminal-view"], .xterm') })
+    await expect(floatWin).toHaveCount(1)
+    await expect(floatWin).toBeVisible()
+    await expect(detail).toBeVisible()
+    await expect(floatWin.locator('textarea')).toBeFocused()
+
+    // Click into the floating terminal so focus lives outside Preferences, and wait until the row is idle.
+    await floatWin.locator('.xterm').click()
+    await expect(floatWin.locator('textarea')).toBeFocused()
+    const termSwitch = row.getByRole('switch', { name: /Terminal$/ })
+    await expect(termSwitch).toBeVisible()
+    await expect(termSwitch).not.toBeChecked()
+
+    // Click once with a real mouse on the Terminal switch, which machine.loading removes while checking.
+    // The click must still toggle the switch, rather than being swallowed by a premature focusin check.
+    await termSwitch.click()
+    await expect(termSwitch).toBeChecked()
+
+    // Remove the installed command outside LeapMux, click into the terminal, then click back into
+    // Preferences to verify returning focus triggers a refresh once and detects the missing binary.
+    const windows = process.platform === 'win32'
+    const bin = windows
+      ? join(worker.home, 'localdata', 'LeapMux', 'bin')
+      : join(worker.home, '.local', 'bin')
+    await unlink(fixturePath(join(bin, windows ? 'leapmux.exe' : 'leapmux')))
+    await floatWin.locator('.xterm').click()
+    await expect(floatWin.locator('textarea')).toBeFocused()
+    await detail.getByRole('heading', { name: 'Terminal' }).click()
+    await expect(row.getByRole('button', { name: 'Fix', exact: true })).toBeVisible()
+  }
+  finally {
+    await worker.dispose()
   }
 })

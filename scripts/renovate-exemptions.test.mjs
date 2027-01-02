@@ -698,6 +698,7 @@ describe('PREPARED_LOCKFILES', () => {
       '.github/renovate/bun.lock',
       'site/bun.lock',
       'desktop/rust/Cargo.lock',
+      'computer/rust/Cargo.lock',
     ])
   })
 })

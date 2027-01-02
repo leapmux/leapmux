@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
+source_blob: 6af37bc80679d85141ba7e480330f8ec51f7787f
 ---
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
@@ -126,6 +126,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | New Agent（新增代理程式） | `⌘N` | `Ctrl+N` | 開啟啟動器，並帶入[目前分頁的資料夾](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。 |
 | New Terminal（新增終端機） | `⌘T` | `Ctrl+T` | 作用相同，但用於終端機。 |
 | Configure Browser Tab（設定瀏覽器分頁） | `⇧⌘B` | `Ctrl+Shift+B` | 開啟新瀏覽器分頁的表單。 |
+| Configure Computer Tab（設定電腦分頁） | `⇧⌘U` | `Ctrl+Shift+U` | 開啟新[電腦分頁](/docs/workspace/computer/)的表單。 |
 | Close Active Tab（關閉目前分頁） | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab（重新開啟已關閉的分頁） | `⇧⌘T` 或 `⇧⌘N` | `Ctrl+Shift+T` 或 `Ctrl+Shift+N` | |
 | Switch to Tab 1 至 9（切換到第 1 至 9 個分頁） | `⌘1` 至 `⌘9` | `Ctrl+1` 至 `Ctrl+9`，或 `Alt+1` 至 `Alt+9` | 依取得焦點的 tile 中顯示的分頁順序計算，包含草稿。數字鍵台的數字鍵在此處無效。 |
@@ -148,7 +149,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 
 ### 啟動器 {#launcher}
 
-下列按鍵適用於啟動器，也就是用來開啟代理程式、終端機或瀏覽器分頁的表單。
+下列按鍵適用於啟動器，也就是用來開啟代理程式、終端機、瀏覽器分頁或電腦分頁的表單。
 
 | 動作 | macOS | Windows / Linux | 備註 |
 | --- | --- | --- | --- |
@@ -226,6 +227,12 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | 動作 | macOS | Windows / Linux | 備註 |
 | --- | --- | --- | --- |
 | Select Element（選取元素） | `⇧⌘E` | `Ctrl+Shift+E` | 在已取得焦點的瀏覽器分頁中，啟動或停止元素選取器。 |
+
+### 電腦分頁 {#computer-tabs}
+
+| 動作 | macOS | Windows / Linux | 備註 |
+| --- | --- | --- | --- |
+| Point & Ask | `⇧⌘E` | `Ctrl+Shift+E` | 在已取得焦點的[電腦分頁](/docs/workspace/computer/)中，啟動或停止 Point & Ask。 |
 
 ### LeapMux Desktop {#leapmux-desktop}
 
@@ -312,7 +319,7 @@ leapmux settings set keybindings '[
 
 | 名稱 | 值 |
 | --- | --- |
-| `activeTabType` | `"agent"`、`"terminal"`、`"browser"`、`"file"`、`"image"`、`"artifact"`、`"artifacts"` 或 `"usage"` |
+| `activeTabType` | `"agent"`、`"terminal"`、`"browser"`、`"computer"`、`"file"`、`"image"`、`"artifact"`、`"artifact-group"`、`"artifacts"` 或 `"usage"` |
 | `platform` | `"mac"`、`"windows"` 或 `"linux"` |
 | `isDesktop` | 在 LeapMux Desktop 中為 true |
 | `dialogOpen` | 對話方塊開啟時為 true |
@@ -326,13 +333,14 @@ leapmux settings set keybindings '[
 | `terminalFocused` | 終端機取得焦點時為 true |
 | `browserFocused` | 瀏覽器分頁的頁面取得焦點時為 true |
 | `browserPaneFocused` | 瀏覽器分頁的任何部分（例如工具列）取得焦點時為 true |
+| `computerPaneFocused` | 電腦分頁的任何部分（例如工具列）取得焦點時為 true |
 
 ### 命令 ID {#command-ids}
 
 | 群組 | ID |
 | --- | --- |
 | 應用程式與工作空間 | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.openGlobalSearch`、`app.findInPane`、`app.searchNextResult`、`app.searchPreviousResult`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal`、`app.newAutomation` |
-| 分頁 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 至 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
+| 分頁 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.configureComputerTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 至 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
 | 導覽 | `app.goBack`、`app.goForward`、`app.showNavigationHistory` |
 | 啟動器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 版面配置與檢視 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
@@ -340,6 +348,7 @@ leapmux settings set keybindings '[
 | 聊天 | `chat.insertEmoji`、`chat.insertUnicode`、`chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
 | 終端機 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.sendCtrlK`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | 瀏覽器分頁 | `browser.selectElement` |
+| 電腦分頁 | `computer.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |
 
 ## 如果快速鍵沒有作用，或意外執行 {#if-a-shortcut-does-nothing-or-runs-by-accident}

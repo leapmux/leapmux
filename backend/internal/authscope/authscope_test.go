@@ -179,6 +179,9 @@ func TestCloseAddsWorkerReadToEveryWorkerSurfaceScope(t *testing.T) {
 		leapmuxv1.Scope_SCOPE_MEMORY_WRITE,
 		leapmuxv1.Scope_SCOPE_AUTOMATION_READ,
 		leapmuxv1.Scope_SCOPE_AUTOMATION_WRITE,
+		leapmuxv1.Scope_SCOPE_COMPUTER_READ,
+		leapmuxv1.Scope_SCOPE_COMPUTER_WRITE,
+		leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN,
 	}
 	for _, scope := range workerSurface {
 		closed := authscope.MustNew(scope).Close()
@@ -200,6 +203,9 @@ func TestCloseAddsTheReadHalfOfEachWritePair(t *testing.T) {
 		{leapmuxv1.Scope_SCOPE_BROWSER_WRITE, leapmuxv1.Scope_SCOPE_BROWSER_READ},
 		{leapmuxv1.Scope_SCOPE_MEMORY_WRITE, leapmuxv1.Scope_SCOPE_MEMORY_READ},
 		{leapmuxv1.Scope_SCOPE_AUTOMATION_WRITE, leapmuxv1.Scope_SCOPE_AUTOMATION_READ},
+		{leapmuxv1.Scope_SCOPE_COMPUTER_WRITE, leapmuxv1.Scope_SCOPE_COMPUTER_READ},
+		{leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN, leapmuxv1.Scope_SCOPE_COMPUTER_READ},
+		{leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN, leapmuxv1.Scope_SCOPE_COMPUTER_WRITE},
 		{leapmuxv1.Scope_SCOPE_ADMIN_USERS, leapmuxv1.Scope_SCOPE_ADMIN_READ},
 		{leapmuxv1.Scope_SCOPE_ADMIN_SETTINGS, leapmuxv1.Scope_SCOPE_ADMIN_READ},
 		{leapmuxv1.Scope_SCOPE_ADMIN_WORKERS, leapmuxv1.Scope_SCOPE_ADMIN_READ},
@@ -244,6 +250,7 @@ func TestCloseNeverAddsAdminOrWrite(t *testing.T) {
 		leapmuxv1.Scope_SCOPE_TUNNEL_OPEN,
 		leapmuxv1.Scope_SCOPE_MEMORY_WRITE,
 		leapmuxv1.Scope_SCOPE_AUTOMATION_WRITE,
+		leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN,
 		leapmuxv1.Scope_SCOPE_ADMIN_USERS,
 		leapmuxv1.Scope_SCOPE_ADMIN_SETTINGS,
 		leapmuxv1.Scope_SCOPE_ADMIN_WORKERS,
@@ -471,6 +478,32 @@ func TestWebhookScopesRequireAnExplicitGrant(t *testing.T) {
 			assert.False(t, authscope.DelegationCeiling().Allows(scope))
 		})
 	}
+}
+
+func TestComputerScopesDefaultGrantDelegationAndTabClose(t *testing.T) {
+	t.Parallel()
+	read := leapmuxv1.Scope_SCOPE_COMPUTER_READ
+	write := leapmuxv1.Scope_SCOPE_COMPUTER_WRITE
+	admin := leapmuxv1.Scope_SCOPE_COMPUTER_ADMIN
+
+	for _, ceiling := range []authscope.ScopeSet{
+		authscope.UnscopedGrant(),
+		authscope.EveryGrantableScope(),
+		authscope.MustNew(read, write, admin).Close(),
+	} {
+		defaults := authscope.DefaultGrant(ceiling)
+		assert.False(t, defaults.Allows(read), "DefaultGrant must exclude computer:read")
+		assert.False(t, defaults.Allows(write), "DefaultGrant must exclude computer:write")
+		assert.False(t, defaults.Allows(admin), "DefaultGrant must exclude computer:admin")
+		assert.True(t, ceiling.Contains(defaults))
+	}
+
+	ceiling := authscope.DelegationCeiling()
+	assert.True(t, ceiling.Allows(read), "DelegationCeiling must include computer:read")
+	assert.True(t, ceiling.Allows(write), "DelegationCeiling must include computer:write")
+	assert.False(t, ceiling.Allows(admin), "DelegationCeiling must exclude computer:admin")
+
+	assert.Equal(t, write, authscope.TabCloseScope(leapmuxv1.TabType_TAB_TYPE_COMPUTER))
 }
 
 func TestDevelopmentScopes(t *testing.T) {

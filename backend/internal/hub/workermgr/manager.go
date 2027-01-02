@@ -27,6 +27,10 @@ var ErrRegistryFenced = errors.New("worker registry fenced: hub is shutting down
 // to an exhausted-resource status rather than an authentication failure.
 var ErrTooManyWorkers = errors.New("worker connection refused: account is at its live worker limit")
 
+// ErrMediaControlConnMismatch is returned by AttachMediaConn when the target
+// worker has no active control connection matching the presented worker_conn_id.
+var ErrMediaControlConnMismatch = errors.New("worker media connection does not match active control connection")
+
 // Manager tracks connected workers. Thread-safe.
 type Manager struct {
 	mu            sync.RWMutex
@@ -323,6 +327,7 @@ func (m *Manager) Unregister(workerID string, conn *Conn) bool {
 	}
 	m.mu.Lock()
 	removed := false
+	var detachedMedia *Conn
 	if m.conns[workerID] == conn {
 		delete(m.conns, workerID)
 		delete(m.deregistering, workerID)
@@ -334,10 +339,64 @@ func (m *Manager) Unregister(workerID string, conn *Conn) bool {
 		// leaking one slot per reconnect.
 		m.releaseOwnerLocked(conn.owner)
 		m.publishMessagingMembershipLocked(conn.owner)
+		detachedMedia = conn.mediaConn.Swap(nil)
 		removed = true
 	}
 	m.mu.Unlock()
+	if detachedMedia != nil {
+		detachedMedia.Fence()
+	}
 	return removed
+}
+
+// AttachMediaConn attaches mediaConn to the active control connection for
+// workerID whose ConnID matches workerConnID, without entering m.conns or
+// consuming max_workers_per_user. If another media connection was already
+// attached to the same control connection, it is fenced and returned so the
+// caller can tear down its media channels.
+func (m *Manager) AttachMediaConn(workerID string, workerConnID uint64, mediaConn *Conn) (*Conn, error) {
+	if mediaConn == nil {
+		return nil, errors.New("workermgr: AttachMediaConn requires a media connection")
+	}
+	if m.isFenced() {
+		mediaConn.Fence()
+		return nil, ErrRegistryFenced
+	}
+	m.mu.Lock()
+	if m.fenced {
+		m.mu.Unlock()
+		mediaConn.Fence()
+		return nil, ErrRegistryFenced
+	}
+	ctrl := m.conns[workerID]
+	if ctrl == nil || ctrl.ConnID() != workerConnID {
+		m.mu.Unlock()
+		mediaConn.Fence()
+		return nil, ErrMediaControlConnMismatch
+	}
+	replaced := ctrl.mediaConn.Swap(mediaConn)
+	m.mu.Unlock()
+	if replaced != nil && replaced != mediaConn {
+		replaced.Fence()
+	}
+	return replaced, nil
+}
+
+// DetachMediaConn removes mediaConn from the active control connection matching
+// (workerID, workerConnID) only if mediaConn is still the attached media
+// connection. A stale media connection's teardown therefore never detaches a
+// replacement media connection.
+func (m *Manager) DetachMediaConn(workerID string, workerConnID uint64, mediaConn *Conn) bool {
+	if mediaConn == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ctrl := m.conns[workerID]
+	if ctrl == nil || ctrl.ConnID() != workerConnID {
+		return false
+	}
+	return ctrl.mediaConn.CompareAndSwap(mediaConn, nil)
 }
 
 // releaseOwnerLocked drops one live connection from owner's tally, deleting the

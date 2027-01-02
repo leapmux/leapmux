@@ -3,7 +3,7 @@ title: "Exécuter des commandes sur une autre machine"
 description: "Exécutez un programme sur une autre machine, obtenez sa sortie et son code de sortie, échangez des fichiers et utilisez une machine joignable en SSH seulement."
 type: docs
 weight: 4
-source_blob: 1093a92ce2ee59ca7da3a9cdcaecdebb64326148
+source_blob: 9ded74e9a036227c91f47bb690b9e73f801eca9f
 ---
 
 Vous pouvez exécuter un programme sur chacune de vos machines depuis un seul shell. Les commandes de cette page ne nécessitent ni port ouvert ni ouverture de session sur l’autre machine, car elles utilisent la même connexion chiffrée que l’application. Une machine qui exécute des agents pour vous s’appelle un Worker.
@@ -69,6 +69,7 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 - Une copie peut contenir au maximum 2 Gio et 100 000 fichiers et dossiers. Les deux machines doivent disposer d’espace libre pour une copie temporaire.
 - LeapMux ne copie pas les liens symboliques. Un dossier qui en contient un fait échouer la commande.
 - Utilisez `-` à la place du chemin local pour lire l’entrée standard ou pour écrire sur la sortie standard.
+- Une copie qui dure plus de quelques secondes affiche sa progression sur la sortie d’erreur standard. Passez `-q` pour la masquer.
 
 Pour copier du code source, `git push` et `git fetch` sont souvent plus simples.
 

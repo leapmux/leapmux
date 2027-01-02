@@ -15,7 +15,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/shortcuts/context'
 import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
-import { isCommandAvailable } from '~/lib/shortcuts/keybindings'
+import { isCommandAvailable, suspendBindings } from '~/lib/shortcuts/keybindings'
 import { isMac } from '~/lib/shortcuts/platform'
 import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { registerEditorRef } from '~/stores/editorRef.store'
@@ -129,6 +129,13 @@ function makeTab(type: Tab['type'], fields: Omit<BaseTab, 'workspaceId'> & { wor
         boundAgentId: '',
         networkWorkerId: '',
       }
+    case TabType.COMPUTER:
+      return {
+        ...base,
+        type: TabType.COMPUTER,
+        ownerTabId: '',
+        boundAgentId: '',
+      }
   }
 }
 
@@ -154,6 +161,7 @@ function makeProps() {
     openAgentDraft: vi.fn(),
     openTerminalDraft: vi.fn(),
     openBrowserDraft: vi.fn(),
+    openComputerDraft: vi.fn(),
     startWorkspace: vi.fn(),
     hasActiveWorkspace: (): boolean => true,
     toggleFloatingTab: vi.fn(),
@@ -1290,6 +1298,16 @@ describe('useShortcuts', () => {
       expect(onOpenCommandPalette).toHaveBeenCalledOnce()
     })
 
+    it('ignores the taps while the shortcuts are suspended', () => {
+      const { onOpenCommandPalette } = mount()
+      const resume = suspendBindings()
+      tapTwice()
+      expect(onOpenCommandPalette).not.toHaveBeenCalled()
+      resume()
+      tapTwice()
+      expect(onOpenCommandPalette).toHaveBeenCalledOnce()
+    })
+
     it.each([
       ['a dialog is open', () => {
         const dialog = document.createElement('dialog')
@@ -1787,6 +1805,49 @@ describe('useShortcuts', () => {
       renderShortcuts(props)
 
       expect(getContext('activeTabType')).toBe('usage')
+    })
+
+    it('publishes "computer" as activeTabType when a Computer tab is active and wires app.configureComputerTab to $mod+Shift+u', () => {
+      const props = makeProps()
+      props.activeTabType = () => TabType.COMPUTER
+      renderShortcuts(props)
+
+      expect(getContext('activeTabType')).toBe('computer')
+      expect(getCommand('app.configureComputerTab')).toMatchObject({ title: 'Configure Computer Tab', category: 'App' })
+
+      const mod = isMac() ? { metaKey: true } : { ctrlKey: true }
+      window.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'U',
+        code: 'KeyU',
+        shiftKey: true,
+        ...mod,
+        bubbles: true,
+        cancelable: true,
+      }))
+      expect(props.openComputerDraft).toHaveBeenCalledOnce()
+    })
+
+    it('stops the app shortcuts and the two taps of Shift while a pane captures the shortcuts', () => {
+      const props = { ...makeProps(), onOpenCommandPalette: vi.fn(), doubleTapShift: () => true }
+      renderShortcuts(props)
+      let capturing = true
+      onTestFinished(suspendBindings(() => capturing))
+      const pressBoth = () => {
+        fireEvent.keyDown(document.body, { key: 'U', code: 'KeyU', shiftKey: true, ctrlKey: !isMac(), metaKey: isMac() })
+        for (let tap = 0; tap < 2; tap++) {
+          fireEvent.keyDown(document.body, { key: 'Shift', code: 'ShiftLeft' })
+          fireEvent.keyUp(document.body, { key: 'Shift', code: 'ShiftLeft' })
+        }
+      }
+
+      pressBoth()
+      expect(props.openComputerDraft).not.toHaveBeenCalled()
+      expect(props.onOpenCommandPalette).not.toHaveBeenCalled()
+
+      capturing = false
+      pressBoth()
+      expect(props.openComputerDraft).toHaveBeenCalledOnce()
+      expect(props.onOpenCommandPalette).toHaveBeenCalledOnce()
     })
   })
 

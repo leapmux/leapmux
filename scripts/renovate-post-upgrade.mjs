@@ -111,10 +111,11 @@ export async function postUpgrade(upgrades, { root = process.cwd(), trusted = pr
     throw new Error('Post-update processing requires the trusted main checkout.')
   const goState = prepareGoUpgrades(upgrades, { trusted, run, read })
   const hasFrontend = upgrades.some(upgrade => upgrade.manager === 'bun' && upgrade.packageFile === 'frontend/package.json')
-  const hasCargo = upgrades.some(upgrade => upgrade.manager === 'cargo')
+  // The companion in computer/rust depends on no Tauri crate.
+  const hasDesktopCargo = upgrades.some(upgrade => upgrade.manager === 'cargo' && upgrade.packageFile === 'desktop/rust/Cargo.toml')
   if (goState.hasWorkspaceGo || hasFrontend)
     run('task', ['sync-protobuf-generators'])
-  if (hasFrontend || hasCargo) {
+  if (hasFrontend || hasDesktopCargo) {
     await reconcile({
       root,
       trusted,

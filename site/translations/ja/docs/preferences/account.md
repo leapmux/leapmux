@@ -3,7 +3,7 @@ title: "アカウントと接続済みアプリ"
 description: "LeapMuxへのサインイン、パスキーの追加、パスワードやメールアドレスの変更、アカウントの回復、アカウントを使用できるアプリの管理について説明します。"
 type: docs
 weight: 3
-source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
+source_blob: 19cfcc20e5358b8b34166ac7357fdad7e74dd366
 ---
 
 このページでは、サインインする方法、アカウントを保護および回復する方法、アカウントを使用できるアプリを管理する方法を説明します。
@@ -131,6 +131,8 @@ Soloモードの一覧には、ネットワーク経由でサインインした�
 | `automation:write` | アプリが接続していないときでも、後でエージェントを起動してコマンドを実行する[オートメーション](/docs/automations/)の作成や変更ができます。`automation:read`と`worker:exec`を含みます。 |
 | `file:write` | ファイルの作成や置き換えができます。`file:read`を含みます。 |
 | `browser:write` | ブラウザータブの操作を引き継ぎ、ページを操作できます。 |
+| `computer:write` | [Computer Use](/docs/workspace/computer/)にオプトインしたWorker上で、クリック、入力、アプリケーションの操作ができます。 |
+| `computer:admin` | 各Workerのローカルでのオプトインの上限内で、Computer Useの設定を変更できます。 |
 | `tunnel:open` | マシンのネットワークにある、あらゆるサービスに接続できます。 |
 
 `account:write`を持つアプリは、プロフィールとアカウントの設定を変更できます。パスワードも変更できますが、ブラウザーでユーザーが確認した場合に限ります。「[アプリには決してできないこと](/docs/security/authentication/#what-an-app-can-never-do)」を参照してください。

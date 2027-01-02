@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -187,4 +188,25 @@ func notificationDestinationVisible(caller channel.Caller, destination *leapmuxv
 		return callerReadsTabView(caller, tab.GetTabType())
 	}
 	return caller.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ)
+}
+
+// callingTabName identifies the tab that called a browser or computer method, for
+// the notification title:
+//   - an agent tab by its provider, such as "Claude Code"
+//   - a terminal tab as "A terminal"
+//   - any other source as "An agent"
+func (svc *Service) callingTabName(ctx context.Context, sourceTabID string) string {
+	if sourceTabID == "" {
+		return "An agent"
+	}
+	if agent, err := svc.Queries.GetAgentByID(ctx, sourceTabID); err == nil {
+		if _, known := leapmuxv1.AgentProvider_name[int32(agent.AgentProvider)]; known && agent.AgentProvider != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+			return agentlabels.DisplayName(agent.AgentProvider)
+		}
+		return "An agent"
+	}
+	if _, err := svc.Queries.GetTerminal(ctx, sourceTabID); err == nil {
+		return "A terminal"
+	}
+	return "An agent"
 }

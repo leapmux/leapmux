@@ -74,6 +74,12 @@ const (
 	// 4-byte length prefix and protobuf framing of a ChannelMessage; the
 	// 4096 slack covers that framing.
 	WSReadLimit = contracts.MaxCiphertextForChunk + 4096
+
+	// MaxStillPictureBytes limits a still picture of a video stream. It arrives at the
+	// relay as one burst of frames, and the Hub sizes the memory for the video after it.
+	// So a sender sends no still picture of this size or more. The companion of Computer
+	// Use has its own copy: MAX_STILL_PATCH_BYTES in computer/rust/src/session.rs.
+	MaxStillPictureBytes = 8 << 20
 )
 
 // Compile-time checks for ExecuteProcess flow-control invariants.

@@ -14,11 +14,14 @@ import { assertCornerAlpha } from './icon-corners.mjs'
 // Renders `svgData` at `size` physical pixels and returns the PNG bytes.
 //
 // Pass `opaqueCorners` to assert the corner pixels: `true` for an icon that must
-// fill its square (the macOS app icon, which the system masks itself), `false`
+// fill its square (the Apple touch icon), `false`
 // for an icon whose rounded corners must stay transparent. Omit it to skip the
 // check.
 export function renderPng(svgData, size, { opaqueCorners } = {}) {
   const resvg = new Resvg(svgData, {
+    // The icon sources contain only shapes. Loading all system fonts for
+    // each image can take longer than rendering the entire set.
+    font: { loadSystemFonts: false },
     fitTo: { mode: 'width', value: size },
   })
   const rendered = resvg.render()

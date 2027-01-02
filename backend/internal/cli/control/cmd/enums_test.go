@@ -44,6 +44,7 @@ func TestTabTypeName_AllValues(t *testing.T) {
 		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT: "previous-attempt",
 		leapmuxv1.TabType_TAB_TYPE_OVERVIEW:         "overview",
 		leapmuxv1.TabType_TAB_TYPE_SEARCH:           "search",
+		leapmuxv1.TabType_TAB_TYPE_COMPUTER:         "computer",
 		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:      "",
 	}
 	require.Len(t, cases, len(leapmuxv1.TabType_name))

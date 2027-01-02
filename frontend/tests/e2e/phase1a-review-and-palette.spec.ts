@@ -8,6 +8,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, openAgentViaAPI, trackCreatedWorkspaces } from './helpers/api'
 import { askInBackground, attentionEntry } from './helpers/backgroundPrompt'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
+import { commentOnParagraph, commentOnSelection } from './helpers/draftComments'
 import { settleFrames } from './helpers/frames'
 import { writeMcpPermissionServer } from './helpers/mcpPermissionServer'
 import { mcpServersConfig } from './helpers/mcpProbeServer'
@@ -16,7 +17,7 @@ import { bashToolCall, editToolCall, readToolCall, writeToolCall } from './helpe
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { focusActiveTerminal } from './helpers/terminal'
-import { selectLines, selectText } from './helpers/textSelection'
+import { selectLines } from './helpers/textSelection'
 import { assistantBubbles, chatScrollContainer, chatScrollTop, clickBranchMenuItem, clickContextMenuItem, clickWorkspaceMenuItem, composerEditor, focusComposer, loginViaToken, messageBubbles, openAppAs, openPaletteWithKeys, openSettingsAt, openWorkspace, openWorkspaceRowMenu, pickMenuOption, platformModifier, reopenWorkspace, selectedTabRow, sendMessage, sidebarSectionHeader, tabById, treeRow, visibleOnly, waitForAgentIdle, waitForControlBanner, workspaceMenuItem, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo, git } from './helpers/worktree'
@@ -74,6 +75,7 @@ test('reviews the commits of an agent against a base branch, and sends two comme
   const files = page.getByTestId('files-flat-list')
   await files.getByText('src/login.ts').click()
   await expect(page.locator('[data-testid="diff-mode-toolbar"]:visible')).toBeVisible()
+  await expect(page.locator('[data-testid="file-viewer-content"]:visible [data-column-number="2"]').first()).toBeVisible()
   await page.locator('[data-testid="review-mark-viewed"]:visible').check()
   await expect(progress).toHaveText('1 of 2 viewed')
 
@@ -1089,19 +1091,6 @@ test('draws the same border on each side of an alert, a toast, and the active ta
   expect(failure.color).not.toBe(information.color)
 })
 
-/** Select `text` inside `container` and save a draft comment through the floating comment popover. */
-async function selectTextAndComment(page: Page, container: Locator, text: string, body: string): Promise<void> {
-  await selectText(page, container, text)
-  await page.getByTestId('comment-selection-button').click()
-  const form = page.locator('[data-testid="floating-comment-popover"] [data-testid="draft-comment-editor-form"]')
-  await expect(form).toBeVisible()
-  const editor = form.locator('[contenteditable="true"]')
-  await editor.locator(':scope > :first-child').click()
-  await editor.fill(body)
-  await form.getByTestId('draft-comment-submit').click()
-  await expect(page.locator('[data-testid="floating-comment-popover"]')).toHaveCount(0)
-}
-
 test('manages universal draft comments with attachments across diff, artifact, and chat from the Review Drawer on desktop and mobile', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
   const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
@@ -1175,13 +1164,18 @@ test('manages universal draft comments with attachments across diff, artifact, a
   const artifactRegion = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
   await expect(artifactRegion).toBeVisible()
   const artifactCell = artifactRegion.getByRole('cell', { name: 'RetryAttempt' })
-  await selectTextAndComment(page, artifactCell, 'RetryAttempt', 'Cap retry delay at 2000ms.')
+  await artifactCell.selectText()
+  await artifactCell.dispatchEvent('mouseup')
+  await commentOnSelection(page, 'Cap retry delay at 2000ms.')
   await expect(artifactRegion.locator('[data-testid="floating-comment-pin"]:visible')).toHaveCount(1)
 
   // 3. Return to Primary Agent and add a comment on the Chat transcript.
   // Both the inline ArtifactOccurrence CSV table and the Chat message row render visible pins.
   await tabById(page, primaryAgentId).click()
-  await selectTextAndComment(page, assistantBubble, 'exponential backoff', 'Document the backoff ceiling.')
+  // Wait for the inline artifact to finish rendering before selecting text in its row.
+  await expect(assistantBubble.locator('[data-artifact-id] [data-testid="floating-comment-pin"]:visible')).toHaveCount(1)
+  // Select only a part of the sentence, because a comment must anchor to the selected words and not to the paragraph.
+  await commentOnParagraph(page, assistantBubble.getByText('exponential backoff'), 'Document the backoff ceiling.', 'exponential backoff')
   await expect(assistantBubble.locator('[data-artifact-id] [data-testid="floating-comment-pin"]:visible')).toHaveCount(1)
   const assistantRow = page.locator('[data-chat-row-id]:visible').filter({ hasText: 'exponential backoff' }).first()
   await expect(assistantRow.locator('[data-testid="floating-comment-pin"]:visible')).toHaveCount(2)
@@ -1207,6 +1201,8 @@ test('manages universal draft comments with attachments across diff, artifact, a
 
   // Edit the Chat comment inline inside the Review Drawer and verify the edited body persists.
   const chatCard = drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Document the backoff ceiling.' })
+  await expect(chatCard).toContainText('exponential backoff')
+  await expect(chatCard).not.toContainText('retries three times')
   await chatCard.getByTestId('draft-drawer-edit').click()
   const editForm = drawer.getByTestId('draft-comment-editor-form')
   await expect(editForm).toBeVisible()

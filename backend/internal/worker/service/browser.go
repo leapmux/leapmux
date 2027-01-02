@@ -212,7 +212,7 @@ func (svc *Service) readAndValidateBrowserRowLocked(
 	if !found {
 		return browserRow{}, false, browserRefusal(codes.NotFound, notFoundFormat, tabID)
 	}
-	closing, pendingCreation, err := svc.browserCreationStatus(ctx, caller.UserID, tabID)
+	closing, pendingCreation, err := svc.tabCreationStatus(ctx, &svc.browserTabs.tabLifetime, caller.UserID, tabID)
 	if err != nil {
 		return browserRow{}, false, err
 	}
@@ -308,13 +308,17 @@ func (svc *Service) resolveBrowserTabCore(ctx context.Context, caller channel.Ca
 		}, row.payload.GetOffline())
 	}
 	if !row.row.WorkspaceArchived && !pendingCreation {
-		svc.browserTabs.rememberInputMeta(tabID, browserInputMeta{
+		svc.browserTabs.rememberInput(tabID, tabInputMeta{
 			owner:    caller.UserID,
 			routed:   row.payload.GetNetworkWorkerId() != "",
 			profiled: row.payload.GetProfileId() != "",
 		})
 	}
-	callCtx, release := svc.browserTabs.beginUse(ctx, caller.UserID, tabID, scope, refuseArchivedRead, !caller.IsDirectAccount())
+	callCtx, release := svc.browserTabs.beginUse(ctx, tabID, tabUse{
+		owner:           caller.UserID,
+		delegated:       !caller.IsDirectAccount(),
+		cancelOnArchive: scope != leapmuxv1.Scope_SCOPE_BROWSER_READ || refuseArchivedRead,
+	})
 	if grant != nil {
 		var cancel context.CancelCauseFunc
 		callCtx, cancel = context.WithCancelCause(callCtx)
@@ -488,10 +492,7 @@ func (svc *Service) handleInspectBrowser(ctx context.Context, caller channel.Cal
 			resp.Result = &leapmuxv1.InspectBrowserResponse_Activity{Activity: r}
 		}
 	case *leapmuxv1.InspectBrowserRequest_Recordings:
-		var r *leapmuxv1.BrowserRecordingsResult
-		if r, err = call.session.Recordings(ctx); err == nil {
-			resp.Result = &leapmuxv1.InspectBrowserResponse_Recordings{Recordings: r}
-		}
+		resp.Result = &leapmuxv1.InspectBrowserResponse_Recordings{Recordings: call.session.Recordings()}
 	case *leapmuxv1.InspectBrowserRequest_Downloads:
 		resp.Result = &leapmuxv1.InspectBrowserResponse_Downloads{Downloads: call.session.Downloads()}
 	default:
@@ -845,7 +846,7 @@ func (svc *Service) setResolvedBrowserControl(call *browserCall, caller channel.
 		}
 	}
 	if call.stored.payload.GetProfileId() != "" {
-		svc.browserTabs.cancelUses(caller.UserID, call.tabID, errBrowserProfileAccess, func(use *browserUse) bool { return use.delegated })
+		svc.browserTabs.cancelUses(caller.UserID, call.tabID, errBrowserProfileAccess, func(use *tabUse) bool { return use.delegated })
 	}
 	// Taking control cancels the agent's action in flight before the new
 	// controller is published (Session.SetController).
@@ -895,7 +896,7 @@ func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Cal
 			if session := svc.registeredBrowserSession(caller.UserID, tabID); session != nil {
 				session.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 			}
-			svc.browserTabs.cancelUses(caller.UserID, tabID, errBrowserProfileAccess, func(use *browserUse) bool { return use.delegated })
+			svc.browserTabs.cancelUses(caller.UserID, tabID, errBrowserProfileAccess, func(use *tabUse) bool { return use.delegated })
 		}
 		p.BoundAgentId = agentID
 		return true, nil
@@ -1266,16 +1267,13 @@ func browserTabSummary(stored browserRow, session browserSession) *leapmuxv1.Bro
 
 // ---- WatchBrowser ---------------------------------------------------------------
 
-// browserWatch is the controller of one WatchBrowser stream. Its client
-// frames carry the newest view size and acknowledgement; OnClientFrame
-// stores them and signals the stream goroutine, and never blocks: it runs on
-// the channel's receive path.
+// browserWatch is the controller of one WatchBrowser stream. OnClientFrame runs on the
+// receive loop of all streams of the channel, so it only stores the update. The goroutine
+// of the stream applies it.
 type browserWatch struct {
 	cancel  context.CancelFunc
-	view    atomic.Pointer[browser.ViewSize]
-	ack     atomic.Uint64
+	updates *unreadUpdate[leapmuxv1.WatchBrowserRequest]
 	sending atomic.Pointer[browserSentFrames]
-	notify  chan struct{}
 }
 
 func (w *browserWatch) OnClientFrame(payload []byte) {
@@ -1284,36 +1282,60 @@ func (w *browserWatch) OnClientFrame(payload []byte) {
 		slog.Warn("WatchBrowser: dropping an undecodable frame", "error", err)
 		return
 	}
-	if req.GetView() != nil {
-		view := viewSizeOf(req.GetView())
-		w.view.Store(&view)
+	if sent := w.sending.Load(); req.GetFeedback() != nil && (sent == nil || !sent.contains(req.GetFeedback().GetLastDecodedSeq())) {
+		// Only a frame that the stream sent can be acknowledged.
+		req.Feedback.LastDecodedSeq = 0
 	}
-	seq := req.GetAckFrameSeq()
-	if sent := w.sending.Load(); seq != 0 && sent != nil && (seq == sent.latest || seq == sent.previous) {
-		for {
-			current := w.ack.Load()
-			if seq <= current || w.ack.CompareAndSwap(current, seq) {
-				break
-			}
-		}
-	}
-	select {
-	case w.notify <- struct{}{}:
-	default:
-	}
+	w.updates.put(&req)
 }
 
-// The viewer gives the stream at most two frames awaiting an acknowledgement.
+// mergeBrowserUpdate returns the update that replaces unread. A viewer states its view and
+// its configuration only when they change, so newest takes over the ones of unread that it
+// does not state.
+func mergeBrowserUpdate(unread, newest *leapmuxv1.WatchBrowserRequest) *leapmuxv1.WatchBrowserRequest {
+	if unread == nil {
+		return newest
+	}
+	if newest.GetView() == nil {
+		newest.View = unread.GetView()
+	}
+	if newest.GetConfig() == nil {
+		newest.Config = unread.GetConfig()
+	}
+	newest.Feedback = mergeMediaFeedback(unread.GetFeedback(), newest.GetFeedback())
+	return newest
+}
+
+// The viewer gives the stream at most 8 adaptive frames awaiting an acknowledgement.
+const maxTrackedSentFrames = 8
+
 type browserSentFrames struct {
-	latest, previous uint64
+	seqs  [maxTrackedSentFrames]uint64
+	count int
+}
+
+func (s *browserSentFrames) contains(seq uint64) bool {
+	for i := range s.count {
+		if s.seqs[i] == seq {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *browserWatch) rememberSentFrame(seq uint64) {
-	sent := browserSentFrames{latest: seq}
-	if previous := w.sending.Load(); previous != nil {
-		sent.previous = previous.latest
+	if seq == 0 {
+		return
 	}
-	w.sending.Store(&sent)
+	var next browserSentFrames
+	next.seqs[0] = seq
+	next.count = 1
+	if prev := w.sending.Load(); prev != nil {
+		copyCount := min(prev.count, maxTrackedSentFrames-1)
+		copy(next.seqs[1:], prev.seqs[:copyCount])
+		next.count += copyCount
+	}
+	w.sending.Store(&next)
 }
 
 func (w *browserWatch) OnCancel() { w.cancel() }
@@ -1336,18 +1358,17 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 	defer release()
 	streamCtx, cancel := context.WithCancel(call.ctx)
 	defer cancel()
-	sender = browserWatchSender{ResponseWriter: sender, ctx: streamCtx}
-	w := &browserWatch{cancel: cancel, notify: make(chan struct{}, 1)}
-	initial := viewSizeOf(req.GetView())
-	w.view.Store(&initial)
+	sender = watchSender{ResponseWriter: sender, ctx: streamCtx}
+	w := &browserWatch{cancel: cancel, updates: newUnreadUpdate(mergeBrowserUpdate)}
 	unbind, bound := sender.BindStream(w)
 	if !bound {
 		sendFailedPrecondition(sender, msgStreamUnavailable)
 		return
 	}
 	defer unbind()
-	viewer := call.session.Watch(initial)
+	viewer := call.session.Watch(viewSizeOf(req.GetView()))
 	defer viewer.Close()
+	viewer.ApplyUpdate(req.GetConfig(), req.GetFeedback())
 	changes, unsubscribe := call.session.Subscribe()
 	defer unsubscribe()
 	picks, unsubscribePicks := call.session.SubscribePicks()
@@ -1364,7 +1385,6 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 		cancel()
 		opening.Wait()
 	}()
-	lastView := initial
 	var lastAck, lastSent, discardedSeq, sentBeforeDiscard uint64
 	discard := func(seq uint64) {
 		if lastSent <= lastAck {
@@ -1389,40 +1409,51 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 			if !sendBrowserEvent(sender, &leapmuxv1.BrowserEvent{Event: &leapmuxv1.BrowserEvent_Pick{Pick: pick}}) {
 				return
 			}
-		case <-w.notify:
-			if view := *w.view.Load(); view != lastView {
-				lastView = view
-				viewer.Resize(view)
+		case <-w.updates.ready:
+			update := w.updates.take()
+			if update == nil {
+				continue
 			}
-			if seq := w.ack.Load(); seq > lastAck {
+			if update.GetView() != nil {
+				viewer.Resize(viewSizeOf(update.GetView()))
+			}
+			feedback := update.GetFeedback()
+			if seq := feedback.GetLastDecodedSeq(); seq > lastAck {
 				lastAck = seq
 				if discardedSeq != 0 && seq >= sentBeforeDiscard {
-					seq = max(seq, discardedSeq)
+					feedback.LastDecodedSeq = max(seq, discardedSeq)
 					discardedSeq = 0
 				}
-				viewer.Ack(seq)
 			}
+			viewer.ApplyUpdate(update.GetConfig(), feedback)
 		case frame, open := <-frames:
 			if !open {
 				// The session closed: its tab is gone.
 				_ = sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true})
 				return
 			}
+			frameSeq := browser.FrameSeq(frame)
 			raw, err := proto.Marshal(&leapmuxv1.BrowserEvent{Event: &leapmuxv1.BrowserEvent_Frame{Frame: frame}})
 			if err != nil {
-				discard(frame.GetSeq())
+				discard(frameSeq)
 				continue
 			}
 			if budget := sender.MaxPayloadBudget(); budget != 0 && len(raw) > budget {
 				// A frame that the channel cannot carry is dropped and
 				// acknowledged, so the next frame can follow.
 				slog.Debug("WatchBrowser: dropping a frame larger than the channel's budget", "bytes", len(raw), "budget", budget)
-				discard(frame.GetSeq())
+				discard(frameSeq)
+				if video := frame.GetPacket().GetVideo(); video != nil && !video.GetKeyframe() {
+					// The later pictures refer to this one, so the viewer can continue only
+					// from a new keyframe. A dropped keyframe requests none, because the next
+					// one would be as large.
+					viewer.ApplyUpdate(nil, &leapmuxv1.MediaFeedback{RequestKeyframe: true})
+				}
 				continue
 			}
 			// Record the sequence before handing the frame to the transport.
 			// An acknowledgement can arrive before SendStream returns.
-			lastSent = frame.GetSeq()
+			lastSent = frameSeq
 			w.rememberSentFrame(lastSent)
 			if sender.SendStream(streamCtx, &leapmuxv1.InnerStreamMessage{Payload: raw}) != nil {
 				return

@@ -16,7 +16,7 @@ afterEach(() => {
   unbindAll()
 })
 
-type Handlers = { [K in 'onNewAgent' | 'onNewAgentAdvanced' | 'onNewTerminalWithShell' | 'onNewTerminalAdvanced' | 'onNewBrowser']: Mock<NewTabMenuItemsProps[K]> }
+type Handlers = { [K in 'onNewAgent' | 'onNewAgentAdvanced' | 'onNewTerminalWithShell' | 'onNewTerminalAdvanced' | 'onNewBrowser' | 'onNewComputer']: Mock<NewTabMenuItemsProps[K]> }
 
 // Optional keys accept an explicit `undefined`: these tests use it as the
 // "still unknown" fixture, distinct from leaving the key out (which takes the
@@ -35,6 +35,7 @@ function renderItems(overrides: {
     onNewTerminalWithShell: vi.fn(),
     onNewTerminalAdvanced: vi.fn(),
     onNewBrowser: vi.fn(),
+    onNewComputer: vi.fn(),
   }
   // `in`, not `??`: the two "still unknown" cases pass an explicit `undefined`,
   // which a nullish default would silently replace with the populated list.
@@ -104,6 +105,13 @@ describe('NewTabMenuItems', () => {
       await fireEvent.click(screen.getByTestId('menu-new-browser'))
       expect(onNewBrowser).toHaveBeenCalledTimes(1)
       expect(onNewAgentAdvanced).not.toHaveBeenCalled()
+    })
+
+    it('opens the Computer launcher from its one item', async () => {
+      const { onNewComputer, onNewBrowser } = renderItems()
+      await fireEvent.click(screen.getByTestId('menu-new-computer'))
+      expect(onNewComputer).toHaveBeenCalledTimes(1)
+      expect(onNewBrowser).not.toHaveBeenCalled()
     })
 
     // The system info has not arrived: the tab itself states the Worker's

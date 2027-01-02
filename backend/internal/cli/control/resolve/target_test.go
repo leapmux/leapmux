@@ -193,6 +193,17 @@ func TestCanonical_LeapMuxURI(t *testing.T) {
 		assert.Equal(t, tabUUID, gotTab.ID)
 	})
 
+	t.Run("selects a tab by a mention of each tab kind", func(t *testing.T) {
+		const id = "87a19d5f-4838-4e34-9f0f-56130f0a62b1"
+		for _, kind := range []string{"agent", "terminal", "browser", "computer", "tab"} {
+			got, err := resolve.Canonical(t.Context(), sampleListing().listing(), resolve.KindTab, "leapmux:"+kind+"/"+id)
+			require.NoError(t, err, kind)
+			assert.Equal(t, id, got.ID, kind)
+		}
+		_, err := resolve.Canonical(t.Context(), sampleListing().listing(), resolve.KindTab, "leapmux:workspace/"+id)
+		require.Error(t, err)
+	})
+
 	t.Run("resolves short prefix inside mention URI", func(t *testing.T) {
 		f := sampleListing()
 		got, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindWorkspace, "leapmux:workspace/1aszUbNs")

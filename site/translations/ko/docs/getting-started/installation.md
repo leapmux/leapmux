@@ -3,7 +3,7 @@ title: "LeapMux 설치하기"
 description: "macOS, Windows, Linux에 LeapMux Desktop이나 leapmux 명령을 설치합니다. 요구 사항을 확인하고, 처음 열고, 업데이트하고, 제거하는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: 1cc0752c8dee6448631d6b6ac4f33970a7ad0640
+source_blob: 9cf69debdc6eccdd683d890207253298ae5b447b
 ---
 
 이 페이지에서는 컴퓨터에 LeapMux를 설치하는 모든 방법을 다룹니다. 설치한 뒤 바로 첫 에이전트를 시작하려면 [빠른 시작](/docs/getting-started/quick-start/)을 따라 하세요.
@@ -79,11 +79,11 @@ AppImage에는 `leapmux` 명령이 들어 있지 않습니다. 에이전트는 �
 
 ## LeapMux Desktop 처음 열기 {#open-leapmux-desktop-for-the-first-time}
 
-{{< screenshot src="launcher-view" alt="Solo 카드와 Distributed 카드, Connect 버튼이 있는 LeapMux Desktop의 시작 화면" caption="시작 화면입니다. Solo는 모든 것을 이 컴퓨터에서 실행합니다." >}}
+{{< screenshot src="launcher-view" alt="Solo 카드와 Distributed 카드가 있는 LeapMux Desktop의 시작 화면" caption="시작 화면입니다. Solo는 모든 것을 이 컴퓨터에서 실행합니다." >}}
 
-1. 시작 화면에서 **Solo**를 선택한 상태로 두세요. 팀의 LeapMux 서버를 사용하려면 대신 **Distributed**를 선택하고 서버 주소를 입력하세요.
-2. macOS에서 Solo를 사용하려면 홈 폴더 안의 폴더를 읽을 수 있도록 전체 디스크 접근 권한(Full Disk Access)이 필요합니다. **Open System Settings**를 클릭하고 **LeapMux Desktop**을 켜세요. 그러면 LeapMux가 자동으로 다시 시작됩니다. 이 작업을 마칠 때까지 **Connect**는 비활성화되어 있습니다.
-3. **Connect**를 클릭하세요.
+이 컴퓨터에서 시작하려면 **Solo**를 클릭하세요. macOS에서 앱이 접근 권한을 요청하면 **LeapMux Desktop**에 [전체 디스크 접근 권한(Full Disk Access)을 부여하세요](/docs/getting-started/operating-system-permissions/#full-disk-access). **Computer Use**도 켤 수 있습니다. **Launch**를 클릭해 앱을 한 번 다시 시작하세요.
+
+팀의 Hub를 사용하려면 **Distributed**를 클릭하세요. **Hub URL**을 입력하고 **Connect**를 클릭하세요. 선택을 바꾸려면 **Back**을 클릭하거나 `Escape`를 누르세요.
 
 LeapMux는 선택한 내용을 기억합니다. 나중에 바꾸려면 왼쪽 위의 **Menu** 버튼을 클릭하고 **Switch Mode…**\ 를 선택하세요.
 
@@ -91,7 +91,7 @@ macOS에서는 앱이 평소 쓰는 터미널에 `leapmux` 명령을 설치하�
 
 ## `leapmux` 명령 설치하기 {#install-the-leapmux-command}
 
-macOS와 Linux에서는 설치 스크립트가 프로그램을 다운로드하고, SHA-256 체크섬을 확인한 다음, `leapmux`와 짧은 이름인 `lmx`를 `~/.local/bin`에 설치합니다.
+macOS와 Linux에서는 설치 스크립트가 프로그램을 다운로드하고, SHA-256 체크섬을 확인한 다음, `leapmux`와 짧은 이름인 `lmx`를 `~/.local/bin`에 설치합니다. macOS에서 두 명령은 이 폴더의 `LeapMux Service.app` 안에 있는 실행 파일을 가리킵니다. 기존 명령이 일반 실행 파일이면 업데이트할 때 링크로 바뀝니다. 이 앱에는 LeapMux Computer Use가 포함되어 있습니다. Linux에서는 설치 프로그램이 `leapmux-computer-use`를 두 명령과 같은 디렉터리에 설치합니다.
 
 {{< install-command kind="install-script" >}}
 
@@ -155,12 +155,12 @@ Homebrew 패키지는 릴리스 채널 하나에 속합니다. 접미사 `@prere
    ```
 
 3. LeapMux Desktop을 종료하고 프로그램을 제거하세요.
-   - **macOS:** **LeapMux Desktop**을 휴지통(Trash)으로 옮기세요.
+   - **macOS:** **LeapMux Desktop**을 휴지통(Trash)으로 옮기세요. Computer Use를 켰다면 각 Worker의 데이터 디렉터리에 **LeapMux Computer Use** 사본이 남습니다. 그 사본만 제거하려면 해당 디렉터리에서 `LeapMux Computer Use.app`을 삭제하세요. Solo 모드에서 Worker의 기본 디렉터리는 `~/.local/share/leapmux/solo/worker`입니다. 접근 권한을 회수하려면 시스템 설정(System Settings)에서 [두 권한](/docs/getting-started/operating-system-permissions/#computer-use)을 모두 끄세요.
    - **Windows:** Windows 설정에서 **LeapMux Desktop**을 제거하세요.
    - **Debian과 Ubuntu:** `sudo apt remove leapmux-desktop`을 실행하세요.
    - **`.AppImage`:** 파일을 삭제하세요.
-   - **설치 스크립트:** `~/.local/bin`에서 `leapmux`와 `lmx`를 삭제하세요.
-   - **Homebrew:** 패키지 이름을 지정해 `brew uninstall`을 실행하세요.
+   - **설치 스크립트:** `~/.local/bin`에서 `leapmux`와 `lmx`를 삭제하세요. macOS에서는 `LeapMux Service.app`도 제거하세요. Linux에서는 `leapmux-computer-use`도 삭제하세요.
+   - **Homebrew:** 패키지 이름을 지정해 `brew uninstall`을 실행하세요. Mac용 패키지 하나를 제거해도 다른 패키지와 두 패키지가 공유하는 데이터는 그대로 남습니다.
 4. 워크스페이스, 대화, 로그까지 삭제하려면 데이터 폴더를 삭제하세요. 이 단계는 되돌릴 수 없습니다.
    - **macOS와 Linux:** `~/.config/leapmux`, `~/.local/share/leapmux`, `~/.local/state/leapmux`, `~/.cache/leapmux`
    - **Windows:** `%APPDATA%\leapmux`, `%LOCALAPPDATA%\leapmux`

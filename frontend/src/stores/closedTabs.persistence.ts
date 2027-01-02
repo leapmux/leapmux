@@ -1,5 +1,6 @@
 import type { ClosedTabEntry, ClosedTabItem, ClosedTabStore } from './closedTabs.store'
 import type { PersistedDraftRecord } from './draftTabs.persistence'
+import { assertNever } from '~/lib/assertNever'
 import { KEY_CLOSED_TABS } from '~/lib/browserStorage'
 import { isObject } from '~/lib/jsonPick'
 import { createAccountSnapshotPersistence } from './accountSnapshotPersistence'
@@ -7,6 +8,7 @@ import { MAX_CLOSED_TABS_PER_WORKSPACE, MAX_INT64 } from './closedTabs.store'
 import { deserializeDraftRecord, serializeDraftRecord } from './draftTabs.persistence'
 import {
   isArtifactViewMode,
+  isComputerSessionModeChoice,
   isFileDiffBase,
   isFileDisplayMode,
   isFileOpenSource,
@@ -149,11 +151,40 @@ export function serializeClosedTabs(store: ClosedTabStore): PersistedClosedTabsS
   }
 }
 
+// A record, and not a list, so that a kind that it omits is a compile error.
+const CLOSED_TAB_KINDS: Record<ClosedTabItem['kind'], true> = {
+  draft: true,
+  agent: true,
+  subagent: true,
+  terminal: true,
+  browser: true,
+  computer: true,
+  file: true,
+  image: true,
+  artifact: true,
+  artifactGroup: true,
+  artifacts: true,
+  usage: true,
+  sideChats: true,
+  automation: true,
+  previousAttempt: true,
+  memory: true,
+  overview: true,
+  search: true,
+}
+
+function isClosedTabKind(value: unknown): value is ClosedTabItem['kind'] {
+  return typeof value === 'string' && Object.hasOwn(CLOSED_TAB_KINDS, value)
+}
+
 function deserializeItem(raw: unknown): ClosedTabItem | undefined {
-  if (!isObject(raw) || typeof raw.kind !== 'string')
+  if (!isObject(raw))
+    return undefined
+  const { kind } = raw
+  if (!isClosedTabKind(kind))
     return undefined
 
-  switch (raw.kind) {
+  switch (kind) {
     case 'draft': {
       const draft = deserializeDraftRecord(raw.record)
       if (!draft || !draft.workspaceId)
@@ -278,6 +309,34 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
         url,
         networkWorkerId,
         ...(profileId ? { profileId } : {}),
+        ...(parentTabId !== undefined
+          ? { parentTabId }
+          : {}),
+        ...(tileId !== undefined
+          ? { tileId }
+          : {}),
+      }
+    }
+    case 'computer': {
+      const originalTabId = optionalNonEmptyString(raw.originalTabId)
+      const workerId = optionalNonEmptyString(raw.workerId)
+      if (!originalTabId || !workerId)
+        return undefined
+      const label = optionalNonEmptyString(raw.label) ?? 'Computer'
+      const displayId = optionalNonEmptyString(raw.displayId)
+      const parentTabId = optionalNonEmptyString(raw.parentTabId)
+      const tileId = optionalNonEmptyString(raw.tileId)
+      return {
+        kind: 'computer',
+        originalTabId,
+        label,
+        workerId,
+        ...(isComputerSessionModeChoice(raw.mode)
+          ? { mode: raw.mode }
+          : {}),
+        ...(displayId !== undefined
+          ? { displayId }
+          : {}),
         ...(parentTabId !== undefined
           ? { parentTabId }
           : {}),
@@ -452,14 +511,14 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
         search: 'Search',
         usage: 'Usage',
         sideChats: 'Side Chats',
-      })[raw.kind]
+      })[kind]
       const tileId = optionalNonEmptyString(raw.tileId)
-      if (raw.kind === 'automation' || raw.kind === 'previousAttempt') {
+      if (kind === 'automation' || kind === 'previousAttempt') {
         const targetId = optionalNonEmptyString(raw.targetId)
-        return targetId ? { kind: raw.kind, originalTabId, label, workerId, tileId, targetId } : undefined
+        return targetId ? { kind, originalTabId, label, workerId, tileId, targetId } : undefined
       }
       return {
-        kind: raw.kind,
+        kind,
         originalTabId,
         label,
         workerId,
@@ -470,7 +529,7 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
       }
     }
     default:
-      return undefined
+      return assertNever(kind)
   }
 }
 

@@ -8,6 +8,7 @@
  * Extracted from ChannelManager so open/verify coordination and message
  * handling can evolve independently. See https://github.com/leapmux/leapmux/issues/292.
  */
+import type { ChannelRelayClass } from './channelPool'
 import type { ChannelRpcMux, RpcChannel } from './channelRpc'
 import type { ChannelSessionClient } from './channelSessionClient'
 import type { ChannelDelivery } from './channelSessionProtocol'
@@ -19,6 +20,7 @@ const log = createLogger('channel')
 
 /** Channel shape inbound dispatch needs (RPC + lifecycle). */
 export type InboundChannel = RpcChannel & {
+  channelClass: ChannelRelayClass
   state: 'opening' | 'verified' | 'closed'
 }
 
@@ -33,11 +35,20 @@ export interface ChannelInboundDeps<T extends InboundChannel> {
 export class ChannelInbound<T extends InboundChannel = InboundChannel> {
   constructor(private readonly deps: ChannelInboundDeps<T>) {}
 
-  /** Act on one frame from the relay. */
-  handleMessage(channelId: string, msg: ChannelMessage): void {
+  /** Act on one frame from the relay, enforcing channel class isolation before CLOSE or decrypt. */
+  handleMessage(channelId: string, msg: ChannelMessage, sourceClass: ChannelRelayClass): void {
     const ch = this.deps.getChannel(channelId)
     if (!ch)
       return
+
+    if (ch.channelClass !== sourceClass) {
+      log.warn('dropping frame received on mismatched relay class', {
+        channel_id: channelId,
+        expected_class: ch.channelClass,
+        received_class: sourceClass,
+      })
+      return
+    }
 
     // Guard the payload build behind isDebug: handleMessage runs for every inbound
     // frame (RPC response, stream chunk, tunnel data/credit), and the debug args --

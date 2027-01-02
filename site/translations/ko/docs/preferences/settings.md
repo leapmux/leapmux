@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences에 있는 모든 설정을 다룹니다. �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 6c625752dfac36549475bc8ef8923523f3009366
+source_blob: d190881af9ae5bc51b4157605944137067cecacd
 ---
 
 **Preferences**에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -132,6 +132,7 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 - 온라인 컴퓨터를 펼쳐 설치된 에이전트를 점검하거나, **Check All**을 클릭해 모든 온라인 컴퓨터를 점검하세요.
 - 각 에이전트 행에는 준비 상태, 버전, 셸 별칭 또는 실행 파일 경로, 로그인 상태, 관련 환경 변수, 사용할 수 있는 모델이 표시되며, 실행을 막는 원인이 있으면 힌트도 함께 표시됩니다.
+- 에이전트에 로그인해야 한다면 해당 명령 옆의 **Run in Terminal**을 클릭하세요. 해당 Worker에서 에이전트 프로그램이 열립니다. 터미널은 환경설정 옆의 플로팅 창으로 열리며, 명령이 끝나면 상태가 자동으로 다시 검사됩니다.
 - 점검을 다시 실행하려면 컴퓨터나 개별 에이전트에서 **Check Again**을 클릭하고, 민감한 정보를 가리고 컴퓨터 이름을 뺀 보고서를 복사하려면 **Copy Report**를 클릭하세요.
 
 점검은 모델에 메시지를 보내지 않고 각 에이전트의 프로그램을 시작했다가 다시 중지합니다. Hermes를 점검하면 게이트웨이가 시작될 수 있으며, 그 게이트웨이는 계속 실행됩니다.
@@ -178,6 +179,8 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 알림을 끈 후 다시 받으려면 **Show setup reminders**를 켜세요.
 
+연결된 Worker를 펼치고 `leapmux setup` 옆의 **Run in Terminal**을 클릭하세요. 해당 컴퓨터의 변경 사항을 검토할 수 있습니다. 터미널은 환경설정 옆의 플로팅 창으로 열리며, 명령이 끝나면 상태가 자동으로 다시 검사됩니다.
+
 **Developer Tools** 옆의 점은 어떤 컴퓨터에 복구가 필요한 항목이 있다는 뜻입니다. 카테고리를 열어 확인하세요. 설정과 복구 방법은 [개발자 도구 설정하기](/docs/cli/developer-tools/)에서 설명합니다.
 
 ## 터미널(Terminal) {#terminal}
@@ -223,7 +226,7 @@ Worker는 컴퓨터에서 에이전트와 터미널을 실행하는 프로그램
 
 1. **Preferences → Desktop**을 여세요.
 2. **Run local Worker on this device**를 켜세요. LeapMux가 먼저 [본인 확인](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)을 요청할 수 있습니다.
-3. macOS에서 LeapMux가 전체 디스크 접근 권한(Full Disk Access)을 요청하면 **Open Settings**를 클릭하고 권한을 허용하세요. LeapMux가 보호된 폴더를 읽으려면 이 권한이 필요합니다. 그런 다음 LeapMux Desktop을 종료하고 다시 여세요.
+3. macOS에서 로컬 Worker가 보호된 폴더에 접근해야 한다면 **Open Settings**를 클릭하고 **LeapMux Desktop**에 [전체 디스크 접근 권한(Full Disk Access)을 부여하세요](/docs/getting-started/operating-system-permissions/#full-disk-access). 그런 다음 LeapMux Desktop을 종료하고 다시 여세요.
 
 스위치 옆의 상태에 Worker가 연결되었는지 표시됩니다. 연결되면 이 컴퓨터가 사이드바의 **Workers** 섹션에 나타납니다.
 

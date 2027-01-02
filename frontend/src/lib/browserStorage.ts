@@ -158,6 +158,7 @@ export const KEY_WORKSPACE_REPOSITORIES = 'workspace-repositories'
 export const KEY_COLLAPSED_WORKSPACE_GROUPS = 'collapsed-workspace-groups'
 export const KEY_USER_EVENTS_RELAY_SEQ = 'user-events-relay-seq'
 export const KEY_CHANNEL_RELAY_SEQ = 'channel-relay-seq'
+export const KEY_MEDIA_RELAY_SEQ = 'media-relay-seq'
 export const KEY_LAYOUT_CHECKPOINT = 'layout-checkpoint'
 /** Queued checkout-pin commands awaiting Hub confirmation or retry (`PendingPinCommand[]`). See useLayoutRuntime. */
 export const KEY_PENDING_PIN_COMMANDS = 'pending-pin-commands'
@@ -645,6 +646,15 @@ export const LOCAL_KEY_SPECS = {
   // High-water mark for the desktop channel relay ids (see relayClaim). Same
   // reason, same sidecar fence.
   [KEY_CHANNEL_RELAY_SEQ]: {
+    match: 'exact',
+    scope: 'device',
+    ttlMs: YEAR_MS,
+    access: 'sync',
+    monotonic: true,
+  },
+  // High-water mark for the desktop media relay ids (see mediaRelayClaim).
+  // Independent from control relay so media reconnects never displace control.
+  [KEY_MEDIA_RELAY_SEQ]: {
     match: 'exact',
     scope: 'device',
     ttlMs: YEAR_MS,
@@ -2869,6 +2879,11 @@ function applyKeyPinMap(pins: WorkerKeyPinMap, change: KeyPinStateChange): PinMa
   if (change.expectPin !== null) {
     if (current === null)
       throw new KeyPinMissingReviewError()
+    if (current.publicKeyHex === change.pin.publicKeyHex) {
+      // A concurrent open of the same Worker recorded the same accepted key. Its
+      // `firstSeen` stands, and this commit is the idempotent one.
+      return { kind: 'unchanged' }
+    }
     if (!sameKeyPinRecord(current, change.expectPin))
       throw new KeyPinConflictError('The stored key pin changed since the decision was taken; the update is refused.')
   }

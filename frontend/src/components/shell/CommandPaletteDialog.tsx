@@ -28,6 +28,7 @@ import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
 import { formatShortcut, getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
 import { matchesWords, searchWords } from '~/lib/wordSearch'
 import { searchStore } from '~/stores/search.store'
+import { tabTypeDisplayLabel } from '~/stores/tab.helpers'
 import {
   agentCommandsToPaletteSkills,
   shownFiles,
@@ -203,7 +204,7 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
             : icon(historyFallbackIcon(entry.kind)),
         })),
         ...workspaces.map(entry => option(places, entry, { leading: icon(entry.isAutomation ? Zap : GitBranch) })),
-        ...tabs.map(entry => option(places, entry, { leading: () => <TabRefIcons tab={entry.tab} /> })),
+        ...tabs.map(entry => option(places, entry, { leading: () => <TabRefIcons tab={entry.tab} />, searchText: tabTypeDisplayLabel(entry.tab.type) ?? '' })),
       ],
       memory: memory.map(entry => option('Memory', entry, { leading: icon(LEVEL_ICONS[entry.level]) })),
       fileEntries: files,

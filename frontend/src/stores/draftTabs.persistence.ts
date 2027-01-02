@@ -4,6 +4,7 @@ import type {
   BrowserDraftForm,
   CheckoutDraftBase,
   CheckoutWorkerState,
+  ComputerDraftForm,
   DraftSeed,
   DraftTab,
   DraftTabStore,
@@ -22,6 +23,7 @@ import { isObject } from '~/lib/jsonPick'
 import { createAccountSnapshotPersistence } from './accountSnapshotPersistence'
 import { parentChoiceFromSeed } from './draftTabs.store'
 import { newMemoryTask, withoutTaskText } from './memoryTask'
+import { isComputerSessionModeChoice } from './tab.types'
 
 export type PersistedGitModeIntent
   = | { mode: 'current' }
@@ -102,10 +104,13 @@ export interface PersistedBrowserForm {
   networkWorkerId: string
 }
 
+export type PersistedComputerForm = Pick<ComputerDraftForm, 'workerId' | 'mode'>
+
 export interface PersistedDraftForms {
   agent: PersistedAgentForm
   terminal: PersistedTerminalForm
   browser: PersistedBrowserForm
+  computer: PersistedComputerForm
 }
 
 export interface PersistedDraftRecord {
@@ -138,7 +143,7 @@ export interface PersistedDraftTabsSnapshot {
 const PERSIST_DEBOUNCE_MS = 300
 
 function isLaunchMode(value: unknown): value is LaunchMode {
-  return value === 'agent' || value === 'terminal' || value === 'browser' || value === 'file'
+  return value === 'agent' || value === 'terminal' || value === 'browser' || value === 'computer' || value === 'file'
 }
 
 function serializeGitIntent(intent: GitModeIntent | undefined): PersistedGitModeIntent | undefined {
@@ -381,6 +386,15 @@ function serializeBrowserForm(form: BrowserDraftForm): PersistedBrowserForm {
   }
 }
 
+function serializeComputerForm(form: ComputerDraftForm): PersistedComputerForm {
+  return {
+    workerId: form.workerId,
+    ...(form.mode !== undefined
+      ? { mode: form.mode }
+      : {}),
+  }
+}
+
 function stringMap(raw: unknown): Record<string, string> {
   if (!isObject(raw))
     return {}
@@ -566,6 +580,21 @@ function deserializeBrowserForm(raw: unknown, origin: DraftSeed): BrowserDraftFo
   }
 }
 
+function deserializeComputerForm(raw: unknown, origin: DraftSeed): ComputerDraftForm {
+  const rec = isObject(raw)
+    ? raw
+    : {}
+  return {
+    workerId: typeof rec.workerId === 'string'
+      ? rec.workerId
+      : (origin.workerId ?? ''),
+    ...(isComputerSessionModeChoice(rec.mode)
+      ? { mode: rec.mode }
+      : {}),
+    error: '',
+  }
+}
+
 function serializeSeed(origin: DraftSeed): DraftSeed {
   return {
     workspaceId: origin.workspaceId,
@@ -687,6 +716,7 @@ export function serializeDraftRecord(d: DraftTab, now = Date.now()): PersistedDr
       agent: serializeAgentForm(d.forms.agent),
       terminal: serializeTerminalForm(d.forms.terminal, d.origin),
       browser: serializeBrowserForm(d.forms.browser),
+      computer: serializeComputerForm(d.forms.computer),
     },
     implicit: d.implicit,
     review: d.review,
@@ -714,6 +744,7 @@ export function deserializeDraftRecord(raw: unknown): DraftTab | undefined {
     agent: deserializeAgentForm(rawForms.agent, origin),
     terminal: deserializeTerminalForm(rawForms.terminal, origin),
     browser: deserializeBrowserForm(rawForms.browser, origin),
+    computer: deserializeComputerForm(rawForms.computer, origin),
   }
   const hasSharedParent = Boolean(origin.parentTabId && !origin.forkId)
   const sharedParent = hasSharedParent

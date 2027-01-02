@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"syscall"
@@ -89,6 +90,8 @@ type unixListener struct {
 	readPeerUID func(*net.UnixConn) (uint32, error)
 }
 
+// Accept returns only an error of the listener itself. An error of one peer closes that
+// connection, because a caller such as http.Server ends its listener at an error.
 func (l *unixListener) Accept() (net.Conn, error) {
 	for {
 		connection, err := l.listener.AcceptUnix()
@@ -96,16 +99,15 @@ func (l *unixListener) Accept() (net.Conn, error) {
 			return nil, err
 		}
 		uid, err := l.readPeerUID(connection)
+		if err == nil && uid == uint32(os.Geteuid()) {
+			return connection, nil
+		}
 		if err != nil {
-			return nil, fmt.Errorf("unix accept: read peer credentials: %w", errors.Join(err, connection.Close()))
+			slog.Warn("unix accept: refuse a peer whose credentials cannot be read", "socket", l.listener.Addr().String(), "error", err)
 		}
-		if uid != uint32(os.Geteuid()) {
-			if err := connection.Close(); err != nil {
-				return nil, fmt.Errorf("unix accept: close refused peer: %w", err)
-			}
-			continue
+		if err := connection.Close(); err != nil {
+			slog.Warn("unix accept: close a refused peer", "socket", l.listener.Addr().String(), "error", err)
 		}
-		return connection, nil
 	}
 }
 

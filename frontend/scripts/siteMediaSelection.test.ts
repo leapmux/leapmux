@@ -290,6 +290,18 @@ describe('parseMediaSelection', () => {
     expect([...plan.groups]).toEqual(['phase3'])
   })
 
+  it('selects the Computer tab screenshots without the main workspace, SSH fixture, or video browser', () => {
+    const plan = parseMediaSelection([
+      'computer-agent-control',
+      'site/static/images/docs/computer-recording-player-dark.png',
+    ])
+    expect(plan).toMatchObject({ mode: 'run', clips: [], needsMainWorkspace: false, needsSshFixture: false, needsVideoBrowser: false })
+    if (plan.mode !== 'run')
+      return
+    expect([...plan.screenshots].toSorted()).toEqual(['computer-agent-control', 'computer-recording-player'])
+    expect([...plan.groups]).toEqual(['computer-tab'])
+  })
+
   it('selects navigation history screenshots without the main workspace, SSH fixture, or video browser', () => {
     const plan = parseMediaSelection([
       'navigation-history-popover',

@@ -142,6 +142,45 @@ describe('postUpgrade', () => {
     expect(fixture.calls.filter(call => call.command === 'task').map(call => call.args[0])).toEqual(['sync-protobuf-generators'])
     expect(fixture.calls.some(call => call.command === 'go' && call.args[1] === 'tidy')).toBe(false)
   })
+  it('accepts an update of the companion crates, and regenerates NOTICE without a Tauri reconciliation', async () => {
+    const calls = []
+    await postUpgrade([
+      upgrade({
+        manager: 'cargo',
+        packageFile: 'computer/rust/Cargo.toml',
+        depName: 'fixture',
+        newValue: '2.0.0',
+      }),
+    ], {
+      root: '/fixture',
+      trusted: '/trusted',
+      reconcile: async () => {
+        throw new Error('The companion depends on no Tauri crate.')
+      },
+      run: (command, args) => {
+        calls.push([command, ...args].join(' '))
+        return command === 'git'
+          ? 'computer/rust/Cargo.toml\0computer/rust/Cargo.lock\0'
+          : ''
+      },
+    })
+    expect(calls).toContain('task generate-notice')
+  })
+  it('reconciles Tauri when one branch updates the crates of the desktop app and of the companion', async () => {
+    const fixture = preparation()
+    await postUpgrade(['desktop/rust/Cargo.toml', 'computer/rust/Cargo.toml'].map(packageFile => upgrade({
+      manager: 'cargo',
+      packageFile,
+      depName: 'fixture',
+      newValue: '2.0.0',
+    })), {
+      ...fixture.options,
+      reconcile: async () => {
+        fixture.calls.push({ command: 'reconcile', args: [], options: {} })
+      },
+    })
+    expect(fixture.calls.filter(call => call.command === 'reconcile')).toHaveLength(1)
+  })
   it('keeps workspace updates independent of the site metadata and commands', async () => {
     for (const packageFile of ['backend/go.mod', 'desktop/go/go.mod']) {
       const fixture = preparation()

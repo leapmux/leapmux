@@ -350,6 +350,17 @@ test.describe('Quake-mode terminal', () => {
     await runInQuake(page, 'echo quake-hello', 'quake-hello')
   })
 
+  test('hides the panel while the scrollbar covers the top of the terminal', async ({ page, quakeServer }) => {
+    await openAgentTab(page, quakeServer)
+    await toggleQuake(page)
+    await waitForTerminalReady(page)
+    await runInQuake(page, 'seq 100 && echo scroll-""ready', 'scroll-ready')
+    await quakeXterm(page).hover()
+    await page.mouse.wheel(0, -10000)
+    await panel(page).getByRole('button', { name: 'Hide the Quake Terminal' }).click()
+    await expect(panel(page)).not.toBeInViewport()
+  })
+
   // A toggle hides the panel and keeps its shell alive.
   // Retained scrollback proves that the pseudo-terminal (PTY) and xterm instance survive.
   test('keeps the shell and its scrollback across a toggle', async ({ page, quakeServer }) => {

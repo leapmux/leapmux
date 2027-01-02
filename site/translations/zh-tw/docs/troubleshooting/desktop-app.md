@@ -1,9 +1,9 @@
 ---
 title: "解決 LeapMux Desktop 問題"
-description: "解決 LeapMux Desktop 的下列問題：Connect 一直停用、啟動畫面顯示錯誤、代理程式隨視窗關閉而停止，或缺少 leapmux 命令。"
+description: "解決 LeapMux Desktop 的下列問題：Launch 一直停用、啟動畫面顯示錯誤、代理程式隨視窗關閉而停止，或缺少 leapmux 命令。"
 type: docs
 weight: 1
-source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
+source_blob: 5fe56f0b9e9f20747d0274bd831f9844a883198d
 ---
 
 如果 LeapMux Desktop 無法啟動、無法連線，或會停止您的代理程式，請參閱本頁。請在發生問題的電腦上進行所有檢查。
@@ -12,13 +12,7 @@ source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
 
 ## 啟動畫面要求「完全取用磁碟」（Full Disk Access）權限（macOS） {#the-start-screen-asks-for-full-disk-access-macos}
 
-啟動畫面顯示 **Full Disk Access required** 卡片，且無法按一下 **Connect**。
-
-在 Solo 模式中，LeapMux Desktop 會在這台 Mac 上執行您的代理程式，並顯示您家目錄中的資料夾。在您將存取權授予 LeapMux Desktop 之前，macOS 會封鎖其中的部分資料夾。
-
-1. 在卡片上，按一下 **Open System Settings**。「完全取用磁碟」頁面隨即開啟。
-2. 在清單中啟用 **LeapMux Desktop**。
-3. 返回 LeapMux Desktop。應用程式會在片刻後自動重新啟動，**Connect** 也會變為可用。
+如果 **Launch** 一直處於停用狀態，請為 **LeapMux Desktop** [授予「完全取用磁碟」（Full Disk Access）權限](/docs/getting-started/operating-system-permissions/#full-disk-access)。說明中也列出誤選「選擇檔案夾」（**Choose Folders**）後的處理方式。缺少 Computer Use 所需的權限絕不會導致 **Launch** 停用。
 
 使用 **Distributed** 時不需要此權限，因為此時代理程式是在其他機器上執行。例外情況是 **Run local Worker on this device** 設定，此設定也會在這台 Mac 上執行代理程式。如果缺少此權限，**Preferences → Desktop** 會顯示警告與 **Open Settings** 按鈕。授予權限後，請結束 LeapMux Desktop，然後重新開啟。
 
@@ -35,7 +29,7 @@ leapmux daemon solo status
 接著選擇下列其中一種做法：
 
 - **保留執行中的執行個體。**\ 在啟動畫面上選取 **Distributed**，輸入 `http://127.0.0.1:4327`，按一下 **Connect**，然後登入。您也可以在網頁瀏覽器中開啟此位址。您會看到相同的工作空間。
-- **使用 LeapMux Desktop。**\ 這會停止執行中執行個體的代理程式與終端機。請執行下列兩個命令，然後再次按一下 **Connect**：
+- **使用 LeapMux Desktop。**\ 這會停止目前執行個體中的代理程式與終端機。請執行下列兩個命令，然後再次按一下 **Solo**：
 
   ```sh
   leapmux down

@@ -4,7 +4,6 @@ import (
 	"context"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -12,7 +11,7 @@ import (
 // that an agent handed control over and what the agent asks, with the tab as
 // the notification's destination.
 func (svc *Service) BrowserHandoffRequested(ctx context.Context, tabID, handoffID string, handoff *leapmuxv1.BrowserHandoff) {
-	title := svc.browserSourceName(ctx, handoff.GetAgentId()) + " asks you to take over a browser tab"
+	title := svc.callingTabName(ctx, handoff.GetAgentId()) + " asks you to take over a browser tab"
 	svc.notifyBrowserUser(tabID, handoff.GetAgentId(), browserHandoffNotificationID(tabID, handoffID), title, handoff.GetMessage())
 }
 
@@ -48,25 +47,4 @@ func (svc *Service) notifyBrowserUser(tabID, sourceTabID, noticeID, title, body 
 			Target: &leapmuxv1.NotificationDestination_Tab{Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER}},
 		},
 	})
-}
-
-// browserSourceName identifies the tab that called a browser method for the
-// notification title:
-//   - an agent tab by its provider, such as "Claude Code"
-//   - a terminal tab as "A terminal"
-//   - any other source as "An agent"
-func (svc *Service) browserSourceName(ctx context.Context, sourceTabID string) string {
-	if sourceTabID == "" {
-		return "An agent"
-	}
-	if agent, err := svc.Queries.GetAgentByID(ctx, sourceTabID); err == nil {
-		if _, known := leapmuxv1.AgentProvider_name[int32(agent.AgentProvider)]; known && agent.AgentProvider != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
-			return agentlabels.DisplayName(agent.AgentProvider)
-		}
-		return "An agent"
-	}
-	if _, err := svc.Queries.GetTerminal(ctx, sourceTabID); err == nil {
-		return "A terminal"
-	}
-	return "An agent"
 }

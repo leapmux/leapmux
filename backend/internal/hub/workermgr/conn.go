@@ -22,6 +22,13 @@ const (
 	connDrainMaxDuration = 5 * time.Millisecond
 )
 
+// The endpoint names of the two kinds of worker connection, as every log record of a
+// WebSocket states them.
+const (
+	EndpointWorker      = "worker"
+	EndpointWorkerMedia = "worker-media"
+)
+
 // ErrConnectionClosed is returned when a sender races worker disconnect.
 var ErrConnectionClosed = errors.New("worker connection closed")
 
@@ -46,6 +53,9 @@ var nextWorkerConnID atomic.Uint64
 type Conn struct {
 	WorkerID string
 	connID   uint64
+	// endpoint identifies the kind of this connection in logs: EndpointWorker or
+	// EndpointWorkerMedia. Each kind draws from its own pool.
+	endpoint string
 	// Greeting, when non-nil at Register, is enqueued before the connection is
 	// published -- at the head of the queue, with a single handler drain, so
 	// it is mechanically the first frame written. Register clears it after a
@@ -71,6 +81,11 @@ type Conn struct {
 	// alone, so the keys and the mode a client receives always belong to this
 	// one connection.
 	hello *leapmuxv1.WorkerHello
+
+	// mediaConn holds the currently attached /ws/worker-media connection paired
+	// with this active control stream. Mutated under Manager.mu or swapped to
+	// nil when this control connection is fenced/unregistered.
+	mediaConn atomic.Pointer[Conn]
 }
 
 // SendPump is the worker stream handler's exclusive write capability. The
@@ -113,7 +128,7 @@ func (p *SendPump) drain(lim sendq.DrainLimits) (err error) {
 				panic(r)
 			}
 			slog.Error("recovered from panic draining worker connect stream",
-				"worker_id", p.c.WorkerID, "panic", r)
+				"worker_id", p.c.WorkerID, "endpoint", p.c.endpoint, "panic", r)
 			p.c.Fence()
 			err = fmt.Errorf("worker connect stream write panicked: %v", r)
 		}
@@ -150,6 +165,30 @@ type ConnConfig struct {
 	// caller has already validated. The Conn keeps its own copy, so a later
 	// change to the caller's message cannot change what Handshake reports.
 	Hello *leapmuxv1.WorkerHello
+}
+
+// MediaConnConfig is what NewMediaConn builds a /ws/worker-media connection
+// from. Media connections attach to an existing control Conn rather than
+// presenting a WorkerHello or entering the primary registry map.
+type MediaConnConfig struct {
+	WorkerID      string
+	Owner         string
+	Pool          *sendq.Pool
+	Write         func(context.Context, *leapmuxv1.ConnectResponse) error
+	OnChannelShed func(channelID string)
+}
+
+// NewMediaConn builds a handler-drained worker media connection paired with an
+// active control Conn via Manager.AttachMediaConn. It follows the queue rules of
+// NewConn, but its byte budget is the worker MEDIA pool.
+func NewMediaConn(ctx context.Context, cancel context.CancelFunc, cfg MediaConnConfig) (*Conn, *SendPump) {
+	return newConn(ctx, cancel, ConnConfig{
+		WorkerID:      cfg.WorkerID,
+		Owner:         cfg.Owner,
+		Pool:          cfg.Pool,
+		Write:         cfg.Write,
+		OnChannelShed: cfg.OnChannelShed,
+	}, EndpointWorkerMedia)
 }
 
 // NewConn builds a handler-drained worker connection whose context is ctx and
@@ -193,14 +232,20 @@ type ConnConfig struct {
 // lock, and a close takes that lock -- at once on the same channel, or between
 // two channels locked in opposite orders.
 func NewConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig) (*Conn, *SendPump) {
+	if cfg.Hello == nil {
+		panic("workermgr.NewConn: Hello is required")
+	}
+	return newConn(ctx, cancel, cfg, EndpointWorker)
+}
+
+// newConn builds a control or a media connection. endpoint identifies the kind in
+// logs. Only a control connection has a Hello, which NewConn checks.
+func newConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig, endpoint string) (*Conn, *SendPump) {
 	if cfg.Pool == nil {
 		panic("workermgr.NewConn: Pool is required")
 	}
 	if cfg.Write == nil {
 		panic("workermgr.NewConn: Write is required")
-	}
-	if cfg.Hello == nil {
-		panic("workermgr.NewConn: Hello is required")
 	}
 	if cfg.OnChannelShed == nil {
 		panic("workermgr.NewConn: OnChannelShed is required")
@@ -209,6 +254,7 @@ func NewConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig) (*C
 	c := &Conn{
 		WorkerID: workerID,
 		connID:   nextWorkerConnID.Add(1),
+		endpoint: endpoint,
 		Greeting: cfg.Greeting,
 		owner:    cfg.Owner,
 		ctx:      ctx,
@@ -229,7 +275,7 @@ func NewConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig) (*C
 		},
 		OnLaneShed: func(channelID string, reason sendq.GiveUpReason, frames int, bytes int64) {
 			slog.Warn("worker connect stream shed a channel that held the most queued bytes",
-				"worker_id", workerID, "channel_id", channelID,
+				"worker_id", workerID, "endpoint", endpoint, "channel_id", channelID,
 				"reason", reason.Label(), "frames", frames, "bytes", bytes)
 			go func() {
 				onChannelShed(channelID)
@@ -241,17 +287,17 @@ func NewConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig) (*C
 		WriteTimeout:   sendq.DefaultWriteTimeout,
 		OnGiveUp: func(reason sendq.GiveUpReason, err error) {
 			if reason == sendq.GiveUpWriteError && ctx.Err() != nil {
-				slog.Debug("worker stream write ended with its connection context", "worker_id", workerID, "error", err)
+				slog.Debug("worker stream write ended with its connection context", "worker_id", workerID, "endpoint", endpoint, "error", err)
 				c.Fence()
 				return
 			}
 			slog.Warn("worker connect stream writer gave up; fencing",
-				"worker_id", workerID, "reason", reason.Label(), "error", err)
+				"worker_id", workerID, "endpoint", endpoint, "reason", reason.Label(), "error", err)
 			c.Fence()
 		},
 		OnDiscard: func(frames int, bytes int64) {
 			slog.Debug("worker connect stream discarded queued frames",
-				"worker_id", workerID, "frames", frames, "bytes", bytes)
+				"worker_id", workerID, "endpoint", endpoint, "frames", frames, "bytes", bytes)
 		},
 	})
 	return c, &SendPump{c: c}
@@ -356,6 +402,15 @@ func (c *Conn) Done() <-chan struct{} {
 	return c.ctx.Done()
 }
 
+// MediaConn returns the /ws/worker-media connection currently attached to this
+// control connection, or nil when none is attached.
+func (c *Conn) MediaConn() *Conn {
+	if c == nil {
+		return nil
+	}
+	return c.mediaConn.Load()
+}
+
 // Fence rejects future enqueues and cancels the connection handler without
 // waiting for a drain already in progress. Returns promptly: there is no lock
 // to wait on. Manager replacement and handler teardown both use this. Idempotent.
@@ -366,6 +421,9 @@ func (c *Conn) Fence() {
 			c.cancel()
 		}
 	})
+	if mc := c.mediaConn.Swap(nil); mc != nil {
+		mc.Fence()
+	}
 }
 
 // GaveUp reports whether the HUB abandoned this connection's queue -- a write

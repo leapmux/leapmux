@@ -74,11 +74,15 @@ SELECT sqlc.embed(f), sqlc.embed(r),
     s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size,
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
     p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height,
+    cp.capture_kind AS computer_capture_kind, cp.computer_tab_id, cp.display_id, cp.app_name, cp.window_title,
+    cp.element_label AS computer_element_label, cp.captured_at_unix_ms AS computer_captured_at_unix_ms,
+    cp.image_width AS computer_image_width, cp.image_height AS computer_image_height,
     CAST(f.revision_count AS INTEGER) AS visible_revision_count
 FROM artifact_families AS f
 JOIN artifact_revisions AS r ON r.id = f.latest_revision_id
 JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
 LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = s.id
+LEFT JOIN artifact_snapshot_computer_provenance AS cp ON cp.snapshot_id = s.id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id)
     AND (
         CAST(sqlc.arg(include_hidden) AS INTEGER) = 1
@@ -168,11 +172,15 @@ SELECT sqlc.embed(f), sqlc.embed(r),
     s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size,
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
     p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height,
+    cp.capture_kind AS computer_capture_kind, cp.computer_tab_id, cp.display_id, cp.app_name, cp.window_title,
+    cp.element_label AS computer_element_label, cp.captured_at_unix_ms AS computer_captured_at_unix_ms,
+    cp.image_width AS computer_image_width, cp.image_height AS computer_image_height,
     CAST(f.revision_count AS INTEGER) AS visible_revision_count
 FROM artifact_families AS f
 JOIN artifact_revisions AS r ON r.id = f.latest_revision_id
 JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
 LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = s.id
+LEFT JOIN artifact_snapshot_computer_provenance AS cp ON cp.snapshot_id = s.id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id)
     AND f.parent_group_id IS NULL
     AND (
@@ -242,6 +250,9 @@ SELECT sqlc.embed(f), sqlc.embed(r),
     s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size,
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
     p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height,
+    cp.capture_kind AS computer_capture_kind, cp.computer_tab_id, cp.display_id, cp.app_name, cp.window_title,
+    cp.element_label AS computer_element_label, cp.captured_at_unix_ms AS computer_captured_at_unix_ms,
+    cp.image_width AS computer_image_width, cp.image_height AS computer_image_height,
     CAST((
         SELECT COUNT(*) FROM artifact_revisions AS v
         WHERE v.artifact_id = f.id
@@ -258,6 +269,7 @@ JOIN artifact_revisions AS r ON r.id = (
 )
 JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
 LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = s.id
+LEFT JOIN artifact_snapshot_computer_provenance AS cp ON cp.snapshot_id = s.id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id)
     AND (CAST(sqlc.arg(top_level_only) AS INTEGER) = 0 OR f.parent_group_id IS NULL)
     AND (
@@ -365,6 +377,13 @@ INSERT INTO artifact_snapshot_provenance (
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
+-- name: CreateArtifactSnapshotComputerProvenance :exec
+INSERT INTO artifact_snapshot_computer_provenance (
+    snapshot_id, capture_kind, computer_tab_id, display_id, app_name, window_title,
+    element_label, captured_at_unix_ms, image_width, image_height
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
 -- name: AppendArtifactRevision :one
 INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, summary,
     author_agent_id, author_terminal_id, working_dir, source_path, created_at)
@@ -378,11 +397,15 @@ RETURNING *;
 -- name: GetArtifactRevision :one
 SELECT sqlc.embed(artifact_revisions), sqlc.embed(artifact_snapshots), sqlc.embed(artifact_families),
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
-    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
+    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height,
+    cp.capture_kind AS computer_capture_kind, cp.computer_tab_id, cp.display_id, cp.app_name, cp.window_title,
+    cp.element_label AS computer_element_label, cp.captured_at_unix_ms AS computer_captured_at_unix_ms,
+    cp.image_width AS computer_image_width, cp.image_height AS computer_image_height
 FROM artifact_revisions
 JOIN artifact_snapshots ON artifact_snapshots.id = artifact_revisions.snapshot_id
 JOIN artifact_families ON artifact_families.id = artifact_revisions.artifact_id
 LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = artifact_snapshots.id
+LEFT JOIN artifact_snapshot_computer_provenance AS cp ON cp.snapshot_id = artifact_snapshots.id
 WHERE artifact_families.owner_user_id = ? AND artifact_revisions.id = ?;
 
 -- name: GetArtifactRevisionMetadata :one
@@ -390,11 +413,15 @@ SELECT sqlc.embed(artifact_revisions), sqlc.embed(artifact_families), artifact_s
     artifact_snapshots.schema_version, artifact_snapshots.media_type, artifact_snapshots.file_name,
     artifact_snapshots.uncompressed_size,
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
-    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
+    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height,
+    cp.capture_kind AS computer_capture_kind, cp.computer_tab_id, cp.display_id, cp.app_name, cp.window_title,
+    cp.element_label AS computer_element_label, cp.captured_at_unix_ms AS computer_captured_at_unix_ms,
+    cp.image_width AS computer_image_width, cp.image_height AS computer_image_height
 FROM artifact_revisions
 JOIN artifact_snapshots ON artifact_snapshots.id = artifact_revisions.snapshot_id
 JOIN artifact_families ON artifact_families.id = artifact_revisions.artifact_id
 LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = artifact_snapshots.id
+LEFT JOIN artifact_snapshot_computer_provenance AS cp ON cp.snapshot_id = artifact_snapshots.id
 WHERE artifact_families.owner_user_id = ? AND artifact_revisions.id = ?;
 
 -- ListArtifactRevisionLabels returns what labels the ARTIFACT tabs that show
@@ -440,11 +467,15 @@ SELECT sqlc.embed(artifact_revisions), artifact_snapshots.kind, artifact_snapsho
     artifact_snapshots.media_type, artifact_snapshots.file_name, artifact_snapshots.uncompressed_size,
     f.derived_from_revision_id, f.working_dir AS family_working_dir,
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
-    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
+    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height,
+    cp.capture_kind AS computer_capture_kind, cp.computer_tab_id, cp.display_id, cp.app_name, cp.window_title,
+    cp.element_label AS computer_element_label, cp.captured_at_unix_ms AS computer_captured_at_unix_ms,
+    cp.image_width AS computer_image_width, cp.image_height AS computer_image_height
 FROM artifact_revisions
 JOIN artifact_snapshots ON artifact_snapshots.id = artifact_revisions.snapshot_id
 JOIN artifact_families AS f ON f.id = artifact_revisions.artifact_id
 LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = artifact_snapshots.id
+LEFT JOIN artifact_snapshot_computer_provenance AS cp ON cp.snapshot_id = artifact_snapshots.id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND f.id = sqlc.arg(artifact_id)
     AND (artifact_revisions.ordinal < sqlc.arg(before_ordinal) OR sqlc.arg(before_ordinal) = 0)
     AND (artifact_revisions.id = sqlc.arg(revision_id) OR sqlc.arg(revision_id) = '')
@@ -546,13 +577,17 @@ SELECT ref.message_id, ref.block_locator, ref.observed_message_sha256,
     sqlc.embed(m), sqlc.embed(r), sqlc.embed(f),
     s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size,
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
-    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
+    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height,
+    cp.capture_kind AS computer_capture_kind, cp.computer_tab_id, cp.display_id, cp.app_name, cp.window_title,
+    cp.element_label AS computer_element_label, cp.captured_at_unix_ms AS computer_captured_at_unix_ms,
+    cp.image_width AS computer_image_width, cp.image_height AS computer_image_height
 FROM artifact_message_refs AS ref
 JOIN messages AS m ON m.id = ref.message_id
 JOIN artifact_revisions AS r ON r.id = ref.revision_id
 JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
 JOIN artifact_families AS f ON f.id = r.artifact_id
 LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = s.id
+LEFT JOIN artifact_snapshot_computer_provenance AS cp ON cp.snapshot_id = s.id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id)
     AND ref.message_id IN (sqlc.slice('message_ids'))
 ORDER BY ref.message_id, ref.block_locator;

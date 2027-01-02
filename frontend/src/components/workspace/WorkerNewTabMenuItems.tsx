@@ -56,6 +56,7 @@ export const WorkerNewTabMenuItems: Component<WorkerNewTabMenuItemsProps> = (pro
       onNewTerminalWithShell={shell => props.actions.onNewTerminalWithShell(shell)}
       onNewTerminalAdvanced={() => props.actions.onNewTerminalAdvanced()}
       onNewBrowser={() => props.actions.onNewBrowser()}
+      onNewComputer={() => props.actions.onNewComputer()}
       browserInfo={browserInfo()}
     />
   )

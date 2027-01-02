@@ -3,7 +3,7 @@ title: "Tiles y ventanas flotantes"
 description: "Coloque un agente, su diff y una terminal uno junto a otro: divida un tile, cree una cuadrícula, use ventanas flotantes y oculte las barras laterales."
 type: docs
 weight: 5
-source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
+source_blob: 0dac5b3219fe75141e53f7a46a75c63f4cf389cd
 ---
 
 Un tile es un área de la ventana con su propia barra de pestañas, y muestra una pestaña a la vez. Esta página muestra cómo dividir la ventana en varios tiles y cómo mostrar una pestaña en una ventana flotante sobre ellos, para ver varias pestañas a la vez.
@@ -77,7 +77,7 @@ Cuando saca la última pestaña de una ventana flotante de un solo tile, LeapMux
 
 ## Usar el lanzador en un tile pequeño {#use-the-launcher-in-a-small-tile}
 
-Al hacer clic en un tile vacío, aparece el lanzador. Un tile pequeño no tiene espacio para el formulario, así que muestra solo los botones **Agent**, **Terminal** y **Browser**. Un tile muy pequeño, o un tile cuyo formulario usted ya empezó a rellenar, muestra un solo botón: **New Tab** o **Resume Draft**. Haga clic en un botón, y LeapMux abre el formulario sobre todos los tiles. Presione `Esc` o haga clic en **Exit Full View** para volver al tile.
+Al hacer clic en un tile vacío, aparece el lanzador. Un tile pequeño no tiene espacio para el formulario, así que muestra solo los botones **Agent**, **Terminal**, **Browser** y **Computer**. Un tile muy pequeño, o un tile cuyo formulario usted ya empezó a rellenar, muestra un solo botón: **New Tab** o **Resume Draft**. Haga clic en un botón, y LeapMux abre el formulario sobre todos los tiles. Presione `Esc` o haga clic en **Exit Full View** para volver al tile.
 
 Para usar el formulario grande en cualquier tile, presione `⇧⌘F` / `Ctrl+Shift+F`.
 

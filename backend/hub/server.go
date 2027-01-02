@@ -584,13 +584,14 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// connection: a per-connection budget does not compose into a process limit
 	// when nothing limits the connection count.
 	//
-	// Three pools, not one shared total. Within a pool the admission rule
+	// Five pools, not one shared total. Within a pool the admission rule
 	// reclaims from the largest holder, and no class may reclaim from another,
-	// because the three failures cost wildly different things: dropping a
+	// because the failures cost wildly different things: dropping a
 	// channel relay costs a reconnect plus a Noise re-handshake per channel,
 	// dropping a worker takes every user's channels on that machine and has no
-	// replay in the frontend->worker direction, and dropping a user-event
-	// subscriber costs a reconnect and a delta resume. Separate budgets make
+	// replay in the frontend->worker direction, dropping a user-event
+	// subscriber costs a reconnect and a delta resume, and dropping a media
+	// connection ends only its video streams. Separate budgets make
 	// that scope of damage structural rather than a property of whichever
 	// connection happened to be biggest.
 	// Each pool is built from its class's whole budget, not just the total:
@@ -600,8 +601,8 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// instead, a merely-full user-events pool refused every 16 MiB bootstrap
 	// against a 4 MiB floor.
 	//
-	// Probed ONCE, here, and handed to all three: the three shares divide one
-	// number because there is one number, not because three accessors agreed.
+	// Probed ONCE, here, and handed to every pool: the shares divide one number
+	// because there is one number, not because the accessors agreed.
 	queueBasis := memlimit.Detect()
 	// Restart-class like max_message_size: pool minimum floors are derived
 	// from these at startup, so an admin's change applies on the next
@@ -618,8 +619,16 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	userEventsBudget := config.ResolveUserEventsQueueMemoryBudget(startupBudgets.UserEventsBytes, queueBasis)
 	userEventsQueuePool := sendq.NewPool(userEventsBudget.PoolConfig())
 
+	// The media pools have no setting, so their configured value is always 0,
+	// which auto-sizes them.
+	relayMediaBudget := config.ResolveRelayMediaQueueMemoryBudget(0, queueBasis)
+	relayMediaQueuePool := sendq.NewPool(relayMediaBudget.PoolConfig())
+
+	workerMediaBudget := config.ResolveWorkerMediaQueueMemoryBudget(0, queueBasis)
+	workerMediaQueuePool := sendq.NewPool(workerMediaBudget.PoolConfig())
+
 	logQueueMemoryBudgets(slog.Default(), queueBasis,
-		relayBudget, workerBudget, userEventsBudget)
+		relayBudget, workerBudget, userEventsBudget, relayMediaBudget, workerMediaBudget)
 	// The API timeout is hot: the closure re-resolves the snapshot on every
 	// call, exactly like the per-request config reads it replaces.
 	apiTimeout := func() time.Duration {
@@ -853,6 +862,18 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		WithTokenValidator(tokenValidator).
 		WithChannelCloseEnqueuer(channelSvc)
 	mux.Handle(contracts.WSRouteChannel, trackWebSocket(webSockets, channelRelay))
+
+	mediaRelay := service.NewChannelRelayHandlerForClass(
+		st, hasher, wMgr, cMgr, authContexts, soloUser, secureCookies,
+		relayMediaQueuePool, leapmuxv1.ChannelClass_CHANNEL_CLASS_MEDIA,
+	).
+		WithTokenValidator(tokenValidator).
+		WithChannelCloseEnqueuer(channelSvc)
+	mux.Handle(contracts.WSRouteChannelMedia, trackWebSocket(webSockets, mediaRelay))
+
+	workerMediaHandler := service.NewWorkerMediaStreamHandler(connectorSvc, workerMediaQueuePool).
+		WithChannelCloseEnqueuer(channelSvc)
+	mux.Handle(channelwire.WSRouteWorkerMedia, trackWebSocket(webSockets, workerMediaHandler))
 
 	// INBOUND OAuth: the hub as a client of an identity provider, at
 	// /auth/idp/*.

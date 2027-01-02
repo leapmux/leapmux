@@ -98,7 +98,7 @@ func TestPrivateCheckpointOwner(t *testing.T) {
 		var tabs []string
 		err := bus.SnapshotAndSubscribe(ctx, owner, opts, func(_ context.Context, account userid.UserID) (PrivateSnapshotResult, error) {
 			return PrivateSnapshotResult{Updates: []*leapmuxv1.WorkerStateUpdate{
-				tabPayloadRegisteredUpdate(account.String(), filePayloadFor("/repo/a"), nil, nil),
+				tabPayloadRegisteredUpdate(account.String(), filePayloadFor("/repo/a"), tabViewerDetails{}),
 			}}, nil
 		}, func(_ context.Context, event *leapmuxv1.WorkerPrivateEvent) error {
 			if batch := event.GetStateBatch(); batch != nil {
@@ -134,7 +134,7 @@ func TestPrivateCheckpointLiveChanges(t *testing.T) {
 	initial := &leapmuxv1.AgentStateLevel{AgentId: "a", Title: "original"}
 	updates := []*leapmuxv1.WorkerStateUpdate{
 		{Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: initial}},
-		tabPayloadRegisteredUpdate("deleted", filePayloadFor("/repo/deleted"), nil, nil),
+		tabPayloadRegisteredUpdate("deleted", filePayloadFor("/repo/deleted"), tabViewerDetails{}),
 		tabStatusChangedUpdate(leapmuxv1.TabType_TAB_TYPE_AGENT, "a", &leapmuxv1.TabStatus{Text: "busy"}),
 	}
 	run := func(first bool) []*leapmuxv1.WorkerStateUpdate {
@@ -160,7 +160,7 @@ func TestPrivateCheckpointLiveChanges(t *testing.T) {
 					cancel()
 				}
 			case u.GetAgentState() != nil:
-				bus.PublishTabPayloadRegistered(owner, "live", filePayloadFor("/repo/live"), nil, nil)
+				bus.PublishTabPayloadRegistered(owner, "live", filePayloadFor("/repo/live"), tabViewerDetails{})
 			case u.GetTabPayloadRegistered() != nil:
 				cancel()
 			}
@@ -262,7 +262,7 @@ func TestPrivateCheckpointConcurrentClaim(t *testing.T) {
 	caller := channel.NewCaller(owner, mustScopes("worker:read file:read"))
 	caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
 	opts := PrivateSubscribeOptions{BatchSnapshot: true, ClientID: "page", caller: caller}
-	level := tabPayloadRegisteredUpdate("file", filePayloadFor("/repo/file"), nil, nil)
+	level := tabPayloadRegisteredUpdate("file", filePayloadFor("/repo/file"), tabViewerDetails{})
 	snapshot := PrivateSnapshotResult{Updates: []*leapmuxv1.WorkerStateUpdate{level}}
 	sub := &privateEventSubscriber{owner: owner}
 	_, checkpoint, _ := sub.snapshotChanges(opts, snapshot, nil)
@@ -331,7 +331,7 @@ func TestPrivateCheckpointDirtyRetention(t *testing.T) {
 	cache.clock = clock
 	entry := &privateCheckpoint{id: "key", levels: make(map[privateStateKey]privateLevel)}
 	token := cache.admit(entry)
-	u := tabPayloadRegisteredUpdate("a", filePayloadFor("/repo/very-long-path"), nil, nil)
+	u := tabPayloadRegisteredUpdate("a", filePayloadFor("/repo/very-long-path"), tabViewerDetails{})
 	key, ok := classifyWorkerStateUpdate(u)
 	require.True(t, ok)
 	cache.markDirty(token, u)

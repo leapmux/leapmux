@@ -96,6 +96,8 @@ func newBrowserCommand() *cobra.Command {
 		newBrowserRunLeaf(),
 		newBrowserCDPLeaf(),
 	), "br")
+	// The text to fill in and to type is on the command line.
+	cli.MarkPrivateInput(group)
 	return withSshPolicy(group, commandSshPolicy{ambientWorker: true})
 }
 

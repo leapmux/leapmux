@@ -288,6 +288,51 @@ func isValidHexKey(s string, exactLen int) bool {
 	return true
 }
 
+// Each SSH Worker has a data directory of its own in one of these two directories
+// of the remote data directory.
+const (
+	persistentWorkersDir = "hubs"
+	ephemeralWorkersDir  = "ephemeral"
+)
+
+// WorkerDataDirs returns the data directories of the SSH Workers in base, which is
+// a remote data directory on this machine. RemoteDataDirPath selects each of them.
+//
+// ephemeral lists those of the temporary Workers. When a bridge or the machine
+// stops abruptly, such a directory stays, and no Worker starts from it again.
+func WorkerDataDirs(base string) (persistent, ephemeral []string, err error) {
+	if persistent, err = subdirectories(filepath.Join(base, persistentWorkersDir)); err != nil {
+		return nil, nil, err
+	}
+	if ephemeral, err = subdirectories(filepath.Join(base, ephemeralWorkersDir)); err != nil {
+		return nil, nil, err
+	}
+	return persistent, ephemeral, nil
+}
+
+// subdirectories returns the path of each directory in dir, or nothing when dir
+// does not exist.
+func subdirectories(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// On Windows, ReadDir on an existing regular file returns ERROR_PATH_NOT_FOUND
+			// (os.ErrNotExist). Treat the directory as absent only when Stat confirms it.
+			if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
+				return nil, nil
+			}
+		}
+		return nil, fmt.Errorf("list the SSH Workers in %s: %w", dir, err)
+	}
+	var paths []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return paths, nil
+}
+
 // RemoteDataDirPath resolves the isolated persistent (`hubs/<hub_key>`) or
 // ephemeral (`ephemeral/<run_id>`) Worker data directory for env.
 func RemoteDataDirPath(env BootstrapEnvelope) (string, error) {
@@ -313,12 +358,12 @@ func RemoteDataDirPath(env BootstrapEnvelope) (string, error) {
 		if runID == "" || strings.ContainsAny(runID, `/\`) || runID == "." || runID == ".." || containsWhitespaceOrControl(runID) {
 			return "", fmt.Errorf("invalid ephemeral_run_id %q", env.EphemeralRunID)
 		}
-		return filepath.Join(base, "ephemeral", runID), nil
+		return filepath.Join(base, ephemeralWorkersDir, runID), nil
 	}
 	if !isValidHexKey(env.HubKey, 16) {
 		return "", fmt.Errorf("invalid hub_key %q", env.HubKey)
 	}
-	return filepath.Join(base, "hubs", env.HubKey), nil
+	return filepath.Join(base, persistentWorkersDir, env.HubKey), nil
 }
 
 // RunRemoteBridge executes the remote side of LeapMux's SSH Worker bridge:
@@ -404,7 +449,7 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 			defer ephemCancel()
 			_, _ = lifecycle.Stop(ephemCtx, lifecycle.RoleWorker, cleanupDir)
 			// Safety guard: only remove paths strictly inside an "ephemeral" parent.
-			if filepath.Base(filepath.Dir(cleanupDir)) == "ephemeral" {
+			if filepath.Base(filepath.Dir(cleanupDir)) == ephemeralWorkersDir {
 				_ = os.RemoveAll(cleanupDir)
 			}
 		}()

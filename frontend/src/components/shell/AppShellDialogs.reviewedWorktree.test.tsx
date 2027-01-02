@@ -169,6 +169,7 @@ function mountReviewedDialog() {
     ops = useTabOperations({
       diffView: () => 'unified',
       openBrowserDraft: vi.fn(),
+      openComputerDraft: vi.fn(),
       view,
       metadata,
       selection,

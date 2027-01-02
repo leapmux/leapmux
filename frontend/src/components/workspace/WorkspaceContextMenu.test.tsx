@@ -219,6 +219,20 @@ describe('WorkspaceContextMenu', () => {
     ])
   })
 
+  it('names the repository for each tab with a folder, and not for a Computer tab', () => {
+    const { store, tabs } = tabsAndStore([
+      { toplevel: '/home/me/leapmux', originUrl: 'https://example.com/o/r.git' },
+    ])
+    renderMenu({ getTabs: () => tabs, repoGitStore: store, isLocalWorkerFn: () => false, startActions: stubWorkspaceStartActions() })
+    openMenu()
+    expect(itemsOf('workspace-context-menu').filter(item => item.startsWith('New '))).toEqual([
+      'New Agent in example.com/o/r…',
+      'New Terminal in example.com/o/r…',
+      'New Browser in example.com/o/r…',
+      'New Computer…',
+    ])
+  })
+
   it('hides rename on an archived workspace', () => {
     // `isWorkspaceMutatable` says archival is the one thing that blocks
     // mutation, and the tab bar already routes the sibling operation through

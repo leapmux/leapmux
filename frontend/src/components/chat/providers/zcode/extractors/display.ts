@@ -40,7 +40,7 @@ export function zcodeResultDisplay(row: ZCodeRow): ZCodeResultDisplay | null {
         truncated,
         source: {
           server: computer
-            ? 'Computer use'
+            ? 'Computer Use'
             : pickString(display, 'serverName'),
           tool: targetApp
             ? `${tool} (${targetApp})`

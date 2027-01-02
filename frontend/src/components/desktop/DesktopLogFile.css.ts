@@ -7,6 +7,7 @@ export const path = style({
   lineHeight: 1.4,
   color: 'var(--muted-foreground)',
   overflowWrap: 'anywhere',
+  maxWidth: '100%',
   userSelect: 'text',
 })
 
@@ -15,4 +16,5 @@ export const location = style({
   flexDirection: 'column',
   alignItems: 'flex-start',
   gap: 'var(--space-2)',
+  minWidth: 0,
 })

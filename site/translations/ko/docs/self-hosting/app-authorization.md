@@ -3,7 +3,7 @@ title: "앱 권한 부여"
 description: "LeapMux Hub에 접근 권한을 요청하는 앱을 등록하고, 요청할 수 있는 권한을 정하고, 앱을 보증하고, 더는 신뢰하지 않는 앱을 폐기하는 방법을 설명합니다."
 type: docs
 weight: 10
-source_blob: 7de6a76f5d689bb3afe079594b7d54c37238f9eb
+source_blob: d44b1225168391e90b76bedfef26a345caee0c56
 ---
 
 이 페이지에서는 관리자가 Hub의 모든 사용자를 위한 앱을 등록하고, 제한하고, 폐기하는 방법을 설명합니다. 앱은 사용자가 허용한 뒤에 그 사용자의 계정을 사용하는 프로그램입니다. `leapmux` 명령과 LeapMux Desktop도 이 방식으로 작동합니다.
@@ -83,13 +83,16 @@ leapmux admin app register "Release board" \
 | `tunnel:open` | Open network connections from inside your private network to any address it can reach. (사설 네트워크 안에서, 그 네트워크가 접근할 수 있는 모든 주소로 네트워크 연결을 엽니다.) | `worker:read` |
 | `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests. (브라우저 탭의 페이지를 봅니다. 텍스트, 스크린샷, 콘솔 메시지, 네트워크 요청이 포함됩니다.) | `worker:read` |
 | `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them. (브라우저 탭을 제어하고, 페이지를 열고, 클릭하고, 입력하고, 파일을 업로드하고, 스크립트를 실행합니다.) | `browser:read` |
+| `computer:read` | See your desktop screens, window and accessibility metadata, recordings, and Computer Use audit logs on opted-in Workers. (사용을 허용한 Worker에서 데스크톱 화면, 창 및 접근성 메타데이터, 녹화 영상, Computer Use 감사 로그를 봅니다.) | `worker:read` |
+| `computer:write` | Click and type, start programs, and control applications on opted-in Workers. (사용을 허용한 Worker에서 클릭하고, 입력하고, 프로그램을 시작하고, 애플리케이션을 제어합니다.) | `computer:read` |
+| `computer:admin` | Change Computer Use policy settings, such as mode restrictions and the stop shortcut, within your local opt-in limit. (로컬 허용 범위 안에서 모드 제한과 중지 단축키 같은 Computer Use 정책 설정을 변경합니다.) | `computer:write` |
 | `admin:read` | Read this hub's administration: every account, setting, worker and credential. (이 Hub의 관리 정보를 읽습니다: 모든 계정, 설정, Worker, 자격 증명.) | |
 | `admin:users` | Administer every account on this hub, including resetting passwords. (이 Hub의 모든 계정을 관리합니다. 비밀번호 재설정도 포함됩니다.) | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers. (이 Hub의 설정을 변경합니다. 보안 정책과 로그인 제공자도 포함됩니다.) | `admin:read` |
 | `admin:workers` | Administer every worker on this hub. (이 Hub의 모든 Worker를 관리합니다.) | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. (이 Hub의 앱 등록을 만들고, 편집하고, 보증하고, 폐기하고, 삭제합니다.) | `admin:read` |
 
-`worker:exec`, `terminal:write`, `agent:write`, `automation:write`, `file:write`, `browser:write`, `worker:setup` 권한이 있으면 앱이 Worker 계정의 권한으로 컴퓨터에서 작업할 수 있습니다. `file:write`가 여기에 속하는 이유는 셸이 실행하는 파일을 앱이 쓸 수 있기 때문입니다. `automation:write`는 앱의 연결이 끊긴 뒤에도 에이전트를 시작하고 명령을 실행할 수 있습니다. 명령만 실행하는 앱에는 `worker:exec`를 선택하세요. 이 권한은 터미널에 대한 접근 권한을 주지 않습니다. `memory:write`는 그 자체로는 아무것도 실행하지 않지만, 이 권한이 있는 앱이 작성한 지침을 에이전트가 따릅니다.
+`worker:exec`, `terminal:write`, `agent:write`, `automation:write`, `file:write`, `browser:write`, `computer:write`, `computer:admin`, `worker:setup` 권한이 있으면 앱이 Worker 계정의 권한으로 컴퓨터에서 작업할 수 있습니다. `file:write`가 여기에 속하는 이유는 셸이 실행하는 파일을 앱이 쓸 수 있기 때문입니다. `automation:write`는 앱의 연결이 끊긴 뒤에도 에이전트를 시작하고 명령을 실행할 수 있습니다. `computer:read`, `computer:write`, `computer:admin` 권한은 기본 권한 집합에 포함되는 경우는 없으며, Worker 컴퓨터에서 로컬로 명시적으로 허용해야 합니다. 명령만 실행하는 앱에는 `worker:exec`를 선택하세요. 이 권한은 터미널에 대한 접근 권한을 주지 않습니다. `memory:write`는 그 자체로는 아무것도 실행하지 않지만, 이 권한이 있는 앱이 작성한 지침을 에이전트가 따릅니다.
 
 [브라우저 탭](/docs/cli/agent-browser/)에서 하는 두 가지 작업에는 권한이 하나 더 필요합니다. Worker의 파일을 업로드하려면 `file:read`가, 다른 Worker의 네트워크를 사용하려면 `tunnel:open`이 필요합니다.
 

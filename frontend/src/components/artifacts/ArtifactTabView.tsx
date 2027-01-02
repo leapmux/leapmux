@@ -921,9 +921,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
           data-artifact-revision={props.address.ref?.revisionId}
           data-artifact-title={title()}
           data-artifact-ordinal={revision()?.ordinal.toString()}
-          data-artifact-origin-kind={browserProvenance()
-            ? 'browser'
-            : undefined}
+          data-artifact-origin-kind={revision()?.provenance?.source.case}
           data-artifact-origin-url={browserProvenance()?.sanitizedUrl || undefined}
           onKeyDown={(e) => {
             if (e.key === 'Escape' && !e.defaultPrevented && findOpen()) {

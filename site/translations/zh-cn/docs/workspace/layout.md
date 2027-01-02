@@ -3,7 +3,7 @@ title: "Tile 与浮动窗口"
 description: "将智能体、其更改的差异和终端并排显示：拆分 tile、创建网格、让标签页浮动在其他标签页上方，并隐藏侧边栏。"
 type: docs
 weight: 5
-source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
+source_blob: 0dac5b3219fe75141e53f7a46a75c63f4cf389cd
 ---
 
 tile 是窗口中的一个区域，有自己的标签栏，一次显示一个标签页。本页介绍如何将窗口划分为多个 tile，以及如何让标签页浮动在它们上方，以便同时查看多个标签页。
@@ -77,7 +77,7 @@ LeapMux 会保留每个工作空间的布局，并在[您的所有设备](/docs/
 
 ## 在小 tile 中使用启动器 {#use-the-launcher-in-a-small-tile}
 
-点击空的 tile 时，其中会显示启动器。较小的 tile 没有足够的空间显示表单，因此只显示 **Agent**、**Terminal** 和 **Browser** 按钮。非常小的 tile，或者已经开始填写表单的 tile，只显示一个按钮：**New Tab** 或 **Resume Draft**。点击按钮后，LeapMux 会在所有 tile 上方打开表单。按 `Esc` 或点击 **Exit Full View** 可以返回该 tile。
+点击空的 tile 时，其中会显示启动器。较小的 tile 没有足够的空间显示表单，因此只显示 **Agent**、**Terminal**、**Browser** 和 **Computer** 按钮。非常小的 tile，或者已经开始填写表单的 tile，只显示一个按钮：**New Tab** 或 **Resume Draft**。点击按钮后，LeapMux 会在所有 tile 上方打开表单。按 `Esc` 或点击 **Exit Full View** 可以返回该 tile。
 
 如需在任意 tile 中使用大表单，请按 `⇧⌘F` / `Ctrl+Shift+F`。
 

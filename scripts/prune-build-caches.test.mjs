@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { createReplacementPlan, pruneBuildCaches, runCacheReplacement, selectArchivesToReplace } from './prune-build-caches.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const prefix = 'docker-go-build-2-arm64-go1.27.1-'
+const prefix = 'docker-go-build-3-arm64-go1.27.1-'
 const hash = 'a'.repeat(64)
 const key = `${prefix}${hash}-2027-W01`
 const scope = {
@@ -113,10 +113,10 @@ describe('createReplacementPlan', () => {
   it('accepts exact native and Docker partitions without retaining credentials', () => {
     for (const partition of [
       prefix,
-      'docker-go-build-2-amd64-go1.27.1-',
-      'go-build-2-Linux-X64-ubuntu24-go1.27.1-',
-      'go-build-2-Windows-X64-win22-go1.27.1-',
-      'go-build-2-macOS-ARM64-macos26-arm64-go1.27.1-',
+      'docker-go-build-3-amd64-go1.27.1-',
+      'go-build-3-Linux-X64-ubuntu24-go1.27.1-',
+      'go-build-3-Windows-X64-win22-go1.27.1-',
+      'go-build-3-macOS-ARM64-macos26-arm64-go1.27.1-',
     ]) {
       const value = createReplacementPlan({
         ...scope,

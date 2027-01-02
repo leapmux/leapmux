@@ -4,7 +4,7 @@ description: "了解 LeapMux 中各项偏好设置的作用和默认值，以及
 type: docs
 weight: 1
 llms_full: false
-source_blob: 6c625752dfac36549475bc8ef8923523f3009366
+source_blob: d190881af9ae5bc51b4157605944137067cecacd
 ---
 
 **Preferences** 包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -132,6 +132,7 @@ composer 是聊天下方的消息输入框。
 
 - 展开在线机器以检查其已安装的智能体，或点击 **Check All** 检查每台在线机器。
 - 每个智能体所在的行都会显示其就绪状态、版本、shell 别名或可执行文件路径、登录状态、相关环境变量、可用模型，以及存在阻碍时的提示。
+- 如果某个智能体需要您登录，请点击其命令旁的 **Run in Terminal**，在该 Worker 上打开智能体程序。终端会在偏好设置旁的浮动窗口中打开，命令完成后，状态会自动重新检查。
 - 点击机器或单个智能体上的 **Check Again** 重新运行检查，或点击 **Copy Report** 复制不含机器名称的脱敏报告。
 
 检查会启动每个智能体的程序并随即将其停止，不会向模型发送消息。检查 Hermes 可能会启动其网关，之后该网关会保持运行。
@@ -178,6 +179,8 @@ composer 是聊天下方的消息输入框。
 
 如果已关闭提醒，重新开启 **Show setup reminders** 即可恢复提醒。
 
+展开一个已连接的 Worker，点击 `leapmux setup` 旁的 **Run in Terminal**，即可查看该机器上将要进行的更改。终端会在偏好设置旁的浮动窗口中打开，命令完成后，状态会自动重新检查。
+
 **Developer Tools** 旁边的圆点表示某台机器上有内容需要修复。打开该类别即可查看。[设置开发者工具](/docs/cli/developer-tools/)介绍了设置和修复方法。
 
 ## 终端（Terminal） {#terminal}
@@ -223,7 +226,7 @@ Worker 是在机器上运行智能体和终端的程序。在 Distributed 模式
 
 1. 打开 **Preferences → Desktop**。
 2. 开启 **Run local Worker on this device**。LeapMux 可能会先要求您[验证身份](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。
-3. 在 macOS 上，如果 LeapMux 要求授予“完全磁盘访问权限”（Full Disk Access），请点击 **Open Settings** 并授予该权限。LeapMux 需要此权限才能读取受保护的文件夹。然后退出 LeapMux Desktop，并重新打开。
+3. 在 macOS 上，如果本地 Worker 需要访问受保护的文件夹，请点击 **Open Settings**，向 **LeapMux Desktop** [授予“完全磁盘访问权限”（Full Disk Access）](/docs/getting-started/operating-system-permissions/#full-disk-access)。然后退出 LeapMux Desktop，并重新打开。
 
 开关旁边的状态会显示 Worker 是否已连接。连接后，这台电脑会显示在侧边栏的 **Workers** 分区中。
 

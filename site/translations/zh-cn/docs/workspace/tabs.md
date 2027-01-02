@@ -3,7 +3,7 @@ title: "标签页"
 description: "切换、重命名、关闭、重新打开和移动工作空间中的标签页，并找回消失的标签页。"
 type: docs
 weight: 3
-source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
+source_blob: 6e6fa239f3be1ef846ae0225719944796c15dd61
 ---
 
 每个标签页显示一项内容，例如与智能体的对话或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
@@ -17,6 +17,7 @@ source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 | 智能体 | [与编程智能体的对话](/docs/agents/chat/) |
 | 终端 | [shell](/docs/workspace/terminals/) |
 | 浏览器 | [您和智能体使用的实时网页](/docs/workspace/browser/) |
+| 电脑 | [您和智能体使用的电脑桌面](/docs/workspace/computer/) |
 | 文件 | [文件或其 Git 差异，只读](/docs/workspace/files-and-diffs/) |
 | 图片 | 智能体回答中的图片 |
 | Artifact | [报告、示意图或文件的一个版本](/docs/workspace/artifacts/) |
@@ -55,11 +56,11 @@ source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 
 ## 后退与前进导航 {#navigate-back-and-forward}
 
-LeapMux 会记录您跨工作空间、标签页和标签页内视图访问过的位置，保留可后退和前进的访问轨迹。
+LeapMux 会记录您在各个工作空间、标签页和标签页内的视图中访问过的位置，因此可以在这些位置之间后退和前进。
 
 ### 逐步后退与前进 {#step-back-and-forward}
 
-- **键盘：**\ 在 macOS 上按 `⌘[` 和 `⌘]`，在 Windows 和 Linux 上按 `Alt+←` 和 `Alt+→`。在 macOS 上，`⌘←` 和 `⌘→` 在文本字段、编辑器和终端之外也可以后退和前进，`⌃-` 和 `⌃⇧-` 在所有位置都有效。硬件 `BrowserBack` 和 `BrowserForward` 键在所有情况下都有效，但在 Firefox 中运行 LeapMux 时除外。
+- **键盘：**\ 在 macOS 上按 `⌘[` 和 `⌘]`，在 Windows 和 Linux 上按 `Alt+←` 和 `Alt+→`。在 macOS 上，`⌘←` 和 `⌘→` 在文本字段、编辑器和终端之外也可以后退和前进，`⌃-` 和 `⌃⇧-` 在所有位置都有效。`BrowserBack` 和 `BrowserForward` 实体按键在所有情况下都有效，但在 Firefox 中运行 LeapMux 时除外。
 - **鼠标：**\ 点击鼠标上的后退和前进侧键。
 - **标题栏和菜单：**\ 点击标题栏中的 **Go Back** 和 **Go Forward**。在 macOS 的 LeapMux Desktop 中，菜单栏的 **Go** 菜单也包含相同的命令。
 - **在手机上：**\ 打开左上角菜单以使用 **Go Back**、**Go Forward** 和 **Navigation History…**，或使用标签页列表顶部的 **Go Back** 和 **Go Forward** 箭头。
@@ -80,9 +81,9 @@ LeapMux 会记录您跨工作空间、标签页和标签页内视图访问过的
 - **标签页内的位置：**\ 历史记录会恢复您在标签页内的位置，包括聊天的滚动位置和跳转位置，文件的路径、选中行、差异和滚动位置，artifact 分组中的文件，用量视图，以及所选的侧边聊天。如果只想返回当前聊天中开始跳转之前的位置，请使用 **Go Back in Chat**（`⌥⌘B` / `Ctrl+Alt+B`）。
 - **浏览器标签页：**\ 当[浏览器标签页](/docs/workspace/browser/)获得焦点时，后退或前进会先在该网页自身的历史记录中移动。当网页到达历史记录的起点或终点后，下一次操作会继续在 LeapMux 的历史记录中移动。
 
-### 仅限每个窗口本地 {#local-to-each-window}
+### 每个窗口单独保存历史记录 {#local-to-each-window}
 
-导航历史记录仅保存在各个窗口和网页浏览器 profile 本地，不会跨设备同步。LeapMux 在内存中最多保留 100 条访问记录，并在该窗口重新加载页面后保留最近的 50 条访问记录。
+每个窗口和每个网页浏览器 profile 都有各自的导航历史记录，不会跨设备同步。LeapMux 在内存中最多保留 100 条访问记录，并在该窗口重新加载页面后保留最近的 50 条访问记录。
 
 ## 标签页通知 {#tab-notifications}
 
@@ -104,9 +105,9 @@ LeapMux 会记录您跨工作空间、标签页和标签页内视图访问过的
 
 固定标签页可以将其保持在列表最前面，并防止其被关闭。在标签栏或左侧边栏中右键点击标签页，然后选择 **Pin Tab**。也可以在 **Preferences → Keyboard Shortcuts** 中为 **Toggle Pin Tab** 指定快捷键。
 
-- **排序：**\ 在手动顺序下，固定标签页会将其放到同一层级已固定标签页的最后。自动排序仍会在各组标签页内部生效。
+- **排序：**\ 在手动顺序下，新固定的标签页会排在同一层级已固定标签页的最后。自动排序仍会在各组标签页内部生效。
 - **较窄的 tile：**\ 普通宽度的 tile 会在固定图标旁完整显示标签页标题。仅显示图标的较窄 tile 会同时显示标签页图标和固定图标。
-- **关闭保护：**\ 固定的标签页会隐藏 **×**，忽略鼠标中键点击和 `Delete`，并禁用标签页菜单中的 **Close**。只要其中还有固定的标签页，LeapMux 也会阻止关闭父标签页、tile、浮动窗口或 worktree，并且[自动化清理](/docs/automations/runs/#cleanup-of-old-runs)也会自动保留包含固定标签页的运行。**Close All Viewers** 会跳过固定的查看器标签页。删除工作空间时，其中固定的标签页也会关闭。
+- **关闭保护：**\ 固定的标签页会隐藏 **×**，忽略鼠标中键点击和 `Delete`，并禁用标签页菜单中的 **Close**。如果父标签页、tile、浮动窗口或 worktree 中有固定的标签页，LeapMux 也会拒绝将其关闭。自动执行的[自动化清理](/docs/automations/runs/#cleanup-of-old-runs)会保留其标签页已固定的运行。**Close All Viewers** 会跳过固定的查看器标签页。删除工作空间时，其中固定的标签页也会关闭。
 - **移动标签页：**\ 使用 **Move to Tile**、将侧边栏中的该行拖到另一个工作空间，或在关闭 tile 时选择 **Move Tabs**。该标签页在目标 tile 中仍保持固定状态。
 
 如需取消固定标签页，右键点击该标签页并选择 **Unpin Tab**，或按为 **Toggle Pin Tab** 指定的快捷键。之后即可再次关闭该标签页。在手动顺序下，该标签页会移到未固定标签页的最前面。
@@ -117,13 +118,13 @@ LeapMux 会记录您跨工作空间、标签页和标签页内视图访问过的
 
 点击标签页上的 **×**，或使用鼠标中键点击标签页。您也可以按 `⌘W` / `Ctrl+W`，但网页浏览器可能会用此按键关闭它自己的页面。
 
-标签页关闭时，其中的智能体或 shell 会停止。您的文件仍保留在磁盘上。
+标签页关闭时，其中的智能体或 shell 会停止。您的文件仍保留在磁盘上。电脑标签页的虚拟桌面会随标签页一起结束。其中的应用程序也会结束，未保存的内容会丢失。
 
 在以下情况下，LeapMux 会先询问您：
 
 | 对话框 | 何时打开 |
 | --- | --- |
-| **Close Tab** | 智能体仍在工作，或者终端中仍有程序在运行。 |
+| **Close Tab** | 智能体仍在工作，或者终端中仍有程序在运行。或者，电脑标签页有虚拟桌面或录制内容。 |
 | **Close Last Tab** | 该标签页是某个 worktree 的最后一个标签页，或者是某个分支的最后一个标签页，并且该分支上的工作成果可能会丢失。请参阅[关闭 checkout 的最后一个标签页](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout)。 |
 | **Close Tabs** | 该标签页有[子标签页](/docs/workspace/open-a-tab/#open-a-child-tab)，或者您要关闭包含标签页的 tile。 |
 
@@ -192,7 +193,7 @@ LeapMux 会记录您跨工作空间、标签页和标签页内视图访问过的
 
 ### 顺序已更改 {#the-order-changed}
 
-在 Hub 确认之前，LeapMux 会先显示移动结果。如果 Hub 拒绝某次移动，LeapMux 会还原顺序，并保留之后仍然适用的移动。如果看到“The order changed”（顺序已更改），请检查各行并重新移动标签页。
+在 Hub 确认之前，LeapMux 会先显示移动结果。如果 Hub 拒绝某次移动，LeapMux 会还原顺序，并保留您在此之后进行且仍然适用的移动。如果看到“The order changed”（顺序已更改），请检查各行并重新移动标签页。
 
 如果 Hub 未确认某次移动，请先检查当前顺序再重试。如果是移动 checkout，请检查两个工作空间以及父标签页关联。如果 LeapMux 无法确认全部更改，会让新的工作空间保持打开。
 

@@ -11,10 +11,13 @@ import (
 	"math"
 	"sync"
 	"testing"
+	"time"
 
 	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -52,7 +55,7 @@ func TestWindowStillOnlySeedsTheCurrentCast(t *testing.T) {
 			f.open(s)
 			p := pageOf(t, s, "p1")
 			seed := &screencast{page: p, width: 800, height: 600}
-			viewer := &Viewer{s: s, view: ViewSize{Width: 800, Height: 600, DPR: 1}, frames: make(chan *leapmuxv1.BrowserFrame, 1)}
+			viewer := &Viewer{s: s, view: ViewSize{Width: 800, Height: 600, DPR: 1}, frames: make(chan *leapmuxv1.BrowserMediaFrame, 1)}
 			s.mu.Lock()
 			s.viewers = map[*Viewer]struct{}{viewer: {}}
 			s.cast = *seed
@@ -87,7 +90,7 @@ func TestWindowStillOnlySeedsTheCurrentCast(t *testing.T) {
 			release()
 			testutil.Receive(t, finished, "the fallback capture to finish")
 			if tc.wantJPEG != "" {
-				assert.Equal(t, tc.wantJPEG, string(nextFrame(t, viewer).GetJpeg()))
+				assert.Equal(t, tc.wantJPEG, string(frameData(nextFrame(t, viewer))))
 				return
 			}
 			select {
@@ -151,7 +154,43 @@ func emitFrame(f *sessionFixture, p *Page, n int, data string) {
 	})
 }
 
-func nextFrame(t *testing.T, v *Viewer) *leapmuxv1.BrowserFrame {
+func frameData(f *leapmuxv1.BrowserMediaFrame) []byte {
+	if f == nil || f.GetPacket() == nil {
+		return nil
+	}
+	switch p := f.GetPacket().GetPacket().(type) {
+	case *leapmuxv1.MediaPacket_Video:
+		return p.Video.GetData()
+	case *leapmuxv1.MediaPacket_StillPatch:
+		return p.StillPatch.GetImage()
+	default:
+		return nil
+	}
+}
+
+func testMediaFrame(data string) *leapmuxv1.BrowserMediaFrame {
+	return &leapmuxv1.BrowserMediaFrame{
+		Packet: &leapmuxv1.MediaPacket{
+			Packet: &leapmuxv1.MediaPacket_Video{
+				Video: &leapmuxv1.MediaVideoFrame{
+					Codec:    leapmuxv1.MediaCodec_MEDIA_CODEC_JPEG,
+					Keyframe: true,
+					Data:     []byte(data),
+				},
+			},
+		},
+	}
+}
+
+// offerJPEG gives v a newer picture of its page.
+func offerJPEG(v *Viewer, frame *leapmuxv1.BrowserMediaFrame) {
+	v.mu.Lock()
+	serial := v.sourceSerial + 1
+	v.mu.Unlock()
+	v.showSource(&sourceFrame{frame: frame, serial: serial}, false)
+}
+
+func nextFrame(t *testing.T, v *Viewer) *leapmuxv1.BrowserMediaFrame {
 	t.Helper()
 	frame := testutil.Receive(t, v.Frames(), "a screencast frame")
 	require.NotNil(t, frame, "the viewer closed")
@@ -162,7 +201,7 @@ func requireNoFrame(t *testing.T, v *Viewer) {
 	t.Helper()
 	select {
 	case frame := <-v.Frames():
-		t.Fatalf("an unexpected frame: seq %d %q", frame.GetSeq(), frame.GetJpeg())
+		t.Fatalf("an unexpected frame: seq %d %q", FrameSeq(frame), frameData(frame))
 	default:
 	}
 }
@@ -173,7 +212,7 @@ func pendingFrame(v *Viewer) string {
 	if v.pending == nil {
 		return ""
 	}
-	return string(v.pending.GetJpeg())
+	return string(frameData(v.pending))
 }
 
 func TestScreencastKeepsTwoFramesInFlightAndTheNewestWaiting(t *testing.T) {
@@ -194,12 +233,12 @@ func TestScreencastKeepsTwoFramesInFlightAndTheNewestWaiting(t *testing.T) {
 	p1 := pageOf(t, s, "p1")
 	emitFrame(f, p1, 1, "f1")
 	first := nextFrame(t, v)
-	assert.Equal(t, uint64(1), first.GetSeq())
-	assert.Equal(t, "f1", string(first.GetJpeg()))
+	assert.Equal(t, uint64(1), FrameSeq(first))
+	assert.Equal(t, "f1", string(frameData(first)))
 	assert.Equal(t, "p1", first.GetPageId())
 	assert.InDelta(t, 25, first.GetScrollOffsetY(), 0)
 	emitFrame(f, p1, 2, "f2")
-	assert.Equal(t, uint64(2), nextFrame(t, v).GetSeq())
+	assert.Equal(t, uint64(2), FrameSeq(nextFrame(t, v)))
 
 	emitFrame(f, p1, 3, "f3")
 	emitFrame(f, p1, 4, "f4")
@@ -211,9 +250,52 @@ func TestScreencastKeepsTwoFramesInFlightAndTheNewestWaiting(t *testing.T) {
 	requireNoFrame(t, v)
 	v.Ack(1)
 	third := nextFrame(t, v)
-	assert.Equal(t, uint64(3), third.GetSeq(), "each viewer counts its own frames")
-	assert.Equal(t, "f4", string(third.GetJpeg()), "the newest waiting frame wins")
+	assert.Equal(t, uint64(3), FrameSeq(third), "each viewer counts its own frames")
+	assert.Equal(t, "f4", string(frameData(third)), "the newest waiting frame wins")
 	requireNoFrame(t, v)
+}
+
+// Chromium encodes two pictures at the same time, and sends each one when it is ready.
+func TestScreencastDropsAPictureThatArrivesAfterANewerOne(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	casts := recordScreencast(f)
+	s := f.session("tab-order", "")
+	f.open(s)
+	v := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+	defer v.Close()
+	eventually(t, "the screencast to start", func() bool { return casts.startCount() == 1 })
+	p1 := pageOf(t, s, "p1")
+	sent := 0
+	emitAt := func(seconds float64, data string) {
+		sent++
+		f.server.emit(p1.sessionID, "Page.screencastFrame", map[string]any{
+			"data":      base64.StdEncoding.EncodeToString([]byte(data)),
+			"metadata":  map[string]any{"pageScaleFactor": 1, "deviceWidth": 1280, "deviceHeight": 800, "timestamp": seconds},
+			"sessionId": 1,
+		})
+		eventually(t, "the acknowledgement of each picture", func() bool { return f.server.called("Page.screencastFrameAck") == sent })
+	}
+
+	emitAt(5000.050, "new")
+	first := nextFrame(t, v)
+	assert.Equal(t, "new", string(frameData(first)))
+	v.Ack(FrameSeq(first))
+	emitAt(5000.033, "old")
+	requireNoFrame(t, v)
+	s.mu.Lock()
+	latest := string(frameData(s.latest.frame))
+	s.mu.Unlock()
+	assert.Equal(t, "new", latest, "a viewer that joins gets the newest picture")
+
+	emitAt(5000.067, "next")
+	next := nextFrame(t, v)
+	assert.Equal(t, "next", string(frameData(next)))
+	v.Ack(FrameSeq(next))
+
+	// The system can set its clock back. The pictures must continue then.
+	emitAt(1400, "after the change of the clock")
+	assert.Equal(t, "after the change of the clock", string(frameData(nextFrame(t, v))))
 }
 
 func TestScreencastDropsQueuedFramesWhenAViewerCollapses(t *testing.T) {
@@ -226,11 +308,11 @@ func TestScreencastDropsQueuedFramesWhenAViewerCollapses(t *testing.T) {
 			defer v.Close()
 			if count == 3 {
 				for range 2 {
-					v.offer(&leapmuxv1.BrowserFrame{Jpeg: []byte("in flight")})
+					offerJPEG(v, testMediaFrame("in flight"))
 					nextFrame(t, v)
 				}
 			}
-			v.offer(&leapmuxv1.BrowserFrame{Jpeg: []byte("stale")})
+			offerJPEG(v, testMediaFrame("stale"))
 			if count == 1 {
 				eventually(t, "the sender waiting for a stream reader", func() bool {
 					v.mu.Lock()
@@ -242,8 +324,8 @@ func TestScreencastDropsQueuedFramesWhenAViewerCollapses(t *testing.T) {
 			v.Ack(2)
 			requireNoFrame(t, v)
 			v.Resize(ViewSize{Width: 800, Height: 600})
-			v.offer(&leapmuxv1.BrowserFrame{Jpeg: []byte("fresh")})
-			require.Equal(t, "fresh", string(nextFrame(t, v).GetJpeg()))
+			offerJPEG(v, testMediaFrame("fresh"))
+			require.Equal(t, "fresh", string(frameData(nextFrame(t, v))))
 		})
 	}
 }
@@ -265,8 +347,8 @@ func TestScreencastFollowsTheLargestViewer(t *testing.T) {
 
 	p1 := pageOf(t, s, "p1")
 	emitFrame(f, p1, 1, "both")
-	assert.Equal(t, "both", string(nextFrame(t, small).GetJpeg()))
-	assert.Equal(t, "both", string(nextFrame(t, large).GetJpeg()))
+	assert.Equal(t, "both", string(frameData(nextFrame(t, small))))
+	assert.Equal(t, "both", string(frameData(nextFrame(t, large))))
 
 	huge := s.Watch(ViewSize{Width: 3000, Height: 2000, DPR: 1})
 	defer huge.Close()
@@ -330,7 +412,7 @@ func TestScreencastMovesToANewActivePageAfterTheDebounce(t *testing.T) {
 	emitFrame(f, pageOf(t, s, "p1"), 7, "stale")
 	emitFrame(f, pageOf(t, s, "p2"), 1, "fresh")
 	frame := nextFrame(t, v)
-	assert.Equal(t, "fresh", string(frame.GetJpeg()))
+	assert.Equal(t, "fresh", string(frameData(frame)))
 	assert.Equal(t, "p2", frame.GetPageId())
 }
 
@@ -356,7 +438,7 @@ func TestScreencastWaitsForAViewerWithASize(t *testing.T) {
 	eventually(t, "the start after the resize", func() bool { return casts.startCount() == 1 })
 	assert.InDelta(t, 640, casts.lastStart()["maxWidth"], 0)
 	emitFrame(f, pageOf(t, s, "p1"), 1, "sized")
-	assert.Equal(t, "sized", string(nextFrame(t, v).GetJpeg()), "the stream stayed open")
+	assert.Equal(t, "sized", string(frameData(nextFrame(t, v))), "the stream stayed open")
 }
 
 func TestScreencastAViewerThatDoesNotReadBlocksNoOther(t *testing.T) {
@@ -372,9 +454,9 @@ func TestScreencastAViewerThatDoesNotReadBlocksNoOther(t *testing.T) {
 	eventually(t, "the screencast", func() bool { return casts.startCount() >= 1 })
 	p1 := pageOf(t, s, "p1")
 	for n := 1; n <= 6; n++ {
-		emitFrame(f, p1, n, "frame")
+		emitFrame(f, p1, n, fmt.Sprintf("frame %d", n))
 		frame := nextFrame(t, reader)
-		reader.Ack(frame.GetSeq())
+		reader.Ack(FrameSeq(frame))
 	}
 }
 
@@ -428,7 +510,7 @@ func TestScreencastForceRefreshesOnQuickResumeFromEmptySize(t *testing.T) {
 	assert.Equal(t, 1, casts.stopCount())
 
 	emitFrame(f, pageOf(t, s, "p1"), 1, "quick-resume")
-	assert.Equal(t, "quick-resume", string(nextFrame(t, v).GetJpeg()))
+	assert.Equal(t, "quick-resume", string(frameData(nextFrame(t, v))))
 }
 
 func TestScreencastResumesAfterTheLastViewerPausesPastDebounce(t *testing.T) {
@@ -446,7 +528,7 @@ func TestScreencastResumesAfterTheLastViewerPausesPastDebounce(t *testing.T) {
 	page := pageOf(t, s, "p1")
 	emitFrame(f, page, 1, "before")
 	before := nextFrame(t, v)
-	v.Ack(before.GetSeq())
+	v.Ack(FrameSeq(before))
 
 	// The same viewer stays connected while Chromium stops sending frames.
 	v.Resize(ViewSize{})
@@ -459,8 +541,8 @@ func TestScreencastResumesAfterTheLastViewerPausesPastDebounce(t *testing.T) {
 	require.Equal(t, 2, casts.startCount())
 	emitFrame(f, page, 2, "after")
 	after := nextFrame(t, v)
-	assert.Greater(t, after.GetSeq(), before.GetSeq())
-	assert.Equal(t, "after", string(after.GetJpeg()))
+	assert.Greater(t, FrameSeq(after), FrameSeq(before))
+	assert.Equal(t, "after", string(frameData(after)))
 }
 
 func TestScreencastForceRefreshesWhenResumingOrWatchingAlongsideAnotherConsumer(t *testing.T) {
@@ -506,7 +588,7 @@ func TestScreencastForceRefreshesWhenResumingOrWatchingAlongsideAnotherConsumer(
 		assert.Equal(t, stopsBeforeResume+1, casts.stopCount())
 
 		emitFrame(f, pageOf(t, s, "p1"), 1, "resumed-recording")
-		assert.Equal(t, "resumed-recording", string(nextFrame(t, v).GetJpeg()))
+		assert.Equal(t, "resumed-recording", string(frameData(nextFrame(t, v))))
 
 		_, err = s.record(ctx, Actor{User: true}, &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_STOP})
 		require.NoError(t, err)
@@ -549,8 +631,8 @@ func TestScreencastForceRefreshesWhenResumingOrWatchingAlongsideAnotherConsumer(
 		assert.Equal(t, stopsBeforeResume+1, casts.stopCount())
 
 		emitFrame(f, pageOf(t, s, "p1"), 1, "resumed-second")
-		assert.Equal(t, "resumed-second", string(nextFrame(t, second).GetJpeg()))
-		assert.Equal(t, "resumed-second", string(nextFrame(t, first).GetJpeg()))
+		assert.Equal(t, "resumed-second", string(frameData(nextFrame(t, second))))
+		assert.Equal(t, "resumed-second", string(frameData(nextFrame(t, first))))
 	})
 
 	t.Run("close and reopen during active recording", func(t *testing.T) {
@@ -583,7 +665,7 @@ func TestScreencastForceRefreshesWhenResumingOrWatchingAlongsideAnotherConsumer(
 		assert.Equal(t, stopsBeforeReopen+1, casts.stopCount())
 
 		emitFrame(f, pageOf(t, s, "p1"), 1, "reopened-recording")
-		assert.Equal(t, "reopened-recording", string(nextFrame(t, reopened).GetJpeg()))
+		assert.Equal(t, "reopened-recording", string(frameData(nextFrame(t, reopened))))
 
 		_, err = s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_STOP}}}, ActionOptions{})
 		require.NoError(t, err)
@@ -616,8 +698,8 @@ func TestScreencastForceRefreshesWhenResumingOrWatchingAlongsideAnotherConsumer(
 		assert.Equal(t, stopsBeforeReopen+1, casts.stopCount())
 
 		emitFrame(f, pageOf(t, s, "p1"), 1, "reopened-second")
-		assert.Equal(t, "reopened-second", string(nextFrame(t, reopened).GetJpeg()))
-		assert.Equal(t, "reopened-second", string(nextFrame(t, other).GetJpeg()))
+		assert.Equal(t, "reopened-second", string(frameData(nextFrame(t, reopened))))
+		assert.Equal(t, "reopened-second", string(frameData(nextFrame(t, other))))
 	})
 }
 
@@ -751,9 +833,9 @@ func TestScreencastAViewerWithNoSizeTakesNoFrame(t *testing.T) {
 	eventually(t, "the screencast", func() bool { return casts.startCount() >= 1 })
 	p1 := pageOf(t, s, "p1")
 	emitFrame(f, p1, 1, "one")
-	assert.Equal(t, "one", string(nextFrame(t, sized).GetJpeg()))
+	assert.Equal(t, "one", string(frameData(nextFrame(t, sized))))
 	emitFrame(f, p1, 2, "two")
-	assert.Equal(t, "two", string(nextFrame(t, sized).GetJpeg()))
+	assert.Equal(t, "two", string(frameData(nextFrame(t, sized))))
 	// The page handles its events in order, so the offers of the first frame
 	// ended before the second frame arrived.
 	empty.mu.Lock()
@@ -765,7 +847,9 @@ func TestScreencastAViewerWithNoSizeTakesNoFrame(t *testing.T) {
 // An acknowledgement of a frame acknowledges every frame before it.
 func TestScreencastAckOfALaterFrameAcknowledgesTheEarlierOnes(t *testing.T) {
 	t.Parallel()
-	f := newSessionFixture(t, nil)
+	// The window grows with the round trip. On the real clock, a busy machine makes it larger
+	// than two frames.
+	f := newSessionFixture(t, testutil.NewQuartzMock(t))
 	casts := recordScreencast(f)
 	s := f.session("tab-cast-ack", "")
 	f.open(s)
@@ -774,17 +858,17 @@ func TestScreencastAckOfALaterFrameAcknowledgesTheEarlierOnes(t *testing.T) {
 	eventually(t, "the screencast", func() bool { return casts.startCount() == 1 })
 	p1 := pageOf(t, s, "p1")
 	emitFrame(f, p1, 1, "f1")
-	assert.Equal(t, uint64(1), nextFrame(t, v).GetSeq())
+	assert.Equal(t, uint64(1), FrameSeq(nextFrame(t, v)))
 	emitFrame(f, p1, 2, "f2")
-	assert.Equal(t, uint64(2), nextFrame(t, v).GetSeq())
+	assert.Equal(t, uint64(2), FrameSeq(nextFrame(t, v)))
 	emitFrame(f, p1, 3, "f3")
 	eventually(t, "the third frame to wait", func() bool { return pendingFrame(v) == "f3" })
 
 	v.Ack(2)
-	assert.Equal(t, "f3", string(nextFrame(t, v).GetJpeg()), "both frames left, so the waiting one goes")
+	assert.Equal(t, "f3", string(frameData(nextFrame(t, v))), "both frames left, so the waiting one goes")
 	emitFrame(f, p1, 4, "f4")
 	fourth := nextFrame(t, v)
-	assert.Equal(t, uint64(4), fourth.GetSeq(), "the second of two free places takes a frame with no acknowledgement")
+	assert.Equal(t, uint64(4), FrameSeq(fourth), "the second of two free places takes a frame with no acknowledgement")
 	emitFrame(f, p1, 5, "f5")
 	eventually(t, "the fifth frame to wait", func() bool { return pendingFrame(v) == "f5" })
 
@@ -792,7 +876,7 @@ func TestScreencastAckOfALaterFrameAcknowledgesTheEarlierOnes(t *testing.T) {
 	v.Ack(2)
 	requireNoFrame(t, v)
 	v.Ack(4)
-	assert.Equal(t, "f5", string(nextFrame(t, v).GetJpeg()))
+	assert.Equal(t, "f5", string(frameData(nextFrame(t, v))))
 }
 
 // A resize to the size that the viewer has restarts nothing; another size
@@ -837,7 +921,7 @@ func TestScreencastViewerCloseIsIdempotent(t *testing.T) {
 	v.Close()
 	_, open := <-v.Frames()
 	assert.False(t, open)
-	v.offer(&leapmuxv1.BrowserFrame{Jpeg: []byte("late")})
+	offerJPEG(v, testMediaFrame("late"))
 	assert.Empty(t, pendingFrame(v))
 	s.mu.Lock()
 	_, registered := s.viewers[v]
@@ -850,21 +934,21 @@ func TestScreencastAcknowledgesOnlyDeliveredFrames(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	v := f.session("tab-frame-handoff", "").Watch(ViewSize{Width: 800, Height: 600})
 	defer v.Close()
-	jpeg := &leapmuxv1.BrowserFrame{Jpeg: []byte("frame")}
-	v.offer(jpeg)
+	jpeg := testMediaFrame("frame")
+	offerJPEG(v, jpeg)
 	first := nextFrame(t, v)
-	v.offer(jpeg)
+	offerJPEG(v, jpeg)
 	eventually(t, "the second frame waiting for a reader", func() bool {
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		return v.pending == nil
 	})
-	v.Ack(first.GetSeq() + 1)
+	v.Ack(FrameSeq(first) + 1)
 	second := nextFrame(t, v)
-	v.offer(jpeg)
+	offerJPEG(v, jpeg)
 	requireNoFrame(t, v)
-	v.Ack(second.GetSeq())
-	assert.Equal(t, second.GetSeq()+1, nextFrame(t, v).GetSeq())
+	v.Ack(FrameSeq(second))
+	assert.Equal(t, FrameSeq(second)+1, FrameSeq(nextFrame(t, v)))
 }
 
 func TestScreencastNormalizesNonFiniteAndExtremeDPR(t *testing.T) {
@@ -989,4 +1073,260 @@ func TestScreencastStartsStopsAndPausesWhileJavaScriptDialogIsOpen(t *testing.T)
 	eventually(t, "screencast stops while dialog is open", func() bool {
 		return f.server.called("Page.stopScreencast") == stopsBeforeClose+1
 	})
+}
+
+func TestScreencastDoesNotStartForAViewerWithoutASize(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	casts := recordScreencast(f)
+	s := f.session("tab-state-only", "")
+	f.open(s)
+	empty := s.Watch(ViewSize{})
+	defer empty.Close()
+	s.updateScreencast()
+	assert.Zero(t, casts.startCount())
+}
+
+func viewerWindow(v *Viewer) int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.windowLocked()
+}
+
+func TestTheFrameWindowFollowsTheMeasuredRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		roundTrip time.Duration
+		fps       int32
+		want      int
+	}{
+		{"a viewer on the same host", 0, 30, defaultMaxFramesInFlight},
+		{"a near viewer", 20 * time.Millisecond, 30, defaultMaxFramesInFlight},
+		{"a distant viewer", 100 * time.Millisecond, 30, 4},
+		{"a distant viewer of few pictures", 100 * time.Millisecond, 5, defaultMaxFramesInFlight},
+		{"a very slow connection", 2 * time.Second, 30, maxAdaptiveFramesInFlight},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			clock := testutil.NewQuartzMock(t)
+			l := newLiveFixture(t, clock, "tab-round-trip")
+			v := l.watch(false, jpegCodec)
+			// A round trip of the client changes nothing.
+			v.ApplyUpdate(
+				&leapmuxv1.MediaStreamConfig{MaxFps: tc.fps, SupportedCodecs: []leapmuxv1.MediaCodec{jpegCodec}},
+				&leapmuxv1.MediaFeedback{EstimatedRttMs: 5_000},
+			)
+			assert.Equal(t, defaultMaxFramesInFlight, viewerWindow(v), "before the first acknowledgement")
+			l.push("1")
+			first := nextFrame(t, v)
+			clock.Advance(tc.roundTrip).MustWait(t.Context())
+			v.ApplyUpdate(nil, &leapmuxv1.MediaFeedback{LastDecodedSeq: FrameSeq(first)})
+			assert.Equal(t, tc.want, viewerWindow(v))
+
+			for i := range tc.want {
+				l.push(fmt.Sprintf("more-%d", i))
+				nextFrame(t, v)
+			}
+			l.push("too much")
+			requireNoFrame(t, v)
+		})
+	}
+}
+
+func TestOneSlowAcknowledgementChangesTheWindowLittle(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	l := newLiveFixture(t, clock, "tab-round-trip-smooth")
+	v := l.watch(false, jpegCodec)
+	acknowledge := func(i int, roundTrip time.Duration) {
+		l.push(fmt.Sprintf("picture-%d", i))
+		frame := nextFrame(t, v)
+		clock.Advance(roundTrip).MustWait(t.Context())
+		v.Ack(FrameSeq(frame))
+	}
+	for i := range 4 {
+		acknowledge(i, 40*time.Millisecond)
+	}
+	require.Equal(t, 3, viewerWindow(v))
+	acknowledge(4, 240*time.Millisecond)
+	assert.Equal(t, 3, viewerWindow(v), "one slow acknowledgement")
+	for i := range 30 {
+		acknowledge(5+i, 240*time.Millisecond)
+	}
+	assert.Equal(t, maxAdaptiveFramesInFlight, viewerWindow(v), "a connection that stays slow")
+}
+
+func TestAnAcknowledgementReleasesEachEarlierFrame(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	l := newLiveFixture(t, clock, "tab-cumulative")
+	v := l.watch(false, jpegCodec)
+	l.push("0")
+	first := nextFrame(t, v)
+	clock.Advance(100 * time.Millisecond).MustWait(t.Context())
+	v.Ack(FrameSeq(first))
+	var seqs []uint64
+	for i := range 4 {
+		l.push(fmt.Sprintf("picture-%d", i))
+		seqs = append(seqs, FrameSeq(nextFrame(t, v)))
+	}
+	v.ApplyUpdate(nil, &leapmuxv1.MediaFeedback{LastDecodedSeq: seqs[1]})
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	require.Len(t, v.inFlight, 2)
+	assert.Equal(t, seqs[2], v.inFlight[0].seq)
+	assert.Equal(t, seqs[3], v.inFlight[1].seq)
+}
+
+func TestScreencastChecksCreditBeforeEncodingAndResyncsASlowViewer(t *testing.T) {
+	t.Parallel()
+	l := newLiveFixture(t, nil, "tab-live-credits")
+	slow, fast := l.watch(false, h264Codec), l.watch(false, h264Codec)
+
+	l.push("sync")
+	assert.True(t, isKeyframe(nextFrame(t, fast)))
+	l.push("only-fast")
+	onlyFast := nextFrame(t, fast)
+	assert.False(t, isKeyframe(onlyFast))
+	l.push("no-credit")
+	l.settleEncoder()
+	assert.Len(t, l.encoder.encodes(), 2, "the encoder must not advance without viewer credit")
+	initialSlow := nextFrame(t, slow)
+	assert.Equal(t, "sync", string(frameData(initialSlow)), "the unread keyframe must not be replaced by a delta")
+
+	slow.Ack(FrameSeq(initialSlow))
+	resynced := nextFrame(t, slow)
+	assert.Equal(t, "no-credit", string(frameData(resynced)))
+	assert.True(t, isKeyframe(resynced))
+	fast.Ack(FrameSeq(onlyFast))
+	caughtUp := nextFrame(t, fast)
+	assert.Equal(t, "no-credit", string(frameData(caughtUp)))
+	assert.True(t, isKeyframe(caughtUp), "the encoder advanced for the slow viewer")
+	fast.Ack(FrameSeq(caughtUp))
+
+	// The companion can return H.264 when the requested AV1 encoder is
+	// unavailable. The viewer still advertises H.264.
+	l.encoder.mu.Lock()
+	l.encoder.result = h264Codec
+	l.encoder.mu.Unlock()
+	fast.ApplyUpdate(liveConfig(false, av1Codec, h264Codec), nil)
+	l.push("compatible-fallback")
+	compatible := nextFrame(t, fast)
+	assert.Equal(t, h264Codec, compatible.GetPacket().GetVideo().GetCodec())
+	assert.True(t, isKeyframe(compatible))
+	fast.Ack(FrameSeq(compatible))
+	l.push("compatible-delta")
+	assert.False(t, isKeyframe(nextFrame(t, fast)))
+}
+
+// A viewer with credit takes the keyframe that another one needs, so the next
+// picture is small for both.
+func TestAViewerWithCreditJoinsTheKeyframeOfAnother(t *testing.T) {
+	t.Parallel()
+	l := newLiveFixture(t, nil, "tab-join")
+	slow, fast := l.watch(false, h264Codec), l.watch(false, h264Codec)
+	l.push("1")
+	fast.Ack(FrameSeq(nextFrame(t, fast)))
+	l.push("2")
+	fast.Ack(FrameSeq(nextFrame(t, fast)))
+	first := nextFrame(t, slow)
+	slow.Ack(FrameSeq(first))
+	for _, v := range []*Viewer{slow, fast} {
+		frame := nextFrame(t, v)
+		assert.Equal(t, "2", string(frameData(frame)))
+		assert.True(t, isKeyframe(frame))
+		v.Ack(FrameSeq(frame))
+	}
+	l.push("3")
+	assert.False(t, isKeyframe(nextFrame(t, slow)))
+	assert.False(t, isKeyframe(nextFrame(t, fast)))
+}
+
+func TestAFrameCopySharesItsImageAndNothingElse(t *testing.T) {
+	t.Parallel()
+	view := func(packet *leapmuxv1.MediaPacket) *leapmuxv1.BrowserMediaFrame {
+		frame := &leapmuxv1.BrowserMediaFrame{Packet: packet}
+		fillFields(t, frame.ProtoReflect())
+		return frame
+	}
+	video := &leapmuxv1.MediaVideoFrame{}
+	fillFields(t, video.ProtoReflect())
+	patch := &leapmuxv1.MediaStillPatch{}
+	fillFields(t, patch.ProtoReflect())
+	for _, frame := range []*leapmuxv1.BrowserMediaFrame{
+		view(&leapmuxv1.MediaPacket{Packet: &leapmuxv1.MediaPacket_Video{Video: video}}),
+		view(&leapmuxv1.MediaPacket{Packet: &leapmuxv1.MediaPacket_StillPatch{StillPatch: patch}}),
+		{PageId: "without a packet"},
+		{},
+	} {
+		before := proto.CloneOf(frame)
+		clone := cloneMediaFrame(frame)
+		assert.True(t, proto.Equal(frame, clone), "%v", clone)
+		if len(frameData(frame)) == 0 {
+			continue
+		}
+		assert.Same(t, &frameData(frame)[0], &frameData(clone)[0], "the image has one copy in memory")
+		setFrameSeq(clone, 99)
+		clone.PageId = "changed"
+		assert.True(t, proto.Equal(before, frame), "a change of the copy changes no other frame")
+	}
+}
+
+// fillFields sets each scalar field of m to a value other than its default, so that
+// a copy that misses a field differs.
+func fillFields(t *testing.T, m protoreflect.Message) {
+	t.Helper()
+	fields := m.Descriptor().Fields()
+	for i := range fields.Len() {
+		field := fields.Get(i)
+		require.False(t, field.IsList() || field.IsMap(), "%s: extend fillFields", field.Name())
+		n := int32(i + 1)
+		switch field.Kind() {
+		case protoreflect.BoolKind:
+			m.Set(field, protoreflect.ValueOfBool(true))
+		case protoreflect.EnumKind:
+			m.Set(field, protoreflect.ValueOfEnum(1))
+		case protoreflect.Int32Kind:
+			m.Set(field, protoreflect.ValueOfInt32(n))
+		case protoreflect.Int64Kind:
+			m.Set(field, protoreflect.ValueOfInt64(int64(n)))
+		case protoreflect.Uint32Kind:
+			m.Set(field, protoreflect.ValueOfUint32(uint32(n)))
+		case protoreflect.Uint64Kind:
+			m.Set(field, protoreflect.ValueOfUint64(uint64(n)))
+		case protoreflect.DoubleKind:
+			m.Set(field, protoreflect.ValueOfFloat64(float64(n)))
+		case protoreflect.StringKind:
+			m.Set(field, protoreflect.ValueOfString(fmt.Sprint(n)))
+		case protoreflect.BytesKind:
+			m.Set(field, protoreflect.ValueOfBytes([]byte{byte(n), 1, 2}))
+		case protoreflect.MessageKind:
+			require.True(t, m.Has(field), "%s: the test sets each message itself", field.Name())
+		default:
+			require.Fail(t, "extend fillFields", "%s has the kind %s", field.Name(), field.Kind())
+		}
+	}
+}
+
+func TestAJPEGPacketHoldsTheSizeOfItsPicture(t *testing.T) {
+	t.Parallel()
+	var picture bytes.Buffer
+	require.NoError(t, jpeg.Encode(&picture, image.NewGray(image.Rect(0, 0, 12, 8)), nil))
+	for _, tc := range []struct {
+		name          string
+		data          []byte
+		width, height int32
+	}{
+		{"a picture", picture.Bytes(), 12, 8},
+		{"no picture", []byte("frame"), 0, 0},
+		{"an incomplete header", picture.Bytes()[:6], 0, 0},
+		{"no bytes", nil, 0, 0},
+	} {
+		video := newJPEGPacket(tc.data, 5, 640, 480).GetVideo()
+		assert.Equal(t, []int32{tc.width, tc.height, tc.width, tc.height}, []int32{video.GetEncodedWidth(), video.GetEncodedHeight(), video.GetSourceWidth(), video.GetSourceHeight()}, tc.name)
+		assert.Equal(t, []float64{640, 480}, []float64{video.GetLogicalWidth(), video.GetLogicalHeight()}, tc.name)
+		assert.Equal(t, tc.data, video.GetData(), tc.name)
+		assert.Equal(t, int64(5), video.GetCapturedUnixUs(), tc.name)
+	}
 }

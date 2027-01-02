@@ -353,10 +353,11 @@ var zeroUserIDNonDeciders = map[string]string{
 	"WithUser":         "stores the principal on a context; the predicates that read it are the deciders",
 	"NewInterceptor":   "constructor; it authenticates requests rather than authorizing a principal it was handed",
 	"AuthenticateHTTP": "the HTTP twin of the interceptor: it resolves a caller from the request's own credentials, and the *UserInfo it carries is the configured solo identity, not a principal a caller asserted",
-	"(*AuthContextRegistry).RegisterAuthenticatedLease": "refuses on a per-user quota keyed on the id, but a zero id could only share the leasesByUser[\"\"] bucket and over-refuse; it never widens reach. Unreachable besides -- every AuthenticateHTTP arm mints through userid.New and refuses a blank",
-	"(*AuthContextRegistry).CurrentSyntheticUser":       "returns the configured solo identity; it answers no question about the caller",
-	"(*AuthContextRegistry).IsAuthContextCurrent":       "compares cache generations, not identities -- a zero id is stale-vs-current, not allowed-vs-denied",
-	"(*AuthContextRegistry).CurrentCredentialExpiry":    "reads a deadline off the credential; identity selects the record, it does not gate it",
+	"(*AuthContextRegistry).RegisterAuthenticatedLease":         "refuses on a per-user quota keyed on the id, but a zero id could only share the leasesByUser[\"\"] bucket and over-refuse; it never widens reach. Unreachable besides -- every AuthenticateHTTP arm mints through userid.New and refuses a blank",
+	"(*AuthContextRegistry).RegisterAuthenticatedLeaseInBucket": "same per-user bucketed quota as RegisterAuthenticatedLease; a zero id could only over-refuse and never widens reach",
+	"(*AuthContextRegistry).CurrentSyntheticUser":               "returns the configured solo identity; it answers no question about the caller",
+	"(*AuthContextRegistry).IsAuthContextCurrent":               "compares cache generations, not identities -- a zero id is stale-vs-current, not allowed-vs-denied",
+	"(*AuthContextRegistry).CurrentCredentialExpiry":            "reads a deadline off the credential; identity selects the record, it does not gate it",
 }
 
 // TestEveryUserIDCarryingFuncIsClassified is the default-deny companion: every

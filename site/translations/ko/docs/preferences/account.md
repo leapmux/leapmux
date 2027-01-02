@@ -3,7 +3,7 @@ title: "계정과 연결된 앱"
 description: "LeapMux에 로그인하고, 패스키를 추가하고, 비밀번호나 이메일을 바꾸고, 잃어버린 계정을 복구하고, 계정을 사용할 수 있는 앱을 관리하는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
+source_blob: 19cfcc20e5358b8b34166ac7357fdad7e74dd366
 ---
 
 이 페이지에서는 로그인하는 방법, 계정을 보호하고 복구하는 방법, 계정을 사용할 수 있는 앱을 관리하는 방법을 설명합니다.
@@ -131,6 +131,8 @@ Solo 모드에서는 네트워크를 통해 로그인한 브라우저와 휴대�
 | `automation:write` | 앱이 연결되어 있지 않을 때도 나중에 에이전트를 시작하고 명령을 실행하는 [자동화](/docs/automations/)를 만들고 변경합니다. `automation:read`와 `worker:exec`를 포함합니다. |
 | `file:write` | 파일을 만들고 기존 파일을 바꿉니다. `file:read`를 포함합니다. |
 | `browser:write` | 브라우저 탭을 조작하고, 탭의 제어권을 가져옵니다. |
+| `computer:write` | [Computer Use](/docs/workspace/computer/)를 허용한 Worker에서 클릭하고, 입력하고, 애플리케이션을 제어합니다. |
+| `computer:admin` | 각 Worker의 로컬 허용 범위 안에서 Computer Use 설정을 변경합니다. |
 | `tunnel:open` | 컴퓨터가 있는 네트워크의 모든 서비스에 연결합니다. |
 
 `account:write`가 있는 앱은 프로필과 계정 설정을 바꿀 수 있습니다. 비밀번호도 바꿀 수 있지만, 사용자가 브라우저에서 이를 확인한 경우에만 가능합니다. [앱이 어떤 경우에도 할 수 없는 일](/docs/security/authentication/#what-an-app-can-never-do)을 참고하세요.

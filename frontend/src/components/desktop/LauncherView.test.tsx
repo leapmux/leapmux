@@ -11,8 +11,11 @@ const bridgeMocks = vi.hoisted(() => ({
   getRuntimeState: vi.fn(),
   getStartupInfo: vi.fn(),
   checkFullDiskAccess: vi.fn(),
+  launcherPermissions: vi.fn(),
+  restart: vi.fn(),
   restoreWindowGeometry: vi.fn(),
   connectDistributed: vi.fn(),
+  connectSolo: vi.fn(),
   getDesktopLogFile: vi.fn(),
 }))
 
@@ -27,7 +30,10 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
       ...actual.platformBridge,
       getStartupInfo: bridgeMocks.getStartupInfo,
       checkFullDiskAccess: bridgeMocks.checkFullDiskAccess,
+      launcherPermissions: bridgeMocks.launcherPermissions,
+      restart: bridgeMocks.restart,
       connectDistributed: bridgeMocks.connectDistributed,
+      connectSolo: bridgeMocks.connectSolo,
       getDesktopLogFile: bridgeMocks.getDesktopLogFile,
     },
   }
@@ -54,6 +60,18 @@ describe('LauncherView', () => {
       },
     })
     bridgeMocks.checkFullDiskAccess.mockResolvedValue(true)
+    bridgeMocks.restart.mockReset()
+    bridgeMocks.connectSolo.mockReset().mockResolvedValue({ status: 'connected' })
+    bridgeMocks.launcherPermissions.mockReset().mockImplementation(async ({ enabled = false }) => ({
+      enabled,
+      recording: false,
+      control: true,
+      file_steps: ['Open *Full Disk Access* and click *+*.', 'Choose *LeapMux Desktop* in Applications, and click *Add*.', '*Bypass System Protections* / Choose Folders', '*OK* / *Turn On Full Disk Access*'],
+      recording_steps: ['Turn on *LeapMux Computer Use*.'],
+      control_steps: [],
+      password: 'Click Quit Later.',
+      problem: '',
+    }))
     bridgeMocks.restoreWindowGeometry.mockResolvedValue(undefined)
     bridgeMocks.connectDistributed.mockReset()
     bridgeMocks.connectDistributed.mockResolvedValue(undefined)
@@ -262,7 +280,7 @@ describe('LauncherView', () => {
 
       fireEvent.keyDown(field, { key: 'Enter' })
       fireEvent.keyDown(field, { key: 'Enter' })
-      expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Connecting…' })).toBeDisabled()
       pending.resolve()
 
       await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
@@ -284,23 +302,31 @@ describe('LauncherView', () => {
     })
   })
 
-  // A collapsed section has no height, but the Tab key still reaches its
-  // controls unless the section is inert.
-  it('keeps the controls of a collapsed section out of the Tab order', async () => {
-    bridgeMocks.checkFullDiskAccess.mockResolvedValue(false)
+  it('returns to the original card with Escape and remembers the address', async () => {
     render(() => <LauncherView onConnected={() => {}} />)
-    const settings = await screen.findByRole('button', { name: 'Open System Settings' })
-    const hubUrl = screen.getByLabelText('Hub URL')
-    await vi.waitFor(() => expect(settings.closest('[inert]')).toBeNull())
-    expect(hubUrl.closest('[inert]')).not.toBeNull()
-
+    await screen.findByText('lease release failed')
+    expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull()
+    await chooseDistributed('example.org')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: /Distributed/ })).toHaveFocus())
+    expect(screen.queryByLabelText('Hub URL')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Distributed/ }))
-    expect(hubUrl.closest('[inert]')).toBeNull()
-    expect(settings.closest('[inert]')).not.toBeNull()
+    expect(await screen.findByLabelText('Hub URL')).toHaveValue('example.org')
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.queryByLabelText('Hub URL')).toBeNull()
+  })
 
-    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
-    expect(hubUrl.closest('[inert]')).not.toBeNull()
-    expect(settings.closest('[inert]')).toBeNull()
+  it('launches immediately on Solo with access and leaves a failed launch on the first page', async () => {
+    bridgeMocks.connectSolo.mockRejectedValueOnce(new Error('busy'))
+    const connected = vi.fn()
+    render(() => <LauncherView onConnected={connected} />)
+    await screen.findByText('lease release failed')
+    const card = screen.getByRole('button', { name: /Solo/ })
+    fireEvent.click(card)
+    expect(await screen.findByText(/Could not launch.*busy/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Launch' })).toBeNull()
+    fireEvent.click(card)
+    await vi.waitFor(() => expect(connected).toHaveBeenCalledTimes(1))
   })
 
   // The log belongs to the error: a start screen without a problem shows no path.
@@ -328,12 +354,230 @@ describe('LauncherView', () => {
     bridgeMocks.checkFullDiskAccess.mockResolvedValue(false)
     const { container } = render(() => <LauncherView onConnected={() => {}} />)
 
-    const fdaButton = await screen.findByRole('button', { name: 'Open System Settings' })
-    expect(fdaButton).toHaveClass('outline')
     const soloButton = screen.getByRole('button', { name: /Solo/ })
     const distributedButton = screen.getByRole('button', { name: /Distributed/ })
     expect(soloButton.querySelector('svg')).not.toBeNull()
     expect(distributedButton.querySelector('svg')).not.toBeNull()
+    await screen.findByText('lease release failed')
+    fireEvent.click(soloButton)
+    const fdaButton = await screen.findByRole('button', { name: 'Open System Settings' })
+    await vi.waitFor(() => expect(fdaButton.closest('[inert]')).toBeNull())
+    expect(fdaButton).toHaveClass('outline')
+    const steps = screen.getByRole('list')
+    expect(steps.tagName).toBe('OL')
+    expect(steps.children).toHaveLength(4)
+    expect(steps.children[0]).toHaveTextContent('Open Full Disk Access and click +.')
+    expect(steps.children[1]).toHaveTextContent('Choose LeapMux Desktop in Applications, and click Add.')
+    expect(steps.children[2]).toHaveTextContent(/Bypass System Protections.*Choose Folders/)
+    expect(steps.children[3]).toHaveTextContent(/OK.*Turn On Full Disk Access/)
+    expect(screen.queryByText('LeapMux restarts once when you launch it.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Launch' })).toBeDisabled()
     expect(container.textContent).not.toMatch(/[\u{1F4BB}\u{1F310}\u{1F512}]/u)
+  })
+
+  it('allows a single restart only on Launch with partial optional grants', async () => {
+    bridgeMocks.checkFullDiskAccess.mockResolvedValueOnce(false)
+    render(() => <LauncherView onConnected={() => {}} />)
+    await screen.findByText('lease release failed')
+    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
+    const toggle = await screen.findByRole('switch', { name: 'Computer Use' })
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    expect(await screen.findByText('Record the screen')).toBeInTheDocument()
+    expect(bridgeMocks.launcherPermissions).toHaveBeenCalledWith({ enabled: true })
+    const connect = screen.getByRole('button', { name: 'Launch' })
+    await vi.waitFor(() => expect(connect).toBeEnabled(), { timeout: 3000 })
+    expect(screen.getByText('LeapMux restarts once when you launch it.')).toBeInTheDocument()
+    expect(bridgeMocks.restart).not.toHaveBeenCalled()
+    fireEvent.click(connect)
+    await vi.waitFor(() => expect(bridgeMocks.restart).toHaveBeenCalledTimes(1))
+    expect(bridgeMocks.launcherPermissions).toHaveBeenCalledWith({ connectAfterRestart: true })
+  })
+
+  it('does not ask about the helper on a later launch with access', async () => {
+    render(() => <LauncherView onConnected={() => {}} />)
+    await screen.findByText('lease release failed')
+    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
+    await vi.waitFor(() => expect(bridgeMocks.connectSolo).toHaveBeenCalledOnce())
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(bridgeMocks.launcherPermissions).not.toHaveBeenCalled()
+  })
+
+  it('checks direct access only after local opt-in and offers a retry after denial', async () => {
+    bridgeMocks.checkFullDiskAccess.mockResolvedValue(false)
+    const state = { enabled: false, recording: false, control: false, file_steps: [], control_steps: [], recording_steps: [], problem: '', direct_access: 'Click Allow.' }
+    bridgeMocks.launcherPermissions.mockImplementation(async ({ enabled, verifyScreen }) => {
+      if (verifyScreen)
+        throw new Error('denied')
+      return { ...state, enabled: enabled === true, recording: enabled === true }
+    })
+    render(() => <LauncherView onConnected={() => {}} />)
+    await screen.findByText('lease release failed')
+    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
+    const toggle = await screen.findByRole('switch', { name: 'Computer Use' })
+    expect(bridgeMocks.launcherPermissions).not.toHaveBeenCalledWith({ verifyScreen: true })
+    fireEvent.click(toggle)
+    const retry = await screen.findByRole('button', { name: 'Check Again' })
+    expect(screen.queryByText('Granted')).toBeNull()
+    expect(bridgeMocks.launcherPermissions).toHaveBeenCalledWith({ verifyScreen: true })
+    bridgeMocks.launcherPermissions.mockResolvedValue({ ...state, enabled: true, recording: true })
+    fireEvent.click(retry)
+    expect(await screen.findByText('Granted')).toBeInTheDocument()
+  })
+
+  it.each([true, false])('restores a rejected change from %s and clears the error on success', async (enabled) => {
+    bridgeMocks.checkFullDiskAccess.mockResolvedValue(false)
+    const state = { enabled, recording: true, control: true, file_steps: [], control_steps: [], recording_steps: [], problem: '' }
+    bridgeMocks.launcherPermissions.mockResolvedValue(state)
+    render(() => <LauncherView onConnected={() => {}} />)
+    await screen.findByText('lease release failed')
+    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
+    const toggle = await screen.findByRole('switch', { name: 'Computer Use' })
+    bridgeMocks.launcherPermissions.mockRejectedValueOnce(new Error('busy Worker'))
+    fireEvent.click(toggle)
+    await screen.findByText('busy Worker')
+    expect((toggle as HTMLInputElement).checked).toBe(enabled)
+    bridgeMocks.launcherPermissions.mockResolvedValue({ ...state, enabled: !enabled })
+    fireEvent.click(toggle)
+    await vi.waitFor(() => expect(screen.queryByText('busy Worker')).toBeNull())
+    expect((toggle as HTMLInputElement).checked).toBe(!enabled)
+  })
+
+  it.each(['Back', 'Escape'])('ignores a late error after %s and reloads the saved toggle', async (method) => {
+    bridgeMocks.checkFullDiskAccess.mockResolvedValue(false)
+    const pending = deferred<void>()
+    render(() => <LauncherView onConnected={() => {}} />)
+    await screen.findByText('lease release failed')
+    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
+    const toggle = await screen.findByRole('switch', { name: 'Computer Use' })
+    bridgeMocks.launcherPermissions.mockReturnValueOnce(pending.promise)
+    fireEvent.click(toggle)
+    if (method === 'Back')
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    else fireEvent.keyDown(window, { key: 'Escape' })
+    await chooseDistributed('test.local')
+    pending.reject(new Error('late rejection'))
+    await pending.promise.catch(() => {})
+    expect(screen.queryByText('late rejection')).toBeNull()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
+    const restored = await screen.findByRole('switch', { name: 'Computer Use' })
+    await vi.waitFor(() => expect(restored).toBeEnabled())
+    expect(restored).not.toBeChecked()
+  })
+
+  it('checks again on focus after revoking and restoring Screen Recording', async () => {
+    bridgeMocks.checkFullDiskAccess.mockResolvedValue(false)
+    let enabled = false
+    let recording = true
+    let checks = 0
+    bridgeMocks.launcherPermissions.mockImplementation(async (request) => {
+      enabled = request.enabled ?? enabled
+      if (request.verifyScreen)
+        checks++
+      return { enabled, recording, control: true, file_steps: [], recording_steps: [], control_steps: [], problem: '' }
+    })
+    render(() => <LauncherView onConnected={() => {}} />)
+    await screen.findByText('lease release failed')
+    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Computer Use' }))
+    await vi.waitFor(() => expect(screen.getAllByText('Granted')).toHaveLength(2))
+    expect(checks).toBe(1)
+    recording = false
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(screen.getAllByText('Granted')).toHaveLength(1))
+    recording = true
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(checks).toBe(2))
+    expect(screen.getAllByText('Granted')).toHaveLength(2)
+  })
+
+  it('can retry after a rejected disable interrupts the direct access check', async () => {
+    bridgeMocks.checkFullDiskAccess.mockResolvedValue(false)
+    const pending = deferred<void>()
+    const state = { enabled: true, recording: true, control: true, file_steps: [], problem: '', control_steps: [], recording_steps: [] }
+    bridgeMocks.launcherPermissions.mockResolvedValueOnce({ ...state, enabled: false })
+      .mockResolvedValueOnce(state)
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error('disable refused'))
+      .mockResolvedValue(state)
+    render(() => <LauncherView onConnected={() => {}} />)
+    await screen.findByText('lease release failed')
+    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
+    const toggle = await screen.findByRole('switch', { name: 'Computer Use' })
+    fireEvent.click(toggle)
+    await vi.waitFor(() => expect(bridgeMocks.launcherPermissions).toHaveBeenCalledWith({ verifyScreen: true }))
+    fireEvent.click(toggle)
+    await screen.findByText('disable refused')
+    pending.resolve()
+    await pending.promise
+    expect(toggle).toBeChecked()
+    fireEvent.click(await screen.findByRole('button', { name: 'Check Again' }))
+    await vi.waitFor(() => expect(screen.getAllByText('Granted')).toHaveLength(2))
+    expect(screen.queryByText('disable refused')).toBeNull()
+  })
+
+  it('keeps granted rows when a permission check fails and retries automatically', async () => {
+    bridgeMocks.checkFullDiskAccess.mockResolvedValue(false)
+    let phase: 'granted' | 'failed' | 'recovered' = 'granted'
+    let checks = 0
+    const base = { enabled: true, file_steps: [], recording_steps: [], control_steps: [] }
+    bridgeMocks.launcherPermissions.mockImplementation(async (request) => {
+      if (request.verifyScreen)
+        return { ...base, recording: true, control: true, problem: '' }
+      checks++
+      if (phase === 'failed') {
+        phase = 'recovered'
+        return {
+          ...base,
+          recording: false,
+          control: false,
+          problem: 'Could not check Computer Use permissions right now. LeapMux will try again.',
+        }
+      }
+      return { ...base, recording: true, control: true, problem: '' }
+    })
+    render(() => <LauncherView onConnected={() => {}} />)
+    await screen.findByText('lease release failed')
+    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
+    await vi.waitFor(() => expect(screen.getAllByText('Granted')).toHaveLength(2))
+    expect(checks).toBe(1)
+
+    phase = 'failed'
+    window.dispatchEvent(new Event('focus'))
+    await screen.findByText('Could not check Computer Use permissions right now. LeapMux will try again.')
+    // Both rows must stay Granted while the error is shown.
+    expect(screen.getAllByText('Granted')).toHaveLength(2)
+    // Automatic retry clears the error without losing grants.
+    await vi.waitFor(() => expect(screen.queryByText('Could not check Computer Use permissions right now. LeapMux will try again.')).toBeNull(), { timeout: 3000 })
+    expect(screen.getAllByText('Granted')).toHaveLength(2)
+    expect(checks).toBeGreaterThanOrEqual(3)
+  })
+
+  it('shows the stop command with Copy and the log file when Solo already runs', async () => {
+    window.history.replaceState({}, '', '/')
+    bridgeMocks.connectSolo
+      .mockResolvedValueOnce({ status: 'already_running', stopCommand: 'leapmux down' })
+      .mockResolvedValueOnce({ status: 'connected' })
+    const onConnected = vi.fn()
+    render(() => <LauncherView onConnected={onConnected} />)
+
+    const soloCard = await screen.findByRole('button', { name: /Solo/ })
+    fireEvent.click(soloCard)
+
+    const alert = await screen.findByTestId('solo-already-running')
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(alert).toHaveTextContent('LeapMux already runs in the background on this computer. Stop it with this command, then click Solo again.')
+    const command = screen.getByTestId('solo-stop-command')
+    expect(command.tagName).toBe('CODE')
+    expect(command).toHaveTextContent('leapmux down')
+    expect(screen.getByTestId('solo-stop-command-copy')).toBeInTheDocument()
+    expect(screen.getByText('/state/desktop/logs/start.log')).toBeInTheDocument()
+    expect(onConnected).not.toHaveBeenCalled()
+
+    // Retrying after stopping clears the alert and connects.
+    fireEvent.click(soloCard)
+    await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
+    expect(screen.queryByTestId('solo-already-running')).toBeNull()
   })
 })

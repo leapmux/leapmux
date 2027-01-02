@@ -53,7 +53,7 @@ func inspectWindowsService(ctx context.Context, spec LaunchSpec) (NativeStatus, 
 		if err != nil {
 			return err
 		}
-		matches, err := windowsServiceMatches(service, configuration, spec)
+		matches, err := windowsServiceMatches(service, configuration, spec, windowsServiceArguments(spec))
 		if err != nil {
 			return err
 		}
@@ -82,7 +82,11 @@ func inspectWindowsService(ctx context.Context, spec LaunchSpec) (NativeStatus, 
 	return status, err
 }
 
-func windowsServiceMatches(service *mgr.Service, configuration mgr.Config, spec LaunchSpec) (bool, error) {
+func windowsServiceMatches(service *mgr.Service, configuration mgr.Config, spec LaunchSpec, expectedArgs []string) (bool, error) {
+	limited, err := servicePrivilegesMatch(service.Handle)
+	if err != nil || !limited {
+		return false, err
+	}
 	arguments, err := windows.DecomposeCommandLine(configuration.BinaryPathName)
 	if err != nil {
 		return false, err
@@ -108,7 +112,7 @@ func windowsServiceMatches(service *mgr.Service, configuration mgr.Config, spec 
 		return false, err
 	}
 	return access && strings.EqualFold(filepath.Clean(arguments[0]), filepath.Clean(spec.Executable)) &&
-		slices.Equal(arguments[1:], windowsServiceArguments(spec)) && account == spec.AccountID &&
+		slices.Equal(arguments[1:], expectedArgs) && account == spec.AccountID &&
 		windowsServiceConfigurationMatches(configuration, windowsServiceConfiguration(spec, nil)), nil
 }
 
@@ -184,7 +188,7 @@ func configureWindowsServiceAccess(service *mgr.Service, account string) error {
 	return windows.SetSecurityInfo(service.Handle, windows.SE_SERVICE, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
 }
 
-func upsertWindowsService(ctx context.Context, spec LaunchSpec, password []byte) (result error) {
+func upsertWindowsService(ctx context.Context, spec LaunchSpec, password []byte, specification string) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -196,11 +200,15 @@ func upsertWindowsService(ctx context.Context, spec LaunchSpec, password []byte)
 		return err
 	}
 	defer func() { result = errors.Join(result, manager.Disconnect()) }()
+	arguments := windowsServiceArgumentsAt(spec, specification)
 	configuration := windowsServiceConfiguration(spec, password)
 	service, err := manager.OpenService(serviceName(spec))
 	created := errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST)
 	if created {
-		service, err = manager.CreateService(serviceName(spec), spec.Executable, configuration, windowsServiceArguments(spec)...)
+		// A new service cannot start before its privilege list is in place.
+		initial := configuration
+		initial.StartType = windows.SERVICE_DISABLED
+		service, err = manager.CreateService(serviceName(spec), spec.Executable, initial, arguments...)
 	}
 	if err != nil {
 		return err
@@ -223,7 +231,7 @@ func upsertWindowsService(ctx context.Context, spec LaunchSpec, password []byte)
 			return err
 		}
 		if current.State != svc.Stopped {
-			matches, err := windowsServiceMatches(service, existing, spec)
+			matches, err := windowsServiceMatches(service, existing, spec, arguments)
 			if err != nil {
 				return err
 			}
@@ -232,12 +240,27 @@ func upsertWindowsService(ctx context.Context, spec LaunchSpec, password []byte)
 			}
 		}
 	}
+	if err := restrictServicePrivileges(service.Handle); err != nil {
+		return fmt.Errorf("restrict the Windows service privileges: %w", err)
+	}
+	// A start between the earlier query and ChangeServiceConfig2 may
+	// have received the previous privileges. Windows only applies the
+	// new list on the next start.
+	if !created {
+		status, err := service.Query()
+		if err != nil {
+			return err
+		}
+		if status.State != svc.Stopped {
+			return errRestartForPrivileges
+		}
+	}
 	// UpdateConfig runs for a created service too. CreateService skips a
 	// SidType of SERVICE_SID_TYPE_NONE and a false DelayedAutoStart, and
 	// Microsoft does not document what a new service holds for either
 	// value. UpdateConfig writes each field that the configuration sets, so
 	// a created service and an updated one hold the same values.
-	configuration.BinaryPathName = windows.ComposeCommandLine(append([]string{spec.Executable}, windowsServiceArguments(spec)...))
+	configuration.BinaryPathName = windows.ComposeCommandLine(append([]string{spec.Executable}, arguments...))
 	if err := service.UpdateConfig(configuration); err != nil {
 		return err
 	}
@@ -287,6 +310,13 @@ func startWindowsService(ctx context.Context, spec LaunchSpec) error {
 	return withWindowsService(spec, windows.SERVICE_START|windows.SERVICE_QUERY_CONFIG, func(service *mgr.Service) error {
 		if err := verifyServiceOwner(service, spec); err != nil {
 			return err
+		}
+		limited, err := servicePrivilegesMatch(service.Handle)
+		if err != nil {
+			return err
+		}
+		if !limited {
+			return errors.New("the Windows service privileges changed. Run enable to repair the service")
 		}
 		return service.Start()
 	})
@@ -367,21 +397,12 @@ func verifyServiceOwner(service *mgr.Service, spec LaunchSpec) error {
 	return nil
 }
 
-// sameWindowsExecutable reports whether path names the executable of this process.
+// The elevated helper must not access a path supplied by its caller.
 func sameWindowsExecutable(path string) bool {
 	current, err := os.Executable()
-	if err != nil {
-		return false
-	}
-	return sameWindowsFile(current, path)
+	return err == nil && sameWindowsFile(current, path)
 }
 
-// sameWindowsFile compares file identity rather than display spelling.
 func sameWindowsFile(expectedPath, actualPath string) bool {
-	expected, err := os.Stat(expectedPath)
-	if err != nil {
-		return false
-	}
-	actual, err := os.Stat(actualPath)
-	return err == nil && os.SameFile(expected, actual)
+	return localServicePath(actualPath) && strings.EqualFold(expectedPath, actualPath)
 }

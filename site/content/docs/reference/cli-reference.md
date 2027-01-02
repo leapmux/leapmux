@@ -13,7 +13,7 @@ This page lists the facts that hold for all `leapmux` commands. For the argument
 
 | Group | Commands | Reference |
 |---|---|---|
-| Daily Work | `tree`, `digest`, `search`, `show`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Workspaces and tabs](/docs/reference/commands/workspaces-and-tabs/), [search](/docs/reference/commands/search/), [agents](/docs/reference/commands/agents/), [artifacts](/docs/reference/commands/artifacts/), [terminals](/docs/reference/commands/terminals/), [browser](/docs/reference/commands/browser/), [events](/docs/reference/commands/workers-and-events/), [usage](/docs/reference/commands/usage/), [shared memory and roles](/docs/reference/commands/memory/), [Automations](/docs/reference/commands/automations/) |
+| Daily Work | `tree`, `digest`, `search`, `show`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `computer`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Workspaces and tabs](/docs/reference/commands/workspaces-and-tabs/), [search](/docs/reference/commands/search/), [agents](/docs/reference/commands/agents/), [artifacts](/docs/reference/commands/artifacts/), [terminals](/docs/reference/commands/terminals/), [browser](/docs/reference/commands/browser/), [computer](/docs/reference/commands/computer/), [events](/docs/reference/commands/workers-and-events/), [usage](/docs/reference/commands/usage/), [shared memory and roles](/docs/reference/commands/memory/), [Automations](/docs/reference/commands/automations/) |
 | Files & Git | `file`, `git`, `worktree` | [Git and files](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Layout and windows](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Auth and session](/docs/reference/commands/auth-and-session/), [Workers](/docs/reference/commands/workers-and-events/), [developer tools](/docs/reference/commands/devtools/) |
@@ -52,7 +52,7 @@ These names stay the same, so a script can use them. A name that you shorten you
 | Short name | Command |
 |---|---|
 | `lmx` | `leapmux` |
-| `ag`, `term`, `br` | `agent`, `terminal`, `browser` |
+| `ag`, `term`, `br`, `cu` | `agent`, `terminal`, `browser`, `computer` |
 | `ws`, `wt`, `wk`, `win` | `workspace`, `worktree`, `worker`, `window` |
 | `ev`, `notif`, `tun`, `ctx` | `events`, `notification`, `tunnel`, `context` |
 | `pref`, `prefs`, `skills` | `settings`, `settings`, `skill` |
@@ -82,6 +82,7 @@ Every command uses these exit codes. With `--json`, a failed command prints `{"e
 | 5 | `self_target_refused`, `tab_busy_refused` | The command would close its own tab or stop running work. | Wait, or pass the flag that the message shows. |
 | 5 | `agent_waiting` | The agent waits for an answer, so your message was not sent. | Run `leapmux agent requests`. |
 | 5 | `browser_refused` | The Worker refused a `browser` command. | Read the reason in the message. |
+| 5 | `computer_refused` | The Worker refused a `computer` command. | Read the reason in the message. |
 | 5 | `conflict` | `git branch delete` or `worktree remove`: the deletion would lose commits or uncommitted changes. | Keep the work, or check it and pass `--force`. |
 | 5 | `conflict` | `file put` or `file get`: the destination exists. `worker exec`: the status file exists. `worktree preview` or `verify`: a checkout changed, or `--allow-transfer` is missing. `worktree overlap --fail-on conflict`: it could not test each merge. `worktree forget`: the run can still be active. | Choose another file, or decide what the message asks. |
 | 6 | `timeout`, `not_found`, `conflict`, or no error | A wait ended before its condition was true. With `not_found`, the tab closed, or somebody removed the message. With `conflict`, no reply matched the schema. | Look at the agent or the terminal. |
@@ -103,7 +104,7 @@ A command uses the first of these that exists:
 
 | Order | Source | Notes |
 |---|---|---|
-| 1 | `--hub <url>` | Also in a tab. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` with files or a manifest, and `artifact group create` refuse it there, and `admin` does not run in a tab. |
+| 1 | `--hub <url>` | Also in a tab. `browser`, `computer`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` with files or a manifest, and `artifact group create` refuse it there, and `admin` does not run in a tab. |
 | 2 | The tab | `LEAPMUX_CONTROL_SOCK` connects a command in a tab to its Worker. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | The saved Hub | You save it with `leapmux context use --hub <url>` or `leapmux auth use <url>`. |
@@ -144,6 +145,7 @@ A command that runs on one Worker uses the first of these:
 | `daemon worker deregister` | Removes the registration of the stopped Worker on this computer |
 | `daemon worker cross-worker-pins` | Lists and removes the keys of other Workers that this Worker saved |
 | `daemon worker browser` | Installs and checks the browser for browser tabs |
+| `daemon worker computer` | Installs and checks the program for [Computer tabs](/docs/workspace/computer-setup/), and turns Computer Use on or off |
 
 ### `status --json`
 
@@ -263,6 +265,8 @@ LeapMux keeps its files for your operating system account below five folders:
 | `<state>/<mode>/logs/` | The logs of the current start and the ten before it |
 | `<state>/<mode>/pending-registration.json` | A registration that is not complete, with private keys. LeapMux deletes it when the registration succeeds, or when the Hub refuses the registration. |
 | `<state>/<mode>/cross-worker-pins.json` | The keys of other Workers that this Worker trusts |
+| `<state>/worker-directories/` | Records of where the data directory of each Worker on this computer is. `leapmux daemon worker computer` finds the Workers with them. |
+| `<data>/hub.db.setup.lock`, `<data>/worker.db.setup.lock` | Empty files. With them, only one program at a time creates or updates the database. |
 | `<runtime>/…/hub.sock`, `endpoints.json` | The local socket of a running service and its addresses |
 
 When you select a data folder outside the data folder of your account, the state is in `<state>/instances/<id>/`. A script must read the state with `status --json` and not from these files.
@@ -283,6 +287,8 @@ In solo mode, LeapMux Desktop uses the files of the mode `solo`, but it writes [
 ### Downloads
 
 `<cache>/browser/chrome/` holds the browser for browser tabs, and `<cache>/ssh-binaries/` holds programs for SSH machines. You can delete both. LeapMux downloads them again.
+
+`<cache>/computer/` holds the program for Computer tabs. When you delete it, install it again with `leapmux daemon worker computer install`.
 
 For a backup, read [Upgrade, Back Up, and Remove](/docs/self-hosting/upgrade-backup-remove/).
 

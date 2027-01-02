@@ -239,6 +239,7 @@ export function buildWorktreeTabReview(
  * live-process busy confirmation on close. A viewer-only tab never owns a
  * worktree or a running process. The type checker refuses a new tab type
  * without an entry.
+ * A `COMPUTER` tab has no folder, so it owns no worktree. Its close still asks about a use.
  */
 const TAKES_PART_IN_CHECKOUT_CLOSE: Record<TabType, boolean> = {
   [TabType.UNSPECIFIED]: true,
@@ -257,6 +258,7 @@ const TAKES_PART_IN_CHECKOUT_CLOSE: Record<TabType, boolean> = {
   [TabType.PREVIOUS_ATTEMPT]: false,
   [TabType.OVERVIEW]: false,
   [TabType.SEARCH]: false,
+  [TabType.COMPUTER]: false,
 }
 
 /** A type that this app does not know, from a newer Hub, takes part. */
@@ -422,6 +424,7 @@ export async function commitTabTopology(
     tab.id,
     tabDisplayLabel(tab),
   ]))
+  const topologyAccount = closeState()?.userId
   const closeTargets = closedRecords.map(tab => ({
     tabId: tab.tabId,
     tabType: tab.tabType,
@@ -438,7 +441,6 @@ export async function commitTabTopology(
   const cmd = structure
     ? structure.buildCommand(topology, [])
     : buildCloseTabsCommand(topology)
-  const topologyAccount = closeState()?.userId
   for (const { tabId } of closedRecords) {
     const guard = deps.closeGuard?.(tabId)
     if (guard && (!await guard() || getLayoutBridge() !== bridge || closeState()?.userId !== topologyAccount))

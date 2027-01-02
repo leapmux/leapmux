@@ -3,7 +3,7 @@ title: "Abas de navegador"
 description: "Abra uma página da web interativa ao lado dos seus agentes, use-a ou veja um agente usá-la, pergunte sobre um elemento e faça login quando um agente precisar."
 type: docs
 weight: 10
-source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
+source_blob: 3309393a318b16b62bbccb1747304fd614d5d952
 ---
 
 Uma **aba de navegador** mostra uma página da web interativa ao lado dos seus agentes. Você e seus agentes compartilham a página: um lado a controla, e o outro acompanha. O navegador roda na máquina do seu agente, portanto `localhost` é essa máquina. O servidor de desenvolvimento de um agente abre sem um túnel, mesmo em uma máquina remota.
@@ -88,7 +88,7 @@ Um agente pode pedir que você realize uma etapa que ele não consegue realizar,
 ## Acompanhar, gravar e salvar {#watch-record-and-save}
 
 - **Activity** lista o que os agentes fizeram nesta aba. Essa lista não inclui as suas próprias ações.
-- **Record** grava a aba até que você clique nele novamente. Para reproduzir uma gravação, abra **Activity**. As gravações de uma máquina compartilham 500 MB. Quando o espaço acaba, o LeapMux exclui gravações antigas, começando pelas dos agentes.
+- **Record** grava a aba até que você clique nele novamente. Quando você redimensiona a página durante uma gravação, a gravação mantém o tamanho da primeira imagem dela, com faixas pretas. Para reproduzir uma gravação, abra **Activity**. As gravações de uma máquina compartilham 500 MB. Quando o espaço acaba, o LeapMux exclui gravações antigas, começando pelas dos agentes.
 - **Downloads** aparece depois que uma página baixa um arquivo. Escolha um arquivo para salvá-lo no seu dispositivo.
 - **More** (`⋯`) salva a página como um [artefato](/docs/workspace/artifacts/): uma captura de tela, um relatório com capturas de tela em três tamanhos ou um relatório de diagnóstico. O relatório de diagnóstico contém uma captura de tela, os erros do console, as solicitações e a atividade.
 
@@ -140,7 +140,7 @@ Quando você abre a aba novamente ou clica em **Start Again** nela, o LeapMux ca
 
 ## Se algo der errado {#if-something-goes-wrong}
 
-- **“This Worker cannot run a browser” (este Worker não pode rodar um navegador):** A aba mostra o motivo. Quando um único comando resolve o problema, a aba também mostra esse comando. Rode-o na máquina do navegador e clique em **Check Again**. Consulte [Navegador em um Worker](/docs/self-hosting/worker-browser/).
+- **“This Worker cannot run a browser” (este Worker não pode rodar um navegador):** A aba mostra o motivo. Quando um único comando resolve o problema, a aba também mostra esse comando. Clique em **Run in Terminal** para rodar o comando nesse Worker, ou clique em **Copy** para rodá-lo por conta própria. O terminal abre em uma janela flutuante ao lado da aba, e a aba repete a verificação automaticamente quando o comando termina. No celular, o terminal abre no mesmo tile e a aba repete a verificação quando você volta a ela. Consulte [Navegador em um Worker](/docs/self-hosting/worker-browser/).
 - **A imagem da página não muda mais:** Escolha **More** (`⋯`) → **Reload Session** para conectar a aba ao navegador novamente.
 - **A página teve uma falha inesperada:** O LeapMux abre a página novamente. Se ela falhar outra vez antes de carregar, abra uma nova página com **Pages** → **New Page**.
 - **“at most 16 browser tabs run at once on this Worker” (no máximo 16 abas de navegador rodam ao mesmo tempo neste Worker):** Feche as abas de navegador de que você não precisa. Uma aba cujo navegador foi encerrado também conta até que você a feche.

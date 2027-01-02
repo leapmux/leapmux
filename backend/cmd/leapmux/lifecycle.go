@@ -43,6 +43,7 @@ var lifecycleVerbs = []string{"start", "stop", "restart", "status", "logs", "ena
 // and browser install/check overrides. A test replaces them without mutating
 // package globals.
 type modeDependencies struct {
+	executable         func() (string, error)
 	controller         nativeControllerFactory
 	foreground         runInvocation
 	registrationFiles  func(*workerconfig.Config) workerRegistrationFiles
@@ -55,6 +56,7 @@ type modeDependencies struct {
 
 func defaultModeDependencies() modeDependencies {
 	return modeDependencies{
+		executable:        currentExecutable,
 		controller:        nativeController,
 		foreground:        runInvocation{Context: context.Background()},
 		registrationFiles: configuredWorkerRegistrationFiles,
@@ -156,6 +158,7 @@ func newModeCommand(mode string, deps modeDependencies) *cobra.Command {
 			newWorkerDeregisterCommand(deps),
 			newCrossWorkerPinsCommand(),
 			newWorkerBrowserCommand(deps),
+			newWorkerComputerCommand(deps),
 		)
 	}
 	return group
@@ -168,9 +171,20 @@ func newLifecycleCommand(mode, verb string, deps modeDependencies) *cobra.Comman
 
 func newLifecycleLeaf(use, short, mode, verb string, examples []cli.Example, deps modeDependencies) *cobra.Command {
 	var flags *lifecycleFlags
+	var help string
+	if mode != "hub" && (verb == "start" || verb == "enable") {
+		help = short + `.
+
+On macOS, the command offers Full Disk Access for the service and optional
+Computer Use. Press Enter while waiting to skip a permission. With --yes, over SSH, or without
+a terminal, the permission setup prints a hint without opening Settings.
+Use status to check permissions and daemon worker computer enable to
+turn on Computer Use after declining.`
+	}
 	return cli.NewLeaf(cli.Leaf{
 		Use:         use,
 		Short:       short,
+		Long:        help,
 		Mutates:     verb != "status" && verb != "logs",
 		Destructive: verb == "stop" || verb == "disable",
 		Examples:    examples,
@@ -203,9 +217,10 @@ type lifecycleActionResult struct {
 	URL     string                `json:"url,omitempty"`
 	Stopped *bool                 `json:"stopped,omitempty"`
 
-	readiness     string
-	nextSelection *instanceSelection
-	nextVerbs     []string
+	readiness        string
+	permissionNotice string
+	nextSelection    *instanceSelection
+	nextVerbs        []string
 }
 
 func (r lifecycleActionResult) RenderText(w io.Writer) error {
@@ -248,6 +263,11 @@ func (r lifecycleActionResult) RenderText(w io.Writer) error {
 			return err
 		}
 	}
+	if r.permissionNotice != "" {
+		if _, err := fmt.Fprintln(w, r.permissionNotice); err != nil {
+			return err
+		}
+	}
 	if r.nextSelection != nil && len(r.nextVerbs) > 0 {
 		printNextCommandsTo(w, *r.nextSelection, r.nextVerbs...)
 	}
@@ -279,16 +299,24 @@ func runLifecycleVerb(ctx context.Context, printer *cli.Printer, in io.Reader, l
 		in = os.Stdin
 	}
 	switch line.verb() {
-	case "start", "restart":
-		return executeNativeStart(ctx, printer, in, line, deps)
+	case "enable", "start", "restart":
+		run := executeNativeStart
+		if line.verb() == "enable" {
+			run = enableLifecycleService
+		}
+		res, err := run(ctx, printer, in, line, deps)
+		// Finish the operation and release the data and service locks before
+		// waiting for a person in System Settings.
+		if err == nil {
+			localServiceSetup(ctx, printer, in, line, deps, &res)
+		}
+		return res, err
 	case "stop":
 		return stopLifecycleInstance(ctx, printer, line, deps)
 	case "status":
 		return nil, executeModeStatus(ctx, printer, line, deps)
 	case "logs":
 		return nil, runLifecycleLogs(ctx, printer, line)
-	case "enable":
-		return enableLifecycleService(ctx, printer, in, line, deps)
 	case "disable":
 		return disableLifecycleService(ctx, printer, line, deps)
 	case "run":
@@ -808,6 +836,10 @@ func printStatusReport(w io.Writer, mode string, status lifecycle.Status, diagno
 	printStatusValue(w, "Exit code", status.Attempt.ExitCode)
 	printStatusValue(w, "Reason", status.Attempt.Error)
 	for _, d := range status.Diagnostics {
+		if d.Kind == "permissions" && !strings.Contains(d.Body, "\n") {
+			_, _ = fmt.Fprintf(w, "%s: %s\n", d.Title, d.Body)
+			continue
+		}
 		_, _ = fmt.Fprintf(w, "\n%s:\n%s\n", d.Title, d.Body)
 	}
 	if diagnosticExcerpt != "" {

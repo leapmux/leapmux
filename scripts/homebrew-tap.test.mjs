@@ -96,16 +96,18 @@ describe('renderDesktopCask', () => {
 describe('renderCliCask', () => {
   const base = 'https://github.com/leapmux/leapmux/releases/download/prerelease-#{version.csv.second}'
   /** The stanzas of one platform, as the cask states them at an indentation. */
-  const platform = (indent, name, requirement = []) => {
+  const platform = (indent, name, { requirement = [], companion = false } = {}) => {
     const directory = name.replace('.tar.gz', '').replace('0.0.1-dev', '#{version.csv.first}')
+    const cli = name.includes('darwin') ? 'LeapMux Service.app/Contents/MacOS/leapmux' : 'leapmux'
     return [
       `${indent}sha256 "${sha(name)}"`,
       '',
       `${indent}url "${base}/${directory}.tar.gz"`,
       '',
       ...requirement,
-      `${indent}binary "${directory}/leapmux"`,
-      `${indent}binary "${directory}/leapmux", target: "lmx"`,
+      `${indent}binary "${directory}/${cli}"`,
+      `${indent}binary "${directory}/${cli}", target: "lmx"`,
+      ...(companion ? [`${indent}binary "${directory}/leapmux-computer-use"`] : []),
     ]
   }
 
@@ -116,14 +118,14 @@ describe('renderCliCask', () => {
       '  version "0.0.1-dev,20261129-005600"',
       '',
       '  on_macos do',
-      ...platform('    ', 'leapmux_0.0.1-dev_darwin_arm64.tar.gz', ['    depends_on arch: :arm64', '']),
+      ...platform('    ', 'leapmux_0.0.1-dev_darwin_arm64.tar.gz', { requirement: ['    depends_on arch: :arm64', ''] }),
       '  end',
       '  on_linux do',
       '    on_arm do',
-      ...platform('      ', 'leapmux_0.0.1-dev_linux_arm64.tar.gz'),
+      ...platform('      ', 'leapmux_0.0.1-dev_linux_arm64.tar.gz', { companion: true }),
       '    end',
       '    on_intel do',
-      ...platform('      ', 'leapmux_0.0.1-dev_linux_amd64.tar.gz'),
+      ...platform('      ', 'leapmux_0.0.1-dev_linux_amd64.tar.gz', { companion: true }),
       '    end',
       '  end',
       '',
@@ -138,6 +140,7 @@ describe('renderCliCask', () => {
       '  conflicts_with cask: "leapmux"',
       '',
       '  caveats <<~EOS',
+      '    On macOS, LeapMux Service.app includes LeapMux Computer Use and stays in the Caskroom.',
       '    A LeapMux service that already runs keeps the version that started it.',
       '    After an upgrade, restart it:',
       '      leapmux down',
@@ -150,10 +153,22 @@ describe('renderCliCask', () => {
 
   it('states the directory of each archive in its binary stanzas, because a cask keeps that directory', () => {
     const cask = renderCliCask(describeRelease(STABLE))
-    for (const platformName of ['darwin_arm64', 'linux_arm64', 'linux_amd64']) {
+    expect(cask).toContain('binary "leapmux_#{version}_darwin_arm64/LeapMux Service.app/Contents/MacOS/leapmux"')
+    expect(cask).not.toContain('zap ')
+    for (const platformName of ['linux_arm64', 'linux_amd64']) {
       expect(cask).toContain(`binary "leapmux_#{version}_${platformName}/leapmux"\n`)
       expect(cask).toContain(`binary "leapmux_#{version}_${platformName}/leapmux", target: "lmx"\n`)
     }
+  })
+
+  // `brew install` fails for a `binary` stanza whose file the archive does not hold.
+  it('links the Linux executable and keeps the Mac helper inside its package', () => {
+    const cask = renderCliCask(describeRelease(STABLE))
+    expect(cask).not.toContain('app "LeapMux Computer Use.app"')
+    expect(cask.match(/binary "[^"]+\/leapmux-computer-use"/g)).toEqual([
+      'binary "leapmux_#{version}_linux_arm64/leapmux-computer-use"',
+      'binary "leapmux_#{version}_linux_amd64/leapmux-computer-use"',
+    ])
   })
 
   it('renders the stable cask with the plain version and the opposite conflict, and no Windows archive', () => {
@@ -189,7 +204,8 @@ describe('the version interpolations of a cask', () => {
       for (const role of ['cli-macos-arm64-tar', 'cli-linux-arm64-tar', 'cli-linux-amd64-tar']) {
         const asset = release.assets[role]
         expect(cli).toContain(`url "${asset.url}"\n`)
-        expect(cli).toContain(`binary "${asset.name.replace('.tar.gz', '')}/leapmux"\n`)
+        const binary = role === 'cli-macos-arm64-tar' ? 'LeapMux Service.app/Contents/MacOS/leapmux' : 'leapmux'
+        expect(cli).toContain(`binary "${asset.name.replace('.tar.gz', '')}/${binary}"\n`)
       }
       expect(cli).not.toContain('#{')
     }

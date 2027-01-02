@@ -13,6 +13,7 @@ import GitFork from 'lucide-solid/icons/git-fork'
 import Globe from 'lucide-solid/icons/globe'
 import Layers from 'lucide-solid/icons/layers'
 import Library from 'lucide-solid/icons/library'
+import Monitor from 'lucide-solid/icons/monitor'
 import Server from 'lucide-solid/icons/server'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import Sparkle from 'lucide-solid/icons/sparkle'
@@ -48,7 +49,8 @@ function mentionSection(item: CompletionItem): string {
     case 'tab':
     case 'agent':
     case 'terminal':
-    case 'browser': return 'Tabs & Agents'
+    case 'browser':
+    case 'computer': return 'Tabs & Agents'
     case 'workspace': return 'Workspaces'
     case 'worker': return 'Workers'
     case 'skill': return 'Skills'
@@ -112,6 +114,7 @@ function renderItemIcon(item: CompletionItem): JSX.Element {
       case 'agent': return Bot
       case 'terminal': return Terminal
       case 'browser': return Globe
+      case 'computer': return Monitor
       case 'tab': return AppWindow
       case 'worker': return Server
       case 'workspace': return Layers

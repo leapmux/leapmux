@@ -129,7 +129,7 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 	if row.State == creationPending || row.State == creationPublished {
 		var endClosing func()
 		if leapmuxv1.TabType(row.TabType) == leapmuxv1.TabType_TAB_TYPE_BROWSER {
-			browserUnlock := svc.lockBrowserTabForRetirement(newOwnedTabKey(leapmuxv1.TabType(row.TabType), row.TabID, row.UserID))
+			browserUnlock := svc.lockTabForRetirement(newOwnedTabKey(leapmuxv1.TabType(row.TabType), row.TabID, row.UserID))
 			err := svc.checkBrowserClose(c.ctx, caller, row.TabID)
 			if err != nil {
 				browserUnlock()
@@ -146,6 +146,21 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 				svc.browserTabs.cancelUses(owner, row.TabID, errBrowserClosing, nil)
 			}
 			browserUnlock()
+		}
+		if leapmuxv1.TabType(row.TabType) == leapmuxv1.TabType_TAB_TYPE_COMPUTER {
+			computerUnlock := svc.computerTabs.lock(row.TabID)
+			// This check comes before the Hub removes the tab, so a refusal leaves both in place.
+			if err := svc.checkComputerUser(caller, row.TabID); err != nil {
+				computerUnlock()
+				unlock()
+				sendComputerError(sender, err)
+				return true
+			}
+			endClosing = svc.computerTabs.beginClosing(row.TabID)
+			if owner, ok := userid.New(row.UserID); ok {
+				svc.computerTabs.cancelUses(owner, row.TabID, errComputerClosing, nil)
+			}
+			computerUnlock()
 		}
 		mode := cancelUnpublished
 		if row.State == creationPublished {
@@ -241,10 +256,19 @@ func (svc *Service) admitPendingCreationClose(owner userid.UserID, r *leapmuxv1.
 						browserUnlock := svc.browserTabs.lock(row.TabID)
 						defer browserUnlock()
 					}
+					if leapmuxv1.TabType(row.TabType) == leapmuxv1.TabType_TAB_TYPE_COMPUTER {
+						computerUnlock := svc.computerTabs.lock(row.TabID)
+						defer computerUnlock()
+					}
 					saved, err := setCreationCancel(c.ctx, svc.Queries, row, choice, mode, true)
 					if err == nil && leapmuxv1.TabType(row.TabType) == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 						if owner, ok := userid.New(row.UserID); ok {
 							svc.browserTabs.cancelUses(owner, row.TabID, errBrowserClosing, nil)
+						}
+					}
+					if err == nil && leapmuxv1.TabType(row.TabType) == leapmuxv1.TabType_TAB_TYPE_COMPUTER {
+						if owner, ok := userid.New(row.UserID); ok {
+							svc.computerTabs.cancelUses(owner, row.TabID, errComputerClosing, nil)
 						}
 					}
 					return saved, err

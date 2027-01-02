@@ -70,12 +70,14 @@ const SAMPLE_BUSY_WORK: LocalBusyWork = {
       totalCount: 2,
     },
   ],
+  computers: [],
   sideChats: [],
 }
 
 const EMPTY_BUSY_WORK: LocalBusyWork = {
   agents: [],
   terminals: [],
+  computers: [],
   sideChats: [],
 }
 
@@ -206,8 +208,8 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
         case 'inspect_local_busy_work':
           return Promise.resolve(harness.busyWork)
         case 'begin_switch_mode': {
-          const { agents, terminals, sideChats } = harness.busyWork
-          if (agents.length + terminals.length + sideChats.length === 0)
+          const { agents, terminals, sideChats, computers } = harness.busyWork
+          if (agents.length + terminals.length + sideChats.length + computers.length === 0)
             return Promise.resolve({ kind: 'proceed', switchId: 1 })
           return Promise.resolve({
             kind: 'confirm',
@@ -446,9 +448,29 @@ test.describe('desktop Solo stop confirmation', () => {
     await expect.poll(async () => (await readHarnessState(page)).switchModeCalls).toBe(1)
   })
 
+  test('warns on quit about running recordings and applications on a virtual desktop', async ({ page }) => {
+    await emitQuitConfirm(page, 104, {
+      ...EMPTY_BUSY_WORK,
+      computers: [
+        { tabId: 'physical', title: 'Workstation', recording: true, applications: false },
+        { tabId: 'virtual', title: 'Virtual 2', recording: false, applications: true },
+      ],
+    })
+    const dialog = page.getByTestId('local-stop-confirm-dialog')
+    await expect(dialog).toContainText('Quitting stops work in 2 tabs:')
+    await expect(dialog).toContainText('Workstation')
+    await expect(dialog).toContainText('The recording stops.')
+    await expect(dialog).toContainText('Virtual 2')
+    await expect(dialog).toContainText('unsaved work is lost')
+    await expect(dialog).not.toContainText('deletes')
+    await dialog.getByTestId('local-stop-confirm-cancel').click()
+    await expect(dialog).not.toBeVisible()
+  })
+
   test('asks before a quit and before Switch Mode when only a side chat still answers', async ({ page }) => {
     const sideChatWork: LocalBusyWork = {
       ...EMPTY_BUSY_WORK,
+      computers: [],
       sideChats: [
         { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
       ],

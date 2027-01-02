@@ -7,6 +7,7 @@ import { libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
 import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { levelKey } from '~/components/memory/levelKeys'
 import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
+import { isTabMentionKind } from '~/lib/mentions/mentionUri'
 
 export interface ShellMentionActivationDeps {
   findLiveTab: (tabId: string) => Tab | undefined
@@ -27,7 +28,7 @@ export interface ShellMentionActivationDeps {
 export function createShellMentionActivator(deps: ShellMentionActivationDeps): (req: MentionActivationRequest) => void {
   return (req) => {
     const { mention, localLinks } = req
-    if (mention.kind === 'agent' || mention.kind === 'terminal' || mention.kind === 'browser' || mention.kind === 'tab') {
+    if (isTabMentionKind(mention.kind)) {
       const tab = deps.findLiveTab(mention.id)
       if (tab) {
         ignoreRepeatsUntilRelease({ key: 'Enter' })

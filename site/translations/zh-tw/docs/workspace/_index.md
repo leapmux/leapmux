@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 7b860b0935abef01dfdcb373b625870e8ab96eb3
+source_blob: 2af699aabf8631fec682350ddb3e8489902a3afe
 ---
 
 一個工作空間包含一項工作的所有分頁：您的代理程式、終端機、檔案與網頁。本區段的頁面說明您每天工作時使用的視窗。
@@ -23,6 +23,8 @@ source_blob: 7b860b0935abef01dfdcb373b625870e8ab96eb3
   {{< card link="/docs/workspace/files-and-diffs/" title="檔案與差異" icon="folder" subtitle="瀏覽檔案、檢視差異，並在給代理程式的訊息中引用特定行。" >}}
   {{< card link="/docs/workspace/terminals/" title="終端機" icon="terminal" subtitle="在分頁中，或在分頁上方的面板中開啟 shell。" >}}
   {{< card link="/docs/workspace/browser/" title="瀏覽器分頁" icon="globe-alt" subtitle="與代理程式一起使用實際運作的網頁。" >}}
+  {{< card link="/docs/workspace/computer/" title="電腦分頁" icon="desktop-computer" subtitle="與代理程式輪流控制您的桌面。" >}}
+  {{< card link="/docs/workspace/computer-setup/" title="設定 Computer Use" icon="cog" subtitle="準備機器，並啟用或停用 Computer Use。" >}}
   {{< card link="/docs/workspace/artifacts/" title="Artifact" icon="chart-bar" subtitle="檢視、引用並保留代理程式的報告與示意圖。" >}}
   {{< card link="/docs/workspace/artifact-groups/" title="Artifact 群組" icon="photograph" subtitle="依序瀏覽相關的螢幕擷取畫面與報告，並發布資料夾。" >}}
   {{< card link="/docs/workspace/search/" title="搜尋" icon="search" subtitle="搜尋聊天、程式碼、artifact、共享記憶、審查評論與自動化，或在任何分頁中尋找文字。" >}}

@@ -3,7 +3,7 @@ title: "在另一台機器上執行命令"
 description: "在另一台機器上執行程式並取得輸出與結束代碼、與該機器互相複製檔案，以及使用只能透過 SSH 連線的機器。"
 type: docs
 weight: 4
-source_blob: 1093a92ce2ee59ca7da3a9cdcaecdebb64326148
+source_blob: 9ded74e9a036227c91f47bb690b9e73f801eca9f
 ---
 
 您可以從單一 shell 在每台機器上執行程式。本頁的命令不需要開放連接埠，也不需要登入另一台機器，因為這些命令使用與應用程式相同的加密連線。為您執行代理程式的機器稱為 Worker。
@@ -69,6 +69,7 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 - 一次複製最多可以包含 2 GiB 以及 100,000 個檔案與資料夾。兩台機器都需要可用空間來存放暫時的副本。
 - LeapMux 不會複製符號連結。如果資料夾包含符號連結，命令就會失敗。
 - 使用 `-` 取代本機路徑，即可從標準輸入讀取，或寫入標準輸出。
+- 若複製時間超過幾秒，會在標準錯誤輸出進度。傳入 `-q` 即可隱藏。
 
 若要複製原始碼，使用 `git push` 與 `git fetch` 通常比較簡單。
 

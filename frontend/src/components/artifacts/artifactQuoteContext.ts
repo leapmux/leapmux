@@ -5,7 +5,7 @@ import type {
 } from '~/components/common/selectionComment'
 import { create } from '@bufbuild/protobuf'
 import { ReviewCommentAnchorSchema } from '~/generated/proto/leapmux/v1/git_pb'
-import { extractQuoteContextFromRanges } from '~/lib/quoteUtils'
+import { extractQuoteContextFromRanges, isArtifactOriginKind } from '~/lib/quoteUtils'
 import { isShadowRoot } from '~/lib/shadowDomSelection'
 
 function nearestContext(node: Node, attr: 'data-artifact-revision' | 'data-artifact-element'): Element | undefined {
@@ -62,8 +62,8 @@ export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): R
   const artifactId = scope.getAttribute('data-artifact-id') ?? undefined
   const rawOriginKind = scope.getAttribute('data-artifact-origin-kind')
   const rawOriginUrl = scope.getAttribute('data-artifact-origin-url')
-  const originKind = rawOriginKind === 'browser'
-    ? 'browser' as const
+  const originKind = isArtifactOriginKind(rawOriginKind)
+    ? rawOriginKind
     : undefined
   const originUrl = originKind === 'browser' && rawOriginUrl
     ? rawOriginUrl

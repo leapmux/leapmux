@@ -109,10 +109,13 @@ jobs:
         run: bash scripts/diagnose-linuxdeploy.sh
 
       - name: Package CLI server tarball
+        # A Worker starts leapmux-computer-use from the directory of its own program. The
+        # archive for macOS does not hold it: macOS gives its permissions to an app, and
+        # LeapMux Desktop holds that app.
         run: |
           DIR="leapmux_${VERSION}_linux_${{ matrix.arch }}"
           mkdir -p "dist/${DIR}"
-          cp leapmux LICENSE.md NOTICE.md "dist/${DIR}/"
+          cp leapmux leapmux-computer-use LICENSE.md NOTICE.md "dist/${DIR}/"
           ln -sf leapmux "dist/${DIR}/lmx"
           tar -czf "${DIR}.tar.gz" -C dist "${DIR}"
 
@@ -129,6 +132,8 @@ jobs:
 
   macos:
     runs-on: macos-26
+    env:
+      LEAPMUX_REQUIRE_MACOS_CATALOG: 'true'
     timeout-minutes: ${{ inputs.timeout_minutes || 360 }}
     permissions:
       contents: read
@@ -192,18 +197,16 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Upload unsigned CLI binary
-        # The macos-cli-sign job re-signs this with Developer ID, notarizes
-        # it, and assembles the final tarball with LICENSE/NOTICE bundled
-        # alongside. Name does NOT start with `desktop-` so prerelease/
-        # release downloads (pattern: desktop-*) skip this intermediate.
-        # actions/upload-artifact@v7 preserves the executable bit on Unix,
-        # but the signing job re-asserts `chmod 0755` before tarring just
-        # in case.
+      # Keep modes and the complete app together across the two jobs.
+      - name: Pack the CLI and its helper
+        run: |
+          tar -cf macos-cli-unsigned.tar -C "LeapMux Desktop.app/Contents/Helpers" "LeapMux Service.app"
+
+      - name: Upload unsigned CLI and helper
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-cli-unsigned
-          path: leapmux
+          path: macos-cli-unsigned.tar
           if-no-files-found: error
           retention-days: 1
 
@@ -213,6 +216,8 @@ jobs:
     runs-on: macos-26
     environment: apple-signing
     timeout-minutes: ${{ inputs.timeout_minutes || 120 }}
+    outputs:
+      helper: ${{ steps.identity.outputs.helper }}
     permissions:
       contents: read
     steps:
@@ -285,6 +290,10 @@ jobs:
           APPLE_API_KEY_ISSUER_ID: ${{ secrets.APPLE_API_KEY_ISSUER_ID }}
         run: task sign-and-notarize-darwin-app
 
+      - name: Read the signed helper identity
+        id: identity
+        run: bash scripts/macos-helper-identity.sh "LeapMux Desktop.app/Contents/Helpers/LeapMux Service.app/Contents/Helpers/LeapMux Computer Use.app"
+
       - name: Upload signed DMG
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -306,6 +315,8 @@ jobs:
     runs-on: macos-26
     environment: apple-signing
     timeout-minutes: ${{ inputs.timeout_minutes || 60 }}
+    outputs:
+      helper: ${{ steps.identity.outputs.helper }}
     permissions:
       contents: read
     steps:
@@ -345,11 +356,8 @@ jobs:
           name: macos-cli-unsigned
           path: .
 
-      - name: Restore executable permission on the CLI binary
-        # actions/upload-artifact@v7 preserves Unix mode bits, but
-        # re-assert 0755 here so a future regression in upload/download
-        # behavior could not silently produce a non-executable tarball.
-        run: chmod 0755 leapmux
+      - name: Extract the CLI and its helper
+        run: tar -xf macos-cli-unsigned.tar
 
       - name: Sign and notarize CLI
         env:
@@ -357,6 +365,10 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_KEY_ISSUER_ID: ${{ secrets.APPLE_API_KEY_ISSUER_ID }}
         run: task sign-and-notarize-darwin-cli
+
+      - name: Read the signed helper identity
+        id: identity
+        run: bash scripts/macos-helper-identity.sh dist/leapmux_*_darwin_*/"LeapMux Service.app/Contents/Helpers/LeapMux Computer Use.app"
 
       - name: Upload signed CLI tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -369,6 +381,18 @@ jobs:
       - name: Cleanup
         if: always()
         run: bash scripts/cleanup-apple-signing.sh
+
+  compare-macos-helpers:
+    needs: [macos-app-sign, macos-cli-sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout_minutes || 60 }}
+    permissions: {}
+    steps:
+      - name: Require one identifier and signing certificate across both packages
+        env:
+          DESKTOP: ${{ needs.macos-app-sign.outputs.helper }}
+          CLI: ${{ needs.macos-cli-sign.outputs.helper }}
+        run: test -n "$DESKTOP" && test "$DESKTOP" = "$CLI"
 
   windows:
     # The same image that ci.yaml's windows job tests on. The compiled caches
@@ -429,7 +453,7 @@ jobs:
         run: |
           $dir = "leapmux_${env:VERSION}_windows_amd64"
           New-Item -ItemType Directory -Path "dist/$dir" -Force | Out-Null
-          Copy-Item leapmux.exe,LICENSE.md,NOTICE.md "dist/$dir"
+          Copy-Item leapmux.exe,leapmux-computer-use.exe,LICENSE.md,NOTICE.md "dist/$dir"
           Compress-Archive -Path "dist/$dir" -DestinationPath "${dir}.zip" -Force
 
       - name: Upload release artifacts

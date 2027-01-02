@@ -5,6 +5,7 @@ import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { createMemo, createSignal, For, onMount, Show } from 'solid-js'
 import { userClient } from '~/api/clients'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { CommandSnippet } from '~/components/common/CommandSnippet'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusLine } from '~/components/common/StatusLine'
@@ -268,12 +269,9 @@ export const AccountConnectedApps: Component = () => {
         </Show>
         <Show when={!loading() && !loadFailed() && tokens().length === 0}>
           <p class={styles.credentialListEmpty}>
-            No connected apps. Run
-            {' '}
-            <code>leapmux auth login</code>
-            {' '}
-            to connect the command-line tool, or authorize an app from its own sign-in screen.
+            No connected apps. Run this command in your own terminal to connect the command-line tool, or authorize an app from its own sign-in screen.
           </p>
+          <CommandSnippet command="leapmux auth login" testId="account-cli-login" />
         </Show>
         {/*
           Keyed by object identity, which the grouping below PRESERVES for a

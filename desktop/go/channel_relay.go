@@ -23,13 +23,13 @@ const (
 	relayDialTimeout = 10 * time.Second
 )
 
-// relayDrainTimeout bounds closeChannelRelay/closeUserEventsRelay's wait for the
-// read loop to exit. The loop's in-flight emit can block on a full shell pipe;
+// relayDrainTimeout limits how long a close of a relay waits for the read loop to
+// exit. The loop's in-flight emit can block on a full shell pipe;
 // bounding the wait prevents a permanently stalled peer from deadlocking every
 // lifecycle operation behind lifecycleMu. It is a var so tests can shorten it.
 var relayDrainTimeout time.Duration = 5 * time.Second
 
-// wsRelay is the shared lifecycle core of the channel and userevents relays: a
+// wsRelay is the shared lifecycle core of the control, media and userevents relays: a
 // single WebSocket bound to a lifetime context, a done channel closed when the
 // read loop exits, and a bounded shutdown that does not wedge lifecycleMu when
 // the peer stops draining the shell pipe. Subtypes embed it and supply their
@@ -73,6 +73,18 @@ func (r *wsRelay) adoptChannelOwner(relayID uint64) (bool, error) {
 	}
 	r.owner = relayID
 	return true, nil
+}
+
+// rejectOlderOpen returns an error when a newer open already owns the relay. The
+// relay IDs increase in the order in which the frontend sends the opens. A relay
+// that each open replaces checks this before the dial, because a late open must
+// not close the relay of its successor, and again at install, because the
+// successor can land during the dial.
+func (r *wsRelay) rejectOlderOpen(relayID uint64, label string) error {
+	if r.ownerNow() <= relayID {
+		return nil
+	}
+	return fmt.Errorf("%s superseded by a newer open", label)
 }
 
 // newWSRelay records the owner and lifetime before either read loop starts.
@@ -172,9 +184,9 @@ type relayOpenSpec struct {
 	commit func(connection *desktopConnection, ws *websocket.Conn, ctx context.Context, cancel context.CancelFunc)
 }
 
-// openRelay is the shared open sequence of the channel and userevents relays.
+// openRelay is the shared open sequence of the control, media and userevents relays.
 // The scaffolding it owns is exactly the part whose invariants are easy to fix
-// in one relay and silently miss in the other:
+// in one relay and silently miss in the others:
 //
 //   - the write lock is RELEASED across the dial: holding lifecycleMu across
 //     websocket.Dial would block every SidecarInfo/ProxyHTTP (read lock) for
@@ -258,18 +270,15 @@ func (a *App) openRelay(requestCtx context.Context, spec relayOpenSpec) error {
 	return nil
 }
 
-// dialChannelRelay opens the channel WebSocket. A package var (mirroring
-// dialUserEvents) so tests can hold a dial open and drive the adopt-vs-supersede
-// fence deterministically -- the concurrent-open window is otherwise a race no
-// test could pin down.
-var dialChannelRelay = func(ctx context.Context, proxy *HubProxy) (*websocket.Conn, error) {
-	wsURL := channelwire.HTTPToWS(proxy.baseURL) + contracts.WSRouteChannel
+// dialChannelRelayAt opens a channel relay WebSocket at route/subprotocol.
+func dialChannelRelayAt(ctx context.Context, proxy *HubProxy, route, subprotocol, label string) (*websocket.Conn, error) {
+	wsURL := channelwire.HTTPToWS(proxy.baseURL) + route
 	// Fail closed on a missing WS client (see HubProxy.requireWSClient): a nil
 	// wsClient makes websocket.Dial fall back to http.DefaultClient, which
 	// carries neither the cookie jar nor pinRedirectsToOrigin and would let a
 	// hub-side off-origin 3xx on /ws/channel lead the CORS-free desktop process
 	// off-origin.
-	if err := proxy.requireWSClient("channel relay"); err != nil {
+	if err := proxy.requireWSClient(label); err != nil {
 		return nil, err
 	}
 	client := *proxy.wsClient
@@ -277,64 +286,200 @@ var dialChannelRelay = func(ctx context.Context, proxy *HubProxy) (*websocket.Co
 		client.Jar = proxy.jar.requestJar(proxy.base)
 	}
 	opts := &websocket.DialOptions{
-		Subprotocols: []string{contracts.WSSubprotocolChannelRelay},
+		Subprotocols: []string{subprotocol},
 		HTTPClient:   &client,
 	}
 	ws, _, err := websocket.Dial(ctx, wsURL, opts)
 	if err != nil {
-		return nil, fmt.Errorf("connect to channel relay: %w", err)
+		return nil, fmt.Errorf("connect to %s: %w", label, err)
 	}
 	ws.SetReadLimit(channelwire.WSReadLimit)
 	return ws, nil
+}
+
+// dialChannelRelay opens the channel WebSocket. A package var (mirroring
+// dialUserEvents) so tests can hold a dial open and drive the adopt-vs-supersede
+// fence deterministically -- the concurrent-open window is otherwise a race no
+// test could pin down.
+var dialChannelRelay = func(ctx context.Context, proxy *HubProxy) (*websocket.Conn, error) {
+	return dialChannelRelayAt(ctx, proxy, contracts.WSRouteChannel, contracts.WSSubprotocolChannelRelay, "channel relay")
+}
+
+// dialMediaRelay opens the dedicated media channel WebSocket.
+var dialMediaRelay = func(ctx context.Context, proxy *HubProxy) (*websocket.Conn, error) {
+	return dialChannelRelayAt(ctx, proxy, contracts.WSRouteChannelMedia, contracts.WSSubprotocolChannelMediaRelay, "media relay")
 }
 
 // ChannelRelay bridges WebSocket channel relay traffic between the sidecar
 // and the Tauri shell.
 type ChannelRelay struct {
 	wsRelay
-	mu sync.Mutex
+	mu   sync.Mutex
+	kind *relayKind
+}
+
+// relayKind holds what differs between the control relay and the media relay.
+type relayKind struct {
+	// label identifies the relay in errors and logs.
+	label string
+	// slot returns the field of the connection that holds the relay.
+	slot func(*desktopConnection) **ChannelRelay
+	dial func(context.Context, *HubProxy) (*websocket.Conn, error)
+	// takeOver decides what an open does with the relay that the slot holds. It
+	// has the results of relayOpenSpec.policy.
+	takeOver     func(live *ChannelRelay, relayID uint64) (handled bool, err error)
+	messageEvent func(data []byte, channelID string) *desktoppb.Event
+	closeEvent   func(code uint32, reason string, wasClean bool) *desktoppb.Event
+}
+
+// controlRelayKind describes the relay for /ws/channel.
+//
+// An open adopts a live control relay. The sidecar persists across dev refreshes,
+// so the frontend's reconnect attempt would otherwise tear down the hub-side
+// binding and trigger a cleanup race that wipes channels the freshly-loaded page
+// is about to use.
+var controlRelayKind = &relayKind{
+	label: "channel relay",
+	slot:  func(c *desktopConnection) **ChannelRelay { return &c.relay },
+	dial: func(ctx context.Context, proxy *HubProxy) (*websocket.Conn, error) {
+		return dialChannelRelay(ctx, proxy)
+	},
+	takeOver: (*ChannelRelay).adoptOwner,
+	messageEvent: func(data []byte, channelID string) *desktoppb.Event {
+		return &desktoppb.Event{
+			Payload: &desktoppb.Event_ChannelMessage{
+				ChannelMessage: &desktoppb.ChannelMessageEvent{Data: data, ChannelId: channelID},
+			},
+		}
+	},
+	closeEvent: func(code uint32, reason string, wasClean bool) *desktoppb.Event {
+		return &desktoppb.Event{
+			Payload: &desktoppb.Event_ChannelClose{
+				ChannelClose: &desktoppb.ChannelCloseEvent{Code: code, Reason: reason, WasClean: wasClean},
+			},
+		}
+	},
+}
+
+// mediaRelayKind describes the relay for /ws/channel-media.
+//
+// An open replaces a live media relay. A media channel carries a stream that runs
+// until its socket closes, and a reloaded page cannot close the streams of the
+// page before it. Closing the old socket makes the Hub close those channels, so
+// the Worker ends their capture and an active Private Entry.
+var mediaRelayKind = &relayKind{
+	label: "media relay",
+	slot:  func(c *desktopConnection) **ChannelRelay { return &c.mediaRelay },
+	dial:  func(ctx context.Context, proxy *HubProxy) (*websocket.Conn, error) { return dialMediaRelay(ctx, proxy) },
+	takeOver: func(live *ChannelRelay, relayID uint64) (bool, error) {
+		return false, live.rejectOlderOpen(relayID, live.kind.label)
+	},
+	messageEvent: func(data []byte, channelID string) *desktoppb.Event {
+		return &desktoppb.Event{
+			Payload: &desktoppb.Event_MediaMessage{
+				MediaMessage: &desktoppb.MediaMessageEvent{Data: data, ChannelId: channelID},
+			},
+		}
+	},
+	closeEvent: func(code uint32, reason string, wasClean bool) *desktoppb.Event {
+		return &desktoppb.Event{
+			Payload: &desktoppb.Event_MediaClose{
+				MediaClose: &desktoppb.MediaCloseEvent{Code: code, Reason: reason, WasClean: wasClean},
+			},
+		}
+	},
+}
+
+// installed returns the relay of this kind on connection, or nil.
+func (k *relayKind) installed(connection *desktopConnection) *wsRelay {
+	if relay := *k.slot(connection); relay != nil {
+		return &relay.wsRelay
+	}
+	return nil
+}
+
+// detachFrom detaches the relay of this kind (cancel + force-close its socket) and
+// clears its slot, returning the done channel for the caller to drainRelay AFTER
+// releasing lifecycleMu (nil if no relay was installed). It is the internal teardown
+// used by the open paths (replacing a relay) and by connection teardown; the
+// ownership fence lives in the exported CloseChannelRelay and CloseMediaRelay, which
+// are the only entries a frontend wrapper can reach.
+//
+// It takes the connection explicitly, because a teardown that has already claimed it
+// out of the App (see beginDisconnect) can no longer reach it through a.connection.
+//
+// Caller holds a.lifecycleMu for writing.
+func (k *relayKind) detachFrom(connection *desktopConnection) <-chan struct{} {
+	if connection == nil {
+		return nil
+	}
+	slot := k.slot(connection)
+	if *slot == nil {
+		return nil
+	}
+	done := (*slot).detach()
+	// Ownership is dropped with the relay it named: the id lives on the relay itself,
+	// so a close from that owner cannot reach a LATER relay -- the exact confusion the
+	// id exists to prevent.
+	*slot = nil
+	return done
+}
+
+// detachRelays detaches every relay of connection without draining. Each teardown
+// of a connection calls it, so none can omit a relay.
+//
+// Caller holds a.lifecycleMu for writing.
+func detachRelays(connection *desktopConnection) {
+	_ = controlRelayKind.detachFrom(connection)
+	_ = mediaRelayKind.detachFrom(connection)
+	_ = closeUserEventsRelayOn(connection)
 }
 
 // OpenChannelRelay establishes (or adopts) the channel relay for relayID, the
 // frontend wrapper making the request. See wsRelay.owner for why the id travels
 // with the request.
 func (a *App) OpenChannelRelay(requestCtx context.Context, relayID uint64) error {
-	// Reuse an existing healthy relay -- both before the dial and again at
-	// install, where a concurrent open may have beaten us to it. The sidecar
-	// persists across dev refreshes, so the frontend's reconnect attempt would
-	// otherwise tear down the hub-side binding and trigger a cleanup race that
-	// wipes channels the freshly-loaded page is about to use.
-	//
-	// Adopting it makes this caller the owner ONLY when this open is at least as
-	// new as the relay's current owner: a stale open (an earlier wrapper whose
-	// request the sidecar ran late) must abandon itself rather than stealing
-	// ownership back -- the same fence OpenUserEventsRelay's rejectIfSuperseded
-	// applies. Without it a slow open from wrapper 1 re-stamps owner=1 after
-	// wrapper 2 already committed, and wrapper 1's later Close then tears the
-	// relay down out from under the active wrapper 2.
-	adoptLiveRelay := func(connection *desktopConnection) (handled bool, err error) {
-		if connection.relay == nil {
-			return false, nil
-		}
-		return connection.relay.adoptOwner(relayID)
-	}
+	return a.openRelayOfKind(requestCtx, controlRelayKind, relayID)
+}
+
+// OpenMediaRelay establishes the media relay for relayID and closes the media relay
+// of any earlier wrapper. See mediaRelayKind for the reason.
+func (a *App) OpenMediaRelay(requestCtx context.Context, relayID uint64) error {
+	return a.openRelayOfKind(requestCtx, mediaRelayKind, relayID)
+}
+
+func (a *App) openRelayOfKind(requestCtx context.Context, kind *relayKind, relayID uint64) error {
 	return a.openRelay(requestCtx, relayOpenSpec{
-		policy:     adoptLiveRelay,
-		closePrior: func() { _ = a.closeChannelRelay() }, // detach without draining under the lock
-		dial:       dialChannelRelay,
+		policy: func(connection *desktopConnection) (handled bool, err error) {
+			live := *kind.slot(connection)
+			if live == nil {
+				return false, nil
+			}
+			return kind.takeOver(live, relayID)
+		},
+		closePrior: func() { _ = kind.detachFrom(a.connection) }, // detach without draining under the lock
+		dial:       kind.dial,
 		commit: func(connection *desktopConnection, ws *websocket.Conn, ctx context.Context, cancel context.CancelFunc) {
 			relay := &ChannelRelay{
 				wsRelay: newWSRelay(ws, ctx, cancel, relayID),
+				kind:    kind,
 			}
 			// Read the current owner on each emit because another wrapper can
 			// adopt this relay while the reader runs.
 			relay.emit = a.emitForOwner(&relay.wsRelay)
-			connection.relay = relay
+			*kind.slot(connection) = relay
 			go relay.runReadLoop()
 		},
 	})
 }
 
+// adoptOwner makes relayID the owner of a live relay ONLY when that open is at least
+// as new as the present owner: a stale open (an earlier wrapper whose request the
+// sidecar ran late) must abandon itself rather than stealing ownership back. Without
+// it a slow open from wrapper 1 re-stamps owner=1 after wrapper 2 already committed,
+// and wrapper 1's later Close then tears the relay down out from under the active
+// wrapper 2. openRelay asks both before the dial and again at install, where a
+// concurrent open may have beaten this one.
 func (r *ChannelRelay) adoptOwner(relayID uint64) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -342,6 +487,14 @@ func (r *ChannelRelay) adoptOwner(relayID uint64) (bool, error) {
 }
 
 func (a *App) SendChannelMessage(requestCtx context.Context, relayID uint64, data []byte) error {
+	return a.sendRelayMessage(requestCtx, controlRelayKind, relayID, data)
+}
+
+func (a *App) SendMediaMessage(requestCtx context.Context, relayID uint64, data []byte) error {
+	return a.sendRelayMessage(requestCtx, mediaRelayKind, relayID, data)
+}
+
+func (a *App) sendRelayMessage(requestCtx context.Context, kind *relayKind, relayID uint64, data []byte) error {
 	done, err := a.beginOperation()
 	if err != nil {
 		return err
@@ -352,11 +505,14 @@ func (a *App) SendChannelMessage(requestCtx context.Context, relayID uint64, dat
 		return err
 	}
 	connection := a.connection
-	if connection == nil || connection.relay == nil {
-		unlock()
-		return fmt.Errorf("channel relay not open")
+	var relay *ChannelRelay
+	if connection != nil {
+		relay = *kind.slot(connection)
 	}
-	relay := connection.relay
+	if relay == nil {
+		unlock()
+		return fmt.Errorf("%s not open", kind.label)
+	}
 	unlock()
 
 	// Gate entry on the request context, then write under the relay's LIFETIME
@@ -374,17 +530,17 @@ func (a *App) SendChannelMessage(requestCtx context.Context, relayID uint64, dat
 	relay.mu.Lock()
 	defer relay.mu.Unlock()
 	if relay.ownerNow() != relayID {
-		return fmt.Errorf("channel relay owner changed")
+		return fmt.Errorf("%s owner changed", kind.label)
 	}
 	if err := relay.ctx.Err(); err != nil {
-		return fmt.Errorf("channel relay closed: %w", err)
+		return fmt.Errorf("%s closed: %w", kind.label, err)
 	}
 	if err := relay.ws.Write(relay.ctx, websocket.MessageBinary, data); err != nil {
-		// A write failure is terminal for a WebSocket, and coder/websocket does NOT
+		// A write failure ends a WebSocket, and coder/websocket does NOT
 		// force-close the conn on a data-frame write error. Close the socket so the
-		// parked read loop unblocks into its emit path and delivers channel relay close to
+		// parked read loop unblocks into its emit path and delivers the relay close to
 		// the frontend, which re-resolves. Otherwise a half-open connection (writes
-		// error while the read stays blocked with no inbound frame to fail on) leaves
+		// fail while the read stays blocked with no inbound frame to fail on) leaves
 		// the relay at readyState OPEN with every later send -- including a fresh
 		// channel's Noise handshake -- failing silently until a manual reload. The
 		// E2EE channel tears down on the same signal (tunnel.Channel.sendInnerContext).
@@ -408,21 +564,25 @@ func (a *App) SendChannelMessage(requestCtx context.Context, relayID uint64, dat
 // every send failing. Ignoring a stale close makes the outcome independent of how
 // the sidecar happens to schedule the two requests.
 func (a *App) CloseChannelRelay(relayID uint64) error {
-	return a.closeRelayIfOwner(relayID, func(c *desktopConnection) *wsRelay {
-		if c.relay == nil {
-			return nil
-		}
-		return &c.relay.wsRelay
-	}, a.closeChannelRelay)
+	return a.closeRelayOfKind(controlRelayKind, relayID)
 }
 
-// closeRelayIfOwner is the shared body of CloseChannelRelay and
+// CloseMediaRelay tears down the dedicated media relay IF relayID still owns it.
+func (a *App) CloseMediaRelay(relayID uint64) error {
+	return a.closeRelayOfKind(mediaRelayKind, relayID)
+}
+
+func (a *App) closeRelayOfKind(kind *relayKind, relayID uint64) error {
+	return a.closeRelayIfOwner(relayID, kind.installed, func() <-chan struct{} { return kind.detachFrom(a.connection) })
+}
+
+// closeRelayIfOwner is the shared body of CloseChannelRelay, CloseMediaRelay and
 // CloseUserEventsRelay: begin an operation, detach the relay under lifecycleMu
 // only while relayID still owns it, then drain OUTSIDE the write lock -- the
 // detach (cancel + force-close) is fast and safe under the lock, but the read
 // loop's wedged emit can take up to relayDrainTimeout to unblock, and waiting
 // for it under lifecycleMu would freeze every SidecarInfo/ProxyHTTP/
-// SendChannelMessage reader for that window. The open path already routes both
+// SendChannelMessage reader for that window. The open path already routes all
 // relays through one dial-and-install core (openRelay); this is the close
 // side's counterpart, so the ownership fence and the drain-off-the-lock rule
 // land once. getRelay picks the relay slot this close names (nil when none is
@@ -445,34 +605,6 @@ func (a *App) closeRelayIfOwner(relayID uint64, getRelay func(*desktopConnection
 	return nil
 }
 
-// closeChannelRelay detaches the current relay (cancel + force-close its socket) and
-// clears the connection slot, returning the done channel for the caller to drainRelay
-// AFTER releasing lifecycleMu (nil if no relay was installed). It is the internal
-// teardown used by the open paths (replacing a dead relay) and by connection
-// teardown; the ownership fence lives in the exported CloseChannelRelay, which is the
-// only entry a frontend wrapper can reach.
-func (a *App) closeChannelRelay() <-chan struct{} {
-	// Caller holds a.lifecycleMu for writing.
-	return closeChannelRelayOn(a.connection)
-}
-
-// closeChannelRelayOn is closeChannelRelay against an EXPLICIT connection, for
-// the teardown that has already claimed it out of the App (see beginDisconnect)
-// and so can no longer reach it through a.connection.
-//
-// Caller holds a.lifecycleMu for writing.
-func closeChannelRelayOn(connection *desktopConnection) <-chan struct{} {
-	if connection == nil || connection.relay == nil {
-		return nil
-	}
-	done := connection.relay.detach()
-	// Ownership is dropped with the relay it named: the id lives on the relay itself,
-	// so a close from that owner cannot reach a LATER relay -- the exact confusion the
-	// id exists to prevent.
-	connection.relay = nil
-	return done
-}
-
 func (r *ChannelRelay) runReadLoop() { r.run(r.readLoop) }
 
 func (r *ChannelRelay) readLoop() {
@@ -483,20 +615,10 @@ func (r *ChannelRelay) readLoop() {
 			if r.ctx.Err() != nil {
 				return
 			}
-			slog.Debug("channel relay read error", "error", err)
+			slog.Debug(r.kind.label+" read error", "error", err)
 			// emitClose cancels before emitting; see wsRelay.emitClose for why the
-			// order matters (a concurrent adoptLiveRelay gates on ctx.Err()==nil).
-			r.emitClose(err, func(code uint32, reason string, wasClean bool) *desktoppb.Event {
-				return &desktoppb.Event{
-					Payload: &desktoppb.Event_ChannelClose{
-						ChannelClose: &desktoppb.ChannelCloseEvent{
-							Code:     code,
-							Reason:   reason,
-							WasClean: wasClean,
-						},
-					},
-				}
-			})
+			// order matters (a concurrent adoptOwner gates on ctx.Err()==nil).
+			r.emitClose(err, r.kind.closeEvent)
 			return
 		}
 
@@ -505,13 +627,6 @@ func (r *ChannelRelay) readLoop() {
 		// whose id cannot be read goes with an empty id, which the shell treats
 		// as a frame of no channel.
 		channelID, _ := channelwire.PeekChannelID(data)
-		r.emit(&desktoppb.Event{
-			Payload: &desktoppb.Event_ChannelMessage{
-				ChannelMessage: &desktoppb.ChannelMessageEvent{
-					Data:      data,
-					ChannelId: channelID,
-				},
-			},
-		})
+		r.emit(r.kind.messageEvent(data, channelID))
 	}
 }

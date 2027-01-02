@@ -206,7 +206,8 @@ test.describe('Branch context menu', () => {
 
       setProfilePath(refreshedBin)
       const refresh = page.getByRole('button', { name: 'Refresh Agents and Models' })
-      // The launcher starts Codex to list its skills, so only the starts from here on belong to the refresh.
+      // The draft starts its own provider to list the skills. Only the refresh starts the other ones.
+      expect(startedCommands().filter(command => command !== 'codex')).toEqual([])
       writeFileSync(starts, '')
       await refresh.click()
       await expect(refresh).toBeEnabled()

@@ -3,7 +3,7 @@ title: "CLIリファレンス"
 description: "すべてのleapmuxコマンドに共通する内容を調べられます。短縮名、グローバルフラグ、終了コード、Hubを見つける方法、環境変数、使用するファイルを掲載しています。"
 type: docs
 weight: 1
-source_blob: c866f9552bb6e39473be29937264d08038cdebae
+source_blob: eb06dcf7f41f56d0bc77cb9f7e49a2f67bee67e5
 ---
 
 このページには、すべての`leapmux`コマンドに共通する内容を掲載しています。個々のコマンドの引数とフラグについては、「[コマンドリファレンス](/docs/reference/commands/)」を参照してください。コマンドの使い方を学ぶには、「[コマンドラインを使う](/docs/cli/cli-guide/)」から始めてください。
@@ -14,7 +14,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 
 | グループ | コマンド | リファレンス |
 |---|---|---|
-| Daily Work | `tree`、`digest`、`search`、`show`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [ワークスペースとタブ](/docs/reference/commands/workspaces-and-tabs/)、[検索](/docs/reference/commands/search/)、[エージェント](/docs/reference/commands/agents/)、[アーティファクト](/docs/reference/commands/artifacts/)、[ターミナル](/docs/reference/commands/terminals/)、[ブラウザー](/docs/reference/commands/browser/)、[イベント](/docs/reference/commands/workers-and-events/)、[使用量](/docs/reference/commands/usage/)、[共有メモリとロール](/docs/reference/commands/memory/)、[オートメーション](/docs/reference/commands/automations/) |
+| Daily Work | `tree`, `digest`、`search`、`show`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`computer`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [ワークスペースとタブ](/docs/reference/commands/workspaces-and-tabs/)、[検索](/docs/reference/commands/search/)、[エージェント](/docs/reference/commands/agents/)、[アーティファクト](/docs/reference/commands/artifacts/)、[ターミナル](/docs/reference/commands/terminals/)、[ブラウザー](/docs/reference/commands/browser/)、[コンピューター](/docs/reference/commands/computer/)、[イベント](/docs/reference/commands/workers-and-events/)、[使用量](/docs/reference/commands/usage/)、[共有メモリとロール](/docs/reference/commands/memory/)、[オートメーション](/docs/reference/commands/automations/) |
 | Files & Git | `file`、`git`、`worktree` | [Gitとファイル](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [レイアウトとウィンドウ](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [認証とセッション](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[開発者ツール](/docs/reference/commands/devtools/) |
@@ -53,7 +53,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 | 短縮名 | コマンド |
 |---|---|
 | `lmx` | `leapmux` |
-| `ag`、`term`、`br` | `agent`、`terminal`、`browser` |
+| `ag`、`term`、`br`、`cu` | `agent`、`terminal`、`browser`、`computer` |
 | `ws`、`wt`、`wk`、`win` | `workspace`、`worktree`、`worker`、`window` |
 | `ev`、`notif`、`tun`、`ctx` | `events`、`notification`、`tunnel`、`context` |
 | `pref`、`prefs`、`skills` | `settings`、`settings`、`skill` |
@@ -83,6 +83,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 | 5 | `self_target_refused`、`tab_busy_refused` | 実行すると、コマンド自身のタブを閉じるか、実行中の作業を停止することになります。 | 待つか、メッセージに示されたフラグを指定してください。 |
 | 5 | `agent_waiting` | エージェントが回答を待っているため、メッセージは送信されませんでした。 | `leapmux agent requests`を実行してください。 |
 | 5 | `browser_refused` | Workerが`browser`コマンドを拒否しました。 | メッセージで理由を確認してください。 |
+| 5 | `computer_refused` | Workerが`computer`コマンドを拒否しました。 | メッセージで理由を確認してください。 |
 | 5 | `conflict` | `git branch delete`または`worktree remove`: 削除すると、コミットまたは未コミットの変更が失われます。 | 作業内容を残すか、内容を確認してから`--force`を指定してください。 |
 | 5 | `conflict` | `file put`または`file get`: コピー先がすでに存在します。`worker exec`: ステータスファイルがすでに存在します。`worktree preview`または`verify`: チェックアウトが変更されたか、`--allow-transfer`が指定されていません。`worktree overlap --fail-on conflict`: 一部のマージをテストできませんでした。`worktree forget`: 実行がまだ続いている可能性があります。 | 別のファイルを選択するか、メッセージで求められている判断をしてください。 |
 | 6 | `timeout`、`not_found`、`conflict`、またはエラーなし | 条件が満たされる前に、待機が終了しました。`not_found`の場合は、タブが閉じられたか、誰かがメッセージを削除しました。`conflict`の場合は、スキーマに一致する返信がありませんでした。 | エージェントまたはターミナルを確認してください。 |
@@ -104,7 +105,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 
 | 順序 | 指定元 | 備考 |
 |---|---|---|
-| 1 | `--hub <url>` | タブの中でも使用できます。ただし、タブの中では`browser`、`artifact publish`、`artifact revise`、`artifact group publish`、ファイルまたはマニフェストを指定した`artifact group revise`、`artifact group create`はこのフラグを受け付けず、`admin`は動作しません。 |
+| 1 | `--hub <url>` | タブの中でも使用できます。ただし、タブの中では`browser`、`computer`、`artifact publish`、`artifact revise`、`artifact group publish`、ファイルまたはマニフェストを指定した`artifact group revise`、`artifact group create`はこのフラグを受け付けず、`admin`は動作しません。 |
 | 2 | タブ | `LEAPMUX_CONTROL_SOCK`が、タブの中のコマンドをそのWorkerに接続します。 |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | 保存済みのHub | `leapmux context use --hub <url>`または`leapmux auth use <url>`で保存します。 |
@@ -145,6 +146,7 @@ source_blob: c866f9552bb6e39473be29937264d08038cdebae
 | `daemon worker deregister` | このコンピューターにある、停止中のWorkerの登録を削除します。 |
 | `daemon worker cross-worker-pins` | このWorkerが保存した、ほかのWorkerの鍵の一覧表示と削除を行います。 |
 | `daemon worker browser` | ブラウザータブ用のブラウザーのインストールと確認を行います。 |
+| `daemon worker computer` | [コンピュータータブ](/docs/workspace/computer-setup/)用のプログラムのインストールと確認、Computer Useのオンとオフの切り替えを行います。 |
 
 ### `status --json` {#status---json}
 
@@ -264,6 +266,8 @@ LeapMuxは、OSアカウントごとに、自身のファイルを次の5つの�
 | `<state>/<mode>/logs/` | 現在の起動分と、その前の10回の起動分のログ |
 | `<state>/<mode>/pending-registration.json` | 完了していない登録の情報。秘密鍵が含まれます。登録が成功するか、Hubが登録を拒否すると、LeapMuxが削除します。 |
 | `<state>/<mode>/cross-worker-pins.json` | このWorkerが信頼する、ほかのWorkerの鍵 |
+| `<state>/worker-directories/` | このコンピューターにある各Workerのデータディレクトリの場所の記録。`leapmux daemon worker computer`は、この記録を使ってWorkerを見つけます。 |
+| `<data>/hub.db.setup.lock`、`<data>/worker.db.setup.lock` | 空のファイル。このファイルによって、データベースを作成または更新するプログラムは、一度に1つだけになります。 |
 | `<runtime>/…/hub.sock`、`endpoints.json` | 動作中のサービスのローカルソケットとそのアドレス |
 
 アカウントのデータフォルダーの外にあるデータフォルダーを選択した場合、状態は`<state>/instances/<id>/`に保存されます。スクリプトでは、これらのファイルから状態を読み取らず、必ず`status --json`で読み取ってください。
@@ -284,6 +288,8 @@ Soloモードでは、LeapMux Desktopは`solo`モードのファイルを使用�
 ### ダウンロードされるファイル {#downloads}
 
 `<cache>/browser/chrome/`にはブラウザータブ用のブラウザーが、`<cache>/ssh-binaries/`にはSSH接続先のマシン用のプログラムが保存されます。どちらも削除できます。LeapMuxがもう一度ダウンロードします。
+
+`<cache>/computer/`にはコンピュータータブ用のプログラムが保存されます。削除した場合は、`leapmux daemon worker computer install`でもう一度インストールしてください。
 
 バックアップについては、「[アップグレード、バックアップ、削除](/docs/self-hosting/upgrade-backup-remove/)」を参照してください。
 

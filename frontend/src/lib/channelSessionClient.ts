@@ -1,6 +1,7 @@
 import type {
   ChannelDelivery,
   HandshakeBegunEvent,
+  MediaStreamKind,
   RequestDoneEvent,
   SessionCommand,
   SessionEvent,
@@ -268,6 +269,29 @@ export class ChannelSessionClient {
   release(channelId: string, correlationId: number): void {
     if (this.live !== null)
       this.post(this.live, { type: 'release', channelId, correlationId }, [])
+  }
+
+  /** Register a media stream correlation ID and transfer its MessagePort to MediaDecoderWorker. */
+  registerMediaStream(channelId: string, correlationId: number, kind: MediaStreamKind, streamEpoch: number, port: MessagePort): void {
+    const worker = this.live
+    if (worker === null) {
+      port.close()
+      throw notRunningError()
+    }
+    this.post(worker, {
+      type: 'registerMediaStream',
+      channelId,
+      correlationId,
+      kind,
+      streamEpoch,
+      port,
+    }, [port])
+  }
+
+  /** Unregister a media stream correlation ID and fence its decoder port. */
+  unregisterMediaStream(channelId: string, correlationId: number): void {
+    if (this.live !== null)
+      this.post(this.live, { type: 'unregisterMediaStream', channelId, correlationId }, [])
   }
 
   /** Rekey every session whose rekey is due, as after a wake from sleep. */

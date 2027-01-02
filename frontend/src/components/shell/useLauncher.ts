@@ -82,6 +82,7 @@ export const launchModeChoices = {
   agent: { key: 'agent', label: 'Agent' },
   terminal: { key: 'terminal', label: 'Terminal' },
   browser: { key: 'browser', label: 'Browser' },
+  computer: { key: 'computer', label: 'Computer' },
   file: { key: 'file', label: 'File' },
 } as const
 
@@ -90,7 +91,7 @@ export function launcherModes(origin: Pick<DraftSeed, 'forkId' | 'parentTabId'>)
     return [launchModeChoices.agent] as const
   return origin.parentTabId
     ? [launchModeChoices.agent, launchModeChoices.terminal, launchModeChoices.file] as const
-    : [launchModeChoices.agent, launchModeChoices.terminal, launchModeChoices.browser] as const
+    : [launchModeChoices.agent, launchModeChoices.terminal, launchModeChoices.browser, launchModeChoices.computer] as const
 }
 
 interface FileLaunchTarget {
@@ -120,6 +121,7 @@ interface LauncherOptions {
   selectTab: (tab: Tab) => void
   openChildFile: (target: FileLaunchTarget) => void
   browser: (draft: DraftTab, origin: TabCreationOrigin) => Promise<boolean>
+  computer: (draft: DraftTab, origin: TabCreationOrigin) => Promise<boolean>
   /**
    * Auto-create a workspace (and wait for its first projected tile) when
    * launching from the no-workspace welcome screen.
@@ -538,7 +540,7 @@ export function useLauncher(opts: LauncherOptions) {
         ? opts.activeWorkspace() === d.workspaceId && layout.focusedTileId() === drafts.effectiveTileId(d)
         : !opts.activeWorkspace()),
       isPinReady: (id: string) => opts.pins.ready(id),
-      isFolderPending: () => !!d.workspaceId && view.forWorkspace(d.workspaceId).some(tab =>
+      isFolderPending: () => !!d.workspaceId && 'workingDir' in form && view.forWorkspace(d.workspaceId).some(tab =>
         tab.workerId === form.workerId && tab.workingDir === form.workingDir
         && !isTabReadyForGitStatus(tab, agentTabToInfo(tab))),
       edit: (patch, user) => {
@@ -806,7 +808,7 @@ export function useLauncher(opts: LauncherOptions) {
         drafts.edit(d.id, { error: issue }, false)
         return false
       }
-      if (mode !== 'browser' && !input)
+      if (mode !== 'browser' && mode !== 'computer' && !input)
         return false
       if (background) {
         drafts.edit(d.id, { error: '' }, false)
@@ -913,6 +915,8 @@ export function useLauncher(opts: LauncherOptions) {
       })
       if (mode === 'browser')
         return opts.browser(d, origin)
+      if (mode === 'computer')
+        return opts.computer(d, origin)
       if (mode === 'terminal') {
         const result = opts.creation.openTerminal({
           ...input as TerminalCreationSubmission,

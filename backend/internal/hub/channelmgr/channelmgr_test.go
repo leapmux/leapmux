@@ -1925,6 +1925,37 @@ func TestUseAuthorizedChannel_SteadyStateRejectPreservesConnID(t *testing.T) {
 	assert.Equal(t, "conn1", got.ConnID, "steady-state reject must not clear the binding")
 }
 
+// A class that is neither CONTROL nor MEDIA is a defect of the caller. The channel then
+// reaches no connection, instead of one that serves another class.
+func TestAnUnknownChannelClassMatchesNoControlConnection(t *testing.T) {
+	t.Parallel()
+	const control = leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL
+	for _, unknown := range []leapmuxv1.ChannelClass{leapmuxv1.ChannelClass_CHANNEL_CLASS_UNSPECIFIED, 99} {
+		t.Run(unknown.String(), func(t *testing.T) {
+			t.Parallel()
+			bind := func(channelClass, connClass leapmuxv1.ChannelClass) (*Manager, bool) {
+				m := New(0)
+				m.BindUserForClass("user", "conn", connClass, noopSender, nil)
+				require.True(t, m.RegisterForWorkerConnWithClass("channel", "worker", 1, 0, channelClass, "user", AuthInfo{}, nil))
+				_, bound, err := m.UseAuthorizedChannel("channel", "conn", nil, nil)
+				require.NoError(t, err)
+				return m, bound
+			}
+
+			_, bound := bind(unknown, control)
+			assert.False(t, bound, "a channel of an unknown class")
+			_, bound = bind(control, unknown)
+			assert.False(t, bound, "a connection of an unknown class")
+
+			m, bound := bind(control, control)
+			require.True(t, bound)
+			relayed, _, err := m.RelayWorkerMessageForClass(&leapmuxv1.ChannelMessage{ChannelId: "channel"}, "worker", unknown, 0)
+			require.NoError(t, err)
+			assert.False(t, relayed, "a Worker message of an unknown class")
+		})
+	}
+}
+
 // TestUseAuthorizedChannel_RefuseBindWhenTargetConnGone verifies that binding
 // refuses a target connID that has already been unbound rather than attaching
 // a dead ConnID to a surviving unbound channel.

@@ -6,6 +6,7 @@ import type { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/prot
 import type { TabStatusView } from '~/lib/tabStatus'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ComputerSessionMode } from '~/generated/proto/leapmux/v1/computer_pb'
 
 /**
  * Module note: tab types live here so the store, op emitters, helpers,
@@ -85,6 +86,13 @@ export function isValidAgentProvider(value: unknown): value is AgentProvider {
     && typeof AgentProvider[value] === 'string'
 }
 
+/** A session mode that a Computer tab can open with. */
+export type ComputerSessionModeChoice = Exclude<ComputerSessionMode, ComputerSessionMode.UNSPECIFIED>
+
+export function isComputerSessionModeChoice(value: unknown): value is ComputerSessionModeChoice {
+  return value === ComputerSessionMode.PHYSICAL || value === ComputerSessionMode.VIRTUAL
+}
+
 export type TabAttentionKind = 'input' | 'error' | 'exit' | 'completed' | 'activity'
 
 export interface TabAttentionEvent {
@@ -103,10 +111,9 @@ export interface TabAttentionEvent {
 
 /**
  * Fields every tab carries regardless of kind. The
- * AGENT/TERMINAL/FILE/IMAGE/BROWSER variants extend BaseTab with their own
- * kind-specific fields and narrow `type` to a literal so consumers can
- * `switch (tab.type)` or use the `isAgentTab` / `isTerminalTab` / `isFileTab`
- * / `isImageTab` / `isBrowserTab` guards below.
+ * variant of each kind extends BaseTab with its own kind-specific fields and
+ * narrows `type` to a literal so consumers can `switch (tab.type)` or use the
+ * guards below, such as `isAgentTab`.
  */
 export interface BaseTab {
   id: string
@@ -406,10 +413,27 @@ export interface BrowserTab extends BaseTab {
 }
 
 /**
+ * COMPUTER tab. One interactive desktop session managed by a Worker's
+ * `leapmux-computer-use` companion. Live video, audio, and control state stream
+ * via `WatchComputer` on `CHANNEL_CLASS_MEDIA`.
+ */
+export interface ComputerTab extends BaseTab {
+  type: TabType.COMPUTER
+  /** Physical or virtual session mode. */
+  mode?: ComputerSessionMode | undefined
+  /** Preferred initial display id, or empty for the primary display. */
+  displayId?: string | undefined
+  /** The agent or terminal tab that opened this tab; empty when a user opened it. */
+  ownerTabId?: string | undefined
+  /** The agent bound to this tab; empty when none is bound. */
+  boundAgentId?: string | undefined
+}
+
+/**
  * Discriminated union of every tab kind. Narrow with `switch (tab.type)`
  * or the per-kind guards below.
  */
-export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactGroupTab | ArtifactsTab | BrowserTab | UsageTab | SideChatsTab | UtilityTab
+export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactGroupTab | ArtifactsTab | BrowserTab | ComputerTab | UsageTab | SideChatsTab | UtilityTab
 
 export function isAgentTab(t: Tab): t is AgentTab {
   return t.type === TabType.AGENT
@@ -442,6 +466,10 @@ export function isBrowserTab(t: Tab): t is BrowserTab {
   return t.type === TabType.BROWSER
 }
 
+export function isComputerTab(t: Tab): t is ComputerTab {
+  return t.type === TabType.COMPUTER
+}
+
 export function isUsageTab(t: Tab): t is UsageTab {
   return t.type === TabType.USAGE
 }
@@ -471,11 +499,10 @@ export function isArtifactViewerTab(t: Tab): t is ArtifactTab | ArtifactGroupTab
  * The Worker registers, replays and revokes the payload for each of these tabs.
  *
  * Two user-facing rules follow from the same property. Such a tab has no
- * server-side name to rename, because its title comes from the payload. And it
- * owns no process, so a close stops nothing: a FILE or IMAGE close drops a
- * viewer, and a BROWSER close ends a browser session that holds no work of a
- * process -- which is why `LastTabCloseDialog` reads `willStop` from this
- * predicate.
+ * server-side name to rename, because its title comes from the payload. And its
+ * close stops no agent and no shell: a FILE or IMAGE close drops a viewer, and a
+ * BROWSER or COMPUTER close ends a session that a user can open again -- which is
+ * why `LastTabCloseDialog` reads `willStop` from this predicate.
  *
  * File closes call Worker CloseTab, which can also remove a worktree; image closes
  * release the payload without touching any worktree.
@@ -483,7 +510,7 @@ export function isArtifactViewerTab(t: Tab): t is ArtifactTab | ArtifactGroupTab
  * releases its saved reference. The UI blocks tab closes in archived workspaces.
  */
 export function isPayloadBackedTabType(type: TabType): boolean {
-  return type === TabType.FILE || type === TabType.IMAGE || isArtifactViewerTabType(type) || type === TabType.BROWSER || isMultiWorkerTabType(type) || isUtilityTabType(type)
+  return type === TabType.FILE || type === TabType.IMAGE || isArtifactViewerTabType(type) || type === TabType.BROWSER || type === TabType.COMPUTER || isMultiWorkerTabType(type) || isUtilityTabType(type)
 }
 
 export interface AgentRestartAction {

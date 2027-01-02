@@ -4,7 +4,7 @@ description: "LeapMux Hub 與 Worker 的所有設定鍵、旗標與環境變數�
 type: docs
 weight: 14
 llms_full: false
-source_blob: d510095b6b923295e4e4063c699d8128710789a1
+source_blob: c829045244fe8a781921801c3a42c64c51cfb353
 ---
 
 本頁列出 LeapMux Hub 與 Worker 的所有選項，以及各選項的預設值與限制。若要了解在何處設定選項以及哪個值優先，請參閱[設定](/docs/self-hosting/configuration/)。
@@ -106,7 +106,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | --- | --- | --- | --- |
 | `timeouts` | `api_seconds` | `10` | 範圍為 `1` 至 `86400`。單一 API 請求的最長時間。 |
 | `timeouts` | `agent_startup_seconds` | `300` | 範圍為 `1` 至 `86400`。代理程式啟動的最長時間。 |
-| `limits` | `max_connections_per_user` | `32` | `0` 表示沒有限制，否則至少為 `4`。 |
+| `limits` | `max_connections_per_user` | `32` | `0` 表示沒有限制，否則至少為 `4`。Hub 會分開計算視訊連線，上限相同。 |
 | `limits` | `max_workers_per_user` | `64` | `0` 表示沒有限制。 |
 | `max_message_size_bytes` | | `16777216`（16 MiB） | 範圍為 `65511` 至 `67108864`（64 MiB）。重新啟動後生效。 |
 | `queue_budget` | `relay_bytes` | `0` | `0` 表示自動決定，或設為 4 MiB 至 8 GiB。重新啟動後生效。 |
@@ -119,19 +119,21 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 ### 慢速連線的記憶體 {#memory-for-slow-connections}
 
-用戶端讀取資料的速度較慢時，Hub 會將資料保留在記憶體中。`queue_budget` 設定會為每一種連線分配各自的記憶體額度，避免某一種連線阻礙另一種連線。值為 `0` 時，額度是 Hub 可用記憶體的一定比例：
+用戶端讀取資料的速度較慢時，Hub 會將資料保留在記憶體中。每一種連線都有各自的記憶體額度，避免某一種連線阻礙另一種連線。`queue_budget` 設定可以變更其中三項額度。欄位的值為 `0` 時，其額度是 Hub 可用記憶體的一定比例：
 
 | 欄位 | 連線 | 值為 `0` 時的比例 | 記憶體已滿時 |
 | --- | --- | --- | --- |
-| `relay_bytes` | 網頁應用程式與桌面應用程式 | 12.5% | Hub 會關閉待傳送資料最多的加密連線。用戶端會重新建立該加密連線。 |
+| `relay_bytes` | 網頁應用程式與桌面應用程式 | 9.375% | Hub 會關閉待傳送資料最多的加密連線。用戶端會重新建立該加密連線。 |
 | `worker_bytes` | Worker | 6.25% | Hub 會關閉待傳送資料最多的加密連線。用戶端會重新建立該加密連線。 |
 | `userevents_bytes` | 工作空間與分頁的即時更新 | 6.25% | Hub 會關閉無法接收更新的連線。用戶端會重新連線，並取得完整狀態。 |
+| 無欄位 | 瀏覽器分頁與電腦分頁的視訊，傳送至網頁應用程式與桌面應用程式 | 3.125%，且至少為 32 MiB | Hub 會關閉待傳送資料最多的加密連線。用戶端會重新建立該加密連線。 |
+| 無欄位 | 此視訊的要求，傳送至 Worker | 一律為 4 MiB | Hub 會關閉待傳送資料最多的加密連線。用戶端會重新建立該加密連線。 |
 
-每個比例對應的額度最多為 8 GiB。計算可用記憶體時，Hub 會優先採用變數 `GOMEMLIMIT`，其次是所在容器的限制，最後才是機器的記憶體。每次啟動時，Hub 都會將這些額度寫入記錄檔。
+這些額度合計約為記憶體的 25%。如果記憶體小於 1 GiB，所佔比例會更高，因為每一種連線都需要最低額度。只有在資料等待傳送時，Hub 才會使用這些記憶體。每個比例對應的額度最多為 8 GiB。計算可用記憶體時，Hub 會優先採用變數 `GOMEMLIMIT`，其次是所在容器的限制，最後才是機器的記憶體。每次啟動時，Hub 都會將這些額度寫入記錄檔。
 
 只有在 [Hub 的記錄檔](/docs/self-hosting/services/#check-status-and-logs)顯示有必要時，才變更這些值：
 
-- **有許多行包含 `"reason":"pool_pressure"`：**\ 以現有的記憶體而言，連線數過多。如果訊息以 `channel relay` 開頭，請提高 `relay_bytes`。如果訊息以 `worker connect stream` 開頭，請提高 `worker_bytes`。
+- **有許多行包含 `"reason":"pool_pressure"`：**\ 以現有的記憶體而言，連線數過多。`endpoint` 欄位會說明是哪一種連線。如果是 `"endpoint":"channel"`，請提高 `relay_bytes`。如果是 `"endpoint":"worker"`，請提高 `worker_bytes`。沒有設定可以變更 `channel-media` 與 `worker-media` 的額度。對於 `channel-media`，請為 Hub 提供超過 1 GiB 的記憶體。`worker-media` 的額度一律為 4 MiB。
 - **有許多行包含 `userevents: shared queue memory is full` 或 `"limit":"bytes"`：**\ 即時更新可用的記憶體過少。請提高 `userevents_bytes`。
 - **有許多行包含 `"reason":"over_budget"` 或 `"limit":"frames"`：**\ 用戶端讀取資料的速度，比資料送達的速度慢，例如終端機輸出大型檔案時。增加記憶體只能暫時改善。
 

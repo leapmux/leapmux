@@ -3,7 +3,7 @@ title: "浏览器标签页"
 description: "在智能体旁边打开实时网页，自己操作或观看智能体操作，针对页面上的元素提问，并在智能体需要时登录。"
 type: docs
 weight: 10
-source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
+source_blob: 3309393a318b16b62bbccb1747304fd614d5d952
 ---
 
 **浏览器标签页**在智能体旁边显示实时网页。您和智能体共用该页面：一方控制，另一方观看。浏览器在智能体所在的机器上运行，因此 `localhost` 指的就是那台机器。即使在远程机器上，也无需隧道即可打开智能体的开发服务器。
@@ -88,7 +88,7 @@ source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
 ## 观看、录制与保存 {#watch-record-and-save}
 
 - **Activity** 列出智能体在此标签页中执行的操作，但不会列出您自己的操作。
-- **Record** 会录制标签页，直到您再次点击该按钮。打开 **Activity** 可以播放录制内容。同一台机器上的录制内容共用 500 MB 空间。空间用尽时，LeapMux 会删除旧的录制内容，并先删除智能体的录制内容。
+- **Record** 会录制标签页，直到您再次点击该按钮。如果您在录制期间调整页面大小，录制内容会保持第一个画面的尺寸，并显示黑边。打开 **Activity** 可以播放录制内容。同一台机器上的录制内容共用 500 MB 空间。空间用尽时，LeapMux 会删除旧的录制内容，并先删除智能体的录制内容。
 - **Downloads** 在页面下载文件后出现。选择文件即可将其保存到您的设备。
 - **More**（`⋯`）可以将页面保存为 [artifact](/docs/workspace/artifacts/)：屏幕截图、包含三种尺寸屏幕截图的报告，或诊断报告。诊断报告包含屏幕截图、控制台错误、请求和活动记录。
 
@@ -140,7 +140,7 @@ source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
-- **“This Worker cannot run a browser”（此 Worker 无法运行浏览器）：**\ 标签页会显示原因。如果一条命令即可解决问题，标签页也会显示该命令。在运行浏览器的机器上运行该命令，然后点击 **Check Again**。请参阅 [Worker 上的浏览器支持](/docs/self-hosting/worker-browser/)。
+- **“This Worker cannot run a browser”（此 Worker 无法运行浏览器）：**\ 标签页会显示原因。如果一条命令即可解决问题，标签页也会显示该命令。点击 **Run in Terminal** 即可在该 Worker 上运行命令，也可以点击 **Copy** 复制命令后自行运行。终端会在标签页旁的浮动窗口中打开，命令完成后，标签页会自动重新检查。在手机上，终端会在同一 tile 中打开，返回该标签页时会重新检查。请参阅 [Worker 上的浏览器支持](/docs/self-hosting/worker-browser/)。
 - **页面画面不再变化：**\ 选择 **More**（`⋯`）→ **Reload Session**，将标签页重新连接到浏览器。
 - **页面崩溃：**\ LeapMux 会重新打开页面。如果页面在加载完成之前再次崩溃，请通过 **Pages** → **New Page** 打开新页面。
 - **“at most 16 browser tabs run at once on this Worker”（此 Worker 最多同时运行 16 个浏览器标签页）：**\ 关闭不需要的浏览器标签页。浏览器已停止的标签页也会计入数量，直到您将其关闭。

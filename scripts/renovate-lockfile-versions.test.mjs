@@ -328,10 +328,13 @@ describe('readLockedVersions', () => {
 })
 
 describe('DEPENDENCY_LOCKFILES', () => {
-  it('lists every tracked lockfile once, and each one exists', () => {
-    expect(new Set(DEPENDENCY_LOCKFILES.map(entry => entry.path)).size).toBe(DEPENDENCY_LOCKFILES.length)
-    for (const { path } of DEPENDENCY_LOCKFILES)
-      expect(readFileSync(resolve(root, path), 'utf8').length, path).toBeGreaterThan(0)
+  it('lists every lockfile that Git tracks once', () => {
+    const names = Object.values(ECOSYSTEMS).map(entry => entry.lockfile)
+    const result = spawnSync('git', ['ls-files', '-z', '--', ...names.map(name => `:(glob)**/${name}`)], { cwd: root, encoding: 'utf8' })
+    expect(result.status, result.stderr).toBe(0)
+    const tracked = result.stdout.split('\0').filter(Boolean)
+    expect(tracked.length).toBeGreaterThan(0)
+    expect(DEPENDENCY_LOCKFILES.map(entry => entry.path).toSorted()).toEqual(tracked.toSorted())
   })
   it('lists the lockfile of every manifest that the Renovate managers read, with its kind and ecosystem', () => {
     // A manager key without a lockfile here, such as a new manager, fails this test.
@@ -373,6 +376,8 @@ describe('dependencyLockfile', () => {
       ['.github/renovate/package.json', '.github/renovate/bun.lock'],
       ['desktop/rust/Cargo.toml', 'desktop/rust/Cargo.lock'],
       ['desktop/rust/Cargo.lock', 'desktop/rust/Cargo.lock'],
+      ['computer/rust/Cargo.toml', 'computer/rust/Cargo.lock'],
+      ['computer/rust/Cargo.lock', 'computer/rust/Cargo.lock'],
       ['backend/go.mod', 'backend/go.mod'],
     ])
       expect(dependencyLockfile(path)?.path, path).toBe(lockfile)

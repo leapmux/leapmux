@@ -215,6 +215,8 @@ describe('AccountConnectedApps', () => {
     mockList.mockResolvedValue({ tokens: [] })
     render(() => <AccountConnectedApps />)
     expect(await screen.findByText(/No connected apps/)).toBeInTheDocument()
+    expect(screen.getByTestId('account-cli-login-copy')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Run in Terminal' })).toBeNull()
   })
 
   // The verb the whole panel exists for. It takes EVERY machine the app runs

@@ -135,15 +135,15 @@ func TestWindowPresentsTheFirstStaticFrame(t *testing.T) {
 	defer v.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	next := func(wait context.Context) *leapmuxv1.BrowserFrame {
+	next := func(wait context.Context) *leapmuxv1.BrowserMediaFrame {
 		t.Helper()
 		select {
 		case frame := <-v.Frames():
 			require.NotNil(t, frame)
-			size, err := jpeg.DecodeConfig(bytes.NewReader(frame.GetJpeg()))
+			size, err := jpeg.DecodeConfig(bytes.NewReader(frameData(frame)))
 			require.NoError(t, err)
 			require.Greater(t, size.Width, 16, "the viewer gets a full-size frame")
-			v.Ack(frame.GetSeq())
+			v.Ack(FrameSeq(frame))
 			return frame
 		case <-wait.Done():
 			t.Fatal("the minimized static page produced no frame")
@@ -159,8 +159,8 @@ func TestWindowPresentsTheFirstStaticFrame(t *testing.T) {
 	}}, ActionOptions{})
 	require.NoError(t, err)
 	for {
-		if frame := next(ctx); !bytes.Equal(frame.GetJpeg(), first.GetJpeg()) {
-			assert.Greater(t, frame.GetSeq(), first.GetSeq())
+		if frame := next(ctx); !bytes.Equal(frameData(frame), frameData(first)) {
+			assert.Greater(t, FrameSeq(frame), FrameSeq(first))
 			break
 		}
 	}

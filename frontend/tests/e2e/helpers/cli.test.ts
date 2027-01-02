@@ -70,10 +70,12 @@ describe('mintCLITokenForAdmin', () => {
     expect(issue?.body).not.toHaveProperty('userId')
   })
 
-  it('requests every scope that the hub grants by default, so the credential reaches every procedure', async () => {
+  it('requests every scope that an API token can hold, which excludes the Computer Use scopes', async () => {
     const requests = await issueWithoutToken()
     const scopes = (requests[2]?.body as { scopes?: string[] } | undefined)?.scopes ?? []
-    expect([...scopes].sort()).toEqual(Object.values(SCOPE_TOKENS).sort())
+    const computerScopes = Object.values(SCOPE_TOKENS).filter(scope => scope.startsWith('computer:'))
+    expect(computerScopes.length).toBeGreaterThan(0)
+    expect([...scopes].sort()).toEqual(Object.values(SCOPE_TOKENS).filter(scope => !computerScopes.includes(scope)).sort())
     // The browser scopes make the credential act as the user in a browser tab.
     expect(scopes).toEqual(expect.arrayContaining(['browser:read', 'browser:write']))
   })

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,10 @@ type bulkCloseGuardOptions struct {
 	keep                 bool
 	allowArchivedBrowser bool
 	skipGitInspect       bool
+	// skipComputerClose leaves out the check of the Computer tabs. Set it for an
+	// archived workspace: it holds no Computer session, and the Worker refuses each
+	// check of its tabs.
+	skipComputerClose bool
 }
 
 // guardBulkCloseTabs reviews the complete ordinary close set on each Worker.
@@ -55,7 +60,7 @@ func guardBulkCloseTabsWithOptions(printer *cli.Printer, lc *layoutCall, tabs []
 	// the caller's canonical close batch without contacting their Workers for
 	// busy/dirty probes.
 	probeTabs := slices.DeleteFunc(slices.Clone(tabs), func(tab layoutTabRef) bool {
-		return !tabcreation.TabTypeParticipatesInGit(tab.TabType)
+		return !tabcreation.TabTypeParticipatesInGit(tab.TabType) && tab.TabType != leapmuxv1.TabType_TAB_TYPE_COMPUTER
 	})
 	byWorker, order, workerless := groupTabsByWorker(probeTabs, lc.bs.State)
 
@@ -65,10 +70,10 @@ func guardBulkCloseTabsWithOptions(printer *cli.Printer, lc *layoutCall, tabs []
 	}
 
 	type workerGuardResult struct {
-		busy           []tabBusyReason
-		review         *leapmuxv1.InspectTabsCloseResponse
-		probeErr       error
-		browserRefusal error
+		busy         []tabBusyReason
+		review       *leapmuxv1.InspectTabsCloseResponse
+		probeErr     error
+		closeRefusal error
 	}
 	results := make([]workerGuardResult, len(order))
 	var g errgroup.Group
@@ -76,9 +81,14 @@ func guardBulkCloseTabsWithOptions(printer *cli.Printer, lc *layoutCall, tabs []
 	for i, workerID := range order {
 		refs := byWorker[workerID]
 		var browserTabIDs []string
+		var computerTabIDs []string
 		for _, ref := range refs {
-			if ref.TabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+			switch ref.TabType {
+			case leapmuxv1.TabType_TAB_TYPE_BROWSER:
 				browserTabIDs = append(browserTabIDs, ref.TabID)
+			case leapmuxv1.TabType_TAB_TYPE_COMPUTER:
+				computerTabIDs = append(computerTabIDs, ref.TabID)
+			default:
 			}
 		}
 		g.Go(func() error {
@@ -87,7 +97,7 @@ func guardBulkCloseTabsWithOptions(printer *cli.Printer, lc *layoutCall, tabs []
 					return w.openErr
 				}
 				result := &results[i]
-				var busyErr, reviewErr, browserCloseErr error
+				var busyErr, reviewErr, browserCloseErr, computerCloseErr error
 				var wg errgroup.Group
 				wg.Go(func() error {
 					result.busy, busyErr = inspectTabsBusyOnChannel(lc.ctx, w, refs)
@@ -105,15 +115,24 @@ func guardBulkCloseTabsWithOptions(printer *cli.Printer, lc *layoutCall, tabs []
 						return nil
 					})
 				}
+				if len(computerTabIDs) > 0 && !opts.skipComputerClose {
+					wg.Go(func() error {
+						computerCloseErr = checkComputerCloseOnChannel(lc.ctx, w, computerTabIDs, false)
+						return nil
+					})
+				}
 				_ = wg.Wait()
 				if browserCloseErr != nil {
 					if isBrowserCloseRefusal(browserCloseErr, opts.allowArchivedBrowser) {
-						result.browserRefusal = browserCloseErr
+						result.closeRefusal = browserCloseErr
 					} else if opts.allowArchivedBrowser && isBrowserArchivedError(browserCloseErr) {
 						browserCloseErr = nil
 					}
 				}
-				result.probeErr = errors.Join(busyErr, reviewErr, browserCloseErr)
+				if result.closeRefusal == nil && isComputerCloseRefusal(computerCloseErr) {
+					result.closeRefusal = computerCloseErr
+				}
+				result.probeErr = errors.Join(busyErr, reviewErr, browserCloseErr, computerCloseErr)
 				return nil
 			})
 			if chanErr != nil {
@@ -125,8 +144,8 @@ func guardBulkCloseTabsWithOptions(printer *cli.Printer, lc *layoutCall, tabs []
 	_ = g.Wait()
 
 	for _, result := range results {
-		if result.browserRefusal != nil {
-			return bulkTabCloseReview{}, result.browserRefusal
+		if result.closeRefusal != nil {
+			return bulkTabCloseReview{}, result.closeRefusal
 		}
 	}
 
@@ -194,6 +213,42 @@ func checkBrowserCloseOnChannel(ctx context.Context, w workerCall, tabIDs []stri
 	return w.Call(ctx, leapmuxv1connect.WorkerBrowserServiceCheckBrowserCloseProcedure, &leapmuxv1.CheckBrowserCloseRequest{
 		TabIds: tabIDs,
 	}, &resp)
+}
+
+func isComputerCloseRefusal(err error) bool {
+	if cliErr, ok := errors.AsType[*cli.Error](err); ok && cliErr.Code == cli.CodeComputerRefused {
+		return true
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeFailedPrecondition, connect.CodePermissionDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// checkComputerCloseOnChannel calls WorkerComputerService.CheckComputerClose over
+// an already-open Worker channel for the listed Computer tab IDs.
+func checkComputerCloseOnChannel(ctx context.Context, w workerCall, tabIDs []string, force bool) error {
+	if len(tabIDs) == 0 {
+		return nil
+	}
+	var resp leapmuxv1.CheckComputerCloseResponse
+	if err := w.Call(ctx, leapmuxv1connect.WorkerComputerServiceCheckComputerCloseProcedure, &leapmuxv1.CheckComputerCloseRequest{
+		TabIds: tabIDs, Force: force,
+	}, &resp); err != nil {
+		return computerWorkerError(err)
+	}
+	reason, active := strings.TrimSpace(resp.GetRefusalReason()), resp.GetActiveTabIds()
+	if reason == "" && len(active) == 0 {
+		return nil
+	}
+	// The reason already says which tab it is about.
+	refusal := cli.Newf(cli.CodeComputerRefused, "%s", cmp.Or(reason, "The Computer tab is in use."))
+	for _, tabID := range active {
+		refusal = refusal.WithHint("close it anyway with: leapmux computer close --%s %s --force", computerTabFlag, tabID)
+	}
+	return refusal
 }
 
 func checkoutLabel(checkout *leapmuxv1.TabCloseCheckoutReview) string {

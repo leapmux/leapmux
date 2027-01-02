@@ -3,6 +3,8 @@ package leapmux.v1;
 
 import "leapmux/v1/access.proto";
 import "leapmux/v1/browser.proto";
+import "leapmux/v1/computer.proto";
+import "leapmux/v1/media.proto";
 
 service WorkerArtifactService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
@@ -86,6 +88,27 @@ enum ArtifactBrowserCaptureKind {
   ARTIFACT_BROWSER_CAPTURE_KIND_RECORDING_FRAME = 4;
   ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT = 5;
   ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX = 6;
+  ARTIFACT_BROWSER_CAPTURE_KIND_RECORDING_CLIP = 7;
+}
+
+enum ArtifactComputerCaptureKind {
+  ARTIFACT_COMPUTER_CAPTURE_KIND_UNSPECIFIED = 0;
+  ARTIFACT_COMPUTER_CAPTURE_KIND_SCREENSHOT = 1;
+  ARTIFACT_COMPUTER_CAPTURE_KIND_PICK_CROP = 2;
+  ARTIFACT_COMPUTER_CAPTURE_KIND_RECORDING_FRAME = 3;
+  ARTIFACT_COMPUTER_CAPTURE_KIND_RECORDING_CLIP = 4;
+}
+
+message ArtifactComputerProvenance {
+  ArtifactComputerCaptureKind capture_kind = 1;
+  string tab_id = 2;
+  string display_id = 3;
+  string app_name = 4;
+  string window_title = 5;
+  string element_label = 6;
+  int64 captured_at_unix_ms = 7;
+  int32 image_width = 8;
+  int32 image_height = 9;
 }
 
 message ArtifactBrowserProvenance {
@@ -106,6 +129,7 @@ message ArtifactBrowserProvenance {
 message ArtifactProvenance {
   oneof source {
     ArtifactBrowserProvenance browser = 1;
+    ArtifactComputerProvenance computer = 2;
   }
 }
 
@@ -115,9 +139,19 @@ message ArtifactBrowserCapture {
     BrowserScreenshotQuery screenshot = 2;
     string download_id = 3;
     string pick_id = 4;
-    BrowserRecordingFrameQuery recording_frame = 5;
+    MediaRecordingFrameQuery recording_frame = 5;
     BrowserDiagnosticReportQuery diagnostic_report = 6;
     BrowserViewportMatrixQuery viewport_matrix = 7;
+    MediaRecordingClipQuery recording_clip = 8;
+  }
+}
+
+message ArtifactComputerCapture {
+  string tab_id = 1;
+  oneof capture {
+    ComputerScreenshotQuery screenshot = 2;
+    MediaRecordingFrameQuery recording_frame = 3;
+    MediaRecordingClipQuery recording_clip = 4;
   }
 }
 
@@ -213,6 +247,14 @@ message PublishArtifactRequest {
   string group_relative_path = 15;
   // When true during an agent turn, publishes without emitting an inline chat card.
   bool suppress_card = 16;
+  // Worker-local computer capture input. Mutually exclusive with non-empty `source`,
+  // `source_path`, and `browser_capture`. Requires SCOPE_COMPUTER_READ in addition to
+  // SCOPE_ARTIFACT_WRITE, and refuses capture during PrivateEntry or AWAITING_HANDBACK.
+  ArtifactComputerCapture computer_capture = 17;
+  // Optional computer provenance for bytes that a client captured itself, such as the
+  // PNG of a video frame. tab_id must be a Computer tab of the publisher on this Worker.
+  // Mutually exclusive with `computer_capture`; requires SCOPE_COMPUTER_READ.
+  ArtifactComputerProvenance computer_provenance = 18;
 }
 message DiscoveredArtifact {
   string block_locator = 1;

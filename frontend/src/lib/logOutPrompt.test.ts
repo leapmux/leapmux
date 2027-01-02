@@ -19,6 +19,7 @@ const busyWork: LocalBusyWork = {
     },
   ],
   terminals: [],
+  computers: [],
   sideChats: [],
 }
 

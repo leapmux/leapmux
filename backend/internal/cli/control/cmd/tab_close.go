@@ -199,6 +199,8 @@ type tabCloseOptions struct {
 	worktree tabCloseWorktree
 	// force authorizes forced removal when worktree is discard.
 	force bool
+	// forceComputer closes a Computer tab also while it records, or while somebody else uses it.
+	forceComputer bool
 	// allowSelf permits a close of the tab that runs the command.
 	allowSelf bool
 	// allowBusy permits a close of a tab whose work is in progress.
@@ -442,6 +444,11 @@ func closeTabOnWorker(s *session, w workerCall, lc *layoutCall, got tabTarget, t
 
 	if tt == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 		if checkErr := checkBrowserCloseOnChannel(ctx, w, []string{got.ID}); checkErr != nil && !isWorkerUnreachable(checkErr) {
+			return nil, checkErr
+		}
+	}
+	if tt == leapmuxv1.TabType_TAB_TYPE_COMPUTER {
+		if checkErr := checkComputerCloseOnChannel(ctx, w, []string{got.ID}, opts.forceComputer); checkErr != nil && !isWorkerUnreachable(checkErr) {
 			return nil, checkErr
 		}
 	}

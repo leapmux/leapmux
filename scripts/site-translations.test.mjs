@@ -226,6 +226,13 @@ describe('pageErrors', () => {
     expect(pageErrors(page('Send an email.'), page('Envíe un email.'), 'es', email)).toEqual(['write "correo", not "email"'])
   })
 
+  it('leaves the spaces of a label of the operating system as they are', () => {
+    const glossary = { ...GLOSSARY, system: [{ 'en': 'Choose Apps', 'zh-cn': '选取App' }] }
+    const errors = chinese => pageErrors(page('Click Choose Apps for the app.'), page(chinese), 'zh-cn', glossary)
+    expect(errors('为该 App 点击“选取App”（Choose Apps）。')).toEqual([])
+    expect(errors('为该App 点击“选取App”（Choose Apps）。')).toEqual([expect.stringContaining('directly beside a Chinese character')])
+  })
+
   it('lets a prompt to an agent use the casual form, and no other text', () => {
     const errors = (english, german) => pageErrors(page(english), page(german), 'de', GLOSSARY)
     const prompt = (label, text) => `{{< copy-prompt label="${label}" >}}\n${text}\n{{< /copy-prompt >}}`

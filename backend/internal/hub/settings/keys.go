@@ -173,11 +173,12 @@ func (v TimeoutsValue) AgentStartupTimeout() time.Duration {
 // PropagationHot rule for why these keys and no others).
 //
 // Both are guards, not quotas — a person is never meant to reach the
-// defaults. The connection cap limits how many long-lived
+// defaults. The connection cap limits how many long-lived control
 // sockets one user may hold at once (an active tab holds two,
-// /ws/userevents plus /ws/channel): the queue pools limit the BYTES each
-// class of connection may hold, but a pool member is a connection, not a
-// user, so without the cap "open more tabs" reaches memory the pools
+// /ws/userevents plus /ws/channel). The same number applies separately to
+// the media sockets (/ws/channel-media). The queue pools limit the BYTES
+// each class of connection may hold, but a pool member is a connection, not
+// a user, so without the cap "open more tabs" reaches memory the pools
 // cannot refuse. The worker cap closes the same gap for the worker pool:
 // a Worker's Connect stream is a pool member the connection cap never
 // sees (it takes no lease), and registration keys carry no quota, so N
@@ -192,7 +193,9 @@ type LimitsValue struct {
 	MaxWorkersPerUser     int64 `json:"max_workers_per_user"`
 }
 
-// QueueBudgetValue limits the three outbound queue memory pools. All
+// QueueBudgetValue limits three of the five outbound queue memory pools. The two
+// media pools have no field: the Hub always auto-sizes them (see the
+// *QueueMemoryShare constants in internal/hub/config). All
 // restart-class: the hub derives the pool minimum floors from them (and
 // from the max message size) at startup, before any pool exists. A zero field
 // means auto-size from the process's own memory limit, so the budget follows

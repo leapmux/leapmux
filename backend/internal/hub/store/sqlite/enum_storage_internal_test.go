@@ -67,8 +67,8 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 		},
 		{
 			column: "layout_tabs.tab_type",
-			valid:  int32(leapmuxv1.TabType_TAB_TYPE_SEARCH),
-			last:   int32(leapmuxv1.TabType_TAB_TYPE_SEARCH),
+			valid:  int32(leapmuxv1.TabType_TAB_TYPE_COMPUTER),
+			last:   int32(leapmuxv1.TabType_TAB_TYPE_COMPUTER),
 			insert: func(value any) error {
 				_, err := db.ExecContext(ctx,
 					`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position)

@@ -86,7 +86,7 @@ product_terms:
       fr: ["compositeur"]
       de: ["Komponist"]
   - term: launcher
-    means: "The form that opens an agent, a terminal, or a browser tab."
+    means: "The form that opens an agent, a terminal, a browser tab, or a Computer tab."
     ko: "런처"
     ja: "ランチャー"
     zh-cn: "启动器"
@@ -139,6 +139,8 @@ product_terms:
     pt-br: "automação"
     fr: "automatisation"
     de: "Automatisierung"
+  - term: Private Entry
+    means: "The state of a Computer tab in which only one viewer sees the desktop, for example to enter a password. The app shows it as a button, so it stays in English."
 
 terms:
   - en: agent
@@ -563,6 +565,35 @@ terms:
     pt-br: "alteração sem commit"
     fr: "modification non validée"
     de: "nicht committete Änderung"
+  - en: stop shortcut
+    means: "The keys that the local user presses at the Worker machine to stop the remote control of its desktop. It turns nothing off for good."
+    ko: "중지 단축키"
+    ja: "停止ショートカット"
+    zh-cn: "停止快捷键"
+    zh-tw: "停止快速鍵"
+    es: "atajo de detención"
+    pt-br: "atalho de parada"
+    fr: "raccourci d’arrêt"
+    de: "Stopp-Tastenkürzel"
+    avoid:
+      ko: ["킬 스위치", "긴급 중지 단축키"]
+      ja: ["キルスイッチ", "緊急停止"]
+      zh-cn: ["急停快捷键"]
+      zh-tw: ["緊急停止"]
+      es: ["atajo de emergencia", "atajos de emergencia", "interruptor físico de corte"]
+      pt-br: ["atalho físico de emergência", "atalhos de emergência"]
+      fr: ["raccourci d’arrêt d’urgence", "raccourcis d’arrêt d’urgence"]
+      de: ["Notausschalter", "Not-Aus-Tastenkürzel"]
+  - en: local user
+    means: "The person at the machine that runs the Worker, with its own mouse and keyboard. It is no account on that machine."
+    ko: "로컬 사용자"
+    ja: "ローカルユーザー"
+    zh-cn: "本地用户"
+    zh-tw: "本機使用者"
+    es: "usuario local"
+    pt-br: "usuário local"
+    fr: "utilisateur local"
+    de: "lokaler Benutzer"
   - en: feature matrix
     means: "The table of the features that work with each agent."
     ko: "기능 매트릭스"
@@ -593,6 +624,8 @@ terms:
     pt-br: "computador"
     fr: "ordinateur"
     de: "Computer"
+    avoid:
+      zh-cn: ["计算机标签页"]
   - en: setup
     means: "How the parts of LeapMux are arranged: solo, over SSH, or distributed. It is no setting."
     ko: "구성"
@@ -2284,6 +2317,69 @@ system:
     pt-br: "Privacidade e Segurança"
     fr: "Confidentialité et sécurité"
     de: "Datenschutz & Sicherheit"
+  - en: "Accessibility"
+    ko: "손쉬운 사용"
+    ja: "アクセシビリティ"
+    zh-cn: "无障碍"
+    zh-tw: "輔助使用"
+    es: "Accesibilidad"
+    pt-br: "Acessibilidade"
+    fr: "Accessibilité"
+    de: "Bedienungshilfen"
+  - en: "Device Control and Data Access"
+    ko: "기기 제어 및 데이터 접근"
+    ja: "デバイスの制御とデータへのアクセス"
+    zh-cn: "设备控制和数据访问"
+    zh-tw: "裝置控制和資料取用"
+    es: "Control de dispositivos y acceso a datos"
+    pt-br: "Controle do Dispositivo e Acesso a Dados"
+    fr: "Contrôle de l’appareil et accès aux données"
+    de: "Gerätesteuerung und Datenzugriff"
+  - en: "System & App Protection Override"
+    ko: "시스템 및 앱 보호 기능 오버라이드"
+    ja: "システムとアプリの保護の上書き"
+    zh-cn: "系统与App保护覆盖"
+    zh-tw: "覆蓋系統與App防護"
+    es: "Anulación de las protecciones del sistema y las apps"
+    pt-br: "Ignorar Proteção do Sistema e dos Apps"
+    fr: "Ignorer les protections du système et des apps"
+    de: "Umgehen von Schutzfunktionen für System und Apps"
+  - en: "Override System Protections"
+    ko: "시스템 보호 기능 오버라이드"
+    ja: "システム保護を上書き"
+    zh-cn: "覆盖系统保护"
+    zh-tw: "覆蓋系統防護"
+    es: "Anular protecciones del sistema"
+    pt-br: "Ignorar Proteções do Sistema"
+    fr: "Ignorer les protections système"
+    de: "Schutzfunktionen des Systems umgehen"
+  - en: "Choose Apps"
+    ko: "앱 선택"
+    ja: "アプリを選択"
+    zh-cn: "选取App"
+    zh-tw: "選擇App"
+    es: "Seleccionar apps"
+    pt-br: "Escolher Apps"
+    fr: "Choisir des apps"
+    de: "Apps"
+  - en: "Screen Recording"
+    ko: "화면 기록"
+    ja: "画面収録"
+    zh-cn: "录屏"
+    zh-tw: "螢幕錄影"
+    es: "Grabación de pantalla"
+    pt-br: "Gravação de Tela"
+    fr: "Enregistrement de l’écran"
+    de: "Bildschirmaufnahme"
+  - en: "Screen & System Audio Recording"
+    ko: "화면 및 시스템 오디오 녹음"
+    ja: "画面収録とシステムオーディオ録音"
+    zh-cn: "录屏与系统录音"
+    zh-tw: "螢幕與系統錄音"
+    es: "Grabación de pantalla y del audio del sistema"
+    pt-br: "Gravação do Áudio do Sistema e da Tela"
+    fr: "Enregistrement de l’écran et des sons du système"
+    de: "Aufnahme von Bildschirm & Systemaudio"
   - en: "Always Allow"
     ko: "항상 허용"
     ja: "常に許可"

@@ -31,7 +31,7 @@ var browserRefPattern = regexp.MustCompile(`^@?(e[0-9]+)$`)
 func parseBrowserRef(raw string) (string, error) {
 	match := browserRefPattern.FindStringSubmatch(strings.TrimSpace(raw))
 	if match == nil {
-		return "", cli.Usagef(`%q is not a ref; give one from a snapshot, such as "e5" or "@e5"`, raw)
+		return "", cli.Usagef(`give a ref from a snapshot, such as "e5" or "@e5"`)
 	}
 	return match[1], nil
 }
@@ -53,11 +53,12 @@ func parseBrowserLocator(raw string) (*leapmuxv1.BrowserLocator, error) {
 		x, xErr := parseBrowserCoordinate(xRaw)
 		y, yErr := parseBrowserCoordinate(yRaw)
 		if xErr != nil || yErr != nil {
-			return nil, cli.Usagef(`%q is not a point; give "<x>,<y>" with two numbers of 0 or more, such as "120,48"`, raw)
+			return nil, cli.Usagef(`give "<x>,<y>" with two numbers of 0 or more, such as "120,48"`)
 		}
 		return &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Point{Point: &leapmuxv1.BrowserPoint{X: x, Y: y}}}, nil
 	}
-	return nil, cli.Usagef(`%q is not an element; give a ref such as "e5", "css=<selector>", or "<x>,<y>"`, raw)
+	// The value can be the text of fill in the wrong place, so no error repeats it.
+	return nil, cli.Usagef(`give an element: a ref such as "e5", "css=<selector>", or "<x>,<y>"`)
 }
 
 // parseBrowserCoordinate reads one coordinate of a point: a finite number of
@@ -102,7 +103,7 @@ func parseBrowserModifiers(raw string) (int32, error) {
 	for part := range strings.FieldsFuncSeq(raw, func(r rune) bool { return r == ',' || r == '+' }) {
 		bit, ok := browserModifierBits[strings.ToLower(strings.TrimSpace(part))]
 		if !ok {
-			return 0, cli.Usagef("--modifiers takes alt, ctrl, meta, and shift; got %q", part)
+			return 0, cli.Usagef("--modifiers takes alt, ctrl, meta, and shift")
 		}
 		mask |= bit
 	}
@@ -272,7 +273,7 @@ func newBrowserPointerLeaf(verb browserPointerVerb) *cobra.Command {
 		}
 		button, ok := browserMouseButtons[stringFlag(inv, "button")]
 		if !ok {
-			return nil, cli.Usagef("--button must be one of left, middle, right; got %q", stringFlag(inv, "button"))
+			return nil, cli.Usagef("--button must be one of left, middle, right")
 		}
 		pointer.Button = button
 		pointer.ClickCount = 1
@@ -570,7 +571,7 @@ func browserUploadPaths(raw []string) ([]string, error) {
 			continue
 		}
 		if !inTab {
-			return nil, cli.Usagef("%q is not an absolute path", path).
+			return nil, cli.Usagef("a path is not absolute").
 				WithHint("outside a LeapMux tab, give absolute paths on the Worker")
 		}
 		abs, err := filepath.Abs(path)
@@ -704,7 +705,7 @@ func parseBrowserViewportSize(raw string) (int32, int32, error) {
 			return int32(w), int32(h), nil
 		}
 	}
-	return 0, 0, cli.Usagef(`%q is not a size; give "<width>x<height>" in CSS pixels, such as "1280x800"`, raw)
+	return 0, 0, cli.Usagef(`give "<width>x<height>" in CSS pixels, such as "1280x800"`)
 }
 
 func newBrowserHandoffLeaf() *cobra.Command {
@@ -901,10 +902,12 @@ func newBrowserRecordLeaf(op leapmuxv1.BrowserRecordOperation) *cobra.Command {
 
 The Worker stores each frame of the browser tab that differs from the frame
 before it, until "leapmux browser record stop", the close of the tab, or the
-stop of the Worker. The user can play the recording in the browser tab, and
-"leapmux browser record list" lists the recordings. The recordings of a Worker
-share a quota: when a frame of your recording does not fit, the Worker removes
-a finished recording that an agent started, or else stops your recording.`
+stop of the Worker. While LeapMux Computer Use encodes the recording as video, the
+recording also ends when LeapMux Computer Use ends. The user can play the recording
+in the browser tab, and "leapmux browser record list" lists the recordings. The
+recordings of a Worker share a quota: when a frame of your recording does not
+fit, the Worker removes a finished recording that an agent started, or else
+stops your recording.`
 	if op == leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_STOP {
 		verb, short, done = "stop", "Stop the recording of a browser tab", "stopped"
 		long = `Stop the recording of a browser tab.

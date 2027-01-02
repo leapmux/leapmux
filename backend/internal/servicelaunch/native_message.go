@@ -21,12 +21,13 @@ var (
 	errStopTaskBeforeRemove    = errors.New("stop the scheduled task before removing its startup definition")
 	errStopTaskBeforeChange    = errors.New("stop the scheduled task before changing its configuration")
 	errStopServiceBeforeRemove = errors.New("stop the service before removing its startup definition")
+	errRestartForPrivileges    = errors.New("the service started during the privilege update. Stop the service and start it again to apply the new privileges")
 	errStopServiceBeforeChange = errors.New("stop the service before changing its configuration")
 )
 
 func nativeFailureMessage(operation string, cause error) string {
 	// Forward only known guidance. A wrapped error may include private input.
-	for _, guidance := range []error{errStopTaskBeforeRemove, errStopServiceBeforeRemove, errStopTaskBeforeChange, errStopServiceBeforeChange} {
+	for _, guidance := range []error{errStopTaskBeforeRemove, errStopServiceBeforeRemove, errStopTaskBeforeChange, errStopServiceBeforeChange, errRestartForPrivileges} {
 		if errors.Is(cause, guidance) {
 			return guidance.Error()
 		}

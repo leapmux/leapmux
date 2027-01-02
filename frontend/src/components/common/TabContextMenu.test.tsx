@@ -1,4 +1,4 @@
-import type { Tab } from '~/stores/tab.types'
+import type { ComputerTab, Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
@@ -573,6 +573,11 @@ describe('TabContextMenu', () => {
     fireEvent.click(screen.getByTestId('tab-menu-mention'))
     expect(insert).toHaveBeenCalledExactlyOnceWith('[Agent](leapmux:agent/native-1)', 'inline')
     u3()
+  })
+
+  it('mentions a Computer tab by its own kind', () => {
+    const tab: ComputerTab = { type: TabType.COMPUTER, id: 'computer-1', title: 'Desktop', tileId: 't1', position: 'a', workspaceId: 'ws-1', workerId: 'w-1' }
+    expect(sharedTabMenuActions(tab, undefined, false).mention).toMatchObject({ id: 'computer-1', kind: 'computer', label: 'Desktop', workerId: 'w-1' })
   })
 
   it('omits a leading divider before Close when destinations resolves empty or the tab is closing', () => {

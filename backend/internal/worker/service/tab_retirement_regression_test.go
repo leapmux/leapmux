@@ -512,6 +512,14 @@ func TestTabRetirementReReadAfterProofClassifiesMissingMismatchAndTransientError
 			expected: retirementExcluded,
 		},
 		{
+			name: "concurrent cancellation still defers retirement",
+			second: func(first db.TabCreation) (db.TabCreation, error) {
+				first.State = creationCancelRequested
+				return first, nil
+			},
+			expected: retirementDeferred,
+		},
+		{
 			name:     "transient read error retries",
 			second:   func(db.TabCreation) (db.TabCreation, error) { return db.TabCreation{}, errors.New("busy") },
 			expected: retirementRetry,
@@ -586,4 +594,42 @@ func TestTabRetirementReReadAfterProofAppliesTheCurrentState(t *testing.T) {
 			assert.Equal(t, tc.expected, disposition, "%s", result.GetFailureMessage())
 		})
 	}
+}
+
+func TestTabRetirementAcceptsStartupCompletionDuringProof(t *testing.T) {
+	t.Parallel()
+	hub := newRecoveryPublicationHub(t)
+	dir := t.TempDir()
+	cfg := hub.config(openRecoveryDatabase(t, filepath.Join(dir, "worker.db")), dir)
+	svc, _ := newRecoveryService(t, cfg)
+	const kind = leapmuxv1.TabType_TAB_TYPE_AGENT
+	intent := hub.intent("finishing-startup")
+	_, request := recoveryCreationRequest(t, kind, intent, dir)
+	seedRecoveryCreation(t, svc, recoveryCreationSeed{
+		request: request, publication: &leapmuxv1.TabPublication{Creation: intent, TabType: kind},
+		runtime: &agentCreationRuntime{}, state: creationPublished,
+		write: func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
+			return q.CreateAgent(ctx, db.CreateAgentParams{
+				ID: intent.GetTabId(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+				WorkingDir: dir, WorkspaceID: hub.workspaceID,
+			})
+		},
+	})
+	svc.CheckTabRetirement = func(ctx context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+		changed, err := svc.Queries.CompletePublishedTabCreation(ctx, db.CompletePublishedTabCreationParams{
+			UserID: hub.owner.String(), WorkerID: svc.WorkerID, TabID: intent.GetTabId(),
+			State: creationCommitted, State_2: creationPublished,
+		})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, changed)
+		return cfg.CheckTabRetirement(ctx, tabs)
+	}
+	tab := &leapmuxv1.TabIdent{TabId: intent.GetTabId(), TabType: kind}
+	pinned, err := svc.closeTabAsWorker(t.Context(), hub.owner, tab)
+	require.NoError(t, err)
+	require.False(t, pinned)
+	row, err := svc.Queries.GetAgentByID(t.Context(), tab.GetTabId())
+	require.NoError(t, err)
+	require.True(t, row.ClosedAt.Valid)
+	require.NotContains(t, hub.tabs(t), tab.GetTabId())
 }

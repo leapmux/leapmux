@@ -28,15 +28,17 @@ type TabPayloadStore struct {
 	q         *db.Queries
 	events    *PrivateEventsBus
 	lifecycle *WorktreeLifecycle
+	// workerName returns the present name of the Worker, for the title of a COMPUTER tab.
+	workerName func() string
 }
 
 // NewTabPayloadStore returns a store bound to the worker's DB queries and the
 // bus where snapshot/live events get published.
-func NewTabPayloadStore(q *db.Queries, events *PrivateEventsBus, lifecycle *WorktreeLifecycle) *TabPayloadStore {
+func NewTabPayloadStore(q *db.Queries, events *PrivateEventsBus, lifecycle *WorktreeLifecycle, workerName func() string) *TabPayloadStore {
 	if lifecycle == nil {
 		panic("NewTabPayloadStore requires a shared worktree lifecycle")
 	}
-	return &TabPayloadStore{q: q, events: events, lifecycle: lifecycle}
+	return &TabPayloadStore{q: q, events: events, lifecycle: lifecycle, workerName: workerName}
 }
 
 // Register persists a (user_id, tab_id, tab_type, payload, working_dir) row and
@@ -134,13 +136,23 @@ func (s *TabPayloadStore) publishRegistered(owner userid.UserID, tabID string, p
 	if err != nil {
 		slog.Warn("tab payload: read the artifact details of an event", "tab_id", tabID, "error", err)
 	}
-	s.events.PublishTabPayloadRegistered(owner, tabID, payload, details.artifact(payload), details.group(payload))
+	s.events.PublishTabPayloadRegistered(owner, tabID, payload, details)
 }
 
-// tabViewerDetails labels the artifact viewer tabs among some payloads.
+// tabViewerDetails labels the artifact viewer tabs and the COMPUTER tabs among some
+// payloads.
 type tabViewerDetails struct {
-	artifacts map[string]*leapmuxv1.ArtifactTabDetails
-	groups    map[string]*leapmuxv1.ArtifactGroupTabDetails
+	artifacts  map[string]*leapmuxv1.ArtifactTabDetails
+	groups     map[string]*leapmuxv1.ArtifactGroupTabDetails
+	workerName string
+}
+
+// registered returns the event for a payload, with what labels its tab.
+func (d tabViewerDetails) registered(tabID string, payload *leapmuxv1.TabPayload) *leapmuxv1.TabPayloadRegistered {
+	return &leapmuxv1.TabPayloadRegistered{
+		TabId: tabID, Payload: payload,
+		ArtifactDetails: d.artifact(payload), ArtifactGroupDetails: d.group(payload), ComputerDetails: d.computer(payload),
+	}
 }
 
 // artifact returns the details of an ARTIFACT payload, and nil for every other one.
@@ -154,10 +166,18 @@ func (d tabViewerDetails) group(payload *leapmuxv1.TabPayload) *leapmuxv1.Artifa
 	return d.groups[payload.GetArtifactGroup().GetRef().GetGroupId()]
 }
 
+// computer returns the details of a COMPUTER payload, and nil for every other one.
+func (d tabViewerDetails) computer(payload *leapmuxv1.TabPayload) *leapmuxv1.ComputerTabDetails {
+	if payload.GetComputer() == nil {
+		return nil
+	}
+	return &leapmuxv1.ComputerTabDetails{Title: computerTabTitle(d.workerName, payload.GetComputer().GetPlace())}
+}
+
 func (s *TabPayloadStore) viewerDetails(ctx context.Context, owner userid.UserID, payloads ...*leapmuxv1.TabPayload) (tabViewerDetails, error) {
 	artifacts, artifactErr := s.artifactDetails(ctx, owner, payloads...)
 	groups, groupErr := s.artifactGroupDetails(ctx, owner, payloads...)
-	return tabViewerDetails{artifacts: artifacts, groups: groups}, errors.Join(artifactErr, groupErr)
+	return tabViewerDetails{artifacts: artifacts, groups: groups, workerName: s.workerName()}, errors.Join(artifactErr, groupErr)
 }
 
 // artifactGroupDetails reads what labels the ARTIFACT_GROUP tabs among payloads,
@@ -329,6 +349,8 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 			}
 		}
 		return leapmuxv1.TabType_TAB_TYPE_BROWSER, nil
+	case *leapmuxv1.TabPayload_Computer:
+		return leapmuxv1.TabType_TAB_TYPE_COMPUTER, nil
 	default:
 		return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, errors.New("payload specifies no tab kind")
 	}
@@ -350,7 +372,8 @@ func isPayloadTabType(t leapmuxv1.TabType) bool {
 		leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
 		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
 		leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
-		leapmuxv1.TabType_TAB_TYPE_SEARCH:
+		leapmuxv1.TabType_TAB_TYPE_SEARCH,
+		leapmuxv1.TabType_TAB_TYPE_COMPUTER:
 		return true
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 		leapmuxv1.TabType_TAB_TYPE_AGENT,
@@ -615,8 +638,8 @@ func (s *TabPayloadStore) readPayloadSnapshot(ctx context.Context, owner userid.
 	if err != nil {
 		return result, err
 	}
-	result.updates = make([]*leapmuxv1.WorkerStateUpdate, 0, len(rows))
 	payloads := make([]*leapmuxv1.TabPayload, 0, len(rows))
+	tabIDs := make([]string, 0, len(rows))
 	for _, r := range rows {
 		if r.TabID == priorityID {
 			result.priorityPresent = true
@@ -629,17 +652,15 @@ func (s *TabPayloadStore) readPayloadSnapshot(ctx context.Context, owner userid.
 			result.incomplete = true
 			continue
 		}
-		result.updates = append(result.updates, tabPayloadRegisteredUpdate(r.TabID, payload, nil, nil))
-		payloads = append(payloads, payload)
+		payloads, tabIDs = append(payloads, payload), append(tabIDs, r.TabID)
 	}
 	details, err := s.viewerDetails(ctx, owner, payloads...)
 	if err != nil {
 		return payloadSnapshot{}, err
 	}
-	for _, update := range result.updates {
-		registered := update.GetTabPayloadRegistered()
-		registered.ArtifactDetails = details.artifact(registered.Payload)
-		registered.ArtifactGroupDetails = details.group(registered.Payload)
+	result.updates = make([]*leapmuxv1.WorkerStateUpdate, 0, len(payloads))
+	for i, payload := range payloads {
+		result.updates = append(result.updates, tabPayloadRegisteredUpdate(tabIDs[i], payload, details))
 	}
 	return result, nil
 }

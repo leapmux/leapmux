@@ -8,7 +8,7 @@ import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '~/test-support/async'
 import { ANCESTOR_INSTRUCTION_FILES, ANCESTOR_INSTRUCTION_SENTINEL } from '../tests/e2e/helpers/ancestorInstructions'
-import { copyRunBinary, LEAPMUX_BINARY_NAME, runBinaryPath } from '../tests/e2e/helpers/runBinary'
+import { copyRunBinary, LEAPMUX_BINARY_NAME, LEAPMUX_COMPUTER_BINARY_NAME, runBinaryPath, runComputerBinaryPath } from '../tests/e2e/helpers/runBinary'
 import { RUN_ROOT_ENV } from '../tests/e2e/helpers/runRoot'
 import { initGitRepo } from '../tests/e2e/helpers/worktree'
 import { runE2E, runRootParent } from './run-e2e'
@@ -204,6 +204,7 @@ beforeEach(() => {
   vi.stubEnv('LEAPMUX_E2E_RUN_PARENT', join(projectRoot, '.tmp'))
   buildOutput = join(projectRoot, LEAPMUX_BINARY_NAME)
   writeFileSync(buildOutput, 'first build')
+  writeFileSync(join(projectRoot, LEAPMUX_COMPUTER_BINARY_NAME), 'first computer build')
 })
 
 afterEach(async () => {
@@ -1162,16 +1163,17 @@ describe('end-to-end launcher', () => {
     expect(calls).toEqual([])
   })
 
-  it('uses the cached backend build without flipping LEAPMUX_DEV and keeps serial discovery and execution', async () => {
+  it('uses the cached backend and computer builds without flipping LEAPMUX_DEV and keeps serial discovery and execution', async () => {
     processes()
     expect(await runE2E(['--workers=1', '--grep', 'a pattern with spaces'], projectRoot)).toBe(0)
-    expect(calls[0]?.args).toEqual(['build-backend'])
+    expect(calls[0]?.args).toEqual(['build-backend', 'build-computer'])
     expect(calls[0]?.env.LEAPMUX_TEST_HOOKS).toBe('true')
     expect(calls).toHaveLength(3)
     expect(calls.every(call => call.env.LEAPMUX_DEV === '')).toBe(true)
     expect(calls[1]?.args).toContain('--list')
     for (const child of calls.slice(1))
       expect(child.args.slice(-2)).toEqual(['--grep', 'a pattern with spaces'])
+    expect(calls[2]?.env.LEAPMUX_E2E_COMPUTER_BIN).toBe(runComputerBinaryPath(dirname(calls[2]!.env.LEAPMUX_E2E_NONCE_PATH!)))
     expect(process.env.LEAPMUX_DEV).toBe('')
   })
 
@@ -1220,8 +1222,8 @@ describe('end-to-end launcher', () => {
     expect(existsSync(copy)).toBe(false)
   })
 
-  it('does not start Playwright when the build left no binary', async () => {
-    rmSync(buildOutput)
+  it.each([LEAPMUX_BINARY_NAME, LEAPMUX_COMPUTER_BINARY_NAME])('does not start Playwright when the build left no %s', async (name) => {
+    rmSync(join(projectRoot, name))
     processes()
     await expect(runE2E(['--workers=1'], projectRoot)).rejects.toThrow(expect.objectContaining({ code: 'ENOENT' }))
     expect(calls).toHaveLength(1)

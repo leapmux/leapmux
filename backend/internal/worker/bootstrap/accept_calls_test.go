@@ -19,6 +19,7 @@ func TestWire_RefusesTheCallsOfOtherWorkersOnlyWhenTurnedOff(t *testing.T) {
 		resp := w.Service.Channels.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 			ChannelId: "c", UserId: "user-1", GrantedScopes: testChannelGrant,
 			MaxMessageSize: 1 << 20, RelayWorkerId: "another-worker",
+			ChannelClass: leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL,
 		})
 		assert.Equal(t, refuse, resp.GetErrorCode() == leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RELAY_REFUSED, resp.GetError())
 	}

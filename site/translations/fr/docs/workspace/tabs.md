@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
+source_blob: 6e6fa239f3be1ef846ae0225719944796c15dd61
 ---
 
 Un onglet affiche un élément, par exemple une conversation avec un agent ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -17,6 +17,7 @@ Les onglets se trouvent dans des tuiles. Une tuile est une zone rectangulaire de
 | Agent | [Une conversation avec un agent de programmation](/docs/agents/chat/) |
 | Terminal | [Un shell](/docs/workspace/terminals/) |
 | Navigateur | [Une page web en direct que vous et vos agents utilisez](/docs/workspace/browser/) |
+| Computer | [Un bureau que vous et vos agents utilisez](/docs/workspace/computer/) |
 | Fichier | [Un fichier ou son diff Git, en lecture seule](/docs/workspace/files-and-diffs/) |
 | Image | Une image issue de la réponse d’un agent |
 | Artefact | [Une version d’un rapport, d’un diagramme ou d’un fichier](/docs/workspace/artifacts/) |
@@ -117,13 +118,13 @@ Vous ne pouvez ni épingler ni désépingler un onglet d’un espace de travail 
 
 Cliquez sur **×** dans l’onglet, ou cliquez sur l’onglet avec le bouton central de la souris. Vous pouvez aussi appuyer sur `⌘W` / `Ctrl+W`, mais un navigateur web peut utiliser ce raccourci pour fermer sa propre page.
 
-Lorsque l’onglet se ferme, son agent ou son shell s’arrête. Vos fichiers restent sur le disque.
+Lorsque l’onglet se ferme, son agent ou son shell s’arrête. Vos fichiers restent sur le disque. Le bureau virtuel d’un onglet Computer prend fin avec son onglet. Ses applications s’arrêtent aussi, et vous perdez leur travail non enregistré.
 
 LeapMux vous demande d’abord confirmation dans les cas suivants :
 
 | Boîte de dialogue | Quand elle s’ouvre |
 | --- | --- |
-| **Close Tab** | L’agent travaille encore, ou le terminal exécute encore un programme. |
+| **Close Tab** | L’agent travaille encore, ou le terminal exécute encore un programme. Ou un onglet Computer a un bureau virtuel ou un enregistrement. |
 | **Close Last Tab** | L’onglet est le dernier d’un worktree, ou d’une branche contenant du travail que vous risquez de perdre. Consultez la section [Fermer le dernier onglet d’un checkout](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
 | **Close Tabs** | L’onglet a des [onglets enfants](/docs/workspace/open-a-tab/#open-a-child-tab), ou vous fermez une tuile qui contient des onglets. |
 

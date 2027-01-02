@@ -944,7 +944,15 @@ func TestScreenshotBeyondTheViewportKeepsTheMetricsOfThePage(t *testing.T) {
 	t.Parallel()
 	const overlay = emulation.SetDeviceMetricsOverrideScrollbarTypeOverlay
 	metrics := func(width, height int64, scale float64, scrollbar emulation.SetDeviceMetricsOverrideScrollbarType) emulation.SetDeviceMetricsOverrideParams {
-		return emulation.SetDeviceMetricsOverrideParams{Width: width, Height: height, DeviceScaleFactor: scale, ScrollbarType: scrollbar}
+		return emulation.SetDeviceMetricsOverrideParams{
+			Width: width, Height: height, DeviceScaleFactor: scale, ScrollbarType: scrollbar,
+			ScreenWidth: width, ScreenHeight: height,
+		}
+	}
+	// taller makes only the page one pixel taller, which shows the scrollbars again.
+	taller := func(params emulation.SetDeviceMetricsOverrideParams) emulation.SetDeviceMetricsOverrideParams {
+		params.Height++
+		return params
 	}
 	fullPage := func(t *testing.T, s *Session) {
 		t.Helper()
@@ -963,8 +971,8 @@ func TestScreenshotBeyondTheViewportKeepsTheMetricsOfThePage(t *testing.T) {
 		fullPage(t, s)
 		fullPage(t, s)
 		assert.Equal(t, []emulation.SetDeviceMetricsOverrideParams{
-			metrics(900, 600, 2, overlay), metrics(900, 601, 2, ""), metrics(900, 600, 2, ""),
-			metrics(900, 600, 2, overlay), metrics(900, 601, 2, ""), metrics(900, 600, 2, ""),
+			metrics(900, 600, 2, overlay), taller(metrics(900, 600, 2, "")), metrics(900, 600, 2, ""),
+			metrics(900, 600, 2, overlay), taller(metrics(900, 600, 2, "")), metrics(900, 600, 2, ""),
 		}, metricsOverrides(t, f)[before:], "the changes of one screenshot do not stay for the next one")
 		assert.True(t, sp.layoutHasScrollbar())
 	})
@@ -1003,8 +1011,8 @@ func TestScreenshotBeyondTheViewportKeepsTheMetricsOfThePage(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.Equal(t, []emulation.SetDeviceMetricsOverrideParams{
-			metrics(700, 500, 1, ""), metrics(700, 500, 1, overlay), metrics(700, 501, 1, ""), metrics(700, 500, 1, ""),
-			metrics(390, 844, 3, ""), metrics(390, 844, 3, overlay), metrics(390, 845, 3, ""), metrics(390, 844, 3, ""),
+			metrics(700, 500, 1, ""), metrics(700, 500, 1, overlay), taller(metrics(700, 500, 1, "")), metrics(700, 500, 1, ""),
+			metrics(390, 844, 3, ""), metrics(390, 844, 3, overlay), taller(metrics(390, 844, 3, "")), metrics(390, 844, 3, ""),
 			metrics(defaultViewportWidth, defaultViewportHeight, 1, ""),
 		}, metricsOverrides(t, f)[before:])
 		assert.True(t, sp.layoutHasScrollbar())

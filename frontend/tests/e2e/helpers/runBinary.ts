@@ -26,13 +26,23 @@ export const LEAPMUX_BINARY_NAME = process.platform === 'win32'
   ? 'leapmux.exe'
   : 'leapmux'
 
+/** The file name of the LeapMux Computer Use companion binary, at the repository root and in a run directory. */
+export const LEAPMUX_COMPUTER_BINARY_NAME = process.platform === 'win32'
+  ? 'leapmux-computer-use.exe'
+  : 'leapmux-computer-use'
+
 /** Where the run that owns `runDir` keeps its copy of the LeapMux executable. */
 export function runBinaryPath(runDir: string): string {
   return join(runDir, LEAPMUX_BINARY_NAME)
 }
 
+/** Where the run that owns `runDir` keeps its copy of the LeapMux Computer Use companion binary. */
+export function runComputerBinaryPath(runDir: string): string {
+  return join(runDir, LEAPMUX_COMPUTER_BINARY_NAME)
+}
+
 /**
- * Copy the build output into the run directory, and return the path of the copy.
+ * Copy a build output to `target`, and return `target`.
  *
  * A copy, not a link. A hard link shares the file that a rebuild rewrites in
  * place, and a symbolic link follows the file that a rebuild renames over the
@@ -44,8 +54,17 @@ export function runBinaryPath(runDir: string): string {
  * `COPYFILE_EXCL`, because the run directory is new. A file at the target means
  * that something else wrote there, so fail rather than replace it.
  */
-export function copyRunBinary(buildOutput: string, runDir: string): string {
-  const target = runBinaryPath(runDir)
+function copyBuildOutput(buildOutput: string, target: string): string {
   copyFileSync(buildOutput, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
   return target
+}
+
+/** Copy the built `leapmux` executable into the run or shard directory, and return the path of the copy. */
+export function copyRunBinary(buildOutput: string, runDir: string): string {
+  return copyBuildOutput(buildOutput, runBinaryPath(runDir))
+}
+
+/** Copy the built `leapmux-computer-use` companion into the run or shard directory beside `leapmux`. */
+export function copyRunComputerBinary(buildOutput: string, runDir: string): string {
+  return copyBuildOutput(buildOutput, runComputerBinaryPath(runDir))
 }

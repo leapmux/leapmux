@@ -3,7 +3,7 @@ title: "LeapMux를 활용한 앱 만들기"
 description: "앱을 등록하고, 사용자의 허가를 받아 토큰을 얻고, curl로 LeapMux Hub에 첫 호출을 보냅니다. 그런 다음 HTTPS로 할 수 있는 것과 할 수 없는 것을 알아봅니다."
 type: docs
 weight: 8
-source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
+source_blob: a616653965c2113bfdae0564d8ca0728180a3639
 ---
 
 이 가이드에서는 아무것도 없는 상태에서 시작해 실제로 작동하는 호출 하나를 완성합니다. 사용자의 워크스페이스를 나열하는 앱을 만듭니다. `curl`과 `openssl`만 사용하므로 모든 요청을 직접 볼 수 있습니다.
@@ -112,6 +112,7 @@ Hub는 스스로 처리할 수 있는 호출에만 응답합니다. 에이전트
 | `memory:read`, `memory:write` | 없음 | [공유 메모리](/docs/workspace/shared-memory/)와 역할 |
 | `automation:read`, `automation:write` | 없음 | [자동화](/docs/automations/), 이벤트, 실행 |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | 해당 유형의 탭 닫기(`workspace:write`와 `worker:read`도 필요) | 나머지 모두 |
+| `computer:*` | 없음 | 모두 |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | 없음 | 모두 |
 | `admin:*` | 계정 만들기 같은 [여섯 가지 작업](/docs/security/authentication/#elevation-on-the-command-line)을 제외한 모든 작업. 사용자가 관리자여야 하며, 대부분의 호출에 [step-up](/docs/reference/oauth-api/#step-up)(추가 본인 확인)이 필요합니다. | |
 

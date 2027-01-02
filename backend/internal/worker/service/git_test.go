@@ -1426,7 +1426,7 @@ func TestInspectLastTabClose_WorktreeFileTabHoldsWorktree(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
-	svc.TabPayloads = NewTabPayloadStore(svc.Queries, nil, &svc.worktreeLifecycle)
+	svc.TabPayloads = NewTabPayloadStore(svc.Queries, nil, &svc.worktreeLifecycle, svc.DisplayName)
 
 	repoDir := initRepo(t)
 	wtDir := filepath.Join(t.TempDir(), "file-tab-wt")
@@ -2361,7 +2361,7 @@ func TestCloseTabCommon_FileLastTabRemoveWorktree(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
-	svc.TabPayloads = NewTabPayloadStore(svc.Queries, nil, &svc.worktreeLifecycle)
+	svc.TabPayloads = NewTabPayloadStore(svc.Queries, nil, &svc.worktreeLifecycle, svc.DisplayName)
 
 	repoDir := initRepo(t)
 	wtDir := filepath.Join(t.TempDir(), "file-only-wt")
@@ -2423,7 +2423,7 @@ func TestTabPayloadStore_RegisterOutsideWorktreeSkipsLink(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
-	svc.TabPayloads = NewTabPayloadStore(svc.Queries, nil, &svc.worktreeLifecycle)
+	svc.TabPayloads = NewTabPayloadStore(svc.Queries, nil, &svc.worktreeLifecycle, svc.DisplayName)
 
 	loosePath := filepath.Join(t.TempDir(), "loose.txt")
 	require.NoError(t, os.WriteFile(loosePath, []byte("loose\n"), 0o644))

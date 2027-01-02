@@ -19,6 +19,11 @@ const ACCEPTED: ReadonlyMap<string, string> = new Map([
     'The time is the gesture, not a wait for a state change: a long press keeps the finger down for `holdMs`, and the '
     + 'page times the press with its own timer.',
   ],
+  [
+    'computer-site-media.spec.ts addPictures',
+    'The delay spaces emitted frames in real time so the recorded documentation video has a multi-second timeline, '
+    + 'rather than waiting for a UI state change.',
+  ],
 ])
 
 /** Key sources by a path below a fixed root. */

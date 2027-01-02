@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
+source_blob: 6e6fa239f3be1ef846ae0225719944796c15dd61
 ---
 
 Ein Tab zeigt ein Element an, etwa eine Unterhaltung mit einem Agent oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -17,6 +17,7 @@ Tabs liegen in Kacheln. Eine Kachel ist ein rechteckiger Bereich des Fensters mi
 | Agent | [Eine Unterhaltung mit einem Coding-Agent](/docs/agents/chat/) |
 | Terminal | [Eine Shell](/docs/workspace/terminals/) |
 | Browser | [Eine echte Webseite, die Sie und Ihre Agents verwenden](/docs/workspace/browser/) |
+| Computer | [Ein Desktop, den Sie und Ihre Agents verwenden](/docs/workspace/computer/) |
 | Datei | [Eine Datei oder ihr Git-Diff, schreibgeschützt](/docs/workspace/files-and-diffs/) |
 | Bild | Ein Bild aus der Antwort eines Agents |
 | Artefakt | [Eine Version eines Berichts, eines Diagramms oder einer Datei](/docs/workspace/artifacts/) |
@@ -117,13 +118,13 @@ Einen Tab eines archivierten Workspaces können Sie nicht anheften, und Sie kön
 
 Klicken Sie auf dem Tab auf **×** oder klicken Sie mit der mittleren Maustaste auf den Tab. Sie können auch `⌘W` / `Ctrl+W` drücken. Ein Webbrowser kann mit diesem Tastenkürzel jedoch seine eigene Seite schließen.
 
-Wenn sich der Tab schließt, stoppt sein Agent oder seine Shell. Ihre Dateien bleiben auf dem Datenträger.
+Wenn sich der Tab schließt, stoppt sein Agent oder seine Shell. Ihre Dateien bleiben auf dem Datenträger. Mit einem Computer-Tab endet auch sein virtueller Desktop. Dessen Anwendungen werden ebenfalls beendet, und Sie verlieren die darin nicht gespeicherte Arbeit.
 
 In diesen Fällen fragt LeapMux Sie vorher:
 
 | Dialog | Wann er sich öffnet |
 | --- | --- |
-| **Close Tab** | Der Agent arbeitet noch, oder im Terminal läuft noch ein Programm. |
+| **Close Tab** | Der Agent arbeitet noch, oder im Terminal läuft noch ein Programm. Oder ein Computer-Tab hat einen virtuellen Desktop oder eine Aufzeichnung. |
 | **Close Last Tab** | Der Tab ist der letzte eines Worktrees oder der letzte eines Branches mit Arbeit, die verloren gehen kann. Siehe [Den letzten Tab eines Checkouts schließen](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
 | **Close Tabs** | Der Tab hat [untergeordnete Tabs](/docs/workspace/open-a-tab/#open-a-child-tab), oder Sie schließen eine Kachel, die Tabs enthält. |
 

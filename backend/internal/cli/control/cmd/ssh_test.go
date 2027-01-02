@@ -582,12 +582,17 @@ func (h *sshGatewayHarness) GetWorkerHandshakeParams(ctx context.Context, req *l
 func (h *sshGatewayHarness) OpenChannel(_ context.Context, req *leapmuxv1.OpenChannelRequest) (*leapmuxv1.OpenChannelResponse, error) {
 	channelID := "ssh-ch-" + strconv.Itoa(int(h.opens.Add(1)))
 	manager := h.managerForWorker(req.GetWorkerId())
+	chClass := req.GetChannelClass()
+	if chClass == leapmuxv1.ChannelClass_CHANNEL_CLASS_UNSPECIFIED {
+		chClass = leapmuxv1.ChannelClass_CHANNEL_CLASS_CONTROL
+	}
 	opened := manager.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 		ChannelId:        channelID,
 		UserId:           hubChannelUser,
 		HandshakePayload: req.GetHandshakePayload(),
 		MaxMessageSize:   uint64(contracts.MaxMessageSize),
 		GrantedScopes:    []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_ALL},
+		ChannelClass:     chClass,
 	})
 	if reason := opened.GetError(); reason != "" {
 		return nil, connect.NewError(connect.CodeInternal, reason)

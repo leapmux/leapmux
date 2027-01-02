@@ -227,18 +227,20 @@ func TestBridgeProxyAllowlistAndHeaders(t *testing.T) {
 	t.Run("proxies WebSocket upgrades over HTTP/1.1 with bearer enforcement on user/channel sockets", func(t *testing.T) {
 		wsBase := "ws" + proxySrv.URL[len("http"):]
 
-		// /ws/worker works WITHOUT bearer.
-		conn, resp, err := websocket.Dial(context.Background(), wsBase+channelwire.WSRouteWorker, nil)
-		require.NoError(t, err)
-		assert.Empty(t, resp.Header.Values("Set-Cookie"))
-		require.NoError(t, conn.Write(context.Background(), websocket.MessageText, []byte("hello-worker")))
-		_, got, err := conn.Read(context.Background())
-		require.NoError(t, err)
-		assert.Equal(t, "echo:hello-worker", string(got))
-		_ = conn.CloseNow()
+		// /ws/worker and /ws/worker-media work WITHOUT bearer.
+		for _, workerWS := range []string{channelwire.WSRouteWorker, channelwire.WSRouteWorkerMedia} {
+			conn, resp, err := websocket.Dial(context.Background(), wsBase+workerWS, nil)
+			require.NoError(t, err, "worker ws route %s must succeed without bearer", workerWS)
+			assert.Empty(t, resp.Header.Values("Set-Cookie"))
+			require.NoError(t, conn.Write(context.Background(), websocket.MessageText, []byte("hello-worker")))
+			_, got, err := conn.Read(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, "echo:hello-worker", string(got))
+			_ = conn.CloseNow()
+		}
 
-		// /ws/channel and /ws/userevents fail with 403 WITHOUT bearer, succeed WITH lmx_ bearer.
-		for _, wsRoute := range []string{contracts.WSRouteChannel, contracts.WSRouteUserEvents} {
+		// /ws/channel, /ws/channel-media, and /ws/userevents fail with 403 WITHOUT bearer, succeed WITH lmx_ bearer.
+		for _, wsRoute := range []string{contracts.WSRouteChannel, contracts.WSRouteChannelMedia, contracts.WSRouteUserEvents} {
 			_, failResp, err := websocket.Dial(context.Background(), wsBase+wsRoute, nil)
 			require.Error(t, err)
 			require.NotNil(t, failResp)

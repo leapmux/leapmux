@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 7b860b0935abef01dfdcb373b625870e8ab96eb3
+source_blob: 2af699aabf8631fec682350ddb3e8489902a3afe
 ---
 
 Ein Workspace enthält die Tabs einer Aufgabe: Ihre Agents, Terminals, Dateien und Webseiten. Die Seiten dieses Abschnitts beschreiben das Fenster, in dem Sie jeden Tag arbeiten.
@@ -23,6 +23,8 @@ Ein Workspace enthält die Tabs einer Aufgabe: Ihre Agents, Terminals, Dateien u
   {{< card link="/docs/workspace/files-and-diffs/" title="Dateien und Diffs" icon="folder" subtitle="Sehen Sie sich Dateien an, lesen Sie einen Diff und zitieren Sie Zeilen für einen Agent." >}}
   {{< card link="/docs/workspace/terminals/" title="Terminals" icon="terminal" subtitle="Öffnen Sie eine Shell in einem Tab oder in einem Panel über Ihren Tabs." >}}
   {{< card link="/docs/workspace/browser/" title="Browser-Tabs" icon="globe-alt" subtitle="Verwenden Sie eine echte Webseite gemeinsam mit Ihren Agents." >}}
+  {{< card link="/docs/workspace/computer/" title="Computer-Tabs" icon="desktop-computer" subtitle="Teilen Sie die Kontrolle über Ihren Desktop mit einem Agent." >}}
+  {{< card link="/docs/workspace/computer-setup/" title="Computer Use einrichten" icon="cog" subtitle="Bereiten Sie einen Rechner vor und schalten Sie Computer Use ein oder aus." >}}
   {{< card link="/docs/workspace/artifacts/" title="Artefakte" icon="chart-bar" subtitle="Betrachten, zitieren und behalten Sie die Berichte und Diagramme Ihrer Agents." >}}
   {{< card link="/docs/workspace/artifact-groups/" title="Artefakt-Gruppen" icon="photograph" subtitle="Blättern Sie durch zusammengehörige Screenshots und Berichte und veröffentlichen Sie einen Ordner." >}}
   {{< card link="/docs/workspace/search/" title="Suche" icon="search" subtitle="Durchsuchen Sie Chats, Code, Artefakte, Gedächtnis, Reviews und Automatisierungen oder suchen Sie Text in einem beliebigen Tab." >}}

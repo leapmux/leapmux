@@ -48,7 +48,7 @@ import { conversationOrigin, runningTurn, SIDE_CHAT_DELETED, useSideChats } from
 import * as css from './SideChatCard.css'
 import { SideChatHostContext } from './sideChatHost'
 import { sideChatSettingsLabels, SideChatSettingsMenus } from './SideChatSettingsMenus'
-import { sideChatAnchor, sideChatIcon, sideChatLocation } from './sideChatSource'
+import { sideChatAnchor, sideChatIcon, sideChatLocation, sideChatPreview } from './sideChatSource'
 import { SideChatSteps } from './SideChatSteps'
 
 /** How far from the end the reader can be while the newest text still stays in view. */
@@ -78,8 +78,8 @@ function SourceView(props: { source: SideChatSource, variant: SideChatVariant, a
               <Icon icon={sideChatIcon(props.source)} size="sm" />
               <ClippedText text={sideChatLocation(props.source)} focusWhenClipped />
             </div>
-            <Show when={props.source.excerpt}>
-              <div class={css.excerpt} classList={{ [css.excerptCode]: isCode() }}>{props.source.excerpt}</div>
+            <Show when={sideChatPreview(props.source)}>
+              {text => <div class={css.excerpt} classList={{ [css.excerptCode]: isCode() }}>{text()}</div>}
             </Show>
           </div>
         )}

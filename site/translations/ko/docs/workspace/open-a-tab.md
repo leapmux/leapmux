@@ -3,7 +3,7 @@ title: "탭 열기"
 description: "새 탭에서 에이전트, 터미널, 웹 페이지를 여는 방법을 설명합니다. 런처를 사용하고, 폴더를 선택하고, 탭을 상위 탭 아래로 묶고, 초안을 다시 찾습니다."
 type: docs
 weight: 2
-source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
+source_blob: fcc2025d52131ba8e489304317a1402f22fd2257
 ---
 
 새 에이전트, 터미널, 웹 페이지는 각각 별도의 탭에서 시작됩니다. 이 페이지에서는 탭을 여는 방법, 탭이 시작되는 폴더, 보조 탭을 상위 탭 아래에 두는 방법을 설명합니다.
@@ -12,13 +12,13 @@ source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
 
 ## 런처 사용하기 {#use-the-launcher}
 
-1. 타일의 탭 표시줄에서 **New Agent**, **New Terminal**, **New Browser** 중 하나를 클릭하세요. 타일에 **런처**가 열립니다. 런처는 탭을 시작하는 양식입니다.
+1. 타일의 탭 표시줄에서 **New Agent**, **New Terminal**, **New Browser**, **New Computer** 중 하나를 클릭하세요. 타일에 **런처**가 열립니다. 런처는 탭을 시작하는 양식입니다.
 2. 양식을 작성하세요.
 3. 양식의 버튼(예: **Open Terminal**)을 클릭하세요. 양식이 있던 자리에 새 탭이 열립니다.
 
 수동 정렬 순서에서는 새 탭과 그 탭을 연 원래 탭이 모두 고정되지 않았고 같은 목록에 속하면, 새 탭이 원래 탭 바로 뒤에 놓입니다. 그렇지 않으면 해당 목록의 맨 끝에 놓입니다. [자동 정렬](/docs/workspace/workspaces/#arrange-the-rows)을 사용하면 다른 위치에 놓일 수 있습니다.
 
-좁은 타일과 휴대폰에는 버튼 세 개 대신 **+** 버튼 하나가 있습니다. 이 버튼을 클릭하고 런처에서 **Agent**, **Terminal**, **Browser** 중 하나를 선택하세요.
+좁은 타일과 휴대폰에는 버튼 네 개 대신 **+** 버튼 하나가 있습니다. 이 버튼을 클릭하고 런처에서 **Agent**, **Terminal**, **Browser**, **Computer** 중 하나를 선택하세요.
 
 {{< screenshot src="tab-bar-more-menu" alt="+ 버튼 하나가 있는 좁은 타일. 열려 있는 메뉴에 에이전트 목록, 셸 세 개가 있는 터미널 목록, Browser, Side Chats, Reopen Closed Tab, Advanced 옵션 두 개가 있습니다." caption="+ 버튼이 있는 좁은 타일과, 열려 있는 화살표 메뉴." >}}
 

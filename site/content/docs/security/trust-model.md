@@ -92,6 +92,8 @@ The key has limits:
 
 ## What an agent can reach
 
+[Operating system permissions](/docs/getting-started/operating-system-permissions/) apply to the programs that run your agents. On macOS, a shell or agent can inherit Full Disk Access from the program that starts it.
+
 An agent is a program on the Worker machine. It runs with the operating system account of the Worker:
 
 - It can read and change every file of that account, also outside the folders that you selected. [Permissions](/docs/agents/permissions/) controls when it asks you first.

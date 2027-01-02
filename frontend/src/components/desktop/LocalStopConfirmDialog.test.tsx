@@ -26,6 +26,7 @@ const sampleBusyWork: LocalBusyWork = {
       totalCount: 2,
     },
   ],
+  computers: [],
   sideChats: [],
 }
 
@@ -76,6 +77,7 @@ describe('LocalStopConfirmDialog', () => {
               totalCount: 1,
             },
           ],
+          computers: [],
           sideChats: [],
         }}
         onConfirm={vi.fn()}
@@ -103,6 +105,7 @@ describe('LocalStopConfirmDialog', () => {
         },
       ],
       terminals: [],
+      computers: [],
       sideChats: [],
     }
 
@@ -131,6 +134,7 @@ describe('LocalStopConfirmDialog', () => {
         busyWork={{
           agents: [],
           terminals: [],
+          computers: [],
           sideChats: [
             { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
           ],
@@ -144,12 +148,34 @@ describe('LocalStopConfirmDialog', () => {
     expect(screen.getByText(`This side chat is still answering. ${consequence}`)).toBeInTheDocument()
   })
 
+  it('counts a recorded virtual desktop once and keeps saved recordings on quit', () => {
+    render(() => (
+      <LocalStopConfirmDialog
+        intent="quit"
+        busyWork={{
+          agents: [],
+          terminals: [],
+          sideChats: [],
+          computers: [{ tabId: 'v', title: 'Virtual 2', applications: true, recording: true }],
+        }}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    ))
+    expect(screen.getByText('Quitting stops work in 1 tab:')).toBeInTheDocument()
+    const list = screen.getByTestId('local-stop-busy-list')
+    expect(list).toHaveTextContent('Virtual 2')
+    expect(list).toHaveTextContent('unsaved work is lost. The recording stops.')
+    expect(list).not.toHaveTextContent('deletes')
+  })
+
   it('counts the tabs and the side chats separately, and lists the side chats last', () => {
     render(() => (
       <LocalStopConfirmDialog
         intent="quit"
         busyWork={{
           ...sampleBusyWork,
+          computers: [],
           sideChats: [
             { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
             { chatId: 'chat-2', title: '' },

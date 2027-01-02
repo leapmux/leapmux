@@ -275,8 +275,7 @@ func (a *App) retireConnectionRelays(connection *desktopConnection) {
 	a.lifecycleMu.Lock()
 	matched := a.connection == connection
 	if matched {
-		_ = closeChannelRelayOn(connection)
-		_ = closeUserEventsRelayOn(connection)
+		detachRelays(connection)
 		a.tunnels.CloseAll()
 	}
 	a.lifecycleMu.Unlock()

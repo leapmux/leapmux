@@ -3,7 +3,7 @@ title: "CLI-Referenz"
 description: "Was für jeden leapmux-Befehl gilt: Kurznamen, globale Optionen, Exit-Codes, die Auswahl des Hubs, Umgebungsvariablen und die Dateien, die er verwendet."
 type: docs
 weight: 1
-source_blob: c866f9552bb6e39473be29937264d08038cdebae
+source_blob: eb06dcf7f41f56d0bc77cb9f7e49a2f67bee67e5
 ---
 
 Diese Seite führt die Fakten auf, die für alle `leapmux`-Befehle gelten. Die Argumente und Optionen eines einzelnen Befehls finden Sie in der [Befehlsreferenz](/docs/reference/commands/). Um den Befehl kennenzulernen, beginnen Sie mit der Seite [Die Befehlszeile verwenden](/docs/cli/cli-guide/).
@@ -14,7 +14,7 @@ Diese Seite führt die Fakten auf, die für alle `leapmux`-Befehle gelten. Die A
 
 | Gruppe | Befehle | Referenz |
 |---|---|---|
-| Daily Work | `tree`, `digest`, `search`, `show`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Workspaces und Tabs](/docs/reference/commands/workspaces-and-tabs/), [Suche](/docs/reference/commands/search/), [Agents](/docs/reference/commands/agents/), [Artefakte](/docs/reference/commands/artifacts/), [Terminals](/docs/reference/commands/terminals/), [Browser](/docs/reference/commands/browser/), [Ereignisse](/docs/reference/commands/workers-and-events/), [Nutzung](/docs/reference/commands/usage/), [Gemeinsames Gedächtnis und Rollen](/docs/reference/commands/memory/), [Automatisierungen](/docs/reference/commands/automations/) |
+| Daily Work | `tree`, `digest`, `search`, `show`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `computer`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Workspaces und Tabs](/docs/reference/commands/workspaces-and-tabs/), [Suche](/docs/reference/commands/search/), [Agents](/docs/reference/commands/agents/), [Artefakte](/docs/reference/commands/artifacts/), [Terminals](/docs/reference/commands/terminals/), [Browser](/docs/reference/commands/browser/), [Computer](/docs/reference/commands/computer/), [Ereignisse](/docs/reference/commands/workers-and-events/), [Nutzung](/docs/reference/commands/usage/), [Gemeinsames Gedächtnis und Rollen](/docs/reference/commands/memory/), [Automatisierungen](/docs/reference/commands/automations/) |
 | Files & Git | `file`, `git`, `worktree` | [Git und Dateien](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Layout und Fenster](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Anmeldung und Sitzung](/docs/reference/commands/auth-and-session/), [Worker](/docs/reference/commands/workers-and-events/), [Entwicklertools](/docs/reference/commands/devtools/) |
@@ -53,7 +53,7 @@ Diese Namen bleiben gleich, ein Skript kann sie also verwenden. Ein Name, den Si
 | Kurzname | Befehl |
 |---|---|
 | `lmx` | `leapmux` |
-| `ag`, `term`, `br` | `agent`, `terminal`, `browser` |
+| `ag`, `term`, `br`, `cu` | `agent`, `terminal`, `browser`, `computer` |
 | `ws`, `wt`, `wk`, `win` | `workspace`, `worktree`, `worker`, `window` |
 | `ev`, `notif`, `tun`, `ctx` | `events`, `notification`, `tunnel`, `context` |
 | `pref`, `prefs`, `skills` | `settings`, `settings`, `skill` |
@@ -83,6 +83,7 @@ Jeder Befehl verwendet diese Exit-Codes. Mit `--json` gibt ein fehlgeschlagener 
 | 5 | `self_target_refused`, `tab_busy_refused` | Der Befehl würde seinen eigenen Tab schließen oder laufende Arbeit stoppen. | Warten Sie oder übergeben Sie die Option, die die Meldung nennt. |
 | 5 | `agent_waiting` | Der Agent wartet auf eine Antwort, deshalb wurde Ihre Nachricht nicht gesendet. | Führen Sie `leapmux agent requests` aus. |
 | 5 | `browser_refused` | Der Worker hat einen `browser`-Befehl abgelehnt. | Lesen Sie den Grund in der Meldung. |
+| 5 | `computer_refused` | Der Worker hat einen `computer`-Befehl abgelehnt. | Lesen Sie den Grund in der Meldung. |
 | 5 | `conflict` | `git branch delete` oder `worktree remove`: Das Löschen würde Commits oder nicht committete Änderungen vernichten. | Behalten Sie die Arbeit, oder prüfen Sie sie und übergeben Sie `--force`. |
 | 5 | `conflict` | `file put` oder `file get`: Das Ziel existiert. `worker exec`: Die Statusdatei existiert. `worktree preview` oder `verify`: Ein Checkout hat sich geändert, oder `--allow-transfer` fehlt. `worktree overlap --fail-on conflict`: Der Befehl konnte nicht jeden Merge testen. `worktree forget`: Der Lauf kann noch aktiv sein. | Wählen Sie eine andere Datei oder treffen Sie die in der Meldung verlangte Entscheidung. |
 | 6 | `timeout`, `not_found`, `conflict` oder kein Fehler | Das Warten endete, bevor die Bedingung erfüllt war. Bei `not_found` wurde der Tab geschlossen, oder jemand hat die Nachricht entfernt. Bei `conflict` hat keine Antwort zum Schema gepasst. | Sehen Sie sich den Agent oder das Terminal an. |
@@ -104,7 +105,7 @@ Ein Befehl verwendet die erste dieser Quellen, die existiert:
 
 | Reihenfolge | Quelle | Hinweise |
 |---|---|---|
-| 1 | `--hub <url>` | Auch in einem Tab. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` mit Dateien oder einem Manifest und `artifact group create` lehnen die Option dort ab, und `admin` läuft in einem Tab nicht. |
+| 1 | `--hub <url>` | Auch in einem Tab. `browser`, `computer`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` mit Dateien oder einem Manifest und `artifact group create` lehnen die Option dort ab, und `admin` läuft in einem Tab nicht. |
 | 2 | Der Tab | `LEAPMUX_CONTROL_SOCK` verbindet einen Befehl in einem Tab mit dessen Worker. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | Der gespeicherte Hub | Sie speichern ihn mit `leapmux context use --hub <url>` oder `leapmux auth use <url>`. |
@@ -145,6 +146,7 @@ Ein Befehl, der auf einem Worker läuft, verwendet den ersten dieser Werte:
 | `daemon worker deregister` | Entfernt die Registrierung des gestoppten Workers auf diesem Computer |
 | `daemon worker cross-worker-pins` | Listet Schlüssel anderer Worker auf, die dieser Worker gespeichert hat, oder entfernt sie |
 | `daemon worker browser` | Installiert und prüft den Browser für Browser-Tabs |
+| `daemon worker computer` | Installiert und prüft das Programm für [Computer-Tabs](/docs/workspace/computer-setup/) und schaltet Computer Use ein oder aus |
 
 ### `status --json` {#status---json}
 
@@ -264,6 +266,8 @@ LeapMux speichert seine Dateien für Ihr Betriebssystemkonto unterhalb von fünf
 | `<state>/<mode>/logs/` | Die Logs des aktuellen Starts und der zehn Starts davor |
 | `<state>/<mode>/pending-registration.json` | Eine nicht abgeschlossene Registrierung mit privaten Schlüsseln. LeapMux löscht die Datei, wenn die Registrierung gelingt oder wenn der Hub die Registrierung ablehnt. |
 | `<state>/<mode>/cross-worker-pins.json` | Die Schlüssel anderer Worker, denen dieser Worker vertraut |
+| `<state>/worker-directories/` | Einträge, die angeben, wo das Datenverzeichnis jedes Workers auf diesem Computer liegt. `leapmux daemon worker computer` findet damit die Worker. |
+| `<data>/hub.db.setup.lock`, `<data>/worker.db.setup.lock` | Leere Dateien. Durch sie erstellt oder aktualisiert immer nur ein Programm gleichzeitig die Datenbank. |
 | `<runtime>/…/hub.sock`, `endpoints.json` | Der lokale Socket eines laufenden Dienstes und dessen Adressen |
 
 Wenn Sie ein Datenverzeichnis außerhalb des Datenverzeichnisses Ihres Kontos auswählen, liegt der Status in `<state>/instances/<id>/`. Ein Skript muss den Status mit `status --json` lesen und nicht aus diesen Dateien.
@@ -284,6 +288,8 @@ Im Solo-Modus verwendet LeapMux Desktop die Dateien des Modus `solo`, schreibt a
 ### Downloads {#downloads}
 
 `<cache>/browser/chrome/` enthält den Browser für Browser-Tabs, und `<cache>/ssh-binaries/` enthält Programme für SSH-Rechner. Sie können beide löschen. LeapMux lädt sie dann erneut herunter.
+
+`<cache>/computer/` enthält das Programm für Computer-Tabs. Wenn Sie es löschen, installieren Sie es mit `leapmux daemon worker computer install` erneut.
 
 Wie Sie eine Sicherung erstellen, erfahren Sie auf der Seite [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/).
 

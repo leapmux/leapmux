@@ -96,7 +96,7 @@ func (p *preparedWindowsStart) Remove(ctx context.Context, spec LaunchSpec) erro
 
 func (p *preparedWindowsStart) Start(ctx context.Context, spec LaunchSpec) error {
 	err := p.windowsAdapter.Start(ctx, spec)
-	if err != nil && (credentialErrorCode(err) == 1069 || credentialErrorCode(err) == 1326) {
+	if spec.Startup == lifecycle.StartupBoot && err != nil && (credentialErrorCode(err) == 1069 || credentialErrorCode(err) == 1326) {
 		return fmt.Errorf("the stored account credential failed the Windows logon. Run enable to update the password: %w", err)
 	}
 	return err
@@ -147,30 +147,25 @@ func (m *windowsAdapter) prepareWindowsStart(ctx context.Context, plan StartPrep
 			result = errors.Join(result, p.Close())
 		}
 	}()
-	credential := m.task.credential
-	kind := uint32(4)
-	grant, install := nativeGrantBatchRight, nativePreparedInstallTask
 	if spec.Startup == lifecycle.StartupBoot {
-		credential = m.service.credential
-		kind, grant, install = 5, nativeGrantServiceRight, nativePreparedInstallService
-	}
-	err = withAccountPassword(ctx, spec.AccountName, credential, func(password []byte) error {
-		p.password = slices.Clone(password)
-		p.checkLogon = func() error { return deps.logon(spec, p.password, kind) }
-		if err := p.checkLogon(); err != nil {
-			if credentialErrorCode(err) != 1385 {
-				return fmt.Errorf("%s: %w", credentialErrorClass(err), err)
+		err = withAccountPassword(ctx, spec.AccountName, m.service.credential, func(password []byte) error {
+			p.password = slices.Clone(password)
+			p.checkLogon = func() error { return deps.logon(spec, p.password, 5) }
+			if err := p.checkLogon(); err != nil {
+				if credentialErrorCode(err) != 1385 {
+					return fmt.Errorf("%s: %w", credentialErrorClass(err), err)
+				}
+				// The configuration preview requests consent for this specific right.
+				if err := m.service.elevate(ctx, nativeOperationRequest{Operation: nativeGrantServiceRight, Spec: spec}); err != nil {
+					return err
+				}
+				return p.checkLogon()
 			}
-			// The configuration preview requests consent for this specific right.
-			if err := runGrant(ctx, m, grant, spec); err != nil {
-				return err
-			}
-			return p.checkLogon()
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 	if old := plan.Previous; old != nil && old.Startup != spec.Startup {
 		switch {
@@ -185,21 +180,25 @@ func (m *windowsAdapter) prepareWindowsStart(ctx context.Context, plan StartPrep
 			return nil, err
 		}
 	}
-	if spec.Startup == lifecycle.StartupLogin && deps.taskAccess(ctx, spec) {
-		p.install = &preparedNativeOperation{local: func(ctx context.Context) error { return m.task.upsertTask(ctx, spec, p.password) }}
-	} else {
-		p.install, err = deps.prepare(ctx, helper, nativeOperationRequest{Operation: install, Spec: spec, Password: p.password})
+	if spec.Startup == lifecycle.StartupLogin {
+		// A new login task belongs to the current account. Only repair of a
+		// task that the caller cannot write needs a prepared UAC operation.
+		current, err := m.task.Inspect(ctx, spec)
 		if err != nil {
 			return nil, err
 		}
+		if !current.Installed || deps.taskAccess(ctx, spec) {
+			p.install = &preparedNativeOperation{local: func(ctx context.Context) error { return m.task.upsertTask(ctx, spec) }}
+			return p, nil
+		}
+	}
+	install := nativePreparedInstallService
+	if spec.Startup == lifecycle.StartupLogin {
+		install = nativePreparedInstallTask
+	}
+	p.install, err = deps.prepare(ctx, helper, nativeOperationRequest{Operation: install, Spec: spec, Password: p.password})
+	if err != nil {
+		return nil, err
 	}
 	return p, nil
-}
-
-func runGrant(ctx context.Context, m *windowsAdapter, op nativeOperation, spec LaunchSpec) error {
-	elevate := m.task.elevate
-	if op == nativeGrantServiceRight {
-		elevate = m.service.elevate
-	}
-	return elevate(ctx, nativeOperationRequest{Operation: op, Spec: spec})
 }

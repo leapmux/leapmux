@@ -8,14 +8,17 @@ import (
 	"strings"
 	"sync"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/validate"
 	"github.com/leapmux/leapmux/worker/busywork"
 )
 
 const busyWorkTitleBatchSize = 500
 
-// InspectBusyWork inspects all live local agents, terminals, and side chats for
+// InspectBusyWork inspects all live local agents, terminals, Computer tabs and side chats for
 // active work without running git status or acquiring database write locks.
 func (svc *Service) InspectBusyWork(ctx context.Context) busywork.Snapshot {
 	if svc == nil {
@@ -124,6 +127,14 @@ func (svc *Service) InspectBusyWork(ctx context.Context) busywork.Snapshot {
 		}
 	}
 
+	if svc.Computer != nil {
+		wg.Go(func() {
+			snapshot.Computers = svc.Computer.BusyWork()
+			if len(snapshot.Computers) != 0 {
+				svc.labelBusyComputers(ctx, snapshot.Computers)
+			}
+		})
+	}
 	wg.Go(func() { snapshot.SideChats = svc.busySideChats(ctx) })
 
 	wg.Wait()
@@ -134,10 +145,48 @@ func (svc *Service) InspectBusyWork(ctx context.Context) busywork.Snapshot {
 	slices.SortFunc(snapshot.Terminals, func(a, b busywork.Terminal) int {
 		return compareBusyTab(a.Title, a.TabID, b.Title, b.TabID)
 	})
+	slices.SortFunc(snapshot.Computers, func(a, b busywork.Computer) int {
+		return compareBusyTab(a.Title, a.TabID, b.Title, b.TabID)
+	})
 	slices.SortFunc(snapshot.SideChats, func(a, b busywork.SideChat) int {
 		return compareBusyTab(a.Title, a.ChatID, b.Title, b.ChatID)
 	})
 	return snapshot
+}
+
+// labelBusyComputers uses the same display labels as the tabs. A failed
+// lookup must still leave the warning for each desktop in the list.
+func (svc *Service) labelBusyComputers(ctx context.Context, work []busywork.Computer) {
+	places := svc.busyComputerPlaces(ctx)
+	workerName := svc.DisplayName()
+	for i, tab := range work {
+		place := places[tab.TabID]
+		if place == "" && tab.Applications {
+			place = virtualDesktopPlace
+		}
+		work[i].Title = computerTabTitle(workerName, place)
+	}
+}
+
+func (svc *Service) busyComputerPlaces(ctx context.Context) map[string]string {
+	owner, ok := userid.OwnerFilter(svc.RegisteredBy())
+	if !ok || svc.Queries == nil {
+		return nil
+	}
+	rows, err := svc.Queries.ListWorkerTabPayloadsByUserAndType(ctx, db.ListWorkerTabPayloadsByUserAndTypeParams{
+		UserID: owner, TabType: int64(leapmuxv1.TabType_TAB_TYPE_COMPUTER),
+	})
+	if err != nil {
+		slog.Warn("Could not read the titles of busy Computer tabs", "error", err)
+		return nil
+	}
+	places := make(map[string]string, len(rows))
+	for _, row := range rows {
+		if payload, err := decodeTabPayload(row.Payload); err == nil {
+			places[row.TabID] = payload.GetComputer().GetPlace()
+		}
+	}
+	return places
 }
 
 // busySideChats lists the side chats that answer now. A helper that still stops

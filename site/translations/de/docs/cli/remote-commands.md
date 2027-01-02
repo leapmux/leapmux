@@ -3,7 +3,7 @@ title: "Befehle auf einem anderen Rechner ausführen"
 description: "Programme auf einem anderen Rechner ausführen, Ausgabe und Exit-Code erhalten, Dateien kopieren und einen Rechner nutzen, den Sie nur über SSH erreichen."
 type: docs
 weight: 4
-source_blob: 1093a92ce2ee59ca7da3a9cdcaecdebb64326148
+source_blob: 9ded74e9a036227c91f47bb690b9e73f801eca9f
 ---
 
 Aus einer einzigen Shell können Sie auf jedem Ihrer Rechner ein Programm ausführen. Die Befehle auf dieser Seite benötigen keinen offenen Port und kein Login auf dem anderen Rechner, denn sie nutzen dieselbe verschlüsselte Verbindung wie die App. Ein Rechner, auf dem Agents für Sie laufen, heißt Worker.
@@ -69,6 +69,7 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 - Ein Kopiervorgang kann höchstens 2 GiB und 100.000 Dateien und Ordner umfassen. Beide Rechner benötigen freien Speicherplatz für eine temporäre Kopie.
 - LeapMux kopiert keine symbolischen Links. Ein Ordner, der einen solchen Link enthält, lässt den Befehl fehlschlagen.
 - Geben Sie statt des lokalen Pfads `-` an, um von der Standardeingabe zu lesen oder in die Standardausgabe zu schreiben.
+- Ein Kopiervorgang, der länger als einige Sekunden dauert, gibt seinen Fortschritt auf der Standardfehlerausgabe aus. Übergeben Sie `-q`, um diese Ausgabe zu unterdrücken.
 
 Zum Kopieren von Quellcode sind `git push` und `git fetch` oft einfacher.
 

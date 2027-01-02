@@ -1,7 +1,16 @@
 import type { Page } from '@playwright/test'
 import { create, toBinary } from '@bufbuild/protobuf'
-import { HeaderValuesSchema, ProxyHttpResponseSchema, RelayCloseSchema, RelayReadResponseSchema } from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
+import {
+  WS_CHANNEL_MEDIA_ROUTE,
+  WS_CHANNEL_ROUTE,
+  WS_SUBPROTOCOL_CHANNEL_MEDIA_RELAY,
+  WS_SUBPROTOCOL_CHANNEL_RELAY,
+  WS_SUBPROTOCOL_USER_EVENTS_RELAY,
+  WS_USER_EVENTS_ROUTE,
+} from '../../../src/generated/contracts/wire'
+import { HeaderValuesSchema, ProxyHttpResponseSchema, RelayCloseSchema, RelayReadBatchResponseSchema, RelayReadResponseSchema } from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 
+/** A `DesktopRelayDelivery` in the types that a Playwright binding can carry. */
 type RelayDeliveryForEncoding = {
   cursor: string
   data: number[]
@@ -32,27 +41,44 @@ export function encodeDesktopProxyResponse(response: {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
 
-export function encodeDesktopRelayRead(
-  cursor: bigint,
-  item: { data: Uint8Array } | { close: { code: number, reason: string, wasClean: boolean } },
-): ArrayBuffer {
-  const value = 'data' in item
-    ? { case: 'data' as const, value: item.data }
-    : {
-        case: 'close' as const,
-        value: create(RelayCloseSchema, item.close),
-      }
-  const bytes = toBinary(RelayReadResponseSchema, create(RelayReadResponseSchema, {
+/** One item of a native relay: a frame, or the close that ends the relay. */
+export type DesktopRelayItem = { data: Uint8Array } | { close: { code: number, reason: string, wasClean: boolean } }
+
+/** One item of a native relay with the cursor that acknowledges it. */
+export interface DesktopRelayDelivery {
+  cursor: bigint
+  item: DesktopRelayItem
+}
+
+function relayReadResponse({ cursor, item }: DesktopRelayDelivery) {
+  return create(RelayReadResponseSchema, {
     cursor,
-    item: value,
-  }))
+    item: 'data' in item
+      ? { case: 'data', value: item.data }
+      : { case: 'close', value: create(RelayCloseSchema, item.close) },
+  })
+}
+
+function ownBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+}
+
+/** Encode the answer to a relay read that returns one item. */
+export function encodeDesktopRelayRead(cursor: bigint, item: DesktopRelayItem): ArrayBuffer {
+  return ownBuffer(toBinary(RelayReadResponseSchema, relayReadResponse({ cursor, item })))
+}
+
+/** Encode the answer to a media relay read, which returns every item that waits. */
+export function encodeDesktopRelayReadBatch(deliveries: readonly DesktopRelayDelivery[]): ArrayBuffer {
+  return ownBuffer(toBinary(RelayReadBatchResponseSchema, create(RelayReadBatchResponseSchema, {
+    items: deliveries.map(relayReadResponse),
+  })))
 }
 
 export interface InstallDesktopBridgeMockOptions {
   /**
    * When true, skip the browser-side `handleSharedCommand` proxy/relay shim and
-   * route `proxy_http` and all seven channel/user-events relay commands through
+   * route `proxy_http` and every command of the channel, media and user-events relays through
    * `window.__TAURI_INVOKE__` (used by `desktopSidecarFixture` when backed by
    * a real `desktop/go` sidecar process).
    */
@@ -63,7 +89,7 @@ export interface InstallDesktopBridgeMockOptions {
 
 /**
  * Installs the shared Tauri v2 desktop bridge mock (`__TAURI_INTERNALS__`,
- * `__TAURI_EVENT_PLUGIN_INTERNALS__`, `proxy_http`, and the channel and
+ * `__TAURI_EVENT_PLUGIN_INTERNALS__`, `proxy_http`, and the channel, media and
  * user-events WebSocket relays) before page load.
  *
  * Spec-specific Tauri commands delegate to `window.__TAURI_INVOKE__`, which
@@ -86,17 +112,20 @@ export async function installDesktopBridgeMock(
       ...response,
       body: Uint8Array.from(response.body),
     }))))
-    await page.exposeFunction(relayEncoderBinding, (delivery: RelayDeliveryForEncoding) => Array.from(new Uint8Array(encodeDesktopRelayRead(
-      BigInt(delivery.cursor),
-      'data' in delivery
-        ? {
-            data: Uint8Array.from(delivery.data),
-          }
-        : { close: delivery.close },
-    ))))
+    await page.exposeFunction(relayEncoderBinding, (deliveries: RelayDeliveryForEncoding[], batch: boolean) => {
+      const decoded = deliveries.map((delivery): DesktopRelayDelivery => ({
+        cursor: BigInt(delivery.cursor),
+        item: 'data' in delivery
+          ? { data: Uint8Array.from(delivery.data) }
+          : { close: delivery.close },
+      }))
+      return Array.from(new Uint8Array(batch
+        ? encodeDesktopRelayReadBatch(decoded)
+        : encodeDesktopRelayRead(decoded[0]!.cursor, decoded[0]!.item)))
+    })
   }
 
-  await page.addInitScript(({ encoderBinding, relayEncoderBinding, delegateSharedCommands, sessionBinding }) => {
+  await page.addInitScript(({ encoderBinding, relayEncoderBinding, delegateSharedCommands, sessionBinding, endpoints }) => {
     const win = window as any
 
     interface RelaySocket {
@@ -109,19 +138,21 @@ export async function installDesktopBridgeMock(
       }>
       waiters: Set<() => void>
     }
-    let userEventsRelay: RelaySocket | undefined
-    let channelRelay: RelaySocket | undefined
+    type RelayKind = keyof typeof endpoints
+    const relays: Partial<Record<RelayKind, RelaySocket>> = {}
     const intentionallyClosedSockets = new WeakSet<WebSocket>()
 
-    const closeRelay = (relay: RelaySocket | undefined, relayId = relay?.relayId) => {
+    /** Close the relay of `kind`. A `relayId` of an older relay closes nothing. */
+    const closeRelay = (kind: RelayKind, relayId = relays[kind]?.relayId) => {
+      const relay = relays[kind]
       if (!relay || relay.relayId !== relayId)
-        return relay
+        return
+      delete relays[kind]
       intentionallyClosedSockets.add(relay.socket)
       relay.socket.close()
       for (const waiter of relay.waiters)
         waiter()
       relay.waiters.clear()
-      return undefined
     }
 
     const pushRelayMessage = (
@@ -150,14 +181,46 @@ export async function installDesktopBridgeMock(
       })
     }
 
+    /** Replace the relay of `kind` with a new WebSocket, and wait until it opens. */
+    const openRelay = (kind: RelayKind, relayId: number, query = '') => {
+      closeRelay(kind)
+      const protocol = window.location.protocol === 'https:'
+        ? 'wss:'
+        : 'ws:'
+      const { route, subprotocol } = endpoints[kind]
+      const socket = new WebSocket(`${protocol}//${window.location.host}${route}${query}`, [subprotocol])
+      const relay: RelaySocket = {
+        relayId,
+        socket,
+        nextCursor: 1n,
+        deliveries: [],
+        waiters: new Set(),
+      }
+      relays[kind] = relay
+      attachRelaySocket(relay)
+      return new Promise<void>((resolve, reject) => {
+        socket.addEventListener('open', () => resolve(), { once: true })
+        socket.addEventListener('error', () => reject(new Error(`${kind} relay failed`)), { once: true })
+      })
+    }
+
+    const sendRelay = (kind: RelayKind, data: any) => {
+      relays[kind]?.socket.send(data instanceof Uint8Array
+        ? data
+        : new Uint8Array(data))
+      return Promise.resolve()
+    }
+
+    /** Drop the items up to `afterCursor`, wait for the next one, and encode it, or with `batch` every item that waits. */
     const readRelay = async (
-      current: () => RelaySocket | undefined,
+      kind: RelayKind,
       relayId: number,
       afterCursor: string,
+      batch = false,
     ): Promise<number[]> => {
       const acknowledged = BigInt(afterCursor)
       while (true) {
-        const relay = current()
+        const relay = relays[kind]
         if (!relay || relay.relayId !== relayId)
           throw new Error('relay receiver is closed or superseded')
         while (true) {
@@ -166,17 +229,19 @@ export async function installDesktopBridgeMock(
             break
           relay.deliveries.shift()
         }
-        const delivery = relay.deliveries[0]
-        if (delivery) {
-          return win[relayEncoderBinding](delivery.message instanceof ArrayBuffer
+        if (relay.deliveries.length > 0) {
+          const selected = batch
+            ? relay.deliveries
+            : relay.deliveries.slice(0, 1)
+          return win[relayEncoderBinding](selected.map(({ cursor, message }) => message instanceof ArrayBuffer
             ? {
-                cursor: delivery.cursor.toString(),
-                data: Array.from(new Uint8Array(delivery.message)),
+                cursor: cursor.toString(),
+                data: Array.from(new Uint8Array(message)),
               }
             : {
-                cursor: delivery.cursor.toString(),
-                close: delivery.message,
-              })
+                cursor: cursor.toString(),
+                close: message,
+              }), batch)
         }
         await new Promise<void>(resolve => relay.waiters.add(resolve))
       }
@@ -217,40 +282,25 @@ export async function installDesktopBridgeMock(
             })
           })
         }
-        case 'open_channel_relay': {
-          closeRelay(channelRelay)
-          const protocol = window.location.protocol === 'https:'
-            ? 'wss:'
-            : 'ws:'
-          const socket = new WebSocket(
-            `${protocol}//${window.location.host}/ws/channel`,
-            ['channel-relay'],
-          )
-          channelRelay = {
-            relayId: args.relayId,
-            socket,
-            nextCursor: 1n,
-            deliveries: [],
-            waiters: new Set(),
-          }
-          attachRelaySocket(channelRelay)
-          return new Promise<void>((resolve, reject) => {
-            socket.addEventListener('open', () => resolve(), { once: true })
-            socket.addEventListener('error', () => reject(new Error('channel relay failed')), { once: true })
-          })
-        }
+        case 'open_channel_relay':
+          return openRelay('channel', args.relayId)
         case 'read_channel_relay':
-          return readRelay(() => channelRelay, args.relayId, args.afterCursor)
+          return readRelay('channel', args.relayId, args.afterCursor)
         case 'send_channel_message':
-          channelRelay?.socket.send(args instanceof Uint8Array
-            ? args
-            : new Uint8Array(args))
-          return Promise.resolve()
+          return sendRelay('channel', args)
         case 'close_channel_relay':
-          channelRelay = closeRelay(channelRelay, args.relayId)
+          closeRelay('channel', args.relayId)
+          return Promise.resolve()
+        case 'open_media_relay':
+          return openRelay('media', args.relayId)
+        case 'read_media_relay_batch':
+          return readRelay('media', args.relayId, args.afterCursor, true)
+        case 'send_media_message':
+          return sendRelay('media', args)
+        case 'close_media_relay':
+          closeRelay('media', args.relayId)
           return Promise.resolve()
         case 'open_userevents_relay': {
-          closeRelay(userEventsRelay)
           const params = new URLSearchParams()
           if (args.workspaceIds?.length)
             params.set('workspace_ids', args.workspaceIds.join(','))
@@ -258,33 +308,15 @@ export async function installDesktopBridgeMock(
             params.set('layout_sync', args.layoutSync)
           if (args.clientId)
             params.set('client_id', args.clientId)
-          const protocol = window.location.protocol === 'https:'
-            ? 'wss:'
-            : 'ws:'
           const qs = params.toString()
-          const socket = new WebSocket(
-            `${protocol}//${window.location.host}/ws/userevents${qs
-              ? `?${qs}`
-              : ''}`,
-            ['userevents-relay'],
-          )
-          userEventsRelay = {
-            relayId: args.relayId,
-            socket,
-            nextCursor: 1n,
-            deliveries: [],
-            waiters: new Set(),
-          }
-          attachRelaySocket(userEventsRelay)
-          return new Promise<void>((resolve, reject) => {
-            socket.addEventListener('open', () => resolve(), { once: true })
-            socket.addEventListener('error', () => reject(new Error('userevents relay failed')), { once: true })
-          })
+          return openRelay('userEvents', args.relayId, qs
+            ? `?${qs}`
+            : '')
         }
         case 'read_userevents_relay':
-          return readRelay(() => userEventsRelay, args.relayId, args.afterCursor)
+          return readRelay('userEvents', args.relayId, args.afterCursor)
         case 'close_userevents_relay':
-          userEventsRelay = closeRelay(userEventsRelay, args.relayId)
+          closeRelay('userEvents', args.relayId)
           return Promise.resolve()
         default:
           return null
@@ -357,5 +389,10 @@ export async function installDesktopBridgeMock(
     relayEncoderBinding,
     delegateSharedCommands,
     sessionBinding: options.sessionBinding ?? '',
+    endpoints: {
+      channel: { route: WS_CHANNEL_ROUTE, subprotocol: WS_SUBPROTOCOL_CHANNEL_RELAY },
+      media: { route: WS_CHANNEL_MEDIA_ROUTE, subprotocol: WS_SUBPROTOCOL_CHANNEL_MEDIA_RELAY },
+      userEvents: { route: WS_USER_EVENTS_ROUTE, subprotocol: WS_SUBPROTOCOL_USER_EVENTS_RELAY },
+    },
   })
 }
