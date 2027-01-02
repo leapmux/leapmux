@@ -349,8 +349,12 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 		slog.Warn("read tab identity before retirement", "tab_id", tabID, "error", err)
 		return teardownResult(teardownPending, "The Worker could not verify the tab's registered identity"), retirementRetry, nil
 	}
-	if (stillCurrent != nil && !stillCurrent()) || row.State == creationCancelRequested ||
-		(tabType == leapmuxv1.TabType_TAB_TYPE_AGENT && proofKind == requireHubRetirement && svc.hasFailoverAttempt(attemptCtx, userID, tabID)) {
+	// Each read of the creation applies this check, because the row can change while the lock is free.
+	deferred := func(row db.TabCreation) bool {
+		return (stillCurrent != nil && !stillCurrent()) || row.State == creationCancelRequested ||
+			(tabType == leapmuxv1.TabType_TAB_TYPE_AGENT && proofKind == requireHubRetirement && svc.hasFailoverAttempt(attemptCtx, userID, tabID))
+	}
+	if deferred(row) {
 		unlock()
 		return teardownResult(teardownPending, "The tab has a pending lifecycle operation"), retirementDeferred, nil
 	}
@@ -392,11 +396,15 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 				slog.Warn("read tab identity before retirement", "tab_id", tabID, "error", readErr)
 				return teardownResult(teardownPending, "The Worker could not verify the tab's registered identity"), retirementRetry, nil
 			}
-			if current.State != row.State ||
-				(stillCurrent != nil && !stillCurrent()) ||
-				(tabType == leapmuxv1.TabType_TAB_TYPE_AGENT && proofKind == requireHubRetirement && svc.hasFailoverAttempt(attemptCtx, userID, tabID)) {
+			// A startup can publish or commit the creation while the Hub answers. That
+			// refuses no close: the proof holds for the tab in each of these states.
+			if deferred(current) {
 				unlock()
 				return teardownResult(teardownPending, "The tab has a pending lifecycle operation"), retirementDeferred, nil
+			}
+			if current.State == creationRejected {
+				unlock()
+				return teardownResult(teardownPending, "The tab has a pending lifecycle operation"), retirementExcluded, nil
 			}
 			row = current
 			finishedBefore, readErr = svc.tabCloseFinished(attemptCtx, row)

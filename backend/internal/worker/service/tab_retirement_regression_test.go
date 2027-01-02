@@ -547,3 +547,43 @@ func TestTabRetirementReReadAfterProofClassifiesMissingMismatchAndTransientError
 		})
 	}
 }
+
+// The startup of a tab runs beside its close, and it can move the creation forward while the close waits for the proof of
+// the Hub. The proof holds for the tab in each of these states, so only the state after the proof decides.
+func TestTabRetirementReReadAfterProofAppliesTheCurrentState(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name          string
+		before, after int64
+		expected      retirementDisposition
+	}{
+		{name: "a published startup that commits still closes", before: creationPublished, after: creationCommitted, expected: retirementComplete},
+		{name: "a pending creation that publishes still closes", before: creationPending, after: creationPublished, expected: retirementComplete},
+		{name: "a new cancellation defers", before: creationPublished, after: creationCancelRequested, expected: retirementDeferred},
+		{name: "a rejected creation is excluded", before: creationPending, after: creationRejected, expected: retirementExcluded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			const id = "state-after-proof"
+			seedAgent(t, svc, id)
+			tab := agentTabIdent(id)
+			// The first read of the fixture inserts the creation of the agent.
+			_, err := svc.readTabCreationIdentity(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: id})
+			require.NoError(t, err)
+			setState := func(state int64) {
+				_, err := svc.DB.ExecContext(t.Context(), "UPDATE tab_creations SET state = ? WHERE tab_id = ?", state, id)
+				require.NoError(t, err)
+			}
+			setState(tc.before)
+			svc.readTabCreationIdentityFn = nil
+			svc.CheckTabRetirement = func(_ context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+				setState(tc.after)
+				return tabs, nil
+			}
+			result, disposition := svc.closeRetiredTabIf(t.Context(), "user-1", tab, worktreeCloseChoice{}, nil, requireHubRetirement)
+			assert.Equal(t, tc.expected, disposition, "%s", result.GetFailureMessage())
+		})
+	}
+}
