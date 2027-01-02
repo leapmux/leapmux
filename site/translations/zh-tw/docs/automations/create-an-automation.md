@@ -3,7 +3,7 @@ title: "建立自動化"
 description: "在 LeapMux 中建立自動化：設定排程或檢查、新增隨機延遲或 Only if 條件、選擇 Quiet 或 Tell Me，並從命令列執行。"
 type: docs
 weight: 1
-source_blob: d46cdcc302ff900943316ec157f3b732152a098c
+source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
 ---
 
 建立自動化後，可以依排程、在檢查後或透過 webhook 啟動代理程式或執行終端機命令。您也可以手動啟動一次執行。
@@ -33,9 +33,9 @@ source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 6. 按一下 **Run Options** 旁的 **Change…**\ 來設定條件、時間限制或通知。
 7. 按一下 **Create Automation**。
 
-{{< screenshot src="automation-form" alt="自動化對話方塊，上方包含 Name 與 Starts on 事件，下方包含含有機器、資料夾、Scratch、Git 模式、Branch prefix、Base branch 與指示的 Each run starts" caption="自動化表單：上方為 Name 與 Starts on 事件，下方為 Each run starts。" >}}
+{{< screenshot src="automation-form" alt="自動化表單，上方為 Name 與 Starts on 事件，下方的 Each run starts 包含機器、資料夾、Scratch、Git 模式、Branch prefix、Base branch 與指示" caption="自動化表單：上方為 Name 與 Starts on 事件，下方為 Each run starts。" >}}
 
-若要稍後編輯自動化，請開啟側邊欄中該自動化工作空間的 **`⋯`** 選單，然後選取 **Edit…**。若要不等待事件就立即啟動一次執行，請在同一個選單中選取 **Run Now**。若要執行代理程式，可以選取 **Run Now with Text…** 新增一則訊息。
+若要稍後編輯自動化，請開啟側邊欄中該自動化工作空間的 **`⋯`** 選單，然後選擇 **Edit…**。LeapMux 會在自動化分頁中開啟 **Configuration**。若要立即執行而不等待事件，請在同一個選單中選取 **Run Now**。執行代理程式時，可以選取 **Run Now with Text…**\ 加入一則訊息。
 
 ## 組合排程、檢查與條件 {#combine-schedules-checks-and-conditions}
 
@@ -69,7 +69,7 @@ source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 | **Doorbell** | `automation:fire` | 僅限空白 | 傳回 `503` |
 | **Sealed Mailbox** | `automation:deposit` | 端對端加密的酬載 | 在 Hub 上排入佇列，最多保留 24 小時 |
 
-{{< screenshot src="automation-webhook" alt="自動化對話方塊，顯示包含 Doorbell 與 Sealed Mailbox 模式、端點 URL、簽章機密資訊控制項與速率限制的 Webhook 事件" caption="在 Starts on 中設定 Doorbell 或 Sealed Mailbox webhook 事件。" >}}
+{{< screenshot src="automation-webhook" alt="自動化表單，顯示包含 Doorbell 與 Sealed Mailbox 模式、端點 URL、簽章機密資訊控制項與速率限制的 Webhook 事件" caption="在 Starts on 中設定 Doorbell 或 Sealed Mailbox webhook 事件。" >}}
 
 - **Doorbell：**\ 傳送空白通知以喚醒在線上的 Worker。當自動化會自行讀取最新狀態（例如執行 `gh` 或 `git fetch`）時，請使用此模式。
 - **Sealed Mailbox：**\ 在將請求主體與標頭傳送至 Hub 之前，先以 Worker 的公開金鑰加密，因此 Hub 只會儲存密文，並在 Worker 離線時將事件排入佇列。每個 Worker 的信箱最多可保存 256 個待處理事件或 16 MiB。

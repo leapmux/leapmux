@@ -3,7 +3,7 @@ title: "Suche"
 description: "Durchsuchen Sie Chats, Code, Artefakte, Gedächtnis, Kommentarentwürfe und Automatisierungen auf Ihren Rechnern oder suchen Sie Text in geöffneten Tabs."
 type: docs
 weight: 15
-source_blob: f0273b73a899f176cd786451ada28114e2d50f3b
+source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
 ---
 
 LeapMux indiziert Ihre Chats, Ihre Artefakte und Ihren Workspace-Code auf jedem Worker und durchsucht das gemeinsame Gedächtnis, Kommentarentwürfe und Automatisierungen direkt auf jedem Worker. Diese Seite erklärt, wie Sie die globale Suche öffnen, das Such-Panel neben Ihren Kacheln andocken, Text in einem einzelnen Tab suchen, Suchfilter schreiben und die lokalen Indizes verwalten.
@@ -23,6 +23,10 @@ Sie können **Global Search** auch auf zwei anderen Wegen öffnen:
 - Filtern Sie über die Menüs neben der Bereichsauswahl nach Worker oder wechseln Sie zwischen **Best match** und **Newest**.
 - Bewegen Sie sich mit `↑` und `↓` durch die Ergebnisse und prüfen Sie den Vorschaubereich.
 - Drücken Sie `Enter`, um den ausgewählten Treffer zu öffnen. Drücken Sie `⌘Enter` / `Ctrl+Enter` oder klicken Sie auf **Dock Search**, um die Ergebnisse in ein angedocktes Panel neben Ihren Kacheln zu verschieben.
+
+### Suchanfragen vergleichen {#compare-searches}
+
+Klicken Sie in Global Search oder im angedockten Panel auf **Open in Tab**, um die Suchanfrage und ihre Filter in einen Tab vom Typ Search zu kopieren. Wiederholen Sie den Vorgang mit einer anderen Suchanfrage und verschieben Sie die Tabs in getrennte Kacheln. Jeder Tab behält seine eigenen Ergebnisse und seine eigene Auswahl. Wenn Sie das Fenster neu laden, löscht LeapMux die Suchanfragen und Ergebnisse.
 
 ### Die Suche neben Ihren Kacheln andocken {#dock-search-beside-your-tiles}
 

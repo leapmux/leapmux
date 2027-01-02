@@ -3,7 +3,7 @@ title: "자동화 만들기"
 description: "LeapMux에서 자동화를 만들고 일정이나 검사를 설정하는 방법을 설명합니다. 무작위 지연, Only if 조건, Quiet·Tell Me 선택, CLI 실행도 다룹니다."
 type: docs
 weight: 1
-source_blob: d46cdcc302ff900943316ec157f3b732152a098c
+source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
 ---
 
 자동화를 만들면 일정, 검사 결과 또는 웹훅에 따라 에이전트를 시작하거나 터미널 명령을 실행할 수 있습니다. 직접 실행을 시작할 수도 있습니다.
@@ -33,9 +33,9 @@ source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 6. 조건, 제한 시간, 알림을 설정하려면 **Run Options** 옆의 **Change…**\ 를 클릭하세요.
 7. **Create Automation**을 클릭하세요.
 
-{{< screenshot src="automation-form" alt="자동화 대화 상자. 위쪽에 Name과 Starts on 이벤트가 있고, 아래쪽에 컴퓨터, 폴더, Scratch, Git 모드, Branch prefix, Base branch, 지시 내용이 포함된 Each run starts가 표시되어 있습니다." caption="자동화 양식. 위쪽에 Name과 Starts on 이벤트가, 아래쪽에 Each run starts가 있습니다." >}}
+{{< screenshot src="automation-form" alt="자동화 양식. 위쪽에 Name과 Starts on 이벤트가 있고, 아래쪽에 컴퓨터, 폴더, Scratch, Git 모드, Branch prefix, Base branch, 지시 내용이 포함된 Each run starts가 표시되어 있습니다." caption="자동화 양식. 위쪽에 Name과 Starts on 이벤트가, 아래쪽에 Each run starts가 있습니다." >}}
 
-나중에 자동화를 수정하려면 사이드바에서 해당 워크스페이스의 **`⋯`** 메뉴를 열고 **Edit…**\ 를 선택하세요. 이벤트를 기다리지 않고 즉시 실행을 시작하려면 같은 메뉴에서 **Run Now**를 선택하세요. 에이전트 실행에 메시지를 추가하려면 **Run Now with Text…**\ 를 선택하세요.
+나중에 자동화를 수정하려면 사이드바에서 해당 워크스페이스의 **`⋯`** 메뉴를 열고 **Edit…**\ 를 선택하세요. 자동화 탭에서 **Configuration**이 열립니다. 이벤트를 기다리지 않고 즉시 실행을 시작하려면 같은 메뉴에서 **Run Now**를 선택하세요. 에이전트 실행에 메시지를 추가하려면 **Run Now with Text…**\ 를 선택하세요.
 
 ## 일정, 검사, 조건 조합하기 {#combine-schedules-checks-and-conditions}
 
@@ -69,7 +69,7 @@ source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 | **Doorbell** | `automation:fire` | 빈 본문만 허용 | `503` 반환 |
 | **Sealed Mailbox** | `automation:deposit` | 종단간 암호화된 페이로드 | Hub 대기열에 최대 24시간 보관 |
 
-{{< screenshot src="automation-webhook" alt="Doorbell과 Sealed Mailbox 모드, 엔드포인트 URL, 서명 시크릿 설정, 요청 횟수 제한이 있는 Webhook 이벤트를 보여 주는 자동화 대화 상자" caption="Starts on 안에서 Doorbell 또는 Sealed Mailbox 웹훅 이벤트를 설정할 수 있습니다." >}}
+{{< screenshot src="automation-webhook" alt="Doorbell과 Sealed Mailbox 모드, 엔드포인트 URL, 서명 시크릿 설정, 요청 횟수 제한이 있는 Webhook 이벤트를 보여 주는 자동화 양식" caption="Starts on 안에서 Doorbell 또는 Sealed Mailbox 웹훅 이벤트를 설정할 수 있습니다." >}}
 
 - **Doorbell:** 빈 알림을 보내 온라인 상태인 Worker를 깨웁니다. 자동화가 `gh`나 `git fetch`를 실행하는 등 최신 상태를 직접 읽어 올 때 사용하세요.
 - **Sealed Mailbox:** 요청 본문과 헤더를 Hub로 보내기 전에 Worker의 공개 키로 암호화하므로, Hub는 암호문만 저장하고 Worker가 오프라인인 동안 이벤트를 대기열에 보관합니다. 각 Worker의 메일함은 대기 중인 이벤트를 최대 256개 또는 16 MiB까지 보관합니다.

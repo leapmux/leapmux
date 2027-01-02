@@ -2,11 +2,12 @@ import type { LevelKey } from './levelKeys'
 import type { EntryChange, MemoryStore } from '~/stores/memory.store'
 import { create } from '@bufbuild/protobuf'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import { createMemo, createSignal, useContext } from 'solid-js'
+import { createMemo, createSignal, onCleanup, useContext } from 'solid-js'
 import { createDiscardGuard } from '~/components/common/discardGuard'
 import { MemoryTextEditSchema } from '~/generated/proto/leapmux/v1/memory_pb'
 import { useViewportBelow } from '~/hooks/useViewportBelow'
 import { createStableContext } from '~/lib/createStableContext'
+import { createKeyedElementRefs } from '~/lib/keyedElementRefs'
 import { breakpoints } from '~/styles/tokens'
 import { createMemoryNames } from './memoryNames'
 import { blockOf } from './memoryNotice'
@@ -21,10 +22,17 @@ export function editChange(entryId: string, expectedChangeId: string, title: str
 }
 
 /** The state that every part of the memory view shares. */
-export function createMemoryView(store: MemoryStore) {
+export function createMemoryView(store: MemoryStore, tab?: { width: () => number, closePanel: () => void }) {
+  const cards = createKeyedElementRefs<string, HTMLElement>()
+  const focusCard = (id: string) => {
+    const card = cards.get(id)
+    card?.focus()
+    card?.scrollIntoView?.({ block: 'nearest' })
+  }
   const names = createMemoryNames(store)
   const writer = useMemoryWriter(store)
-  const compact = useViewportBelow(breakpoints.sm)
+  const phone = useViewportBelow(breakpoints.sm)
+  const compact = createMemo(() => phone() || (tab !== undefined && tab.width() < breakpoints.sm))
   /** The form that is open: the ID of an entry, "new", or "instructions". */
   const [editing, setEditing] = createSignal<string>()
   const [dirty, setDirty] = createSignal(false)
@@ -32,10 +40,50 @@ export function createMemoryView(store: MemoryStore) {
     setEditing(undefined)
     setDirty(false)
   }
-  const guard = createDiscardGuard({ isChanged: dirty, onLeave: closeForm })
+  const discard = createDiscardGuard({ isChanged: dirty })
+
+  // The shell waits for a verdict even if the user keeps editing or another navigation
+  // replaces a close request while a save runs.
+  let pendingClose: ((allowed: boolean) => void) | undefined
+  const finishClose = (allowed: boolean) => {
+    pendingClose?.(allowed)
+    pendingClose = undefined
+  }
+  onCleanup(() => finishClose(false))
+  const replaceDraft = (then: () => void) => {
+    finishClose(false)
+    return discard.leave(then)
+  }
+  const leaveForm = (then: () => void) => discard.leave(() => {
+    closeForm()
+    tab?.closePanel()
+    then()
+  })
+  const guard = {
+    ...discard,
+    leave: (then: () => void) => {
+      finishClose(false)
+      return leaveForm(then)
+    },
+    answer: (drop: boolean) => {
+      if (!drop)
+        finishClose(false)
+      discard.answer(drop)
+    },
+  }
+  const requestClose = () => new Promise<boolean>((resolve) => {
+    if (pendingClose || discard.asks()) {
+      resolve(false)
+      return
+    }
+    pendingClose = resolve
+    leaveForm(() => finishClose(true))
+  })
 
   return {
     store,
+    registerCard: cards.register,
+    focusCard,
     names,
     writer,
     compact,
@@ -47,6 +95,9 @@ export function createMemoryView(store: MemoryStore) {
     cancelForm: () => guard.leave(() => {}),
     setDirty,
     guard,
+    requestClose,
+    replaceDraft,
+    inline: tab !== undefined,
     /** Why nobody can change something now. */
     block: createMemo(() => blockOf(store.status())),
     addBlock: createMemo(() => blockOf(store.status(), true)),

@@ -3,7 +3,7 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { sendScriptedTurn } from './helpers/scriptedTurn'
 import { clickTerminalText, printTerminalHyperlink, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { openAboutDialog, openPreferencesDialog, openTerminalViaUI, userBubbles } from './helpers/ui'
+import { openAboutDialog, openPreferencesDialog, openTerminalViaUI, preferencesView, userBubbles } from './helpers/ui'
 
 /**
  * Record what the app tries to open instead of opening it.
@@ -251,7 +251,7 @@ test.describe('Untrusted link prompt', () => {
 
     // 5. Preferences -> Files & Applications reflects saved domains, Clear List, Reset to Defaults, and global toggle.
     await openPreferencesDialog(page, 'files')
-    const prefs = page.getByRole('dialog', { name: 'Preferences' })
+    const prefs = preferencesView(page)
     const domainsControl = prefs.getByTestId('trusted-link-domains-control')
     await expect(domainsControl).toContainText('review.acme.example')
     await expect(domainsControl).toContainText('*.acme.example')
@@ -269,7 +269,7 @@ test.describe('Untrusted link prompt', () => {
 
     // Reset to Defaults (two-click confirm) restores github.com, and toggling Confirm off opens http without prompting.
     await openPreferencesDialog(page, 'files')
-    const prefsAgain = page.getByRole('dialog', { name: 'Preferences' })
+    const prefsAgain = preferencesView(page)
     const domainsAgain = prefsAgain.getByTestId('trusted-link-domains-control')
     await domainsAgain.getByTestId('trusted-link-domains-reset-defaults').click()
     await domainsAgain.getByRole('button', { name: 'Confirm?' }).click()
@@ -288,7 +288,7 @@ test.describe('Untrusted link prompt', () => {
 
     // Restore account defaults so later specs sharing this account see clean defaults.
     await openPreferencesDialog(page, 'files')
-    const prefsRestore = page.getByRole('dialog', { name: 'Preferences' })
+    const prefsRestore = preferencesView(page)
     await prefsRestore.getByRole('switch', { name: 'Confirm before opening untrusted links' }).click()
     await expect(prefsRestore.getByTestId('trusted-link-domains-control')).toBeVisible()
     await prefsRestore.getByLabel('Close').click()

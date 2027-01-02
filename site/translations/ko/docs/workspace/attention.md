@@ -3,7 +3,7 @@ title: "확인이 필요한 탭"
 description: "여러 워크스페이스에서 응답을 기다리는 에이전트를 찾고, 사이드바에서 승인 요청에 응답하고, 변경 사항을 검토하고, 한 기기에서만 턴 종료 알림음을 끄는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
+source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
 ---
 
 왼쪽 사이드바의 **Workspaces** 아래에서 어떤 에이전트가 응답을 기다리는지 확인하세요. 지금 보고 있는 채팅을 그대로 둔 채 사이드바에서 명령 실행을 승인할 수 있습니다.
@@ -35,6 +35,8 @@ source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
 ## Overview 열기 {#open-overview}
 
 `⇧⌘M` / `Ctrl+Shift+M`을 누르거나 명령 팔레트에서 **Toggle Overview**를 선택하세요. 워크스페이스 섹션 메뉴에서 **Overview**를 선택해도 됩니다. 표시 범위를 바꾸려면 **Current Workspace** 또는 **All Workspaces**를 선택하세요.
+
+작업 화면 옆에 Overview를 열어 두려면 **Open in Tab**을 클릭하세요. 탭에는 선택한 표시 범위와 기간이 그대로 유지됩니다.
 
 Overview에는 확인이 필요한 항목, 작업 중인 에이전트, 최근 작업 요약이 한곳에 표시됩니다. **Since you were away (digest)**\ 에서 **Last Visit**, **1h**, **24h**, **7d** 중 하나를 선택하세요. 요약에는 온라인 Worker에서 완료된 턴 수, 할 일 수, 자동화 실행 횟수, 기록된 사용량이 표시됩니다.
 

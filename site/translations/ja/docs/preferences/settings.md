@@ -1,13 +1,13 @@
 ---
 title: "環境設定"
-description: "LeapMuxのPreferencesダイアログにあるすべての設定について、機能、デフォルト値、アカウント全体に適用されるか1台のデバイスだけに適用されるかを説明します。"
+description: "LeapMuxの環境設定にあるすべての項目について、機能、デフォルト値、アカウント全体に適用されるか1台のデバイスだけに適用されるかを説明します。"
 type: docs
 weight: 1
 llms_full: false
-source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
+source_blob: 6c625752dfac36549475bc8ef8923523f3009366
 ---
 
-LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
+LeapMuxの個人用の設定は、すべて**Preferences**にあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
 
 ## 環境設定を開いて設定を探す {#open-preferences-and-find-a-setting}
 
@@ -15,7 +15,9 @@ LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあ�
 2. 左側でカテゴリーを選択します。すべてのカテゴリーを検索するには、`/`を押し、`font`などの単語を入力します。
 3. 設定を変更します。LeapMuxは、変更をすぐに適用します。**Save Profile**などの専用のボタンがあるフォームでは、そのボタンをクリックするまで、変更は適用されません。
 
-{{< screenshot src="preferences-dialog" alt="左側に検索ボックスとカテゴリーの一覧、右側にAppearanceの設定が表示されたPreferencesダイアログ。各設定の名前の横にAccount defaultメニューがある画面" caption="各設定の横にあるメニューは、値が適用される範囲を示します。" >}}
+{{< screenshot src="preferences-dialog" alt="左側に検索ボックスとカテゴリーの一覧、右側にAppearanceの設定が表示されたPreferencesタブ。各設定の名前の横にAccount defaultメニューがある画面" caption="各設定の横にあるメニューは、値が適用される範囲を示します。" >}}
+
+**Preferences**タブは現在のウィンドウに属します。オンラインのWorkerが1つもない場合でも使えます。**Maximize Preferences**をクリックすると、ウィンドウ全体に環境設定が表示されます。続いて**Show Beside Workspace**をクリックすると、環境設定をワークスペースと並べて表示し、設定の効果を確認できます。スマートフォンでは、環境設定が画面全体に表示されます。
 
 ## すべてのデバイスで同じ値を使うか、このデバイスだけ別の値にする {#use-one-value-everywhere-or-another-value-on-this-device}
 
@@ -24,7 +26,7 @@ LeapMuxは、ほとんどの設定を、次の2つの場所のいずれかに保
 - **アカウント:** LeapMuxは、値をアカウントに保存します。値は、サインインしたすべてのブラウザーとデスクトップアプリに適用されます。
 - **このデバイス:** LeapMuxは、値をこのブラウザー、またはこのコンピューターのLeapMux Desktopに保存します。この値は、ほかのデバイスとは共有されません。
 
-「[使用量（Usage）](#usage)」の最後の2つの設定は異なります。ダイアログでは横に**This device**と表示されますが、LeapMuxは、これらの設定をマシンに保存します。
+「[使用量（Usage）](#usage)」の最後の2つの設定は異なります。環境設定では各項目の横に**This device**と表示されますが、LeapMuxはこれらの設定をマシンに保存します。
 
 アカウントの設定でも、1台のデバイスだけで別の値を使用できます。
 

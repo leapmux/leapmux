@@ -1,8 +1,8 @@
 /**
  * What the shell gives to the views of the shared memory, and the request to open the memory view.
  *
- * The view and Preferences render beside the shell, not inside it, so they can use no context of it. The
- * shell provides its part here, as `provideMemory` does for the store.
+ * Preferences and the fallback dialog can render outside the shell. The shell provides its part here,
+ * as `provideMemory` does for the store.
  */
 
 import type { LevelKey } from './levelKeys'
@@ -11,6 +11,7 @@ import type { SelectionDestination, SelectionSource } from '~/components/common/
 import type { AutomationSpec } from '~/generated/proto/leapmux/v1/automation_pb'
 import type { MemoryEntryView } from '~/generated/proto/leapmux/v1/memory_pb'
 import { createSignal, onCleanup } from 'solid-js'
+import { showWarnToast } from '~/components/common/Toast'
 import { keyOfLevel, levelParts } from './levelKeys'
 
 export interface MemoryShell {
@@ -29,13 +30,13 @@ export interface MemoryShell {
   incorporate: (repository: string, keys: readonly string[]) => void
   /** Open the New Automation form pre-filled to tidy up the shared memory. */
   tidyMemory?: ((workerId: string, spec: AutomationSpec) => void) | undefined
-  /** Open the runs dialog of an existing tidying Automation. */
+  /** Show the runs of an existing tidying Automation. */
   openTidyRuns?: ((automation: AutomationRef) => void) | undefined
   /** The machine and folder of the active tab, for repository roles in the memory view. */
   activeFolder?: (() => MemoryFolder | undefined) | undefined
   /** Open a file on a machine in a tab, for **Open File** on a repository role. */
   openFile?: ((workerId: string, path: string, workingDir: string) => void) | undefined
-  /** Resolve the active chat destination for Mention in Chat actions inside MemoryDialog. */
+  /** Resolve the active chat destination for Mention in Chat actions inside Memory. */
   resolveSelectionDestination?: ((source?: SelectionSource) => SelectionDestination | undefined) | undefined
 }
 
@@ -85,16 +86,44 @@ export interface MemoryTarget {
   folder?: MemoryFolder
 }
 
+type MemoryTabOpener = (target: MemoryTarget) => Promise<boolean>
+let tabOpener: MemoryTabOpener | undefined
+let request = 0
+
+/** A shell without a writable workspace returns false so the dialog can still open. */
+export function provideMemoryTabOpener(open: MemoryTabOpener): void {
+  tabOpener = open
+  onCleanup(() => {
+    if (tabOpener === open) {
+      tabOpener = undefined
+      request++
+    }
+  })
+}
+
 const [target, setTarget] = createSignal<MemoryTarget>()
 
-/** What the open memory view shows first. Undefined while it is closed. */
+/** What the fallback dialog shows first. Undefined while it is closed. */
 export const memoryTarget = target
 
 export function openMemory(next: MemoryTarget = {}): void {
-  setTarget(next)
+  const opener = tabOpener
+  const current = ++request
+  if (!opener) {
+    setTarget(next)
+    return
+  }
+  void opener(next).then((opened) => {
+    if (!opened && current === request && opener === tabOpener)
+      setTarget(next)
+  }).catch((err: unknown) => {
+    if (current === request && opener === tabOpener)
+      showWarnToast('LeapMux could not open Memory.', err)
+  })
 }
 
 export function closeMemory(): void {
+  request++
   setTarget(undefined)
 }
 

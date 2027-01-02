@@ -3,24 +3,26 @@ title: "Ausführungen, Bereinigung und Änderungen durch Agents"
 description: "Ausführungen von Automatisierungen: Zeitlimits, Benachrichtigungen, Bereinigung von Worktrees und Branches, Ordnervertrauen und Wiederherstellung."
 type: docs
 weight: 3
-source_blob: 7208e256ec9093f13baa726f22a679fe36409935
+source_blob: 2ab0b408ba3e47849bbba4b137c7b7e36d8f7c0a
 ---
 
 Jedes Mal, wenn eine Automatisierung startet, öffnet LeapMux eine Ausführung im Workspace der Automatisierung. Diese Seite erklärt, was zu einer Ausführung gehört, wie die Bereinigung mit ihren Dateien und Branches umgeht, wie Benachrichtigungen funktionieren und wie Sie Änderungen prüfen oder rückgängig machen, die ein Agent an einer Automatisierung vorgenommen hat.
 
 ## Ausführungen prüfen {#inspect-runs}
 
-In der linken Seitenleiste hat jede Automatisierung eine eigene Workspace-Zeile. Öffnen Sie das Menü **`⋯`** des Workspaces und wählen Sie **Show Runs…** (oder klicken Sie auf einer Automatisierungskarte unter [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/) auf **Show Runs**), um den Dialog mit den Ausführungen zu öffnen.
+In der linken Seitenleiste hat jede Automatisierung eine eigene Workspace-Zeile. Um im Tab der Automatisierung die Ansicht **Runs** zu öffnen, wählen Sie im Menü **`⋯`** des Workspaces **Show Runs…**. Sie können auch unter [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/) auf einer Automatisierungskarte auf **Show Runs** klicken.
 
 {{< screenshot src="automations-in-the-sidebar" alt="Die linke Seitenleiste mit der Workspace-Zeile einer Automatisierung, den Tabs ihrer Ausführungen und einer Hinweiskarte der Automatisierung unter Workspaces" caption="Jede Automatisierung hat ihren eigenen Workspace in der Seitenleiste und Hinweise unter Workspaces." >}}
 
-Wenn der Workspace keine Tabs enthält, klicken Sie auf seinen Namen. Sie sehen dann den Zeitplan und den Zeitpunkt der nächsten Ausführung oder Prüfung. Mit **Run Now** starten Sie eine Ausführung, mit **Show Runs…** öffnen Sie den Verlauf und mit **Edit…** ändern Sie die Automatisierung.
+Wenn der Workspace keine Tabs enthält, klicken Sie auf seinen Namen, um den Tab der Automatisierung zu öffnen. Schon vor der ersten Ausführung zeigt **Runs** den Zeitplan und den Zeitpunkt der nächsten Ausführung oder Prüfung. Klicken Sie auf **Run Now**, um eine Ausführung zu starten.
 
-{{< screenshot src="automation-workspace" alt="Zeitplan und nächste Ausführung von Review Dependabot PRs über den Schaltflächen Run Now, Show Runs… und Edit…" caption="Die Auswahl des Workspaces startet keine Ausführung." >}}
+Öffnen Sie **Configuration**, um die Automatisierung zu bearbeiten, und **Versions**, um Änderungen zu vergleichen. Öffnen Sie eine Ausführung, um den Chat oder die Terminalausgabe in einem eigenen Tab zu sehen. Wenn Sie den Tab der Automatisierung schließen, bleiben der Zeitplan und die aktiven Ausführungen unverändert.
 
-{{< screenshot src="automation-runs" alt="Dialog Automation Runs mit einer Liste der letzten Ausführungen samt Status, Laufzeit und Schaltflächen zum Öffnen, Stoppen, Anhalten oder sofortigen Starten" caption="Prüfen Sie die letzten Ausführungen, halten Sie die Automatisierung an, setzen Sie diese fort oder starten Sie sofort eine Ausführung." >}}
+{{< screenshot src="automation-workspace" alt="Zeitplan und nächste Ausführung von Review Dependabot PRs im Tab der Automatisierung" caption="Die Auswahl des Workspaces startet keine Ausführung." >}}
 
-Das Badge mit der Uhr zeigt an, wie lange der Start der Ausführung zurückliegt. Sie finden es am Haupt-Tab in der Seitenleiste und unter **Show Runs…**. Bewegen Sie den Mauszeiger über das Badge, um die genaue Startzeit zu sehen.
+{{< screenshot src="automation-runs" alt="Ansicht Runs mit einer Liste der letzten Ausführungen samt Status, Laufzeit und Schaltflächen zum Öffnen, Stoppen, Anhalten oder sofortigen Starten" caption="Prüfen Sie die letzten Ausführungen, halten Sie die Automatisierung an, setzen Sie diese fort oder starten Sie sofort eine Ausführung." >}}
+
+Das Badge mit dem Uhrsymbol zeigt, wie lange der Start der Ausführung zurückliegt. Sie sehen es am Haupt-Tab in der Seitenleiste und in der Ansicht **Runs**. Bewegen Sie den Mauszeiger über das Badge, um die genaue Uhrzeit zu sehen.
 
 Jede Zeile zeigt den Status der Ausführung, den Auslöser (einen Zeitplan, eine Prüfung, ein Webhook-Ereignis oder einen manuellen Start), die Laufzeit sowie alle Ordner und Branches, die die Bereinigung behalten hat. Sie können Ausführungen auch mit `leapmux automation runs <automation>` auflisten und prüfen sowie angenommene, abgelehnte, deduplizierte oder durch das Ratenlimit begrenzte Webhook-Ereignisse mit `leapmux automation webhook deliveries <automation>` prüfen.
 
@@ -68,7 +70,7 @@ Jeder Worker hat eine Aufbewahrungseinstellung, die festlegt, wie viele beendete
 
 Wenn die Bereinigung eine alte Ausführung entfernt, schließt sie die Tabs der Ausführung und löscht die Ordner, die die Ausführung erstellt hat, nach folgenden Regeln:
 
-- **Nicht committete Änderungen und eindeutige Commits bleiben erhalten:** Die Bereinigung behält einen Worktree, wenn er geänderte oder neue verfolgte Dateien, nicht verfolgte Dateien oder Commits enthält, die in keinem anderen lokalen Branch, Tag oder Remote-Tracking-Branch vorkommen. Der Dialog mit den Ausführungen zeigt, warum der Ordner erhalten blieb.
+- **Nicht committete Änderungen und eindeutige Commits bleiben erhalten:** Die Bereinigung behält einen Worktree, wenn er geänderte oder neue verfolgte Dateien, nicht verfolgte Dateien oder Commits enthält, die in keinem anderen lokalen Branch, Tag oder Remote-Tracking-Branch vorkommen. Die Ansicht **Runs** zeigt, warum der Ordner erhalten blieb.
 - **Von Git ignorierte Dateien werden mit dem Worktree gelöscht:** Die Bereinigung löscht ignorierte Dateien zusammen mit einem sauberen Worktree ohne Rückfrage, einschließlich Plänen und Ledgern in `.leapmux`. Auch ein Git-Klon innerhalb eines ignorierten Ordners wird mitsamt seinen Commits gelöscht.
 - **Branches:** Bei **Create New Worktree** löscht die Bereinigung den Branch der Ausführung, sofern dadurch keine eindeutigen Commits verloren gehen. Bei **Create New Branch** wendet die Bereinigung dieselbe Regel an und löscht den Branch der Ausführung, sobald der Checkout nicht mehr auf diesem Branch steht und keine eindeutigen Commits verloren gehen.
 - **Scratch-Ordner:** Die Bereinigung löscht einen von der Ausführung erstellten Scratch-Ordner, es sei denn, Sie haben die Ausführung übernommen, ihren Tab angeheftet oder beim Schließen des letzten Tabs **Keep** gewählt.

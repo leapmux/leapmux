@@ -4,7 +4,7 @@ import { CODE_BLOCK_TINT_PERCENT } from '../../src/styles/codePalette'
 import { colorAlpha } from '../../src/test-support/color'
 import { test } from './fixtures'
 import { openPreferencesAs, pickThemeMode, setPreferenceScope, themeModeRadio } from './helpers/preferences'
-import { expandSidebarSection, expectDialogStaysOpen, getBrowserPrefValue, openAppAs, openSettingsAt, pickTheme, resolvedColor, sidebarSectionHeader } from './helpers/ui'
+import { expandSidebarSection, expectDialogStaysOpen, getBrowserPrefValue, openAppAs, openSettingsAt, pickTheme, preferencesView, resolvedColor, sidebarSectionHeader } from './helpers/ui'
 
 /**
  * The palette actually reaches the page.
@@ -105,7 +105,7 @@ test.describe('Theme picker', () => {
     await pickTheme(emptyState, 'gruvbox')
     await expect(page.locator('html')).toHaveAttribute('data-ui-theme', 'gruvbox')
 
-    // The dialog reads the same key, so it reports what the empty state wrote.
+    // Preferences reads the same key, so it reports what the empty state wrote.
     await openSettingsAt(page, 'appearance')
     const themeRow = page.locator('[data-setting-id="appearance.theme"]')
     await expect(themeRow.getByTestId('theme-chooser-name')).toHaveAttribute('data-value', 'gruvbox')
@@ -338,7 +338,7 @@ test.describe('Theme picker', () => {
   })
 
   /**
-   * Open the UI theme menu inside a freshly opened Preferences dialog.
+   * Open the UI theme menu after opening Preferences.
    *
    * Returns the panel and the popover. The popover is matched by aria-label as
    * well as testid: Appearance renders three `ThemeChooser`s -- UI, terminal
@@ -352,8 +352,8 @@ test.describe('Theme picker', () => {
     return { panel, trigger, menu }
   }
 
-  test('leaves an open dialog off the containing-block chain of its menus', async ({ page, leapmuxServer }) => {
-    // A menu popover inside a dialog is `position: fixed` and is placed with
+  test('keeps the theme menu positioned relative to the viewport in Preferences', async ({ page, leapmuxServer }) => {
+    // A menu popover inside Preferences is `position: fixed` and is placed with
     // VIEWPORT coordinates by `calcPopoverPosition`. Any transform on an
     // ancestor -- `scale(1)` included, which paints nothing -- makes that
     // ancestor the containing block for it, so those coordinates come to mean
@@ -362,7 +362,7 @@ test.describe('Theme picker', () => {
     // The damage is invisible until dismiss. An open popover sits in the top
     // layer, which resolves against the viewport whatever its ancestors say; on
     // the way out it leaves the top layer and the same unchanged `left`
-    // re-resolves against the dialog, jumping the menu right by the dialog's own
+    // resolves against the transformed ancestor, shifting the menu by its
     // left offset. Chromium keeps it in the top layer for the whole close
     // transition and hides the jump, so this asserts the CAUSE rather than the
     // symptom -- the symptom is only reachable on WebKit.
@@ -383,7 +383,7 @@ test.describe('Theme picker', () => {
           continue
         const s = getComputedStyle(n)
         // `filter` and `perspective` establish one for fixed descendants too,
-        // so a future backdrop treatment on the dialog cannot slip past.
+        // so a future backdrop treatment on the panel cannot slip past.
         if (s.transform !== 'none' || s.filter !== 'none' || s.perspective !== 'none')
           found.push(`${n.tagName.toLowerCase()} transform=${s.transform} filter=${s.filter}`)
       }
@@ -453,33 +453,30 @@ test.describe('Theme picker', () => {
   })
 
   // One Escape dismisses ONE layer, innermost first -- the WAI-ARIA menu
-  // pattern. The menu is the layer above the dialog, so the first press takes
-  // the menu and leaves the dialog; only the second press takes the dialog.
+  // pattern. The first press closes the menu. The second closes Preferences.
   //
   // Chromium is required. happy-dom has no `showModal`, no top layer and no
   // native popover light-dismiss, so a unit test passes on the broken app.
-  test('dismisses the menu on the first Escape and the dialog on the second', async ({ page, leapmuxServer }) => {
+  test('dismisses the menu on the first Escape and Preferences on the second', async ({ page, leapmuxServer }) => {
     const { trigger, menu } = await openThemeMenu(page, leapmuxServer.adminToken)
-    const dialog = page.getByRole('dialog', { name: 'Preferences' })
+    const dialog = preferencesView(page)
     await trigger.click()
     await expect(menu).toBeVisible()
 
     await page.keyboard.press('Escape')
     await expect(menu).toBeHidden()
 
-    // `Dialog` defers its unmount by `motion.fast` ms so the fade-out can play,
-    // so a bare visibility check here also passes on a dialog that IS closing.
-    // The check reads the closing state itself.
-    await expectDialogStaysOpen(dialog, 'the first Escape took the dialog as well as the menu')
+    // The fallback dialog stays visible during its exit animation.
+    await expectDialogStaysOpen(dialog, 'the first Escape also closed Preferences')
 
-    // The dialog is still live, not merely still painted.
+    // Check that Preferences still responds to clicks.
     await trigger.click()
     await expect(menu).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(menu).toBeHidden()
 
     await page.keyboard.press('Escape')
-    await expect(dialog, 'the second Escape left the dialog open').toBeHidden()
+    await expect(dialog, 'the second Escape left Preferences open').toBeHidden()
   })
 
   test('turns the code block opaque when the syntax theme opposes the app', async ({ page, leapmuxServer }) => {

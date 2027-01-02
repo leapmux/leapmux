@@ -433,14 +433,31 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
           : {}),
       }
     }
+    case 'automation':
+    case 'previousAttempt':
+    case 'memory':
+    case 'overview':
+    case 'search':
     case 'usage':
     case 'sideChats': {
       const originalTabId = optionalNonEmptyString(raw.originalTabId)
       const workerId = optionalNonEmptyString(raw.workerId)
       if (!originalTabId || !workerId)
         return undefined
-      const label = optionalNonEmptyString(raw.label) ?? (raw.kind === 'usage' ? 'Usage' : 'Side Chats')
+      const label = optionalNonEmptyString(raw.label) ?? ({
+        automation: 'Automation',
+        previousAttempt: 'Previous Attempt',
+        memory: 'Memory',
+        overview: 'Overview',
+        search: 'Search',
+        usage: 'Usage',
+        sideChats: 'Side Chats',
+      })[raw.kind]
       const tileId = optionalNonEmptyString(raw.tileId)
+      if (raw.kind === 'automation' || raw.kind === 'previousAttempt') {
+        const targetId = optionalNonEmptyString(raw.targetId)
+        return targetId ? { kind: raw.kind, originalTabId, label, workerId, tileId, targetId } : undefined
+      }
       return {
         kind: raw.kind,
         originalTabId,

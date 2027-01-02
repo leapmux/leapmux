@@ -1,4 +1,4 @@
-import type { Component } from 'solid-js'
+import type { Component, JSX } from 'solid-js'
 import type { MemoryNames } from './memoryNames'
 import type { NoticeReviewTarget } from './memoryShell'
 import type { ReviewButton } from '~/components/common/ReviewDialog'
@@ -15,6 +15,7 @@ import type { MemoryStore } from '~/stores/memory.store'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { Code } from '@connectrpc/connect'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { ReviewDialog } from '~/components/common/ReviewDialog'
@@ -46,6 +47,7 @@ import {
   noticeErrorText,
   restoreMemoryNotice,
 } from './memoryNotices'
+import { MemoryPanel } from './MemoryPanel'
 
 function toReviewDifference(diff: MemoryNoticeDifference): ReviewDifference {
   return {
@@ -292,9 +294,10 @@ function footerAsideText(view: MemoryNoticeView): string {
 export const MemoryNoticeReviewDialog: Component<{
   store: MemoryStore
   target: NoticeReviewTarget
+  inline?: boolean
   onClose: () => void
 }> = (props) => {
-  // oxlint-disable-next-line solid/reactivity -- The host mounts one keyed dialog per noticeId.
+  // oxlint-disable-next-line solid/reactivity -- The host mounts one keyed view per noticeId.
   const { store, target: { noticeId } } = props
   const names = createMemoryNames(store)
   reviewClock.subscribe()
@@ -434,22 +437,49 @@ export const MemoryNoticeReviewDialog: Component<{
     return [dismiss]
   }
 
+  // Browsing versions in Memory does not acknowledge the notice. Needs Attention
+  // keeps the explicit Acknowledge and Delete actions in its review dialog.
+  const Frame: Component<{ view: MemoryNoticeView, children: JSX.Element }> = (frame) => {
+    const title = () => item()?.title ?? 'Review Change'
+    return (
+      <Show
+        when={props.inline}
+        fallback={(
+          <ReviewDialog
+            title={title()}
+            source={sourceLineText(frame.view)}
+            askedAt={0}
+            subject={subject()}
+            isLoading={loading()}
+            buttons={buttons()}
+            busy={busy()}
+            over={over()}
+            onClose={() => props.onClose()}
+            aside={<span class={reviewStyles.dismissNote}>{footerAsideText(frame.view)}</span>}
+            testId="memory-notice-review"
+          >
+            {frame.children}
+          </ReviewDialog>
+        )}
+      >
+        <MemoryPanel inline title={title()} class={memoryStyles.dialog} busy={busy() !== undefined} onClose={props.onClose} data-testid="memory-versions">
+          <section class={memoryStyles.dialogBody}>
+            <p class={memoryStyles.muted}>{sourceLineText(frame.view)}</p>
+            {frame.children}
+            <Show when={over()}>{text => <NoticeBox warning>{text()}</NoticeBox>}</Show>
+          </section>
+          <footer class={actionsFooter}>
+            <button type="button" class="outline" disabled={busy() !== undefined} onClick={() => props.onClose()}>Close</button>
+          </footer>
+        </MemoryPanel>
+      </Show>
+    )
+  }
+
   return (
     <Show when={shown()}>
       {view => (
-        <ReviewDialog
-          title={item()?.title ?? 'Review Change'}
-          source={sourceLineText(view())}
-          askedAt={0}
-          subject={subject()}
-          isLoading={loading()}
-          buttons={buttons()}
-          busy={busy()}
-          over={over()}
-          onClose={() => props.onClose()}
-          aside={<span class={reviewStyles.dismissNote}>{footerAsideText(view())}</span>}
-          testId="memory-notice-review"
-        >
+        <Frame view={view()}>
           <Show
             when={detail()}
             fallback={(
@@ -496,7 +526,7 @@ export const MemoryNoticeReviewDialog: Component<{
               </div>
             )}
           </Show>
-        </ReviewDialog>
+        </Frame>
       )}
     </Show>
   )

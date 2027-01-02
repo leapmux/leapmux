@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import type { EditedAutomation, PresentAutomation } from './AutomationDialog'
+import type { ConfigurationTab, EditedAutomation, PresentAutomation } from './AutomationDialog'
 import type { AutomationFormTarget } from './automationShell'
 import type { LaunchLocation } from '~/components/shell/launchContext'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
@@ -39,7 +39,13 @@ function useStoredAutomation({ workerId, automationId }: Pick<EditedAutomation, 
 }
 
 /** The form with the machines of the account. */
-const ConnectedForm: Component<AutomationFormHostProps & { target: AutomationFormTarget }> = (props) => {
+export const ConnectedForm: Component<{
+  target: AutomationFormTarget
+  repoGitStore: AutomationFormHostProps['repoGitStore']
+  shown?: AutomationFormHostProps['shown']
+  tab?: ConfigurationTab
+  onClose: () => void
+}> = (props) => {
   const registry = useWorkerRegistry()
   const machines = createMemo(() => (registry?.workers() ?? []).map(({ id, online }) => ({
     id,
@@ -52,13 +58,14 @@ const ConnectedForm: Component<AutomationFormHostProps & { target: AutomationFor
   // oxlint-disable-next-line solid/reactivity -- Another target opens another form.
   const { target } = props
   const stored = target.kind === 'edit' ? useStoredAutomation(target, () => isOnline(target.workerId)) : undefined
-  const shown = untrack(() => props.shown())
+  const shown = untrack(() => props.shown?.())
   const start = target.kind === 'new'
-    ? target.prepared ?? (untrack(() => isOnline(shown.workerId)) ? shown : undefined)
+    ? target.prepared ?? (shown && untrack(() => isOnline(shown.workerId)) ? shown : undefined)
     : undefined
 
   return (
     <AutomationDialog
+      tab={props.tab}
       edited={target.kind === 'edit' && stored ? { ...target, stored: stored() } : undefined}
       start={start}
       machines={machines()}
@@ -68,7 +75,7 @@ const ConnectedForm: Component<AutomationFormHostProps & { target: AutomationFor
       onSave={saveAutomation}
       onTest={testAutomationCommand}
       onPreview={previewAutomationTime}
-      onClose={closeAutomationForm}
+      onClose={props.onClose}
     />
   )
 }
@@ -78,7 +85,7 @@ export const AutomationFormHost: Component<AutomationFormHostProps> = (props) =>
   onCleanup(closeAutomationForm)
   return (
     <Show when={automationFormTarget()} keyed>
-      {target => <ConnectedForm {...props} target={target} />}
+      {target => <ConnectedForm {...props} target={target} onClose={closeAutomationForm} />}
     </Show>
   )
 }

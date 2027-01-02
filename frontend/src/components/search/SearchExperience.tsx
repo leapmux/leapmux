@@ -2,15 +2,18 @@ import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { SearchDomain, SearchHit } from '~/generated/proto/leapmux/v1/search_pb'
 import type { SearchDomainTab, SearchScopeMode, SearchStore } from '~/stores/search.store'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
+import ExternalLink from 'lucide-solid/icons/external-link'
 import PanelRight from 'lucide-solid/icons/panel-right'
 import Search from 'lucide-solid/icons/search'
-import { createMemo, createSignal, For, onMount, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, onMount, Show } from 'solid-js'
 import { FilterTabBar } from '~/components/common/FilterTabBar'
 import { Icon } from '~/components/common/Icon'
+import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { Tooltip } from '~/components/common/Tooltip'
 import { SearchSort } from '~/generated/proto/leapmux/v1/search_pb'
+import { useViewerWidth } from '~/hooks/useViewerWidth'
 import { SEARCH_DOMAIN_TABLE, searchDomainTitle, searchDomainToTab } from '~/lib/search/filterTranslator'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { searchStore } from '~/stores/search.store'
@@ -18,7 +21,7 @@ import * as styles from './SearchExperience.css'
 import { SearchPreviewPane } from './SearchPreviewPane'
 import { SearchResultRow } from './SearchResultRow'
 
-export type SearchExperienceMode = 'dialog' | 'docked' | 'mobile'
+export type SearchExperienceMode = 'dialog' | 'docked' | 'mobile' | 'tab'
 
 export interface SearchWorkerOption {
   readonly id: string
@@ -30,6 +33,7 @@ export interface SearchExperienceProps {
   readonly store?: SearchStore | undefined
   readonly workers?: readonly SearchWorkerOption[] | undefined
   readonly onOpenHit: (hit: SearchHit) => void
+  readonly onOpenTab?: (() => void) | undefined
   readonly onDock?: (() => void) | undefined
   readonly onPopOut?: (() => void) | undefined
   readonly onClose?: (() => void) | undefined
@@ -45,6 +49,10 @@ const SORT_OPTIONS: readonly SelectMenuOption[] = [
 
 export function SearchExperience(props: SearchExperienceProps) {
   const store = () => props.store ?? searchStore
+  const resultsId = createUniqueId()
+  let root!: HTMLDivElement
+  const width = useViewerWidth(() => root)
+  const singleColumn = () => props.mode === 'docked' || (props.mode === 'tab' && width() < 600)
   let inputEl: HTMLInputElement | undefined
 
   onMount(() => {
@@ -145,7 +153,7 @@ export function SearchExperience(props: SearchExperienceProps) {
 
   const openOrSelectHit = (hit: SearchHit): void => {
     store().selectHit(hit.hitId)
-    if (props.mode === 'docked') {
+    if (singleColumn()) {
       props.onOpenHit(hit)
     }
     else if (props.mode === 'mobile') {
@@ -155,7 +163,7 @@ export function SearchExperience(props: SearchExperienceProps) {
 
   const stepAndOpen = (delta: -1 | 1): void => {
     const hit = delta > 0 ? store().stepNextResult() : store().stepPreviousResult()
-    if (hit && props.mode === 'docked') {
+    if (hit && singleColumn()) {
       props.onOpenHit(hit)
     }
   }
@@ -179,7 +187,7 @@ export function SearchExperience(props: SearchExperienceProps) {
 
   const resultsListContent = () => (
     <div
-      id="search-results-panel"
+      id={resultsId}
       role="tabpanel"
       class={styles.resultsList}
       classList={{
@@ -288,6 +296,7 @@ export function SearchExperience(props: SearchExperienceProps) {
 
   return (
     <div
+      ref={root}
       class={styles.experienceRoot}
       classList={{ [styles.experienceDialogRoot]: props.mode === 'dialog' }}
       data-testid={`search-experience-${props.mode}`}
@@ -357,6 +366,9 @@ export function SearchExperience(props: SearchExperienceProps) {
             </div>
           </div>
 
+          <Show when={props.onOpenTab}>
+            <IconButton icon={ExternalLink} size="sm" title="Open in Tab" onClick={() => props.onOpenTab?.()} data-testid="search-open-tab" />
+          </Show>
           <Show when={props.mode === 'dialog' && props.onDock}>
             <button
               type="button"
@@ -429,14 +441,14 @@ export function SearchExperience(props: SearchExperienceProps) {
           active={store().activeDomain()}
           onSelect={tab => store().setActiveDomain(tab)}
           ariaLabel="Search domains"
-          panelId="search-results-panel"
+          panelId={resultsId}
           testId="global-search-domain-tabs"
           tabTestId={key => `global-search-tab-${key}`}
         />
       </div>
 
       <Show
-        when={props.mode === 'dialog'}
+        when={!singleColumn() && props.mode !== 'mobile'}
         fallback={(
           <>
             <div
@@ -515,7 +527,7 @@ export function SearchExperience(props: SearchExperienceProps) {
                 <Show when={props.mode === 'dialog'}>
                   <span>{`${formatShortcut('$mod+Enter')} Dock`}</span>
                 </Show>
-                <span>Esc Close</span>
+                <Show when={props.onClose}><span>Esc Close</span></Show>
               </div>
             </Show>
           )}

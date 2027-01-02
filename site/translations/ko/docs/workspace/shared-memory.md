@@ -3,7 +3,7 @@ title: "공유 메모리와 역할"
 description: "개발사가 다른 에이전트도 메모리 하나를 함께 쓸 수 있습니다. 정보를 저장하고, 에이전트가 변경한 내용을 검토하고, 에이전트에 역할을 맡기고, 기존 메모를 가져오는 방법을 설명합니다."
 type: docs
 weight: 5
-source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
+source_blob: d60ee36ca81a3670d9b9310958c548f4ad37abb4
 ---
 
 공유 메모리에는 개발사에 관계없이 LeapMux의 모든 에이전트가 읽는 정보와 지침이 들어 있습니다. 이 페이지에서는 공유 메모리를 켜는 방법, 항목을 다루는 방법, LeapMux가 항목을 저장하는 위치를 설명합니다.
@@ -32,6 +32,8 @@ source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 **Workspaces** 옆의 **`⋯`** 메뉴를 열고 **Memory…**\ 를 선택하세요. [명령 팔레트](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)에서 **Open Memory**를 선택해도 됩니다.
 
 {{< screenshot src="memory" alt="왼쪽에는 메모리의 적용 범위 목록이, 오른쪽에는 한 저장소의 지침과 항목이 표시된 화면" caption="한 저장소의 항목." >}}
+
+LeapMux는 **Memory**를 탭으로 엽니다. 지침과 작업 내용을 비교하려면 이 탭을 채팅이나 파일 옆에 놓으세요. 이 탭에서 항목의 변경 기록을 보거나 역할을 수정하거나 가져올 내용을 검토할 수 있습니다. 워크스페이스마다 같은 공유 메모리의 서로 다른 항목을 표시할 수 있습니다. LeapMux가 탭을 열 수 없으면 대화 상자를 엽니다.
 
 왼쪽 목록에는 적용 범위가 표시됩니다. **적용 범위**는 어떤 에이전트가 항목을 받을지 결정합니다.
 
@@ -90,7 +92,7 @@ LeapMux는 삭제된 항목과 이전 버전을 {{< duration account-store-reten
 3. **Starts with** 아래에서 프로그램, 모델, 추론 강도, 권한을 선택하거나, 런처가 [시작 기본값](/docs/agents/permissions/#launch-defaults) 또는 런처에서 마지막으로 선택한 값을 사용하도록 **Not set**으로 두세요.
 4. 런처에서 메시지 입력란 위의 **No Role**을 클릭하고 역할을 선택하세요.
 
-{{< screenshot src="role-dialog" alt="Name, When to use it, Instructions, 그리고 Starts with 아래의 에이전트 목록이 표시된 Edit Role 대화 상자" caption="Edit Role: 이름, 사용 시점, 지침, 그리고 Starts with 아래의 순서가 정해진 에이전트 목록." >}}
+{{< screenshot src="role-dialog" alt="Name, When to use it, Instructions, 그리고 Starts with 아래의 에이전트 목록이 표시된 Edit Role 양식" caption="Edit Role: 이름, 사용 시점, 지침, 그리고 Starts with 아래의 순서가 정해진 에이전트 목록." >}}
 
 그러면 역할에 정해 둔 값이 런처에 채워집니다. 실행 중인 에이전트의 역할을 바꾸려면 탭을 마우스 오른쪽 버튼으로 클릭하고 **Role**을 선택하세요. 에이전트는 다음 입력과 함께 새 지침을 받지만, 프로그램과 모델은 바뀌지 않습니다.
 
@@ -144,7 +146,7 @@ roles:
 
 많은 에이전트 프로그램이 작업하면서 자체 메모를 남깁니다. 이 메모는 사용자가 가져온 뒤에만 다른 에이전트도 볼 수 있습니다.
 
-1. **Memory** 대화 상자나 **Preferences → Memory**에서 **Import Memories…**\ 를 클릭하세요.
+1. **Memory**나 **Preferences → Memory**에서 **Import Memories…**\ 를 클릭하세요.
 2. 컴퓨터와 프로그램을 선택하세요.
 3. 메모를 선택하고, 메모마다 적용 범위를 정한 다음, **Import**를 클릭하세요.
 
@@ -170,7 +172,7 @@ GitHub Copilot은 메모를 GitHub에 보관하므로, LeapMux로 가져올 수 
 공유 메모리가 커지면 항목을 검토하고, 중복을 병합하고, 오래된 사실을 저장소와 대조하고, 시대에 뒤떨어진 항목을 표시하는 자동화를 설정할 수 있습니다.
 
 1. 메모리를 여세요(**Workspaces** 옆의 **`⋯`** → **Memory…**).
-2. 메모리 대화 상자의 사이드바에서 **Tidy Up Regularly…**\ 를 클릭하세요. 정리 일정, 지시 내용, 권한이 미리 채워진 상태로 **New Automation** 양식이 열립니다.
+2. **Memory**의 사이드바에서 **Tidy Up Regularly…**\ 를 클릭하세요. 정리 일정, 지시 내용, 권한이 미리 채워진 상태로 **New Automation** 양식이 열립니다.
 3. 컴퓨터, 에이전트, 일정을 선택하고 **Create Automation**을 클릭하세요.
 
 명령줄에서 자동화를 만들려면 `leapmux memory tidy`(미리 보기는 `--dry-run`)를 실행하세요.

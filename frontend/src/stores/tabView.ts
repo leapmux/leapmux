@@ -611,6 +611,14 @@ export function createTabView(opts: CreateTabViewOpts) {
           type: TabType.SIDE_CHATS,
           gitToplevel: undefined,
         } satisfies Complete<SideChatsTab>
+      case TabType.MEMORY:
+      case TabType.OVERVIEW:
+      case TabType.SEARCH:
+        return { ...base, type: r.tabType, workingDir: undefined, gitToplevel: undefined }
+      case TabType.AUTOMATION:
+        return { ...base, type: r.tabType, automationId: m.automationId, workingDir: undefined, gitToplevel: undefined }
+      case TabType.PREVIOUS_ATTEMPT:
+        return { ...base, type: r.tabType, attemptAgentId: m.attemptAgentId, workingDir: undefined, gitToplevel: undefined }
       case TabType.FILE: {
         const activeWorkspace = opts.isWorkspaceMutatable?.(r.workspaceId) !== false
         const syncedDisplayMode = decodeDisplayMode(r.displayMode)

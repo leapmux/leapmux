@@ -359,7 +359,8 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             return refreshReview()
           if (outcome.status !== 'committed') {
             finish(false)
-            showWarnToast(outcome.error)
+            if (outcome.error)
+              showWarnToast(outcome.error)
             return undefined
           }
           setCloseTree(null)
@@ -537,7 +538,8 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         showUndoToast: wsId => wsId === tab.workspaceId,
       })
       if (outcome.status !== 'committed') {
-        showWarnToast(outcome.error)
+        if (outcome.error)
+          showWarnToast(outcome.error)
         return false
       }
       return true

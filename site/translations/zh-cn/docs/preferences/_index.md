@@ -5,10 +5,10 @@ type: docs
 weight: 6
 sidebar:
   open: false
-source_blob: f251f6e0d43c8913334d753886dcdf99fe7b7e60
+source_blob: 791ca01cdadf24cdf8c56bc1185db0b899561770
 ---
 
-以下页面说明每个开关的位置。在 LeapMux 中的任何位置，按 `⌘,` / `Ctrl+,` 都可以打开 **Preferences** 对话框。
+以下页面说明每个开关的位置。在 LeapMux 中的任何位置，按 `⌘,` / `Ctrl+,` 都可以打开 **Preferences**。
 
 {{< cards >}}
   {{< card link="/docs/preferences/settings/" title="偏好设置" icon="cog" subtitle="每项设置及其默认值：主题、字体、声音、托盘图标和终端。" >}}

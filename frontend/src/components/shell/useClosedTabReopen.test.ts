@@ -718,6 +718,8 @@ describe('useClosedTabReopen', () => {
     ['artifacts', TabType.ARTIFACTS, 'artifactLibrary'],
     ['usage', TabType.USAGE, 'usage'],
     ['sideChats', TabType.SIDE_CHATS, 'sideChats'],
+    ['memory', TabType.MEMORY, 'memory'],
+    ['overview', TabType.OVERVIEW, 'overview'],
   ] as const)('the tab %s, which exists once in a workspace', (kind, type, payloadCase) => {
     const closed = { kind, originalTabId: 'old', label: 'Old', workerId: 'w-1', workingDir: '/repo' }
 
@@ -729,7 +731,10 @@ describe('useClosedTabReopen', () => {
       expect(h.registerPayload).toHaveBeenCalledOnce()
       const input = h.registerPayload.mock.calls[0]![0]
       expect(input.request.payload?.kind?.case).toBe(payloadCase)
-      expect(input.request.payload?.workingDir).toBe('/repo')
+      if (kind === 'memory' || kind === 'overview')
+        expect(input.request.payload?.workingDir).toBeUndefined()
+      else
+        expect(input.request.payload?.workingDir).toBe('/repo')
       expect(input).not.toHaveProperty('parentTabId')
       h.dispose()
     })
@@ -743,6 +748,21 @@ describe('useClosedTabReopen', () => {
       expect(h.setActive).toHaveBeenCalledWith(open)
       h.dispose()
     })
+  })
+
+  it('reopens the requested attempt even when another transcript is already open', async () => {
+    const open: Tab = { type: TabType.PREVIOUS_ATTEMPT, id: 'viewer', attemptAgentId: 'other', workspaceId: 'ws-1', workerId: 'w-1' }
+    const h = createHarness({ initialTabs: [open] })
+    h.registerPayload.mockResolvedValue(true)
+    const item = { kind: 'previousAttempt' as const, originalTabId: 'old', label: 'Old', targetId: 'first', workerId: 'w-1' }
+    h.reopener.recordClosedItems('ws-1', [item], { showUndoToast: false })
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.registerPayload.mock.calls[0]![0].request.payload?.kind).toEqual({ case: 'previousAttempt', value: { agentId: 'first' } })
+    h.reopener.recordClosedItems('ws-1', [{ ...item, targetId: 'other' }], { showUndoToast: false })
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.registerPayload).toHaveBeenCalledOnce()
+    expect(h.setActive).toHaveBeenCalledWith(open)
+    h.dispose()
   })
 
   it('remaps parent IDs across subtree restores, selects only the first succeeded tab, and omits invalid parents', async () => {

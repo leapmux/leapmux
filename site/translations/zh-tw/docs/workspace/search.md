@@ -3,7 +3,7 @@ title: "搜尋"
 description: "在所有機器上搜尋聊天、程式碼、artifact、共享記憶、審查評論草稿與自動化，或在任何已開啟的分頁中尋找文字。"
 type: docs
 weight: 15
-source_blob: f0273b73a899f176cd786451ada28114e2d50f3b
+source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
 ---
 
 LeapMux 會在每個 Worker 上為您的聊天、artifact 與工作空間程式碼建立索引，並在每個 Worker 上直接搜尋共享記憶、審查評論草稿與自動化。本頁說明如何開啟全域搜尋、將搜尋面板停靠在 tile 旁、在單一分頁中尋找文字、撰寫查詢篩選條件，以及管理本機索引。
@@ -23,6 +23,10 @@ LeapMux 會在每個 Worker 上為您的聊天、artifact 與工作空間程式�
 - 透過範圍切換器旁的選單，依 Worker 篩選結果，或在 **Best match** 與 **Newest** 排序之間切換。
 - 使用 `↑` 與 `↓` 在結果之間移動，並在預覽窗格中查看內容。
 - 按 `Enter` 開啟選取的結果。按 `⌘Enter` / `Ctrl+Enter`，或按一下 **Dock Search**，即可將結果移至 tile 旁的停靠面板中。
+
+### 比較多次搜尋的結果 {#compare-searches}
+
+在全域搜尋或停靠面板中按一下 **Open in Tab**，即可將查詢及其篩選條件複製到搜尋分頁。使用另一個查詢重複此操作，再將這些分頁放在不同的 tile 中。每個分頁都會保留各自的搜尋結果與選取項目。重新載入視窗會清除查詢與搜尋結果。
 
 ### 將搜尋面板停靠在 tile 旁 {#dock-search-beside-your-tiles}
 

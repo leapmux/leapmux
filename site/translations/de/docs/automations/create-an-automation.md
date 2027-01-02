@@ -3,7 +3,7 @@ title: "Eine Automatisierung erstellen"
 description: "Eine Automatisierung in LeapMux erstellen: Zeitplan oder Prüfung, zufällige Verzögerung, Bedingung, Benachrichtigungen und Start über die CLI."
 type: docs
 weight: 1
-source_blob: d46cdcc302ff900943316ec157f3b732152a098c
+source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
 ---
 
 Erstellen Sie eine Automatisierung, um nach einem Zeitplan, nach einer Prüfung oder über einen Webhook einen Agent zu starten oder einen Befehl im Terminal auszuführen. Sie können eine Ausführung auch selbst starten.
@@ -33,9 +33,9 @@ Sie benötigen:
 6. Klicken Sie neben **Run Options** auf **Change…**, um eine Bedingung, ein Zeitlimit oder Benachrichtigungen festzulegen.
 7. Klicken Sie auf **Create Automation**.
 
-{{< screenshot src="automation-form" alt="Automatisierungsdialog mit Name und Starts on-Ereignissen oben sowie Each run starts mit Rechner, Ordner, Scratch, Git-Modus, Branch prefix, Base branch und Anweisung unten" caption="Das Formular für Automatisierungen: oben Name und Ereignisse unter Starts on, unten Each run starts." >}}
+{{< screenshot src="automation-form" alt="Formular für die Automatisierung mit Name und den Ereignissen unter Starts on im oberen Bereich. Darunter steht Each run starts mit Rechner, Ordner, Scratch, Git-Modus, Branch prefix, Base branch und Anweisung." caption="Das Formular für Automatisierungen: oben Name und Ereignisse unter Starts on, unten Each run starts." >}}
 
-Um eine Automatisierung später zu bearbeiten, öffnen Sie das Menü **`⋯`** ihres Workspaces in der Seitenleiste und wählen Sie **Edit…**. Um sofort eine Ausführung zu starten, ohne auf ein Ereignis zu warten, wählen Sie in demselben Menü **Run Now**. Bei einer Ausführung mit einem Agent können Sie mit **Run Now with Text…** eine Nachricht hinzufügen.
+Um eine Automatisierung später zu bearbeiten, öffnen Sie das Menü **`⋯`** ihres Workspaces in der Seitenleiste und wählen Sie **Edit…**. LeapMux öffnet **Configuration** im Tab der Automatisierung. Um sofort eine Ausführung zu starten, ohne auf ein Ereignis zu warten, wählen Sie in demselben Menü **Run Now**. Bei einer Agent-Ausführung können Sie mit **Run Now with Text…** eine Nachricht hinzufügen.
 
 ## Zeitpläne, Prüfungen und Bedingungen kombinieren {#combine-schedules-checks-and-conditions}
 
@@ -69,7 +69,7 @@ Ein Webhook-Ereignis startet eine Automatisierung, wenn ein externes Skript, ein
 | **Doorbell** | `automation:fire` | Nur leer | Gibt `503` zurück |
 | **Sealed Mailbox** | `automation:deposit` | Ende-zu-Ende-verschlüsselte Nutzdaten | Bis zu 24 Stunden in der Warteschlange des Hubs |
 
-{{< screenshot src="automation-webhook" alt="Der Automatisierungsdialog mit einem Webhook-Ereignis, den Modi Doorbell und Sealed Mailbox, der Endpunkt-URL, den Steuerelementen für das Signatur-Secret und dem Ratenlimit" caption="Konfigurieren Sie ein Doorbell- oder Sealed-Mailbox-Webhook-Ereignis unter Starts on." >}}
+{{< screenshot src="automation-webhook" alt="Das Formular für Automatisierungen mit einem Webhook-Ereignis, den Modi Doorbell und Sealed Mailbox, der Endpunkt-URL, den Steuerelementen für das Signatur-Secret und dem Ratenlimit" caption="Konfigurieren Sie ein Doorbell- oder Sealed-Mailbox-Webhook-Ereignis unter Starts on." >}}
 
 - **Doorbell:** Sendet eine leere Benachrichtigung, um einen Worker aufzuwecken, der online ist. Verwenden Sie diesen Modus, wenn die Automatisierung den aktuellen Zustand selbst liest (zum Beispiel mit `gh` oder `git fetch`).
 - **Sealed Mailbox:** Verschlüsselt den Body und die Header der Anfrage mit dem öffentlichen Schlüssel des Workers, bevor sie an den Hub gesendet werden. Der Hub speichert daher nur Chiffretext und reiht Ereignisse in eine Warteschlange ein, solange der Worker offline ist. Das Postfach jedes Workers fasst bis zu 256 ausstehende Ereignisse oder 16 MiB.

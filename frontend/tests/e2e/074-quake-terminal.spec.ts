@@ -11,7 +11,7 @@ import { setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { getTerminalRows, getTerminalText, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { agentTabs, composerEditor, createAndReopenEmptyWorkspace, getBrowserPrefValue, loginViaToken, openAppAs, openPreferencesDialog, openTerminalViaUI, openWorkspace, PLATFORM_MOD, setInitialBrowserPref, tabById, terminalTabs, visibleOnly, waitForActiveTabContext } from './helpers/ui'
+import { agentTabs, composerEditor, createAndReopenEmptyWorkspace, getBrowserPrefValue, loginViaToken, openAppAs, openPreferencesDialog, openTerminalViaUI, openWorkspace, PLATFORM_MOD, preferencesView, setInitialBrowserPref, tabById, terminalTabs, visibleOnly, waitForActiveTabContext } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
 declare global {
@@ -66,7 +66,7 @@ test('applies the device font size to an open Quake terminal', async ({ page, le
   const workingDir = freshDir()
   const agentId = await openAgentViaAPI(quakeServer, workspaceId, workingDir)
   await expect(tabById(page, agentId)).toBeVisible()
-  const dialog = page.getByRole('dialog', { name: 'Preferences' })
+  const dialog = preferencesView(page)
   await openPreferencesDialog(page, 'terminal')
   await dialog.getByRole('radio', { name: 'DOM', exact: true }).click()
   await dialog.getByLabel('Close').click()
@@ -107,7 +107,7 @@ test('applies the device font size to an open Quake terminal', async ({ page, le
   await expect(rows).toHaveCSS('font-size', '16.75px')
   await expect.poll(() => getBrowserPrefValue(page, quakeServer.adminUserId, 'terminalFontSize')).toBe(16.75)
   await expect.poll(() => getTerminalRows(page)).toBeLessThan(initial.rows)
-  const resized = await retryUntilPass(async () => {
+  const beside = await retryUntilPass(async () => {
     const size = await workerSize()
     expect(size.cols).toBeLessThan(initial.cols)
     expect(size.rows).toBe(await getTerminalRows(page))
@@ -115,6 +115,13 @@ test('applies the device font size to an open Quake terminal', async ({ page, le
   })
   await dialog.getByLabel('Close').click()
   await expect(dialog).toBeHidden()
+  // The shell gains columns when Preferences closes. Verify the Worker applied the second resize.
+  const resized = await retryUntilPass(async () => {
+    const size = await workerSize()
+    expect(size.cols).toBeGreaterThan(beside.cols)
+    expect(size.cols).toBeLessThan(initial.cols)
+    return size
+  })
   if (process.platform !== 'win32') {
     await runInQuake(page, 'printf "LMX_QSIZE_%s=" "large"; stty size', `LMX_QSIZE_large=${resized.rows} ${resized.cols}`)
   }
@@ -123,6 +130,8 @@ test('applies the device font size to an open Quake terminal', async ({ page, le
   await setPreferenceScope(page, 'terminal.fontSize', 'account')
   await expect(rows).toHaveCSS('font-size', '14px')
   await expect.poll(() => getBrowserPrefValue(page, quakeServer.adminUserId, 'terminalFontSize')).toBeNull()
+  await dialog.getByLabel('Close').click()
+  await expect(dialog).toBeHidden()
   await retryUntilPass(async () => {
     expect(await workerSize()).toEqual(initial)
   })

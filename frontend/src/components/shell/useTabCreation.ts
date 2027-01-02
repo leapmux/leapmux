@@ -10,7 +10,7 @@ import type { createLayoutStore } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { OptimisticRepoGitSource } from '~/stores/tab.helpers'
 import type { FileOpenSource, Tab } from '~/stores/tab.types'
-import type { TabMetadataStore, TabWritesLanded } from '~/stores/tabMetadata.store'
+import type { TabMetadata, TabMetadataStore, TabWritesLanded } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { clone, create, toJsonString } from '@bufbuild/protobuf'
@@ -91,6 +91,8 @@ export interface TerminalTabCreation extends TabCreationOrigin {
 }
 
 export interface PayloadTabCreation extends TabCreationOrigin {
+  /** A layout event can mount the tab before the Worker replies. Install its local state before sending. */
+  initialView?: Pick<TabMetadata, 'searchSeed' | 'overviewTarget' | 'memoryTarget' | 'automationTarget' | 'attemptTarget'> | undefined
   request: Omit<MessageInitShape<typeof RegisterTabPayloadRequestSchema>, 'creation' | '$typeName'>
   fileOpenSource?: FileOpenSource
   presentation?: MessageInitShape<typeof TabPresentationSchema>
@@ -1190,6 +1192,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
         placement: () => siblingPlacement(input, explicitFile?.checkoutRoot || payload.workingDir, placement, payload.kind !== 'file' && (payload.kind !== 'browser' || !payload.workingDir)),
         prepare: (prepared) => {
           request.creation = prepared.creation
+          if (input.initialView)
+            options.metadata.patch(prepared.creation.tabId, input.initialView)
           // Artifact requests carry the caller's source. The Worker's payload
           // supplies the saved tab's own source for reading the revision.
           if (payload.kind !== 'artifact' && payload.kind !== 'artifactGroup') {
@@ -1202,7 +1206,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
                 ? {}
                 : { fileOpenSource }),
             })
-            if (payload.kind !== 'artifactLibrary' && (!explicitFile || explicitFile.checkoutRoot === prepared.frame.sourceTab?.gitToplevel))
+            if ((payload.kind === 'file' || payload.kind === 'browser') && (!explicitFile || explicitFile.checkoutRoot === prepared.frame.sourceTab?.gitToplevel))
               seedGit(prepared, payload.workingDir, true)
             if (explicitFile)
               options.metadata.patch(prepared.creation.tabId, { checkoutRoot: explicitFile.checkoutRoot })

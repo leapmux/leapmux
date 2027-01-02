@@ -411,14 +411,26 @@ function avoidedForms(text, english, term, forms = []) {
   }).map(form => `write "${term}", not "${form}"`)
 }
 
+// Remove all bilingual definitions before checking any term. Otherwise the check for
+// "artifact" flags the English half of "Artifact group (grupo de artefactos)".
+function withoutDefinitions(text, terms, language) {
+  if (!/[（(]/u.test(text))
+    return text
+  for (const { term, [language]: form } of terms) {
+    if (!form)
+      continue
+    const original = `${RegExp.escape(term)}s?`
+    const translated = RegExp.escape(form)
+    text = text.replace(new RegExp(`${translated} ?[（(]${original}[)）]|${original} ?[（(]${translated}[)）]`, 'giu'), ' ')
+  }
+  return text
+}
+
 /**
  * The error for a product term that stands in English although the language has its own form. English text of the app
- * stays: the word beside it is then the same as in English, as in "Artifacts Library" or "Read your workspaces". A page
- * that defines the term puts both words side by side.
+ * stays: the word beside it is then the same as in English, as in "Artifacts Library" or "Read your workspaces".
  */
-function untranslatedTerm(text, english, term, form) {
-  const sideBySide = new RegExp(`(?:${form} ?[（(]${term}s?[)）]|${term}s? ?[（(]${form}[)）])`, 'giu')
-  const rest = text.replace(sideBySide, ' ')
+function untranslatedTerm(rest, english, term, form) {
   const pattern = wordPattern(term)
   const found = [
     ...rest.matchAll(new RegExp(pattern, `${pattern.flags}g`)),
@@ -475,9 +487,10 @@ export function textErrors(english, translated, language, glossary, { isPrompt =
       ? ' '
       : whole)
   const spoken = spokenOf(target)
+  const withoutPairs = withoutDefinitions(spoken, glossary.product_terms, language)
   for (const { term, avoid, [language]: form } of glossary.product_terms) {
     if (form)
-      errors.push(...untranslatedTerm(spoken, source, term, form))
+      errors.push(...untranslatedTerm(withoutPairs, source, term, form))
     else if (wordPattern(term).test(source) && !wordPattern(term).test(target))
       errors.push(`the product term "${term}" must stay in English`)
     errors.push(...avoidedForms(spoken, source, form ?? term, avoid?.[language]))

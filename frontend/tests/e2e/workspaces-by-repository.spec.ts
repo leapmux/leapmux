@@ -232,7 +232,9 @@ test('indents each level below the top row by the same step, and every tree foll
   const icon = (row: Locator, index: number) => row.locator('svg').nth(index)
   interface Row { level: number, arrow?: Locator, content: Locator }
   /** The arrow of a row is its first icon. The content is the title, or the icon behind the arrow. */
-  const workspaceAt = (on: Page, id: string): Row => ({ level: 0, arrow: on.getByTestId(`workspace-chevron-${id}`).filter({ visible: true }).locator('svg'), content: workspaceRowTitle(on, id) })
+  // If another Worker is registered, the icon of the only place starts the content column.
+  const workspaceContent = (on: Page, id: string) => workspaceRow(on, id).getByTestId('worker-icon').or(workspaceRowTitle(on, id)).first()
+  const workspaceAt = (on: Page, id: string): Row => ({ level: 0, arrow: on.getByTestId(`workspace-chevron-${id}`).filter({ visible: true }).locator('svg'), content: workspaceContent(on, id) })
   const withArrow = (row: Locator, level: number): Row => ({ level, arrow: icon(row, 0), content: icon(row, 1) })
   const withoutArrow = (row: Locator, level: number): Row => ({ level, content: icon(row, 0) })
   const workspaces = (on: Page, grouped: boolean): Row[] => {
@@ -308,7 +310,7 @@ test('indents each level below the top row by the same step, and every tree foll
   await expect(file(page, 'deep.txt')).toBeVisible()
   await expectForm(page, 'normal', { grouped: false })
   // A Worker has its icon in the column of the titles.
-  const titleAt = async () => (await starts(page, [workspaceRowTitle(page, workspace), page.getByTestId('worker-row-icon-button').filter({ visible: true }).first().locator('svg')]))
+  const titleAt = async () => (await starts(page, [workspaceContent(page, workspace), page.getByTestId('worker-row-icon-button').filter({ visible: true }).first().locator('svg')]))
   const [title, worker] = await titleAt()
   expect(worker, 'the rows of the other sections have the same line').toBe(title)
   await chooseSortBy(page, 'workspace-group-by-repository')

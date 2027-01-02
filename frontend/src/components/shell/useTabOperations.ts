@@ -67,6 +67,7 @@ import { useWorktreeCloseReview } from './useWorktreeCloseReview'
 export type { ActiveCloseTree, StructuralClose, StructuralClosePlan, WorktreeTabReview } from './tabCloseTopology'
 
 interface UseTabOperationsOpts {
+  closeGuard?: CommitTabTopologyDeps['closeGuard']
   onCheckoutRemoved?: ((workerId: string, path: string) => void) | undefined
   pins?: Pick<CheckoutPinsStore, 'forWorkspace' | 'preparePin' | 'retryPinEdit' | 'hasPin'> | undefined
   creation: TabCreationCoordinator
@@ -810,6 +811,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   }
 
   const topologyDeps: CommitTabTopologyDeps = {
+    closeGuard: opts.closeGuard,
     onCheckoutRemoved: opts.onCheckoutRemoved,
     metadata: opts.metadata,
     onTabsClosed: opts.onTabsClosed,
@@ -923,7 +925,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
 
     // Decide phase (checkout-backed tabs only): the tab stays visible (with a
     // spinner) while we await the worker's last-tab inspection and, if needed,
-    // the user's dialog choice. Viewer-only tabs (`IMAGE`, `ARTIFACTS`, `USAGE`, `SIDE_CHATS`) skip
+    // the user's dialog choice. Viewer-only tabs skip
     // this phase and flow straight into the shared Hub-retirement + Worker-close
     // commit tail below.
     //
@@ -1086,7 +1088,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       if (outcome.status === 'stale')
         return treeClose.closeTabTree([tab], undefined, true, retryFresh)
       if (outcome.status !== 'committed') {
-        showWarnToast(outcome.error)
+        if (outcome.error)
+          showWarnToast(outcome.error)
         return false
       }
       if (outcome.isCurrent() && scratchPath && tab.workerId)
@@ -1273,6 +1276,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     handleOpenArtifactsLibrary: payloadOpen.handleOpenArtifactsLibrary,
     handleOpenUsageTab: payloadOpen.handleOpenUsageTab,
     handleOpenSideChatsTab: payloadOpen.handleOpenSideChatsTab,
+    openAutomationTab: payloadOpen.openAutomationTab,
+    openMemoryTab: payloadOpen.openMemoryTab,
+    openOverviewTab: payloadOpen.openOverviewTab,
+    openPreviousAttempt: payloadOpen.openPreviousAttempt,
+    openSearchTab: payloadOpen.openSearchTab,
     closeArtifactViewerById,
     // `handleImageOpen` is deliberately NOT exported. `handleChatImageOpen` is
     // the entry point, and the file-vs-image decision it makes is the reason

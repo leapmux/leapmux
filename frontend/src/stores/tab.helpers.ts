@@ -17,7 +17,7 @@ import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { tabStatusDescription } from '~/lib/tabStatus'
 import { browserUrlHost } from '~/lib/url'
 import { repoKey, repoKeyFromTab, upsertRepoGitFromProtoStatus } from './repoGit'
-import { isAgentTab, isBrowserTab, isPayloadBackedTabType, isTerminalTab, TERMINAL_DISCONNECTED } from './tab.types'
+import { isAgentTab, isBrowserTab, isMultiWorkerTabType, isPayloadBackedTabType, isTerminalTab, TERMINAL_DISCONNECTED } from './tab.types'
 
 /**
  * Module note: helpers over `Tab` records — no signals. Lives in its own
@@ -813,6 +813,11 @@ export function tabTypeDisplayLabel(type: TabType): string | undefined {
     case TabType.ARTIFACTS: return 'Artifacts Library'
     case TabType.USAGE: return 'Usage'
     case TabType.SIDE_CHATS: return 'Side Chats'
+    case TabType.MEMORY: return 'Memory'
+    case TabType.AUTOMATION: return 'Automation'
+    case TabType.PREVIOUS_ATTEMPT: return 'Previous Attempt'
+    case TabType.OVERVIEW: return 'Overview'
+    case TabType.SEARCH: return 'Search'
     default: return undefined
   }
 }
@@ -831,7 +836,7 @@ export function tabDisplayLabel(tab: Tab): string {
   if (tab.type === TabType.FILE && tab.filePath && basename(tab.filePath))
     return basename(tab.filePath)
   const fallback = tabTypeDisplayLabel(tab.type) ?? ''
-  if (tab.type === TabType.ARTIFACTS || tab.type === TabType.USAGE || tab.type === TabType.SIDE_CHATS)
+  if (isMultiWorkerTabType(tab.type))
     return fallback
   if (isBrowserTab(tab))
     return browserUrlHost(tab.url) || tab.cachedTitle || fallback

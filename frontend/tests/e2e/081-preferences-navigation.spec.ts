@@ -4,7 +4,7 @@ import { WS_USER_EVENTS_ROUTE } from '../../src/generated/contracts/wire'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, elevateSessionViaAPI, freshAdminSessionViaAPI, TEST_ADMIN_PASSWORD } from './helpers/api'
 import { openPreferencesAs } from './helpers/preferences'
-import { expandSidebarSection, expectDialogStaysOpen, gotoWorkspace, openAccountSettings, openAppAs, openSettingsAt, PLATFORM_MOD, sidebarSectionHeader, tabById, visibleOnly, workspaceRow } from './helpers/ui'
+import { expandSidebarSection, expectDialogStaysOpen, gotoWorkspace, openAccountSettings, openAppAs, openSettingsAt, PLATFORM_MOD, preferencesView, sidebarSectionHeader, tabById, visibleLauncher, visibleOnly, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
@@ -61,7 +61,23 @@ test.describe('Preferences navigation', () => {
 
     // Via the keyboard shortcut (the platform modifier + comma).
     await page.keyboard.press(`${PLATFORM_MOD}+Comma`)
-    await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeVisible()
+    await expect(preferencesView(page)).toBeVisible()
+  })
+
+  test('keeps Preferences local and the workspace usable beside it', async ({ page, authenticatedEmptyWorkspace }) => {
+    const row = workspaceRow(page, authenticatedEmptyWorkspace.workspaceId)
+    const prefs = await openSettingsAt(page, 'appearance')
+    await expect(page.getByTestId('preferences-tab')).toBeVisible()
+    await expect(page.getByTestId('preferences-dialog')).toHaveCount(0)
+    const launcher = visibleLauncher(page)
+    await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
+    await expect(launcher.getByRole('radio', { name: 'Terminal', exact: true })).toBeChecked()
+    await expect(prefs).toBeVisible()
+    await prefs.getByRole('button', { name: 'Maximize Preferences' }).click()
+    await prefs.getByRole('button', { name: 'Show Beside Workspace' }).click()
+    await prefs.getByLabel('Close', { exact: true }).click()
+    await expect(prefs).toBeHidden()
+    await expect(row).toBeVisible()
   })
 
   test('walks categories through the tab list', async ({ page, leapmuxServer }) => {
@@ -98,26 +114,21 @@ test.describe('Preferences navigation', () => {
     await expect(dialog.getByTestId('preferences-nav-account')).toHaveAttribute('aria-selected', 'true')
   })
 
-  // Every entry point asks for the same category, and the open state is the
-  // ADDRESS now -- so a repeat request replaces the `?prefs=` value, and the
-  // dialog follows it back to the requested section rather than staying on
-  // whatever section the user walked to. It used to be a private signal, where
-  // a repeat wrote the same value and notified nothing.
+  // A repeated request replaces `?prefs=` even when the user selected another
+  // section in the meantime. A private signal missed requests for the same value.
   test('returns to the requested section when asked for again while open', async ({ page, leapmuxServer }) => {
     const dialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'appearance')
 
     await dialog.getByTestId('preferences-nav-advanced').click()
     await expect(dialog.getByTestId('preferences-nav-advanced')).toHaveAttribute('aria-selected', 'true')
 
-    // The shortcut asks for the dialog with no section, which selects the
-    // first one -- Account.
+    // The shortcut opens Preferences on its first section, Account.
     await page.keyboard.press(`${PLATFORM_MOD}+Comma`)
     await expect(dialog.getByTestId('preferences-nav-account')).toHaveAttribute('aria-selected', 'true')
     await expect(dialog.getByTestId('preferences-nav-advanced')).toHaveAttribute('aria-selected', 'false')
   })
 
-  // Every entry point asks for the dialog and nothing more, so the section it
-  // selects is the dialog's own default: the first one in the list.
+  // Without a specific category, Preferences selects the first section.
   test('opens on Account', async ({ page, leapmuxServer }) => {
     const dialog = await openPreferencesAs(page, leapmuxServer.adminToken)
 
@@ -193,9 +204,10 @@ test.describe('Preferences navigation', () => {
       await elevateSessionViaAPI(hubUrl, session, TEST_ADMIN_PASSWORD)
       const dialog = await openAccountSettings(page)
       await expect(dialog.getByRole('button', { name: 'End Now' })).toBeVisible()
-      await expect(workspaceRow(page, workspaceId)).toBeVisible()
+      // The sidebar expands again when Preferences releases the space beside it.
       await dialog.getByLabel('Close').click()
       await expect(dialog).toBeHidden()
+      await expect(workspaceRow(page, workspaceId)).toBeVisible()
 
       const workers = sidebarSectionHeader(page, 'workers')
       await expandSidebarSection(workers)
@@ -230,10 +242,10 @@ test.describe('Preferences navigation', () => {
 
   // Escape dismisses ONE layer, innermost first. The search box is the inner
   // one while it holds a query, and `PreferencesSearch` says so in code -- it
-  // consumes the key and lets only an EMPTY query through to the dialog. A
+  // consumes the key and lets only an empty query reach Preferences. A
   // global Escape binding used to run first and close the dialog either way,
   // so the search box never got the press it claimed.
-  test('clears the search on Escape, and closes the dialog only once the query is empty', async ({ page, leapmuxServer }) => {
+  test('clears the search on Escape, and closes Preferences only once the query is empty', async ({ page, leapmuxServer }) => {
     const dialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'appearance')
 
     const search = dialog.getByTestId('preferences-search')
@@ -242,11 +254,10 @@ test.describe('Preferences navigation', () => {
 
     await search.press('Escape')
     await expect(search).toHaveValue('')
-    // `Dialog` defers its unmount while its exit animation runs, so the check
-    // reads the closing state itself, not only the visibility.
-    await expectDialogStaysOpen(dialog, 'Escape closed the dialog instead of clearing the search')
+    // The fallback dialog can still be visible during its exit animation.
+    await expectDialogStaysOpen(dialog, 'Escape closed Preferences instead of clearing the search')
 
-    // An empty query blocks nothing, so the same key now reaches the dialog.
+    // An empty query blocks nothing, so the same key now reaches Preferences.
     await search.press('Escape')
     await expect(dialog).toBeHidden()
   })
@@ -254,12 +265,11 @@ test.describe('Preferences navigation', () => {
   // The Desktop rows are hidden by `isDesktopApp()`, and the section is
   // supposed to disappear WITH them -- `occupiedNavGroups` drops a group whose
   // rows are all hidden. That chain is asserted in unit tests against the same
-  // derivation the dialog renders; this pins it against the real dialog, which
-  // is the one thing a unit test cannot do.
+  // derivation that Preferences uses. This test checks the rendered result.
   //
   // A browser is the only environment this suite can produce: it never
   // launches the Tauri shell, and faking `__TAURI_INTERNALS__` would send the
-  // app into its desktop launcher with no Preferences dialog at all. So the
+  // app into its desktop launcher without Preferences. So the
   // POSITIVE case (the section appearing in the desktop app) is verified by
   // hand, and this covers the half that is reachable.
   test('shows no Desktop section, and no desktop rows in search, in a browser', async ({ page, leapmuxServer }) => {

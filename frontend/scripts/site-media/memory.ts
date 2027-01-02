@@ -138,7 +138,7 @@ export async function captureMemory(browser: Browser, server: Server, repos: Fix
     const menu = section.getByTestId('sidebar-section-menu-workspaces_in_progress')
     await menu.click()
     await page.getByTestId('sidebar-open-memory').click()
-    const dialog = page.getByTestId('memory-dialog')
+    const dialog = page.getByTestId('memory-tab')
     await dialog.getByTestId('memory-levels').getByRole('button', { name: /payments-api/ }).click()
     await dialog.getByText('The integration tests need Docker').waitFor({ state: 'visible', timeout: 15_000 })
     for (const theme of ['light', 'dark'] as const) {
@@ -147,25 +147,25 @@ export async function captureMemory(browser: Browser, server: Server, repos: Fix
     }
     await dialog.getByTestId('memory-levels').getByRole('button', { name: /Reviewer/ }).click()
     await dialog.getByRole('button', { name: 'Edit Role…' }).click()
-    const roleDialog = page.getByTestId('memory-role-dialog')
+    const roleDialog = page.getByTestId('memory-role-editor')
     await roleDialog.waitFor({ state: 'visible', timeout: 15_000 })
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
       await snap(page, 'role-dialog', theme, async () => padClip(await requireSettledBox(roleDialog, 'the role dialog'), 32, 28), recorded)
     }
-    await page.keyboard.press('Escape')
+    await roleDialog.getByRole('button', { name: 'Cancel' }).click()
     await roleDialog.waitFor({ state: 'hidden' })
-    await page.keyboard.press('Escape')
+    await page.locator('[data-testid="tab"][data-tab-type="memory"]:visible').getByTestId('tab-close').click()
     await dialog.waitFor({ state: 'hidden' })
 
     await page.getByTestId('app-menu-trigger').first().click()
     await page.getByRole('menuitem', { name: 'Preferences' }).click()
-    const preferences = page.getByRole('dialog', { name: 'Preferences' })
+    const preferences = page.getByTestId('preferences-tab').or(page.getByTestId('preferences-dialog'))
     await preferences.getByTestId('preferences-nav-memory').click()
     await preferences.getByText('Up to date').first().waitFor({ state: 'visible', timeout: 15_000 })
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      await snap(page, 'memory-preferences', theme, async () => padClip(await requireSettledBox(preferences, 'the preferences'), 40, 32), recorded)
+      await snap(page, 'memory-preferences', theme, () => requireSettledBox(preferences, 'the Preferences tab'), recorded)
     }
     await page.keyboard.press('Escape')
     await preferences.waitFor({ state: 'hidden' })

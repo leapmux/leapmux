@@ -17,7 +17,6 @@ import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/compone
 import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
 import type { ArtifactRevisionMeta, ArtifactViewerHandlers } from '~/components/artifacts/ArtifactTabView'
 import type { LibraryFocus } from '~/components/artifacts/libraryPosition'
-import type { AutomationRef } from '~/components/automation/automationShell'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import type { FileDropMode } from '~/components/chat/ChatDropZone'
@@ -72,7 +71,6 @@ import { ArtifactGroupTabView } from '~/components/artifacts/ArtifactGroupTabVie
 import { ArtifactsLibraryTabView } from '~/components/artifacts/ArtifactsLibraryTabView'
 import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
 import { focusedLibraryAction } from '~/components/artifacts/libraryPosition'
-import { AutomationEmptyState } from '~/components/automation/AutomationEmptyState'
 import { BrowserPane } from '~/components/browser/BrowserPane'
 import { publishBrowserCaptureArtifact } from '~/components/browser/publishBrowserCaptureArtifact'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
@@ -126,6 +124,7 @@ import { repoKeyFromTab } from '~/stores/repoGit'
 import { fileTabBaseOf, reviewBaseOf } from '~/stores/reviewBases'
 import { fileInCheckout } from '~/stores/reviewMarks.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, isSteerableAgentTab, isSubagentTab, tabDetails, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
+import { isUtilityTabType } from '~/stores/tab.types'
 import { emitSetTabPresentation } from '~/stores/tabOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -213,7 +212,7 @@ interface TileRendererOpts {
   /** Workspace state and tab-context accessors. */
   workspace: {
     activeWorkspace: () => { id: string } | null
-    automationOf?: ((workspaceId: string) => AutomationRef | undefined) | undefined
+    attachUtilityPane?: (key: string, slot: HTMLElement) => void
     /** Desktop warm workspace LRU IDs kept mounted simultaneously. Defaults to `[activeWorkspace.id]`. */
     warmWorkspaceIds?: () => readonly string[]
     /** Per-workspace archived predicate for multi-workspace warm mounting. */
@@ -1322,7 +1321,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ? !hasMultipleLeaves(root)
         : !layoutStore.hasMultipleTiles()
     }
-    // A selected draft takes precedence. Only an empty Automation workspace replaces the implicit launcher.
+    // A selected draft takes precedence over the implicit launcher.
     const emptyContent = createMemo(() => {
       if (!workspaceId || !drafts || !launcher)
         return undefined
@@ -1331,18 +1330,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
         return item.kind === 'draft' ? item : undefined
       if (workspaceArchived() || (!isSoleMainTileForWorkspace() && workspaceFocusedTileId() !== tileId) || view.forTile(tileId).length || !layoutStore.hasProjectedTreeFor(workspaceId))
         return undefined
-      const automation = opts.workspace.automationOf?.(workspaceId)
-      if (automation && !view.forWorkspace(workspaceId).length)
-        return { kind: 'automation' as const, automation }
       return { kind: 'draft' as const, draft: untrack(() => drafts.empty({ workspaceId, tileId })) }
     })
     const draft = () => {
       const content = emptyContent()
       return content?.kind === 'draft' ? content.draft : undefined
-    }
-    const emptyAutomation = () => {
-      const content = emptyContent()
-      return content?.kind === 'automation' && workspaceOnScreen() ? content.automation : undefined
     }
     // Memoised so the per-tile JSX bindings below can read `tab()` (and the
     // discriminated wrappers) many times per render without re-resolving the
@@ -1352,6 +1344,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
       return item?.kind === 'crdt'
         ? item.tab
         : null
+    })
+    const utilityKey = createMemo(() => {
+      const active = tab()
+      return workspaceOnScreen() && active && isUtilityTabType(active.type) ? tabKey(active) : undefined
     })
     const isPaneOnScreen = (type: TabType, id: string) => {
       if (!workspaceOnScreen())
@@ -2667,6 +2663,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
             }}
           </For>
 
+          <Show when={utilityKey()} keyed>
+            {key => <div class={styles.tilePane} ref={slot => opts.workspace.attachUtilityPane?.(key, slot)} />}
+          </Show>
           <For each={tileSideChatsTabIds()}>
             {sideChatsTabId => (
               <div
@@ -2700,11 +2699,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
         </For>
         <Show when={!tab() && Boolean(workspaceId)}>
           <EmptyTilePlaceholder archived={workspaceArchived() && displayed()?.kind !== 'draft'} showActions={!!draft() || isSoleMainTileForWorkspace() || workspaceFocusedTileId() === tileId}>
-            <Show when={emptyAutomation()}>
-              {owner => (
-                <AutomationEmptyState automation={owner()} isOnline={isWorkerReachable(owner().workerId)} />
-              )}
-            </Show>
             <Show when={draft()} keyed>
               {item => (
                 <DraftLauncherSlot

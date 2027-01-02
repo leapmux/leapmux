@@ -3,7 +3,7 @@ title: "需要您处理的标签页"
 description: "查找各个工作空间中等待您回应的智能体，在侧边栏中处理审批请求，审查更改，并了解如何仅在一台设备上关闭轮次结束提示音。"
 type: docs
 weight: 4
-source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
+source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
 ---
 
 左侧边栏的 **Workspaces** 下方列出了正在等待您回应的智能体。可以直接在这里批准智能体的命令执行请求，无需离开当前聊天。
@@ -35,6 +35,8 @@ source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
 ## 打开概览 {#open-overview}
 
 按 `⇧⌘M` / `Ctrl+Shift+M`，在命令面板中选择 **Toggle Overview**，或在工作空间分区菜单中选择 **Overview**。选择 **Current Workspace** 或 **All Workspaces** 可以更改显示范围。
+
+点击 **Open in Tab**，即可让概览一直显示在工作内容旁边。该标签页会保留您选择的显示范围和时间段。
 
 概览汇集了需要您处理的条目、正在工作的智能体和近期活动摘要。在 **Since you were away (digest)** 中选择 **Last Visit**、**1h**、**24h** 或 **7d**。摘要统计在线 Worker 的活动，包括已完成的轮次、待办事项、自动化运行和已记录的用量。
 

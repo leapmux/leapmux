@@ -1,13 +1,13 @@
 ---
 title: "Préférences"
-description: "Tous les paramètres de la boîte de dialogue Preferences de LeapMux : leur effet, leur valeur par défaut et leur portée, votre compte ou un seul appareil."
+description: "Découvrez l’effet et la valeur par défaut de chaque paramètre de Preferences dans LeapMux. Vérifiez s’il s’applique à votre compte ou à un seul appareil."
 type: docs
 weight: 1
 llms_full: false
-source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
+source_blob: 6c625752dfac36549475bc8ef8923523f3009366
 ---
 
-La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
+**Preferences** regroupe tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
 
 ## Ouvrir Preferences et trouver un paramètre {#open-preferences-and-find-a-setting}
 
@@ -15,7 +15,9 @@ La boîte de dialogue **Preferences** contient tous les paramètres personnels d
 2. Choisissez une catégorie à gauche. Pour effectuer une recherche dans toutes les catégories, appuyez sur `/` et saisissez un mot, comme `font`.
 3. Modifiez le paramètre. LeapMux applique la modification immédiatement. Un formulaire qui a son propre bouton, comme **Save Profile**, attend que vous cliquiez sur ce bouton.
 
-{{< screenshot src="preferences-dialog" alt="La boîte de dialogue Preferences avec le champ de recherche et la liste des catégories à gauche, et les paramètres Appearance à droite. Chaque paramètre comporte un menu Account default à côté de son nom." caption="Le menu à côté de chaque paramètre indique où la valeur s’applique." >}}
+{{< screenshot src="preferences-dialog" alt="L’onglet Preferences avec le champ de recherche et la liste des catégories à gauche, et les paramètres Appearance à droite. Chaque paramètre comporte un menu Account default à côté de son nom." caption="Le menu à côté de chaque paramètre indique où la valeur s’applique." >}}
+
+L’onglet **Preferences** est propre à la fenêtre actuelle. Il reste accessible même si aucun Worker n’est en ligne. Cliquez sur **Maximize Preferences** pour occuper toute la fenêtre, puis sur **Show Beside Workspace** pour voir l’effet d’un paramètre à côté de votre travail. Sur un téléphone, les préférences occupent tout l’écran.
 
 ## Utiliser une valeur partout, ou une autre valeur sur cet appareil {#use-one-value-everywhere-or-another-value-on-this-device}
 
@@ -24,7 +26,7 @@ LeapMux stocke la plupart des paramètres à l’un des deux emplacements suivan
 - **Compte :** LeapMux enregistre la valeur dans votre compte. Elle s’applique dans chaque navigateur et dans chaque application de bureau où vous vous connectez.
 - **Cet appareil :** LeapMux enregistre la valeur dans ce navigateur, ou dans cette installation de LeapMux Desktop. Aucun autre appareil ne la voit.
 
-Les deux derniers paramètres de la section [Utilisation (Usage)](#usage) sont différents. LeapMux les stocke sur vos machines, bien que la boîte de dialogue affiche **This device** (cet appareil) à côté d’eux.
+Les deux derniers paramètres de la section [Utilisation (Usage)](#usage) sont différents. LeapMux les stocke sur vos machines, même si l’onglet Preferences affiche **This device** (cet appareil) à côté de ces paramètres.
 
 Vous pouvez aussi donner à un paramètre du compte une autre valeur sur un seul appareil :
 

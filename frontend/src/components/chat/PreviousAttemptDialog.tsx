@@ -1,9 +1,13 @@
 import type { ChatScrollApi } from './ChatView'
-import { batch, createEffect, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
+import type { SearchPreviousAttemptTarget } from '~/components/shell/createSearchController'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import { batch, createEffect, createSignal, onCleanup, onMount, Show, untrack, useContext } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
 import { Dialog } from '~/components/common/Dialog'
+import { IconButton } from '~/components/common/IconButton'
 import { MESSAGE_PAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { MessagePageAnchor } from '~/generated/proto/leapmux/v1/agent_pb'
+import { createStableContext } from '~/lib/createStableContext'
 import { firstMessageSeq, lastMessageSeq, mergeWindow } from '~/stores/chatMessageOrder'
 import { ChatView } from './ChatView'
 import { createDetachedTranscript } from './detachedTranscript'
@@ -14,19 +18,40 @@ interface TranscriptWindow {
   hasNewer: boolean
 }
 
-export function PreviousAttemptDialog(props: {
-  agentId: string
-  workerId: string
-  /** The title of the agent of this attempt, for the source of a side chat. */
-  agentTitle?: string | undefined
-  workingDir?: string | undefined
-  targetSeq?: bigint | undefined
-  targetMessageId?: string | undefined
-  targetPartId?: string | undefined
-  targetPartField?: string | undefined
-  highlightQuery?: string | undefined
-  onClose: () => void
-}) {
+export const AttemptTabOpener = createStableContext<(target: SearchPreviousAttemptTarget) => Promise<boolean>>('chat/AttemptTabOpener')
+
+export function PreviousAttemptDialog(props: SearchPreviousAttemptTarget & { onClose: () => void }) {
+  const open = useContext(AttemptTabOpener)
+  const [pending, setPending] = createSignal(false)
+  async function openTab() {
+    if (!open || pending())
+      return
+    setPending(true)
+    try {
+      const { onClose, ...target } = props
+      if (await open(target))
+        onClose()
+    }
+    finally {
+      setPending(false)
+    }
+  }
+  return (
+    <Dialog
+      title="Previous Attempt"
+      tall
+      wide
+      onClose={props.onClose}
+      busy={pending()}
+      data-testid="previous-attempt-dialog"
+      headerActions={open && <IconButton icon={ExternalLink} title="Open in Tab" size="sm" onClick={() => void openTab()} />}
+    >
+      <PreviousAttemptTranscript {...props} />
+    </Dialog>
+  )
+}
+
+export function PreviousAttemptTranscript(props: SearchPreviousAttemptTarget) {
   // The caller remounts this dialog for a different attempt. Every page uses this identity.
   const [agentId, workerId] = untrack(() => [props.agentId, props.workerId] as const)
   const [transcript, setTranscript] = createSignal<TranscriptWindow>()
@@ -131,7 +156,7 @@ export function PreviousAttemptDialog(props: {
   })
 
   return (
-    <Dialog title="Previous Attempt" tall wide onClose={props.onClose} data-testid="previous-attempt-dialog">
+    <>
       <Show when={failed()}>
         {failure => (
           <div class={css.controls}>
@@ -178,6 +203,6 @@ export function PreviousAttemptDialog(props: {
           </Show>
         )}
       </Show>
-    </Dialog>
+    </>
   )
 }

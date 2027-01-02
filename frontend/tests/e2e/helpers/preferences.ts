@@ -3,12 +3,11 @@ import { expect } from '@playwright/test'
 import { openAppAs, openSettingsAt, pickTheme } from './ui'
 
 /**
- * The Preferences dialog as the E2E specs drive it: the opening of the dialog, the scope chip of a dual row, and the
- * theme controls of the Appearance section.
- * `./ui.ts` holds the opening of the dialog itself (`openSettingsAt`) and the palette menu (`pickTheme`).
+ * Helpers for the scope chip of a dual row and the theme controls in Appearance.
+ * `./ui.ts` opens Preferences (`openSettingsAt`) and selects a palette (`pickTheme`).
  */
 
-/** Sign in with `token`, load the app, and open Preferences at `category`. Return the dialog. */
+/** Sign in with `token`, load the app, and open Preferences at `category`. Return the locator for Preferences. */
 export async function openPreferencesAs(page: Page, token: string, category?: string): Promise<Locator> {
   await openAppAs(page, token)
   return openSettingsAt(page, category)
@@ -53,8 +52,8 @@ export async function pickThemeMode(row: Locator, groupName: string, mode: strin
 }
 
 /**
- * Pin the theme of the app to an override on this device with the palette `palette`, through the Preferences dialog,
- * require the page to paint it, and close the dialog.
+ * Override the theme on this device with `palette` in Preferences.
+ * Check that the page uses the palette and close Preferences.
  */
 export async function overrideThemeOnThisDevice(page: Page, palette: string): Promise<void> {
   const dialog = await openSettingsAt(page, 'appearance')

@@ -365,6 +365,23 @@ export interface SideChatsTab extends BaseTab {
   type: TabType.SIDE_CHATS
 }
 
+export type UtilityTab = BaseTab & (
+  | { type: TabType.MEMORY | TabType.OVERVIEW | TabType.SEARCH }
+  | { type: TabType.AUTOMATION, automationId?: string | undefined }
+  | { type: TabType.PREVIOUS_ATTEMPT, attemptAgentId?: string | undefined }
+)
+
+export function isUtilityTabType(type: TabType): type is UtilityTab['type'] {
+  return type === TabType.MEMORY || type === TabType.OVERVIEW || type === TabType.SEARCH
+    || type === TabType.AUTOMATION || type === TabType.PREVIOUS_ATTEMPT
+}
+
+/** The host of these views stores the tab. Their content can span several Workers. */
+export function isMultiWorkerTabType(type: TabType): boolean {
+  return type === TabType.ARTIFACTS || type === TabType.USAGE || type === TabType.SIDE_CHATS
+    || type === TabType.MEMORY || type === TabType.SEARCH || type === TabType.OVERVIEW
+}
+
 /**
  * BROWSER tab. One browser session that its Worker runs: a Chromium browser
  * context with one or more pages. The live page reaches the pane through the
@@ -392,7 +409,7 @@ export interface BrowserTab extends BaseTab {
  * Discriminated union of every tab kind. Narrow with `switch (tab.type)`
  * or the per-kind guards below.
  */
-export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactGroupTab | ArtifactsTab | BrowserTab | UsageTab | SideChatsTab
+export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactGroupTab | ArtifactsTab | BrowserTab | UsageTab | SideChatsTab | UtilityTab
 
 export function isAgentTab(t: Tab): t is AgentTab {
   return t.type === TabType.AGENT
@@ -451,9 +468,7 @@ export function isArtifactViewerTab(t: Tab): t is ArtifactTab | ArtifactGroupTab
  * AGENT and TERMINAL metadata comes from their dedicated Worker RPCs,
  * ListAgents and ListTerminals. Ordinary creation supplies its identity in the
  * creation descriptor. The Hub must never receive a private payload in plaintext.
- * FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP and BROWSER resolve their private payloads through shared
- * registration, replay, read, and revocation behavior. Consumers use this
- * predicate to select that behavior.
+ * The Worker registers, replays and revokes the payload for each of these tabs.
  *
  * Two user-facing rules follow from the same property. Such a tab has no
  * server-side name to rename, because its title comes from the payload. And it
@@ -468,7 +483,7 @@ export function isArtifactViewerTab(t: Tab): t is ArtifactTab | ArtifactGroupTab
  * releases its saved reference. The UI blocks tab closes in archived workspaces.
  */
 export function isPayloadBackedTabType(type: TabType): boolean {
-  return type === TabType.FILE || type === TabType.IMAGE || isArtifactViewerTabType(type) || type === TabType.ARTIFACTS || type === TabType.BROWSER || type === TabType.USAGE || type === TabType.SIDE_CHATS
+  return type === TabType.FILE || type === TabType.IMAGE || isArtifactViewerTabType(type) || type === TabType.BROWSER || isMultiWorkerTabType(type) || isUtilityTabType(type)
 }
 
 export interface AgentRestartAction {

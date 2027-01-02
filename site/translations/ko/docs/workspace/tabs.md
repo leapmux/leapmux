@@ -3,10 +3,10 @@ title: "탭"
 description: "워크스페이스의 탭을 전환하고, 이름을 바꾸고, 닫고, 다시 열고, 옮기는 방법과 사라진 탭을 찾는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
+source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
 ---
 
-탭에는 에이전트, 터미널, 웹 페이지, 파일 중 하나가 들어 있습니다. 이 페이지에서는 워크스페이스의 탭을 전환하는 방법과, 탭을 닫고, 다시 열고, 옮기는 방법을 설명합니다. 새 탭을 시작하려면 [탭 열기](/docs/workspace/open-a-tab/)를 참고하세요.
+탭 하나에는 에이전트와의 대화나 파일 등 한 가지 항목이 표시됩니다. 이 페이지에서는 워크스페이스의 탭을 전환하는 방법과, 탭을 닫고, 다시 열고, 옮기는 방법을 설명합니다. 새 탭을 시작하려면 [탭 열기](/docs/workspace/open-a-tab/)를 참고하세요.
 
 탭은 타일 안에 있습니다. 타일은 창의 직사각형 구역으로, 자체 탭 표시줄이 있으며 한 번에 탭 하나를 보여 줍니다. 여러 탭을 함께 보려면 [타일을 나누세요](/docs/workspace/layout/).
 
@@ -24,6 +24,13 @@ source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 | Artifacts Library | [모든 아티팩트](/docs/workspace/artifacts/) |
 | Usage | [토큰, 비용, 한도](/docs/agents/usage/). 워크스페이스마다 하나만 있을 수 있습니다. |
 | Side Chats | [에이전트와의 대화와 별도로 한 질문](/docs/agents/side-chats/#find-a-side-chat-again). 워크스페이스마다 하나만 있을 수 있습니다. |
+| Memory | [공유 메모리의 항목, 지침, 역할](/docs/workspace/shared-memory/). 워크스페이스마다 하나만 있을 수 있습니다. |
+| 자동화 | [저장한 자동화의 실행 목록, 설정, 버전](/docs/automations/runs/) |
+| Previous Attempt | [에이전트를 전환하기 전의 대화(읽기 전용)](/docs/agents/restart-and-fork/#switch-agents-with-failover) |
+| Overview | [진행 중인 작업과 최근 활동](/docs/workspace/attention/#open-overview). 워크스페이스마다 하나만 있을 수 있습니다. |
+| 검색 | [검색어 하나와 해당 검색 결과](/docs/workspace/search/#compare-searches). 여러 검색 탭을 서로 다른 타일에 놓고 결과를 비교할 수 있습니다. |
+
+[환경설정](/docs/preferences/settings/)은 현재 창의 탭으로 열립니다. 화면이 넓으면 워크스페이스를 전환해도 환경설정 탭이 워크스페이스 옆에 그대로 표시됩니다.
 
 ## 탭 전환하기 {#switch-between-tabs}
 
@@ -146,6 +153,10 @@ LeapMux는 워크스페이스, 탭, 탭 안의 보기를 오가며 방문한 위
 | 브라우저 | 같은 주소 |
 | 파일, 이미지, 아티팩트 | 같은 보기 |
 | 아티팩트 그룹 | 그룹의 갤러리 |
+| Memory 또는 Overview | 기본 선택 상태로 열린 화면 |
+| 자동화 | 저장한 자동화의 실행 목록 |
+| Previous Attempt | 이전 대화가 아직 남아 있으면 그 대화 |
+| 검색 | 검색어가 비어 있는 새 검색 탭 |
 | 하위 탭이 있는 상위 탭 | 같은 그룹으로 묶인 모든 탭 |
 
 컴퓨터가 오프라인인 동안에는 그 컴퓨터의 탭을 다시 열 수 없습니다. 탭과 함께 워크트리를 삭제한 경우, 그 탭은 목록에 없습니다.

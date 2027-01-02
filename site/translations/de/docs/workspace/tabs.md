@@ -3,10 +3,10 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
+source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
 ---
 
-Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
+Ein Tab zeigt ein Element an, etwa eine Unterhaltung mit einem Agent oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
 
 Tabs liegen in Kacheln. Eine Kachel ist ein rechteckiger Bereich des Fensters mit eigener Tab-Leiste und zeigt immer nur einen Tab. Um mehrere Tabs gleichzeitig zu sehen, [teilen Sie die Kachel](/docs/workspace/layout/).
 
@@ -24,6 +24,13 @@ Tabs liegen in Kacheln. Eine Kachel ist ein rechteckiger Bereich des Fensters mi
 | Artifacts Library | [Alle Ihre Artefakte](/docs/workspace/artifacts/) |
 | Usage (Nutzung) | [Tokens, Kosten und Limits](/docs/agents/usage/). Ein Workspace hat höchstens einen solchen Tab. |
 | Side Chats (Nebenchats) | [Ihre Fragen neben den Unterhaltungen Ihrer Agents](/docs/agents/side-chats/#find-a-side-chat-again). Ein Workspace hat höchstens einen solchen Tab. |
+| Memory | [Gemeinsame Einträge, Anweisungen und Rollen](/docs/workspace/shared-memory/). Ein Workspace hat höchstens einen solchen Tab. |
+| Automation (Automatisierung) | [Ausführungen, Konfiguration und Versionen einer gespeicherten Automatisierung](/docs/automations/runs/) |
+| Previous Attempt | [Die schreibgeschützte Unterhaltung vor einem Wechsel des Agents](/docs/agents/restart-and-fork/#switch-agents-with-failover) |
+| Overview | [Laufende Arbeiten und letzte Aktivitäten](/docs/workspace/attention/#open-overview). Ein Workspace hat höchstens einen solchen Tab. |
+| Search | [Eine Suchanfrage und ihre Ergebnisse](/docs/workspace/search/#compare-searches). Sie können mehrere Suchanfragen in verschiedenen Kacheln vergleichen. |
+
+Die [Einstellungen](/docs/preferences/settings/) öffnen sich in einem Tab des aktuellen Fensters. Auf einem breiten Bildschirm bleibt der Tab neben dem Workspace sichtbar, wenn Sie den Workspace wechseln.
 
 ## Zwischen Tabs wechseln {#switch-between-tabs}
 
@@ -146,6 +153,10 @@ Wiederholen Sie dies, um den Tab wieder zu öffnen, den Sie davor geschlossen ha
 | Browser | Dieselbe Adresse |
 | Datei, Bild oder Artefakt | Dieselbe Ansicht |
 | Artefakt-Gruppe | Die Galerie der Gruppe |
+| Memory oder Overview | Die Ansicht mit ihrer ursprünglichen Auswahl |
+| Automatisierung | Die Ausführungen der gespeicherten Automatisierung |
+| Previous Attempt | Dieselbe Unterhaltung, sofern sie noch verfügbar ist |
+| Search | Eine neue Suche mit leerem Suchfeld |
 | Übergeordneter Tab mit seinen untergeordneten Tabs | Alle diese Tabs in derselben Gruppe |
 
 LeapMux kann einen Tab nicht wieder öffnen, solange sein Rechner offline ist. Ein Tab, dessen Worktree Sie zusammen mit ihm gelöscht haben, steht nicht in der Liste.

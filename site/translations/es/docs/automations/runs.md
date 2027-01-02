@@ -3,24 +3,26 @@ title: "Ejecuciones, limpieza y cambios hechos por agentes"
 description: "Cómo funcionan las ejecuciones de automatizaciones: límites de tiempo, notificaciones, limpieza de worktrees y ramas, confianza en carpetas y restauración."
 type: docs
 weight: 3
-source_blob: 7208e256ec9093f13baa726f22a679fe36409935
+source_blob: 2ab0b408ba3e47849bbba4b137c7b7e36d8f7c0a
 ---
 
 Cada vez que se inicia una automatización, LeapMux abre una ejecución en el espacio de trabajo de esa automatización. Esta página explica qué pertenece a una ejecución, cómo trata la limpieza sus archivos y ramas, cómo funcionan las notificaciones y cómo revisar o deshacer los cambios que un agente haya hecho en una automatización.
 
 ## Inspeccionar las ejecuciones {#inspect-runs}
 
-En la barra lateral izquierda, cada automatización tiene su propia fila de espacio de trabajo. Abra el menú **`⋯`** del espacio de trabajo y seleccione **Show Runs…** (o haga clic en **Show Runs** en una tarjeta de automatización en [Pestañas que requieren su atención](/docs/workspace/attention/)) para abrir el cuadro de diálogo de ejecuciones.
+En la barra lateral izquierda, cada automatización tiene su propia fila de espacio de trabajo. Para abrir la vista **Runs** en la pestaña de la automatización, abra el menú **`⋯`** del espacio de trabajo y seleccione **Show Runs…**. También puede hacer clic en **Show Runs** en una tarjeta de automatización de [Pestañas que requieren su atención](/docs/workspace/attention/).
 
 {{< screenshot src="automations-in-the-sidebar" alt="La barra lateral izquierda con una fila de espacio de trabajo de una automatización, sus pestañas de ejecución y una tarjeta de alerta de automatización debajo de Workspaces" caption="Cada automatización tiene su propio espacio de trabajo en la barra lateral y muestra alertas debajo de Workspaces." >}}
 
-Si el espacio de trabajo no tiene pestañas, haga clic en su nombre para ver el horario y la fecha y hora de la próxima ejecución o comprobación. Con **Run Now** puede iniciar una ejecución, con **Show Runs…** puede abrir el historial y con **Edit…** puede modificar la automatización.
+Si el espacio de trabajo no tiene pestañas, haga clic en su nombre para abrir la pestaña de la automatización. Incluso antes de la primera ejecución, **Runs** muestra el horario e indica cuándo tendrá lugar la próxima ejecución o comprobación. Haga clic en **Run Now** para iniciar una ejecución.
 
-{{< screenshot src="automation-workspace" alt="El horario y la próxima ejecución de Review Dependabot PRs sobre los botones Run Now, Show Runs… y Edit…" caption="Al seleccionar el espacio de trabajo no se inicia ninguna ejecución." >}}
+Abra **Configuration** para editar la automatización y **Versions** para comparar los cambios. Abra una ejecución para ver el chat o la salida de la terminal en una pestaña aparte. Cerrar la pestaña de la automatización no afecta al horario ni a las ejecuciones en curso.
 
-{{< screenshot src="automation-runs" alt="El cuadro de diálogo Automation Runs con la lista de ejecuciones recientes, su estado, el tiempo transcurrido y botones para abrir, detener, pausar o ejecutar ahora" caption="Inspeccione las ejecuciones recientes, pause o reanude la automatización, o inicie una ejecución ahora." >}}
+{{< screenshot src="automation-workspace" alt="El horario y la próxima ejecución de Review Dependabot PRs en la pestaña de la automatización" caption="Al seleccionar el espacio de trabajo no se inicia ninguna ejecución." >}}
 
-El distintivo del reloj indica cuánto tiempo ha pasado desde el inicio de la ejecución. Aparece en la pestaña principal de la ejecución en la barra lateral y en **Show Runs…**. Pase el puntero sobre el distintivo para ver la hora exacta.
+{{< screenshot src="automation-runs" alt="La vista Runs con la lista de ejecuciones recientes, su estado, el tiempo transcurrido y botones para abrir, detener, pausar o ejecutar ahora" caption="Inspeccione las ejecuciones recientes, pause o reanude la automatización, o inicie una ejecución ahora." >}}
+
+En la barra lateral, la pestaña principal de cada ejecución muestra un distintivo con un reloj. El distintivo también aparece en la vista **Runs** e indica cuánto tiempo ha pasado desde que se inició la ejecución. Coloque el puntero sobre el distintivo para ver la hora exacta.
 
 Cada fila muestra el estado de la ejecución, qué la inició (una programación horaria, una comprobación, un evento de webhook o un inicio manual), cuánto tiempo duró y cualquier carpeta o rama que la limpieza haya conservado. También puede listar e inspeccionar ejecuciones con `leapmux automation runs <automation>`, e inspeccionar los eventos de webhook aceptados, rechazados, descartados por duplicado o restringidos por límite de frecuencia con `leapmux automation webhook deliveries <automation>`.
 
@@ -68,7 +70,7 @@ Cada Worker tiene un ajuste de retención que controla cuántas ejecuciones term
 
 Cuando la limpieza elimina una ejecución antigua, cierra las pestañas de la ejecución y elimina las carpetas que la ejecución creó, según estas reglas:
 
-- **Los cambios sin confirmar y los commits únicos se conservan:** La limpieza conserva un worktree cuando tiene archivos rastreados modificados o nuevos, archivos sin rastrear o commits que ninguna otra rama local, etiqueta o rama de seguimiento remoto contiene. El cuadro de diálogo de ejecuciones indica por qué se conservó la carpeta.
+- **Los cambios sin confirmar y los commits únicos se conservan:** La limpieza conserva un worktree cuando tiene archivos rastreados modificados o nuevos, archivos sin rastrear o commits que ninguna otra rama local, etiqueta o rama de seguimiento remoto contiene. La vista **Runs** indica por qué se conservó la carpeta.
 - **Los archivos que Git ignora se eliminan con el worktree:** La limpieza elimina los archivos ignorados junto con un worktree limpio sin preguntar, incluidos los planes y los ledgers en `.leapmux`. Un clon de Git dentro de una carpeta ignorada también se elimina, junto con sus commits.
 - **Ramas:** Para **Create New Worktree**, la limpieza elimina la rama de la ejecución cuando no se perdería ningún commit único. Para **Create New Branch**, la limpieza aplica la misma regla y elimina la rama de la ejecución cuando el checkout ya no está en ella y no se perdería ningún commit único.
 - **Carpetas Scratch:** La limpieza elimina una carpeta Scratch creada por la ejecución, a menos que usted haya asumido el control de la ejecución, haya anclado su pestaña o haya elegido **Keep** al cerrar la última pestaña.

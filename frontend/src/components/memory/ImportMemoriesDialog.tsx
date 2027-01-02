@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import type { ImportChoice, ImportGroup, ImportLevel } from './importRows'
 import type { LevelKey } from './levelKeys'
+import type { MemoryView } from './memoryView'
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { ImportableMemory, MemoryProgram } from '~/generated/proto/leapmux/v1/memory_pb'
 import type { ImportOrigin, MemoryStore } from '~/stores/memory.store'
@@ -10,7 +11,6 @@ import { RelativeTime } from '~/components/chat/RelativeTime'
 import { formatNumber } from '~/components/chat/rendererUtils'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
-import { Dialog } from '~/components/common/Dialog'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { age, source } from '~/components/common/sourceLine.css'
@@ -47,6 +47,7 @@ import {
 import { levelKey, USER_LEVEL } from './levelKeys'
 import * as memoryStyles from './memory.css'
 import { createMemoryNames, LEVEL_GROUPS, machineName } from './memoryNames'
+import { MemoryPanel } from './MemoryPanel'
 import { resolveMemoryCompletionTarget } from './MemoryTextEditor'
 
 const FILE = 'file'
@@ -62,6 +63,7 @@ export interface ImportMemoriesDialogProps {
   store: MemoryStore
   /** The repository whose menu opened the dialog. Its notes come first. */
   repositoryKey?: string | undefined
+  inline?: MemoryView | undefined
   onClose: () => void
 }
 
@@ -107,6 +109,10 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
   const store = props.store
   const names = createMemoryNames(store)
   let fileInput!: HTMLInputElement
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
 
   // ---- The source ----
 
@@ -145,6 +151,7 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
   // ---- The list ----
 
   const [items, setItems] = createSignal<readonly ImportableMemory[]>()
+  const initial = createMemo(() => startChoices(items() ?? [], fromFile()))
   const [choices, setChoices] = createSignal<ReadonlyMap<string, ImportChoice>>(new Map())
   const [openRow, setOpenRow] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
@@ -186,7 +193,7 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
     store.importable(now.origin, now.workerId).then(
       next => current && batch(() => {
         setItems(next)
-        setChoices(startChoices(next, fromFile()))
+        setChoices(initial())
       }),
       (err: unknown) => current && setFailure(formatErrorMessage(err)),
     )
@@ -202,6 +209,22 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
       setNotice(undefined)
     })
   }
+
+  createEffect(() => {
+    props.inline?.setDirty((items() ?? []).some((item) => {
+      const choice = choiceOf(item)
+      const start = initial().get(item.itemId)
+      return choice.selected !== start?.selected || choice.level !== start?.level
+        || (choice.text !== undefined && choice.text !== item.text)
+    }))
+  })
+  const changeSource = (change: () => void) => {
+    if (props.inline)
+      props.inline.replaceDraft(change)
+    else
+      change()
+  }
+  const cancel = () => props.inline ? props.inline.cancelForm() : props.onClose()
 
   const usable = (item: ImportableMemory) => isUsable(item, choiceOf(item))
   const selected = createMemo(() => (items() ?? []).filter(item => choiceOf(item).selected && usable(item)))
@@ -285,6 +308,7 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
     const wanted = selected()
     if (!now || busy() || block() !== undefined)
       return
+    props.inline?.guard.setSaving(true)
     batch(() => {
       setBusy(true)
       setStopped(undefined)
@@ -318,6 +342,7 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
     }
     finally {
       setBusy(false)
+      props.inline?.guard.setSaving(false)
     }
   }
 
@@ -330,7 +355,8 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
     }
     try {
       const content = new Uint8Array(await chosen.arrayBuffer())
-      setFile({ name: chosen.name, content })
+      if (!closed)
+        changeSource(() => setFile({ name: chosen.name, content }))
     }
     catch (err) {
       setNotice(`LeapMux could not open ${chosen.name}. ${formatErrorMessage(err)}`)
@@ -564,13 +590,14 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
   }
 
   return (
-    <Dialog
+    <MemoryPanel
+      inline={Boolean(props.inline)}
       title={fromFile()
         ? 'Import a File'
         : 'Import Memories'}
       class={styles.dialog}
       busy={busy()}
-      onClose={props.onClose}
+      onClose={cancel}
       data-testid="memory-import"
     >
       <section class={styles.body}>
@@ -606,9 +633,12 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
                 emptyLabel="Choose a source"
                 disabled={busy()}
                 data-testid="memory-import-program"
-                onChange={value => (value === FILE
-                  ? fileInput.click()
-                  : setChosenProgram(Number(value)))}
+                onChange={(value) => {
+                  if (value === FILE)
+                    fileInput.click()
+                  else if (Number(value) !== program()?.program)
+                    changeSource(() => setChosenProgram(Number(value)))
+                }}
               />
             </div>
             <div>
@@ -620,7 +650,10 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
                 emptyLabel="No machine"
                 disabled={busy()}
                 data-testid="memory-import-machine"
-                onChange={setChosenMachine}
+                onChange={(id) => {
+                  if (id !== machine())
+                    changeSource(() => setChosenMachine(id))
+                }}
               />
             </div>
           </div>
@@ -693,7 +726,7 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
         <For each={crowded()}>{text => <NoticeBox warning>{text}</NoticeBox>}</For>
       </section>
       <footer class={actionsFooter}>
-        <button type="button" class="outline" disabled={busy()} onClick={() => props.onClose()}>Cancel</button>
+        <button type="button" class="outline" disabled={busy()} onClick={cancel}>Cancel</button>
         <Tooltip text={selected().length > 0 ? block() : undefined}>
           <button type="button" disabled={busy() || block() !== undefined} onClick={() => void run()}>
             <Show when={busy()}><Spinner /></Show>
@@ -701,6 +734,6 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
           </button>
         </Tooltip>
       </footer>
-    </Dialog>
+    </MemoryPanel>
   )
 }

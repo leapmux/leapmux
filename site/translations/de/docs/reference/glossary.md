@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: ce82ced4e3a4071415c7ea21701a39c1e627d92c
+source_blob: e81b58e61586d57e59006fedde6d67f1393aed73
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -300,7 +300,7 @@ Ein Helfer, den ein Agent selbst für einen Teil seiner Arbeit startet. Er läuf
 
 ### Tab {#tab}
 
-Ein Element in einer Kachel mit einem von zehn Typen: Agent, Terminal, Browser, File (Datei), Image (Bild), Artifact (Artefakt), Artifact Group (Artefakt-Gruppe), Artifacts Library (Artefakt-Bibliothek), Usage (Nutzung) oder Side Chats (Nebenchats). Siehe [Tabs](/docs/workspace/tabs/).
+Ein Element in einer Kachel, zum Beispiel ein Agent, eine Datei oder die Ausführungen einer Automatisierung. Siehe [Arten von Tabs](/docs/workspace/tabs/#types-of-tabs).
 
 ### Tile (Kachel) {#tile}
 

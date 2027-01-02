@@ -5,7 +5,7 @@ type: docs
 weight: 3
 ---
 
-A tab holds one agent, one terminal, one web page, or one file. This page shows how to switch between the tabs of a workspace, and how to close, reopen, and move them. To start a new one, see [Open a Tab](/docs/workspace/open-a-tab/).
+A tab shows one item, such as a conversation with an agent or a file. This page shows how to switch between the tabs of a workspace, and how to close, reopen, and move them. To start a new one, see [Open a Tab](/docs/workspace/open-a-tab/).
 
 Tabs sit in tiles. A tile is a rectangular area of the window with its own tab bar, and it shows one tab at a time. To see several tabs at once, [split the tile](/docs/workspace/layout/).
 
@@ -23,6 +23,13 @@ Tabs sit in tiles. A tile is a rectangular area of the window with its own tab b
 | Artifacts Library | [All your artifacts](/docs/workspace/artifacts/) |
 | Usage | [Tokens, costs, and limits](/docs/agents/usage/). A workspace has at most one. |
 | Side Chats | [Your questions beside the conversations of your agents](/docs/agents/side-chats/#find-a-side-chat-again). A workspace has at most one. |
+| Memory | [Shared entries, instructions and roles](/docs/workspace/shared-memory/). A workspace has at most one. |
+| Automation | [Runs, configuration and versions of a saved Automation](/docs/automations/runs/) |
+| Previous Attempt | [The read-only conversation before a switch of agent](/docs/agents/restart-and-fork/#switch-agents-with-failover) |
+| Overview | [Work in progress and recent activity](/docs/workspace/attention/#open-overview). A workspace has at most one. |
+| Search | [One search and its results](/docs/workspace/search/#compare-searches). You can compare several in different tiles. |
+
+[Preferences](/docs/preferences/settings/) opens in a tab of the current window. It stays beside the workspace when you switch workspaces on a wide screen.
 
 ## Switch between tabs
 
@@ -157,6 +164,10 @@ Do this again to reopen the tab that you closed before it. Each browser keeps it
 | Browser | The same address |
 | File, image, or artifact | The same view |
 | Artifact group | The gallery of the group |
+| Memory or Overview | The view, with its initial selection |
+| Automation | The runs of the saved Automation |
+| Previous Attempt | The same conversation, if it is still available |
+| Search | A new search with an empty query |
 | Parent with its child tabs | All of them, in the same group |
 
 LeapMux cannot reopen a tab while its machine is offline. The list does not hold a tab whose worktree you deleted with it.

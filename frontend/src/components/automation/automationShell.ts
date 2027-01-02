@@ -1,17 +1,18 @@
 /**
- * The dialogs of an Automation that somebody asked for, and what the shell gives to them. The menu of a row, the palette, and
+ * The Automation views and dialogs that the shell opens. The menu of a row, the palette, and
  * an entry of Needs Attention ask for a dialog. They stand in different parts of the app, so the requests are signals of
  * this module, as `memoryShell` does it.
  */
 
 import type { EditedAutomation } from './AutomationDialog'
 import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { AutomationSpec } from '~/generated/proto/leapmux/v1/automation_pb'
+import type { Automation, AutomationSpec } from '~/generated/proto/leapmux/v1/automation_pb'
 import type { KnownAutomation } from '~/stores/automations.store'
 import type { Tab } from '~/stores/tab.types'
 import { createSignal, onCleanup } from 'solid-js'
-
-// ---- The form ----
+import { AutomationPauseReason } from '~/generated/proto/leapmux/v1/automation_pb'
+import { createLogger } from '~/lib/logger'
+import { automationsStore } from '~/stores/automations.store'
 
 /** Values that somebody prepared for a new Automation, and the machine that gets it. */
 export interface PreparedAutomation {
@@ -26,8 +27,46 @@ export type AutomationFormTarget
 /** An Automation with everything that a call to its machine and a dialog about it need. */
 export type AutomationRef = Omit<EditedAutomation, 'stored'>
 
+export function knownAutomation({ workerId, automationId }: Pick<AutomationRef, 'workerId' | 'automationId'>): KnownAutomation | undefined {
+  return automationsStore.all().find(item => item.workerId === workerId && item.automation.automationId === automationId)
+}
+
 export function refOf({ workerId, automation: { automationId, name, workspaceId } }: KnownAutomation): AutomationRef {
   return { automationId, name, workerId, workspaceId }
+}
+
+export type AutomationView = 'runs' | 'edit' | 'versions'
+type AutomationTabOpener = (automation: AutomationRef, view: AutomationView) => Promise<boolean>
+
+let tabOpener: AutomationTabOpener | undefined
+let request = 0
+const log = createLogger('automationShell')
+
+export function provideAutomationTabOpener(open: AutomationTabOpener): void {
+  tabOpener = open
+  onCleanup(() => {
+    if (tabOpener === open) {
+      request++
+      tabOpener = undefined
+    }
+  })
+}
+
+/** A late refusal must never replace a newer dialog or an unsaved form. */
+function openSaved(automation: AutomationRef, view: AutomationView, fallback: () => void): void {
+  const open = tabOpener
+  const current = ++request
+  if (!open) {
+    fallback()
+    return
+  }
+  void open(automation, view).catch((error: unknown) => {
+    log.warn('Could not open the Automation tab', error)
+    return false
+  }).then((opened) => {
+    if (!opened && current === request && open === tabOpener)
+      fallback()
+  })
 }
 
 const [target, setTarget] = createSignal<AutomationFormTarget>()
@@ -36,11 +75,12 @@ const [target, setTarget] = createSignal<AutomationFormTarget>()
 export const automationFormTarget = target
 
 export function newAutomation(prepared?: PreparedAutomation): void {
+  request++
   setTarget({ kind: 'new', prepared })
 }
 
 export function editAutomation(automation: AutomationRef): void {
-  setTarget({ kind: 'edit', ...automation })
+  openSaved(automation, 'edit', () => setTarget({ ...automation, kind: 'edit' }))
 }
 
 export function closeAutomationForm(): void {
@@ -61,10 +101,14 @@ export const automationDialogTarget = dialog
 
 export function openAutomationDialog(next: AutomationDialogTarget): void {
   closeAutomationDialog()
-  setDialog(next)
+  if (next.kind === 'runs')
+    openSaved(next.automation, 'runs', () => setDialog(next))
+  else
+    setDialog(next)
 }
 
 export function closeAutomationDialog(): void {
+  request++
   const closed = dialog()
   setDialog(undefined)
   if (closed?.kind === 'review')
@@ -155,6 +199,11 @@ export interface AutomationShell {
 const [shell, setShell] = createSignal<AutomationShell>()
 
 export const automationShell = shell
+
+export function isAutomationArchived(workspaceId: string, automation: Automation | undefined): boolean {
+  return automation?.pauseReason === AutomationPauseReason.WORKSPACE_ARCHIVED
+    || automationShell()?.isWorkspaceArchived?.(workspaceId) === true
+}
 
 export function provideAutomationShell(next: AutomationShell): void {
   setShell(next)

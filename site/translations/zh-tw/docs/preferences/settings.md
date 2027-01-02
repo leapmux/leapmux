@@ -1,13 +1,13 @@
 ---
 title: "偏好設定"
-description: "LeapMux Preferences 對話方塊中的所有設定：各項設定的作用、預設值，以及設定是跟隨您的帳號，還是只保留在單一裝置上。"
+description: "LeapMux Preferences 中的所有設定：各項設定的作用、預設值，以及設定是跟隨您的帳號，還是只保留在單一裝置上。"
 type: docs
 weight: 1
 llms_full: false
-source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
+source_blob: 6c625752dfac36549475bc8ef8923523f3009366
 ---
 
-**Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
+**Preferences** 包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
 
 ## 開啟 Preferences 並尋找設定 {#open-preferences-and-find-a-setting}
 
@@ -15,7 +15,9 @@ source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
 2. 在左側選擇類別。若要搜尋所有類別，請按 `/` 並輸入字詞，例如 `font`。
 3. 變更設定。LeapMux 會立即套用變更。具有專屬按鈕（例如 **Save Profile**）的表單，則會等到您按一下該按鈕時才套用。
 
-{{< screenshot src="preferences-dialog" alt="Preferences 對話方塊，左側有搜尋方塊與類別清單，右側則是 Appearance 設定。每項設定的名稱旁都有 Account default 選單。" caption="每項設定旁的選單會顯示該值的適用範圍。" >}}
+{{< screenshot src="preferences-dialog" alt="Preferences 分頁，左側有搜尋方塊與類別清單，右側則是 Appearance 設定。每項設定的名稱旁都有 Account default 選單。" caption="每項設定旁的選單會顯示該值的適用範圍。" >}}
+
+**Preferences** 分頁屬於目前的視窗。即使所有 Worker 都離線，您仍可以使用這個分頁。按一下 **Maximize Preferences**，即可讓偏好設定填滿整個視窗。再按一下 **Show Beside Workspace**，即可並排顯示偏好設定與工作空間，查看設定的效果。在手機上，偏好設定會填滿整個螢幕。
 
 ## 在所有位置使用同一個值，或在此裝置上使用不同的值 {#use-one-value-everywhere-or-another-value-on-this-device}
 
@@ -24,7 +26,7 @@ LeapMux 將大多數設定儲存在下列其中一個位置。下方表格的「
 - **帳號：**\ LeapMux 會將該值儲存到您的帳號。該值適用於您登入的每個瀏覽器與每個桌面應用程式。
 - **此裝置：**\ LeapMux 會將該值儲存在此瀏覽器，或您安裝的這個 LeapMux Desktop 中。其他裝置看不到該值。
 
-[用量（Usage）](#usage)下方的最後兩項設定則不同。雖然對話方塊會在這兩項設定旁顯示 **This device**，但 LeapMux 會將其儲存在您的機器上。
+[用量（Usage）](#usage)下方的最後兩項設定則不同。雖然 Preferences 會在這兩項設定旁顯示 **This device**，但 LeapMux 會將其儲存在您的機器上。
 
 您也可以在某一部裝置上，讓某項帳號設定使用不同的值：
 

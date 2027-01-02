@@ -39,6 +39,8 @@ The list normally skips [muted and delegated tabs](/docs/workspace/tabs/#tab-not
 
 Press `⇧⌘M` / `Ctrl+Shift+M`, choose **Toggle Overview** in the command palette, or choose **Overview** in the workspace section menu. Choose **Current Workspace** or **All Workspaces** to change what it shows.
 
+Click **Open in Tab** to keep Overview beside your work. The tab keeps the scope and time interval you selected.
+
 Overview combines the items that need you, the agents that are working, and a digest of recent activity. In **Since you were away (digest)**, choose **Last Visit**, **1h**, **24h**, or **7d**. The digest counts finished turns, to-dos, Automation runs, and recorded usage from online Workers.
 
 {{< screenshot src="workspace-overview" alt="Overview with the Needs attention, Active & working, and Since you were away (digest) sections." >}}

@@ -11,15 +11,16 @@ export interface PreferencesSearchProps {
 /**
  * The preferences search box.
  *
- * `/` focuses it from anywhere in the dialog (unless focus is already in an
- * input), and Escape clears the query before it closes the dialog — the
- * ordinary "Escape backs out one level" contract, with the search text as the
- * innermost level.
+ * Inside Preferences, `/` focuses search unless the user is typing.
+ * Escape clears the query before it closes Preferences.
  */
 export const PreferencesSearch: Component<PreferencesSearchProps> = (props) => {
   let inputRef: HTMLInputElement | undefined
 
   const handleGlobalKeydown = (e: KeyboardEvent) => {
+    const tab = inputRef?.closest('[data-testid="preferences-tab"]')
+    if (tab && !tab.contains(document.activeElement))
+      return
     if (e.key === '/' && !isTypingContext() && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault()
       inputRef?.focus()
@@ -43,8 +44,7 @@ export const PreferencesSearch: Component<PreferencesSearchProps> = (props) => {
       onInput={e => props.onQuery(e.currentTarget.value)}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && props.query !== '') {
-          // Clear the search first; only an EMPTY query lets Escape through
-          // to the dialog's close handler.
+          // Only an empty query lets Escape reach the close handler.
           e.preventDefault()
           e.stopPropagation()
           props.onQuery('')

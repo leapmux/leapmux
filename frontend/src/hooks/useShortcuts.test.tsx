@@ -114,6 +114,12 @@ function makeTab(type: Tab['type'], fields: Omit<BaseTab, 'workspaceId'> & { wor
       return { ...base, type: TabType.USAGE }
     case TabType.SIDE_CHATS:
       return { ...base, type: TabType.SIDE_CHATS }
+    case TabType.AUTOMATION:
+    case TabType.MEMORY:
+    case TabType.SEARCH:
+    case TabType.PREVIOUS_ATTEMPT:
+    case TabType.OVERVIEW:
+      return { ...base, type }
     case TabType.BROWSER:
       return {
         ...base,
@@ -335,6 +341,28 @@ describe('useShortcuts', () => {
     expect(props.writeToFocusedTerminal).toHaveBeenNthCalledWith(2, '\x05')
     expect(props.writeToFocusedTerminal).toHaveBeenNthCalledWith(3, '\x1Bb')
     expect(props.writeToFocusedTerminal).toHaveBeenNthCalledWith(4, '\x1Bf')
+  })
+
+  it('closes a focused Preferences tab without closing the workspace tab beside it', async () => {
+    const props = makeProps()
+    props.resolveFocusedTab = () => makeTab(TabType.TERMINAL, { id: 'term-1', tileId: 'tile-1' })
+    render(() => (
+      <MemoryRouter history={createMemoryHistory()}>
+        <Route path="/" component={PreferencesAddress} />
+      </MemoryRouter>
+    ))
+    renderShortcuts(props)
+    openPreferences('appearance')
+    await waitFor(() => expect(showPreferencesDialog()).toBe('appearance'))
+    const tab = document.createElement('section')
+    tab.dataset.testid = 'preferences-tab'
+    tab.tabIndex = -1
+    document.body.append(tab)
+    onTestFinished(() => tab.remove())
+    tab.focus()
+    executeCommand('app.closeActiveTab')
+    expect(props.tabOps.handleTabClose).not.toHaveBeenCalled()
+    await waitFor(() => expect(showPreferencesDialog()).toBeNull())
   })
 
   it('closes the active tab from the focused tile', () => {

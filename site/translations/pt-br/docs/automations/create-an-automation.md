@@ -3,7 +3,7 @@ title: "Criar uma automação"
 description: "Crie uma automação no LeapMux: configure horários ou verificações, atraso aleatório, condição Only if, Quiet ou Tell Me e execução pela CLI."
 type: docs
 weight: 1
-source_blob: d46cdcc302ff900943316ec157f3b732152a098c
+source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
 ---
 
 Crie uma automação para iniciar um agente ou rodar um comando de terminal em um horário programado, após uma verificação ou por meio de um webhook. Você também pode iniciar uma execução manualmente.
@@ -33,9 +33,9 @@ Você precisa de:
 6. Clique em **Change…** ao lado de **Run Options** para definir uma condição, um limite de tempo ou notificações.
 7. Clique em **Create Automation**.
 
-{{< screenshot src="automation-form" alt="Caixa de diálogo da automação com Name e eventos de Starts on na parte superior, e Each run starts com máquina, pasta, Scratch, modo Git, Branch prefix, Base branch e instrução na parte inferior" caption="O formulário de automação mostra Name e os eventos de Starts on na parte superior, e Each run starts na parte inferior." >}}
+{{< screenshot src="automation-form" alt="Formulário de automação com Name e eventos de Starts on na parte superior, e Each run starts com máquina, pasta, Scratch, modo Git, Branch prefix, Base branch e instrução na parte inferior" caption="O formulário de automação mostra Name e os eventos de Starts on na parte superior, e Each run starts na parte inferior." >}}
 
-Para editar uma automação mais tarde, abra o menu **`⋯`** do workspace dela na barra lateral e escolha **Edit…**. Para iniciar uma execução imediatamente sem esperar um evento, escolha **Run Now** no mesmo menu. Em uma execução de agente, **Run Now with Text…** adiciona uma mensagem.
+Para editar uma automação mais tarde, abra o menu **`⋯`** do workspace dela na barra lateral e escolha **Edit…**. O LeapMux abre **Configuration** na aba da automação. Para iniciar uma execução imediatamente sem esperar um evento, escolha **Run Now** no mesmo menu. Em uma execução com agente, **Run Now with Text…** adiciona uma mensagem.
 
 ## Combinar programações, verificações e condições {#combine-schedules-checks-and-conditions}
 
@@ -69,7 +69,7 @@ Um evento de webhook inicia uma automação quando um script externo, um job de 
 | **Doorbell** | `automation:fire` | Somente vazio | Retorna `503` |
 | **Sealed Mailbox** | `automation:deposit` | Payload com criptografia de ponta a ponta | Fica na fila do Hub por até 24 horas |
 
-{{< screenshot src="automation-webhook" alt="Caixa de diálogo da automação mostrando um evento Webhook com os modos Doorbell e Sealed Mailbox, URL do endpoint, controles de segredo de assinatura e limite de taxa" caption="Configure um evento de webhook Doorbell ou Sealed Mailbox em Starts on." >}}
+{{< screenshot src="automation-webhook" alt="Formulário de automação que mostra um evento Webhook com os modos Doorbell e Sealed Mailbox, URL do endpoint, controles de segredo de assinatura e limite de taxa" caption="Configure um evento de webhook Doorbell ou Sealed Mailbox em Starts on." >}}
 
 - **Doorbell:** Envia uma notificação vazia para acionar um Worker online. Use este modo quando a própria automação lê o estado mais recente (por exemplo, rodando `gh` ou `git fetch`).
 - **Sealed Mailbox:** Criptografa o corpo e os cabeçalhos da solicitação com a chave pública do Worker antes de enviá-los ao Hub; assim, o Hub armazena apenas o texto cifrado e coloca os eventos na fila enquanto o Worker está offline. A caixa de entrada de cada Worker comporta até 256 eventos pendentes ou 16 MiB.

@@ -71,6 +71,29 @@ describe('search.store', () => {
     vi.useRealTimers()
   })
 
+  it('copies filters and text to a Search tab that stays independent of its source', () => {
+    createRoot((dispose) => {
+      try {
+        const quick = createSearchStore()
+        quick.toggleCaseSensitive()
+        quick.toggleIncludeArchived()
+        quick.setSelectedWorkerId('w1')
+        quick.setRawQuery('original')
+        const tab = createSearchStore({ seed: quick.snapshot() })
+        quick.clearInMemoryState()
+        expect(tab.rawQuery()).toBe('original')
+        expect(tab.includeArchived()).toBe(true)
+        expect(tab.selectedWorkerId()).toBe('w1')
+        expect(tab.caseSensitive()).toBe(true)
+        tab.setRawQuery('next')
+        expect(quick.rawQuery()).toBe('')
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
   it('runs multi-Worker stats_only pre-pass on BEST sort and carries globalCorpusStats into page 1 and page 2', async () => {
     const recordedChatCalls: { workerId: string, statsOnly: boolean, cursor: string, globalDocCount: bigint }[] = []
 

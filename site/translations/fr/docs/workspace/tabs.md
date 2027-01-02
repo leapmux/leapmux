@@ -3,10 +3,10 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
+source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
 ---
 
-Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
+Un onglet affiche un élément, par exemple une conversation avec un agent ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
 
 Les onglets se trouvent dans des tuiles. Une tuile est une zone rectangulaire de la fenêtre dotée de sa propre barre d’onglets, et elle affiche un seul onglet à la fois. Pour voir plusieurs onglets en même temps, [divisez la tuile](/docs/workspace/layout/).
 
@@ -24,6 +24,13 @@ Les onglets se trouvent dans des tuiles. Une tuile est une zone rectangulaire de
 | Artifacts Library | [Tous vos artefacts](/docs/workspace/artifacts/) |
 | Utilisation (Usage) | [Les tokens, les coûts et les limites](/docs/agents/usage/). Un espace de travail en contient un au maximum. |
 | Side Chats (discussions parallèles) | [Vos questions en marge des conversations de vos agents](/docs/agents/side-chats/#find-a-side-chat-again). Un espace de travail en contient un au maximum. |
+| Memory (mémoire) | [Les entrées, les instructions et les rôles partagés](/docs/workspace/shared-memory/). Un espace de travail en contient un au maximum. |
+| Automatisation | [Les exécutions, la configuration et les versions d’une automatisation enregistrée](/docs/automations/runs/) |
+| Previous Attempt (tentative précédente) | [La conversation qui précède le changement d’agent, en lecture seule](/docs/agents/restart-and-fork/#switch-agents-with-failover) |
+| Overview (vue d’ensemble) | [Le travail en cours et l’activité récente](/docs/workspace/attention/#open-overview). Un espace de travail en contient un au maximum. |
+| Search (recherche) | [Une recherche et ses résultats](/docs/workspace/search/#compare-searches). Vous pouvez comparer plusieurs recherches dans des tuiles distinctes. |
+
+Dans LeapMux, la page [Préférences](/docs/preferences/settings/) s’ouvre dans un onglet de la fenêtre actuelle. Sur un écran large, cet onglet reste visible à côté de l’espace de travail même lorsque vous changez d’espace de travail.
 
 ## Changer d’onglet {#switch-between-tabs}
 
@@ -146,6 +153,10 @@ Recommencez pour rouvrir l’onglet que vous avez fermé avant celui-ci. Chaque 
 | Navigateur | La même adresse |
 | Fichier, image ou artefact | La même vue |
 | Groupe d’artefacts | La galerie du groupe |
+| Memory ou Overview | La vue avec sa sélection initiale |
+| Automatisation | Les exécutions de l’automatisation enregistrée |
+| Previous Attempt | La même conversation, si elle est encore disponible |
+| Search | Une nouvelle recherche avec une requête vide |
 | Parent avec ses onglets enfants | Tous ces onglets, dans le même groupe |
 
 LeapMux ne peut pas rouvrir un onglet lorsque sa machine est hors ligne. La liste ne contient pas les onglets dont vous avez supprimé le worktree en les fermant.

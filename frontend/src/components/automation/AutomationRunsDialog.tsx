@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { AutomationRef } from './automationShell'
-import type { AutomationRun } from '~/generated/proto/leapmux/v1/automation_pb'
+import type { AutomationEventState, AutomationRun } from '~/generated/proto/leapmux/v1/automation_pb'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import Zap from 'lucide-solid/icons/zap'
@@ -17,8 +17,10 @@ import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { machineName } from '~/components/memory/memoryNames'
 import { AUTOMATION } from '~/generated/contracts/automations'
 import { AutomationPauseReason, AutomationRunStatus } from '~/generated/proto/leapmux/v1/automation_pb'
+import { startRangeText } from '~/lib/automationSchedule'
 import { elapsedText } from '~/lib/durationText'
 import { showHiddenCharacters, showHiddenInCode, trimBlanks } from '~/lib/hiddenCharacters'
+import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { pluralize } from '~/lib/plural'
 import { automationsStore } from '~/stores/automations.store'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
@@ -26,16 +28,21 @@ import { dangerMenuItem } from '~/styles/shared.css'
 import {
   deleteAutomation,
   exportAutomation,
+  failureText,
   folderRefusal,
+  isAutomationDeleting,
+  MAX_RUN_PAGE_SIZE,
   NO_RUN_IN_THE_WAY,
   offlineText,
   pauseAutomation,
-  readRunsContext,
   resumeAutomation,
   retryEvent,
   runNow,
   runNowRefusal,
+  runsContext,
 } from './automationActions'
+import { readAutomation } from './automationCalls'
+import { startText } from './automationForm'
 import { AutomationRunRow, evaluateRunKeepState, isDirPinned } from './AutomationRunRow'
 import * as styles from './automationRuns.css'
 import {
@@ -43,11 +50,13 @@ import {
   automationShell,
   automationWorkspaceActions,
   editAutomation,
+  isAutomationArchived,
+  knownAutomation,
   openAutomationDialog,
   openAutomationRunsSetting,
   refOf,
 } from './automationShell'
-import { automationClock, eventStartText, isPaused, nextStartLine } from './automationState'
+import { automationClock, eventStartText, isPaused, nextEvent } from './automationState'
 
 const PAGE_SIZE = 50
 
@@ -63,10 +72,30 @@ function repoShortName(repositoryKey: string): string {
   return parts[parts.length - 1] || repositoryKey
 }
 
-export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props) => {
+function schedule(event: AutomationEventState): string {
+  const text = eventStartText(event)
+  if (event.kind.case === 'webhook')
+    return event.title ? `${event.title} · Webhook` : 'Webhook'
+  if (event.kind.case !== 'time')
+    return `${event.title || 'Check'} · ${text}`
+  const { timeZone, randomDelaySeconds } = event.kind.value
+  const title = event.title !== text ? event.title : ''
+  return [title, text, timeZone, randomDelaySeconds && startText(randomDelaySeconds)].filter(Boolean).join(' · ')
+}
+
+export const AutomationRuns: Component<{
+  automation: AutomationRef
+  onClose?: () => void
+  onEdit: () => void
+  visible?: boolean
+}> = (props) => {
   const [runs, setRuns] = createSignal<AutomationRun[]>([])
+  const { keys, byKey } = createKeyedRows(runs, run => run.runId)
+  const [selectedRunId, setSelectedRunId] = createSignal<string>()
+  const [starting, setStarting] = createSignal(false)
+  const [moreError, setMoreError] = createSignal<string>()
   const [hasMore, setHasMore] = createSignal(false)
-  const [loading, setLoading] = createSignal(true)
+  const [refreshing, setRefreshing] = createSignal(true)
   const [loadingMore, setLoadingMore] = createSignal(false)
   const [loadError, setLoadError] = createSignal<string>()
   const [keepRuns, setKeepRuns] = createSignal<number | undefined>(undefined)
@@ -81,10 +110,11 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
     return new Date()
   }
 
-  const known = () => automationsStore.find(props.automation.automationId)
+  const known = createMemo(() => knownAutomation(props.automation))
   const automation = () => known()?.automation
-  const isOnline = () => known()?.online ?? false
-  const workerId = () => known()?.workerId ?? props.automation.workerId
+  const isOnline = createMemo(() => known()?.online ?? false)
+  const automationId = createMemo(() => props.automation.automationId)
+  const workerId = createMemo(() => props.automation.workerId)
   const workspaceId = () => automation()?.workspaceId ?? props.automation.workspaceId
   const title = () => automation()?.name || props.automation.name
   const currentRef = (): AutomationRef => ({
@@ -111,32 +141,50 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
       : false
   }
 
-  const runsVersion = () => automationsStore.runsVersion(workerId(), props.automation.automationId)
-  const settingsVersion = () => automationSettingsVersion(workerId())
+  // Hold the last version while hidden. Returning to an unchanged list keeps the loaded pages.
+  const runsVersion = createMemo<number | undefined>(last => props.visible === false
+    ? last
+    : automationsStore.runsVersion(workerId(), automationId()))
+  const settingsVersion = createMemo(() => automationSettingsVersion(workerId()))
 
   let fetchSeq = 0
-  const loadFirstPage = async () => {
-    if (!isOnline()) {
-      setLoading(false)
+  const refresh = async () => {
+    const seq = ++fetchSeq
+    setLoadingMore(false)
+    setMoreError(undefined)
+    if (!isOnline() || runsVersion() === undefined) {
+      setRefreshing(false)
       setLoadError(undefined)
       return
     }
-    const seq = ++fetchSeq
-    if (runs().length === 0)
-      setLoading(true)
+    setRefreshing(true)
     setLoadError(undefined)
     try {
-      const [listResp, ctx] = await Promise.all([
-        workerAutomation.listAutomationRuns(workerId(), {
-          automationId: props.automation.automationId,
-          pageSize: PAGE_SIZE,
-        }),
-        readRunsContext(currentRef()).catch(() => undefined),
+      // A working run can prevent a manual start even if it is on a later page.
+      const count = Math.max(PAGE_SIZE, runs().length)
+      const pageSize = automation()?.workingRuns ? MAX_RUN_PAGE_SIZE : Math.min(count, MAX_RUN_PAGE_SIZE)
+      const [first, present] = await Promise.all([
+        workerAutomation.listAutomationRuns(workerId(), { automationId: automationId(), pageSize }),
+        readAutomation(workerId(), automationId()).catch(() => undefined),
       ])
       if (seq !== fetchSeq)
         return
-      setRuns(listResp.runs)
-      setHasMore(listResp.hasMore)
+      const ctx = present?.spec && runsContext(first.runs, present.spec)
+      const refreshed = first.runs.slice(0, count)
+      let more = first.hasMore || first.runs.length > count
+      while (more && refreshed.length < count && refreshed.length >= MAX_RUN_PAGE_SIZE) {
+        const page = await workerAutomation.listAutomationRuns(workerId(), {
+          automationId: automationId(),
+          beforeRunId: refreshed.at(-1)!.runId,
+          pageSize: Math.min(MAX_RUN_PAGE_SIZE, count - refreshed.length),
+        })
+        if (seq !== fetchSeq)
+          return
+        refreshed.push(...page.runs)
+        more = page.hasMore && page.runs.length > 0
+      }
+      setRuns(refreshed)
+      setHasMore(more)
       setInTheWay(ctx?.inTheWay ?? NO_RUN_IN_THE_WAY)
       setOwnWorktree(ctx?.ownWorktree)
     }
@@ -147,7 +195,7 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
     }
     finally {
       if (seq === fetchSeq)
-        setLoading(false)
+        setRefreshing(false)
     }
   }
 
@@ -164,23 +212,23 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
   }
 
   createEffect(on(
-    () => props.automation.automationId,
+    automationId,
     () => setOwnWorktree(undefined),
     { defer: true },
   ))
 
   createEffect(on(
-    () => [props.automation.automationId, workerId(), isOnline(), runsVersion()] as const,
-    () => void loadFirstPage(),
+    [automationId, workerId, isOnline, runsVersion],
+    () => void refresh(),
   ))
 
   createEffect(on(
-    () => [workerId(), isOnline(), settingsVersion()] as const,
+    [workerId, isOnline, settingsVersion],
     () => void loadSettings(),
   ))
 
   createEffect(on(
-    () => [workerId(), isOnline()] as const,
+    [workerId, isOnline],
     ([wId, online]) => {
       if (!online)
         return
@@ -194,20 +242,29 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
 
   const handleLoadMore = async () => {
     const last = runs()[runs().length - 1]
-    if (!last || loadingMore())
+    if (!last || refreshing() || loadingMore())
       return
+    const seq = fetchSeq
     setLoadingMore(true)
+    setMoreError(undefined)
     try {
       const resp = await workerAutomation.listAutomationRuns(workerId(), {
         automationId: props.automation.automationId,
         beforeRunId: last.runId,
         pageSize: PAGE_SIZE,
       })
+      if (seq !== fetchSeq)
+        return
       setRuns(prev => [...prev, ...resp.runs])
       setHasMore(resp.hasMore)
     }
+    catch (err) {
+      if (seq === fetchSeq)
+        setMoreError(failureText(err, workerId()))
+    }
     finally {
-      setLoadingMore(false)
+      if (seq === fetchSeq)
+        setLoadingMore(false)
     }
   }
 
@@ -247,16 +304,36 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
     return actor ? `created by ${actor.title || 'an agent'}` : 'created by you'
   }
 
-  const nextLine = () => {
-    const a = automation()
-    if (!a || isPaused(a))
-      return undefined
-    return nextStartLine(a, now())
+  const offline = () => {
+    if (isAutomationDeleting(props.automation.automationId))
+      return 'Deleting Automation…'
+    return isOnline() ? undefined : offlineText(workerId())
   }
-
-  const offline = () => isOnline() ? undefined : offlineText(workerId())
-  const runNowReason = () => offline() ?? runNowRefusal(inTheWay())
-  const runTextReason = () => offline() ?? folderRefusal(inTheWay())
+  const next = createMemo(() => {
+    const level = automation()
+    return level && !paused() && !offline() ? nextEvent(level, now()) : undefined
+  })
+  const nextText = () => {
+    const due = next()
+    if (!due)
+      return offline() ?? (paused() ? 'Paused' : 'Not scheduled')
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return `${startRangeText(due.at, due.at, zone)} · ${zone}`
+  }
+  const blockingRuns = () => automation()?.workingRuns ? inTheWay() : NO_RUN_IN_THE_WAY
+  const runNowReason = () => offline() ?? runNowRefusal(blockingRuns())
+  const runTextReason = () => offline() ?? folderRefusal(blockingRuns())
+  const start = async () => {
+    if (starting() || runNowReason())
+      return
+    setStarting(true)
+    try {
+      await runNow(currentRef())
+    }
+    finally {
+      setStarting(false)
+    }
+  }
 
   const handleRetry = async (eventId: string) => {
     setRetryingId(eventId)
@@ -271,11 +348,11 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
   const handleDelete = async () => {
     const deleted = await deleteAutomation(currentRef())
     if (deleted)
-      props.onClose()
+      props.onClose?.()
   }
 
   const workspacePinned = () => shell()?.isWorkspacePinned?.(workspaceId()) ?? false
-  const isArchived = () => automation()?.pauseReason === AutomationPauseReason.WORKSPACE_ARCHIVED || (shell()?.isWorkspaceArchived?.(workspaceId()) ?? false)
+  const isArchived = () => isAutomationArchived(workspaceId(), automation())
   const renameWorkspace = () => shell()?.renameWorkspace ?? automationWorkspaceActions()?.renameWorkspace
   const setWorkspacePinned = () => shell()?.setWorkspacePinned ?? automationWorkspaceActions()?.setWorkspacePinned
   const archiveWorkspace = () => shell()?.archiveWorkspace ?? automationWorkspaceActions()?.archiveWorkspace
@@ -295,19 +372,22 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
   }
 
   return (
-    <Dialog
-      title={showHiddenCharacters(title())}
-      class={styles.runsDialog}
-      onClose={props.onClose}
-    >
+    <>
       <section>
         <div class={styles.subheader}>
           <div class={styles.subheaderMeta}>
-            <Show when={(automation()?.events.length ?? 0) > 0}>
-              <span class={styles.subheaderEvents}>
-                {automation()!.events.map(e => showHiddenCharacters(e.title || eventStartText(e))).join(', ')}
-              </span>
-            </Show>
+            <dl class={styles.schedule} data-testid="automation-summary">
+              <Show when={automation()}>
+                <dt>Schedule</dt>
+                <dd>
+                  <For each={automation()?.events} fallback="Manual only">
+                    {event => <div>{showHiddenCharacters(schedule(event))}</div>}
+                  </For>
+                </dd>
+              </Show>
+              <dt>{offline() ? 'Status' : next()?.event.kind.case === 'check' ? 'Next check' : 'Next run'}</dt>
+              <dd>{nextText()}</dd>
+            </dl>
             <span class={styles.subheaderDetails}>
               <Show when={automation()?.repositoryKey}>
                 {key => <span>{`${repoShortName(key())} on`}</span>}
@@ -316,32 +396,16 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
               <span>{workerName()}</span>
               <span>·</span>
               <span>{creatorText()}</span>
-              <Show when={nextLine()}>
-                {next => (
-                  <>
-                    <span>·</span>
-                    <span>{next()}</span>
-                  </>
-                )}
-              </Show>
             </span>
           </div>
 
           <div class={styles.headerActions}>
             <Show when={!isArchived()}>
-              <Tooltip text={offline()} showWhen="always">
-                <button
-                  type="button"
-                  class="outline small"
-                  disabled={offline() !== undefined}
-                  onClick={() => {
-                    props.onClose()
-                    editAutomation(currentRef())
-                  }}
-                >
-                  Edit…
-                </button>
-              </Tooltip>
+              <Show when={props.onClose}>
+                <Tooltip text={offline()} showWhen="always">
+                  <button type="button" class="outline small" disabled={offline() !== undefined} onClick={() => props.onEdit()}>Edit…</button>
+                </Tooltip>
+              </Show>
               <Tooltip text={offline()} showWhen="always">
                 <button
                   type="button"
@@ -356,8 +420,8 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
                 <button
                   type="button"
                   class="small"
-                  disabled={runNowReason() !== undefined}
-                  onClick={() => void runNow(currentRef())}
+                  disabled={starting() || runNowReason() !== undefined}
+                  onClick={() => void start()}
                 >
                   Run Now
                 </button>
@@ -386,7 +450,7 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
                   <DisabledReasonMenuItem
                     reason={offline()}
                     onClick={() => {
-                      props.onClose()
+                      props.onClose?.()
                       rename()(workspaceId())
                     }}
                   >
@@ -412,7 +476,7 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
                     role="menuitem"
                     onClick={() => {
                       archive()(workspaceId())
-                      props.onClose()
+                      props.onClose?.()
                     }}
                   >
                     Archive
@@ -454,10 +518,7 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
                       type="button"
                       class="outline small"
                       disabled={!isOnline() || isArchived()}
-                      onClick={() => {
-                        props.onClose()
-                        editAutomation(currentRef())
-                      }}
+                      onClick={() => props.onEdit()}
                     >
                       Edit…
                     </button>
@@ -495,10 +556,7 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
                       type="button"
                       class="outline small"
                       disabled={!isOnline() || isArchived()}
-                      onClick={() => {
-                        props.onClose()
-                        editAutomation(currentRef())
-                      }}
+                      onClick={() => props.onEdit()}
                     >
                       Edit Check…
                     </button>
@@ -593,7 +651,7 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
 
         <Show when={isOnline()}>
           <Show
-            when={!loading()}
+            when={!refreshing() || runs().length > 0}
             fallback={(
               <div class={styles.loadingBox} data-testid="automation-runs-loading">
                 <Spinner size="sm" />
@@ -607,7 +665,7 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
                 <div class={styles.banner} role="alert" data-testid="automation-runs-error">
                   <div class={styles.bannerRow}>
                     <span class={styles.bannerHint}>The runs did not load.</span>
-                    <button type="button" class="outline small" onClick={() => void loadFirstPage()}>Retry</button>
+                    <button type="button" class="outline small" onClick={() => void refresh()}>Retry</button>
                   </div>
                 </div>
               )}
@@ -617,17 +675,18 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
                 fallback={(
                   <div class={styles.emptyBox} data-testid="automation-runs-empty">
                     <span class={styles.emptyTitle}>No runs yet</span>
-                    <span class={styles.emptyHint}>
-                      {nextLine() ? `${nextLine()}. You can also start one now.` : 'You can also start one now.'}
-                    </span>
+                    <Show when={!isArchived()}>
+                      <span class={styles.emptyHint}>You can start a run with Run Now.</span>
+                    </Show>
                   </div>
                 )}
               >
                 <div class={styles.list} data-testid="automation-runs-list">
-                  <For each={runs()}>
+                  <KeyedFor each={keys()} lookup={id => byKey().get(id)}>
                     {run => (
                       <AutomationRunRow
-                        run={run}
+                        run={run()}
+                        selected={selectedRunId() === run().runId}
                         workerId={workerId()}
                         workspaceId={workspaceId()}
                         tabs={allTabs()}
@@ -637,20 +696,22 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
                         ownWorktree={ownWorktree()}
                         now={now()}
                         onOpenTab={(tabId) => {
+                          setSelectedRunId(run().runId)
                           shell()?.openRun([tabId], workspaceId())
-                          props.onClose()
+                          props.onClose?.()
                         }}
                         onTogglePin={shell()?.toggleTabPin}
                       />
                     )}
-                  </For>
+                  </KeyedFor>
                 </div>
+                <Show when={moreError()}>{text => <div role="alert" class={styles.banner}>{text()}</div>}</Show>
                 <Show when={hasMore()}>
                   <div class={styles.showMoreWrap}>
                     <button
                       type="button"
                       class="outline small"
-                      disabled={loadingMore()}
+                      disabled={refreshing() || loadingMore()}
                       onClick={() => void handleLoadMore()}
                     >
                       Show More
@@ -676,6 +737,24 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
           </footer>
         )}
       </Show>
-    </Dialog>
+    </>
   )
 }
+
+export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = props => (
+  <Dialog
+    title={showHiddenCharacters(knownAutomation(props.automation)?.automation.name || props.automation.name)}
+    class={styles.runsDialog}
+    onClose={props.onClose}
+  >
+    <AutomationRuns
+      automation={props.automation}
+      onClose={props.onClose}
+      onEdit={() => {
+        const ref = knownAutomation(props.automation)
+        props.onClose()
+        editAutomation(ref ? refOf(ref) : props.automation)
+      }}
+    />
+  </Dialog>
+)

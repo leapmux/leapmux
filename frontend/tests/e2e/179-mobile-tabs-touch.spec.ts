@@ -22,7 +22,7 @@ import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm, getTerminalInputLog } from './helpers/terminal'
 import { expectToastRecorded } from './helpers/toast'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
-import { appMenuTrigger, assistantBubbles, branchGroupRow, chatScrollContainer, composerEditor, createEmptyWorkspace, expectSidebarBadgeAtRight, loginViaToken, openAppAs, openTerminalViaUI, openWorkspace, queuePauseButton, sendMessage, sidebarLeaves, sidebarSectionHeader, stableBox, visibleLauncher, waitForActiveTabContext, workspaceRow } from './helpers/ui'
+import { appMenuTrigger, assistantBubbles, branchGroupRow, chatScrollContainer, composerEditor, createEmptyWorkspace, expectSidebarBadgeAtRight, loginViaToken, openAppAs, openTerminalViaUI, openWorkspace, preferencesView, queuePauseButton, sendMessage, sidebarLeaves, sidebarSectionHeader, stableBox, visibleLauncher, waitForActiveTabContext, workspaceRow } from './helpers/ui'
 import { listTabsForWorkspace, waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { createGitRepo } from './helpers/worktree'
@@ -878,7 +878,7 @@ test.describe('mobile drawers (phone)', () => {
     const menu = page.getByTestId('app-menu')
     await menu.getByRole('menuitem', { name: /Preferences/ }).tap()
 
-    const dialog = page.getByRole('dialog', { name: 'Preferences' })
+    const dialog = preferencesView(page)
     await expect(dialog).toBeVisible()
 
     // Switch from Account to Appearance where the font-stack lists live.
@@ -945,7 +945,7 @@ test.describe('mobile drawers (phone)', () => {
     await expect(menu.getByRole('menuitem', { name: 'Log Out…' })).toBeVisible()
 
     await menu.getByRole('menuitem', { name: /Preferences/ }).tap()
-    await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeVisible()
+    await expect(preferencesView(page)).toBeVisible()
   })
 
   test('the drawer starts below the tab bar, leaving the Files header actions reachable', async ({ page, authenticatedWorkspace }) => {

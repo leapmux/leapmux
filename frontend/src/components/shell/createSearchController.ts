@@ -27,7 +27,7 @@ export interface SearchPreviousAttemptTarget {
   /** The title of the agent that the user sees now. An attempt has no title of its own. */
   readonly agentTitle?: string | undefined
   readonly workingDir?: string | undefined
-  readonly targetSeq: bigint
+  readonly targetSeq?: bigint | undefined
   readonly targetMessageId?: string | undefined
   readonly targetPartId?: string | undefined
   readonly targetPartField?: string | undefined
@@ -42,6 +42,7 @@ export interface SearchAutomationRef {
 }
 
 export interface SearchControllerDeps {
+  readonly activeTabId?: () => string | undefined
   readonly searchStore: SearchStore
   readonly pendingSearchJumps: PendingSearchJumps
   readonly isMobileLayout: Accessor<boolean>
@@ -113,8 +114,7 @@ export function createSearchController(deps: SearchControllerDeps) {
     })),
   )
 
-  const readSearchContext = (): SearchRuntimeContext => {
-    const wsId = deps.activeWorkspaceId() ?? ''
+  const readSearchContext = (wsId = deps.activeWorkspaceId() ?? ''): SearchRuntimeContext => {
     const onlineIds: string[] = []
     const offlineIds: string[] = []
     for (const w of deps.workers()) {
@@ -197,10 +197,10 @@ export function createSearchController(deps: SearchControllerDeps) {
     setPreviousAttempt({ ...target, agentTitle: liveTab?.title, workingDir: liveTab?.workingDir })
   }
 
-  const handleOpenHit = (hit: SearchHit, options?: { cause?: 'visit' | 'cycle' }): void => {
+  const handleOpenHit = (hit: SearchHit, options?: { cause?: 'visit' | 'cycle', query?: string }): void => {
     deps.closeOverview()
     const cause = options?.cause ?? 'visit'
-    const query = deps.searchStore.rawQuery().trim()
+    const query = (options?.query ?? deps.searchStore.rawQuery()).trim()
     const highlightQuery = extractHighlightQuery(query, hit)
 
     switch (hit.target.case) {
@@ -390,19 +390,24 @@ export function createSearchController(deps: SearchControllerDeps) {
       deps.searchStore.openDialog(initialQuery)
   }
 
-  const stepNextResult = (): void => {
-    const next = deps.searchStore.stepNextResult()
-    if (next)
-      handleOpenHit(next, { cause: 'cycle' })
+  const tabSearches = new Map<string, SearchStore>()
+  function registerTab(id: string, store: SearchStore) {
+    tabSearches.set(id, store)
+    onCleanup(() => {
+      if (tabSearches.get(id) === store)
+        tabSearches.delete(id)
+    })
   }
 
-  const stepPreviousResult = (): void => {
-    const prev = deps.searchStore.stepPreviousResult()
-    if (prev)
-      handleOpenHit(prev, { cause: 'cycle' })
+  const step = (direction: 'stepNextResult' | 'stepPreviousResult') => {
+    const store = tabSearches.get(deps.activeTabId?.() ?? '') ?? deps.searchStore
+    const hit = store[direction]()
+    if (hit)
+      handleOpenHit(hit, { cause: 'cycle', query: store.rawQuery() })
   }
 
   return {
+    registerTab,
     previousAttempt,
     clearPreviousAttempt: () => setPreviousAttempt(undefined),
     workerOptions,
@@ -411,8 +416,8 @@ export function createSearchController(deps: SearchControllerDeps) {
     showAttemptMessage,
     handleOpenHit,
     openGlobalSearch,
-    stepNextResult,
-    stepPreviousResult,
+    stepNextResult: () => step('stepNextResult'),
+    stepPreviousResult: () => step('stepPreviousResult'),
   }
 }
 

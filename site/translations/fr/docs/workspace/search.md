@@ -3,7 +3,7 @@ title: "Recherche"
 description: "Recherchez dans vos discussions, code, artefacts, mémoire partagée, brouillons et automatisations sur vos machines, ou du texte dans tout onglet."
 type: docs
 weight: 15
-source_blob: f0273b73a899f176cd786451ada28114e2d50f3b
+source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
 ---
 
 LeapMux indexe vos discussions, vos artefacts et le code de vos espaces de travail sur chaque Worker, et recherche directement dans la mémoire partagée, les brouillons de commentaires de relecture et les automatisations sur chaque Worker. Cette page explique comment ouvrir la recherche globale, ancrer le panneau de recherche à côté de vos tuiles, rechercher du texte dans un onglet, écrire des filtres de requête et gérer les index locaux.
@@ -23,6 +23,10 @@ Vous pouvez aussi ouvrir **Global Search** de deux autres façons :
 - Filtrez par Worker ou basculez entre **Best match** et **Newest** à l’aide des menus situés à côté du sélecteur de portée.
 - Utilisez `↑` et `↓` pour parcourir les résultats et examiner le panneau d’aperçu.
 - Appuyez sur `Enter` pour ouvrir le résultat sélectionné. Appuyez sur `⌘Enter` / `Ctrl+Enter` ou cliquez sur **Dock Search** pour déplacer les résultats dans un panneau ancré à côté de vos tuiles.
+
+### Comparer des recherches {#compare-searches}
+
+Dans Global Search ou dans le panneau ancré, cliquez sur **Open in Tab** pour copier la requête et ses filtres dans un onglet Search. Répétez l’opération avec une autre requête et placez les onglets dans des tuiles distinctes. Chaque onglet conserve ses propres résultats et sa propre sélection. Le rechargement de la fenêtre efface les requêtes et les résultats.
 
 ### Ancrer la recherche à côté de vos tuiles {#dock-search-beside-your-tiles}
 

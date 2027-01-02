@@ -281,6 +281,10 @@ export function useShortcuts(props: UseShortcutsProps): void {
     tabOps.handleTogglePin(tab)
   }, 'Tab')
   cmd('app.closeActiveTab', 'Close Active Tab', () => {
+    if (isPreferencesTopmostDialog()) {
+      closePreferences()
+      return
+    }
     const draft = currentDraft()
     if (draft) {
       props.launcher?.close(draft)

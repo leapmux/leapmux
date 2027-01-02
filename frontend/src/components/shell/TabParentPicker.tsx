@@ -8,8 +8,7 @@ import { ClippedText } from '~/components/common/ClippedText'
 import { TabRef, TabRefIcons } from '~/components/common/EntityRef'
 import { PillGroup } from '~/components/common/PillGroup'
 import { SelectMenu } from '~/components/common/SelectMenu'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { tabDisplayLabel } from '~/stores/tab.helpers'
+import { tabDisplayLabel, tabTypeDisplayLabel } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { fieldTriggerChevron, fullWidthFieldTrigger } from '~/styles/shared.css'
@@ -31,20 +30,6 @@ export interface TabParentOptions {
   onChoiceChange?: ((choice: ParentChoice, user: boolean) => void) | undefined
 }
 
-const tabTypes = {
-  [TabType.UNSPECIFIED]: 'Tab',
-  [TabType.AGENT]: 'Agent',
-  [TabType.TERMINAL]: 'Terminal',
-  [TabType.FILE]: 'File',
-  [TabType.IMAGE]: 'Image',
-  [TabType.ARTIFACT]: 'Artifact',
-  [TabType.ARTIFACT_GROUP]: 'Artifact Group',
-  [TabType.ARTIFACTS]: 'Artifacts Library',
-  [TabType.BROWSER]: 'Browser',
-  [TabType.USAGE]: 'Usage',
-  [TabType.SIDE_CHATS]: 'Side Chats',
-} satisfies Record<TabType, string>
-
 function parentDetails(tabs: readonly Tab[]) {
   const tileNumbers = new Map<string, number>()
   for (const tab of tabs) {
@@ -58,7 +43,7 @@ function parentDetails(tabs: readonly Tab[]) {
       ? workerInfoStore.getName(tab.workerId) || tab.workerId
       : ''
     const detail = [
-      tabTypes[tab.type],
+      tabTypeDisplayLabel(tab.type) ?? 'Tab',
       tab.workingDir || tab.gitToplevel,
       worker,
       tab.tileId

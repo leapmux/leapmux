@@ -57,7 +57,7 @@ Open the agent tab’s menu and choose **Failover to Another Agent…**. Choose 
 
 LeapMux starts the replacement before it stops the previous agent. The replacement keeps the tile, worktree, role, and portable queued messages. Inputs tied to a native approval or question stay with the previous attempt. LeapMux reports those inputs as undelivered.
 
-Open **Info** and click **Previous Attempt** to read the earlier transcript. A live lookup of the earlier agent ID leads to the replacement while LeapMux retains the link. A fork creates a separate tab with its own session.
+Open **Info** and click **Previous Attempt** to read the earlier transcript. Click **Open in Tab** to put the read-only transcript beside the replacement. Closing the transcript leaves the replacement running. A live lookup of the earlier agent ID leads to the replacement while LeapMux retains the link. A fork creates a separate tab with its own session.
 
 {{< screenshot src="agent-failover" alt="The Failover to Another Agent dialog with the current tab, replacement choices, handoff note, and Fail Over button." >}}
 

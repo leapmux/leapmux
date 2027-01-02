@@ -3,7 +3,7 @@ title: "Gemeinsames Gedächtnis und Rollen"
 description: "Ein Gedächtnis für die Agents aller Anbieter: Fakten speichern, Änderungen von Agents prüfen, Rollen zuweisen und vorhandene Notizen importieren."
 type: docs
 weight: 5
-source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
+source_blob: d60ee36ca81a3670d9b9310958c548f4ad37abb4
 ---
 
 Das gemeinsame Gedächtnis enthält Fakten und Anweisungen, die jeder Agent in LeapMux liest, unabhängig von seinem Anbieter. Diese Seite zeigt, wie Sie es aktivieren, wie Sie mit den Einträgen arbeiten und wo LeapMux die Einträge speichert.
@@ -32,6 +32,8 @@ Wenn Sie das gemeinsame Gedächtnis später deaktivieren, behält LeapMux die Ei
 Öffnen Sie das Menü **`⋯`** neben **Workspaces** und wählen Sie **Memory…**. Sie können auch **Open Memory** in der [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) auswählen.
 
 {{< screenshot src="memory" alt="Links die Ebenen des Gedächtnisses, rechts die Anweisungen und die Einträge eines Repositorys" caption="Rechts stehen die Einträge eines Repositorys." >}}
+
+LeapMux öffnet **Memory** in einem Tab. Platzieren Sie den Tab neben einem Chat oder einer Datei, um die Anweisungen mit der Arbeit zu vergleichen. Im Tab können Sie den Verlauf eines Eintrags lesen, eine Rolle bearbeiten oder einen Import prüfen. Jeder Workspace kann einen anderen Eintrag desselben gemeinsamen Gedächtnisses anzeigen. Wenn LeapMux keinen Tab öffnen kann, öffnet es einen Dialog.
 
 Die Liste links zeigt die Ebenen. Eine **Ebene** legt fest, welche Agents einen Eintrag erhalten:
 
@@ -90,7 +92,7 @@ Mit einer Rolle, zum Beispiel „Reviewer“, legen Sie einmal fest, welche Aufg
 3. Wählen Sie unter **Starts with** ein Programm, ein Modell, den Denkaufwand und die Berechtigungen aus, oder lassen Sie eine Auswahl auf **Not set** (nicht festgelegt), damit der Launcher Ihre [Startstandards](/docs/agents/permissions/#launch-defaults) oder seine zuletzt verwendete Auswahl verwendet.
 4. Klicken Sie im Launcher über dem Nachrichtenfeld auf **No Role** (keine Rolle) und wählen Sie die Rolle aus.
 
-{{< screenshot src="role-dialog" alt="Der Dialog Edit Role mit Name, When to use it, Instructions und Agents unter Starts with" caption="Der Dialog Edit Role zeigt den Namen, wann die Rolle verwendet wird, die Anweisungen und die geordnete Liste der Agents unter Starts with." >}}
+{{< screenshot src="role-dialog" alt="Das Formular Edit Role mit Name, When to use it, Instructions und Agents unter Starts with" caption="Das Formular Edit Role zeigt den Namen, wann die Rolle verwendet wird, die Anweisungen und die geordnete Liste der Agents unter Starts with." >}}
 
 Der Launcher übernimmt die Vorgaben der Rolle. Um einem laufenden Agent eine andere Rolle zuzuweisen, klicken Sie mit der rechten Maustaste auf seinen Tab und wählen Sie **Role**. Der Agent erhält die neuen Anweisungen zusammen mit seiner nächsten Eingabe, behält aber sein Programm und sein Modell.
 
@@ -144,7 +146,7 @@ Repository-Rollen können **Bypass permissions** ohne zusätzliche Bestätigung 
 
 Viele Agent-Programme legen eigene Notizen an. Andere Agents sehen diese Notizen erst, nachdem Sie sie importiert haben.
 
-1. Klicken Sie im Dialog **Memory** oder unter **Preferences → Memory** auf **Import Memories…**.
+1. Klicken Sie unter **Memory** oder **Preferences → Memory** auf **Import Memories…**.
 2. Wählen Sie den Rechner und das Programm aus.
 3. Wählen Sie die Notizen aus, legen Sie für jede Notiz eine Ebene fest und klicken Sie auf **Import**.
 
@@ -170,7 +172,7 @@ Die Notizen von GitHub Copilot kann LeapMux nicht importieren, weil dieses Progr
 Wenn Ihr gemeinsames Gedächtnis wächst, können Sie eine Automatisierung einrichten, die Einträge prüft, Duplikate zusammenführt, veraltete Fakten mit Ihren Repositorys abgleicht und überholte Einträge markiert.
 
 1. Öffnen Sie das Gedächtnis (**`⋯`** neben **Workspaces** → **Memory…**).
-2. Klicken Sie in der Seitenleiste des Gedächtnisdialogs auf **Tidy Up Regularly…**. Das Formular **New Automation** öffnet sich vorausgefüllt mit dem Zeitplan zum Aufräumen, der Anweisung und den Rechten.
+2. Klicken Sie in der Seitenleiste von **Memory** auf **Tidy Up Regularly…**. Das Formular **New Automation** öffnet sich vorausgefüllt mit dem Zeitplan zum Aufräumen, der Anweisung und den Rechten.
 3. Wählen Sie den Rechner, den Agent und den Zeitplan aus und klicken Sie auf **Create Automation**.
 
 Um die Automatisierung über die Befehlszeile zu erstellen, führen Sie `leapmux memory tidy` aus (`--dry-run` für eine Vorschau).

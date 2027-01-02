@@ -5,7 +5,7 @@ import { installDesktopTunnelMock } from './helpers/desktopTunnelMock'
 import { measurePageAlpha } from './helpers/pageAlpha'
 import { setPreferenceScope } from './helpers/preferences'
 import { typeInTerminal, waitForTerminalReady } from './helpers/terminal'
-import { agentTabs, loginViaToken, openPreferencesDialog, openTerminalViaUI, openWorkspace, setInitialBrowserPref, terminalTabs } from './helpers/ui'
+import { agentTabs, loginViaToken, openPreferencesDialog, openTerminalViaUI, openWorkspace, preferencesView, setInitialBrowserPref, terminalTabs } from './helpers/ui'
 
 // The suite runs no desktop shell, so the mock shell reports a window that can show what is behind it. The alpha of the
 // page is then what decides which pixels of the real window show the desktop.
@@ -112,7 +112,7 @@ test.describe('See-through terminals in the desktop app', () => {
 
     const setSeeThrough = async (on: boolean) => {
       await openPreferencesDialog(page, 'terminal')
-      const dialog = page.getByRole('dialog', { name: 'Preferences' })
+      const dialog = preferencesView(page)
       // The device tier keeps the change out of the account that the other specs share.
       await setPreferenceScope(page, 'terminal.seeThrough', 'device')
       await dialog.getByRole('switch', { name: 'See-through terminals' }).setChecked(on)

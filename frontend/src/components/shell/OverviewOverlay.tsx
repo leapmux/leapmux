@@ -2,9 +2,11 @@ import type { NeedsAttentionSectionProps } from '~/components/workspace/NeedsAtt
 import type { DigestInterval, DigestWorker } from '~/stores/digest.store'
 import type { AgentTab } from '~/stores/tab.types'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
+import ExternalLink from 'lucide-solid/icons/external-link'
 import { createEffect, createMemo, For, on, onCleanup, Show, untrack } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
+import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { NeedsAttentionSection } from '~/components/workspace/NeedsAttentionSection'
 import { createSlidePanel } from '~/hooks/createSlidePanel'
@@ -48,6 +50,8 @@ export interface OverviewSelection {
 }
 
 export interface OverviewOverlayProps {
+  inTab?: boolean
+  onOpenTab?: (() => void) | undefined
   open: boolean
   selection: OverviewSelection
   workspaceId: string | null
@@ -65,13 +69,18 @@ export interface OverviewOverlayProps {
 }
 
 export function OverviewOverlay(props: OverviewOverlayProps) {
-  const slide = createSlidePanel({ open: () => props.open })
+  const slide = createSlidePanel({ open: () => props.inTab || props.open })
   const digest = createDigestStore()
   let closeButton: HTMLButtonElement | undefined
   let lastFocused: HTMLElement | undefined
   let panel: HTMLElement | undefined
   onCleanup(digest.cancel)
   createEffect(on(() => props.open, (open) => {
+    if (props.inTab) {
+      if (!open)
+        digest.cancel()
+      return
+    }
     if (!open) {
       digest.cancel()
       const opener = lastFocused
@@ -134,12 +143,12 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
     <Show when={slide.present()}>
       <section
         aria-label="Overview"
-        class={css.panel}
+        class={props.inTab ? css.tabPanel : css.panel}
         ref={(element) => {
           panel = element
           slide.panelRef(element)
         }}
-        data-testid="overview-overlay"
+        data-testid={props.inTab ? 'overview-tab' : 'overview-overlay'}
         data-open={slide.isOpen()}
         onTransitionEnd={slide.onTransitionEnd}
       >
@@ -150,7 +159,12 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
           </div>
           <div class={css.controls}>
             <PillGroup label="Overview workspace" options={WORKSPACE_CHOICES} selectedKey={props.selection.scope} onSelect={props.onScopeChange} small />
-            <button ref={closeButton} type="button" class="outline small" aria-label="Close Overview" onClick={() => props.onClose()}>Esc</button>
+            <Show when={props.onOpenTab}>
+              <IconButton icon={ExternalLink} size="sm" title="Open in Tab" onClick={() => props.onOpenTab?.()} data-testid="overview-open-tab" />
+            </Show>
+            <Show when={!props.inTab}>
+              <button ref={closeButton} type="button" class="outline small" aria-label="Close Overview" onClick={() => props.onClose()}>Esc</button>
+            </Show>
           </div>
         </header>
         <div class={css.body}>

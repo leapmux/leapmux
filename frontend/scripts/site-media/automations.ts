@@ -7,7 +7,7 @@ import { deleteAllAutomationsViaAPI, listAutomationRunsViaAPI, runAutomationViaA
 import { finishCleanup } from '../../tests/e2e/helpers/cleanup'
 import { deliberateWorkingDir } from '../../tests/e2e/helpers/providerWorkingDir'
 import { sidebarSectionHeader, workspaceRowTitle } from '../../tests/e2e/helpers/ui'
-import { clampClip, openSiteMediaPage, padClip, requireBox, requireSettledBox, snap, waitForTheme } from '../sitePageHelpers'
+import { clampClip, openSiteMediaPage, requireBox, requireSettledBox, snap, waitForTheme } from '../sitePageHelpers'
 
 const VIEW = { width: 1280, height: 1120 }
 const AUTO_PROMPT = 'Investigate the failed CI run on main and summarize the failing test.'
@@ -121,7 +121,7 @@ export async function captureAutomations(
       notifyWhenDone: false,
     })
 
-    // Start one manual run so the Automation Runs dialog and sidebar show a live/finished run.
+    // Start one manual run so the Automation tab and sidebar show a live/finished run.
     await runAutomationViaAPI(server, ci.automationId)
     // Wait until the run finishes or starts cleanly.
     const deadline = Date.now() + 30_000
@@ -140,14 +140,20 @@ export async function captureAutomations(
     await ciRow.waitFor({ state: 'visible', timeout: 25_000 })
 
     // Show the controls of a scheduled Automation that has no run tabs.
-    await workspaceRowTitle(page, review.response.automation!.workspaceId).click()
-    const empty = page.locator('[data-testid="automation-empty"]:visible')
+    await workspaceRowTitle(page, review.response.automation!.workspaceId).filter({ hasText: 'Review Dependabot PRs' }).click()
+    const empty = page.locator('[data-testid="automation-tab"]:visible')
+    const emptyMessage = empty.getByTestId('automation-runs-empty')
+    await emptyMessage.waitFor()
     const summary = empty.getByTestId('automation-summary')
     await summary.getByText('Next run', { exact: true }).waitFor()
     await summary.getByText(/Weekdays at 09:00/).waitFor()
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      await snap(page, 'automation-workspace', theme, async () => padClip(await requireSettledBox(summary, 'the Automation details'), 12, 8, VIEW), recorded)
+      await snap(page, 'automation-workspace', theme, async () => {
+        const tab = await requireSettledBox(empty, 'the Automation tab before its first run')
+        const bottom = await requireBox(emptyMessage, 'No runs yet')
+        return clampClip({ ...tab, height: bottom.y + bottom.height - tab.y + 12 }, VIEW)
+      }, recorded)
     }
 
     // Expand Watch CI on main so the sidebar shot also shows its run checkout and tab.
@@ -168,25 +174,25 @@ export async function captureAutomations(
       )
     }
 
-    // 2. Automation Runs dialog (via workspace context menu -> Show Runs…).
+    // 2. Automation tab (via workspace context menu -> Show Runs…).
     await ciRow.click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Show Runs…' }).click()
-    const runsDialog = page.getByRole('dialog', { name: 'Watch CI on main' })
-    await runsDialog.waitFor({ state: 'visible', timeout: 15_000 })
-    await runsDialog.locator('[data-testid^="automation-run-row-"]').first().waitFor({ state: 'visible', timeout: 15_000 })
+    const runsTab = page.getByTestId('automation-tab').filter({ visible: true })
+    await runsTab.waitFor({ state: 'visible', timeout: 15_000 })
+    await runsTab.locator('[data-testid^="automation-run-row-"]').first().waitFor({ state: 'visible', timeout: 15_000 })
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      await snap(page, 'automation-runs', theme, async () => padClip(await requireSettledBox(runsDialog, 'the Automation Runs dialog'), 32, 28, VIEW), recorded)
+      await snap(page, 'automation-runs', theme, () => requireSettledBox(runsTab, 'the Automation tab'), recorded)
     }
 
-    // 3. Automation form (open Edit… from the Automation Runs dialog so all rich fields are populated).
-    await runsDialog.getByRole('button', { name: 'Edit…' }).click()
-    const formDialog = page.getByTestId('automation-dialog')
-    await formDialog.waitFor({ state: 'visible', timeout: 15_000 })
-    await formDialog.getByLabel('Name').waitFor({ state: 'visible', timeout: 15_000 })
+    // 3. Automation form (open Configuration from the Automation tab so all rich fields are populated).
+    await runsTab.getByRole('radio', { name: 'Configuration' }).click()
+    const configuration = runsTab.getByTestId('automation-configuration')
+    await configuration.waitFor({ state: 'visible', timeout: 15_000 })
+    await configuration.getByLabel('Name').waitFor({ state: 'visible', timeout: 15_000 })
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      await snap(page, 'automation-form', theme, async () => padClip(await requireSettledBox(formDialog, 'the Automation form'), 32, 28, VIEW), recorded)
+      await snap(page, 'automation-form', theme, () => requireSettledBox(runsTab, 'the Automation tab with its configuration'), recorded)
     }
   }
   finally {

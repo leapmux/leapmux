@@ -3,7 +3,7 @@ title: "Redémarrage, reprise et fork"
 description: "Redémarrez un agent après une mise à jour ou une nouvelle authentification, reprenez une session, créez un fork et dépannez un agent qui ne démarre pas."
 type: docs
 weight: 6
-source_blob: d8bc7e1893ae86e1eeeebf101f5ee9de721a2c99
+source_blob: 5989879c168e70379886a66919cce6e0e292e339
 ---
 
 Cette page explique comment charger une nouvelle version d’un agent, comment poursuivre une ancienne conversation et comment explorer une seconde piste à partir de la même conversation.
@@ -54,7 +54,7 @@ Ouvrez le menu de l’onglet de l’agent et choisissez **Failover to Another Ag
 
 LeapMux démarre l’agent de remplacement avant d’arrêter l’agent de l’ancien fournisseur. Le nouvel agent conserve la tuile, le worktree, le rôle et les messages transférables de la file d’attente. Les entrées liées à une approbation ou à une question dans la session native de l’ancien fournisseur restent associées à la tentative précédente. LeapMux signale que ces entrées n’ont pas été livrées.
 
-Ouvrez **Info** et cliquez sur **Previous Attempt** pour lire l’historique de la discussion précédente. Une recherche d’onglet par l’ancien identifiant de l’agent renvoie l’agent de remplacement tant que LeapMux conserve le lien. Un fork crée un onglet distinct avec sa propre session.
+Ouvrez **Info** et cliquez sur **Previous Attempt** pour lire l’historique de la discussion précédente. Cliquez sur **Open in Tab** pour afficher cet historique en lecture seule à côté de l’agent de remplacement. Si vous fermez l’historique, l’agent de remplacement continue de fonctionner. Une recherche d’onglet par l’ancien identifiant de l’agent renvoie l’agent de remplacement tant que LeapMux conserve le lien. Un fork crée un onglet distinct avec sa propre session.
 
 {{< screenshot src="agent-failover" alt="Boîte de dialogue Failover to Another Agent avec l’onglet actuel, les options de remplacement, la note de passation et le bouton Fail Over." >}}
 

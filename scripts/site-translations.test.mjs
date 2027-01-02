@@ -301,6 +301,14 @@ describe('pageErrors', () => {
       expect(errors(text).join(','), text).toMatch(/새로고침하다/)
   })
 
+  it('recognizes a bilingual definition even when the term contains another product term', () => {
+    const errors = translated => pageErrors(page('Artifact group'), page(translated), 'es', LIVE_GLOSSARY)
+    expect(errors('Artifact group (grupo de artefactos)')).toEqual([])
+    expect(errors('grupo de artefactos（artifact group）')).toEqual([])
+    expect(errors('Artifact group (grupo de artefactos) y otro artifact.')).toEqual(['write "artefacto", not "artifact"'])
+    expect(errors('Artifact group (grupo)')).toContain('write "grupo de artefactos", not "artifact group"')
+  })
+
   it('wants the form of the language for a product term that has one, and else the English word', () => {
     const glossary = {
       ...GLOSSARY,

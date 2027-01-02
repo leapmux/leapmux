@@ -26,7 +26,7 @@ import { memory } from '~/stores/memory.store'
 import * as styles from './automation.css'
 import { deleteAutomation, dismissEntry, failureText, pauseAutomation, restoreAutomation, resumeAutomation } from './automationActions'
 import { contentOf } from './automationContent'
-import { refOf } from './automationShell'
+import { knownAutomation, refOf } from './automationShell'
 import { isPaused } from './automationState'
 
 /** Permissions with Bypass and elevated shared-memory tidying rights carry a warning style. */
@@ -90,22 +90,22 @@ function newsText(automation: Automation, replacedAt: number | undefined): strin
   return `${showHiddenCharacters(who)} ${verb} it${at ? ` ${formatReviewAgo(at)}` : ''}. ${state}`
 }
 
-/**
- * The complete content of an Automation that an agent created, changed, or deleted, and each version that a change replaced.
- *
- * It follows the Automation while it is open, and each action states the version that it shows. So nobody dismisses or replaces a
- * change that was not on the screen.
- */
-export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose: () => void }> = (props) => {
-  // oxlint-disable-next-line solid/reactivity -- The host shows one dialog for one Automation.
+/** Needs Attention supplies a close action. The tab stays open after a restore. */
+export const AutomationVersions: Component<{
+  known: KnownAutomation
+  onClose?: () => void
+}> = (props) => {
+  // oxlint-disable-next-line solid/reactivity -- Each view follows one Automation.
   const { known: opened } = props
   const { workerId, automation: { automationId } } = opened
   reviewClock.subscribe()
 
-  const stored = () => automationsStore.find(automationId)?.automation
+  const current = createMemo(() => knownAutomation({ workerId, automationId }))
+  const stored = () => current()?.automation
+  const offline = createMemo(() => !props.onClose && !current()?.online)
   /** The last level of the Automation. It stays after a deletion. */
   const level = createMemo<Automation>(last => stored() ?? last, opened.automation)
-  const isGone = () => stored() === undefined && automationsStore.knowsListOf(workerId)
+  const isGone = createMemo(() => stored() === undefined && automationsStore.knowsListOf(workerId))
 
   const [present, setPresent] = createSignal<GetAutomationResponse>()
   const [failure, setFailure] = createSignal<string>()
@@ -131,14 +131,14 @@ export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose
       setPresent(response)
       setFailure(undefined)
     },
-    onError: err => setFailure(refusalCode(err) === Code.NotFound ? undefined : failureText(err, workerId)),
+    onError: err => setFailure(refusalCode(err) === Code.NotFound ? 'This Automation is not there any more.' : failureText(err, workerId)),
   })
   /** A level has everything that says whether the content on the screen is old. */
   const version = createMemo(() => [level().revision, level().news, level().earlierVersions].join(':'))
-  createEffect(on([version, isGone], ([, gone]) => {
+  createEffect(on([version, isGone, offline], ([, gone, disconnected]) => {
     pagination.reset()
     setRefusal(undefined)
-    if (gone)
+    if (gone || disconnected)
       void read(null)
     else
       void read()
@@ -170,10 +170,14 @@ export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose
     if (isClosed)
       return
     setBusy(undefined)
-    if (closes)
+    if (closes && onClose) {
       onClose()
-    else
+    }
+    else {
+      if (closes)
+        pagination.reset()
       void read()
+    }
   }
   /** After a pause, the entry still waits for **Acknowledge**. */
   const stays = async (change: Promise<boolean>) => {
@@ -187,12 +191,13 @@ export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose
     return result.kind === 'restored'
   })
 
+  const source = () => newsText(shown(), versions()[0]?.replacedAt && timestampMs(versions()[0]!.replacedAt!))
   const over = () => {
     if (busy() !== undefined)
       return undefined
     if (isGone())
       return 'This Automation is not there any more.'
-    return present()?.automation?.news === AutomationNews.UNSPECIFIED
+    return props.onClose && present()?.automation?.news === AutomationNews.UNSPECIFIED
       ? 'Somebody dismissed this entry already, or restored an earlier version.'
       : undefined
   }
@@ -216,24 +221,8 @@ export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose
     ]
   }
 
-  return (
-    <ReviewDialog
-      title={`${newsTitle(shown().news || level().news)}: ${showHiddenCharacters(shown().name)}`}
-      source={newsText(shown(), versions()[0]?.replacedAt && timestampMs(versions()[0]!.replacedAt!))}
-      askedAt={0}
-      subject={subject()}
-      isLoading={loading()}
-      buttons={buttons()}
-      busy={busy()}
-      over={over()}
-      onClose={() => props.onClose()}
-      aside={(
-        <Show when={versions().length > 0}>
-          <span class={reviewStyles.dismissNote}>Acknowledge also deletes the earlier versions.</span>
-        </Show>
-      )}
-      testId="automation-review"
-    >
+  const content = () => (
+    <>
       <Show
         when={present()}
         fallback={(
@@ -254,12 +243,18 @@ export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose
       >
         {response => (
           <>
+            <Show when={!props.onClose}>
+              <Show when={shown().news !== AutomationNews.UNSPECIFIED}>
+                <p class={styles.note}>{source()}</p>
+              </Show>
+              <Show when={versions().length === 0}><p class={styles.note}>No earlier versions.</p></Show>
+            </Show>
             <PresentContent present={response()} />
             <TotalDifferences differences={totalDifferences()} />
             <EarlierVersions
               versions={reviewVersions()}
               busy={busy()}
-              settling={isNew() || loading() || over() !== undefined}
+              settling={isNew() || loading() || over() !== undefined || offline() || failure() !== undefined}
               loadingMore={pagination.loadingMore()}
               loadMoreError={pagination.loadMoreError()}
               onLoadMore={before => void pagination.loadMore(before)}
@@ -272,6 +267,55 @@ export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose
         {/* The button can stand far above, and this stands at the end. */}
         {reason => <div ref={box => onMount(() => box.scrollIntoView?.({ block: 'nearest' }))}><NoticeBox warning data-testid="automation-review-refusal">{reason()}</NoticeBox></div>}
       </Show>
-    </ReviewDialog>
+    </>
+  )
+
+  return (
+    <Show
+      when={props.onClose}
+      fallback={(
+        <div class={styles.fields} data-testid="automation-versions">
+          <Show when={!offline()} fallback={<NoticeBox warning>The Worker is offline.</NoticeBox>}>
+            <Show when={over()}>{text => <NoticeBox warning>{text()}</NoticeBox>}</Show>
+            <Show when={failure() && present()}>
+              <NoticeBox warning actions={<button type="button" class="outline" onClick={() => void read()}>Retry</button>}>{failure()}</NoticeBox>
+            </Show>
+            {content()}
+          </Show>
+        </div>
+      )}
+    >
+      {onClose => (
+        <ReviewDialog
+          title={`${newsTitle(shown().news || level().news)}: ${showHiddenCharacters(shown().name)}`}
+          source={source()}
+          askedAt={0}
+          subject={subject()}
+          isLoading={loading()}
+          buttons={buttons()}
+          busy={busy()}
+          over={over()}
+          onClose={onClose()}
+          aside={(
+            <Show when={versions().length > 0}>
+              <span class={reviewStyles.dismissNote}>Acknowledge also deletes the earlier versions.</span>
+            </Show>
+          )}
+          testId="automation-review"
+        >
+          {content()}
+        </ReviewDialog>
+      )}
+    </Show>
   )
 }
+
+/**
+ * The complete content of an Automation that an agent created, changed, or deleted, and each version that a change replaced.
+ *
+ * It follows the Automation while it is open, and each action states the version that it shows. So nobody dismisses or replaces a
+ * change that was not on the screen.
+ */
+export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose: () => void }> = props => (
+  <AutomationVersions known={props.known} onClose={props.onClose} />
+)

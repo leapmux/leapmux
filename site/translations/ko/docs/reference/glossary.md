@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: ce82ced4e3a4071415c7ea21701a39c1e627d92c
+source_blob: e81b58e61586d57e59006fedde6d67f1393aed73
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -300,7 +300,7 @@ LeapMux Desktop의 첫 화면입니다. 여기에서 **Solo** 또는 **Distribut
 
 ### Tab(탭) {#tab}
 
-타일에 있는 항목 하나입니다. Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, Usage, Side Chats의 열 가지 유형이 있습니다. [탭](/docs/workspace/tabs/)을 참고하세요.
+타일에 있는 항목 하나입니다. 에이전트, 파일, 자동화 실행 목록 등이 있습니다. [탭의 유형](/docs/workspace/tabs/#types-of-tabs)을 참고하세요.
 
 ### Tile(타일) {#tile}
 

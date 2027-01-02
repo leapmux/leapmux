@@ -4,7 +4,7 @@ import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { AgentTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import {
@@ -16,6 +16,7 @@ import {
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { automationsStore } from '~/stores/automations.store'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
+import { deferred } from '~/test-support/async'
 import { at, automation, checkState, forgetAutomations, known, sendAutomations } from '~/test-support/automations'
 import {
   automationDialogTarget,
@@ -103,10 +104,8 @@ describe('AutomationRunsDialog', () => {
     sendAutomations(known())
     rpc.listAutomationRuns
       .mockResolvedValueOnce({ runs: [runOf('r-2')], hasMore: true })
-      .mockResolvedValueOnce({ runs: [runOf('r-2')], hasMore: false }) // readRunsInTheWay
       .mockResolvedValueOnce({ runs: [runOf('r-1')], hasMore: false }) // Show More
       .mockResolvedValueOnce({ runs: [runOf('r-3'), runOf('r-2')], hasMore: false }) // reload
-      .mockResolvedValueOnce({ runs: [runOf('r-3')], hasMore: false }) // readRunsInTheWay
 
     render(() => <AutomationRunsDialog automation={REF} onClose={vi.fn()} />)
     await vi.waitFor(() => expect(screen.getByTestId('automation-run-row-r-2')).toBeInTheDocument())
@@ -117,6 +116,54 @@ describe('AutomationRunsDialog', () => {
 
     automationsStore.runsChanged('w-1', 'a-1')
     await vi.waitFor(() => expect(screen.getByTestId('automation-run-row-r-3')).toBeInTheDocument())
+  })
+
+  it('refreshes the loaded range across the Worker page limit and keeps expanded rows', async () => {
+    sendAutomations(known())
+    const runs = Array.from({ length: 251 }, (_, i) => runOf(String(i), { text: 'a\nb\nc\nd' }))
+    rpc.listAutomationRuns.mockImplementation(async (_, { beforeRunId, pageSize }) => {
+      const start = beforeRunId ? Number(beforeRunId) + 1 : 0
+      return { runs: runs.slice(start, start + pageSize), hasMore: start + pageSize < runs.length }
+    })
+    render(() => <AutomationRunsDialog automation={REF} onClose={vi.fn()} />)
+    for (let page = 1; page <= 4; page++) {
+      await screen.findByTestId(`automation-run-row-${page * 50 - 1}`)
+      fireEvent.click(screen.getByText('Show More'))
+    }
+    const last = await screen.findByTestId('automation-run-row-249')
+    fireEvent.click(within(last).getByText('Show All'))
+    runs[249] = runOf('249', { text: 'one\ntwo\nthree\nfour' })
+    automationsStore.runsChanged('w-1', 'a-1')
+    await vi.waitFor(() => expect(last).toHaveTextContent('four'))
+    expect(last).toHaveTextContent('Show Less')
+    expect(rpc.listAutomationRuns).toHaveBeenLastCalledWith('w-1', { automationId: 'a-1', beforeRunId: '199', pageSize: 50 })
+  })
+
+  it('ignores an older page that arrives after a new list and lets the user retry a failed page', async () => {
+    sendAutomations(known())
+    const old = deferred<{ runs: AutomationRun[], hasMore: boolean }>()
+    rpc.listAutomationRuns.mockImplementation((_, { beforeRunId }) => {
+      if (beforeRunId === 'old')
+        return old.promise
+      if (beforeRunId === 'new')
+        return Promise.reject(new Error('Worker disconnected'))
+      return Promise.resolve({ runs: [runOf('old')], hasMore: true })
+    })
+    render(() => <AutomationRunsDialog automation={REF} onClose={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show More' }))
+    rpc.listAutomationRuns.mockResolvedValueOnce({ runs: [runOf('new')], hasMore: true })
+    automationsStore.runsChanged('w-1', 'a-1')
+    await screen.findByTestId('automation-run-row-new')
+    old.resolve({ runs: [runOf('stale')], hasMore: false })
+    await old.promise
+    expect(screen.queryByTestId('automation-run-row-stale')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show More' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Worker disconnected')
+    expect(screen.getByTestId('automation-run-row-new')).toBeVisible()
+    rpc.listAutomationRuns.mockResolvedValueOnce({ runs: [runOf('previous')], hasMore: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Show More' }))
+    await screen.findByTestId('automation-run-row-previous')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('shows offline banner without fetching runs when the Worker is offline', async () => {
@@ -277,7 +324,7 @@ describe('AutomationRunsDialog', () => {
     expect(screen.getByTestId('automation-run-row-r-moved-child')).toHaveTextContent('Stays: its tab is in another workspace.')
   })
 
-  it('shows the next-look header line for a check event (including within 30 minutes after a run) and a paused-event banner with Resume', async () => {
+  it('shows the next check time for a check event (including within 30 minutes after a run) and a paused-event banner with Resume', async () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-12-28T10:12:00Z'))
@@ -293,7 +340,7 @@ describe('AutomationRunsDialog', () => {
       render(() => <AutomationRunsDialog automation={REF} onClose={vi.fn()} />)
       await vi.waitFor(() => expect(screen.getByTestId('automation-runs-empty')).toBeInTheDocument())
 
-      expect(screen.getByText(/^Next look: \d{2}:\d{2}$/)).toBeInTheDocument()
+      expect(screen.getByText('Next check').nextElementSibling).toHaveTextContent(/\d{2}:\d{2}/)
       const pausedBanner = screen.getByTestId('automation-runs-paused-check-ev-disk')
       expect(pausedBanner).toHaveTextContent('3 runs did not solve “The disk is full”.')
       expect(pausedBanner).toHaveTextContent('LeapMux starts no new run for it until you resume it, or until the check finds no problem.')

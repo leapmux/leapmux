@@ -138,7 +138,15 @@ export type ClosedTabItem
     tileId?: string | undefined
   }
   | {
-    kind: 'usage' | 'sideChats'
+    kind: 'automation' | 'previousAttempt'
+    targetId: string
+    originalTabId: string
+    label: string
+    workerId: string
+    tileId?: string | undefined
+  }
+  | {
+    kind: 'usage' | 'sideChats' | 'memory' | 'search' | 'overview'
     originalTabId: string
     label: string
     workerId: string
@@ -453,11 +461,33 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
           : {}),
       }
     }
+    case TabType.PREVIOUS_ATTEMPT:
+    case TabType.AUTOMATION: {
+      const targetId = tab.type === TabType.AUTOMATION ? tab.automationId : tab.attemptAgentId
+      if (!targetId || !tab.workerId)
+        return undefined
+      return {
+        kind: tab.type === TabType.AUTOMATION ? 'automation' : 'previousAttempt',
+        targetId,
+        originalTabId: tab.id,
+        label,
+        workerId: tab.workerId,
+        tileId,
+      }
+    }
+    case TabType.MEMORY:
+    case TabType.SEARCH:
+    case TabType.OVERVIEW:
     case TabType.SIDE_CHATS: {
       if (!tab.workerId)
         return undefined
       return {
-        kind: 'sideChats',
+        kind: ({
+          [TabType.MEMORY]: 'memory',
+          [TabType.SEARCH]: 'search',
+          [TabType.OVERVIEW]: 'overview',
+          [TabType.SIDE_CHATS]: 'sideChats',
+        } as const)[tab.type],
         originalTabId: tab.id,
         label,
         workerId: tab.workerId,

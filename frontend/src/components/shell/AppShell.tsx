@@ -59,7 +59,7 @@ import { artifactGroupLinkAddress, artifactLinkAddress, clearArtifactContinuatio
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { snoozeEntry } from '~/components/automation/automationActions'
 import { isDirPinned } from '~/components/automation/AutomationRunRow'
-import { closeAutomationDialog, closeAutomationForm, editAutomation, newAutomation, openAutomationDialog, provideAutomationShell, refOf } from '~/components/automation/automationShell'
+import { closeAutomationDialog, closeAutomationForm, editAutomation, newAutomation, openAutomationDialog, provideAutomationShell, provideAutomationTabOpener, refOf } from '~/components/automation/automationShell'
 import { automationState } from '~/components/automation/automationState'
 import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
@@ -68,7 +68,7 @@ import { permissionDecision } from '~/components/chat/controls/controlDecision'
 import { controlAcceptsComposerText, savedControlCurrentPage } from '~/components/chat/controls/controlResponseState'
 import { countFailoverPendingInputs, FailoverAgentDialog } from '~/components/chat/FailoverAgentDialog'
 import { provideMentionActivation } from '~/components/chat/markdownMentionChips'
-import { PreviousAttemptDialog } from '~/components/chat/PreviousAttemptDialog'
+import { AttemptTabOpener, PreviousAttemptDialog } from '~/components/chat/PreviousAttemptDialog'
 import { permissionPresetController, permissionPresetsFromProto } from '~/components/chat/providerSettings'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -82,7 +82,7 @@ import { createMemoryNames } from '~/components/memory/memoryNames'
 import { createMemoryNotices, snoozeMemoryNotice } from '~/components/memory/memoryNotices'
 import { answerQuestion, createMemoryQuestions } from '~/components/memory/memoryQuestions'
 import { checkoutOf, repositoriesOf } from '~/components/memory/memoryRepositories'
-import { openMemory, openNoticeReview, openQuestion, provideMemoryShell } from '~/components/memory/memoryShell'
+import { memoryShell, openMemory, openNoticeReview, openQuestion, provideMemoryShell, provideMemoryTabOpener } from '~/components/memory/memoryShell'
 import { isRoleGone, roleDisplayName, roleMenuOf } from '~/components/memory/roleMenu'
 import { createWorkspaceMemory } from '~/components/memory/workspaceMemory'
 import { DraftCommentsDrawer } from '~/components/review/DraftCommentsDrawer'
@@ -237,6 +237,7 @@ import { AgentTabHoverProvider } from './AgentTabHoverProvider'
 import { jumpToAttemptMessage, jumpToTerminal, showSideChatSource } from './anchorJumps'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
+import { createAutomationSelection } from './automationSelection'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
 import { agentCommandsToPaletteSkills, paletteContent, skillTargetToCompletionContext } from './commandPalette'
 import { createSearchController } from './createSearchController'
@@ -259,6 +260,7 @@ import { openSubagentTab } from './openSubagentTab'
 import { OverviewOverlay } from './OverviewOverlay'
 import { canFastPathRunPaletteSkillWith, preparePaletteSkillWith, resolvePaletteSkillTargetsWith, runPaletteSkillWith } from './paletteSkillPolicy'
 import { openPinnedCheckoutDialog, usePinnedCheckoutDialogGuard } from './pinnedCheckoutDialogGuard'
+import { preferencesCoverWorkspace, PreferencesSlot } from './PreferencesTab'
 import { QuakeTerminalPanel } from './QuakeTerminalPanel'
 import { RecoveredDrafts } from './RecoveredDrafts'
 import { renameTab } from './renameTab'
@@ -304,6 +306,7 @@ import { useWorkerSection } from './useWorkerSection'
 import { useWorkspaceCreation } from './useWorkspaceCreation'
 import { useWorkspaceDraftSweep } from './useWorkspaceDraftSweep'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
+import { createUtilityPanes, UtilityTabs } from './UtilityTabs'
 import { createWarmWorkspacePool, DEFAULT_WARM_WORKSPACE_CAPACITY } from './warmWorkspacePool'
 import { createWorkerLifecycle } from './workerLifecycle'
 import { WorkspaceCenterFallback } from './WorkspaceCenterFallback'
@@ -2102,7 +2105,9 @@ export const AppShell: Component = () => {
   // Owns the LastTabConfirmDialog because the close-flow drives it; hoist
   // the handle into the shared `dialogs` record so AppShellDialogs sees
   // one flat dialog map.
+  const utilityPanes = createUtilityPanes()
   const tabOps = useTabOperations({
+    closeGuard: utilityPanes.guard,
     onCheckoutRemoved: pins.checkoutRemoved,
     onScratchClosed,
     onTabsClosed: (wsId, items, o) => closedTabReopen.recordClosedItems(wsId, items, o),
@@ -2173,6 +2178,15 @@ export const AppShell: Component = () => {
     isWorkspaceArchived,
     isWorkspaceWritable: isWorkspaceMutatableById,
   }
+  provideMemoryTabOpener((target) => {
+    const folder = target.folder ?? memoryShell()?.activeFolder?.()
+    closeMobileOverlay()
+    return tabOps.openMemoryTab(folder ? { ...target, folder } : target)
+  })
+  provideAutomationTabOpener((ref, mode) => {
+    closeMobileOverlay()
+    return tabOps.openAutomationTab(ref, mode, showWorkspace)
+  })
   closeExitedTerminalTab = tab => tabOps.handleTabClose(tab)
   openMemoryFile = (workerId, path, workingDir) => void tabOps.handleFileOpen(path, undefined, { workerId, workingDir })
 
@@ -4350,10 +4364,7 @@ export const AppShell: Component = () => {
     workspace: {
       activeWorkspace,
       warmWorkspaceIds,
-      automationOf: (workspaceId) => {
-        const owner = workspaceTitles.automationOf({ id: workspaceId })
-        return owner && { ...owner, workspaceId, name: workspaceTitleText(workspaceTitles.titleOf({ id: workspaceId })) }
-      },
+      attachUtilityPane: utilityPanes.attach,
       isWorkspaceArchived,
       isWorkspaceMutatable: isWorkspaceMutatableById,
     },
@@ -4584,6 +4595,7 @@ export const AppShell: Component = () => {
     layoutStore.focusedTileId() ?? layoutStore.tileOrderFor(wsId)[0] ?? ''
 
   const searchController = createSearchController({
+    activeTabId: () => activeTab()?.id,
     searchStore,
     pendingSearchJumps,
     isMobileLayout,
@@ -4918,6 +4930,13 @@ export const AppShell: Component = () => {
   }
 
   // Sidebar element factories
+  const selectEmptyAutomation = createAutomationSelection(
+    workspaceTitles,
+    id => workspace.activeWorkspaceId() === id && isWorkspaceMutatableById(id)
+      && !tabView.forWorkspace(id).length && !drafts.hasLiveDraftsOnTile(layoutStore.focusedTileId() ?? ''),
+    automation => openAutomationDialog({ kind: 'runs', automation }),
+  )
+
   // Use getters for reactive values so that LeftSidebar/RightSidebar props
   // remain reactive when accessed through the intermediate opts object.
   const sidebarOpts = (): SidebarElementsOpts => ({
@@ -4929,7 +4948,10 @@ export const AppShell: Component = () => {
     view: tabView,
     get displayedTabKey() { return activeTabIdentity() || null },
     loadSections,
-    onSelectWorkspace: handleSelectWorkspace,
+    onSelectWorkspace: (id) => {
+      handleSelectWorkspace(id)
+      selectEmptyAutomation(id)
+    },
     onStartWorkspace: workspaceCreation.startWorkspace,
     onRefreshWorkspaces: () => loadWorkspaces(),
     onDeleteWorkspace: handleDeleteWorkspace,
@@ -5121,7 +5143,7 @@ export const AppShell: Component = () => {
   // One declaration for both shell layers: the desktop and mobile mounts differ
   // only in WHERE the panel hangs, never in what it is given.
   const overviewWorking = createMemo(() => {
-    if (!overviewOpen())
+    if (!overviewOpen() && !tabView.all().some(t => t.type === TabType.OVERVIEW && isTabOnScreen(t, workspace.activeWorkspaceId() ?? null, visibleKeyForTile)))
       return []
     return tabView.all().filter(isAgentTab).filter(tab => isTabWorking(tab, id => isWorkerKnownOnline(workerSection.workers(), id))).map((tab) => {
       const metadata = tabMetadata.get(tab.id)
@@ -5140,34 +5162,50 @@ export const AppShell: Component = () => {
       }
     })
   })
+  const canAddViewer = () => centerReady() && !isActiveWorkspaceArchived() && workerSection.workers().some(w => w.online)
+  const openSearchTab = async () => {
+    if (await tabOps.openSearchTab(searchStore.snapshot())) {
+      searchStore.closeDialog()
+      searchStore.closeMobile()
+      searchStore.closeDocked()
+    }
+  }
+  const openOverviewTab = async () => {
+    if (await tabOps.openOverviewTab({ ...overviewSelection }))
+      setOverviewOpen(false)
+  }
+  const overviewProps = {
+    workspaceTitle,
+    get workspaceCount() { return liveWorkspaces().length },
+    get workers() { return usageWorkers() },
+    get working() { return overviewWorking() },
+    attention: {
+      get items() { return attentionItems() },
+      actions: attentionActions,
+      onSelect: (item: AttentionItem) => {
+        navHistoryRef?.captureDeparting()
+        setOverviewOpen(false)
+        handleSelectAttentionItem(item)
+      },
+      onDismiss: handleDismissAttentionItem,
+    },
+    onJump: (tab: AgentTab) => {
+      setOverviewOpen(false)
+      revealTab(tab)
+    },
+    onInterrupt: (tab: AgentTab) => void agentOps.handleInterrupt(tab.id),
+  }
   const OverviewOverlaySlot = () => (
     <OverviewOverlay
       open={overviewOpen()}
       selection={overviewSelection}
       opener={overviewOpener()}
-      workspaceTitle={workspaceTitle}
+      {...overviewProps}
       workspaceId={workspace.activeWorkspaceId()}
-      workspaceCount={liveWorkspaces().length}
-      workers={usageWorkers()}
-      working={overviewWorking()}
-      attention={{
-        get items() { return attentionItems() },
-        actions: attentionActions,
-        onSelect: (item) => {
-          navHistoryRef?.captureDeparting()
-          setOverviewOpen(false)
-          handleSelectAttentionItem(item)
-        },
-        onDismiss: handleDismissAttentionItem,
-      }}
+      onOpenTab={canAddViewer() ? openOverviewTab : undefined}
       onClose={() => setOverviewOpen(false)}
       onScopeChange={scope => setOverviewSelection('scope', scope)}
       onIntervalChange={interval => setOverviewSelection('interval', interval)}
-      onJump={(tab) => {
-        setOverviewOpen(false)
-        revealTab(tab)
-      }}
-      onInterrupt={tab => void agentOps.handleInterrupt(tab.id)}
     />
   )
 
@@ -5318,6 +5356,7 @@ export const AppShell: Component = () => {
             <DockedSearchPanel
               store={searchStore}
               workers={searchController.workerOptions()}
+              onOpenTab={canAddViewer() ? openSearchTab : undefined}
               onOpenHit={searchController.handleOpenHit}
             />
           )}
@@ -5432,14 +5471,18 @@ export const AppShell: Component = () => {
             }}
           >
             <div role="status" class={srOnly}><Show when={tabLocationStatus()} keyed>{entry => <span>{entry.text}</span>}</Show></div>
-            <div class={styles.workspaceShellContent}>
-              <ContextSelectionComposer.Provider value={tileRenderer.resolveSelectionDestination}>
-                <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
-                  <DesktopShellLayer />
-                  <DraftCommentsDrawerSlot open={desktopDraftsOpen()} />
-                </Show>
-                <SideChatFloatingLayer phone={isMobileLayout()} />
-              </ContextSelectionComposer.Provider>
+            <div class={styles.windowContent}>
+              <div class={styles.workspaceShellContent} inert={preferencesCoverWorkspace()}>
+                <ContextSelectionComposer.Provider value={tileRenderer.resolveSelectionDestination}>
+                  <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
+                    <DesktopShellLayer />
+                    <DraftCommentsDrawerSlot open={desktopDraftsOpen()} />
+                  </Show>
+                  <UtilityTabs panes={utilityPanes} view={tabView} metadata={tabMetadata} memory={memoryStore} repoGitStore={repoGitStore} search={searchController} overview={overviewProps} />
+                  <SideChatFloatingLayer phone={isMobileLayout()} />
+                </ContextSelectionComposer.Provider>
+              </div>
+              <PreferencesSlot />
             </div>
             <Show when={softKeyboardUp() && (!isMobileLayout() || mobileOverlay() === 'none')}>
               <TerminalKeyBar visible />
@@ -5504,7 +5547,7 @@ export const AppShell: Component = () => {
                                 : true}
                             >
                               <AgentTabHoverProvider repoGitStore={repoGitStore} sessionInfo={agentSessionStore.getInfo}>
-                                <WorkspaceShellLayer />
+                                <AttemptTabOpener.Provider value={tabOps.openPreviousAttempt}><WorkspaceShellLayer /></AttemptTabOpener.Provider>
                               </AgentTabHoverProvider>
                             </div>
 
@@ -5544,6 +5587,7 @@ export const AppShell: Component = () => {
                               mode="dialog"
                               store={searchStore}
                               workers={searchController.workerOptions()}
+                              onOpenTab={canAddViewer() ? openSearchTab : undefined}
                               onOpenHit={searchController.handleOpenHit}
                               onClose={() => searchStore.closeDialog()}
                             />
@@ -5552,23 +5596,26 @@ export const AppShell: Component = () => {
                               mode="mobile"
                               store={searchStore}
                               workers={searchController.workerOptions()}
+                              onOpenTab={canAddViewer() ? openSearchTab : undefined}
                               onOpenHit={searchController.handleOpenHit}
                               onClose={() => searchStore.closeMobile()}
                             />
                             <Show when={searchController.previousAttempt()} keyed>
                               {target => (
-                                <PreviousAttemptDialog
-                                  agentId={target.agentId}
-                                  workerId={target.workerId}
-                                  agentTitle={target.agentTitle}
-                                  workingDir={target.workingDir}
-                                  targetSeq={target.targetSeq}
-                                  targetMessageId={target.targetMessageId}
-                                  targetPartId={target.targetPartId}
-                                  targetPartField={target.targetPartField}
-                                  highlightQuery={target.highlightQuery}
-                                  onClose={() => searchController.clearPreviousAttempt()}
-                                />
+                                <AttemptTabOpener.Provider value={tabOps.openPreviousAttempt}>
+                                  <PreviousAttemptDialog
+                                    agentId={target.agentId}
+                                    workerId={target.workerId}
+                                    agentTitle={target.agentTitle}
+                                    workingDir={target.workingDir}
+                                    targetSeq={target.targetSeq}
+                                    targetMessageId={target.targetMessageId}
+                                    targetPartId={target.targetPartId}
+                                    targetPartField={target.targetPartField}
+                                    highlightQuery={target.highlightQuery}
+                                    onClose={() => searchController.clearPreviousAttempt()}
+                                  />
+                                </AttemptTabOpener.Provider>
                               )}
                             </Show>
 

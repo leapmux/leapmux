@@ -3,7 +3,7 @@ title: "共享記憶與角色"
 description: "讓不同廠商的代理程式使用同一份記憶：儲存事實、審查代理程式的變更、為代理程式指定角色，並匯入您現有的筆記。"
 type: docs
 weight: 5
-source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
+source_blob: d60ee36ca81a3670d9b9310958c548f4ad37abb4
 ---
 
 共享記憶包含事實與指示，LeapMux 中的所有代理程式都會讀取，不論來自哪家廠商。本頁說明如何啟用共享記憶、如何使用其中的條目，以及 LeapMux 將這些內容儲存在哪裡。
@@ -32,6 +32,8 @@ source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 開啟 **Workspaces** 旁的 **`⋯`** 選單，然後選擇 **Memory…**。您也可以在[命令選擇區](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)中選擇 **Open Memory**。
 
 {{< screenshot src="memory" alt="左側是共享記憶的各個層級，右側是某個儲存庫的指示與條目" caption="某個儲存庫的條目" >}}
+
+LeapMux 會在分頁中開啟 **Memory**。將此分頁放在聊天或檔案旁，即可對照指示與工作內容。您可以在此分頁中查看條目的歷程記錄、編輯角色或審查匯入內容。各個工作空間可以顯示同一份共享記憶中的不同條目。如果 LeapMux 無法開啟分頁，就會改為開啟對話方塊。
 
 左側的清單會顯示各個層級。**層級**決定哪些代理程式會取得條目：
 
@@ -90,7 +92,7 @@ LeapMux 會將已刪除的條目與先前的版本保留 {{< duration account-st
 3. 在 **Starts with** 下方選擇程式、模型、推理強度與權限，或將某個選項維持為 **Not set**，讓啟動器使用您的[啟動預設值](/docs/agents/permissions/#launch-defaults)或啟動器自己上次的選擇。
 4. 在啟動器中，按一下訊息輸入框上方的 **No Role**，然後選擇角色。
 
-{{< screenshot src="role-dialog" alt="Edit Role 對話方塊，其中包含 Name、When to use it、Instructions，以及 Starts with 下方的代理程式" caption="Edit Role：名稱、使用時機、指示，以及 Starts with 下方依序排列的代理程式清單" >}}
+{{< screenshot src="role-dialog" alt="Edit Role 表單，其中包含 Name、When to use it、Instructions，以及 Starts with 下方的代理程式" caption="Edit Role：名稱、使用時機、指示，以及 Starts with 下方依序排列的代理程式清單" >}}
 
 啟動器會自動填入角色的選項。若要為執行中的代理程式更換角色，請在其分頁上按一下滑鼠右鍵，然後選擇 **Role**。代理程式會在下一次收到輸入時取得新的指示，但會保留原本的程式與模型。
 
@@ -144,7 +146,7 @@ roles:
 
 許多代理程式都會保留自己的筆記。只有在您匯入這些筆記之後，其他代理程式才看得到。
 
-1. 在 **Memory** 對話方塊或 **Preferences → Memory** 中按一下 **Import Memories…**。
+1. 在 **Memory** 或 **Preferences → Memory** 中按一下 **Import Memories…**。
 2. 選擇機器與程式。
 3. 選取筆記，為每則筆記選擇層級，然後按一下 **Import**。
 
@@ -170,7 +172,7 @@ LeapMux 無法匯入 GitHub Copilot 的筆記，因為此程式將筆記保存�
 隨著共享記憶不斷累積，您可以設定一個自動化，用來審查條目、合併重複項目、對照儲存庫檢查過時的事實，並標記已過期的條目。
 
 1. 開啟共享記憶（**Workspaces** 旁的 **`⋯`** → **Memory…**）。
-2. 在共享記憶對話方塊的側邊欄中按一下 **Tidy Up Regularly…**。**New Automation** 表單隨即開啟，並已預先填入整理排程、指示與權限。
+2. 在 **Memory** 的側邊欄中按一下 **Tidy Up Regularly…**。**New Automation** 表單隨即開啟，並已預先填入整理排程、指示與權限。
 3. 選擇機器、代理程式與排程，然後按一下 **Create Automation**。
 
 若要從命令列建立此自動化，請執行 `leapmux memory tidy`（加上 `--dry-run` 可先預覽）。

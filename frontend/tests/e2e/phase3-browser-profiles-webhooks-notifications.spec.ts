@@ -402,8 +402,9 @@ stop_after: 15m
     await expect(autoRow).toBeVisible()
     await autoRow.click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Edit…' }).click()
-    await expect(autoDialog).toBeVisible()
-    const mailboxCard = autoDialog.getByRole('group', { name: 'Release Mailbox' })
+    const configuration = page.getByTestId('automation-configuration').filter({ visible: true })
+    await expect(configuration).toBeVisible()
+    const mailboxCard = configuration.getByRole('group', { name: 'Release Mailbox' })
     await expect(mailboxCard).toBeVisible()
     await mailboxCard.getByRole('button', { name: 'Edit Event' }).click()
     await expect(mailboxCard.getByRole('radio', { name: 'Webhook' })).toHaveAttribute('aria-checked', 'true')
@@ -420,34 +421,19 @@ stop_after: 15m
     const desktopViewport = page.viewportSize()
     try {
       await page.setViewportSize({ width: 1280, height: 1120 })
-      const startsOn = autoDialog.getByRole('group', { name: 'Starts on' })
-      const footer = autoDialog.locator('footer').first()
-      const [dialogBox, startsOnBox, footerBox] = await Promise.all([
-        autoDialog.boundingBox(),
-        startsOn.boundingBox(),
-        footer.boundingBox(),
-      ])
-      if (dialogBox && startsOnBox && footerBox) {
-        // Place the dialog section clip edge in the gap right below Starts on
-        // so Each run starts does not clip mid-control above the footer.
-        const bodyBottomPadding = 24
-        const desiredDialogHeight = Math.ceil((startsOnBox.y + startsOnBox.height - dialogBox.y) + 8 + footerBox.height + bodyBottomPadding)
-        if (desiredDialogHeight > 0 && desiredDialogHeight < 820)
-          await page.setViewportSize({ width: 1280, height: Math.ceil(desiredDialogHeight / 0.88) })
-      }
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      await capturePartB(autoDialog, 'b02-automation-webhook-desktop')
-      await captureAutomationWebhookMedia(page, autoDialog)
+      await capturePartB(configuration, 'b02-automation-webhook-desktop')
+      await captureAutomationWebhookMedia(page, configuration)
 
       await page.setViewportSize({ width: 390, height: 844 })
-      await capturePartB(autoDialog, 'b02-automation-webhook-mobile')
+      await capturePartB(configuration, 'b02-automation-webhook-mobile')
     }
     finally {
       if (desktopViewport)
         await page.setViewportSize(desktopViewport)
     }
-    await autoDialog.getByRole('button', { name: 'Cancel' }).click()
-    await expect(autoDialog).toBeHidden()
+    await configuration.getByRole('button', { name: 'Cancel' }).click()
+    await expect(configuration).toBeHidden()
 
     // 4. automation fire (Doorbell) and automation fire --seal (Mailbox with valid HMAC).
     const firedDoorbell = await runCLI(cli, [

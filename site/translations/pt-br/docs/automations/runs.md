@@ -3,24 +3,26 @@ title: "Execuções, limpeza e alterações feitas por agentes"
 description: "Como funcionam as execuções de automação: limites de tempo, notificações, limpeza de worktrees e branches, confiança em pastas e restauração de alterações."
 type: docs
 weight: 3
-source_blob: 7208e256ec9093f13baa726f22a679fe36409935
+source_blob: 2ab0b408ba3e47849bbba4b137c7b7e36d8f7c0a
 ---
 
 Cada vez que uma automação começa, o LeapMux abre uma execução no workspace dessa automação. Esta página explica o que pertence a uma execução, como a limpeza trata os arquivos e branches dela, como funcionam as notificações e como revisar ou desfazer alterações feitas por um agente em uma automação.
 
 ## Inspecionar execuções {#inspect-runs}
 
-Na barra lateral esquerda, cada automação tem a própria linha de workspace. Abra o menu **`⋯`** do workspace e escolha **Show Runs…** (ou clique em **Show Runs** em um cartão de automação em [Abas que precisam de você](/docs/workspace/attention/)) para abrir a caixa de diálogo de execuções.
+Na barra lateral esquerda, cada automação tem a própria linha de workspace. Abra o menu **`⋯`** do workspace e escolha **Show Runs…** (ou clique em **Show Runs** em um cartão de automação em [Abas que precisam de você](/docs/workspace/attention/)) para abrir a visualização **Runs** na aba da automação.
 
 {{< screenshot src="automations-in-the-sidebar" alt="Barra lateral esquerda com uma linha de workspace de automação, as abas das execuções dela e um cartão de alerta de automação abaixo de Workspaces" caption="Cada automação tem o próprio workspace na barra lateral e alertas abaixo de Workspaces." >}}
 
-Se o workspace não tiver abas, clique no nome dele para ver a programação e o horário da próxima execução ou verificação. Clique em **Run Now** para iniciar uma execução, em **Show Runs…** para abrir o histórico ou em **Edit…** para alterar a automação.
+Se o workspace não tiver abas, clique no nome dele para abrir a aba da automação. Mesmo antes da primeira execução, **Runs** mostra a programação e o horário da próxima execução ou verificação. Para iniciar uma execução, clique em **Run Now**.
 
-{{< screenshot src="automation-workspace" alt="Programação e próxima execução de Review Dependabot PRs acima dos botões Run Now, Show Runs… e Edit…" caption="Selecionar o workspace não inicia uma execução." >}}
+Para editar a automação, abra **Configuration**. Para comparar as alterações, abra **Versions**. Abra uma execução para ver o chat ou a saída do terminal em uma aba separada. Fechar a aba da automação não afeta a programação nem as execuções em andamento.
 
-{{< screenshot src="automation-runs" alt="Caixa de diálogo Automation Runs listando execuções recentes com o estado, o tempo decorrido e botões para abrir, parar, pausar ou rodar agora" caption="Inspecione execuções recentes, pause ou retome a automação ou inicie uma execução agora." >}}
+{{< screenshot src="automation-workspace" alt="Programação e próxima execução de Review Dependabot PRs na aba da automação" caption="Selecionar o workspace não inicia uma execução." >}}
 
-O selo com o relógio indica há quanto tempo a execução começou. Ele aparece na aba principal da execução na barra lateral e em **Show Runs…**. Passe o ponteiro sobre o selo para ver a hora exata.
+{{< screenshot src="automation-runs" alt="Visualização Runs com as execuções recentes, o estado e o tempo decorrido de cada execução e os botões para abrir, parar, pausar ou rodar agora" caption="Inspecione execuções recentes, pause ou retome a automação ou inicie uma execução agora." >}}
+
+O selo com o ícone de relógio mostra há quanto tempo a execução começou. Ele aparece na aba principal na barra lateral e na visualização **Runs**. Para ver o horário exato, passe o ponteiro sobre o selo.
 
 Cada linha mostra o estado da execução, o que a iniciou (uma programação, uma verificação, um evento de webhook ou um início manual), quanto tempo ela levou e qualquer pasta ou branch que a limpeza manteve. Você também pode listar e inspecionar execuções com `leapmux automation runs <automation>` e inspecionar eventos de webhook aceitos, recusados, deduplicados ou bloqueados pelo limite de taxa com `leapmux automation webhook deliveries <automation>`.
 
@@ -68,7 +70,7 @@ Cada Worker tem uma configuração de retenção que controla quantas execuçõe
 
 Quando a limpeza remove uma execução antiga, ela fecha as abas da execução e remove as pastas que a execução criou, seguindo estas regras:
 
-- **Alterações sem commit e commits exclusivos permanecem:** A limpeza mantém uma worktree quando ela tem arquivos rastreados alterados ou novos, arquivos não rastreados ou commits que nenhum outro branch local, tag ou branch de rastreamento remoto contém. A caixa de diálogo de execuções mostra o motivo pelo qual a pasta permaneceu.
+- **Alterações sem commit e commits exclusivos permanecem:** A limpeza mantém uma worktree quando ela tem arquivos rastreados alterados ou novos, arquivos não rastreados ou commits que nenhum outro branch local, tag ou branch de rastreamento remoto contém. A visualização **Runs** mostra por que a limpeza manteve a pasta.
 - **Arquivos ignorados pelo Git são excluídos com a worktree:** A limpeza exclui arquivos ignorados junto com uma worktree limpa sem perguntar, incluindo planos e registros em `.leapmux`. Um clone Git dentro de uma pasta ignorada também é excluído, junto com os commits dele.
 - **Branches:** Para **Create New Worktree**, a limpeza exclui o branch da execução quando nenhum commit exclusivo for perdido. Para **Create New Branch**, a limpeza aplica a mesma regra e exclui o branch da execução quando o checkout não estiver mais nele e nenhum commit exclusivo for perdido.
 - **Pastas Scratch:** A limpeza exclui uma pasta Scratch criada pela execução, a menos que você tenha assumido a execução, fixado a aba dela ou escolhido **Keep** ao fechar a última aba.

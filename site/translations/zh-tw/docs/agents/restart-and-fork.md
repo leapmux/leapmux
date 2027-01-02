@@ -3,7 +3,7 @@ title: "重新啟動、繼續與分叉"
 description: "在更新或重新登入後於分頁中重新啟動代理程式、在新分頁中繼續先前的工作階段、分叉對話，以及處理無法啟動的代理程式。"
 type: docs
 weight: 6
-source_blob: d8bc7e1893ae86e1eeeebf101f5ee9de721a2c99
+source_blob: 5989879c168e70379886a66919cce6e0e292e339
 ---
 
 本頁說明如何載入新版的代理程式、如何繼續先前的對話，以及如何從同一個對話嘗試第二個方向。
@@ -54,7 +54,7 @@ leapmux agent restart <agent> <agent>
 
 LeapMux 會先啟動接手的代理程式，再停止上一個提供者的代理程式。接手的代理程式會保留原本的 tile、worktree、角色與可移轉的佇列訊息。依賴上一個提供者原生核准要求或提問的輸入會留在先前的嘗試中。LeapMux 會將這些輸入回報為未送達。
 
-開啟 **Info** 並按一下 **Previous Attempt**，即可閱讀先前的對話記錄。只要 LeapMux 仍保留關聯，使用先前代理程式的 ID 查詢目前的分頁時，就會找到接手的代理程式。分叉會建立一個有獨立工作階段的分頁。
+開啟 **Info** 並按一下 **Previous Attempt**，即可閱讀先前的對話記錄。按一下 **Open in Tab**，即可在接手的代理程式旁顯示這份唯讀對話記錄。關閉對話記錄後，接手的代理程式仍會繼續執行。只要 LeapMux 仍保留關聯，使用先前代理程式的 ID 查詢目前的分頁時，就會找到接手的代理程式。分叉會建立一個有獨立工作階段的分頁。
 
 {{< screenshot src="agent-failover" alt="Failover to Another Agent 對話方塊，顯示目前分頁、接手選項、交接備註與 Fail Over 按鈕。" >}}
 

@@ -3,7 +3,7 @@ title: "Reiniciar, reanudar y bifurcar"
 description: "Reinicie un agente tras una actualización o un nuevo inicio de sesión, reanude una sesión, bifurque una conversación y repare un agente que no se inicia."
 type: docs
 weight: 6
-source_blob: d8bc7e1893ae86e1eeeebf101f5ee9de721a2c99
+source_blob: 5989879c168e70379886a66919cce6e0e292e339
 ---
 
 Esta página explica cómo cargar una versión nueva de un agente, cómo continuar una conversación anterior y cómo probar un segundo enfoque a partir de la misma conversación.
@@ -54,7 +54,7 @@ Abra el menú de la pestaña del agente y seleccione **Failover to Another Agent
 
 LeapMux inicia el agente de reemplazo antes de detener el agente del proveedor anterior. El nuevo agente mantiene el tile, el worktree, el rol y los mensajes de la cola que se pueden transferir. Las entradas ligadas a una aprobación o una pregunta en la sesión nativa del proveedor anterior quedan en el intento anterior. LeapMux indica que esas entradas no se entregaron.
 
-Abra **Info** y haga clic en **Previous Attempt** para leer el historial anterior. Una búsqueda de la pestaña por el identificador anterior del agente devuelve el agente de reemplazo mientras LeapMux mantenga esa asociación. Una bifurcación crea una pestaña aparte con su propia sesión.
+Abra **Info** y haga clic en **Previous Attempt** para leer el historial anterior. Haga clic en **Open in Tab** para ver ese historial en modo de solo lectura junto al agente de reemplazo. Si cierra el historial, el agente de reemplazo sigue en ejecución. Una búsqueda de la pestaña por el identificador anterior del agente devuelve el agente de reemplazo mientras LeapMux mantenga esa asociación. Una bifurcación crea una pestaña aparte con su propia sesión.
 
 {{< screenshot src="agent-failover" alt="El cuadro de diálogo Failover to Another Agent con la pestaña actual, las opciones de reemplazo, la nota de traspaso y el botón Fail Over." >}}
 

@@ -72,6 +72,29 @@ function newestMountedSeq(page: Page): Promise<number> {
 }
 
 test.describe('Global Search and Contextual Find', () => {
+  test('keeps independent searches in two tabs and restores the tabs without the text', async ({ page, authenticatedEmptyWorkspace }) => {
+    await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
+    const tabs = page.locator('[data-testid="tab"][data-tab-type="search"]:visible')
+    const activeQuery = page.getByTestId('search-experience-tab').getByTestId('global-search-input')
+    for (const query of ['first query', 'second query']) {
+      const search = await openGlobalSearchDialog(page)
+      await search.getByTestId('global-search-input').fill(query)
+      await search.getByTestId('search-open-tab').click()
+      await expect(search).toBeHidden()
+      await expect(activeQuery).toHaveValue(query)
+    }
+    await expect(tabs).toHaveCount(2)
+    await tabs.first().click()
+    await expect(activeQuery).toHaveValue('first query')
+    await activeQuery.fill('edited')
+    await tabs.last().click()
+    await expect(activeQuery).toHaveValue('second query')
+    await page.reload()
+    await expect(tabs).toHaveCount(2)
+    await tabs.first().click()
+    await expect(activeQuery).toHaveValue('')
+  })
+
   test('searches across chat transcripts, workspace code, artifacts, memory, and CLI parity', async ({
     page,
     leapmuxServer,

@@ -64,7 +64,7 @@ export interface AutomationFormOptions {
 }
 
 /** The state of one open form. The launcher edits its part through `launch`, as it edits the draft of a tab. */
-export function useAutomationForm(options: AutomationFormOptions) {
+export function useAutomationForm(options: AutomationFormOptions, shortcutsActive = () => true) {
   const { draft, base } = options
   const { launch: launchAtStart, ...own } = draft
   const [state, setState] = createStore<OwnFields>(structuredClone(own))
@@ -95,7 +95,7 @@ export function useAutomationForm(options: AutomationFormOptions) {
     draft: tab,
     form,
     isEditing: () => true,
-    shortcutsActive: () => true,
+    shortcutsActive,
     edit: (patch, user = true) => batch(() => {
       store.editForm(tab.id, 'agent', patch, user)
       if (user) {

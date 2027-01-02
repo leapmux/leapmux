@@ -3,24 +3,26 @@ title: "執行、清理與代理程式的變更"
 description: "了解自動化執行的運作方式：時間限制、通知、worktree 與分支清理、資料夾信任，以及還原代理程式對自動化所做的變更。"
 type: docs
 weight: 3
-source_blob: 7208e256ec9093f13baa726f22a679fe36409935
+source_blob: 2ab0b408ba3e47849bbba4b137c7b7e36d8f7c0a
 ---
 
 每當自動化啟動時，LeapMux 會在該自動化的工作空間中開啟一次執行。本頁說明一次執行包含哪些項目、清理作業如何處理其檔案與分支、通知的運作方式，以及如何檢視或復原代理程式對自動化所做的變更。
 
 ## 查看執行 {#inspect-runs}
 
-在左側邊欄中，每個自動化都有專屬的工作空間列。開啟該工作空間的 **`⋯`** 選單並選擇 **Show Runs…**（或在[需要您處理的分頁](/docs/workspace/attention/)中按一下自動化卡片上的 **Show Runs**），即可開啟執行對話方塊。
+在左側邊欄中，每個自動化都有專屬的工作空間列。開啟該工作空間的 **`⋯`** 選單並選擇 **Show Runs…**（或在[需要您處理的分頁](/docs/workspace/attention/)中按一下自動化卡片上的 **Show Runs**），即可開啟自動化分頁中的 **Runs** 檢視。
 
 {{< screenshot src="automations-in-the-sidebar" alt="左側邊欄，顯示一個自動化工作空間列、其執行分頁，以及 Workspaces 下方的自動化通知卡片" caption="每個自動化在側邊欄中都有專屬的工作空間，並在 Workspaces 下方顯示通知。" >}}
 
-如果工作空間沒有分頁，請按一下工作空間名稱，查看排程與下次執行或檢查的時間。按一下 **Run Now** 可立即執行，按一下 **Show Runs…** 可開啟執行記錄，按一下 **Edit…** 可修改自動化。
+如果工作空間沒有分頁，請按一下工作空間名稱，即可開啟自動化分頁。即使自動化尚未執行過，**Runs** 也會顯示排程與下次執行或檢查的時間。按一下 **Run Now** 即可立即執行。
 
-{{< screenshot src="automation-workspace" alt="Run Now、Show Runs… 與 Edit… 按鈕上方顯示的 Review Dependabot PRs 排程與下次執行時間" caption="選取工作空間不會觸發執行。" >}}
+開啟 **Configuration** 可編輯自動化，開啟 **Versions** 則可比較各版本的變更。開啟某次執行，即可在另一個分頁中查看該次執行的聊天內容或終端機輸出。關閉自動化分頁後，排程仍然有效，已啟動的自動化也會繼續執行。
 
-{{< screenshot src="automation-runs" alt="Automation Runs 對話方塊，列出近期的執行及其狀態、經過時間，以及開啟、停止、暫停或立即執行的按鈕" caption="查看近期的執行、暫停或恢復自動化，或立即啟動一次執行。" >}}
+{{< screenshot src="automation-workspace" alt="自動化分頁中顯示的 Review Dependabot PRs 排程與下次執行時間" caption="選取工作空間不會觸發執行。" >}}
 
-側邊欄中的主要分頁與 **Show Runs…** 對話方塊都有時鐘徽章，顯示距離該次執行開始已過了多久。將滑鼠指標移到徽章上，即可查看確切的開始時間。
+{{< screenshot src="automation-runs" alt="Runs 檢視，列出近期的執行及其狀態、經過時間，以及開啟、停止、暫停或立即執行的按鈕" caption="查看近期的執行、暫停或恢復自動化，或立即啟動一次執行。" >}}
+
+側邊欄中的主分頁與 **Runs** 檢視都有時鐘徽章，顯示從該次執行開始至今經過的時間。將滑鼠指標移至徽章上，即可查看確切的開始時間。
 
 每一列都會顯示該次執行的狀態、啟動來源（排程、檢查、webhook 事件或手動啟動）、執行時間，以及清理作業所保留的任何資料夾或分支。您也可以使用 `leapmux automation runs <automation>` 列出並查看執行，以及使用 `leapmux automation webhook deliveries <automation>` 查看已接受、遭拒絕、已去除重複或受速率限制的 webhook 事件。
 
@@ -68,7 +70,7 @@ source_blob: 7208e256ec9093f13baa726f22a679fe36409935
 
 清理作業移除舊的執行時，會關閉該次執行的分頁並移除由該次執行建立的資料夾，並遵循下列規則：
 
-- **保留未提交的變更與唯一提交：**\ 當 worktree 包含已變更或新增的追蹤檔案、未追蹤的檔案，或沒有其他本機分支、標籤或遠端追蹤分支所指向的提交時，清理作業會保留該 worktree。執行對話方塊會顯示保留資料夾的原因。
+- **保留未提交的變更與唯一提交：**\ 當 worktree 包含已變更或新增的追蹤檔案、未追蹤的檔案，或沒有其他本機分支、標籤或遠端追蹤分支所指向的提交時，清理作業會保留該 worktree。**Runs** 檢視會顯示保留資料夾的原因。
 - **Git 忽略的檔案會隨 worktree 一併刪除：**\ 清理作業刪除乾淨的 worktree 時，會不經詢問一併刪除被 Git 忽略的檔案，包括 `.leapmux` 中的計畫與日誌。位於被忽略資料夾中的 Git 複本及其提交也會一併刪除。
 - **分支：**\ 對於 **Create New Worktree**，只要不會遺失任何唯一提交，清理作業就會刪除該次執行的分支。對於 **Create New Branch**，清理作業適用相同規則，並在 checkout 不再位於該分支且不會遺失任何唯一提交時，刪除該次執行的分支。
 - **Scratch 資料夾：**\ 清理作業會刪除由執行建立的 Scratch 資料夾，除非您接管了該次執行、釘選了其分頁，或在關閉最後一個分頁時選擇了 **Keep**。

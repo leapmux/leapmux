@@ -1,7 +1,9 @@
+import type { MemoryTarget } from './memoryShell'
 import { create } from '@bufbuild/protobuf'
 import { timestampDate, timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code } from '@connectrpc/connect'
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { HIDE_DELAY_MS, SHOW_DELAY_MS } from '~/components/common/Tooltip'
@@ -1863,6 +1865,27 @@ describe('the states', () => {
 })
 
 describe('what the caller asks for', () => {
+  it('keeps the filter and draft when the user declines a link to another level', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'Alpha', text: 'first' })
+    machine.give('b', { title: 'Beta', level: levels.repository(REPO) })
+    const [target, setTarget] = createSignal<MemoryTarget>({})
+    await renderMemoryView({
+      ...parts,
+      MemoryDialog: props => <MemoryDialog {...props} target={target()} />,
+    })
+    await search('Alpha')
+    await press('Edit “Alpha”')
+    await type(screen.getByLabelText('Title'), 'Draft')
+    setTarget({ entryId: 'b' })
+    await press('Keep Editing')
+    expect(screen.getByLabelText('Search the memory')).toHaveValue('Alpha')
+    expect(screen.getByLabelText('Title')).toHaveValue('Draft')
+    setTarget({ entryId: 'b' })
+    await press('Discard')
+    expect(card('Beta')).toHaveFocus()
+  })
+
   it('opens at an entry once it is here', async () => {
     const machine = memoryMachine('mac-mini')
     machine.give('b', { title: 'B', level: levels.repository(REPO) })

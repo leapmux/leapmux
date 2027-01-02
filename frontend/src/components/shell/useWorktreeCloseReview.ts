@@ -111,7 +111,7 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     }
     if (outcome.status === 'stale')
       await refreshWorktreeReview(workerId, path, onRefresh)
-    else
+    else if (outcome.error)
       showWarnToast(outcome.error)
     return false
   }
@@ -165,7 +165,8 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
       return false
     }
     if (outcome.status !== 'committed') {
-      showWarnToast(outcome.error)
+      if (outcome.error)
+        showWarnToast(outcome.error)
       return false
     }
     reportCloseRequest(outcome)

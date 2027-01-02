@@ -194,7 +194,24 @@ const EMPTY_COVERAGE: SearchCoverageState = {
   hasMore: false,
 }
 
+export interface SearchSeed {
+  rawQuery: string
+  activeDomain: SearchDomainTab
+  scope: SearchScopeMode
+  selectedWorkerId: string | null
+  sort: SearchSort
+  caseSensitive: boolean
+  wholeWord: boolean
+  regexMode: boolean
+  literalMode: boolean
+  includeArchived: boolean
+  includeClosed: boolean
+  includeHidden: boolean
+  allVersions: boolean
+}
+
 export interface CreateSearchStoreOptions {
+  readonly seed?: SearchSeed | undefined
   readonly transport?: Partial<SearchTransportDeps> | undefined
   readonly debounceMs?: number | undefined
   readonly getContext?: (() => SearchRuntimeContext) | undefined
@@ -227,20 +244,20 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
   const [dockedWidth, setDockedWidthSignal] = createSignal(initialPrefs.dockedWidth)
 
   // Query & filter state (in-memory only)
-  const [rawQuery, setRawQuerySignal] = createSignal('')
+  const [rawQuery, setRawQuerySignal] = createSignal(options.seed?.rawQuery ?? '')
   const [isComposing, setIsComposing] = createSignal(false)
-  const [activeDomain, setActiveDomainSignal] = createSignal<SearchDomainTab>('all')
-  const [scope, setScopeSignal] = createSignal<SearchScopeMode>(initialPrefs.scope)
-  const [selectedWorkerId, setSelectedWorkerIdSignal] = createSignal<string | null>(null)
-  const [sort, setSortSignal] = createSignal<SearchSort>(initialPrefs.sort)
-  const [caseSensitive, setCaseSensitiveSignal] = createSignal(false)
-  const [wholeWord, setWholeWordSignal] = createSignal(false)
-  const [regexMode, setRegexModeSignal] = createSignal(false)
-  const [literalMode, setLiteralModeSignal] = createSignal(false)
-  const [includeArchived, setIncludeArchivedSignal] = createSignal(false)
-  const [includeClosed, setIncludeClosedSignal] = createSignal(false)
-  const [includeHidden, setIncludeHiddenSignal] = createSignal(false)
-  const [allVersions, setAllVersionsSignal] = createSignal(false)
+  const [activeDomain, setActiveDomainSignal] = createSignal<SearchDomainTab>(options.seed?.activeDomain ?? 'all')
+  const [scope, setScopeSignal] = createSignal<SearchScopeMode>(options.seed?.scope ?? initialPrefs.scope)
+  const [selectedWorkerId, setSelectedWorkerIdSignal] = createSignal<string | null>(options.seed?.selectedWorkerId ?? null)
+  const [sort, setSortSignal] = createSignal<SearchSort>(options.seed?.sort ?? initialPrefs.sort)
+  const [caseSensitive, setCaseSensitiveSignal] = createSignal(options.seed?.caseSensitive ?? false)
+  const [wholeWord, setWholeWordSignal] = createSignal(options.seed?.wholeWord ?? false)
+  const [regexMode, setRegexModeSignal] = createSignal(options.seed?.regexMode ?? false)
+  const [literalMode, setLiteralModeSignal] = createSignal(options.seed?.literalMode ?? false)
+  const [includeArchived, setIncludeArchivedSignal] = createSignal(options.seed?.includeArchived ?? false)
+  const [includeClosed, setIncludeClosedSignal] = createSignal(options.seed?.includeClosed ?? false)
+  const [includeHidden, setIncludeHiddenSignal] = createSignal(options.seed?.includeHidden ?? false)
+  const [allVersions, setAllVersionsSignal] = createSignal(options.seed?.allVersions ?? false)
   const [recentQueries, setRecentQueries] = createSignal<readonly string[]>([])
 
   // Results & streaming state
@@ -981,6 +998,21 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
     closeMobile,
     setDockedWidth,
 
+    snapshot: (): SearchSeed => ({
+      rawQuery: rawQuery(),
+      activeDomain: activeDomain(),
+      scope: scope(),
+      selectedWorkerId: selectedWorkerId(),
+      sort: sort(),
+      caseSensitive: caseSensitive(),
+      wholeWord: wholeWord(),
+      regexMode: regexMode(),
+      literalMode: literalMode(),
+      includeArchived: includeArchived(),
+      includeClosed: includeClosed(),
+      includeHidden: includeHidden(),
+      allVersions: allVersions(),
+    }),
     // Query & filter state
     rawQuery,
     parsedQuery,

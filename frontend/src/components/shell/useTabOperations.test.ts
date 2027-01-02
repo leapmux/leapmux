@@ -170,6 +170,11 @@ vi.mock('~/api/workerRpc', () => ({
         browser: TabType.BROWSER,
         usage: TabType.USAGE,
         sideChats: TabType.SIDE_CHATS,
+        memory: TabType.MEMORY,
+        previousAttempt: TabType.PREVIOUS_ATTEMPT,
+        automation: TabType.AUTOMATION,
+        overview: TabType.OVERVIEW,
+        search: TabType.SEARCH,
       } as const
       const kind = request.payload?.kind.case
       const type = kind === undefined
@@ -263,6 +268,7 @@ function setup(
   // `busyReason` is what the busy probe reports for every tab; null (the
   // default) means nothing is running, which is the normal case.
   opts: {
+    closeGuard?: Parameters<typeof useTabOperations>[0]['closeGuard']
     unbootstrapped?: boolean
     covered?: () => boolean
     onCheckoutRemoved?: Parameters<typeof useTabOperations>[0]['onCheckoutRemoved']
@@ -313,6 +319,7 @@ function setup(
   const openBrowserDraft = vi.fn()
   const ops = useTabOperations({
     diffView: opts.diffView ?? (() => 'unified'),
+    closeGuard: opts.closeGuard,
     reviewBaseRef: opts.reviewBaseRef,
     openBrowserDraft,
     pins: opts.pins,
@@ -6270,6 +6277,76 @@ describe('useTabOperations artifacts library tab', () => {
           }
         })()
       })
+    })
+  })
+
+  it('keeps one Memory and Overview per workspace and honors cancellation before closing an editor', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { ops, view, metadata } = setup(undefined, undefined, { closeGuard: () => async () => false })
+        const selection = { scope: 'current', interval: 'last', openedAt: 10, lastVisit: 2 } as const
+        await Promise.all([ops.openMemoryTab({ entryId: 'old' }), ops.openMemoryTab({ entryId: 'new' })])
+        await ops.openOverviewTab(selection)
+        await settle()
+        await ops.openOverviewTab({ ...selection, scope: 'all' })
+        const tabs = view.forWorkspace('ws-test')
+        const memories = tabs.filter(tab => tab.type === TabType.MEMORY)
+        expect(memories).toHaveLength(1)
+        const memory = memories[0]!
+        expect(metadata.get(memory.id)?.memoryTarget?.entryId).toBe('new')
+        const overviews = tabs.filter(tab => tab.type === TabType.OVERVIEW)
+        expect(overviews).toHaveLength(1)
+        expect(metadata.get(overviews[0]!.id)?.overviewTarget?.scope).toBe('all')
+        expect(await ops.handleTabClose(memory)).toBe(false)
+        expect(view.getById(memory.type, memory.id)).toBeDefined()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('opens saved Automations and attempts by Worker and object ID without touching their agents', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { ops, view, metadata, handleAgentClose } = setup()
+        const ref = { automationId: 'job', workerId: 'w-1', workspaceId: 'ws-test', name: 'Job' }
+        await ops.openAutomationTab(ref, 'runs')
+        await settle()
+        await ops.openAutomationTab(ref, 'edit')
+        for (const agentId of ['first', 'second', 'first']) {
+          await ops.openPreviousAttempt({ workerId: 'w-2', agentId })
+          await settle()
+        }
+        const tabs = view.forWorkspace('ws-test')
+        const jobs = tabs.filter(tab => tab.type === TabType.AUTOMATION)
+        expect(jobs).toHaveLength(1)
+        expect(metadata.get(jobs[0]!.id)?.automationTarget?.view).toBe('edit')
+        const attempts = tabs.filter(tab => tab.type === TabType.PREVIOUS_ATTEMPT)
+        expect(attempts.map(t => t.attemptAgentId).sort()).toEqual(['first', 'second'])
+        expect(attempts.every(t => t.workerId === 'w-2' && t.id !== t.attemptAgentId)).toBe(true)
+        expect(await ops.handleTabClose(attempts[0]!)).toBe(true)
+        expect(handleAgentClose).not.toHaveBeenCalled()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('does not register utility tabs in an archive', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { ops } = setup(undefined, undefined, { isWorkspaceArchived: () => true })
+        mockRegisterTabPayload.mockClear()
+        expect(await ops.openMemoryTab({})).toBe(false)
+        expect(await ops.openPreviousAttempt({ workerId: 'w-1', agentId: 'first' })).toBe(false)
+        expect(await ops.openAutomationTab({ automationId: 'job', workerId: 'w-1', workspaceId: 'ws-test', name: 'Job' }, 'runs')).toBe(false)
+        expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+      }
+      finally {
+        dispose()
+      }
     })
   })
 

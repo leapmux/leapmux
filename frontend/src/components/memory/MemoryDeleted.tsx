@@ -50,7 +50,7 @@ export const MemoryDeleted: Component<{ entries: readonly MemoryEntryView[] }> =
         {(entry) => {
           const level = () => keyOfLevel(entry.entry?.level)
           return (
-            <li class={styles.card} aria-label={entry.entry?.title} data-memory-entry={entry.entryId}>
+            <li ref={el => view.registerCard(entry.entryId, el)} tabIndex={-1} class={styles.card} aria-label={entry.entry?.title} data-memory-entry={entry.entryId}>
               <div class={styles.cardHead}>
                 <ClippedText text={entry.entry?.title ?? ''} class={styles.cardTitle} focusWhenClipped />
                 <div class={styles.cardActions}>

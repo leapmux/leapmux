@@ -4,7 +4,7 @@ import { SITE_TIPS } from '../../src/generated/tips/tips'
 import { test } from './fixtures'
 import { trackCreatedWorkspaces } from './helpers/api'
 import { dangerToasts } from './helpers/toast'
-import { activeWorkspaceId, createEmptyWorkspace, deleteWorkspaceViaUI, launcherPrompt, openAppAs, openStartLauncher, PLATFORM_MOD, reopenEmptyWorkspace, setWorkingDir, visibleLauncher, waitForWorker, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { activeWorkspaceId, createEmptyWorkspace, deleteWorkspaceViaUI, launcherPrompt, openAppAs, openStartLauncher, PLATFORM_MOD, preferencesView, reopenEmptyWorkspace, setWorkingDir, visibleLauncher, waitForWorker, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
 test.describe('workspace navigation', () => {
@@ -98,9 +98,9 @@ test.describe('workspace navigation', () => {
     expect(tipBox!.y + tipBox!.height).toBeLessThanOrEqual(footerBox!.y + 2)
     await expect(footer.getByTestId('theme-chooser')).toBeVisible()
     await footer.getByRole('button', { name: 'Appearance', exact: true }).click()
-    await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeVisible()
+    await expect(preferencesView(page)).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeHidden()
+    await expect(preferencesView(page)).toBeHidden()
     await footer.getByRole('button', { name: 'About', exact: true }).click()
     await expect(page.getByRole('dialog', { name: 'About' })).toBeVisible()
     await page.keyboard.press('Escape')

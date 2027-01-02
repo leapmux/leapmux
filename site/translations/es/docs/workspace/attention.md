@@ -3,7 +3,7 @@ title: "Pestañas que requieren su atención"
 description: "Vea qué agentes esperan en sus espacios de trabajo, apruebe o deniegue en la barra lateral, revise cambios y silencie el sonido de fin de turno por dispositivo."
 type: docs
 weight: 4
-source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
+source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
 ---
 
 Debajo de **Workspaces**, en la barra lateral izquierda, puede ver qué agentes esperan una respuesta. Allí puede aprobar un comando sin salir del chat que está leyendo.
@@ -35,6 +35,8 @@ Por lo general, la lista omite las [pestañas silenciadas y delegadas](/docs/wor
 ## Abrir Overview {#open-overview}
 
 Presione `⇧⌘M` / `Ctrl+Shift+M`, seleccione **Toggle Overview** en la paleta de comandos o seleccione **Overview** en el menú de la sección de espacios de trabajo. Seleccione **Current Workspace** o **All Workspaces** para cambiar el alcance de la vista.
+
+Haga clic en **Open in Tab** para mantener Overview a la vista junto a su trabajo. La pestaña conserva el alcance y el intervalo de tiempo que seleccionó.
 
 Overview reúne los elementos que requieren su atención, los agentes que están trabajando y un resumen de la actividad reciente. En **Since you were away (digest)**, seleccione **Last Visit**, **1h**, **24h** o **7d**. El resumen cuenta los turnos completados, las tareas pendientes y las ejecuciones de automatizaciones, e incluye el uso registrado por los Workers conectados.
 
