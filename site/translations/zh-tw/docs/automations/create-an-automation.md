@@ -3,7 +3,7 @@ title: "建立自動化"
 description: "在 LeapMux 中建立自動化：設定排程或檢查、新增隨機延遲或 Only if 條件、選擇 Quiet 或 Tell Me，並從命令列執行。"
 type: docs
 weight: 1
-source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
+source_blob: 16afe5adc70b241e1e25b7e69a05563f6314f48d
 ---
 
 建立自動化後，可以依排程、在檢查後或透過 webhook 啟動代理程式或執行終端機命令。您也可以手動啟動一次執行。
@@ -29,7 +29,7 @@ source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
    - 角色可來自您的帳號，或來自儲存庫中的 `.leapmux/conf/roles.yaml`。每次執行都會從該自動化的工作資料夾讀取 `.leapmux/conf/roles.yaml`，而不是從所建立的新 worktree 讀取。
 5. 指定工作內容。
    - 若選取 **Agent**，請選取角色、代理程式與權限。使用 Markdown 撰寫指示。指示開頭的斜線命令不會當作命令執行。
-   - 若選取 **Terminal**，請選取 shell 並輸入命令。Worker 會使用您的帳號直接執行該命令。shell 收到的是已儲存的命令，不含檢查輸出或 webhook 文字。
+   - 若選取 **Terminal**，請選取 shell 並輸入命令。Worker 會使用您的作業系統帳號直接執行該命令。shell 收到的是已儲存的命令，不含檢查的輸出或 webhook 的文字。
 6. 按一下 **Run Options** 旁的 **Change…**\ 來設定條件、時間限制或通知。
 7. 按一下 **Create Automation**。
 

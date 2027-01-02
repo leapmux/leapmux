@@ -3,7 +3,7 @@ title: "Créer une automatisation"
 description: "Créez une automatisation : calendrier ou vérification, délai aléatoire, condition Only if, mode Quiet ou Tell Me, et exécution depuis la CLI."
 type: docs
 weight: 1
-source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
+source_blob: 16afe5adc70b241e1e25b7e69a05563f6314f48d
 ---
 
 Créez une automatisation pour démarrer un agent ou exécuter une commande de terminal selon un calendrier, après une vérification ou à partir d’un webhook. Vous pouvez aussi lancer une exécution vous-même.
@@ -29,7 +29,7 @@ Vous avez besoin des éléments suivants :
    - Un rôle peut provenir de votre compte ou de `.leapmux/conf/roles.yaml` dans le dépôt. Chaque exécution lit `.leapmux/conf/roles.yaml` depuis le dossier de travail de l’automatisation, et non depuis le nouveau worktree qu’elle crée.
 5. Précisez la tâche.
    - Pour **Agent**, choisissez un rôle, un agent et les autorisations. Rédigez les instructions en Markdown. Une commande slash placée au début de l’instruction ne s’exécute pas en tant que commande.
-   - Pour **Terminal**, sélectionnez le shell et saisissez la commande. Le Worker l’exécute directement sous votre compte. Le shell reçoit la commande enregistrée sans la sortie de la vérification ni le texte du webhook.
+   - Pour **Terminal**, sélectionnez le shell et saisissez la commande. Le Worker l’exécute directement avec votre compte du système d’exploitation. Le shell reçoit la commande enregistrée, sans la sortie de la vérification ni le texte du webhook.
 6. Cliquez sur **Change…** à côté de **Run Options** pour définir une condition, une limite de durée ou les notifications.
 7. Cliquez sur **Create Automation**.
 

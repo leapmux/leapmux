@@ -3,7 +3,7 @@ title: "创建自动化"
 description: "在 LeapMux 中创建自动化：设置计划或检查、添加随机延迟或 Only if 条件、选择 Quiet 或 Tell Me，以及从命令行运行自动化。"
 type: docs
 weight: 1
-source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
+source_blob: 16afe5adc70b241e1e25b7e69a05563f6314f48d
 ---
 
 创建自动化后，可以按计划、在检查后或通过 webhook 启动智能体或执行终端命令。您也可以手动启动一次运行。
@@ -29,7 +29,7 @@ source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
    - 角色可以来自您的账户，也可以来自仓库中的 `.leapmux/conf/roles.yaml`。每次运行都会从自动化的工作文件夹读取 `.leapmux/conf/roles.yaml`，而不是从它新建的 worktree 中读取。
 5. 指定任务。
    - 如果选择 **Agent**，请选择角色、智能体和权限。用 Markdown 编写指令。指令开头的斜杠命令不会作为命令执行。
-   - 如果选择 **Terminal**，请选择 shell 并输入命令。Worker 会用您的账户直接执行该命令。shell 收到的是保存的命令，不包含检查输出或 webhook 文本。
+   - 如果选择了 **Terminal**，请选择 shell 并输入命令。Worker 会使用您的操作系统账户直接执行该命令。shell 收到的是已保存的命令，不包含检查输出或 webhook 文本。
 6. 点击 **Run Options** 旁的 **Change…**，以设置条件、时间限制或通知。
 7. 点击 **Create Automation**。
 

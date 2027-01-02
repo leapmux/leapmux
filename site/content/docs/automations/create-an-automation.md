@@ -28,7 +28,7 @@ You need:
    - A role can come from your account or from `.leapmux/conf/roles.yaml` in the repository. Each run reads `.leapmux/conf/roles.yaml` from the Automation's working folder, not from the new worktree it creates.
 5. Specify the task.
    - For **Agent**, choose a role, agent, and permissions. Write the instructions in Markdown. A slash command at the start of the instruction does not run as a command.
-   - For **Terminal**, select the shell and enter the command. The Worker runs it directly with your account. The shell receives the saved command without check output or webhook text.
+   - For **Terminal**, select the shell and enter the command. The Worker runs it directly with your operating system account. The shell receives the saved command without check output or webhook text.
 6. Click **Change…** beside **Run Options** to set a condition, a time limit, or notifications.
 7. Click **Create Automation**.
 

@@ -3,7 +3,7 @@ title: "Eine Automatisierung erstellen"
 description: "Eine Automatisierung in LeapMux erstellen: Zeitplan oder Prüfung, zufällige Verzögerung, Bedingung, Benachrichtigungen und Start über die CLI."
 type: docs
 weight: 1
-source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
+source_blob: 16afe5adc70b241e1e25b7e69a05563f6314f48d
 ---
 
 Erstellen Sie eine Automatisierung, um nach einem Zeitplan, nach einer Prüfung oder über einen Webhook einen Agent zu starten oder einen Befehl im Terminal auszuführen. Sie können eine Ausführung auch selbst starten.
@@ -29,7 +29,7 @@ Sie benötigen:
    - Eine Rolle kann aus Ihrem Konto oder aus `.leapmux/conf/roles.yaml` im Repository stammen. Jede Ausführung liest `.leapmux/conf/roles.yaml` aus dem Arbeitsordner der Automatisierung und nicht aus dem neuen Worktree, den die Ausführung erstellt.
 5. Geben Sie die Aufgabe an.
    - Wählen Sie für **Agent** eine Rolle, einen Agent und die Berechtigungen aus. Schreiben Sie die Anweisungen in Markdown. Ein Slash-Befehl am Anfang der Anweisung wird nicht als Befehl ausgeführt.
-   - Wählen Sie für **Terminal** die Shell aus und geben Sie den Befehl ein. Der Worker führt ihn direkt unter Ihrem Konto aus. Die Shell erhält den gespeicherten Befehl ohne die Ausgabe der Prüfung und ohne den Text des Webhooks.
+   - Wählen Sie für **Terminal** die Shell aus und geben Sie den Befehl ein. Der Worker führt den Befehl direkt mit Ihrem Betriebssystemkonto aus. Die Shell erhält den gespeicherten Befehl ohne Prüfausgabe oder Webhook-Text.
 6. Klicken Sie neben **Run Options** auf **Change…**, um eine Bedingung, ein Zeitlimit oder Benachrichtigungen festzulegen.
 7. Klicken Sie auf **Create Automation**.
 

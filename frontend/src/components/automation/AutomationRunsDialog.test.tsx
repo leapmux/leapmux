@@ -381,7 +381,8 @@ describe('AutomationRunsDialog', () => {
 
     const tidyRow = screen.getByTestId('automation-run-row-r-tidy-ok')
     expect(tidyRow).toHaveTextContent('23 changed entries in 6 levels')
-    expect(tidyRow).toHaveTextContent('Merged or deleted: 3 entries.')
+    // The row can appear before the Markdown worker finishes rendering the reply.
+    await vi.waitFor(() => expect(tidyRow).toHaveTextContent('Merged or deleted: 3 entries.'))
 
     const skippedRow = screen.getByTestId('automation-run-row-r-tidy-skip')
     expect(skippedRow).toHaveTextContent('Skipped')

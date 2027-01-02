@@ -3,7 +3,7 @@ title: "Criar uma automação"
 description: "Crie uma automação no LeapMux: configure horários ou verificações, atraso aleatório, condição Only if, Quiet ou Tell Me e execução pela CLI."
 type: docs
 weight: 1
-source_blob: 899e40a79fabf7e29e757efd37cf16468ac30a80
+source_blob: 16afe5adc70b241e1e25b7e69a05563f6314f48d
 ---
 
 Crie uma automação para iniciar um agente ou rodar um comando de terminal em um horário programado, após uma verificação ou por meio de um webhook. Você também pode iniciar uma execução manualmente.
@@ -29,7 +29,7 @@ Você precisa de:
    - Uma função pode vir da sua conta ou de `.leapmux/conf/roles.yaml` no repositório. Cada execução lê `.leapmux/conf/roles.yaml` da pasta de trabalho da automação, e não da nova worktree que a execução cria.
 5. Especifique a tarefa.
    - Para **Agent**, escolha uma função, um agente e as permissões. Escreva as instruções em Markdown. Um comando de barra no início da instrução não roda como comando.
-   - Para **Terminal**, selecione o shell e digite o comando. O Worker roda o comando diretamente com a sua conta. O shell recebe o comando salvo sem a saída da verificação nem o texto do webhook.
+   - Para **Terminal**, selecione o shell e digite o comando. O Worker roda o comando diretamente com a sua conta do sistema operacional. O shell recebe o comando salvo sem a saída da verificação nem o texto do webhook.
 6. Clique em **Change…** ao lado de **Run Options** para definir uma condição, um limite de tempo ou notificações.
 7. Clique em **Create Automation**.
 
