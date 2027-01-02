@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -129,14 +130,8 @@ func startTCPEchoServer(t *testing.T) (addr string) {
 	return ln.Addr().String()
 }
 
-func reserveFreeLocalPort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := ln.Addr().(*net.TCPAddr).Port
-	require.NoError(t, ln.Close())
-	return port
-}
+// forwardingAddress matches the notice of `tunnel forward` and captures the address that it listens on.
+var forwardingAddress = regexp.MustCompile(`Forwarding (\S+) -> `)
 
 func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing.T) {
 	if testing.Short() {
@@ -342,8 +337,8 @@ exec `+shellquote.POSIX.Arg(move)+` "$@"
 
 	// 6. Tunnel forward through E2EE Noise_NK channel over SSH stdio mux to TCP echo server.
 	echoAddr := startTCPEchoServer(t)
-	fwdPort := reserveFreeLocalPort(t)
-	fwdSpec := fmt.Sprintf("127.0.0.1:%d:%s", fwdPort, echoAddr)
+	// The command chooses its port. Another test can take a port that this one reserves and releases first.
+	fwdSpec := "127.0.0.1:0:" + echoAddr
 	fwdCtx, fwdCancel := context.WithCancel(t.Context())
 	fwdCmd := exec.CommandContext(fwdCtx, os.Args[0], "tunnel", "forward", fwdSpec, "--ssh", alias)
 	fwdCmd.Env = append(append(os.Environ(), runMainEnv+"=1"), baseEnv...)
@@ -355,21 +350,19 @@ exec `+shellquote.POSIX.Arg(move)+` "$@"
 		_ = fwdCmd.Wait()
 	})
 
-	var tunnelConn net.Conn
-	require.Eventually(t, func() bool {
-		c, dialErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", fwdPort), 200*time.Millisecond)
-		if dialErr != nil {
-			return false
-		}
-		tunnelConn = c
-		return true
-	}, 15*time.Second, 100*time.Millisecond, "tunnel forward did not listen on port %d", fwdPort)
+	var listening []string
+	testutil.RequireEventuallyWallClock(t, func() bool {
+		listening = forwardingAddress.FindStringSubmatch(fwdStderr.String())
+		return listening != nil
+	}, "tunnel forward listens")
+	tunnelConn, err := net.Dial("tcp", listening[1])
+	require.NoError(t, err)
 	_, err = tunnelConn.Write([]byte("ping-over-ssh-e2ee\n"))
 	require.NoError(t, err)
 	replyBuf := make([]byte, len("ping-over-ssh-e2ee\n"))
 	require.NoError(t, tunnelConn.SetReadDeadline(time.Now().Add(5*time.Second)))
 	_, err = io.ReadFull(tunnelConn, replyBuf)
-	require.NoError(t, err)
+	require.NoError(t, err, "stderr of tunnel forward:\n%s", fwdStderr.String())
 	assert.Equal(t, "ping-over-ssh-e2ee\n", string(replyBuf))
 	_ = tunnelConn.Close()
 	fwdCancel()
