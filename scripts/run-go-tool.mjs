@@ -201,8 +201,30 @@ function exitStatus(result) {
     : 1)
 }
 
+// The waits in milliseconds before each new start of a tool whose file is busy.
+const BUSY_WAITS = [100, 200, 400, 800, 1600, 3200]
+
+function sleep(milliseconds) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
+}
+
+/**
+ * Start a tool from the build cache of Go. Linux refuses this with ETXTBSY
+ * while another Go command still writes the same tool, as two parallel lint
+ * tasks do with a cold cache. `go tool` starts it again for the same reason.
+ */
+function startCachedTool(run, wait, executable, args, options) {
+  for (const delay of BUSY_WAITS) {
+    const result = run(executable, args, options)
+    if (result.error?.code !== 'ETXTBSY')
+      return result
+    wait(delay)
+  }
+  return run(executable, args, options)
+}
+
 /** Build with the tool's graph, then execute with the caller's directory and environment. */
-export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), env = process.env, run = spawnSync, inputs = repositoryInputEnv } = {}) {
+export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), env = process.env, run = spawnSync, inputs = repositoryInputEnv, wait = sleep } = {}) {
   if (!GO_TOOL_NAMES.includes(name))
     throw new Error(`Unknown Go tool: ${name ?? '(missing)'}.`)
   if (name === 'gotestsum' && env.LEAPMUX_TEST_RESULTS_DIR && !args.some(arg => arg === '--junitfile' || arg.startsWith('--junitfile='))) {
@@ -254,7 +276,7 @@ export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), en
   const toolArgs = name === 'gotestsum'
     ? expandPriorityGoTestArgs(args, { cwd, env: toolEnv, run })
     : args
-  return exitStatus(run(executable, toolArgs, {
+  return exitStatus(startCachedTool(run, wait, executable, toolArgs, {
     cwd,
     env: toolEnv,
     stdio: 'inherit',

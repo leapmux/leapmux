@@ -295,6 +295,32 @@ func main() {
     }
   })
 
+  // Another go command can still write the same tool into the build cache. The program did not start then.
+  it('starts a tool again while another process writes it', () => {
+    const busy = { error: Object.assign(new Error('spawnSync golangci-lint ETXTBSY'), { code: 'ETXTBSY' }) }
+    const waits = []
+    const wait = delay => waits.push(delay)
+    const context = fixture([host, built, busy, busy, { status: 3 }])
+    expect(runGoTool('golangci-lint', ['run'], { run: context.run, wait })).toBe(3)
+    const starts = context.calls.slice(2)
+    expect(starts).toHaveLength(3)
+    expect(new Set(starts.map(call => JSON.stringify(call))).size).toBe(1)
+    expect(waits).toEqual([100, 200])
+
+    // A file that stays busy is a fault.
+    waits.length = 0
+    const stuck = fixture([host, built, ...Array.from({ length: 20 }, () => busy)])
+    expect(() => runGoTool('golangci-lint', ['run'], { run: stuck.run, wait })).toThrow('ETXTBSY')
+    expect(waits).toEqual([100, 200, 400, 800, 1600, 3200])
+    expect(stuck.calls).toHaveLength(2 + waits.length + 1)
+
+    // Every other fault ends the run at once.
+    waits.length = 0
+    const absent = fixture([host, built, { error: Object.assign(new Error('absent'), { code: 'ENOENT' }) }])
+    expect(() => runGoTool('golangci-lint', ['run'], { run: absent.run, wait })).toThrow('absent')
+    expect(waits).toEqual([])
+  })
+
   it('rejects absent or malformed executable paths', () => {
     for (const stdout of ['', 'relative/tool', '/first\n/second']) {
       expect(() => runGoTool('sqlc', [], { run: fixture([
