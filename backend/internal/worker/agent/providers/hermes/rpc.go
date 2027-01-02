@@ -343,16 +343,11 @@ func (c *gatewayClient) callObserved(ctx context.Context, method string, params,
 	ctx, cancel := c.withTimeout(ctx)
 	defer cancel()
 	for {
-		c.mu.Lock()
-		ready, closed, failure, conn := c.ready, c.closed, c.failure, c.conn
-		c.mu.Unlock()
-		if failure != nil {
-			return failure
+		conn, ready, err := c.usableConnection()
+		if err != nil {
+			return err
 		}
-		if closed {
-			return errGatewayClosed
-		}
-		if isClosed(ready) {
+		if conn != nil {
 			return c.exchange(ctx, conn, method, params, out, observe)
 		}
 		select {
@@ -362,6 +357,25 @@ func (c *gatewayClient) callObserved(ctx context.Context, method string, params,
 		case <-ctx.Done():
 			return fmt.Errorf("%s: %w", method, errGatewayLost)
 		}
+	}
+}
+
+// usableConnection returns the connection that can take the agent's requests. While
+// no connection can, conn is nil, and ready closes at the next change. One lock covers
+// the readiness and the connection: a caller that checks ready after it read the
+// connection can see the end of a reconnect, and still hold the lost connection.
+func (c *gatewayClient) usableConnection() (conn *websocket.Conn, ready <-chan struct{}, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case c.failure != nil:
+		return nil, nil, c.failure
+	case c.closed:
+		return nil, nil, errGatewayClosed
+	case !isClosed(c.ready):
+		return nil, c.ready, nil
+	default:
+		return c.conn, c.ready, nil
 	}
 }
 

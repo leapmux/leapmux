@@ -281,6 +281,76 @@ func TestAReconnectWaitsLongerAfterEachFailure(t *testing.T) {
 	require.NoError(t, testutil.Receive(t, done, "the request that waited for the connection"))
 }
 
+func TestTheUsableConnectionFollowsTheState(t *testing.T) {
+	t.Parallel()
+	c := newGatewayClient("state", nil, gatewayHooks{}, testutil.NewQuartzMock(t), 0)
+	opened := new(websocket.Conn)
+
+	conn, ready, err := c.usableConnection()
+	require.NoError(t, err)
+	assert.Nil(t, conn, "no connection exists")
+
+	c.conn = opened
+	conn, _, err = c.usableConnection()
+	require.NoError(t, err)
+	assert.Nil(t, conn, "the handshake of the connection did not end")
+	assert.False(t, isClosed(ready))
+
+	c.markReady(opened)
+	assert.True(t, isClosed(ready), "a request that waits continues")
+	conn, _, err = c.usableConnection()
+	require.NoError(t, err)
+	assert.Same(t, opened, conn)
+
+	lost := errors.New("the gateway is gone")
+	c.giveUp(lost)
+	conn, _, err = c.usableConnection()
+	require.ErrorIs(t, err, lost)
+	assert.Nil(t, conn, "the connection still exists, but the client gave up")
+
+	c.failure, c.closed = nil, true
+	conn, _, err = c.usableConnection()
+	require.ErrorIs(t, err, errGatewayClosed)
+	assert.Nil(t, conn)
+}
+
+// A request that starts while a connection becomes ready uses that connection, and
+// never the absent connection of the moment before. Nothing can pause a request
+// between its two reads of the state, so many short rounds look for the race.
+func TestACallDuringTheEndOfAReconnectUsesTheNewConnection(t *testing.T) {
+	t.Parallel()
+	const callers, rounds = 4, 10_000
+	gateway := newFakeGateway(t)
+	client := newTestClient(t, gateway, gatewayHooks{}, 0)
+	require.NoError(t, client.start(t.Context(), testutil.WallClockContext(t)))
+	client.mu.Lock()
+	conn := client.conn
+	client.mu.Unlock()
+	// JSON cannot encode a function. So the request fails after the client chose its
+	// connection, and no round waits for the network.
+	unsendable := func() {}
+	done := make(chan error, callers)
+	for range rounds {
+		client.mu.Lock()
+		client.conn, client.ready = nil, make(chan struct{})
+		client.mu.Unlock()
+		for range callers {
+			go func() { done <- client.call(t.Context(), methodPing, unsendable, nil) }()
+		}
+		client.mu.Lock()
+		client.conn = conn
+		client.mu.Unlock()
+		client.markReady(conn)
+		for range callers {
+			if err := <-done; errors.Is(err, errGatewayLost) {
+				t.Fatalf("a request used the connection from before the reconnect: %v", err)
+			} else if err == nil || !strings.Contains(err.Error(), "encode a Hermes gateway frame") {
+				t.Fatalf("the request ended before it reached the new connection: %v", err)
+			}
+		}
+	}
+}
+
 func TestTheAgentEndsWhenTheGatewayStaysUnreachable(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
