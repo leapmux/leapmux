@@ -7,14 +7,34 @@ import {
   artifactGroupTabPayload,
   artifactLibraryTabPayload,
   artifactTabPayload,
+  automationTabPayload,
   browserTabPayload,
   fileTabPayload,
   imageTabPayload,
+  previousAttemptTabPayload,
   tabPayloadTypeForView,
   tabPayloadView,
+  utilityTabPayload,
 } from './tabPayload'
 
 describe('tabPayloadView', () => {
+  it('round trips private identities and empty markers without a checkout', () => {
+    for (const [init, type, fields] of [
+      [utilityTabPayload('memory'), TabType.MEMORY, { kind: 'memory' }],
+      [utilityTabPayload('overview'), TabType.OVERVIEW, { kind: 'overview' }],
+      [utilityTabPayload('search'), TabType.SEARCH, { kind: 'search' }],
+      [automationTabPayload('job'), TabType.AUTOMATION, { kind: 'automation', automationId: 'job' }],
+      [previousAttemptTabPayload('old'), TabType.PREVIOUS_ATTEMPT, { kind: 'previousAttempt', agentId: 'old' }],
+    ] as const) {
+      const bytes = toBinary(TabPayloadSchema, create(TabPayloadSchema, init))
+      const view = tabPayloadView(fromBinary(TabPayloadSchema, bytes))
+      expect(view).toEqual({ ...fields, workingDir: '' })
+      expect(tabPayloadTypeForView(view!)).toBe(type)
+    }
+    expect(tabPayloadView(create(TabPayloadSchema, automationTabPayload('')))).toBeNull()
+    expect(tabPayloadView(create(TabPayloadSchema, previousAttemptTabPayload('')))).toBeNull()
+  })
+
   it('decodes the file branch', () => {
     const payload = create(TabPayloadSchema, fileTabPayload('/repo/a.ts', '/repo'))
     expect(tabPayloadView(payload)).toEqual({ kind: 'file', filePath: '/repo/a.ts', workingDir: '/repo' })

@@ -1,17 +1,21 @@
 import type { Component, JSX } from 'solid-js'
 import type { LevelKey, LevelKind } from './levelKeys'
 import type { CountedLevel } from './memoryNames'
+import type { MemoryNoticeItem } from './memoryNotices'
 import type { MemoryPage } from './memoryView'
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { MemoryRoleView } from '~/generated/proto/leapmux/v1/memory_pb'
 import Bot from 'lucide-solid/icons/bot'
 import BrushCleaning from 'lucide-solid/icons/brush-cleaning'
+import FileInput from 'lucide-solid/icons/file-input'
 import FileText from 'lucide-solid/icons/file-text'
 import Plus from 'lucide-solid/icons/plus'
+import RotateCcwClock from 'lucide-solid/icons/rotate-ccw-clock'
 import Trash from 'lucide-solid/icons/trash'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import { createMemo, For, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
+import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import * as listStyles from '~/components/common/ListWithDetails.css'
 import { SelectMenu } from '~/components/common/SelectMenu'
@@ -51,6 +55,12 @@ export interface MemoryLevelsProps {
   page: MemoryPage
   onPage: (page: MemoryPage) => void
   onNewRole: () => void
+  /** A tab keeps its global actions with the levels. The fallback dialog has its own header. */
+  tabActions: {
+    importMemories: () => void
+    notices: () => readonly MemoryNoticeItem[]
+    openVersions: (noticeId: string) => void
+  } | undefined
   /** The Tidy Up Regularly… / Tidying action row below New Role…. */
   tidy?: MemoryTidyRow | undefined
   /** Why nobody can create a role now. */
@@ -60,6 +70,8 @@ export interface MemoryLevelsProps {
 }
 
 const NEW_ROLE = 'new-role'
+const IMPORT_MEMORIES = 'import-memories'
+const VERSION_PREFIX = 'versions:'
 const TIDY_MEMORY = 'tidy-memory'
 const REPO_FAULT = 'repo-roles-fault'
 /** The groups that show also without a level. */
@@ -122,6 +134,9 @@ export const MemoryLevels: Component<MemoryLevelsProps> = (props) => {
               : []),
           ]
         : []),
+      ...(props.tabActions
+        ? [{ value: IMPORT_MEMORIES, label: 'Import Memories…', group: 'Other', pinned: true, leading: () => <Icon icon={FileInput} size="xs" /> }]
+        : []),
       ...(props.tidy
         ? [{
             value: TIDY_MEMORY,
@@ -134,6 +149,12 @@ export const MemoryLevels: Component<MemoryLevelsProps> = (props) => {
           }]
         : []),
       { value: 'deleted', label: 'Deleted', group: 'Other', pinned: true, leading: () => <Icon icon={Trash} size="xs" />, ...detail(props.deleted) },
+      ...(props.tabActions?.notices().map(({ noticeId, title }) => ({
+        value: VERSION_PREFIX + noticeId,
+        label: title,
+        group: 'Versions',
+        leading: () => <Icon icon={RotateCcwClock} size="xs" />,
+      })) ?? []),
     ]
   }
 
@@ -187,6 +208,10 @@ export const MemoryLevels: Component<MemoryLevelsProps> = (props) => {
           onChange={(value) => {
             if (value === NEW_ROLE)
               props.onNewRole()
+            else if (value === IMPORT_MEMORIES)
+              props.tabActions?.importMemories()
+            else if (value.startsWith(VERSION_PREFIX))
+              props.tabActions?.openVersions(value.slice(VERSION_PREFIX.length))
             else if (value === TIDY_MEMORY)
               props.tidy?.onClick()
             else if (value !== REPO_FAULT)
@@ -243,6 +268,31 @@ export const MemoryLevels: Component<MemoryLevelsProps> = (props) => {
           )}
         </Show>
         <span class={styles.levelSpace} />
+        <Show when={props.tabActions} keyed>
+          {actions => (
+            <>
+              <Show when={actions.notices().length > 0}>
+                <DropdownMenu
+                  aria-label="Versions"
+                  trigger={trigger => (
+                    <button type="button" class={listStyles.row} {...trigger}>
+                      <Icon icon={RotateCcwClock} size="xs" class={styles.levelIcon} />
+                      <span class={styles.levelName}>Versions</span>
+                    </button>
+                  )}
+                >
+                  <For each={actions.notices()}>
+                    {item => <button type="button" role="menuitem" onClick={() => actions.openVersions(item.noticeId)}>{item.title}</button>}
+                  </For>
+                </DropdownMenu>
+              </Show>
+              <button type="button" class={listStyles.row} onClick={actions.importMemories}>
+                <Icon icon={FileInput} size="xs" class={styles.levelIcon} />
+                <span class={styles.levelName}>Import Memories…</span>
+              </button>
+            </>
+          )}
+        </Show>
         <Show when={props.tidy !== undefined}>
           <Tooltip text={props.tidy?.disabledReason}>
             <button

@@ -1162,17 +1162,19 @@ export async function openAgentInfoCard(page: Page): Promise<Locator> {
   return popover
 }
 
+export function preferencesView(page: Page): Locator {
+  return page.getByTestId('preferences-tab').or(page.getByTestId('preferences-dialog'))
+}
+
 /**
  * Open Preferences and select a category.
  * Desktop uses sidebar tabs, and phones use a section menu.
- * category specifies the navigation ID. If absent, keep the dialog default.
+ * category specifies the navigation ID. If absent, keep the current selection.
  */
 export async function openPreferencesDialog(page: Page, category?: string) {
-  const dialog = page.getByRole('dialog', { name: 'Preferences' })
-  // The `prefs` query parameter restores the open dialog and its category after reload. Use that restored dialog.
-  // Its modal overlay blocks the app-menu trigger.
-  // Read the query parameter to select the route. The restored dialog may not mount before a visibility check.
-  // Opening another dialog in that interval lets the restored overlay intercept the trigger click and cause a timeout.
+  const dialog = preferencesView(page)
+  // After a reload, the route can restore Preferences and its category before the view mounts.
+  // Wait for that view so the menu does not reset its category.
   if (new URL(page.url()).searchParams.has('prefs')) {
     await expect(dialog).toBeVisible()
   }
@@ -1397,13 +1399,12 @@ export async function loginWithPasskeyViaUI(page: Page) {
 }
 
 /**
- * Open Preferences at the requested section and return its canonical dialog locator.
- * Reuse `const dialog = await openSettingsAt(page, 'apps')` to keep the accessible name in one place.
- * This avoids inconsistent role lookups if that name changes.
+ * Open Preferences at the requested section and return its locator for either host.
+ * Use this helper so callers need no knowledge of the tab or the fallback dialog.
  */
 export async function openSettingsAt(page: Page, category?: string) {
   await openPreferencesDialog(page, category)
-  return page.getByRole('dialog', { name: 'Preferences' })
+  return preferencesView(page)
 }
 
 /** Open Preferences on the account / profile section. */

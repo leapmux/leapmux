@@ -344,7 +344,18 @@ export const workspaceShell = style({
   width: '100%',
 })
 
+export const windowContent = style({
+  display: 'flex',
+  position: 'relative',
+  flex: 1,
+  minHeight: 0,
+})
+
 export const workspaceShellContent = style({
+  // A mobile tab bar or a floating window stays below maximized Preferences.
+  isolation: 'isolate',
+  minWidth: 0,
+  overflow: 'hidden',
   flex: 1,
   minHeight: 0,
   position: 'relative',

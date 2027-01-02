@@ -3,10 +3,10 @@ title: "分頁"
 description: "切換、重新命名、關閉、重新開啟與移動工作空間的分頁，以及找回消失的分頁。"
 type: docs
 weight: 3
-source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
+source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
 ---
 
-一個分頁包含一個代理程式、一個終端機、一個網頁或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
+每個分頁顯示一個項目，例如與代理程式的對話或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
 
 分頁位於 tile 中。tile 是視窗中的矩形區域，有自己的分頁列，一次顯示一個分頁。若要同時查看多個分頁，請[分割 tile](/docs/workspace/layout/)。
 
@@ -24,6 +24,13 @@ source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
 | 用量 | [Token、費用與限額](/docs/agents/usage/)。一個工作空間最多有一個此類型的分頁。 |
 | Side Chats（側邊聊天） | [您在代理程式對話之外提出的問題](/docs/agents/side-chats/#find-a-side-chat-again)。一個工作空間最多有一個此類型的分頁。 |
+| 共享記憶 | [共用的條目、指示與角色](/docs/workspace/shared-memory/)。一個工作空間最多有一個此類型的分頁。 |
+| 自動化 | [已儲存自動化的執行記錄、設定與版本](/docs/automations/runs/) |
+| Previous Attempt（先前的嘗試） | [切換代理程式前的對話（唯讀）](/docs/agents/restart-and-fork/#switch-agents-with-failover) |
+| 總覽 | [進行中的工作與近期活動](/docs/workspace/attention/#open-overview)。一個工作空間最多有一個此類型的分頁。 |
+| 搜尋 | [一次搜尋及其結果](/docs/workspace/search/#compare-searches)。您可以在不同的 tile 中比較多次搜尋的結果。 |
+
+[偏好設定](/docs/preferences/settings/)會在目前視窗的分頁中開啟。在寬螢幕上切換工作空間時，偏好設定仍會顯示在工作空間旁。
 
 ## 在分頁之間切換 {#switch-between-tabs}
 
@@ -146,6 +153,10 @@ LeapMux 會記錄您在各工作空間、分頁與分頁內檢視中造訪過的
 | 瀏覽器 | 相同的網址 |
 | 檔案、圖片或 artifact | 相同的檢視 |
 | Artifact 群組 | 該群組的圖庫 |
+| 共享記憶或總覽 | 原本的檢視與最初選取的項目 |
+| 自動化 | 已儲存自動化的執行記錄 |
+| Previous Attempt（先前的嘗試） | 原本的對話（如果仍可存取） |
+| 搜尋 | 新的搜尋，查詢欄位為空白 |
 | 父分頁及其子分頁 | 全部分頁，並維持原本的群組 |
 
 當分頁的機器離線時，LeapMux 無法重新開啟該分頁。如果您在關閉分頁時一併刪除了其 worktree，清單就不會包含該分頁。

@@ -2,7 +2,7 @@ import type { Component } from 'solid-js'
 import { createComponent, createEffect, createSignal, mergeProps, Show } from 'solid-js'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 
-export interface LazyArtifactSurfaceOptions<P extends { visible: boolean }> {
+export interface LazySurfaceOptions<P extends { visible: boolean }> {
   load: () => Promise<Component<P>>
   loadingMessage: string
   unavailableMessage: string
@@ -10,8 +10,8 @@ export interface LazyArtifactSurfaceOptions<P extends { visible: boolean }> {
   keepMounted?: boolean
 }
 
-export function createLazyArtifactSurface<P extends { visible: boolean }>(
-  options: LazyArtifactSurfaceOptions<P>,
+export function createLazySurface<P extends { visible: boolean }>(
+  options: LazySurfaceOptions<P>,
 ): Component<P> {
   const [surface, setSurface] = createSignal<Component<P>>()
   let loading: Promise<unknown> | undefined
@@ -25,7 +25,7 @@ export function createLazyArtifactSurface<P extends { visible: boolean }>(
     return loading
   }
 
-  return function LazyArtifactSurface(props: P) {
+  return function LazySurface(props: P) {
     const [failed, setFailed] = createSignal(false)
     const [activated, setActivated] = createSignal(false)
     const pageVisible = useDocumentVisibility()

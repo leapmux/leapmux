@@ -31,7 +31,7 @@ test('tests check commands and Only if conditions in the form', async ({ page, l
   await expect(dialog).toBeVisible()
 
   await dialog.getByTestId('automation-add-event').click()
-  await page.getByRole('menuitem', { name: /Check/i }).click()
+  await dialog.getByRole('menuitem', { name: /^Check\b/ }).click()
 
   const cmdInput = dialog.getByTestId('automation-check-command')
   const testCheckBtn = dialog.getByRole('button', { name: 'Test Check', exact: true })
@@ -176,9 +176,9 @@ test('surfaces 3 consecutive check failures, shows Condition not met and check o
   expect(runsBefore.runs.filter(r => r.agentId !== '')).toHaveLength(0)
 
   await clickWorkspaceMenuItem(page, gatedWsId, 'Show Runs…')
-  const gatedRunsDialog = page.getByRole('dialog', { name: 'Gated Check' })
-  await expect(gatedRunsDialog).toBeVisible()
-  await expect(gatedRunsDialog.getByTestId('automation-runs-list')).toContainText('Condition not met')
+  const runsTab = page.getByTestId('automation-tab').filter({ visible: true, hasText: 'Gated Check' })
+  await expect(runsTab).toBeVisible()
+  await expect(runsTab.getByTestId('automation-runs-list')).toContainText('Condition not met')
 
   // Now create gateFile and trigger the check -> run starts, UI runs list shows check output, and agent's first input receives it.
   writeFileSync(gateFile, 'ok\n')
@@ -190,15 +190,12 @@ test('surfaces 3 consecutive check failures, shows Condition not met and check o
     const runsAfter = await listAutomationRunsViaAPI(leapmuxServer, gated.automationId, 10)
     expect(runsAfter.runs.some(r => r.agentId !== '' && r.text.includes(CHECK_OUTPUT_MARKER) && r.endedAt)).toBe(true)
   })
-  await expect(gatedRunsDialog.getByTestId('automation-runs-list')).toContainText(`${CHECK_OUTPUT_MARKER}: HTTP 503`)
-  await expect(gatedRunsDialog.getByTestId('automation-runs-list')).toContainText('Investigated the check output cleanly.')
+  await expect(runsTab.getByTestId('automation-runs-list')).toContainText(`${CHECK_OUTPUT_MARKER}: HTTP 503`)
+  await expect(runsTab.getByTestId('automation-runs-list')).toContainText('Investigated the check output cleanly.')
 
   const gatedRequest = (await modelScript.status()).requests.find(r => r.rule === 'auto-checks-gated-run')
   expect(gatedRequest).toBeDefined()
   expect(JSON.stringify(gatedRequest?.body)).toContain(`${CHECK_OUTPUT_MARKER}: HTTP 503`)
-
-  await page.keyboard.press('Escape')
-  await expect(gatedRunsDialog).toBeHidden()
 
   // 3. Condition exiting 2 -> Needs Attention shows error -> user fixes it with Edit… -> Try Again starts the run.
   const brokenCond = await saveAutomationViaAPI(leapmuxServer, {
@@ -239,17 +236,16 @@ test('surfaces 3 consecutive check failures, shows Condition not met and check o
 
   // Correct the broken condition via Edit… -> Run Options -> Save, then click Try Again.
   await condCard.getByRole('button', { name: 'Edit…', exact: true }).click()
-  const editDialog = page.getByTestId('automation-dialog')
-  await expect(editDialog).toBeVisible()
-  await editDialog.getByRole('button', { name: 'Change…', exact: true }).click()
-  const optionsDialog = page.getByTestId('automation-options-dialog')
-  await expect(optionsDialog).toBeVisible()
-  await optionsDialog.getByTestId('automation-condition-command').fill(`test -f "${gateFile}"`)
-  await optionsDialog.getByRole('button', { name: 'Done', exact: true }).click()
-  await expect(optionsDialog).toBeHidden()
-  await expect(editDialog.getByTestId('automation-condition')).toContainText(`test -f "${gateFile}"`)
-  await editDialog.getByTestId('automation-save').click()
-  await expect(editDialog).toBeHidden()
+  const tab = page.getByTestId('automation-tab').filter({ visible: true, hasText: 'Broken Condition' })
+  const form = tab.getByTestId('automation-configuration')
+  const command = form.getByTestId('automation-condition-command')
+  await expect(command).toHaveValue(/gh auth missing/)
+  await command.fill(`test -f "${gateFile}"`)
+  await tab.getByRole('radio', { name: 'Runs' }).click()
+  await tab.getByTestId('automation-runs-condition-banner').getByRole('button', { name: 'Edit…' }).click()
+  await expect(command).toHaveValue(`test -f "${gateFile}"`)
+  await form.getByTestId('automation-save').click()
+  await expect(tab.getByRole('radio', { name: 'Runs' })).toBeChecked()
 
   await condCard.getByRole('button', { name: 'Try Again', exact: true }).click()
   await retryUntilPass(async () => {

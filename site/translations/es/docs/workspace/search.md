@@ -3,7 +3,7 @@ title: "Búsqueda"
 description: "Busque en chats, código, artefactos, memoria compartida, borradores de comentarios de revisión y automatizaciones en sus máquinas, o texto en una pestaña."
 type: docs
 weight: 15
-source_blob: f0273b73a899f176cd786451ada28114e2d50f3b
+source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
 ---
 
 LeapMux indexa sus chats, los artefactos y el código de sus espacios de trabajo en cada Worker, y busca directamente en la memoria compartida, los borradores de comentarios de revisión y las automatizaciones en cada Worker. Esta página explica cómo abrir la búsqueda global, acoplar el panel de búsqueda junto a sus tiles, buscar texto dentro de una pestaña, escribir filtros de consulta y gestionar los índices locales.
@@ -23,6 +23,10 @@ También puede abrir **Global Search** de otras dos formas:
 - Filtre por Worker o alterne entre **Best match** y **Newest** con los menús situados junto al selector de ámbito.
 - Use `↑` y `↓` para recorrer los resultados e inspeccionar el panel de vista previa.
 - Presione `Enter` para abrir el resultado seleccionado. Presione `⌘Enter` / `Ctrl+Enter` o haga clic en **Dock Search** para mover los resultados a un panel acoplado junto a sus tiles.
+
+### Comparar búsquedas {#compare-searches}
+
+En Global Search o en el panel acoplado, haga clic en **Open in Tab** para copiar la consulta y sus filtros a una pestaña Search. Repita la operación con otra consulta y coloque las pestañas en tiles distintos. Cada pestaña conserva sus propios resultados y su selección. Al volver a cargar la ventana, se borran las consultas y los resultados.
 
 ### Acoplar el panel de búsqueda junto a sus tiles {#dock-search-beside-your-tiles}
 

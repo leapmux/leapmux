@@ -1,13 +1,13 @@
 ---
 title: "환경설정"
-description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 다룹니다. 각 설정의 기능과 기본값, 계정 전체에 적용되는지 한 기기에만 적용되는지 설명합니다."
+description: "LeapMux의 Preferences에 있는 모든 설정을 다룹니다. 각 설정의 기능과 기본값, 계정 전체에 적용되는지 한 기기에만 적용되는지 설명합니다."
 type: docs
 weight: 1
 llms_full: false
-source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
+source_blob: 6c625752dfac36549475bc8ef8923523f3009366
 ---
 
-**Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
+**Preferences**에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
 
 ## Preferences를 열고 설정 찾기 {#open-preferences-and-find-a-setting}
 
@@ -15,7 +15,9 @@ source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
 2. 왼쪽에서 카테고리를 선택하세요. 모든 카테고리에서 검색하려면 `/`를 누르고 `font` 같은 단어를 입력하세요.
 3. 설정을 바꾸세요. LeapMux는 변경을 바로 적용합니다. **Save Profile**처럼 자체 버튼이 있는 양식은 그 버튼을 클릭해야 적용됩니다.
 
-{{< screenshot src="preferences-dialog" alt="Preferences 대화 상자. 왼쪽에는 검색란과 카테고리 목록이, 오른쪽에는 Appearance 설정이 있습니다. 각 설정의 이름 옆에 Account default 메뉴가 있습니다." caption="각 설정 옆의 메뉴는 값이 어디에 적용되는지 보여 줍니다." >}}
+{{< screenshot src="preferences-dialog" alt="Preferences 탭. 왼쪽에는 검색란과 카테고리 목록이, 오른쪽에는 Appearance 설정이 있습니다. 각 설정의 이름 옆에 Account default 메뉴가 있습니다." caption="각 설정 옆의 메뉴는 값이 어디에 적용되는지 보여 줍니다." >}}
+
+**Preferences** 탭은 현재 창에 속합니다. 온라인 상태인 Worker가 하나도 없어도 사용할 수 있습니다. 창 전체에 환경설정을 표시하려면 **Maximize Preferences**를 클릭하세요. 그런 다음 **Show Beside Workspace**를 클릭하면 작업 화면 옆에서 설정을 바꿔 가며 적용 결과를 확인할 수 있습니다. 휴대폰에서는 환경설정이 화면 전체에 표시됩니다.
 
 ## 모든 곳에서 같은 값 또는 이 기기에서만 다른 값 사용하기 {#use-one-value-everywhere-or-another-value-on-this-device}
 
@@ -24,7 +26,7 @@ LeapMux는 대부분의 설정을 두 위치 중 한 곳에 저장합니다. 아
 - **계정:** LeapMux가 값을 계정에 저장합니다. 로그인한 모든 브라우저와 모든 데스크톱 앱에 적용됩니다.
 - **이 기기:** LeapMux가 값을 이 브라우저 또는 이 기기에 설치된 LeapMux Desktop에 저장합니다. 다른 기기에는 적용되지 않습니다.
 
-[사용량(Usage)](#usage)의 마지막 두 설정은 다릅니다. 대화 상자에는 옆에 **This device**가 표시되지만, LeapMux는 이 두 설정을 에이전트를 실행하는 컴퓨터에 저장합니다.
+[사용량(Usage)](#usage)의 마지막 두 설정은 다릅니다. Preferences에서는 이 두 설정 옆에 **This device**가 표시되지만, LeapMux는 두 설정을 에이전트를 실행하는 컴퓨터에 저장합니다.
 
 계정 설정을 한 기기에서만 다른 값으로 바꿀 수도 있습니다.
 

@@ -27,6 +27,7 @@ import {
   openAppAs,
   openPreferencesDialog,
   openWorkspace,
+  preferencesView,
   sendMessage,
   setWorkingDir,
   sidebarSectionHeader,
@@ -45,7 +46,7 @@ test('configures launch defaults in Preferences -> Agents, persists across reloa
   // Configure New agent tabs in Preferences -> Agents -> Launch defaults: Codex + Smart.
   await openAppAs(page, adminToken)
   await openPreferencesDialog(page)
-  const prefs = page.getByRole('dialog', { name: 'Preferences' })
+  const prefs = preferencesView(page)
   await expect(prefs).toBeVisible()
   await prefs.getByTestId('preferences-nav-agents').click()
   const newTabsRow = prefs.getByTestId('launch-defaults-newTabs')
@@ -77,7 +78,7 @@ test('configures launch defaults in Preferences -> Agents, persists across reloa
   // Reload the page and confirm agent, model, effort, and permissions all persisted.
   await page.reload()
   await openPreferencesDialog(page)
-  const reloadedPrefs = page.getByRole('dialog', { name: 'Preferences' })
+  const reloadedPrefs = preferencesView(page)
   await reloadedPrefs.getByTestId('preferences-nav-agents').click()
   const reloadedNewTabs = reloadedPrefs.getByTestId('launch-defaults-newTabs')
   await expect(reloadedNewTabs.getByTestId('launcher-model-picker-trigger')).toContainText('Codex')
@@ -207,14 +208,14 @@ test('applies launch defaults to agent-opened children, New Automation form, CLI
   expect(createdAutoWsId).toBeTruthy()
   await runCLI(cli, ['agent', 'defaults', '--context', 'new-automations', '--provider', 'claude-code', '--model', 'opus', '--effort', 'high', '--permissions', 'bypass'])
   await clickWorkspaceMenuItem(page, createdAutoWsId!, 'Edit…')
-  const editAutoDialog = page.getByTestId('automation-dialog')
+  const editAutoDialog = page.getByTestId('automation-configuration').filter({ visible: true })
   await expect(editAutoDialog).toBeVisible()
   await expect(editAutoDialog.getByTestId('launcher-model-picker-trigger')).toContainText('Claude Code')
   await expect(editAutoDialog.getByTestId('launcher-model-picker-trigger')).toContainText('Sonnet')
   await expect(editAutoDialog.getByTestId('launcher-model-picker-trigger')).not.toContainText('Opus')
   await expect(editAutoDialog.getByTestId('launcher-mode-trigger')).toContainText(/Auto|Smart/i)
   await expect(editAutoDialog.getByTestId('launcher-effort-trigger')).not.toContainText('High')
-  await page.keyboard.press('Escape')
+  await editAutoDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(editAutoDialog).toBeHidden()
   await openWorkspace(page, ws)
 

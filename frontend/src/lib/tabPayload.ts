@@ -1,5 +1,4 @@
-// The client half of `leapmux.v1.TabPayload` describes what a FILE, IMAGE,
-// ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, BROWSER, USAGE, or SIDE_CHATS tab displays. The Worker sends it over the private E2EE channel.
+// A tab payload describes the private content of a viewer. The Worker sends it over the private E2EE channel.
 //
 // The proto's oneof is awkward to read at a call site (`payload.kind.case`,
 // `payload.kind.value`), and every consumer wants the same flat, discriminated
@@ -47,6 +46,9 @@ export type TabPayloadView
     | { kind: 'artifactLibrary', workingDir: string }
     | { kind: 'usage', workingDir: string }
     | { kind: 'sideChats', workingDir: string }
+    | { kind: 'memory' | 'overview' | 'search', workingDir: '' }
+    | { kind: 'automation', automationId: string, workingDir: '' }
+    | { kind: 'previousAttempt', agentId: string, workingDir: '' }
     | {
       kind: 'browser'
       workingDir: string
@@ -88,6 +90,16 @@ export function tabPayloadTypeForView(payload: TabPayloadView): TabType {
       return TabType.USAGE
     case 'sideChats':
       return TabType.SIDE_CHATS
+    case 'memory':
+      return TabType.MEMORY
+    case 'automation':
+      return TabType.AUTOMATION
+    case 'previousAttempt':
+      return TabType.PREVIOUS_ATTEMPT
+    case 'overview':
+      return TabType.OVERVIEW
+    case 'search':
+      return TabType.SEARCH
     case 'browser':
       return TabType.BROWSER
     default:
@@ -168,6 +180,12 @@ export function tabPayloadView(
     return { kind: 'usage', workingDir }
   if (kind.case === 'sideChats')
     return { kind: 'sideChats', workingDir }
+  if (kind.case === 'memory' || kind.case === 'overview' || kind.case === 'search')
+    return { kind: kind.case, workingDir: '' }
+  if (kind.case === 'automation' && kind.value.automationId)
+    return { kind: 'automation', automationId: kind.value.automationId, workingDir: '' }
+  if (kind.case === 'previousAttempt' && kind.value.agentId)
+    return { kind: 'previousAttempt', agentId: kind.value.agentId, workingDir: '' }
   if (kind.case === 'browser') {
     return {
       kind: 'browser',
@@ -220,6 +238,18 @@ export function sideChatsTabPayload(workingDir = ''): MessageInitShape<typeof Ta
     workingDir,
     kind: { case: 'sideChats', value: {} },
   }
+}
+
+export function utilityTabPayload(kind: 'memory' | 'overview' | 'search'): MessageInitShape<typeof TabPayloadSchema> {
+  return { kind: { case: kind, value: {} } }
+}
+
+export function automationTabPayload(automationId: string): MessageInitShape<typeof TabPayloadSchema> {
+  return { kind: { case: 'automation', value: { automationId } } }
+}
+
+export function previousAttemptTabPayload(agentId: string): MessageInitShape<typeof TabPayloadSchema> {
+  return { kind: { case: 'previousAttempt', value: { agentId } } }
 }
 
 /** Build the FILE case for `registerTabPayload`. */

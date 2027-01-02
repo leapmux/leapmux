@@ -1904,26 +1904,10 @@ func (svc *Service) rollbackCreatedBranch(r rollbackBranch) {
 // every by-tab read and delete so they cannot drift from what
 // registerTabForWorktree / linkTabToWorktree wrote.
 //
-// FILE and IMAGE links carry the owning user because their tab ids are unique
-// only within a user (worker_tab_payloads is keyed by (user_id, tab_id));
-// AGENT/TERMINAL ids are globally unique, so their links carry "" and callers
-// that only have an agent/terminal in hand need not know the user at all.
-// Normalizing here -- rather than at each call site -- means passing the
-// authenticated user for an AGENT close is harmless instead of a silent
-// no-match.
-// No `default:` case, so `exhaustive` (enabled in .golangci.yml) names this site
-// when a tab kind is added. It has to: linkTabToWorktree writes the real owner
-// for every payload-backed kind, and a new kind that silently fell to a default
-// would read back "" -- GetWorktreeForTab then misses, and a requested
-// WORKTREE_ACTION_REMOVE degrades to KEEP with nothing reported.
+// Payload IDs are unique per user. Agent and terminal IDs are globally unique.
 func worktreeTabUserID(tabType leapmuxv1.TabType, userID string) string {
-	switch tabType {
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+	if isPayloadTabType(tabType) {
 		return userID
-	case leapmuxv1.TabType_TAB_TYPE_AGENT,
-		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
-		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
-		return ""
 	}
 	return ""
 }

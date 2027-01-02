@@ -1,8 +1,7 @@
 import type { Component } from 'solid-js'
 import type { MemoryRoleView } from '~/generated/proto/leapmux/v1/memory_pb'
-import { createSignal, Show } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
-import { Dialog } from '~/components/common/Dialog'
 import { DiscardDialog } from '~/components/common/DiscardDialog'
 import { createDiscardGuard } from '~/components/common/discardGuard'
 import { NoticeBox } from '~/components/common/NoticeBox'
@@ -10,6 +9,7 @@ import { Spinner } from '~/components/common/Spinner'
 import { Tooltip } from '~/components/common/Tooltip'
 import { generateId } from '~/lib/sync/id'
 import * as styles from './memory.css'
+import { MemoryPanel } from './MemoryPanel'
 import { useMemoryView } from './memoryView'
 import { createRoleForm } from './roleForm'
 import { RoleFormFields } from './RoleFormFields'
@@ -43,7 +43,9 @@ export const RoleDialog: Component<RoleDialogProps> = (props) => {
     && !form.whenTooLong()
     && !form.instructionsTooLong()
 
-  const guard = createDiscardGuard({ isChanged: form.isChanged })
+  const guard = view.inline ? view.guard : createDiscardGuard({ isChanged: form.isChanged })
+  if (view.inline)
+    createEffect(() => view.setDirty(form.isChanged()))
 
   const problem = () => {
     if (refusal())
@@ -71,6 +73,8 @@ export const RoleDialog: Component<RoleDialogProps> = (props) => {
     void run({
       send: changeId => savedOrConflict(store.saveRole(roleId, role, expected, changeId)),
       saved: () => {
+        if (view.inline)
+          view.setDirty(false)
         props.onSaved(roleId)
         props.onClose()
       },
@@ -79,7 +83,7 @@ export const RoleDialog: Component<RoleDialogProps> = (props) => {
   }
 
   return (
-    <Dialog title={props.role ? 'Edit Role' : 'New Role'} class={styles.dialog} busy={busy()} onClose={() => guard.leave(props.onClose)} data-testid="memory-role-dialog">
+    <MemoryPanel inline={view.inline} title={props.role ? 'Edit Role' : 'New Role'} class={styles.dialog} busy={busy()} onClose={() => guard.leave(props.onClose)} data-testid={view.inline ? 'memory-role-editor' : 'memory-role-dialog'}>
       <section
         class={styles.dialogBody}
         onKeyDown={(e) => {
@@ -119,7 +123,7 @@ export const RoleDialog: Component<RoleDialogProps> = (props) => {
           </button>
         </Tooltip>
       </footer>
-      <DiscardDialog guard={guard} what="Changes" />
-    </Dialog>
+      <Show when={!view.inline}><DiscardDialog guard={guard} what="Changes" /></Show>
+    </MemoryPanel>
   )
 }

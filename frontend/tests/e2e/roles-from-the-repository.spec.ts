@@ -1,4 +1,4 @@
-/** Roles from `.leapmux/conf/roles.yaml`: launcher, CLI, memory dialog, tab menu, file edits, and faults. */
+/** Roles from `.leapmux/conf/roles.yaml`: launcher, CLI, the Memory tab, tab menu, file edits, and faults. */
 
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +9,7 @@ import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { addMemoryRoleViaAPI, setMemoryViaAPI } from './helpers/memory'
 import { createTestDirectory } from './helpers/runDirectory'
 import { speakersOf } from './helpers/sharedMemory'
-import { clickContextMenuItem, clickRowMenuItem, launcherPrompt, openAgentLauncher, openWorkspace, tabById } from './helpers/ui'
+import { clickContextMenuItem, clickRowMenuItem, launcherPrompt, openAgentLauncher, openWorkspace, tabById, waitForActiveTabContext } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo, git } from './helpers/worktree'
 
@@ -19,7 +19,7 @@ function writeRepoRoles(repo: string, yaml: string): void {
   writeFileSync(join(dir, 'roles.yaml'), yaml)
 }
 
-test('loads repository roles in launcher, CLI, memory dialog, and tab menu, keeps running instructions across edits, and isolates file faults', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+test('loads repository roles in launcher, CLI, the Memory tab, and tab menu, keeps running instructions across edits, and isolates file faults', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
   const { hubUrl, adminToken, workerId } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
   const cli = await mintCLITokenForAdmin(leapmuxServer)
@@ -57,6 +57,7 @@ test('loads repository roles in launcher, CLI, memory dialog, and tab menu, keep
   await openWorkspace(page, workspaceId)
 
   // Launcher shows the repository role and starts a new agent with its instructions.
+  await waitForActiveTabContext(page)
   const launcher = await openAgentLauncher(page)
   await launcher.getByTestId('launcher-role-trigger').click()
   await expect(page.getByText('Roles in payments-api')).toBeVisible()
@@ -70,16 +71,19 @@ test('loads repository roles in launcher, CLI, memory dialog, and tab menu, keep
   expect(speakersOf(launchReq, 'Write release notes in plain bullets.')).toEqual(['system'])
   expect(speakersOf(launchReq, '# Instructions for the role "Release notes" from .leapmux/conf/roles.yaml')).toEqual(['system'])
 
-  // Memory dialog shows the repository role in its own group, read-only, with Open File.
+  // The Memory tab shows the repository role in its own group, read-only, with Open File.
   await clickRowMenuItem(null, page.getByTestId('sidebar-section-menu-workspaces_in_progress').filter({ visible: true }), page.getByTestId('sidebar-open-memory').filter({ visible: true }))
-  const memory = page.getByTestId('memory-dialog')
+  const memory = page.getByTestId('memory-tab')
   await expect(memory.getByText('Roles in payments-api')).toBeVisible()
   await memory.getByTestId('memory-levels').getByRole('button', { name: /^Release notes/ }).click()
   await expect(memory).toContainText('Write release notes in plain bullets.')
   await expect(memory.getByRole('button', { name: 'Open File' })).toBeVisible()
   await expect(memory.getByRole('button', { name: 'Edit Role…' })).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  await expect(memory).toBeHidden()
+  await memory.getByRole('button', { name: 'Open File' }).click()
+  await expect(page.getByRole('tab', { name: /roles.yaml/, selected: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Memory', exact: true }).click()
+  await expect(memory).toContainText('Write release notes in plain bullets.')
+  await tabById(page, running).click()
 
   // Tab Role menu assigns the repository role to the running agent.
   await clickContextMenuItem(tabById(page, running), page.getByTestId('tab-menu-role').filter({ visible: true }))

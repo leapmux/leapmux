@@ -3,7 +3,7 @@ title: "Memoria compartida y roles"
 description: "Dé una misma memoria a los agentes de todos los proveedores: guarde datos, revise qué cambian los agentes, asigne roles e importe las notas que ya tiene."
 type: docs
 weight: 5
-source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
+source_blob: d60ee36ca81a3670d9b9310958c548f4ad37abb4
 ---
 
 La memoria compartida contiene datos e instrucciones que leen todos los agentes en LeapMux, sea cual sea su proveedor. Esta página muestra cómo activarla, cómo trabajar con sus entradas y dónde las guarda LeapMux.
@@ -32,6 +32,8 @@ Si más adelante desactiva la memoria compartida, LeapMux conserva las entradas.
 Abra el menú **`⋯`** situado junto a **Workspaces** y seleccione **Memory…**. También puede seleccionar **Open Memory** en la [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette).
 
 {{< screenshot src="memory" alt="Los ámbitos de la memoria a la izquierda, y las instrucciones y las entradas de un repositorio a la derecha" caption="Las entradas de un repositorio." >}}
+
+LeapMux abre **Memory** en una pestaña. Colóquela junto a un chat o un archivo para comparar las instrucciones con el trabajo realizado. En esa pestaña puede consultar el historial de una entrada, editar un rol o revisar una importación. Cada espacio de trabajo puede mostrar una entrada distinta de la misma memoria compartida. Si LeapMux no puede abrir una pestaña, abre un cuadro de diálogo.
 
 La lista de la izquierda muestra los ámbitos. El **ámbito** determina qué agentes reciben una entrada:
 
@@ -90,7 +92,7 @@ Un rol describe el trabajo de un agente, como “Reviewer” (revisor), y usted 
 3. Bajo **Starts with**, elija un programa, un modelo, un nivel de esfuerzo y los permisos, o deje una opción en **Not set** (sin definir) para que el lanzador utilice sus [valores predeterminados de inicio](/docs/agents/permissions/#launch-defaults) o la última opción que usted eligió en él.
 4. En el lanzador, haga clic en **No Role** (sin rol), encima del campo de mensaje, y seleccione el rol.
 
-{{< screenshot src="role-dialog" alt="El cuadro de diálogo Edit Role con Name, When to use it, Instructions y los agentes bajo Starts with" caption="Edit Role: nombre, cuándo usarlo, instrucciones y la lista ordenada de agentes bajo Starts with." >}}
+{{< screenshot src="role-dialog" alt="El formulario Edit Role con Name, When to use it, Instructions y los agentes bajo Starts with" caption="Edit Role: nombre, cuándo usarlo, instrucciones y la lista ordenada de agentes bajo Starts with." >}}
 
 El lanzador selecciona las opciones que define el rol. Para asignar otro rol a un agente en ejecución, haga clic con el botón derecho en su pestaña y seleccione **Role**. El agente recibe las instrucciones nuevas con el siguiente mensaje que le llega, pero conserva su programa y su modelo.
 
@@ -144,7 +146,7 @@ Los roles de repositorio pueden establecer **Bypass permissions** sin ninguna co
 
 Muchos programas de agentes guardan sus propias notas. Los demás agentes las ven solo después de que usted las importe.
 
-1. Haga clic en **Import Memories…** en el cuadro de diálogo **Memory** o en **Preferences → Memory**.
+1. Haga clic en **Import Memories…** en **Memory** o en **Preferences → Memory**.
 2. Elija la máquina y el programa.
 3. Seleccione las notas, elija un ámbito para cada una y haga clic en **Import**.
 
@@ -170,7 +172,7 @@ LeapMux no puede importar las notas de GitHub Copilot, porque este programa las 
 A medida que crece su memoria compartida, puede configurar una automatización que revise entradas, fusione duplicados, compruebe datos obsoletos frente a sus repositorios y marque las entradas desactualizadas.
 
 1. Abra la memoria (**`⋯`** junto a **Workspaces** → **Memory…**).
-2. Haga clic en **Tidy Up Regularly…** en la barra lateral del cuadro de diálogo de la memoria. Se abre el formulario **New Automation** rellenado de antemano con la programación, la instrucción y los derechos de ordenación.
+2. Haga clic en **Tidy Up Regularly…** en la barra lateral de **Memory**. Se abre el formulario **New Automation** rellenado de antemano con la programación, la instrucción y los derechos de ordenación.
 3. Elija la máquina, el agente y la programación, y haga clic en **Create Automation**.
 
 Para crear la automatización desde la línea de comandos, ejecute `leapmux memory tidy` (`--dry-run` para obtener una vista previa).

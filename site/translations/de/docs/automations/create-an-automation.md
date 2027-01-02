@@ -3,7 +3,7 @@ title: "Eine Automatisierung erstellen"
 description: "Eine Automatisierung in LeapMux erstellen: Zeitplan oder Prüfung, zufällige Verzögerung, Bedingung, Benachrichtigungen und Start über die CLI."
 type: docs
 weight: 1
-source_blob: d46cdcc302ff900943316ec157f3b732152a098c
+source_blob: 16afe5adc70b241e1e25b7e69a05563f6314f48d
 ---
 
 Erstellen Sie eine Automatisierung, um nach einem Zeitplan, nach einer Prüfung oder über einen Webhook einen Agent zu starten oder einen Befehl im Terminal auszuführen. Sie können eine Ausführung auch selbst starten.
@@ -29,13 +29,13 @@ Sie benötigen:
    - Eine Rolle kann aus Ihrem Konto oder aus `.leapmux/conf/roles.yaml` im Repository stammen. Jede Ausführung liest `.leapmux/conf/roles.yaml` aus dem Arbeitsordner der Automatisierung und nicht aus dem neuen Worktree, den die Ausführung erstellt.
 5. Geben Sie die Aufgabe an.
    - Wählen Sie für **Agent** eine Rolle, einen Agent und die Berechtigungen aus. Schreiben Sie die Anweisungen in Markdown. Ein Slash-Befehl am Anfang der Anweisung wird nicht als Befehl ausgeführt.
-   - Wählen Sie für **Terminal** die Shell aus und geben Sie den Befehl ein. Der Worker führt ihn direkt unter Ihrem Konto aus. Die Shell erhält den gespeicherten Befehl ohne die Ausgabe der Prüfung und ohne den Text des Webhooks.
+   - Wählen Sie für **Terminal** die Shell aus und geben Sie den Befehl ein. Der Worker führt den Befehl direkt mit Ihrem Betriebssystemkonto aus. Die Shell erhält den gespeicherten Befehl ohne Prüfausgabe oder Webhook-Text.
 6. Klicken Sie neben **Run Options** auf **Change…**, um eine Bedingung, ein Zeitlimit oder Benachrichtigungen festzulegen.
 7. Klicken Sie auf **Create Automation**.
 
-{{< screenshot src="automation-form" alt="Automatisierungsdialog mit Name und Starts on-Ereignissen oben sowie Each run starts mit Rechner, Ordner, Scratch, Git-Modus, Branch prefix, Base branch und Anweisung unten" caption="Das Formular für Automatisierungen: oben Name und Ereignisse unter Starts on, unten Each run starts." >}}
+{{< screenshot src="automation-form" alt="Formular für die Automatisierung mit Name und den Ereignissen unter Starts on im oberen Bereich. Darunter steht Each run starts mit Rechner, Ordner, Scratch, Git-Modus, Branch prefix, Base branch und Anweisung." caption="Das Formular für Automatisierungen: oben Name und Ereignisse unter Starts on, unten Each run starts." >}}
 
-Um eine Automatisierung später zu bearbeiten, öffnen Sie das Menü **`⋯`** ihres Workspaces in der Seitenleiste und wählen Sie **Edit…**. Um sofort eine Ausführung zu starten, ohne auf ein Ereignis zu warten, wählen Sie in demselben Menü **Run Now**. Bei einer Ausführung mit einem Agent können Sie mit **Run Now with Text…** eine Nachricht hinzufügen.
+Um eine Automatisierung später zu bearbeiten, öffnen Sie das Menü **`⋯`** ihres Workspaces in der Seitenleiste und wählen Sie **Edit…**. LeapMux öffnet **Configuration** im Tab der Automatisierung. Um sofort eine Ausführung zu starten, ohne auf ein Ereignis zu warten, wählen Sie in demselben Menü **Run Now**. Bei einer Agent-Ausführung können Sie mit **Run Now with Text…** eine Nachricht hinzufügen.
 
 ## Zeitpläne, Prüfungen und Bedingungen kombinieren {#combine-schedules-checks-and-conditions}
 
@@ -69,7 +69,7 @@ Ein Webhook-Ereignis startet eine Automatisierung, wenn ein externes Skript, ein
 | **Doorbell** | `automation:fire` | Nur leer | Gibt `503` zurück |
 | **Sealed Mailbox** | `automation:deposit` | Ende-zu-Ende-verschlüsselte Nutzdaten | Bis zu 24 Stunden in der Warteschlange des Hubs |
 
-{{< screenshot src="automation-webhook" alt="Der Automatisierungsdialog mit einem Webhook-Ereignis, den Modi Doorbell und Sealed Mailbox, der Endpunkt-URL, den Steuerelementen für das Signatur-Secret und dem Ratenlimit" caption="Konfigurieren Sie ein Doorbell- oder Sealed-Mailbox-Webhook-Ereignis unter Starts on." >}}
+{{< screenshot src="automation-webhook" alt="Das Formular für Automatisierungen mit einem Webhook-Ereignis, den Modi Doorbell und Sealed Mailbox, der Endpunkt-URL, den Steuerelementen für das Signatur-Secret und dem Ratenlimit" caption="Konfigurieren Sie ein Doorbell- oder Sealed-Mailbox-Webhook-Ereignis unter Starts on." >}}
 
 - **Doorbell:** Sendet eine leere Benachrichtigung, um einen Worker aufzuwecken, der online ist. Verwenden Sie diesen Modus, wenn die Automatisierung den aktuellen Zustand selbst liest (zum Beispiel mit `gh` oder `git fetch`).
 - **Sealed Mailbox:** Verschlüsselt den Body und die Header der Anfrage mit dem öffentlichen Schlüssel des Workers, bevor sie an den Hub gesendet werden. Der Hub speichert daher nur Chiffretext und reiht Ereignisse in eine Warteschlange ein, solange der Worker offline ist. Das Postfach jedes Workers fasst bis zu 256 ausstehende Ereignisse oder 16 MiB.

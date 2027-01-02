@@ -3,7 +3,7 @@ title: "创建自动化"
 description: "在 LeapMux 中创建自动化：设置计划或检查、添加随机延迟或 Only if 条件、选择 Quiet 或 Tell Me，以及从命令行运行自动化。"
 type: docs
 weight: 1
-source_blob: d46cdcc302ff900943316ec157f3b732152a098c
+source_blob: 16afe5adc70b241e1e25b7e69a05563f6314f48d
 ---
 
 创建自动化后，可以按计划、在检查后或通过 webhook 启动智能体或执行终端命令。您也可以手动启动一次运行。
@@ -29,13 +29,13 @@ source_blob: d46cdcc302ff900943316ec157f3b732152a098c
    - 角色可以来自您的账户，也可以来自仓库中的 `.leapmux/conf/roles.yaml`。每次运行都会从自动化的工作文件夹读取 `.leapmux/conf/roles.yaml`，而不是从它新建的 worktree 中读取。
 5. 指定任务。
    - 如果选择 **Agent**，请选择角色、智能体和权限。用 Markdown 编写指令。指令开头的斜杠命令不会作为命令执行。
-   - 如果选择 **Terminal**，请选择 shell 并输入命令。Worker 会用您的账户直接执行该命令。shell 收到的是保存的命令，不包含检查输出或 webhook 文本。
+   - 如果选择了 **Terminal**，请选择 shell 并输入命令。Worker 会使用您的操作系统账户直接执行该命令。shell 收到的是已保存的命令，不包含检查输出或 webhook 文本。
 6. 点击 **Run Options** 旁的 **Change…**，以设置条件、时间限制或通知。
 7. 点击 **Create Automation**。
 
-{{< screenshot src="automation-form" alt="自动化对话框，上方包含 Name 和 Starts on 事件，下方包含带有机器、文件夹、Scratch、Git 模式、Branch prefix、Base branch 和指令的 Each run starts" caption="自动化表单：上方为 Name 和 Starts on 事件，下方为 Each run starts。" >}}
+{{< screenshot src="automation-form" alt="自动化表单，上方是 Name 和 Starts on 事件，下方的 Each run starts 包含机器、文件夹、Scratch、Git 模式、Branch prefix、Base branch 和指令" caption="自动化表单：上方为 Name 和 Starts on 事件，下方为 Each run starts。" >}}
 
-如需稍后编辑自动化，请打开侧边栏中该自动化工作空间的 **`⋯`** 菜单，并选择 **Edit…**。如需不等待事件而立即启动一次运行，请在同一菜单中选择 **Run Now**。如果要运行智能体，可以选择 **Run Now with Text…** 添加一条消息。
+如需稍后编辑自动化，请打开侧边栏中该自动化工作空间的 **`⋯`** 菜单，并选择 **Edit…**。LeapMux 会在自动化标签页中打开 **Configuration**。在同一菜单中选择 **Run Now**，就能立即启动一次运行，无需等待事件触发。对于智能体运行，选择 **Run Now with Text…** 还可以添加一条消息。
 
 ## 组合定时计划、检查和条件 {#combine-schedules-checks-and-conditions}
 
@@ -69,7 +69,7 @@ source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 | **Doorbell** | `automation:fire` | 仅限空正文 | 返回 `503` |
 | **Sealed Mailbox** | `automation:deposit` | 端到端加密的载荷 | 在 Hub 上排队，最多保留 24 小时 |
 
-{{< screenshot src="automation-webhook" alt="自动化对话框，显示一个 Webhook 事件，包含 Doorbell 和 Sealed Mailbox 模式、端点 URL、签名密钥控件以及速率限制" caption="在 Starts on 中配置 Doorbell 或 Sealed Mailbox 类型的 webhook 事件。" >}}
+{{< screenshot src="automation-webhook" alt="自动化表单，显示一个 Webhook 事件，包含 Doorbell 和 Sealed Mailbox 模式、端点 URL、签名密钥控件以及速率限制" caption="在 Starts on 中配置 Doorbell 或 Sealed Mailbox 类型的 webhook 事件。" >}}
 
 - **Doorbell：**\ 发送一条空通知以唤醒在线的 Worker。适用于由自动化自行读取最新状态的情况（例如运行 `gh` 或 `git fetch`）。
 - **Sealed Mailbox：**\ 发送到 Hub 之前，使用 Worker 的公钥加密请求正文和标头，因此 Hub 只存储密文，并在 Worker 离线时将事件排队暂存。每个 Worker 的邮箱最多可存放 256 个待处理事件或 16 MiB 数据。

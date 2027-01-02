@@ -61,6 +61,8 @@ function activity(row: AffectedTab) {
     return 'Artifact group · Saved'
   if (row.type === TabType.SIDE_CHATS)
     return 'Side chats · Saved'
+  if (row.type === TabType.PREVIOUS_ATTEMPT)
+    return 'Previous attempt · Saved'
   const kind = TabType[row.type]!.toLowerCase()
   return `${kind.slice(0, 1).toUpperCase()}${kind.slice(1)} · Saved`
 }

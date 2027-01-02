@@ -327,13 +327,11 @@ ${indentBlock(modelScript.prompt('Child automation on Worker B.'))}
 
       // Show Runs… on Family Parent A lists Family Child B in its family section across Workers.
       await clickWorkspaceMenuItem(clientPage, parentWsId, 'Show Runs…')
-      const runsDialog = clientPage.getByRole('dialog', { name: 'Family Parent A' })
-      await expect(runsDialog).toBeVisible()
-      const familySection = runsDialog.getByTestId('automation-runs-family')
+      const runsTab = clientPage.getByTestId('automation-tab').filter({ visible: true, hasText: 'Family Parent A' })
+      await expect(runsTab).toBeVisible()
+      const familySection = runsTab.getByTestId('automation-runs-family')
       await expect(familySection).toBeVisible()
       await expect(familySection).toContainText('Family Child B')
-      await clientPage.keyboard.press('Escape')
-      await expect(runsDialog).toBeHidden()
 
       // Pausing Family Parent A offers the family dialog; opting in pauses Family Child B on Worker B also.
       await clickWorkspaceMenuItem(clientPage, parentWsId, 'Pause')

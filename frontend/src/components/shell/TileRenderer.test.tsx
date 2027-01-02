@@ -443,7 +443,7 @@ function fakeLauncher(drafts: DraftTabStore) {
 interface RenderRendererOptions {
   account?: () => { userId: string, signal: AbortSignal }
   launcher?: Launcher
-  automationOf?: Parameters<typeof createTileRenderer>[0]['workspace']['automationOf']
+  attachUtilityPane?: (key: string, slot: HTMLElement) => void
   onOpenArtifact?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifact']>
   onOpenArtifactGroup?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifactGroup']>
   onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
@@ -640,7 +640,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         } as any,
       },
       workspace: {
-        automationOf: options.automationOf,
+        ...(options.attachUtilityPane && { attachUtilityPane: options.attachUtilityPane }),
         activeWorkspace: options.activeWorkspace ?? (() => ({ id: s.workspaceId })),
         ...(options.warmWorkspaceIds
           ? { warmWorkspaceIds: options.warmWorkspaceIds }
@@ -3341,6 +3341,25 @@ describe('TileRenderer history jumps', () => {
     )
     return { shell, list }
   }
+
+  it('attaches only the visible utility tab and honors an explicit draft', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    const attachUtilityPane = vi.fn()
+    addTestTab({ type: TabType.AUTOMATION, id: 'runs', tileId, position: 'a', workerId: 'worker-1' })
+    s.selection.setActiveById(TabType.AUTOMATION, 'runs')
+    renderRenderer(s, tileId, { launcher: fakeLauncher(drafts), attachUtilityPane })
+    expect(attachUtilityPane).toHaveBeenCalledWith(tabKey({ type: TabType.AUTOMATION, id: 'runs' }), expect.any(HTMLElement))
+    expect(drafts.all()).toHaveLength(0)
+    const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId })
+    expect(screen.getByTestId('tab-launcher')).toBeInTheDocument()
+    expect(attachUtilityPane.mock.calls[0]![1].isConnected).toBe(false)
+    drafts.closeDraft(draft.id)
+    expect(attachUtilityPane).toHaveBeenCalledTimes(2)
+    expect(drafts.all()).toHaveLength(0)
+  })
 
   it('reads the changes of a hidden Side Chats tab when the tab shows again', async () => {
     const s = createSetup()
@@ -6693,26 +6712,6 @@ describe('TileRenderer warm workspace isolation', () => {
     // Evicting ws2 from warmWorkspaceIds tears down its messageContext subscription.
     setWarmIds([ws1])
     expect(renderer.messageContext('worker-1', 'a-ws2')).toBeUndefined()
-  })
-
-  it('keeps an empty Automation free of implicit drafts and honors an explicit draft', () => {
-    const s = createSetup()
-    const tileId = s.layoutStore.focusedTileId()!
-    const drafts = createDraftTabStore()
-    s.layoutStore.drafts = drafts
-    renderRenderer(s, tileId, {
-      launcher: fakeLauncher(drafts),
-      automationOf: workspaceId => ({ workspaceId, workerId: 'worker-1', automationId: 'a', name: 'Weekly review' }),
-    })
-    expect(drafts.all()).toHaveLength(0)
-    expect(screen.getByRole('heading', { name: 'Weekly review' })).toBeInTheDocument()
-    expect(screen.queryByTestId('tab-launcher')).toBeNull()
-    const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId })
-    expect(screen.getByTestId('tab-launcher')).toBeInTheDocument()
-    expect(screen.queryByTestId('automation-empty')).toBeNull()
-    drafts.closeDraft(draft.id)
-    expect(screen.getByTestId('automation-empty')).toBeInTheDocument()
-    expect(drafts.all()).toHaveLength(0)
   })
 
   it('isolates empty-tile drafts across warm workspaces for 1-tile, default-focused 2-tile, and floating tiles', () => {

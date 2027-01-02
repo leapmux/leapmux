@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { rowActive } from '~/components/common/ListWithDetails.css'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { detailsColumn, layout, listColumn, rowActive } from '~/components/common/ListWithDetails.css'
 import { notice } from '~/components/common/NoticeBox.css'
 import { age } from '~/components/common/sourceLine.css'
 import { menuSectionHeader } from '~/styles/shared.css'
@@ -16,6 +17,41 @@ export const body = style({
   minHeight: 0,
   minWidth: 0,
 })
+
+export const tab = style([body, {
+  height: '100%',
+  width: '100%',
+  padding: 'var(--space-3)',
+  overflow: 'auto',
+}])
+
+// The tab can be narrower than the viewport in a split workspace.
+const compact = `${body}[data-compact]`
+globalStyle(`${compact} ${layout}`, {
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  gridTemplateRows: 'auto minmax(0, 1fr)',
+  gap: 'var(--space-3)',
+})
+globalStyle(`${compact} ${listColumn}`, {
+  overflowY: 'visible',
+  paddingRight: 'var(--space-2)',
+})
+
+export const panel = style([body, {
+  containerType: 'inline-size',
+  gap: 'var(--space-3)',
+  overflowWrap: 'anywhere',
+}])
+
+// Keep the actions in view when the fields or the list of changes scroll.
+globalStyle(`${detailsColumn} > ${panel}`, { height: '100%' })
+globalStyle(`${detailsColumn} > ${panel} > section`, {
+  flex: 1,
+  minHeight: 0,
+  overflow: 'auto',
+  padding: 'var(--space-1)',
+})
+globalStyle(`${detailsColumn} > ${panel} > section > *`, { flexShrink: 0 })
 
 // ---- The levels ----
 
@@ -70,21 +106,24 @@ export const details = style({
 
 export const heading = style({
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
   gap: 'var(--space-2)',
   minWidth: 0,
 })
 
 export const headingText = style({
-  'flex': 1,
-  'minWidth': 0,
-  '@media': {
+  // Let the actions move to the next row before they squeeze the name and description.
+  flex: '1 1 16rem',
+  minWidth: 0,
+  selectors: {
     // The menu of the levels shows the name.
-    [narrow]: { display: 'none' },
+    [`${compact} &`]: { display: 'none' },
   },
 })
 
 export const headingName = style({
+  overflowWrap: 'anywhere',
   margin: 0,
   fontSize: 'var(--text-regular)',
   lineHeight: 'var(--leading-normal)',
@@ -96,18 +135,11 @@ export const muted = style({
   color: 'var(--muted-foreground)',
 })
 
-export const headingActions = style({
-  'display': 'flex',
-  'alignItems': 'center',
-  'gap': 'var(--space-2)',
-  'flexShrink': 0,
-  '@media': {
-    [narrow]: {
-      flex: 1,
-      justifyContent: 'space-between',
-    },
-  },
-})
+export const headingActions = style([actionsFooter, {
+  alignItems: 'center',
+  marginInlineStart: 'auto',
+  minWidth: 0,
+}])
 
 export const search = style({
   position: 'relative',
@@ -179,6 +211,7 @@ export const cardTitle = style({
  */
 export const versionHead = style([cardHead, {
   'alignItems': 'baseline',
+  'selectors': { [`${compact} &`]: { flexWrap: 'wrap' } },
   '@media': {
     [narrow]: { flexWrap: 'wrap' },
   },
@@ -269,6 +302,7 @@ export const branch = style({
 
 /** Where a version comes from. On a phone, it has the line below the name of the version. */
 export const versionSource = style([branch, {
+  'selectors': { [`${compact} &`]: { order: 1, flexBasis: '100%' } },
   '@media': {
     [narrow]: { order: 1, flexBasis: '100%' },
   },
@@ -342,7 +376,8 @@ export const textField = style([field, {
 
 export const sideBySide = style({
   'display': 'grid',
-  'gridTemplateColumns': '1fr 1fr',
+  'gridTemplateColumns': 'repeat(2, minmax(0, 1fr))',
+  '@container': { [narrow]: { gridTemplateColumns: 'minmax(0, 1fr)' } },
   'gap': 'var(--space-3)',
   '@media': {
     [narrow]: { gridTemplateColumns: '1fr' },

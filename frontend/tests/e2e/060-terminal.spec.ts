@@ -8,7 +8,7 @@ import { openPreferencesAs, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm, focusActiveTerminal, getTerminalInputLog, getTerminalRows, getTerminalText, terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { agentTabs, createAndReopenEmptyWorkspace, getBrowserPrefValue, openAppAs, openPreferencesDialog, openTerminalLauncher, openTerminalViaUI, openWorkspace, setInitialBrowserPref, setWorkingDir, sidebarLeaves, terminalTabs, visibleOnly } from './helpers/ui'
+import { agentTabs, createAndReopenEmptyWorkspace, getBrowserPrefValue, openAppAs, openPreferencesDialog, openTerminalLauncher, openTerminalViaUI, openWorkspace, preferencesView, setInitialBrowserPref, setWorkingDir, sidebarLeaves, terminalTabs, visibleOnly } from './helpers/ui'
 import { listTerminalsViaAPI, waitForTerminalExitViaAPI, waitForWorkerTabTitle } from './helpers/workerTabs'
 
 /** The notice that the Worker writes after a shell exits with code 0, through its closing bracket. */
@@ -18,7 +18,7 @@ test.describe('Terminal', () => {
   test('applies the device font size to open and new terminals and clears the override', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
     await createAndReopenEmptyWorkspace(page, 'Terminal font size')
-    const dialog = page.getByRole('dialog', { name: 'Preferences' })
+    const dialog = preferencesView(page)
     await openPreferencesDialog(page, 'terminal')
     await expect(dialog.getByTestId('scope-chip-terminal.fontSize')).toHaveText('Account default')
     await expect(dialog.locator('[data-setting-id^="terminal."]').getByRole('heading')).toHaveText([

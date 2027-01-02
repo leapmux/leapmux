@@ -15,6 +15,11 @@ const TAB_NOUNS: Record<TabType, readonly [singular: string, plural?: string]> =
   [TabType.BROWSER]: ['browser'],
   [TabType.USAGE]: ['usage tab'],
   [TabType.SIDE_CHATS]: ['side chats tab'],
+  [TabType.MEMORY]: ['memory tab'],
+  [TabType.AUTOMATION]: ['automation tab'],
+  [TabType.PREVIOUS_ATTEMPT]: ['previous attempt tab'],
+  [TabType.OVERVIEW]: ['overview tab'],
+  [TabType.SEARCH]: ['search tab'],
 }
 
 /** The tabs of a workspace in words, such as "2 agents, 1 terminal". The Hub knows nothing else about a tab. */

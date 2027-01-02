@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { openPreferencesDialog, PLATFORM_MOD, tabById } from './helpers/ui'
+import { openPreferencesDialog, PLATFORM_MOD, preferencesView, tabById } from './helpers/ui'
 
 test('removes one of two keys of a command, and Reset brings it back', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
   const { workspaceId, agentId } = authenticatedWorkspace
@@ -20,7 +20,7 @@ test('removes one of two keys of a command, and Reset brings it back', async ({ 
   const terminalTab = tabById(page, terminal.id)
   await expect(terminalTab).toBeVisible()
 
-  const dialog = page.getByRole('dialog', { name: 'Preferences' })
+  const dialog = preferencesView(page)
   const row = dialog.locator('tr[data-command="app.nextTab"]')
   const keys = row.getByTestId('keybinding-app.nextTab')
 
@@ -79,7 +79,7 @@ test('adds a second key to a command, and both keys run it', async ({ page, auth
   const terminalTab = tabById(page, terminal.id)
   await expect(terminalTab).toBeVisible()
 
-  const dialog = page.getByRole('dialog', { name: 'Preferences' })
+  const dialog = preferencesView(page)
   const row = dialog.locator('tr[data-command="app.nextTab"]')
   const keys = row.getByTestId('keybinding-app.nextTab')
 

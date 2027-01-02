@@ -252,6 +252,11 @@ const TAKES_PART_IN_CHECKOUT_CLOSE: Record<TabType, boolean> = {
   [TabType.ARTIFACTS]: false,
   [TabType.USAGE]: false,
   [TabType.SIDE_CHATS]: false,
+  [TabType.MEMORY]: false,
+  [TabType.AUTOMATION]: false,
+  [TabType.PREVIOUS_ATTEMPT]: false,
+  [TabType.OVERVIEW]: false,
+  [TabType.SEARCH]: false,
 }
 
 /** A type that this app does not know, from a newer Hub, takes part. */
@@ -320,6 +325,7 @@ export async function inspectCheckoutSet(tabs: readonly Tab[], purpose: Checkout
 }
 
 export interface CommitTabTopologyDeps {
+  closeGuard?: ((id: string) => (() => Promise<boolean>) | undefined) | undefined
   onCheckoutRemoved?: ((workerId: string, path: string) => void) | undefined
   metadata?: Pick<TabMetadataStore, 'get'> | undefined
   onTabsClosed?: ((workspaceId: string, items: readonly ClosedTabItem[], opts: { showUndoToast: boolean }) => void) | undefined
@@ -433,6 +439,11 @@ export async function commitTabTopology(
     ? structure.buildCommand(topology, [])
     : buildCloseTabsCommand(topology)
   const topologyAccount = closeState()?.userId
+  for (const { tabId } of closedRecords) {
+    const guard = deps.closeGuard?.(tabId)
+    if (guard && (!await guard() || getLayoutBridge() !== bridge || closeState()?.userId !== topologyAccount))
+      return { status: 'cancelled' as const, error: undefined }
+  }
   const closedByWorkspace = deps.onTabsClosed
     ? captureRecordableClosedTabs(topology, tabs, worktreeOf, history?.excludeTabIds, deps.metadata)
     : undefined

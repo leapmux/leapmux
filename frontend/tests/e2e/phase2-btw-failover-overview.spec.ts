@@ -217,8 +217,13 @@ failoverTest('opens Overview and the filtered Digest with the work of two worksp
       await capturePhase2(overview, 'overview-overlay-mobile')
       await page.setViewportSize(desktopViewport)
     }
-    await page.keyboard.press('Escape')
+    await overview.getByTestId('overview-open-tab').click()
     await expect(overview).toHaveCount(0)
+    const pinned = page.getByTestId('overview-tab')
+    await expect(pinned.getByRole('radio', { name: 'All Workspaces' })).toHaveAttribute('aria-checked', 'true')
+    await expect(pinned.getByText(otherWorkingTitle, { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(pinned).toBeVisible()
   }
   finally {
     await modelScript.releaseGateIfHeld(gate)
@@ -328,8 +333,13 @@ failoverTest('replaces a failed agent in its tile, and shows the earlier attempt
   await expect(firstPrompt).toBeVisible()
   await expect(history.locator('code')).toHaveText('retryInvoice()')
   await expect(history.locator('[data-chat-input]')).toHaveCount(0)
-  await page.keyboard.press('Escape')
+  await history.getByRole('button', { name: 'Open in Tab' }).click()
   await expect(history).toHaveCount(0)
+  const transcriptTab = page.locator('[data-testid="tab"][data-tab-type="previous-attempt"]:visible')
+  await expect(transcriptTab).toHaveAttribute('data-selected', 'true')
+  await expect(transcriptTab).not.toHaveAttribute('data-tab-id', source)
+  await expect(page.getByTestId('previous-attempt-transcript').getByText('Exercise the provider failure path.', { exact: false }).first()).toBeVisible()
+  await tabById(page, replacement.id).click()
 
   const queueBeforeCLI = await runCLI(cli, ['agent', 'queue', 'list', replacement.id]) as QueueSnapshot
   expect(queueBeforeCLI.paused).toBe(true)

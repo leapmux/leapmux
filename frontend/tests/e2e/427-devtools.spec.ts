@@ -29,7 +29,7 @@ import { preferenceScopeChip, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { isInsideDirectory } from './helpers/runRoot'
 import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { appMenuTrigger, expandSidebarSection, getBrowserPrefValue, gotoWorkspace, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, pickPosixShell, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
+import { appMenuTrigger, expandSidebarSection, getBrowserPrefValue, gotoWorkspace, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, pickPosixShell, preferencesView, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
 import { listTerminalsViaAPI } from './helpers/workerTabs'
 
 async function openDevtools(page: Page) {
@@ -234,7 +234,7 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     expect(await readFile(profile, 'utf8')).toBe(startup)
     await expect(row.getByRole('button', { name: 'Fix', exact: true })).toHaveCount(0)
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeHidden()
+    await expect(preferencesView(page)).toBeHidden()
     await expect(terminal).toHaveAttribute('aria-selected', 'true')
     await expect(terminalXterm(page, terminalId)).toBeVisible()
     await retryUntilPass(async () => {
@@ -418,7 +418,7 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
 
       // Close Preferences and deep-link to Worker 2 via Workers sidebar context menu.
       await page.keyboard.press('Escape')
-      await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeHidden()
+      await expect(preferencesView(page)).toBeHidden()
 
       const workersSection = sidebarSectionHeader(page, 'workers')
       await expandSidebarSection(workersSection)

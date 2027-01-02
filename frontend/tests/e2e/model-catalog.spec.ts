@@ -95,6 +95,8 @@ test.describe('model catalog', () => {
     const price = dialog.getByTestId('usage-override-alias-trigger')
     await openMenu(dialog, 'usage-override-alias')
     await page.getByTestId('usage-override-alias-filter').fill('4.6 opus')
+    // The price list loads after the form opens. Until it arrives, Enter accepts a custom name.
+    await expect(page.getByTestId('usage-override-alias-option-claude-opus-4-6')).toBeVisible()
     // Enter takes the first match, and not a model of a reseller with a similar name.
     await page.getByTestId('usage-override-alias-filter').press('Enter')
     await expect(price).toContainText('claude-opus-4-6')

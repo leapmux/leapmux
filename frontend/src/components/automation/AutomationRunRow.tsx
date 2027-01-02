@@ -286,6 +286,7 @@ function childAgentState(
 
 export interface AutomationRunRowProps {
   run: AutomationRun
+  selected?: boolean
   workerId: string
   workspaceId: string
   tabs: readonly Tab[]
@@ -397,7 +398,7 @@ export const AutomationRunRow: Component<AutomationRunRowProps> = (props) => {
   }
 
   return (
-    <div class={styles.card} data-testid={`automation-run-row-${props.run.runId}`}>
+    <div class={styles.card} aria-current={props.selected || undefined} data-testid={`automation-run-row-${props.run.runId}`}>
       <div class={styles.cardHeader}>
         <Switch fallback={<span class={styles.iconMuted}><Icon icon={CircleMinus} size="sm" /></span>}>
           <Match when={active() && props.run.waitsForUser}>

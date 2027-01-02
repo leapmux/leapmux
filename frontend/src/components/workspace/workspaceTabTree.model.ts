@@ -1,13 +1,3 @@
-/**
- * The pure model behind the sidebar's tab tree: root-anchored flat Places
- * (`Checkout`, `Directory`, `Scratch`, `Viewers`, `Pending`), nested child/subagent
- * subtrees, structured cross-context child location buttons, and the fingerprint that
- * decides when the tree rebuilds.
- *
- * Separate from `./WorkspaceTabTree.tsx` on purpose. Nothing here touches a
- * Solid component, so tests, stores, and menus read the tree's shape without
- * loading UI row components.
- */
 import type { BuildNotice } from '~/lib/buildComparison'
 import type { PathFlavor } from '~/lib/paths'
 import type { LocationSortOrder, TabSortOrder } from '~/lib/sidebarSort'
@@ -25,7 +15,17 @@ import { cmpStr } from '~/lib/sync/id'
 import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
 import { diffStatsFromRepo, hasDiffStats, repoGitView, repoKey } from '~/stores/repoGit'
 import { isSubagentTab, tabDisplayLabel, tabKey, tabTypeDisplayLabel } from '~/stores/tab.helpers'
-import { isAgentTab, isArtifactViewerTabType, isBrowserTab, isFileTab, isTerminalTab, tabScratchId } from '~/stores/tab.types'
+/**
+ * The pure model behind the sidebar's tab tree: root-anchored flat Places
+ * (`Checkout`, `Directory`, `Scratch`, `Viewers`, `Pending`), nested child/subagent
+ * subtrees, structured cross-context child location buttons, and the fingerprint that
+ * decides when the tree rebuilds.
+ *
+ * Separate from `./WorkspaceTabTree.tsx` on purpose. Nothing here touches a
+ * Solid component, so tests, stores, and menus read the tree's shape without
+ * loading UI row components.
+ */
+import { isAgentTab, isArtifactViewerTabType, isBrowserTab, isFileTab, isTerminalTab, isUtilityTabType, tabScratchId } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import {
   branchKey,
@@ -80,6 +80,7 @@ function isViewerPlaceTab(tab: Tab): boolean {
     || tab.type === TabType.ARTIFACTS
     || tab.type === TabType.USAGE
     || tab.type === TabType.SIDE_CHATS
+    || isUtilityTabType(tab.type)
 }
 
 export function isKnownViewer(tab: Tab): boolean {

@@ -1,13 +1,13 @@
 ---
 title: "Preferências"
-description: "Todas as configurações da caixa de diálogo Preferences do LeapMux: o que cada uma faz, o valor padrão e se ela vale para a conta ou para um só dispositivo."
+description: "Veja o que faz cada configuração em Preferences no LeapMux, o valor padrão e se a configuração vale para a conta ou para um só dispositivo."
 type: docs
 weight: 1
 llms_full: false
-source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
+source_blob: 6c625752dfac36549475bc8ef8923523f3009366
 ---
 
-A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
+Em **Preferences**, você encontra todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
 
 ## Abrir Preferences e encontrar uma configuração {#open-preferences-and-find-a-setting}
 
@@ -15,7 +15,9 @@ A caixa de diálogo **Preferences** contém todas as configurações pessoais do
 2. Escolha uma categoria à esquerda. Para pesquisar em todas as categorias, pressione `/` e digite uma palavra, como `font`.
 3. Mude a configuração. O LeapMux aplica a alteração imediatamente. Um formulário com um botão próprio, como **Save Profile**, espera até você clicar nesse botão.
 
-{{< screenshot src="preferences-dialog" alt="Caixa de diálogo Preferences com a caixa de pesquisa e a lista de categorias à esquerda e as configurações de Appearance à direita. Cada configuração tem um menu Account default ao lado do nome." caption="O menu ao lado de cada configuração mostra onde o valor se aplica." >}}
+{{< screenshot src="preferences-dialog" alt="Aba Preferences com a caixa de pesquisa e a lista de categorias à esquerda e as configurações de Appearance à direita. Cada configuração tem um menu Account default ao lado do nome." caption="O menu ao lado de cada configuração mostra onde o valor se aplica." >}}
+
+A aba **Preferences** pertence à janela atual. Ela continua disponível mesmo quando nenhum Worker está online. Para usar a janela inteira, clique em **Maximize Preferences**. Em seguida, clique em **Show Beside Workspace** para ver o efeito de uma configuração ao lado do seu trabalho. No celular, a aba Preferences ocupa a tela inteira.
 
 ## Usar um valor em todos os lugares ou outro valor neste dispositivo {#use-one-value-everywhere-or-another-value-on-this-device}
 
@@ -24,7 +26,7 @@ O LeapMux armazena a maioria das configurações em um de dois lugares. As tabel
 - **Conta:** O LeapMux salva o valor na sua conta. Esse valor se aplica a todos os navegadores e a todos os aplicativos para desktop em que você faz login.
 - **Este dispositivo:** O LeapMux salva o valor neste navegador ou nesta instalação do LeapMux Desktop. Nenhum outro dispositivo o vê.
 
-As duas últimas configurações em [Uso (Usage)](#usage) são diferentes. O LeapMux as armazena nas suas máquinas, embora a caixa de diálogo mostre **This device** ao lado delas.
+As duas últimas configurações em [Uso (Usage)](#usage) são diferentes. O LeapMux as armazena nas suas máquinas, embora a aba Preferences mostre **This device** ao lado delas.
 
 Você também pode dar a uma configuração da conta um valor diferente em um dispositivo:
 

@@ -3,7 +3,7 @@ title: "対応が必要なタブ"
 description: "各ワークスペースで応答を待つエージェントを探し、サイドバーで承認リクエストに応答します。変更のレビュー方法と、1台のデバイスだけでターン終了時の音をオフにする方法も説明します。"
 type: docs
 weight: 4
-source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
+source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
 ---
 
 左サイドバーの**Workspaces**の下に、応答を待っているエージェントが表示されます。今読んでいるチャットを開いたまま、ここでコマンドの実行を許可できます。
@@ -35,6 +35,8 @@ source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
 ## Overviewを開く {#open-overview}
 
 `⇧⌘M` / `Ctrl+Shift+M`を押すか、コマンドパレットで**Toggle Overview**を選択するか、ワークスペースセクションのメニューで**Overview**を選択してください。**Current Workspace**または**All Workspaces**を選ぶと、表示対象を切り替えられます。
+
+**Open in Tab**をクリックすると、Overviewを作業中の画面と並べて表示しておけます。選択した表示対象と集計期間はタブに引き継がれます。
 
 Overviewでは、対応が必要な項目、作業中のエージェント、最近のアクティビティの集計をまとめて確認できます。**Since you were away (digest)**\ で、**Last Visit**、**1h**、**24h**、**7d**のいずれかを選んでください。集計には、オンラインのWorkerで完了したターン、To-do、オートメーションの実行、記録済みの使用量が含まれます。
 

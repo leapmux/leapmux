@@ -5,10 +5,10 @@ type: docs
 weight: 6
 sidebar:
   open: false
-source_blob: f251f6e0d43c8913334d753886dcdf99fe7b7e60
+source_blob: 791ca01cdadf24cdf8c56bc1185db0b899561770
 ---
 
-Estas páginas mostram onde fica cada opção. Para abrir a caixa de diálogo **Preferences** de qualquer lugar do LeapMux, pressione `⌘,` / `Ctrl+,`.
+Estas páginas mostram onde fica cada opção. Para abrir **Preferences** de qualquer lugar do LeapMux, pressione `⌘,` / `Ctrl+,`.
 
 {{< cards >}}
   {{< card link="/docs/preferences/settings/" title="Preferências" icon="cog" subtitle="Todas as configurações com os valores padrão: temas, fontes, sons, o ícone da bandeja e terminais." >}}

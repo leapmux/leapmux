@@ -359,10 +359,8 @@ func TestResolve_TabIDWithoutTypeIsAllowed(t *testing.T) {
 	assert.Equal(t, "worker-A", got.WorkerID)
 }
 
-// Every tab kind round-trips between its wire token and its enum value. FILE
-// has been in the enum all along and IMAGE joined it, and neither was
-// stated once -- so this pins the round trip for every kind.
 func TestTabTypeWireNameRoundTripsEveryKind(t *testing.T) {
+	t.Parallel()
 	kinds := []struct {
 		enum leapmuxv1.TabType
 		wire string
@@ -374,7 +372,14 @@ func TestTabTypeWireNameRoundTripsEveryKind(t *testing.T) {
 		{leapmuxv1.TabType_TAB_TYPE_ARTIFACT, "artifact"},
 		{leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, "artifacts"},
 		{leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, "artifact-group"},
+		{leapmuxv1.TabType_TAB_TYPE_BROWSER, "browser"},
+		{leapmuxv1.TabType_TAB_TYPE_USAGE, "usage"},
 		{leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS, "side-chats"},
+		{leapmuxv1.TabType_TAB_TYPE_MEMORY, "memory"},
+		{leapmuxv1.TabType_TAB_TYPE_AUTOMATION, "automation"},
+		{leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT, "previous-attempt"},
+		{leapmuxv1.TabType_TAB_TYPE_OVERVIEW, "overview"},
+		{leapmuxv1.TabType_TAB_TYPE_SEARCH, "search"},
 	}
 	for _, k := range kinds {
 		assert.Equal(t, k.wire, resolve.TabTypeWireName(k.enum))

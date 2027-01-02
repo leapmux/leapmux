@@ -5,10 +5,10 @@ type: docs
 weight: 6
 sidebar:
   open: false
-source_blob: f251f6e0d43c8913334d753886dcdf99fe7b7e60
+source_blob: 791ca01cdadf24cdf8c56bc1185db0b899561770
 ---
 
-このセクションのページでは、各設定がどこにあるかを説明します。LeapMuxのどこからでも、`⌘,` / `Ctrl+,`を押すと、**Preferences**ダイアログが開きます。
+このセクションのページでは、各設定がどこにあるかを説明します。LeapMuxのどこからでも、`⌘,` / `Ctrl+,`を押すと、**Preferences**が開きます。
 
 {{< cards >}}
   {{< card link="/docs/preferences/settings/" title="環境設定" icon="cog" subtitle="テーマ、フォント、サウンド、トレイアイコン、ターミナルなど、すべての設定とデフォルト値の一覧です。" >}}

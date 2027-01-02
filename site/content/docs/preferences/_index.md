@@ -7,7 +7,7 @@ sidebar:
   open: false
 ---
 
-These pages show where each switch is. To open the **Preferences** dialog from anywhere in LeapMux, press `⌘,` / `Ctrl+,`.
+These pages show where each switch is. To open **Preferences** from anywhere in LeapMux, press `⌘,` / `Ctrl+,`.
 
 {{< cards >}}
   {{< card link="/docs/preferences/settings/" title="Preferences" icon="cog" subtitle="Every setting with its default: themes, fonts, sounds, the tray icon, and terminals." >}}

@@ -23,6 +23,11 @@ enum TabType {
   TAB_TYPE_ARTIFACT_GROUP = 9;
   // The saved side chats of each online Worker.
   TAB_TYPE_SIDE_CHATS = 10;
+  TAB_TYPE_MEMORY = 11;
+  TAB_TYPE_AUTOMATION = 12;
+  TAB_TYPE_PREVIOUS_ATTEMPT = 13;
+  TAB_TYPE_OVERVIEW = 14;
+  TAB_TYPE_SEARCH = 15;
 }
 
 // WorkspaceArchiveState identifies whether a workspace accepts mutations and

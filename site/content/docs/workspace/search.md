@@ -23,6 +23,10 @@ You can also open **Global Search** in two other ways:
 - Use `↑` and `↓` to move through results and inspect the preview pane.
 - Press `Enter` to open the selected hit. Press `⌘Enter` / `Ctrl+Enter` or click **Dock Search** to move the results into a docked panel beside your tiles.
 
+### Compare searches
+
+Click **Open in Tab** in Global Search or in the docked panel to copy the query and its filters to a Search tab. Repeat with another query and put the tabs in separate tiles. Each tab keeps its own results and selection. Reloading the window clears the queries and results.
+
 ### Dock Search beside your tiles
 
 The docked **Search** panel stays local to the current window and does not change the layout on your other devices.

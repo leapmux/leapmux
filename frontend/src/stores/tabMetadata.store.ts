@@ -1,5 +1,9 @@
 import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode, TabAttentionEvent, TabAttentionKind, UsageViewMode } from './tab.types'
 import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
+import type { AutomationView } from '~/components/automation/automationShell'
+import type { MemoryTarget } from '~/components/memory/memoryShell'
+import type { SearchPreviousAttemptTarget } from '~/components/shell/createSearchController'
+import type { OverviewSelection } from '~/components/shell/OverviewOverlay'
 import type { AgentActivityState, AgentGoalSnapshot, AgentStartupPrompt, AvailableOptionGroup, BackgroundTaskStatus, PermissionPreset, PermissionPresetKind, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -9,6 +13,7 @@ import type { StorageAccount } from '~/lib/browserStorage'
 import type { LayoutState, LayoutTab } from '~/lib/layout'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { TabPayloadView } from '~/lib/tabPayload'
+import type { SearchSeed } from '~/stores/search.store'
 import { equals, isMessage } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, createSignal, getOwner, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
@@ -342,6 +347,14 @@ export interface ArtifactGroupLeafTarget {
  * for why that laxity is deliberate rather than an oversight.
  */
 export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta & UsageMeta & SideChatsMeta & {
+  automationId?: string | undefined
+  attemptAgentId?: string | undefined
+  /** Window-local navigation. The Worker payload contains only the identity. */
+  automationTarget?: { view: AutomationView, nonce: number }
+  memoryTarget?: MemoryTarget
+  attemptTarget?: SearchPreviousAttemptTarget
+  overviewTarget?: OverviewSelection
+  searchSeed?: SearchSeed
   artifactAddress?: ArtifactAddress | undefined
   artifactGroupAddress?: ArtifactGroupAddress | undefined
   /**
@@ -394,9 +407,15 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
         shared.artifactOriginAgentId = payload.details.originAgentId
       }
       return shared
-    case 'artifactLibrary':
-      assignDefined(shared, 'workingDir', payload.workingDir || undefined)
+    case 'automation':
+      return { ...shared, automationId: payload.automationId }
+    case 'previousAttempt':
+      return { ...shared, attemptAgentId: payload.agentId }
+    case 'memory':
+    case 'overview':
+    case 'search':
       return shared
+    case 'artifactLibrary':
     case 'usage':
     case 'sideChats':
       assignDefined(shared, 'workingDir', payload.workingDir || undefined)

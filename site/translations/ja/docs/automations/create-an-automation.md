@@ -3,7 +3,7 @@ title: "オートメーションを作成する"
 description: "LeapMuxでオートメーションを作成します。スケジュールやチェック、ランダムな遅延、Only if条件、QuietとTell Meの設定、CLIからの実行方法を説明します。"
 type: docs
 weight: 1
-source_blob: d46cdcc302ff900943316ec157f3b732152a098c
+source_blob: 16afe5adc70b241e1e25b7e69a05563f6314f48d
 ---
 
 オートメーションを作成すると、スケジュール、チェックの結果、Webhookに応じて、エージェントを起動したり、ターミナルでコマンドを実行したりできます。手動でも実行できます。
@@ -29,13 +29,13 @@ source_blob: d46cdcc302ff900943316ec157f3b732152a098c
    - ロールは、自分のアカウント、またはリポジトリの`.leapmux/conf/roles.yaml`から選べます。各実行では、新しく作成されるworktreeではなく、オートメーションの作業フォルダーから`.leapmux/conf/roles.yaml`を読み取ります。
 5. タスクを指定します。
    - **Agent**の場合は、ロール、エージェント、権限を選択します。指示はMarkdownで記述します。指示の先頭にスラッシュコマンドを書いても、コマンドとしては実行されません。
-   - **Terminal**の場合は、シェルを選んでコマンドを入力します。Workerはユーザーのアカウントでコマンドを直接実行します。シェルには保存したコマンドだけが渡され、チェックの出力やWebhookのテキストは渡されません。
+   - **Terminal**の場合は、シェルを選択してコマンドを入力します。WorkerはユーザーのOSアカウントでコマンドを直接実行します。シェルには保存したコマンドが渡されます。チェックの出力やWebhookのテキストは渡されません。
 6. **Run Options**の横にある**Change…**\ をクリックし、条件、制限時間、通知を設定します。
 7. **Create Automation**をクリックします。
 
-{{< screenshot src="automation-form" alt="オートメーションダイアログ。上部にNameとStarts onのイベント、下部にマシン、フォルダー、Scratch、Gitモード、Branch prefix、Base branch、指示を含むEach run startsが表示された画面" caption="オートメーションのフォームです。上部にNameとStarts onのイベント、下部にEach run startsがあります。" >}}
+{{< screenshot src="automation-form" alt="オートメーションのフォーム。上部にNameとStarts onのイベント、下部にマシン、フォルダー、Scratch、Gitモード、Branch prefix、Base branch、指示を含むEach run startsが表示された画面" caption="オートメーションのフォームです。上部にNameとStarts onのイベント、下部にEach run startsがあります。" >}}
 
-オートメーションを後から編集するには、サイドバーにあるそのワークスペースの\ **`⋯`**\ メニューを開き、**Edit…**\ を選択してください。イベントを待たずに今すぐ実行を始めるには、同じメニューで**Run Now**を選択してください。エージェントにメッセージを追加するには、**Run Now with Text…**\ を選択してください。
+オートメーションを後から編集するには、サイドバーにあるそのワークスペースの\ **`⋯`**\ メニューを開き、**Edit…**\ を選択してください。オートメーションのタブで**Configuration**が開きます。イベントを待たずに今すぐ実行を始めるには、同じメニューで**Run Now**を選択してください。エージェントを起動する場合は、**Run Now with Text…**\ でメッセージを追加できます。
 
 ## スケジュール、チェック、条件を組み合わせる {#combine-schedules-checks-and-conditions}
 
@@ -69,7 +69,7 @@ Webhookイベントは、外部のスクリプト、CIジョブ、またはサ�
 | **Doorbell** | `automation:fire` | 空だけ | `503`を返す |
 | **Sealed Mailbox** | `automation:deposit` | エンドツーエンドで暗号化されたペイロード | Hub上で最大24時間キューに保持 |
 
-{{< screenshot src="automation-webhook" alt="オートメーションダイアログ。DoorbellモードとSealed MailboxモードのWebhookイベント、エンドポイントURL、署名シークレットの操作、レート制限を表示した画面" caption="Starts onの中で、DoorbellまたはSealed MailboxのWebhookイベントを設定します。" >}}
+{{< screenshot src="automation-webhook" alt="オートメーションのフォーム。DoorbellモードとSealed MailboxモードのWebhookイベント、エンドポイントURL、署名シークレットの操作、レート制限を表示した画面" caption="Starts onの中で、DoorbellまたはSealed MailboxのWebhookイベントを設定します。" >}}
 
 - **Doorbell:** オンラインのWorkerを起こすための空の通知を送ります。`gh`や`git fetch`の実行など、オートメーション自身が最新の状態を読み取る場合に使ってください。
 - **Sealed Mailbox:** リクエストのボディとヘッダーをWorkerの公開鍵で暗号化してからHubに送ります。そのため、Hubには暗号文だけが保存され、Workerがオフラインの間はイベントがキューに保持されます。各Workerのメールボックスは、未処理のイベントを最大256件、または最大16 MiB保持できます。

@@ -14,6 +14,7 @@ import { SearchExperience } from './SearchExperience'
 export interface DockedSearchPanelProps {
   readonly store?: SearchStore | undefined
   readonly workers?: readonly SearchWorkerOption[] | undefined
+  readonly onOpenTab?: (() => void) | undefined
   readonly onOpenHit: (hit: SearchHit) => void
 }
 
@@ -88,6 +89,7 @@ export function DockedSearchPanel(props: DockedSearchPanelProps) {
           </div>
           <div class={styles.dockedDivider} />
           <SearchExperience
+            onOpenTab={props.onOpenTab}
             mode="docked"
             store={store()}
             workers={props.workers}

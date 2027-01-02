@@ -929,11 +929,11 @@ async function capturePreferences(page: Page, theme: 'light' | 'dark', recorded:
   await waitForTheme(page, theme)
   await page.getByTestId('app-menu-trigger').first().click()
   await page.getByRole('menuitem', { name: 'Preferences' }).click()
-  const prefsDialog = page.getByRole('dialog', { name: 'Preferences' })
+  const prefsDialog = page.getByTestId('preferences-tab').or(page.getByTestId('preferences-dialog'))
   await prefsDialog.waitFor({ state: 'visible', timeout: 10_000 })
-  const prefsClip = padClip(await requireBox(prefsDialog, 'preferences dialog'), 40, 32)
+  const prefsClip = await requireBox(prefsDialog, 'Preferences tab')
 
-  // 12a. Appearance (default overview of Preferences dialog).
+  // 12a. Appearance.
   await prefsDialog.getByTestId('preferences-nav-appearance').click()
   await prefsDialog.locator('[data-setting-id="appearance.theme"]').waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(200)

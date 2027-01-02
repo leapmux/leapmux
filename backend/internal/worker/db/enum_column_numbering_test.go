@@ -1049,8 +1049,8 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	require.True(t, found)
 	assert.Contains(t, declaration, "CHECK (state BETWEEN 1 AND 6)")
 	assert.Equal(t, int32(6), lastDeclaredOrdinal(t, leapmuxv1.TabCreationState_name))
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 10)")
-	assert.Equal(t, int32(10), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 15)")
+	assert.Equal(t, int32(15), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
 	assert.Contains(t, declaration, "CHECK (cancel_action BETWEEN 1 AND 2)")
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
 	assert.Contains(t, declaration, "CHECK (cancel_mode BETWEEN 1 AND 4)")
@@ -1147,6 +1147,11 @@ func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
 		int64(leapmuxv1.TabType_TAB_TYPE_USAGE),
 		int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP),
 		int64(leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS),
+		int64(leapmuxv1.TabType_TAB_TYPE_MEMORY),
+		int64(leapmuxv1.TabType_TAB_TYPE_AUTOMATION),
+		int64(leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT),
+		int64(leapmuxv1.TabType_TAB_TYPE_OVERVIEW),
+		int64(leapmuxv1.TabType_TAB_TYPE_SEARCH),
 	}, kinds)
 
 	data, err := os.ReadFile(workerMigration)
@@ -1155,7 +1160,7 @@ func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
 	require.True(t, found)
 	declaration, _, found := strings.Cut(suffix, "\n);")
 	require.True(t, found)
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 3 AND 10)")
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 3 AND 15)")
 
 	store := integerEnumStore(t)
 	var admitted []int64
@@ -1290,44 +1295,16 @@ func TestTabLocationsPayloadFilterMatchesProtoOrdinals(t *testing.T) {
 	assert.Contains(t, string(content), expected)
 
 	store := integerEnumStore(t)
-	_, err = store.ExecContext(t.Context(),
-		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'img-tab', ?, '/repo', X'')",
-		leapmuxv1.TabType_TAB_TYPE_IMAGE)
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(),
-		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'art-tab', ?, '/repo', X'')",
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(),
-		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'lib-tab', ?, '/repo', X'')",
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS)
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(),
-		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'browser-tab', ?, '/repo', X'')",
-		leapmuxv1.TabType_TAB_TYPE_BROWSER)
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(),
-		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'usage-tab', ?, '/repo', X'')",
-		leapmuxv1.TabType_TAB_TYPE_USAGE)
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(),
-		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'group-tab', ?, '/repo', X'')",
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP)
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(),
-		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'side-chats-tab', ?, '/repo', X'')",
-		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS)
-	require.NoError(t, err)
-
-	var nonGitCount int
-	require.NoError(t, store.QueryRowContext(t.Context(),
-		"SELECT COUNT(*) FROM tab_locations WHERE tab_id IN ('img-tab', 'art-tab', 'lib-tab', 'usage-tab', 'group-tab', 'side-chats-tab')").Scan(&nonGitCount))
-	assert.Equal(t, 0, nonGitCount)
-
-	var browserCount int
-	require.NoError(t, store.QueryRowContext(t.Context(),
-		"SELECT COUNT(*) FROM tab_locations WHERE tab_id = 'browser-tab'").Scan(&browserCount))
-	assert.Equal(t, 1, browserCount)
+	for kind := leapmuxv1.TabType_TAB_TYPE_FILE; kind <= leapmuxv1.TabType_TAB_TYPE_SEARCH; kind++ {
+		_, err := store.ExecContext(t.Context(),
+			"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', ?, ?, '/repo', X'')",
+			kind.String(), kind)
+		require.NoError(t, err)
+		var visible bool
+		require.NoError(t, store.QueryRowContext(t.Context(),
+			"SELECT EXISTS(SELECT 1 FROM tab_locations WHERE tab_id = ?)", kind.String()).Scan(&visible))
+		assert.Equal(t, kind == leapmuxv1.TabType_TAB_TYPE_FILE || kind == leapmuxv1.TabType_TAB_TYPE_BROWSER, visible, kind)
+	}
 }
 
 func TestReviewDraftCommentsSchemaConstraints(t *testing.T) {

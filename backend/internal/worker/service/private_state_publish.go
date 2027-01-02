@@ -14,7 +14,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -814,6 +813,8 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 			callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) ||
+			caller.Allows(leapmuxv1.Scope_SCOPE_MEMORY_READ) ||
+			caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ)
@@ -823,6 +824,8 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 			caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_TERMINAL_READ) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) ||
+			caller.Allows(leapmuxv1.Scope_SCOPE_MEMORY_READ) ||
+			caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ)
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES:
@@ -830,6 +833,8 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 			caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_TERMINAL_WRITE) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) ||
+			caller.Allows(leapmuxv1.Scope_SCOPE_MEMORY_READ) ||
+			caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) ||
 			caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE)
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_TUNNELS:
@@ -928,13 +933,14 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 		return privateDomainAllowed(caller, notificationChannelsDomain)
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRevoked:
 		tabType := v.TabPayloadRevoked.GetTabType()
-		if tabcreation.IsArtifactViewerTabType(tabType) {
-			return callerReadsTabType(caller, tabType)
+		// An image is readable with agent:read but closable with file:read.
+		// A revocation without a kind carries only a missing tab ID.
+		if tabType == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED || tabType == leapmuxv1.TabType_TAB_TYPE_IMAGE {
+			if caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) {
+				return true
+			}
 		}
-		if tabType == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
-			return caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ)
-		}
-		return callerReadsTabType(caller, tabType) || caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ)
+		return callerReadsTabType(caller, tabType)
 	case *leapmuxv1.WorkerStateUpdate_TabStatusChanged:
 		return callerReadsTabView(caller, v.TabStatusChanged.GetTabType())
 	case *leapmuxv1.WorkerStateUpdate_TabTunnelsChanged:

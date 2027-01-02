@@ -615,8 +615,8 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 		sendCreationError(sender, &creationAbortedError{message: "the Hub no longer hosts this tab on this Worker"})
 		return
 	}
-	switch op.publication.GetTabType() {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+	switch kind := op.publication.GetTabType(); {
+	case kind == leapmuxv1.TabType_TAB_TYPE_AGENT:
 		row, err := svc.Queries.GetAgentByID(op.coordinator.ctx, op.key().tabID)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && row.ClosedAt.Valid {
 			sendCreationError(sender, &creationAbortedError{message: "the created agent was closed"})
@@ -627,7 +627,7 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 			return
 		}
 		sendProtoResponse(sender, &leapmuxv1.OpenAgentResponse{Agent: svc.agentToProto(&row, svc.agentLivenessOf(&row), nil), Publication: result.GetPublished()})
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+	case kind == leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		row, err := svc.Queries.GetTerminal(op.coordinator.ctx, op.key().tabID)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && row.ClosedAt.Valid {
 			sendCreationError(sender, &creationAbortedError{message: "the created terminal was closed"})
@@ -641,7 +641,7 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 			TerminalId: row.ID, Title: row.Title, Publication: result.GetPublished(),
 			ScratchId: row.ScratchID, WorkingDir: row.WorkingDir,
 		})
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+	case isPayloadTabType(kind):
 		if _, err := svc.TabPayloads.Get(op.coordinator.ctx, op.key().owner, op.key().tabID); err != nil {
 			if errors.Is(err, ErrTabPayloadNotFound) {
 				sendCreationError(sender, &creationAbortedError{message: "the created payload was closed"})

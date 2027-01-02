@@ -180,32 +180,32 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 	// These are the same resource permissions checked by the dispatcher. Recovery
 	// bypasses transport decoding, so it must check them before entering a handler.
 	var request proto.Message
-	switch leapmuxv1.TabType(row.TabType) {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+	switch kind := leapmuxv1.TabType(row.TabType); {
+	case kind == leapmuxv1.TabType_TAB_TYPE_AGENT:
 		if !caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE) {
 			return errors.New("pending agent creation has no creation grant")
 		}
 		request = &leapmuxv1.OpenAgentRequest{}
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+	case kind == leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		if !caller.Allows(leapmuxv1.Scope_SCOPE_TERMINAL_WRITE) {
 			return errors.New("pending terminal creation has no creation grant")
 		}
 		request = &leapmuxv1.OpenTerminalRequest{}
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
-		if !callerReadsTabType(caller, leapmuxv1.TabType(row.TabType)) {
-			return errors.New("pending payload creation has no creation grant")
-		}
-		request = &leapmuxv1.RegisterTabPayloadRequest{}
-	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
+	case kind == leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		if !callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_BROWSER) || !caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE) {
 			return errors.New("pending browser creation has no creation grant")
 		}
 		request = &leapmuxv1.RegisterTabPayloadRequest{}
-	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP:
+	case tabcreation.IsArtifactViewerTabType(kind):
 		if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) ||
 			!caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) ||
 			!caller.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE) {
 			return errors.New("pending artifact creation has no creation grant")
+		}
+		request = &leapmuxv1.RegisterTabPayloadRequest{}
+	case isPayloadTabType(kind):
+		if !callerReadsTabType(caller, kind) {
+			return errors.New("pending payload creation has no creation grant")
 		}
 		request = &leapmuxv1.RegisterTabPayloadRequest{}
 	default:

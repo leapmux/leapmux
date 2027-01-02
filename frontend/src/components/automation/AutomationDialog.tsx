@@ -32,7 +32,7 @@ import { TIDY_RIGHTS_SENTENCES } from './automationContent'
 import { AutomationEvents } from './AutomationEvents'
 import { changesText, draftOf, missingText, newDraft, runOptionsText } from './automationForm'
 import { AutomationLaunchFields } from './AutomationLaunchFields'
-import { AutomationOptionsDialog } from './AutomationOptionsDialog'
+import { AutomationOptionsDialog, RunOptionFields } from './AutomationOptionsDialog'
 import { firstFault } from './faultFocus'
 import { onSaveKey } from './saveKey'
 import { useAutomationForm } from './useAutomationForm'
@@ -91,7 +91,19 @@ export interface AutomationPreview {
   signal: AbortSignal
 }
 
+export interface ConfigurationTab {
+  visible: boolean
+  unavailable: string | undefined
+  handleRef: (handle: ConfigurationHandle | undefined) => void
+}
+
+export interface ConfigurationHandle {
+  isChanged: () => boolean
+  saving: () => boolean
+}
+
 export interface AutomationDialogProps {
+  tab?: ConfigurationTab | undefined
   edited?: EditedAutomation | undefined
   /** Where a new Automation starts: a folder, or complete values that somebody prepared. */
   start?: { workerId?: string, workingDir?: string, spec?: AutomationSpec } | undefined
@@ -152,14 +164,14 @@ const Form: Component<FormProps> = (props) => {
   const id = createUniqueId()
   // oxlint-disable-next-line solid/reactivity -- Another version opens another form.
   const { revision, ...options } = props.open
-  const form = useAutomationForm(options)
+  let section!: HTMLElement
+  const form = useAutomationForm(options, () => !props.tab || (props.tab.visible && section.contains(document.activeElement)))
   const [launcher, setLauncher] = createSignal<{ missing: () => string | undefined, sync: () => void }>()
   const [optionsOpen, setOptionsOpen] = createSignal(false)
   const [problem, setProblem] = createSignal<string>()
   const [tidyStatus, setTidyStatus] = createSignal<GetMemoryTidyStatusResponse>()
   const single = form.state.events.length === 1 ? form.state.events[0]!.key : undefined
   const [openEvents, setOpenEvents] = createSignal<ReadonlySet<string>>(new Set(single === undefined ? [] : [single]))
-  let section!: HTMLElement
   let isAlive = true
   onCleanup(() => {
     isAlive = false
@@ -216,7 +228,7 @@ const Form: Component<FormProps> = (props) => {
   }
   const hasCheck = createMemo(() => form.state.events.some(({ kind }) => kind === 'check'))
   // One list for all commands of the form. The options show the shell of a condition at once.
-  const shells = useAvailableShells(workerId, () => form.state.runType === 'terminal' || hasCheck() || form.state.condition.command !== '' || optionsOpen())
+  const shells = useAvailableShells(workerId, () => !!props.tab || form.state.runType === 'terminal' || hasCheck() || form.state.condition.command !== '' || optionsOpen())
   const test = (command: AutomationTest['request']['command'], signal: AbortSignal) =>
     props.onTest({ workerId: workerId(), request: { command: command!, launch: form.spec().launch! }, signal })
 
@@ -238,6 +250,8 @@ const Form: Component<FormProps> = (props) => {
       setOpenEvents(new Set(wrong.map(({ key }) => key)))
     // The fields are on again after this step.
     queueMicrotask(() => {
+      if (!isAlive || untrack(() => props.tab && !props.tab.visible))
+        return
       const first = firstFault(section)
       first?.scrollIntoView({ block: 'center' })
       // The dialog above this one takes the focus to the field.
@@ -352,21 +366,38 @@ const Form: Component<FormProps> = (props) => {
             stateRef={setLauncher}
             tidyNotice={tidyNotice}
           />
-          <div class={styles.runOptions}>
-            <Show when={condition()}>
-              {command => (
-                <div class={styles.conditionLine} data-testid="automation-condition">
-                  <span class={styles.conditionLabel}>Only if</span>
-                  <ClippedText text={command().whole} class={styles.conditionCommand} showWhen="always">{command().start}</ClippedText>
+          <Show
+            when={props.tab}
+            fallback={(
+              <div class={styles.runOptions}>
+                <Show when={condition()}>
+                  {command => (
+                    <div class={styles.conditionLine} data-testid="automation-condition">
+                      <span class={styles.conditionLabel}>Only if</span>
+                      <ClippedText text={command().whole} class={styles.conditionCommand} showWhen="always">{command().start}</ClippedText>
+                    </div>
+                  )}
+                </Show>
+                <div class={styles.runOptionsLine}>
+                  <span class={styles.note} data-testid="automation-run-options">{runOptionsText(form.state)}</span>
+                  <button type="button" class="outline small" onClick={() => setOptionsOpen(true)}>Change…</button>
                 </div>
-              )}
-            </Show>
-            <div class={styles.runOptionsLine}>
-              <span class={styles.note} data-testid="automation-run-options">{runOptionsText(form.state)}</span>
-              <button type="button" class="outline small" onClick={() => setOptionsOpen(true)}>Change…</button>
+                <For each={optionFaults()}>{text => <div role="alert" tabIndex={-1} data-fault="run-options" class={errorText}>{text}</div>}</For>
+              </div>
+            )}
+          >
+            <div class={styles.runOptions} role="group" aria-label="Run Options">
+              <div class={textLabel}>Options for each run</div>
+              <RunOptionFields
+                options={form.state}
+                shells={shells}
+                faultAt={form.faultAt}
+                place={place()}
+                onTest={(value, signal) => test({ case: 'onlyIf', value }, signal)}
+                onChange={form.edit}
+              />
             </div>
-            <For each={optionFaults()}>{text => <div role="alert" tabIndex={-1} data-fault="run-options" class={errorText}>{text}</div>}</For>
-          </div>
+          </Show>
         </fieldset>
       </section>
       <Show when={props.conflict}>
@@ -451,17 +482,20 @@ export const AutomationDialog: Component<AutomationDialogProps> = (props) => {
       setOpen(firstForm())
   })
 
-  const guard = createDiscardGuard({ isChanged: () => conflict() !== undefined || (handle()?.isChanged() ?? false) })
+  const isChanged = () => conflict() !== undefined || (handle()?.isChanged() ?? false)
+  useActionRef(() => props.tab?.handleRef, { isChanged, saving })
+  const guard = createDiscardGuard({ isChanged })
   const close = () => guard.leave(props.onClose)
   const machineOf = (workerId: string) => props.machines.find(({ id }) => id === workerId)
-  /** The machine that has the Automation, while it is offline. */
-  const offline = () => {
+  const unavailable = () => {
     const machine = props.edited && machineOf(props.edited.workerId)
-    return machine?.online === false ? machine : undefined
+    if (machine?.online === false)
+      return `${machine.name} is offline. You can change this Automation when it is back.`
+    return props.tab?.unavailable
   }
   const offlineNotice = () => (
-    <Show when={offline()}>
-      {machine => <NoticeBox warning class={styles.topNotice}>{`${machine().name} is offline. You can change this Automation when it is back.`}</NoticeBox>}
+    <Show when={unavailable()}>
+      {text => <NoticeBox warning class={styles.topNotice}>{text()}</NoticeBox>}
     </Show>
   )
   const failure = () => {
@@ -469,22 +503,15 @@ export const AutomationDialog: Component<AutomationDialogProps> = (props) => {
     return stored?.kind === 'failed' ? stored : undefined
   }
 
-  return (
-    <Dialog
-      title={props.edited ? `Edit ${props.edited.name}` : 'New Automation'}
-      huge={conflict() === undefined && open() !== undefined}
-      class={conflict() || !open() ? styles.smallDialog : styles.dialog}
-      busy={saving()}
-      onClose={close}
-      data-testid="automation-dialog"
-    >
+  const content = () => (
+    <>
       <Show
         when={open()}
         keyed
         fallback={(
           <>
             <section>
-              <Show when={!offline()} fallback={offlineNotice()}>
+              <Show when={!unavailable()} fallback={offlineNotice()}>
                 <Show
                   when={failure()}
                   fallback={(
@@ -516,7 +543,7 @@ export const AutomationDialog: Component<AutomationDialogProps> = (props) => {
             onSaving={setSaving}
             conflict={conflict()}
             onConflict={setConflict}
-            isOffline={offline() !== undefined}
+            isOffline={unavailable() !== undefined}
             offlineNotice={offlineNotice}
             machineOf={machineOf}
             onCancel={close}
@@ -525,6 +552,26 @@ export const AutomationDialog: Component<AutomationDialogProps> = (props) => {
         )}
       </Show>
       <DiscardDialog guard={guard} what="Changes" />
-    </Dialog>
+    </>
+  )
+
+  return (
+    <Show
+      when={props.tab}
+      fallback={(
+        <Dialog
+          title={props.edited ? `Edit ${props.edited.name}` : 'New Automation'}
+          huge={conflict() === undefined && open() !== undefined}
+          class={conflict() || !open() ? styles.smallDialog : styles.dialog}
+          busy={saving()}
+          onClose={close}
+          data-testid="automation-dialog"
+        >
+          {content()}
+        </Dialog>
+      )}
+    >
+      {content()}
+    </Show>
   )
 }

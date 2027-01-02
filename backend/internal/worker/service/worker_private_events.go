@@ -420,7 +420,12 @@ func tabIdentEntityIDs(tabType leapmuxv1.TabType, tabID string) (agentID, termin
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 		leapmuxv1.TabType_TAB_TYPE_BROWSER,
 		leapmuxv1.TabType_TAB_TYPE_USAGE,
-		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS,
+		leapmuxv1.TabType_TAB_TYPE_MEMORY,
+		leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
+		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
+		leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
+		leapmuxv1.TabType_TAB_TYPE_SEARCH:
 	}
 	return "", ""
 }

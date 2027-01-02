@@ -6,7 +6,7 @@
  */
 
 import type { AutomationRef } from './automationShell'
-import type { AutomationFault, AutomationRun, AutomationRunFolder } from '~/generated/proto/leapmux/v1/automation_pb'
+import type { AutomationFault, AutomationRun, AutomationRunFolder, AutomationSpec } from '~/generated/proto/leapmux/v1/automation_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { KnownAutomation } from '~/stores/automations.store'
 import { clone } from '@bufbuild/protobuf'
@@ -74,13 +74,10 @@ export interface AutomationRunsContext {
   ownWorktree: boolean
 }
 
-/** Look which runs work and whether each run owns a new worktree. It throws. */
-export async function readRunsContext({ workerId, automationId }: AutomationRef, signal?: AbortSignal): Promise<AutomationRunsContext> {
-  const options = signal && { signal }
-  const [{ runs }, { spec }] = await Promise.all([
-    workerAutomation.listAutomationRuns(workerId, { automationId, pageSize: 200 }, options),
-    readAutomation(workerId, automationId, signal),
-  ])
+export const MAX_RUN_PAGE_SIZE = 200
+
+/** Use the same run list for the rows and the availability of a manual start. */
+export function runsContext(runs: readonly AutomationRun[], spec: AutomationSpec): AutomationRunsContext {
   const working = runs.filter(isWorking)
   const ownWorktree = spec.launch?.gitSetup?.mode.case === 'createWorktree'
   const sharesFolder = !spec.launch?.scratch && !ownWorktree
@@ -94,8 +91,13 @@ export async function readRunsContext({ workerId, automationId }: AutomationRef,
 }
 
 /** Look which runs work. A level only counts them, so this reads the list and the folder. It throws. */
-export async function readRunsInTheWay(ref: AutomationRef, signal?: AbortSignal): Promise<RunsInTheWay> {
-  return (await readRunsContext(ref, signal)).inTheWay
+export async function readRunsInTheWay({ workerId, automationId }: AutomationRef, signal?: AbortSignal): Promise<RunsInTheWay> {
+  const options = signal && { signal }
+  const [{ runs }, { spec }] = await Promise.all([
+    workerAutomation.listAutomationRuns(workerId, { automationId, pageSize: MAX_RUN_PAGE_SIZE }, options),
+    readAutomation(workerId, automationId, signal),
+  ])
+  return runsContext(runs, spec).inTheWay
 }
 
 /** Why **Run Now** is off, or `undefined`. */

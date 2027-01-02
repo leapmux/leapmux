@@ -1,13 +1,13 @@
 ---
 title: "Einstellungen"
-description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirkt, ihr Standardwert und ob sie für Ihr Konto oder nur auf einem Gerät gilt."
+description: "Erfahren Sie, was jede Einstellung unter Preferences in LeapMux bewirkt, welchen Standardwert sie hat und ob sie für Ihr Konto oder nur auf einem Gerät gilt."
 type: docs
 weight: 1
 llms_full: false
-source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
+source_blob: 6c625752dfac36549475bc8ef8923523f3009366
 ---
 
-Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
+Unter **Preferences** finden Sie alle persönlichen Einstellungen von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
 
 ## Preferences öffnen und eine Einstellung finden {#open-preferences-and-find-a-setting}
 
@@ -15,7 +15,9 @@ Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. D
 2. Wählen Sie links eine Kategorie aus. Um alle Kategorien zu durchsuchen, drücken Sie `/` und geben Sie ein Wort ein, zum Beispiel `font`.
 3. Ändern Sie die Einstellung. LeapMux wendet die Änderung sofort an. Bei einem Formular mit einer eigenen Schaltfläche, zum Beispiel **Save Profile**, gilt die Änderung erst nach einem Klick auf diese Schaltfläche.
 
-{{< screenshot src="preferences-dialog" alt="Der Dialog Preferences mit dem Suchfeld und der Liste der Kategorien auf der linken Seite und den Einstellungen von Appearance auf der rechten Seite. Neben dem Namen jeder Einstellung befindet sich ein Menü Account default." caption="Das Menü neben jeder Einstellung zeigt, wo der Wert gilt." >}}
+{{< screenshot src="preferences-dialog" alt="Der Tab Preferences mit dem Suchfeld und der Liste der Kategorien auf der linken Seite und den Einstellungen von Appearance auf der rechten Seite. Neben dem Namen jeder Einstellung befindet sich ein Menü Account default." caption="Das Menü neben jeder Einstellung zeigt, wo der Wert gilt." >}}
+
+Der Tab **Preferences** gehört zum aktuellen Fenster. Er bleibt auch dann verfügbar, wenn kein Worker online ist. Klicken Sie auf **Maximize Preferences**, um das ganze Fenster zu nutzen. Klicken Sie anschließend auf **Show Beside Workspace**, um direkt im Workspace daneben zu sehen, wie sich eine Einstellung auswirkt. Auf einem Smartphone füllt Preferences den ganzen Bildschirm aus.
 
 ## Überall denselben Wert oder auf diesem Gerät einen anderen Wert verwenden {#use-one-value-everywhere-or-another-value-on-this-device}
 
@@ -24,7 +26,7 @@ LeapMux speichert die meisten Einstellungen an einem von zwei Orten. Die Tabelle
 - **Konto:** LeapMux speichert den Wert in Ihrem Konto. Er gilt in allen Browsern und Desktop-Apps, in denen Sie sich anmelden.
 - **Dieses Gerät:** LeapMux speichert den Wert in diesem Browser oder in dieser Installation von LeapMux Desktop. Kein anderes Gerät sieht ihn.
 
-Die letzten beiden Einstellungen unter [Nutzung (Usage)](#usage) bilden eine Ausnahme. LeapMux speichert sie auf Ihren Rechnern, obwohl der Dialog **This device** neben ihnen zeigt.
+Die letzten beiden Einstellungen unter [Nutzung (Usage)](#usage) bilden eine Ausnahme. LeapMux speichert sie auf Ihren Rechnern, obwohl unter Preferences neben beiden Einstellungen **This device** steht.
 
 Sie können einer Einstellung des Kontos auf einem Gerät auch einen anderen Wert geben:
 

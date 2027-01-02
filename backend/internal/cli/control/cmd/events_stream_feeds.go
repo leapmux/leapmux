@@ -116,7 +116,12 @@ func (s *eventStream) privateStreamFilter() streamevents.PrivateStreamFilter {
 				leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 				leapmuxv1.TabType_TAB_TYPE_BROWSER,
 				leapmuxv1.TabType_TAB_TYPE_USAGE,
-				leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+				leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS,
+				leapmuxv1.TabType_TAB_TYPE_MEMORY,
+				leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
+				leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
+				leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
+				leapmuxv1.TabType_TAB_TYPE_SEARCH:
 			}
 		}
 	}
@@ -213,7 +218,12 @@ func (s *eventStream) syncFeeds() error {
 			leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 			leapmuxv1.TabType_TAB_TYPE_BROWSER,
 			leapmuxv1.TabType_TAB_TYPE_USAGE,
-			leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+			leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS,
+			leapmuxv1.TabType_TAB_TYPE_MEMORY,
+			leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
+			leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
+			leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
+			leapmuxv1.TabType_TAB_TYPE_SEARCH:
 		}
 	}
 	hostIDs := slices.Sorted(maps.Keys(hosted))

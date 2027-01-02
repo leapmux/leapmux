@@ -5,10 +5,10 @@ type: docs
 weight: 6
 sidebar:
   open: false
-source_blob: f251f6e0d43c8913334d753886dcdf99fe7b7e60
+source_blob: 791ca01cdadf24cdf8c56bc1185db0b899561770
 ---
 
-這些頁面說明各個開關的位置。若要在 LeapMux 中的任何位置開啟 **Preferences** 對話方塊，請按 `⌘,` / `Ctrl+,`。
+這些頁面說明各個開關的位置。若要在 LeapMux 中的任何位置開啟 **Preferences**，請按 `⌘,` / `Ctrl+,`。
 
 {{< cards >}}
   {{< card link="/docs/preferences/settings/" title="偏好設定" icon="cog" subtitle="所有設定及其預設值：佈景主題、字型、音效、系統匣圖示與終端機。" >}}

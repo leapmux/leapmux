@@ -11,6 +11,7 @@ export interface GlobalSearchDialogProps {
   readonly open: boolean
   readonly store?: SearchStore | undefined
   readonly workers?: readonly SearchWorkerOption[] | undefined
+  readonly onOpenTab?: (() => void) | undefined
   readonly onOpenHit: (hit: SearchHit) => void
   readonly onClose: () => void
   readonly mode?: 'dialog' | 'mobile' | undefined
@@ -30,6 +31,7 @@ export function GlobalSearchDialog(props: GlobalSearchDialogProps) {
         onClose={() => props.onClose()}
       >
         <SearchExperience
+          onOpenTab={props.onOpenTab}
           mode={props.mode ?? 'dialog'}
           store={store()}
           workers={props.workers}

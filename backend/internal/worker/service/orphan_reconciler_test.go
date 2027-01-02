@@ -237,7 +237,17 @@ func (r *recordingTeardown) closeTab(tabType leapmuxv1.TabType, userID, tabID st
 			return
 		}
 		_, _ = r.q.CloseTerminal(ctx, tabID)
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+	case leapmuxv1.TabType_TAB_TYPE_FILE,
+		leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
+		leapmuxv1.TabType_TAB_TYPE_BROWSER,
+		leapmuxv1.TabType_TAB_TYPE_USAGE,
+		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS,
+		leapmuxv1.TabType_TAB_TYPE_MEMORY,
+		leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
+		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
+		leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
+		leapmuxv1.TabType_TAB_TYPE_SEARCH:
 		r.fileTabs = append(r.fileTabs, tabID)
 		_ = r.files.RevokeRow(ctx, userID, tabID)
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP:

@@ -5,6 +5,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
 import { ListWithDetails } from '~/components/common/ListWithDetails'
+import { PreferencesTab } from '~/components/shell/PreferencesTab'
 import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
 import { useViewportBelow } from '~/hooks/useViewportBelow'
@@ -27,13 +28,13 @@ import { SettingsPanel } from './SettingsPanel'
 import { descriptorNeedsElevation } from './types'
 
 /**
- * The Preferences dialog over every settings row the signed-in account can
- * reach: the user sections from the browser registry, and -- for an
- * administrator -- the Administration sections from the hub's proto rows
- * plus the registry's ADMINISTRATION tier (`./registry/admin`, which also
- * states why that tier sits apart from the browser registry).
+ * The Preferences tab and fallback dialog share the same settings.
+ * The browser registry supplies the user sections. Administrators also see
+ * the Administration sections from the Hub's proto rows and the registry's
+ * ADMINISTRATION tier. See `./registry/admin` for why that tier sits apart.
  */
 interface PreferencesDialogProps {
+  inTab?: boolean
   /**
    * The category id to show (a NAV_GROUPS id). An id whose group is hidden
    * — Account in solo mode — falls back to the first visible one, so a caller
@@ -44,13 +45,11 @@ interface PreferencesDialogProps {
    * Report a category the user picked, from the navigation or from a search
    * result.
    *
-   * The dialog REPORTS the pick rather than keeping it. The category lives in
-   * the address (see `PREFERENCES_PARAM` in `~/components/shell/UserMenuState`),
-   * and a copy held here would disagree with it: the OAuth step-up leg returns
-   * the browser to the address, and a copied link opens what the address
-   * specifies. A private copy also needed a request counter beside `category`,
-   * because a caller that asked for the open dialog's own section wrote the
-   * same string and moved nothing.
+   * The address owns the category (see `PREFERENCES_PARAM` in
+   * `~/components/shell/UserMenuState`). OAuth returns the browser to that
+   * address, and a copied link opens the specified section. A local copy
+   * would need a request counter to detect repeated requests for the same
+   * section after the user navigates away from it.
    */
   onCategory: (category: string) => void
   onClose: () => void
@@ -70,7 +69,7 @@ export const PreferencesDialog: Component<PreferencesDialogProps> = (props) => {
    *
    * A MEMO, and the memo is what keeps an open panel alive. `refreshUser`
    * replaces the User object with an equal one -- three surfaces re-read the
-   * account while this dialog is open, and one of them is an editor INSIDE it
+   * account while Preferences is open, and one of them is an editor INSIDE it
    * -- and a plain accessor passes that new object straight through to
    * `rowsByGroup` below. That memo then rebuilds `adminRows`, `<For>` sees new
    * row objects and reconciles by reference, and every admin editor remounts:
@@ -253,101 +252,100 @@ export const PreferencesDialog: Component<PreferencesDialogProps> = (props) => {
     }
   })
 
-  return (
-    <Dialog title="Preferences" huge onClose={props.onClose} data-testid="preferences-dialog">
-      <ListWithDetails
-        list={(
-          <>
-            <PreferencesSearch query={query()} onQuery={setQuery} />
-            {/* `activeGroup()` is undefined only while the group list is
+  const contents = () => (
+    <ListWithDetails
+      list={(
+        <>
+          <PreferencesSearch query={query()} onQuery={setQuery} />
+          {/* `activeGroup()` is undefined only while the group list is
               empty — a non-admin whose registry somehow yields no visible
               row. The nav takes the RESOLVED group, so the guard is what
               makes that prop non-optional. */}
-            <Show when={!searching() && activeGroup()}>
-              {group => (
-                <PreferencesNav
-                  devtoolsAttention={devtoolsAttention(auth.workerTrustScope().signal).routes().size > 0}
-                  groups={visibleGroups()}
-                  active={group()}
-                  onSelect={props.onCategory}
-                  restartGroups={restartGroups}
-                  compact={narrow()}
-                  onUnlockAdmin={
-                    isAdmin() && !adminUnlocked() && !adminStore.state.loading
-                      ? handleUnlockAdmin
-                      : undefined
-                  }
-                />
-              )}
-            </Show>
-          </>
-        )}
-      >
-        {/*
+          <Show when={!searching() && activeGroup()}>
+            {group => (
+              <PreferencesNav
+                devtoolsAttention={devtoolsAttention(auth.workerTrustScope().signal).routes().size > 0}
+                groups={visibleGroups()}
+                active={group()}
+                onSelect={props.onCategory}
+                restartGroups={restartGroups}
+                compact={narrow()}
+                onUnlockAdmin={
+                  isAdmin() && !adminUnlocked() && !adminStore.state.loading
+                    ? handleUnlockAdmin
+                    : undefined
+                }
+              />
+            )}
+          </Show>
+        </>
+      )}
+    >
+      {/*
           The two scopes state their failures APART, because the rows each
           one loses differ and a merged banner could specify only one of
           them. Both are silent otherwise, and indistinguishable from a
           legitimate absence: a failed `ListSettings` leaves zero admin
           descriptors, `occupiedNavGroups` drops every ADMINISTRATION
-          group, and the dialog reads exactly like a non-admin session.
+          group, and Preferences looks just like a non-admin session.
         */}
-        <Show when={adminStore.state.error}>
-          {message => <Alert variant="error">{message()}</Alert>}
-        </Show>
-        {/*
+      <Show when={adminStore.state.error}>
+        {message => <Alert variant="error">{message()}</Alert>}
+      </Show>
+      {/*
           The hub declares every account key's shape, so a load that fails
-          leaves this dialog with no account row to build — not a row at a
+          leaves Preferences with no account row to build — not a row at a
           default this client invented. Say which rows are missing and how
           to get them back, because "Theme" simply not being there reads
           as a broken app rather than a failed request.
         */}
-        <Show when={prefs.accountLoadError()}>
-          {message => (
-            <Alert variant="error">
-              {message()}
-              <div>Settings saved to your account are not listed. Reload the page to try again.</div>
-            </Alert>
-          )}
-        </Show>
-        <Show
-          when={!searching()}
-          fallback={(
-            <div class={styles.searchResults} data-testid="preferences-search-results">
-              <For each={results()}>
-                {group => (
-                  <>
-                    <div class={styles.searchGroupTitle}>{group.groupTitle}</div>
-                    <For each={group.entries}>
-                      {entry => (
-                        <button
-                          type="button"
-                          class={styles.searchResultButton}
-                          onClick={() => {
-                            props.onCategory(entry.navId)
-                            setQuery('')
-                          }}
-                        >
-                          {breadcrumb(entry)}
-                          <Show when={entry.help}>
-                            <span class={styles.searchResultHelp}>{entry.help}</span>
-                          </Show>
-                        </button>
-                      )}
-                    </For>
-                  </>
-                )}
-              </For>
-              <Show when={results().length === 0}>
-                <div class={styles.searchResultHelp}>
-                  No settings match “
-                  {query().trim()}
-                  ”.
-                </div>
-              </Show>
-            </div>
-          )}
-        >
-          {/*
+      <Show when={prefs.accountLoadError()}>
+        {message => (
+          <Alert variant="error">
+            {message()}
+            <div>Settings saved to your account are not listed. Reload the page to try again.</div>
+          </Alert>
+        )}
+      </Show>
+      <Show
+        when={!searching()}
+        fallback={(
+          <div class={styles.searchResults} data-testid="preferences-search-results">
+            <For each={results()}>
+              {group => (
+                <>
+                  <div class={styles.searchGroupTitle}>{group.groupTitle}</div>
+                  <For each={group.entries}>
+                    {entry => (
+                      <button
+                        type="button"
+                        class={styles.searchResultButton}
+                        onClick={() => {
+                          props.onCategory(entry.navId)
+                          setQuery('')
+                        }}
+                      >
+                        {breadcrumb(entry)}
+                        <Show when={entry.help}>
+                          <span class={styles.searchResultHelp}>{entry.help}</span>
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </>
+              )}
+            </For>
+            <Show when={results().length === 0}>
+              <div class={styles.searchResultHelp}>
+                No settings match “
+                {query().trim()}
+                ”.
+              </div>
+            </Show>
+          </div>
+        )}
+      >
+        {/*
             `writeErrors` has two sources, and they cannot both apply: an
             admin group's rows come from the hub store, a user group's from
             the registry. The desktop shell's refusals are the only errors a
@@ -359,18 +357,22 @@ export const PreferencesDialog: Component<PreferencesDialogProps> = (props) => {
             The admin store holds at most one failed write, so that side
             wraps its single error rather than the panel taking two shapes.
           */}
-          <SettingsPanel
-            rows={activeRows()}
-            restartGroup={restartGroups().has(activeGroup()?.id ?? '')}
-            elevationGroup={elevationGroups().has(activeGroup()?.id ?? '')}
-            writeErrors={activeGroup()?.admin
-              ? (adminStore.state.writeError
-                  ? [adminStore.state.writeError]
-                  : [])
-              : desktopShellRefusals()}
-          />
-        </Show>
-      </ListWithDetails>
-    </Dialog>
+        <SettingsPanel
+          rows={activeRows()}
+          restartGroup={restartGroups().has(activeGroup()?.id ?? '')}
+          elevationGroup={elevationGroups().has(activeGroup()?.id ?? '')}
+          writeErrors={activeGroup()?.admin
+            ? (adminStore.state.writeError
+                ? [adminStore.state.writeError]
+                : [])
+            : desktopShellRefusals()}
+        />
+      </Show>
+    </ListWithDetails>
+  )
+  return (
+    <Show when={props.inTab} fallback={<Dialog title="Preferences" huge onClose={props.onClose} data-testid="preferences-dialog">{contents()}</Dialog>}>
+      <PreferencesTab onClose={props.onClose}>{contents()}</PreferencesTab>
+    </Show>
   )
 }

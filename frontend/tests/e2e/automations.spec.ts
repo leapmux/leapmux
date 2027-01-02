@@ -8,7 +8,7 @@
  * - UI pause, resume, rename, archive, and delete
  * - Muted run tab asking a question ("Waits for you") and failing in a muted tab
  * - Quiet vs Tell Me alerts and turn-end sounds (`leapmux:turn-end-played`) across separate pages
- * - Item 37a Tidy Up Regularly… from Memory dialog -> tidy-next -> edit second repo + move question in Needs Attention.
+ * - Item 37a Tidy Up Regularly… from the Memory tab -> tidy-next -> edit second repo + move question in Needs Attention.
  */
 
 import type { Locator, Page } from '@playwright/test'
@@ -91,6 +91,10 @@ async function readDings(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as { __leapmuxDings?: number }).__leapmuxDings ?? 0)
 }
 
+function automationTab(page: Page, name: string): Locator {
+  return page.getByTestId('automation-tab').filter({ visible: true, has: page.getByRole('heading', { name, exact: true }) })
+}
+
 function automationInstructionEditor(scope: Locator): Locator {
   return scope.locator('[data-testid="automation-text-editor"] .ProseMirror')
 }
@@ -161,18 +165,16 @@ test('creates an Automation with Up to 15 Minutes Later delay, runs manually sho
   const created = (await listAutomationsViaAPI(leapmuxServer)).find(a => a.name === 'Morning Digest')!
   expect(created).toBeDefined()
   await workspaceRowTitle(page, created.workspaceId).click()
-  const empty = page.getByTestId('automation-empty').filter({ visible: true })
-  await empty.getByRole('button', { name: 'Run Now', exact: true }).click()
-  await expect(empty).toHaveCount(0)
+  const tab = automationTab(page, 'Morning Digest')
+  await expect(tab.getByTestId('automation-runs-empty')).toBeVisible()
+  await tab.getByRole('button', { name: 'Run Now', exact: true }).click()
   await expect(autoRow.locator('.lucide-dot')).toHaveCount(0)
   await expect(autoRow.getByTestId(`workspace-chevron-${created.workspaceId}`)).toBeVisible()
   await clickWorkspaceMenuItem(page, created.workspaceId, 'Show Runs…')
-  const runsDialog = page.getByRole('dialog', { name: 'Morning Digest' })
-  await expect(runsDialog).toBeVisible()
-  const firstRunRow = runsDialog.locator('[data-testid^="automation-run-row-"]').first()
+  await expect(tab).toBeVisible()
+  const firstRunRow = tab.locator('[data-testid^="automation-run-row-"]').first()
   await expect(firstRunRow).toContainText('Manual automation run completed.')
   await firstRunRow.getByRole('button', { name: 'Open', exact: true }).click()
-  await expect(runsDialog).toBeHidden()
   await expect(page.locator('[data-testid="automation-input"]:visible')).toContainText('From the Automation')
   await expect(assistantBubbles(page).filter({ hasText: 'Manual automation run completed.' })).toHaveCount(1)
 
@@ -184,19 +186,20 @@ test('creates an Automation with Up to 15 Minutes Later delay, runs manually sho
     await clickWorkspaceMenuItem(page, created.workspaceId, 'Edit…')
     await clickWorkspaceMenuItem(peer, created.workspaceId, 'Edit…')
 
-    const d1 = page.getByTestId('automation-dialog')
-    const d2 = peer.getByTestId('automation-dialog')
+    const d1 = page.getByTestId('automation-configuration').filter({ visible: true })
+    const d2 = peer.getByTestId('automation-configuration').filter({ visible: true })
     await expect(d1).toBeVisible()
     await expect(d2).toBeVisible()
 
-    await d1.getByLabel('Name').fill('Morning Digest A')
+    await d2.getByLabel('Name', { exact: true }).fill('Morning Digest B')
+    await d1.getByLabel('Name', { exact: true }).fill('Morning Digest A')
     await d1.getByTestId('automation-save').click()
     await expect(d1).toBeHidden()
 
-    await d2.getByLabel('Name').fill('Morning Digest B')
     await d2.getByTestId('automation-save').click()
     await expect(d2).toContainText('Somebody changed this Automation while you edited it.')
-    await peer.keyboard.press('Escape')
+    await d2.getByRole('button', { name: 'Show Their Version' }).click()
+    await expect(d2.getByLabel('Name', { exact: true })).toHaveValue('Morning Digest A')
   })
 })
 
@@ -274,9 +277,9 @@ test('keeps a run Working during agent send --at +5s, shows program-close toolti
     const runId = started.run!.runId
 
     await clickWorkspaceMenuItem(page, autoWsId, 'Show Runs…')
-    const runsDialog = page.getByRole('dialog', { name: 'Delayed Wake Job' })
-    await expect(runsDialog).toBeVisible()
-    const runRow = runsDialog.getByTestId(`automation-run-row-${runId}`)
+    const runsTab = automationTab(page, 'Delayed Wake Job')
+    await expect(runsTab).toBeVisible()
+    const runRow = runsTab.getByTestId(`automation-run-row-${runId}`)
     await expect(runRow).toBeVisible()
 
     // After the first turn schedules --at +5s and finishes, the run must stay Working until the delayed message runs.
@@ -336,13 +339,13 @@ test('keeps a run Working during agent send --at +5s, shows program-close toolti
 
     // The same row returns to Working without creating a second row.
     await modelScript.waitForGate(WAKE_GATE)
-    await expect(runsDialog.locator('[data-testid^="automation-run-row-"]')).toHaveCount(1)
+    await expect(runsTab.locator('[data-testid^="automation-run-row-"]')).toHaveCount(1)
     await expect(runRow.getByTestId('automation-run-status')).toContainText(/^Working/)
 
     await modelScript.releaseGate(WAKE_GATE)
     await expect(runRow.getByTestId('automation-run-status')).toContainText(/^Finished/)
     await expect(runRow).toContainText('Updated reply after outside wake.')
-    await expect(runsDialog.locator('[data-testid^="automation-run-row-"]')).toHaveCount(1)
+    await expect(runsTab.locator('[data-testid^="automation-run-row-"]')).toHaveCount(1)
   }
   finally {
     await modelScript.releaseGateIfHeld(WAKE_GATE)
@@ -437,9 +440,9 @@ test('shows opened child agents under a run, stops both on Stop, holds agent sen
     // Load the Automation's workspace layout so tabView holds the run and child tabs, then open Show Runs….
     await openWorkspace(page, autoWsId)
     await clickWorkspaceMenuItem(page, autoWsId, 'Show Runs…')
-    const runsDialog = page.getByRole('dialog', { name: 'Child Stop Job' })
-    await expect(runsDialog).toBeVisible()
-    const runRow = runsDialog.getByTestId(`automation-run-row-${runId}`)
+    const runsTab = automationTab(page, 'Child Stop Job')
+    await expect(runsTab).toBeVisible()
+    const runRow = runsTab.getByTestId(`automation-run-row-${runId}`)
     const childrenSection = runRow.getByTestId('automation-run-children')
     await expect(childrenSection).toBeVisible()
     await expect(childrenSection).toContainText('Run Child Worker')
@@ -497,7 +500,6 @@ test('shows opened child agents under a run, stops both on Stop, holds agent sen
 
     // Open the stopped run tab and send a user message -> both the queued agent message and the user message reach the agent.
     await runRow.getByRole('button', { name: 'Open', exact: true }).click()
-    await expect(runsDialog).toBeHidden()
     await sendMessage(page, modelScript.prompt(`Continue after stop (${USER_CONTINUE_MARKER}).`))
 
     await expect(assistantBubbles(page).filter({ hasText: 'Received queued agent message after continuation.' })).toHaveCount(1)
@@ -595,8 +597,10 @@ test('runs a terminal command, keeps its output, and shows when it started in bo
   const { workspaceId } = created
   await workspaceRowTitle(page, workspaceId).click()
   await clickWorkspaceMenuItem(page, workspaceId, 'Edit…')
-  await expect(command).toHaveValue('echo AUTOMATION_TERMINAL_OK')
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  const history = automationTab(page, 'Terminal digest')
+  const configuration = history.getByTestId('automation-configuration')
+  await expect(configuration.getByTestId('terminal-initial-command')).toHaveValue('echo AUTOMATION_TERMINAL_OK')
+  await configuration.getByRole('button', { name: 'Cancel' }).click()
   await clickWorkspaceMenuItem(page, workspaceId, 'Run Now')
   const finished = await retryUntilPass(async () => {
     const { runs } = await listAutomationRunsViaAPI(leapmuxServer, created.automationId)
@@ -609,7 +613,6 @@ test('runs a terminal command, keeps its output, and shows when it started in bo
   expect(finished.terminalId).toBeTruthy()
   await expect(sidebarLeaves(page, workspaceId).getByTestId('run-start')).toBeVisible()
   await clickWorkspaceMenuItem(page, workspaceId, 'Show Runs…')
-  const history = page.getByRole('dialog', { name: 'Terminal digest' })
   const row = history.getByTestId(`automation-run-row-${finished.runId}`)
   await expect(row.getByTestId('run-start')).toContainText('ago')
   await expect(row).toContainText('Exit code 0')
@@ -740,11 +743,10 @@ test('runs with text as data and delivers a second text to the working run as a 
 
     // Open the run tab and confirm only one run started, first message is From the Automation, second is a user message.
     await clickWorkspaceMenuItem(page, textAutoWsId, 'Show Runs…')
-    const runsDialog = page.getByRole('dialog', { name: 'Run With Text Job' })
-    await expect(runsDialog).toBeVisible()
-    await expect(runsDialog.locator('[data-testid^="automation-run-row-"]')).toHaveCount(1)
-    await runsDialog.locator('[data-testid^="automation-run-row-"]').first().getByRole('button', { name: 'Open', exact: true }).click()
-    await expect(runsDialog).toBeHidden()
+    const runsTab = automationTab(page, 'Run With Text Job')
+    await expect(runsTab).toBeVisible()
+    await expect(runsTab.locator('[data-testid^="automation-run-row-"]')).toHaveCount(1)
+    await runsTab.locator('[data-testid^="automation-run-row-"]').first().getByRole('button', { name: 'Open', exact: true }).click()
 
     await expect(page.locator('[data-testid="automation-input"]:visible')).toHaveCount(1)
     await expect(page.locator('[data-testid="automation-event"]:visible')).toContainText(FIRST_TEXT_PAYLOAD)
@@ -778,9 +780,9 @@ test('runs with text as data and delivers a second text to the working run as a 
     // Load the Automation's workspace layout so tabView holds run1's tab, then pin run1's tab via the UI run row menu.
     await openWorkspace(page, cleanupWsId)
     await clickWorkspaceMenuItem(page, cleanupWsId, 'Show Runs…')
-    const cleanupDialog = page.getByRole('dialog', { name: 'Cleanup Retention Job' })
-    await expect(cleanupDialog).toBeVisible()
-    const run1Row = cleanupDialog.getByTestId(`automation-run-row-${run1Id}`)
+    const cleanupTab = automationTab(page, 'Cleanup Retention Job')
+    await expect(cleanupTab).toBeVisible()
+    const run1Row = cleanupTab.getByTestId(`automation-run-row-${run1Id}`)
     await run1Row.getByTestId(`automation-run-menu-${run1Id}`).click()
     await page.getByRole('menuitem', { name: 'Pin Tab', exact: true }).click()
     await expect(run1Row).toContainText('Stays: its tab is pinned.')
@@ -808,9 +810,8 @@ test('runs with text as data and delivers a second text to the working run as a 
       expect(r3?.agentId).not.toBe('')
     })
 
-    await expect(cleanupDialog.getByTestId(`automation-run-row-${run2Id}`)).toContainText('Tab closed')
-    await expect(cleanupDialog.getByTestId(`automation-run-row-${run1Id}`)).toContainText('Stays: its tab is pinned.')
-    await page.keyboard.press('Escape')
+    await expect(cleanupTab.getByTestId(`automation-run-row-${run2Id}`)).toContainText('Tab closed')
+    await expect(cleanupTab.getByTestId(`automation-run-row-${run1Id}`)).toContainText('Stays: its tab is pinned.')
   }
   finally {
     await modelScript.releaseGateIfHeld(TEXT_GATE)
@@ -848,36 +849,28 @@ test('pauses, resumes, renames, archives, and deletes an Automation from the UI'
   await expectSidebarBadgeAtRight(row, time)
   await expectSidebarBadgeOverlay(row, time, row.getByTestId('workspace-row-menu-trigger'))
 
-  // Opening the Automation shows its schedule without launching a tab or starting a run.
+  // Opening the Automation shows its schedule in the tab without starting a run.
   await expect(row.locator('.lucide-dot')).toBeVisible()
   await expect(visibleLauncher(page)).toHaveCount(0)
   await workspaceRowTitle(page, wsId).click()
   await expect(row).toHaveAttribute('data-active', 'true')
-  const empty = page.getByTestId('automation-empty').filter({ visible: true })
-  await expect(empty.getByRole('heading', { name: 'Lifecycle Watch' })).toBeVisible()
+  const tab = page.getByTestId('automation-tab').filter({ visible: true })
+  await expect(tab.getByRole('heading', { name: 'Lifecycle Watch' })).toBeVisible()
   await expect(visibleLauncher(page)).toHaveCount(0)
-  await expect(empty).toContainText(`Daily at ${hour}:00`)
-  await expect(empty).toContainText('UTC')
-  await expect(empty).toContainText('Next run')
-  await expect(empty).toContainText((await time.textContent())!.slice(-5))
+  await expect(tab).toContainText(`Daily at ${hour}:00`)
+  await expect(tab).toContainText('UTC')
+  await expect(tab).toContainText('Next run')
+  await expect(tab).toContainText((await time.textContent())!.slice(-5))
   expect((await listAutomationRunsViaAPI(leapmuxServer, auto.automationId)).runs).toHaveLength(0)
   await page.mouse.move(0, 0)
-  const summary = empty.getByTestId('automation-summary')
-  const footer = empty.getByTestId('launcher-footer')
-  await expect(empty.getByTestId('launcher-tip')).toBeVisible()
-  await expect(footer.getByTestId('theme-chooser')).toBeVisible()
-  await expect(footer.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/leapmux/leapmux')
+  await expect(tab.getByTestId('automation-runs-empty')).toBeVisible()
+  await expect(tab.getByRole('radio', { name: 'Runs' })).toBeChecked()
   const viewport = page.viewportSize()!
   const snapshot = async (name: string) => {
-    expect(await empty.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    const headingBox = (await summary.getByRole('heading').boundingBox())!
-    const footerBox = (await footer.boundingBox())!
-    expect(headingBox.x).toBeCloseTo(footerBox.x)
-    expect(headingBox.width).toBeCloseTo(footerBox.width)
-    expect((await summary.boundingBox())!.y - (await empty.boundingBox())!.y).toBeLessThanOrEqual(32)
-    for (const button of await summary.getByRole('button').all())
-      await expect(button).toBeInViewport({ ratio: 1 })
-    await test.info().attach(name, { body: await empty.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
+    expect(await tab.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(tab.getByTestId('automation-summary')).toBeInViewport({ ratio: 1 })
+    await expect(tab.getByRole('button', { name: 'Run Now', exact: true })).toBeInViewport({ ratio: 1 })
+    await test.info().attach(name, { body: await tab.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
   }
   await snapshot('automation-workspace')
   const section = sidebarSectionHeader(page, 'workspaces_in_progress')
@@ -892,43 +885,37 @@ test('pauses, resumes, renames, archives, and deletes an Automation from the UI'
   await snapshot('automation-dark')
   await page.emulateMedia({ colorScheme: 'light' })
   await page.setViewportSize({ width: 320, height: 740 })
-  await expect(footer).toBeInViewport({ ratio: 1 })
   await snapshot('automation-phone')
   await page.setViewportSize({ width: 320, height: 360 })
-  await footer.getByRole('button', { name: 'About' }).scrollIntoViewIfNeeded()
-  await expect(footer.getByRole('button', { name: 'About' })).toBeInViewport({ ratio: 1 })
-  await page.setViewportSize(viewport)
-  await empty.evaluate(el => el.scrollTop = 0)
-  await footer.getByRole('button', { name: 'Appearance' }).click()
-  const preferences = page.getByRole('dialog', { name: 'Preferences' })
-  await expect(preferences).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(preferences).toBeHidden()
-  await expect(row).toBeVisible()
-  await empty.getByRole('button', { name: 'Show Runs…' }).click()
-  const runs = page.getByRole('dialog', { name: 'Lifecycle Watch' })
-  await expect(runs).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(runs).toBeHidden()
-  await empty.getByRole('button', { name: 'Edit…' }).click()
-  const form = page.getByTestId('automation-dialog')
+  await tab.getByTestId('automation-runs-footer').getByRole('button', { name: 'Change…' }).scrollIntoViewIfNeeded()
+  await expect(tab.getByTestId('automation-runs-footer')).toBeInViewport()
+  await tab.getByRole('radio', { name: 'Configuration' }).click()
+  const form = tab.getByTestId('automation-configuration')
   await expect(form.getByLabel('Name', { exact: true })).toHaveValue('Lifecycle Watch')
-  await page.keyboard.press('Escape')
-  await expect(form).toBeHidden()
+  await form.getByRole('radio', { name: 'Tell Me' }).click()
+  await expect(form.getByTestId('automation-save')).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize(viewport)
+  await tab.getByRole('radio', { name: 'Versions' }).click()
+  await expect(tab.getByTestId('automation-versions')).toContainText('No earlier versions.')
+  await clickWorkspaceMenuItem(page, wsId, 'Edit…')
+  await expect(form.getByRole('radio', { name: 'Tell Me' })).toBeChecked()
+  await form.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Discard Your Changes' }).getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(tab.getByRole('radio', { name: 'Runs' })).toBeChecked()
 
   // Pause
   await clickWorkspaceMenuItem(page, wsId, 'Pause')
   await expect(time).toHaveText('Paused')
-  await expect(empty).toContainText('Paused')
-  await expect(empty.getByRole('button', { name: 'Run Now' })).toBeEnabled()
-  await test.info().attach('automation-paused', { body: await empty.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
+  await expect(tab).toContainText('Paused')
+  await expect(tab.getByRole('button', { name: 'Run Now' })).toBeEnabled()
+  await test.info().attach('automation-paused', { body: await tab.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
   await expect(time).not.toHaveAttribute('data-variant', 'secondary')
 
   // Resume
   await clickWorkspaceMenuItem(page, wsId, 'Resume')
   await expect(time).toContainText(/\d{2}:\d{2}/)
   await expect(time).toHaveAttribute('data-variant', 'secondary')
-  await expect(empty).not.toContainText('Paused')
+  await expect(tab).not.toContainText('Paused')
 
   // Rename
   await clickWorkspaceMenuItem(page, wsId, 'Rename')
@@ -936,10 +923,18 @@ test('pauses, resumes, renames, archives, and deletes an Automation from the UI'
   await renameInput.fill('Lifecycle Watch Renamed')
   await renameInput.press('Enter')
   await expect(workspaceRowTitle(page, wsId)).toHaveText('Lifecycle Watch Renamed')
-  await expect(empty.getByRole('heading', { name: 'Lifecycle Watch Renamed' })).toBeVisible()
+  await expect(tab.getByRole('heading', { name: 'Lifecycle Watch Renamed' })).toBeVisible()
 
   // Archive
   await archiveWorkspaceViaUI(page, wsId)
+
+  // Archived workspaces still offer a read-only dialog.
+  await clickWorkspaceMenuItem(page, wsId, 'Show Runs…')
+  const archived = page.getByRole('dialog', { name: 'Lifecycle Watch Renamed' })
+  await expect(archived.getByTestId('automation-runs-empty')).toBeVisible()
+  await expect(archived.getByRole('button', { name: 'Run Now' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(archived).toBeHidden()
 
   // Delete from Archived
   await clickWorkspaceMenuItem(page, wsId, 'Delete Automation…')
@@ -1224,7 +1219,7 @@ test('handles Quiet vs Tell Me alerts and turn-end sounds across separate pages'
   })
 })
 
-test('opens Tidy Up Regularly… from Memory dialog, saves Automation, and runs tidy-next across two repositories', async ({ page, leapmuxServer, modelScript }) => {
+test('opens Tidy Up Regularly… from the Memory tab, saves Automation, and runs tidy-next across two repositories', async ({ page, leapmuxServer, modelScript }) => {
   const { hubUrl, adminToken, workerId } = leapmuxServer
   const baseDir = createTestDirectory('auto-tidy-ui-')
   const repoA = realpathSync(createGitRepo(baseDir, 'repo-alpha'))
@@ -1300,10 +1295,12 @@ test('opens Tidy Up Regularly… from Memory dialog, saves Automation, and runs 
   await openAppAs(page, adminToken)
   const section = sidebarSectionHeader(page, 'workspaces_in_progress')
   await clickRowMenuItem(null, section.getByTestId('sidebar-section-menu-workspaces_in_progress'), page.getByTestId('sidebar-open-memory').filter({ visible: true }))
-  const memDialog = page.getByTestId('memory-dialog')
-  await expect(memDialog).toBeVisible()
-
-  await memDialog.getByRole('button', { name: 'Tidy Up Regularly…' }).click()
+  const memory = page.getByTestId('memory-tab')
+  await expect(memory).toBeVisible()
+  const level = memory.getByTestId('memory-levels').getByRole('button', { name: /repo-alpha/ })
+  await level.click()
+  await expect(level).toHaveAttribute('aria-current', 'true')
+  await memory.getByRole('button', { name: 'Tidy Up Regularly…' }).click()
   const autoDialog = page.getByTestId('automation-dialog')
   await expect(autoDialog).toBeVisible()
   // Append the modelScript prompt marker to the pre-filled instruction so the mock model routes the run to this test.
@@ -1312,6 +1309,8 @@ test('opens Tidy Up Regularly… from Memory dialog, saves Automation, and runs 
   await instructionBox.fill(modelScript.prompt(currentInstruction))
   await autoDialog.getByTestId('automation-save').click()
   await expect(autoDialog).toBeHidden()
+  await expect(memory).toBeVisible()
+  await expect(level).toHaveAttribute('aria-current', 'true')
 
   const tidyRow = page.locator('[data-testid^="workspace-item-"]:visible').filter({ hasText: /Tidy up the memory/i }).first()
   await expect(tidyRow).toBeVisible()
@@ -1389,6 +1388,6 @@ test('runs an Automation whose role has two agents by starting the first allowed
   expect(JSON.stringify(matched?.body)).toContain('Check the build and report concisely.')
 
   await clickWorkspaceMenuItem(page, autoWsId, 'Show Runs…')
-  const runsDialog = page.getByRole('dialog', { name: 'Dual Role Automation' })
-  await expect(runsDialog.getByTestId(`automation-run-row-${runId}`)).toContainText('First role agent completed the Automation run.')
+  const runsTab = automationTab(page, 'Dual Role Automation')
+  await expect(runsTab.getByTestId(`automation-run-row-${runId}`)).toContainText('First role agent completed the Automation run.')
 })

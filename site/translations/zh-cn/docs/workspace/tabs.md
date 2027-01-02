@@ -3,10 +3,10 @@ title: "标签页"
 description: "切换、重命名、关闭、重新打开和移动工作空间中的标签页，并找回消失的标签页。"
 type: docs
 weight: 3
-source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
+source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
 ---
 
-一个标签页包含一个智能体、一个终端、一个网页或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
+每个标签页显示一项内容，例如与智能体的对话或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
 
 标签页位于 tile 中。tile 是窗口中的一个矩形区域，有自己的标签栏，一次显示一个标签页。如需同时查看多个标签页，请[拆分 tile](/docs/workspace/layout/)。
 
@@ -24,6 +24,13 @@ source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
 | 用量 | [token、费用和限额](/docs/agents/usage/)。一个工作空间最多有一个。 |
 | Side Chats（侧边聊天） | [您在智能体对话之外提出的问题](/docs/agents/side-chats/#find-a-side-chat-again)。一个工作空间最多有一个。 |
+| Memory（共享记忆） | [共享的条目、指令和角色](/docs/workspace/shared-memory/)。一个工作空间最多有一个。 |
+| Automation（自动化） | [已保存的自动化的运行记录、配置和版本](/docs/automations/runs/) |
+| Previous Attempt（上一次尝试） | [切换智能体之前的对话，只读](/docs/agents/restart-and-fork/#switch-agents-with-failover) |
+| Overview（概览） | [正在进行的工作和近期活动](/docs/workspace/attention/#open-overview)。一个工作空间最多有一个。 |
+| Search（搜索） | [一次搜索及其结果](/docs/workspace/search/#compare-searches)。可以在不同的 tile 中比较多次搜索的结果。 |
+
+[偏好设置](/docs/preferences/settings/)会在当前窗口的标签页中打开。在宽屏幕上切换工作空间时，偏好设置仍会显示在工作空间旁边。
 
 ## 在标签页之间切换 {#switch-between-tabs}
 
@@ -146,6 +153,10 @@ LeapMux 会记录您跨工作空间、标签页和标签页内视图访问过的
 | 浏览器 | 相同的地址 |
 | 文件、图片或 artifact | 相同的视图 |
 | Artifact 分组 | 该分组的画廊 |
+| Memory 或 Overview | 相应的视图，选中项恢复为初始值 |
+| Automation | 已保存的自动化的运行记录 |
+| Previous Attempt | 原来的对话（如果仍可查看） |
+| Search | 新的搜索，查询为空 |
 | 带有子标签页的父标签页 | 所有这些标签页，分组不变 |
 
 如果标签页所在的机器处于离线状态，LeapMux 无法重新打开该标签页。如果您在关闭标签页时一并删除了其 worktree，列表中不会包含该标签页。

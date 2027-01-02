@@ -3,7 +3,7 @@ title: "Créer une automatisation"
 description: "Créez une automatisation : calendrier ou vérification, délai aléatoire, condition Only if, mode Quiet ou Tell Me, et exécution depuis la CLI."
 type: docs
 weight: 1
-source_blob: d46cdcc302ff900943316ec157f3b732152a098c
+source_blob: 16afe5adc70b241e1e25b7e69a05563f6314f48d
 ---
 
 Créez une automatisation pour démarrer un agent ou exécuter une commande de terminal selon un calendrier, après une vérification ou à partir d’un webhook. Vous pouvez aussi lancer une exécution vous-même.
@@ -29,13 +29,13 @@ Vous avez besoin des éléments suivants :
    - Un rôle peut provenir de votre compte ou de `.leapmux/conf/roles.yaml` dans le dépôt. Chaque exécution lit `.leapmux/conf/roles.yaml` depuis le dossier de travail de l’automatisation, et non depuis le nouveau worktree qu’elle crée.
 5. Précisez la tâche.
    - Pour **Agent**, choisissez un rôle, un agent et les autorisations. Rédigez les instructions en Markdown. Une commande slash placée au début de l’instruction ne s’exécute pas en tant que commande.
-   - Pour **Terminal**, sélectionnez le shell et saisissez la commande. Le Worker l’exécute directement sous votre compte. Le shell reçoit la commande enregistrée sans la sortie de la vérification ni le texte du webhook.
+   - Pour **Terminal**, sélectionnez le shell et saisissez la commande. Le Worker l’exécute directement avec votre compte du système d’exploitation. Le shell reçoit la commande enregistrée, sans la sortie de la vérification ni le texte du webhook.
 6. Cliquez sur **Change…** à côté de **Run Options** pour définir une condition, une limite de durée ou les notifications.
 7. Cliquez sur **Create Automation**.
 
-{{< screenshot src="automation-form" alt="La boîte de dialogue d’automatisation affichant Name et les événements Starts on en haut, et Each run starts avec la machine, le dossier, Scratch, le mode Git, Branch prefix, Base branch et l’instruction en bas" caption="Le formulaire d’automatisation : Name et les événements Starts on en haut, et Each run starts en bas." >}}
+{{< screenshot src="automation-form" alt="Le formulaire d’automatisation avec Name et les événements Starts on en haut, et Each run starts avec la machine, le dossier, Scratch, le mode Git, Branch prefix, Base branch et l’instruction en bas" caption="Le formulaire d’automatisation : Name et les événements Starts on en haut, et Each run starts en bas." >}}
 
-Pour modifier une automatisation par la suite, ouvrez le menu **`⋯`** de son espace de travail dans la barre latérale et choisissez **Edit…**. Pour lancer une exécution immédiatement sans attendre un événement, choisissez **Run Now** dans le même menu. Pour une exécution avec un agent, **Run Now with Text…** permet d’ajouter un message.
+Pour modifier une automatisation par la suite, ouvrez le menu **`⋯`** de son espace de travail dans la barre latérale et choisissez **Edit…**. LeapMux ouvre **Configuration** dans l’onglet de l’automatisation. Pour lancer une exécution immédiatement sans attendre un événement, choisissez **Run Now** dans le même menu. Pour une exécution avec un agent, **Run Now with Text…** permet d’ajouter un message.
 
 ## Combiner calendriers, vérifications et conditions {#combine-schedules-checks-and-conditions}
 
@@ -69,7 +69,7 @@ Un événement webhook démarre une automatisation lorsqu’un script externe, u
 | **Doorbell** | `automation:fire` | Vide uniquement | Renvoie `503` |
 | **Sealed Mailbox** | `automation:deposit` | Charge utile chiffrée de bout en bout | En file d’attente sur le Hub pendant 24 heures au maximum |
 
-{{< screenshot src="automation-webhook" alt="La boîte de dialogue d’automatisation affichant un événement Webhook avec les modes Doorbell et Sealed Mailbox, l’URL du point de terminaison, les contrôles du secret de signature et la limitation de débit" caption="Configurez un événement webhook Doorbell ou Sealed Mailbox sous Starts on." >}}
+{{< screenshot src="automation-webhook" alt="Le formulaire d’automatisation affichant un événement Webhook avec les modes Doorbell et Sealed Mailbox, l’URL du point de terminaison, les contrôles du secret de signature et la limitation de débit" caption="Configurez un événement webhook Doorbell ou Sealed Mailbox sous Starts on." >}}
 
 - **Doorbell :** envoie une notification vide pour réveiller un Worker en ligne. Utilisez ce mode lorsque l’automatisation lit elle-même l’état le plus récent (par exemple en exécutant `gh` ou `git fetch`).
 - **Sealed Mailbox :** chiffre le corps et les en-têtes de la requête avec la clé publique du Worker avant de les envoyer au Hub : le Hub ne stocke donc que du texte chiffré et met les événements en file d’attente pendant que le Worker est hors ligne. Chaque boîte aux lettres de Worker contient au maximum 256 événements en attente ou 16 Mio.

@@ -44,6 +44,26 @@
     "TAB_TYPE_SIDE_CHATS": {
       "wireToken": "side-chats",
       "parseAliases": []
+    },
+    "TAB_TYPE_MEMORY": {
+      "wireToken": "memory",
+      "parseAliases": []
+    },
+    "TAB_TYPE_AUTOMATION": {
+      "wireToken": "automation",
+      "parseAliases": []
+    },
+    "TAB_TYPE_PREVIOUS_ATTEMPT": {
+      "wireToken": "previous-attempt",
+      "parseAliases": []
+    },
+    "TAB_TYPE_OVERVIEW": {
+      "wireToken": "overview",
+      "parseAliases": []
+    },
+    "TAB_TYPE_SEARCH": {
+      "wireToken": "search",
+      "parseAliases": []
     }
   }
 }

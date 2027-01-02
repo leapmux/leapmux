@@ -68,7 +68,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 	tabType := r.GetTab().GetTabType()
 	closeScope := authscope.TabCloseScope(tabType)
 	if closeScope == leapmuxv1.Scope_SCOPE_NEVER {
-		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, USAGE, SIDE_CHATS or BROWSER")
+		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, BROWSER, USAGE, SIDE_CHATS, MEMORY, AUTOMATION, PREVIOUS_ATTEMPT, OVERVIEW or SEARCH")
 		return
 	}
 	// A BROWSER close removes directories named by the tab id, and the id
@@ -948,6 +948,16 @@ func dbCloseFailureMessage(tabType leapmuxv1.TabType) string {
 		return "Failed to close usage tab"
 	case leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 		return "Failed to close side chats tab"
+	case leapmuxv1.TabType_TAB_TYPE_MEMORY:
+		return "Failed to close the Memory tab"
+	case leapmuxv1.TabType_TAB_TYPE_AUTOMATION:
+		return "Failed to close the Automation tab"
+	case leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT:
+		return "Failed to close the Previous Attempt tab"
+	case leapmuxv1.TabType_TAB_TYPE_OVERVIEW:
+		return "Failed to close the Overview tab"
+	case leapmuxv1.TabType_TAB_TYPE_SEARCH:
+		return "Failed to close the Search tab"
 	default:
 		return "Failed to close tab"
 	}

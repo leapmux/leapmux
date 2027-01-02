@@ -123,7 +123,12 @@ func TabTypeParticipatesInGit(tt leapmuxv1.TabType) bool {
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 		leapmuxv1.TabType_TAB_TYPE_USAGE,
-		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS,
+		leapmuxv1.TabType_TAB_TYPE_MEMORY,
+		leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
+		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
+		leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
+		leapmuxv1.TabType_TAB_TYPE_SEARCH:
 		return false
 	}
 	return false

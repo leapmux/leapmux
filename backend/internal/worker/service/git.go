@@ -2482,9 +2482,10 @@ func (svc *Service) readTabWorkingDir(ctx context.Context, tabType leapmuxv1.Tab
 			return "", fmt.Errorf("resolve tab payload working dir: %w", err)
 		}
 		return payload.GetWorkingDir(), nil
-	case leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
-		return "", errNoTabWorkingDir
 	default:
+		if isPayloadTabType(tabType) {
+			return "", errNoTabWorkingDir
+		}
 		return "", errors.New("unsupported tab type")
 	}
 }

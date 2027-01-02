@@ -9,17 +9,19 @@ Each time an Automation starts, LeapMux opens a run in the Automation's workspac
 
 ## Inspect runs
 
-In the left sidebar, each Automation has its own workspace row. Open the **`⋯`** menu of the workspace and choose **Show Runs…** (or click **Show Runs** on an Automation card in [Tabs That Need You](/docs/workspace/attention/)) to open the runs dialog.
+In the left sidebar, each Automation has its own workspace row. Open the **`⋯`** menu of the workspace and choose **Show Runs…** (or click **Show Runs** on an Automation card in [Tabs That Need You](/docs/workspace/attention/)) to open the **Runs** view of the Automation tab.
 
 {{< screenshot src="automations-in-the-sidebar" alt="The left sidebar with an Automation workspace row, its run tabs, and an Automation alert card under Workspaces" caption="Each Automation has its own workspace in the sidebar and alerts under Workspaces." >}}
 
-If the workspace has no tabs, click its name to see the schedule and the next run or check. You can start a run with **Run Now**, open the history with **Show Runs…**, or change the Automation with **Edit…**.
+If the workspace has no tabs, click its name to open the Automation tab. Even before the first run, **Runs** shows the schedule and the next run or check. Click **Run Now** to start a run.
 
-{{< screenshot src="automation-workspace" alt="The schedule and next run of Review Dependabot PRs above Run Now, Show Runs…, and Edit…" caption="Selecting the workspace does not start a run." >}}
+Open **Configuration** to edit the Automation and **Versions** to compare changes. Open a run to see its chat or terminal output in a separate tab. Closing the Automation tab leaves the schedule and active runs alone.
 
-{{< screenshot src="automation-runs" alt="The Automation Runs dialog listing recent runs with their state, elapsed time, and buttons to open, stop, pause, or run now" caption="Inspect recent runs, pause or resume the Automation, or start a run now." >}}
+{{< screenshot src="automation-workspace" alt="The schedule and next run of Review Dependabot PRs in the Automation tab" caption="Selecting the workspace does not start a run." >}}
 
-The clock badge on the main tab in the sidebar and in **Show Runs…** shows how long ago the run started. Hover over it for the exact time.
+{{< screenshot src="automation-runs" alt="The Runs view listing recent runs with their state, elapsed time, and buttons to open, stop, pause, or run now" caption="Inspect recent runs, pause or resume the Automation, or start a run now." >}}
+
+The clock badge on the main tab in the sidebar and in the **Runs** view shows how long ago the run started. Hover over it for the exact time.
 
 Each row shows the state of the run, what started it (a schedule, a check, a webhook event, or a manual start), how long it ran, and any folder or branch that cleanup kept. You can also list and inspect runs with `leapmux automation runs <automation>`, and inspect accepted, rejected, deduplicated, or rate-limited webhook events with `leapmux automation webhook deliveries <automation>`.
 
@@ -67,7 +69,7 @@ Each Worker has a retention setting that controls how many finished runs stay pe
 
 When cleanup removes an old run, it closes the run's tabs and removes the folders that the run created, with these rules:
 
-- **Uncommitted changes and unique commits stay:** Cleanup keeps a worktree when it has changed or new tracked files, untracked files, or commits that no other local branch, tag, or remote-tracking branch holds. The runs dialog shows why the folder stayed.
+- **Uncommitted changes and unique commits stay:** Cleanup keeps a worktree when it has changed or new tracked files, untracked files, or commits that no other local branch, tag, or remote-tracking branch holds. The **Runs** view shows why the folder stayed.
 - **Files that Git ignores go with the worktree:** Cleanup deletes ignored files together with a clean worktree without asking, including plans and ledgers in `.leapmux`. A Git clone inside an ignored folder goes too, together with its commits.
 - **Branches:** For **Create New Worktree**, cleanup deletes the run's branch when no unique commits would be lost. For **Create New Branch**, cleanup applies the same rule and deletes the run's branch when the checkout is no longer on it and no unique commits would be lost.
 - **Scratch folders:** Cleanup deletes a scratch folder created by the run, unless you took over the run, pinned its tab, or chose **Keep** when closing the last tab.

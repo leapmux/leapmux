@@ -169,6 +169,11 @@ func TestPrivateEventVisiblePassesRevocations(t *testing.T) {
 			TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "i1"},
 		},
 	})
+	revokedImage := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRevoked{
+			TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "image", TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE},
+		},
+	})
 	revokedFile := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRevoked{
 			TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "f1", TabType: leapmuxv1.TabType_TAB_TYPE_FILE},
@@ -217,6 +222,9 @@ func TestPrivateEventVisiblePassesRevocations(t *testing.T) {
 	assert.False(t, privateEventVisible(artifactOnly, revokedFile))
 	assert.True(t, privateEventVisible(fileOnly, revokedUnspecified))
 	assert.True(t, privateEventVisible(fileOnly, revokedFile))
+	assert.True(t, privateEventVisible(fileOnly, revokedImage))
+	assert.True(t, privateEventVisible(channel.NewCaller(fileOnly.UserID, mustScopes("agent:read")), revokedImage))
+	assert.False(t, privateEventVisible(workerOnly, revokedImage))
 	assert.True(t, privateEventVisible(artifactOnly, revokedArtifact))
 	directGroupView := channel.NewCaller(userid.MustNew("u1"), mustScopes("workspace:read artifact:read").Close())
 	directGroupView.ChannelLifetime = artifactOnly.ChannelLifetime

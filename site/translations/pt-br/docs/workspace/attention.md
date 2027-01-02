@@ -3,7 +3,7 @@ title: "Abas que precisam de você"
 description: "Veja agentes em espera nos workspaces, responda a solicitações de aprovação na barra lateral, revise mudanças e silencie o som de fim de turno num dispositivo."
 type: docs
 weight: 4
-source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
+source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
 ---
 
 Na barra lateral esquerda, a lista abaixo de **Workspaces** mostra quais agentes aguardam uma resposta. Você pode aprovar um comando ali sem sair do chat que está lendo.
@@ -35,6 +35,8 @@ Normalmente, a lista ignora as [abas silenciadas e delegadas](/docs/workspace/ta
 ## Abrir a visão geral {#open-overview}
 
 Pressione `⇧⌘M` / `Ctrl+Shift+M`, escolha **Toggle Overview** na paleta de comandos ou escolha **Overview** no menu da seção de workspaces. Selecione **Current Workspace** ou **All Workspaces** para mudar o escopo da visão geral.
+
+Para manter a visão geral ao lado do seu trabalho, clique em **Open in Tab**. A aba mantém o escopo e o intervalo de tempo que você selecionou.
 
 A visão geral reúne os itens que precisam da sua atenção, os agentes em atividade e um resumo da atividade recente. Em **Since you were away (digest)**, escolha **Last Visit**, **1h**, **24h** ou **7d**. O resumo contabiliza turnos concluídos, tarefas, execuções de automações e o uso registrado pelos Workers conectados.
 

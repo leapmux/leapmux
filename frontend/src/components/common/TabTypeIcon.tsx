@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import type { IconSizeName } from '~/components/common/Icon'
 import type { Tab } from '~/stores/tab.types'
+import Brain from 'lucide-solid/icons/brain'
 import BarChart3 from 'lucide-solid/icons/chart-column'
 import CornerDownRight from 'lucide-solid/icons/corner-down-right'
 import FileChartColumn from 'lucide-solid/icons/file-chart-column'
@@ -8,9 +9,13 @@ import FileText from 'lucide-solid/icons/file-text'
 import Folder from 'lucide-solid/icons/folder'
 import Globe from 'lucide-solid/icons/globe'
 import ImageIcon from 'lucide-solid/icons/image'
+import LayoutDashboard from 'lucide-solid/icons/layout-dashboard'
 import Library from 'lucide-solid/icons/library'
 import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
+import RotateCcwClock from 'lucide-solid/icons/rotate-ccw-clock'
+import Search from 'lucide-solid/icons/search'
 import Terminal from 'lucide-solid/icons/terminal'
+import Zap from 'lucide-solid/icons/zap'
 import { Match, Show, Switch } from 'solid-js'
 import { AgentProviderIcon } from '~/components/common/AgentProviderIcon'
 import { Icon } from '~/components/common/Icon'
@@ -130,6 +135,21 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
         </Match>
         <Match when={props.tab.type === TabType.SIDE_CHATS}>
           <Icon icon={MessageCircleQuestionMark} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.MEMORY}>
+          <Icon icon={Brain} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.AUTOMATION}>
+          <Icon icon={Zap} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.PREVIOUS_ATTEMPT}>
+          <Icon icon={RotateCcwClock} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.OVERVIEW}>
+          <Icon icon={LayoutDashboard} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.SEARCH}>
+          <Icon icon={Search} size={tokenSize()} {...classProps()} />
         </Match>
         <Match when={props.tab.type === TabType.TERMINAL}>
           <span

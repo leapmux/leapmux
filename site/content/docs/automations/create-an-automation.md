@@ -28,13 +28,13 @@ You need:
    - A role can come from your account or from `.leapmux/conf/roles.yaml` in the repository. Each run reads `.leapmux/conf/roles.yaml` from the Automation's working folder, not from the new worktree it creates.
 5. Specify the task.
    - For **Agent**, choose a role, agent, and permissions. Write the instructions in Markdown. A slash command at the start of the instruction does not run as a command.
-   - For **Terminal**, select the shell and enter the command. The Worker runs it directly with your account. The shell receives the saved command without check output or webhook text.
+   - For **Terminal**, select the shell and enter the command. The Worker runs it directly with your operating system account. The shell receives the saved command without check output or webhook text.
 6. Click **Change…** beside **Run Options** to set a condition, a time limit, or notifications.
 7. Click **Create Automation**.
 
-{{< screenshot src="automation-form" alt="The Automation dialog with Name and Starts on events at the top, and Each run starts with machine, folder, Scratch, Git mode, Branch prefix, Base branch, and instruction below" caption="The Automation form: Name and Starts on events at the top, and Each run starts below." >}}
+{{< screenshot src="automation-form" alt="The Automation form with Name and Starts on events at the top, and Each run starts with machine, folder, Scratch, Git mode, Branch prefix, Base branch, and instruction below" caption="The Automation form: Name and Starts on events at the top, and Each run starts below." >}}
 
-To edit an Automation later, open the **`⋯`** menu of its workspace in the sidebar and choose **Edit…**. To start a run immediately without waiting for an event, choose **Run Now** in the same menu. For an agent run, **Run Now with Text…** adds a message.
+To edit an Automation later, open the **`⋯`** menu of its workspace in the sidebar and choose **Edit…**. LeapMux opens **Configuration** in the Automation tab. To start a run immediately without waiting for an event, choose **Run Now** in the same menu. For an agent run, **Run Now with Text…** adds a message.
 
 ## Combine schedules, checks, and conditions
 
@@ -68,7 +68,7 @@ A webhook event starts an Automation when an external script, CI job, or service
 | **Doorbell** | `automation:fire` | Empty only | Returns `503` |
 | **Sealed Mailbox** | `automation:deposit` | End-to-end encrypted payload | Queued on the Hub for up to 24 hours |
 
-{{< screenshot src="automation-webhook" alt="The Automation dialog showing a Webhook event with Doorbell and Sealed Mailbox modes, endpoint URL, signing secret controls, and rate limit" caption="Configure a Doorbell or Sealed Mailbox webhook event inside Starts on." >}}
+{{< screenshot src="automation-webhook" alt="The Automation form showing a Webhook event with Doorbell and Sealed Mailbox modes, endpoint URL, signing secret controls, and rate limit" caption="Configure a Doorbell or Sealed Mailbox webhook event inside Starts on." >}}
 
 - **Doorbell:** Sends an empty notification to wake an online Worker. Use it when the Automation reads the latest state itself (for example, running `gh` or `git fetch`).
 - **Sealed Mailbox:** Encrypts the request body and headers to the Worker's public key before sending them to the Hub, so the Hub stores only ciphertext and queues events while the Worker is offline. Each Worker mailbox holds up to 256 pending events or 16 MiB.

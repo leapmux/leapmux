@@ -26,11 +26,18 @@ export const subheaderMeta = style({
   flex: '1 1 240px',
 })
 
-export const subheaderEvents = style({
+export const schedule = style({
+  display: 'grid',
+  gridTemplateColumns: 'auto minmax(0, 1fr)',
+  gap: 'var(--space-1) var(--space-3)',
+  margin: 0,
   fontSize: 'var(--text-7)',
   color: 'var(--foreground)',
   overflowWrap: 'anywhere',
 })
+
+globalStyle(`${schedule} dt`, { color: 'var(--muted-foreground)', fontWeight: 'var(--font-normal)' })
+globalStyle(`${schedule} dd`, { margin: 0 })
 
 export const subheaderDetails = style({
   display: 'flex',
@@ -139,6 +146,9 @@ export const card = style({
   borderRadius: 'var(--radius-medium)',
   backgroundColor: 'var(--background)',
   minWidth: 0,
+  selectors: {
+    '&[aria-current="true"]': { backgroundColor: 'var(--muted)' },
+  },
 })
 
 export const cardHeader = style({

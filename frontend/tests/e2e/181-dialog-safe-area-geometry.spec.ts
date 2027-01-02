@@ -18,12 +18,10 @@ import { openSettingsAt } from './helpers/ui'
  *
  * Coverage:
  *   - Portrait (standard): status bar + home indicator (top/bottom).
- *   - Portrait phone-band (huge / Preferences): same vertical insets on the
- *     phone full-bleed huge path (`width: auto`, SAFE_MAX_HEIGHT).
+ *   - Portrait Preferences tab fills the safe area.
  *   - Landscape notch (standard): notch on the right (close button side);
  *     width ≥ sm so the desktop-band dialog path applies.
- *   - Landscape notch (huge / Preferences): same notch path for the wider
- *     Preferences panel, which restates SAFE_MAX_WIDTH_HUGE on :modal.
+ *   - Landscape Preferences tab clears the notch.
  *   - Zero-inset desktop (standard): design ceiling still caps width at 900px
  *     when safe-area insets are 0 (SAFE_MAX_WIDTH_STANDARD must not become
  *     a bare 100dvw).
@@ -49,7 +47,7 @@ async function openStandardDialog(page: import('@playwright/test').Page) {
 
 async function readDialogGeometry(page: import('@playwright/test').Page) {
   return page.evaluate(() => {
-    const dlg = document.querySelector('dialog[open]')
+    const dlg = document.querySelector('dialog[open], [data-testid="preferences-tab"]')
     const close = dlg?.querySelector('button[aria-label="Close"]')
     if (!(dlg instanceof HTMLElement) || !(close instanceof HTMLElement))
       return null
@@ -57,6 +55,7 @@ async function readDialogGeometry(page: import('@playwright/test').Page) {
     const c = close.getBoundingClientRect()
     const cs = getComputedStyle(dlg)
     return {
+      modal: dlg.matches('dialog'),
       dialog: {
         top: d.top,
         right: d.right,
@@ -87,11 +86,13 @@ function assertClearsSafeArea(
   g: NonNullable<Awaited<ReturnType<typeof readDialogGeometry>>>,
   insets: SafeInsets,
 ) {
-  // Computed style must resolve CDP-injected env() (not stay at UA inset:0).
-  expect(g.computed.top).toBe(`${insets.top}px`)
-  expect(g.computed.right).toBe(`${insets.right}px`)
-  expect(g.computed.bottom).toBe(`${insets.bottom}px`)
-  expect(g.computed.left).toBe(`${insets.left}px`)
+  // Native dialogs escape the shell. Preferences inherits the top inset from the body.
+  if (g.modal) {
+    expect(g.computed.top).toBe(`${insets.top}px`)
+    expect(g.computed.right).toBe(`${insets.right}px`)
+    expect(g.computed.bottom).toBe(`${insets.bottom}px`)
+    expect(g.computed.left).toBe(`${insets.left}px`)
+  }
 
   // Panel sits inside the safe rectangle.
   expect(g.dialog.top).toBeGreaterThanOrEqual(insets.top - 1)
@@ -127,7 +128,7 @@ test.describe('dialog safe-area geometry (portrait)', () => {
     assertClearsSafeArea(geometry!, IPHONE_PORTRAIT)
   })
 
-  test('Preferences (huge) panel and close button clear status bar and home indicator', async ({
+  test('Preferences tab and close button clear status bar and home indicator', async ({
     page,
     authenticatedWorkspace,
   }) => {
@@ -136,11 +137,10 @@ test.describe('dialog safe-area geometry (portrait)', () => {
     await openSettingsAt(page)
 
     const geometry = await readDialogGeometry(page)
-    expect(geometry, 'open Preferences dialog + close button').not.toBeNull()
+    expect(geometry, 'open Preferences tab + close button').not.toBeNull()
     assertClearsSafeArea(geometry!, IPHONE_PORTRAIT)
 
-    // Phone-band huge forces SAFE_MAX_HEIGHT; the panel must fill the safe
-    // rectangle vertically without covering the Island or home indicator.
+    // Preferences fills the safe area on a phone.
     expect(geometry!.dialog.height).toBeGreaterThanOrEqual(
       geometry!.viewport.h
       - IPHONE_PORTRAIT.top
@@ -180,7 +180,7 @@ test.describe('dialog safe-area geometry (landscape notch)', () => {
     )
   })
 
-  test('Preferences (huge) panel and close button clear a right-side notch', async ({
+  test('Preferences tab and close button clear a right-side notch', async ({
     page,
     authenticatedWorkspace,
   }) => {
@@ -189,11 +189,10 @@ test.describe('dialog safe-area geometry (landscape notch)', () => {
     await openSettingsAt(page)
 
     const geometry = await readDialogGeometry(page)
-    expect(geometry, 'open Preferences dialog + close button').not.toBeNull()
+    expect(geometry, 'open Preferences tab + close button').not.toBeNull()
     assertClearsSafeArea(geometry!, IPHONE_LANDSCAPE_NOTCH_RIGHT)
 
-    // Huge restates SAFE_MAX_WIDTH_HUGE on :modal; with 59px side insets the
-    // panel must still fit the safe rectangle (not bleed under the notch).
+    // Check the whole panel as well as the close button.
     expect(geometry!.dialog.width).toBeLessThanOrEqual(
       geometry!.viewport.w
       - IPHONE_LANDSCAPE_NOTCH_RIGHT.left

@@ -16,6 +16,7 @@ import {
   openPreferencesDialog,
   openWorkspace,
   PLATFORM_MOD,
+  preferencesView,
   queuePauseButton,
   sendMessage,
   tabById,
@@ -378,15 +379,16 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
 
     // 11. Views 4–5: Preferences -> Usage (strip toggle, retention save, and price override dialog).
     await openPreferencesDialog(page, 'usage')
-    const prefsDialog = page.getByRole('dialog', { name: 'Preferences' })
+    const prefsDialog = preferencesView(page)
     const stripSwitch = prefsDialog.getByRole('switch', { name: 'Usage section in the sidebar' })
     await expect(stripSwitch).toBeChecked()
+    await expect(railTrigger).toBeVisible()
     await stripSwitch.click()
     await expect(stripSwitch).not.toBeChecked()
-    await expect(visibleOnly(page.getByTestId('usage-sidebar-footer'))).toHaveCount(0)
+    await expect(railTrigger).toHaveCount(0)
     await stripSwitch.click()
     await expect(stripSwitch).toBeChecked()
-    await expect(visibleOnly(page.getByTestId('usage-sidebar-footer')).first()).toBeVisible()
+    await expect(railTrigger).toBeVisible()
 
     const retentionInput = prefsDialog.getByTestId('usage-settings-retention-input')
     await expect(retentionInput).toBeVisible()
@@ -434,6 +436,7 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
 
     await page.keyboard.press('Escape')
     await expect(prefsDialog).toHaveCount(0)
+    await expect(sidebarFooter).toBeVisible()
 
     // 12. Reload persistence: TAB_TYPE_USAGE and durable SQLite usage survive reload.
     await page.reload()

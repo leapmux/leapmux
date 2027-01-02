@@ -1,15 +1,20 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { PayloadOpenObserver } from './ChildTabDialogs'
+import type { SearchPreviousAttemptTarget } from './createSearchController'
+import type { OverviewSelection } from './OverviewOverlay'
 import type { TabContext } from './tabContext'
 import type { PayloadOpenOrigin, PayloadTabCreation, TabCreationCoordinator } from './useTabCreation'
 import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
+import type { AutomationRef, AutomationView } from '~/components/automation/automationShell'
+import type { MemoryTarget } from '~/components/memory/memoryShell'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { FileNavigationRequest, FileNavigationTarget } from '~/lib/linkFragments'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
+import type { SearchSeed } from '~/stores/search.store'
 import type { ArtifactGroupTab, ArtifactTab, ArtifactViewMode, FileOpenSource, FileTab, Tab, UsageViewMode } from '~/stores/tab.types'
 import type { SideChatRef, TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
@@ -25,7 +30,8 @@ import { onStorageAccountChange } from '~/lib/browserStorage'
 import { readCheckoutRoots } from '~/lib/checkoutDiscovery'
 import { getLayoutBridge } from '~/lib/layout'
 import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
-import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload, sideChatsTabPayload, usageTabPayload } from '~/lib/tabPayload'
+import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, automationTabPayload, fileTabPayload, imageTabPayload, previousAttemptTabPayload, sideChatsTabPayload, usageTabPayload, utilityTabPayload } from '~/lib/tabPayload'
+import { isUtilityTabType } from '~/stores/tab.types'
 import { emitSetTabPresentation } from '~/stores/tabOps'
 import { encodeArtifactViewMode, encodeFileDiffBase, encodeFileViewMode, initialFileModes, showsSameFileContent } from '~/stores/tabPresentation'
 import { readFileCheckoutRoot } from './fileTabCheckout'
@@ -249,6 +255,9 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   const persistPayloadTab = (open: {
     key: string
     workerId: string
+    /** A workspace-wide view can choose a different host while the request is pending. */
+    workspaceWide?: boolean
+    initialView?: PayloadTabCreation['initialView']
     draftOrigin?: PayloadTabCreation['draftOrigin']
     checkoutPinId?: string | undefined
     parentTabId?: string | undefined
@@ -303,9 +312,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
     const key = JSON.stringify([
       workspaceId,
-      open.payload.kind?.case === 'artifactLibrary' || open.payload.kind?.case === 'usage' || open.payload.kind?.case === 'sideChats'
-        ? ''
-        : open.workerId,
+      open.workspaceWide ? '' : open.workerId,
       open.parentTabId,
       open.payload.kind?.case,
       open.key,
@@ -359,6 +366,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     const request: Omit<PayloadTabCreation, 'workspaceId'> = {
       workerId: open.workerId,
       retryKey: 'payload-open',
+      initialView: open.initialView,
       draftOrigin: open.draftOrigin,
       request: { payload: open.payload, checkoutPinId: open.checkoutPinId ?? '' },
       ...(tileId
@@ -857,6 +865,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       workspaceId: workspaceId || undefined,
       payload: tab.payload,
       label: tab.label,
+      workspaceWide: true,
+      initialView: isUtilityTabType(tab.type) ? tab.metadataPatch : undefined,
       metadataPatch: tab.metadataPatch,
       ...(workspaceId && tab.tileId ? { origin: { workspaceId, tileId: tab.tileId } } : {}),
     })
@@ -956,6 +966,101 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       hostWorkerId: () => selectHostWorker(workspaceId),
       tileId: layoutStore.focusedTileId() ?? '',
       metadataPatch: target && { sideChatTarget: { workerId: target.workerId, chatId: target.chatId, nonce: ++sideChatNonce } },
+    })
+  }
+
+  let automationNonce = 0
+  const openAutomationTab = (ref: AutomationRef, mode: AutomationView, showWorkspace?: (id: string) => void): Promise<boolean> => {
+    const { workspaceId, workerId, automationId } = ref
+    if (!workspaceId || !workerId || !automationId || isWorkspaceArchived?.(workspaceId))
+      return Promise.resolve(false)
+    const existing = view.forWorkspace(workspaceId).find(t =>
+      t.type === TabType.AUTOMATION && t.workerId === workerId && t.automationId === automationId)
+    const metadataPatch = { automationTarget: { view: mode, nonce: ++automationNonce } }
+    if (existing) {
+      if (workspaceId !== getActiveWorkspaceId())
+        showWorkspace?.(workspaceId)
+      focusExistingTab(existing, metadataPatch)
+      return Promise.resolve(true)
+    }
+    if (deps.workerOnlineState?.(workerId) !== true)
+      return Promise.resolve(false)
+    return persistPayloadTab({
+      key: automationId,
+      workspaceId,
+      workerId,
+      initialView: metadataPatch,
+      metadataPatch,
+      payload: automationTabPayload(automationId),
+      label: 'Cannot open the Automation',
+    })
+  }
+
+  const openPreviousAttempt = (target: SearchPreviousAttemptTarget): Promise<boolean> => {
+    const workspaceId = getActiveWorkspaceId()
+    const { workerId, agentId } = target
+    if (!workspaceId || !workerId || !agentId || isWorkspaceArchived?.(workspaceId))
+      return Promise.resolve(false)
+    const existing = view.forWorkspace(workspaceId).find(t =>
+      t.type === TabType.PREVIOUS_ATTEMPT && t.workerId === workerId && t.attemptAgentId === agentId)
+    const metadataPatch = { attemptTarget: target }
+    if (existing) {
+      focusExistingTab(existing, metadataPatch)
+      return Promise.resolve(true)
+    }
+    return persistPayloadTab({
+      key: agentId,
+      workspaceId,
+      workerId,
+      initialView: metadataPatch,
+      metadataPatch,
+      payload: previousAttemptTabPayload(agentId),
+      label: 'Cannot open the previous attempt',
+    })
+  }
+
+  const openMemoryTab = (memoryTarget: MemoryTarget): Promise<boolean> => {
+    const workspaceId = getActiveWorkspaceId()
+    if (!workspaceId || isWorkspaceArchived?.(workspaceId))
+      return Promise.resolve(false)
+    return openWorkspaceTab(workspaceId, {
+      type: TabType.MEMORY,
+      key: 'memory',
+      payload: utilityTabPayload('memory'),
+      label: 'Cannot open Memory',
+      hostWorkerId: () => selectHostWorker(workspaceId),
+      tileId: layoutStore.focusedTileId() ?? '',
+      metadataPatch: { memoryTarget },
+    })
+  }
+
+  const openOverviewTab = (overviewTarget: OverviewSelection): Promise<boolean> => {
+    const workspaceId = getActiveWorkspaceId()
+    if (!workspaceId)
+      return Promise.resolve(false)
+    return openWorkspaceTab(workspaceId, {
+      type: TabType.OVERVIEW,
+      key: 'overview',
+      payload: utilityTabPayload('overview'),
+      label: 'Cannot open Overview',
+      hostWorkerId: () => selectHostWorker(workspaceId),
+      tileId: layoutStore.focusedTileId() ?? '',
+      metadataPatch: { overviewTarget },
+    })
+  }
+
+  const openSearchTab = (searchSeed: SearchSeed): Promise<boolean> => {
+    const workspaceId = getActiveWorkspaceId()
+    const workerId = workspaceId && selectHostWorker(workspaceId)
+    if (!workspaceId || !workerId || isWorkspaceArchived?.(workspaceId))
+      return Promise.resolve(false)
+    return persistPayloadTab({
+      key: 'search',
+      workspaceId,
+      workerId,
+      initialView: { searchSeed },
+      payload: utilityTabPayload('search'),
+      label: 'Cannot open Search',
     })
   }
 
@@ -1282,6 +1387,11 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     handleOpenArtifactsLibrary,
     handleOpenUsageTab,
     handleOpenSideChatsTab,
+    openAutomationTab,
+    openMemoryTab,
+    openOverviewTab,
+    openPreviousAttempt,
+    openSearchTab,
     handleFileOpen,
     handleChatImageOpen,
   }

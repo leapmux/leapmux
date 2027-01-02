@@ -27,18 +27,18 @@ test('creates a role, starts an agent with it, changes its instructions, and giv
   await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
   await openWorkspace(page, workspaceId)
 
-  // The dialog of the memory creates the role.
+  // Create the role in the Memory tab.
   const openMemory = () => clickRowMenuItem(null, page.getByTestId('sidebar-section-menu-workspaces_in_progress').filter({ visible: true }), page.getByTestId('sidebar-open-memory').filter({ visible: true }))
   await openMemory()
-  const memory = page.getByTestId('memory-dialog')
+  const memory = page.getByTestId('memory-tab')
   await memory.getByRole('button', { name: 'New Role…' }).click()
-  const form = page.getByTestId('memory-role-dialog')
+  const form = memory.getByTestId('memory-role-editor')
   await form.getByLabel('Name', { exact: true }).fill('Reviewer')
   await form.getByLabel('Instructions', { exact: true }).fill('Report only a defect that you can prove.')
   await form.getByRole('button', { name: 'Create Role' }).click()
   await expect(form).toBeHidden()
   await expect(memory.getByTestId('memory-levels').getByRole('button', { name: /^Reviewer/ })).toHaveAttribute('aria-current', 'true')
-  await page.keyboard.press('Escape')
+  await tabById(page, running).click()
   await expect(memory).toBeHidden()
 
   const launcher = await openAgentLauncher(page)
@@ -61,7 +61,7 @@ test('creates a role, starts an agent with it, changes its instructions, and giv
   await form.getByLabel('Instructions', { exact: true }).fill('Report only a defect with a test that fails.')
   await form.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(form).toBeHidden()
-  await page.keyboard.press('Escape')
+  await tabById(page, reviewer).click()
   await expect(memory).toBeHidden()
   for (const [prompt, answer] of [['Review the next change.', 'I write a test first.'], ['Go on.', 'The test fails.']] as const) {
     const step = await modelScript.queue({ text: answer })
@@ -80,22 +80,28 @@ test('creates a role, starts an agent with it, changes its instructions, and giv
 
 test('asks before it drops the instructions that the user typed', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
   await setMemoryViaAPI(leapmuxServer, true)
+  const agentId = await openAgentViaAPI(leapmuxServer, authenticatedEmptyWorkspace.workspaceId, realpathSync(createTestDirectory('role-draft-')))
   await addMemoryRoleViaAPI(leapmuxServer, { name: 'Reviewer', instructions: 'Read the whole change.' })
   await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
   await clickRowMenuItem(null, page.getByTestId('sidebar-section-menu-workspaces_in_progress').filter({ visible: true }), page.getByTestId('sidebar-open-memory').filter({ visible: true }))
-  const memory = page.getByTestId('memory-dialog')
+  const memory = page.getByTestId('memory-tab')
   await memory.getByTestId('memory-levels').getByRole('button', { name: /^Reviewer/ }).click()
   await memory.getByRole('button', { name: 'Edit Role…' }).click()
-  const form = page.getByTestId('memory-role-dialog')
+  const form = memory.getByTestId('memory-role-editor')
   const instructions = form.getByLabel('Instructions', { exact: true })
   await instructions.fill('Report only a defect that you can prove.')
 
   const question = page.getByRole('dialog', { name: 'Discard Your Changes' })
-  await page.mouse.click(2, 2)
+  await tabById(page, agentId).click()
+  await expect(memory).toBeHidden()
+  const tab = page.getByTestId('tab').filter({ has: page.getByRole('tab', { name: 'Memory', exact: true }) })
+  await tab.hover()
+  await tab.getByTestId('tab-close').click()
   await question.getByRole('button', { name: 'Keep Editing' }).click()
   await expect(question).toBeHidden()
+  await tab.getByRole('tab').click()
   await expect(instructions).toHaveText('Report only a defect that you can prove.')
-  await page.keyboard.press('Escape')
+  await form.getByRole('button', { name: 'Cancel' }).click()
   await question.getByRole('button', { name: 'Discard' }).click()
   await expect(form).toBeHidden()
   await expect(memory).toBeVisible()
@@ -107,8 +113,8 @@ test('sets and clears each choice of a role with the keyboard', async ({ page, a
   await setMemoryViaAPI(leapmuxServer, true)
   await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
   await clickRowMenuItem(null, page.getByTestId('sidebar-section-menu-workspaces_in_progress').filter({ visible: true }), page.getByTestId('sidebar-open-memory').filter({ visible: true }))
-  const memory = page.getByTestId('memory-dialog')
-  const form = page.getByTestId('memory-role-dialog')
+  const memory = page.getByTestId('memory-tab')
+  const form = memory.getByTestId('memory-role-editor')
   const choices = form.getByRole('group', { name: 'Starts with' })
   const { keyboard } = page
 
@@ -209,9 +215,9 @@ test('creates a role with two agents, moves the second one up, lets the launcher
   await openWorkspace(page, workspaceId)
 
   await clickRowMenuItem(null, page.getByTestId('sidebar-section-menu-workspaces_in_progress').filter({ visible: true }), page.getByTestId('sidebar-open-memory').filter({ visible: true }))
-  const memory = page.getByTestId('memory-dialog')
+  const memory = page.getByTestId('memory-tab')
   await memory.getByRole('button', { name: 'New Role…' }).click()
-  const form = page.getByTestId('memory-role-dialog')
+  const form = memory.getByTestId('memory-role-editor')
   await form.getByLabel('Name', { exact: true }).fill('Pair')
   await form.getByLabel('Instructions', { exact: true }).fill('Check both perspectives.')
 
@@ -231,14 +237,17 @@ test('creates a role with two agents, moves the second one up, lets the launcher
   await pickClaudeModel(1, 'Opus')
 
   // Move the second row (Opus) up to position 1.
-  await form.getByTestId('role-agent-more-1').click()
+  await form.getByTestId('role-agent-remove-1').press('Tab')
+  const more = form.getByTestId('role-agent-more-1')
+  await expect(more).toBeFocused()
+  await more.press('Enter')
   await page.getByRole('menuitem', { name: 'Move Up', exact: true }).click()
   await expect(form.getByTestId('role-agent-row-0')).toContainText('Opus')
   await expect(form.getByTestId('role-agent-row-1')).toContainText('Sonnet')
 
   await form.getByRole('button', { name: 'Create Role' }).click()
   await expect(form).toBeHidden()
-  await page.keyboard.press('Escape')
+  await tabById(page, runnerId).click()
   await expect(memory).toBeHidden()
 
   // Launcher shows Opus first, then clicking the second agent switches to Sonnet.

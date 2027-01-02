@@ -5,10 +5,10 @@ type: docs
 weight: 6
 sidebar:
   open: false
-source_blob: f251f6e0d43c8913334d753886dcdf99fe7b7e60
+source_blob: 791ca01cdadf24cdf8c56bc1185db0b899561770
 ---
 
-Diese Seiten zeigen, wo Sie jeden Schalter finden. Um den Dialog **Preferences** von jeder beliebigen Stelle in LeapMux aus zu öffnen, drücken Sie `⌘,` / `Ctrl+,`.
+Diese Seiten zeigen, wo Sie jeden Schalter finden. Mit `⌘,` / `Ctrl+,` öffnen Sie **Preferences** überall in LeapMux.
 
 {{< cards >}}
   {{< card link="/docs/preferences/settings/" title="Einstellungen" icon="cog" subtitle="Jede Einstellung mit ihrem Standardwert: Farbschemas, Schriftarten, Töne, das Tray-Symbol und Terminals." >}}

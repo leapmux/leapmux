@@ -3,7 +3,7 @@ title: "共享记忆与角色"
 description: "让所有厂商的智能体共用一套记忆：保存事实，审查智能体的更改，为智能体分配角色，并导入您已有的笔记。"
 type: docs
 weight: 5
-source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
+source_blob: d60ee36ca81a3670d9b9310958c548f4ad37abb4
 ---
 
 共享记忆保存事实和指令，供 LeapMux 中的所有智能体读取，无论智能体来自哪个厂商。本页介绍如何开启共享记忆、如何管理其中的条目，以及 LeapMux 将它们存储在哪里。
@@ -32,6 +32,8 @@ source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 打开 **Workspaces** 旁的 **`⋯`** 菜单，然后选择 **Memory…**。也可以在[命令面板](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)中选择 **Open Memory**。
 
 {{< screenshot src="memory" alt="左侧是记忆的各个层级，右侧是一个仓库的指令和条目" caption="一个仓库的条目" >}}
+
+LeapMux 会在标签页中打开 **Memory**。将该标签页与聊天或文件并排显示，即可对照指令检查工作内容。可以在该标签页中查看条目的历史记录、编辑角色或审查要导入的内容。各个工作空间可以分别显示同一份共享记忆中的不同条目。如果无法打开标签页，LeapMux 会打开对话框。
 
 左侧的列表显示各个层级。**层级**决定哪些智能体会收到条目：
 
@@ -90,7 +92,7 @@ LeapMux 会将已删除的条目和以前的版本保留 {{< duration account-st
 3. 在 **Starts with** 下选择程序、模型、推理强度和权限，或将某个选项保留为 **Not set**，让启动器使用您的[启动默认值](/docs/agents/permissions/#launch-defaults)或启动器上次的选择。
 4. 在启动器中，点击消息输入框上方的 **No Role**，然后选择角色。
 
-{{< screenshot src="role-dialog" alt="Edit Role 对话框，其中包含 Name、When to use it、Instructions 以及 Starts with 下的智能体" caption="Edit Role：名称、何时使用、指令，以及 Starts with 下按顺序排列的智能体列表" >}}
+{{< screenshot src="role-dialog" alt="Edit Role 表单，其中包含 Name、When to use it、Instructions 以及 Starts with 下的智能体" caption="Edit Role：名称、何时使用、指令，以及 Starts with 下按顺序排列的智能体列表" >}}
 
 启动器会填入该角色的选项。如需为正在运行的智能体更换角色，请右键点击其标签页，然后选择 **Role**。智能体会随下一次输入收到新的指令，但其程序和模型保持不变。
 
@@ -144,7 +146,7 @@ roles:
 
 许多智能体程序会保存自己的笔记。只有在您导入这些笔记之后，其他智能体才能看到它们。
 
-1. 在 **Memory** 对话框或 **Preferences → Memory** 中点击 **Import Memories…**。
+1. 在 **Memory** 或 **Preferences → Memory** 中点击 **Import Memories…**。
 2. 选择机器和程序。
 3. 选中笔记，为每条笔记选择层级，然后点击 **Import**。
 
@@ -170,7 +172,7 @@ LeapMux 无法导入 GitHub Copilot 的笔记，因为该程序将笔记保存�
 随着共享记忆不断增长，可以设置一个自动化来审查条目、合并重复项、对照您的仓库检查过时的事实，并标记过时的条目。
 
 1. 打开共享记忆（点击 **Workspaces** 旁的 **`⋯`** → **Memory…**）。
-2. 在共享记忆对话框的侧边栏中点击 **Tidy Up Regularly…**。随后会打开 **New Automation** 表单，并预先填入整理计划、指令和权限。
+2. 在 **Memory** 的侧边栏中点击 **Tidy Up Regularly…**。随后会打开 **New Automation** 表单，并预先填入整理计划、指令和权限。
 3. 选择机器、智能体和计划，然后点击 **Create Automation**。
 
 如需从命令行创建该自动化，请运行 `leapmux memory tidy`（加 `--dry-run` 可预览）。

@@ -1,12 +1,12 @@
 ---
 title: "Preferences"
-description: "Every setting in the LeapMux Preferences dialog: what it does, its default value, and whether it follows your account or stays on one device."
+description: "Every setting in LeapMux Preferences: what it does, its default value, and whether it follows your account or stays on one device."
 type: docs
 weight: 1
 llms_full: false
 ---
 
-The **Preferences** dialog holds every personal setting of LeapMux. This page explains how to change a setting, and then lists each one with its default.
+**Preferences** holds every personal setting of LeapMux. This page explains how to change a setting, and then lists each one with its default.
 
 ## Open Preferences and find a setting
 
@@ -18,7 +18,9 @@ Press [[cmd:app.openPreferences]] to open Preferences, then press `/` to search 
 2. Choose a category on the left. To search all categories, press `/` and type a word, such as `font`.
 3. Change the setting. LeapMux applies the change at once. A form with its own button, such as **Save Profile**, waits for that button.
 
-{{< screenshot src="preferences-dialog" alt="The Preferences dialog with the search box and the list of categories on the left, and the Appearance settings on the right. Each setting has an Account default menu beside its name." caption="The menu beside each setting shows where the value applies." >}}
+{{< screenshot src="preferences-dialog" alt="The Preferences tab with the search box and the list of categories on the left, and the Appearance settings on the right. Each setting has an Account default menu beside its name." caption="The menu beside each setting shows where the value applies." >}}
+
+The **Preferences** tab belongs to this window. It stays available when no Worker is online. Click **Maximize Preferences** to use the whole window, then **Show Beside Workspace** to see the effect of a setting beside your work. On a phone, Preferences fills the screen.
 
 ## Use one value everywhere, or another value on this device
 
@@ -31,7 +33,7 @@ LeapMux stores most settings in one of two places. The tables below show the pla
 - **Account:** LeapMux saves the value to your account. It applies in every browser and every desktop app where you sign in.
 - **This device:** LeapMux saves the value in this browser, or in this installation of LeapMux Desktop. No other device sees it.
 
-The last two settings under [Usage](#usage) are different. LeapMux stores them on your machines, although the dialog shows **This device** beside them.
+The last two settings under [Usage](#usage) are different. LeapMux stores them on your machines, although Preferences shows **This device** beside them.
 
 You can also give an account setting a different value on one device:
 

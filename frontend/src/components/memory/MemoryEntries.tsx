@@ -1,11 +1,10 @@
 import type { Component } from 'solid-js'
 import type { MemoryEntryView } from '~/generated/proto/leapmux/v1/memory_pb'
 import type { EntryChange } from '~/stores/memory.store'
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { RowSelectionBar } from '~/components/common/RowSelectionBar'
 import { Tooltip } from '~/components/common/Tooltip'
 import { useRowSelection } from '~/components/common/useRowSelection'
-import { createKeyedElementRefs } from '~/lib/keyedElementRefs'
 import { keyOfLevel, levelOfKey } from './levelKeys'
 import * as styles from './memory.css'
 import { MemoryEntryRow } from './MemoryEntryRow'
@@ -19,15 +18,12 @@ export interface MemoryEntriesProps {
   showLevel?: boolean
   /** Another mark of an entry. */
   markOf?: ((entry: MemoryEntryView) => { text: string, warning: boolean } | undefined) | undefined
-  /** The entry that gets the focus once it is here. */
-  focusOn?: string | undefined
 }
 
 /** The entries of one page, with their selection. */
 export const MemoryEntries: Component<MemoryEntriesProps> = (props) => {
   const view = useMemoryView()
   const { writer } = view
-  const cards = createKeyedElementRefs<string, HTMLElement>()
   const [history, setHistory] = createSignal<string>()
 
   const byId = createMemo(() => new Map(props.entries.map(view => [view.entryId, view])))
@@ -49,21 +45,6 @@ export const MemoryEntries: Component<MemoryEntriesProps> = (props) => {
   createEffect(on(ids, () => selection.prune(), { defer: true }))
   const selected = () => ids().flatMap(id => (selection.isSelected(id) ? [byId().get(id)!] : [])).filter(Boolean)
 
-  const focusCard = (id: string | undefined) => {
-    const card = id === undefined
-      ? undefined
-      : cards.get(id)
-    card?.focus()
-    card?.scrollIntoView?.({ block: 'nearest' })
-  }
-  let asked: string | undefined
-  createEffect(() => {
-    const id = props.focusOn
-    if (id === undefined || id === asked || !byId().has(id))
-      return
-    asked = id
-    untrack(() => queueMicrotask(() => focusCard(id)))
-  })
   let disposed = false
   onCleanup(() => {
     disposed = true
@@ -85,8 +66,8 @@ export const MemoryEntries: Component<MemoryEntriesProps> = (props) => {
         countReaders: true,
         after: () => {
           selection.clear()
-          if (!disposed)
-            queueMicrotask(() => focusCard(next))
+          if (!disposed && next !== undefined)
+            queueMicrotask(() => view.focusCard(next))
         },
       },
     )
@@ -118,7 +99,7 @@ export const MemoryEntries: Component<MemoryEntriesProps> = (props) => {
             const entry = createMemo<MemoryEntryView>(last => byId().get(id) ?? last!)
             return (
               <li
-                ref={el => cards.register(id, el)}
+                ref={el => view.registerCard(id, el)}
                 tabIndex={-1}
                 class={styles.card}
                 classList={{ [styles.cardSelected]: selection.isSelected(id) }}
@@ -134,6 +115,9 @@ export const MemoryEntries: Component<MemoryEntriesProps> = (props) => {
                   onDelete={() => void deleteEntries([entry()])}
                   onHistory={() => setHistory(id)}
                 />
+                <Show when={view.inline && history() === id}>
+                  <MemoryHistory entryId={id} onClose={() => setHistory(undefined)} />
+                </Show>
               </li>
             )
           }}
@@ -168,7 +152,7 @@ export const MemoryEntries: Component<MemoryEntriesProps> = (props) => {
           }}
         />
       </RowSelectionBar>
-      <Show when={history()} keyed>
+      <Show when={!view.inline && history()} keyed>
         {id => <MemoryHistory entryId={id} onClose={() => setHistory(undefined)} />}
       </Show>
     </>

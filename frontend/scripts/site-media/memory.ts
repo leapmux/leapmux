@@ -13,7 +13,7 @@ import { bashToolCall } from '../../tests/e2e/helpers/providerToolCalls'
 import { deliberateWorkingDir } from '../../tests/e2e/helpers/providerWorkingDir'
 import { needsAttentionRows, sidebarSectionHeader } from '../../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../../tests/e2e/helpers/workerTabs'
-import { clampClip, openSiteMediaPage, padClip, requireBox, requireSettledBox, snap, typeComposerAndSend, waitForNoToast, waitForTheme } from '../sitePageHelpers'
+import { clampClip, openSiteMediaPage, requireBox, requireSettledBox, snap, typeComposerAndSend, waitForNoToast, waitForTheme } from '../sitePageHelpers'
 
 /** The sidebar has 249 px here, as in every other picture of it. */
 const VIEW = { width: 1280, height: 940 }
@@ -138,34 +138,34 @@ export async function captureMemory(browser: Browser, server: Server, repos: Fix
     const menu = section.getByTestId('sidebar-section-menu-workspaces_in_progress')
     await menu.click()
     await page.getByTestId('sidebar-open-memory').click()
-    const dialog = page.getByTestId('memory-dialog')
-    await dialog.getByTestId('memory-levels').getByRole('button', { name: /payments-api/ }).click()
-    await dialog.getByText('The integration tests need Docker').waitFor({ state: 'visible', timeout: 15_000 })
+    const memory = page.getByTestId('memory-tab')
+    await memory.getByTestId('memory-levels').getByRole('button', { name: /payments-api/ }).click()
+    await memory.getByText('The integration tests need Docker').waitFor({ state: 'visible', timeout: 15_000 })
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      await snap(page, 'memory', theme, async () => padClip(await requireSettledBox(dialog, 'the memory view'), 32, 28), recorded)
+      await snap(page, 'memory', theme, () => requireSettledBox(memory, 'the Memory tab'), recorded)
     }
-    await dialog.getByTestId('memory-levels').getByRole('button', { name: /Reviewer/ }).click()
-    await dialog.getByRole('button', { name: 'Edit Role…' }).click()
-    const roleDialog = page.getByTestId('memory-role-dialog')
-    await roleDialog.waitFor({ state: 'visible', timeout: 15_000 })
+    await memory.getByTestId('memory-levels').getByRole('button', { name: /Reviewer/ }).click()
+    await memory.getByRole('button', { name: 'Edit Role…' }).click()
+    const roleEditor = page.getByTestId('memory-role-editor')
+    await roleEditor.waitFor({ state: 'visible', timeout: 15_000 })
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      await snap(page, 'role-dialog', theme, async () => padClip(await requireSettledBox(roleDialog, 'the role dialog'), 32, 28), recorded)
+      await snap(page, 'role-dialog', theme, () => requireSettledBox(memory, 'the Memory tab with the role editor'), recorded)
     }
-    await page.keyboard.press('Escape')
-    await roleDialog.waitFor({ state: 'hidden' })
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'hidden' })
+    await roleEditor.getByRole('button', { name: 'Cancel' }).click()
+    await roleEditor.waitFor({ state: 'hidden' })
+    await page.locator('[data-testid="tab"][data-tab-type="memory"]:visible').getByTestId('tab-close').click()
+    await memory.waitFor({ state: 'hidden' })
 
     await page.getByTestId('app-menu-trigger').first().click()
     await page.getByRole('menuitem', { name: 'Preferences' }).click()
-    const preferences = page.getByRole('dialog', { name: 'Preferences' })
+    const preferences = page.getByTestId('preferences-tab').or(page.getByTestId('preferences-dialog'))
     await preferences.getByTestId('preferences-nav-memory').click()
     await preferences.getByText('Up to date').first().waitFor({ state: 'visible', timeout: 15_000 })
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      await snap(page, 'memory-preferences', theme, async () => padClip(await requireSettledBox(preferences, 'the preferences'), 40, 32), recorded)
+      await snap(page, 'memory-preferences', theme, () => requireSettledBox(preferences, 'the Preferences tab'), recorded)
     }
     await page.keyboard.press('Escape')
     await preferences.waitFor({ state: 'hidden' })

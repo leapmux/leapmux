@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { PreferencesDialog } from '~/components/settings/PreferencesDialog'
 import type { MemoryStore } from '~/stores/memory.store'
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { Portal } from 'solid-js/web'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { showWarnToast } from '~/components/common/Toast'
 import { closeMemory, closeNoticeReview, closeQuestion, memoryShell, memoryTarget, noticeTarget, questionTarget } from '~/components/memory/memoryShell'
@@ -9,6 +10,7 @@ import { useAuth } from '~/context/AuthContext'
 import { formatErrorMessage } from '~/lib/errors'
 import { registerTestResetHook } from '~/lib/testResetHooks'
 import { memory } from '~/stores/memory.store'
+import { preferencesHost } from './PreferencesTab'
 import { closePreferences, openPreferences, showPreferencesDialog } from './UserMenuState'
 
 /** A dialog whose module loads with its first opening. */
@@ -150,7 +152,13 @@ export const UserMenuDialogs: Component = () => {
         {category => (
           <Show keyed when={preferencesDialog.loaded()}>
             {DialogComponent => (
-              <DialogComponent category={category()} onCategory={openPreferences} onClose={closePreferences} />
+              <Show when={preferencesHost()} keyed fallback={<DialogComponent category={category()} onCategory={openPreferences} onClose={closePreferences} />}>
+                {host => (
+                  <Portal mount={host} ref={el => el.style.display = 'contents'}>
+                    <DialogComponent inTab category={category()} onCategory={openPreferences} onClose={closePreferences} />
+                  </Portal>
+                )}
+              </Show>
             )}
           </Show>
         )}

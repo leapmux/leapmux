@@ -36,6 +36,8 @@ Open the **`⋯`** menu beside **Workspaces**, and choose **Memory…**. You can
 
 {{< screenshot src="memory" alt="The levels of the memory at the left, and the instructions and the entries of one repository at the right" caption="The entries of one repository." >}}
 
+LeapMux opens **Memory** in a tab. Put it beside a chat or a file to compare the instructions with the work. You can read the history of an entry, edit a role, or review an import there. Each workspace can show a different entry of the same shared memory. If LeapMux cannot open a tab, it opens a dialog.
+
 The list at the left shows the levels. A **level** decides which agents get an entry:
 
 | Level | Which agents get it |
@@ -93,7 +95,7 @@ A role is a job that you define once, such as "Reviewer". It holds instructions,
 3. Under **Starts with**, choose a program, model, effort, and permissions, or leave a choice on **Not set** so the launcher uses your [launch defaults](/docs/agents/permissions/#launch-defaults) or its own last choice.
 4. In the launcher, click **No Role** above the message box, and choose the role.
 
-{{< screenshot src="role-dialog" alt="The Edit Role dialog with Name, When to use it, Instructions, and agents under Starts with" caption="Edit Role: name, when to use it, instructions, and the ordered list of agents under Starts with." >}}
+{{< screenshot src="role-dialog" alt="The Edit Role form with Name, When to use it, Instructions, and agents under Starts with" caption="Edit Role: name, when to use it, instructions, and the ordered list of agents under Starts with." >}}
 
 The launcher fills in the choices of the role. To give another role to a running agent, right-click its tab, and choose **Role**. The agent gets the new instructions with its next input, but it keeps its program and its model.
 
@@ -147,7 +149,7 @@ Repository roles can set **Bypass permissions** without extra confirmation. See 
 
 Many agent programs keep notes of their own. Other agents see them only after you import them.
 
-1. Click **Import Memories…** in the **Memory** dialog or in **Preferences → Memory**.
+1. Click **Import Memories…** in **Memory** or in **Preferences → Memory**.
 2. Choose the machine and the program.
 3. Select the notes, choose a level for each one, and click **Import**.
 
@@ -173,7 +175,7 @@ LeapMux has no import for the notes of GitHub Copilot, because this program keep
 As your shared memory grows, you can set up an Automation that reviews entries, merges duplicates, checks stale facts against your repositories, and flags outdated entries.
 
 1. Open the memory (**`⋯`** beside **Workspaces** → **Memory…**).
-2. Click **Tidy Up Regularly…** in the sidebar of the memory dialog. The **New Automation** form opens pre-filled with the tidying schedule, instruction, and rights.
+2. Click **Tidy Up Regularly…** in the sidebar of **Memory**. The **New Automation** form opens pre-filled with the tidying schedule, instruction, and rights.
 3. Choose the machine, agent, and schedule, and click **Create Automation**.
 
 To create the Automation from the command line, run `leapmux memory tidy` (`--dry-run` to preview).

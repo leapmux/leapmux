@@ -3,7 +3,7 @@ title: "Reiniciar, retomar e bifurcar"
 description: "Reinicie um agente na aba após uma atualização ou um novo login, retome uma sessão antiga, bifurque uma conversa e corrija um agente que não inicia."
 type: docs
 weight: 6
-source_blob: d8bc7e1893ae86e1eeeebf101f5ee9de721a2c99
+source_blob: 5989879c168e70379886a66919cce6e0e292e339
 ---
 
 Esta página mostra como carregar uma nova versão de um agente, como continuar uma conversa antiga e como experimentar uma segunda direção a partir da mesma conversa.
@@ -54,7 +54,7 @@ Abra o menu da aba de agente e selecione **Failover to Another Agent…**. Escol
 
 O LeapMux inicia o novo agente antes de parar o agente anterior. O novo agente assume o tile, a worktree, a função e as mensagens da fila que podem ser transferidas. Entradas vinculadas a uma aprovação ou a uma pergunta da sessão nativa ficam na tentativa anterior. O LeapMux informa que essas entradas não foram entregues.
 
-Abra **Info** e clique em **Previous Attempt** para ler o histórico da conversa anterior. Enquanto o LeapMux mantiver o vínculo entre as tentativas, uma busca pelo ID do agente anterior entre as abas abertas encontrará o novo agente. Bifurcar uma conversa cria uma aba separada, com sessão própria.
+Abra **Info** e clique em **Previous Attempt** para ler o histórico da conversa anterior. Para ver esse histórico em modo somente leitura ao lado da conversa com o novo agente, clique em **Open in Tab**. Se você fechar o histórico, o novo agente continuará em execução. Enquanto o LeapMux mantiver o vínculo entre as tentativas, uma busca pelo ID do agente anterior entre as abas abertas encontrará o novo agente. Bifurcar uma conversa cria uma aba separada, com sessão própria.
 
 {{< screenshot src="agent-failover" alt="Caixa de diálogo Failover to Another Agent com a aba atual, as opções de substituição, a nota para passar o trabalho ao novo agente e o botão Fail Over." >}}
 

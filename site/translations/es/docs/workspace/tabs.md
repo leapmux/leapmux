@@ -3,10 +3,10 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
+source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
 ---
 
-Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
+Una pestaña muestra un elemento, como una conversación con un agente o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
 
 Las pestañas están en tiles. Un tile es un área rectangular de la ventana con su propia barra de pestañas, y muestra una pestaña a la vez. Para ver varias pestañas a la vez, [divida el tile](/docs/workspace/layout/).
 
@@ -24,6 +24,13 @@ Las pestañas están en tiles. Un tile es un área rectangular de la ventana con
 | Biblioteca de artefactos (Artifacts Library) | [Todos sus artefactos](/docs/workspace/artifacts/) |
 | Uso (Usage) | [Tokens, costos y límites](/docs/agents/usage/). Un espacio de trabajo tiene como máximo una pestaña de este tipo. |
 | Chats paralelos (Side Chats) | [Sus preguntas al margen de las conversaciones con sus agentes](/docs/agents/side-chats/#find-a-side-chat-again). Un espacio de trabajo tiene como máximo una pestaña de este tipo. |
+| Memoria (Memory) | [Entradas, instrucciones y roles compartidos](/docs/workspace/shared-memory/). Un espacio de trabajo tiene como máximo una pestaña de este tipo. |
+| Automatización (Automation) | [Ejecuciones, configuración y versiones de una automatización guardada](/docs/automations/runs/) |
+| Intento anterior (Previous Attempt) | [La conversación anterior al cambio de agente, en modo de solo lectura](/docs/agents/restart-and-fork/#switch-agents-with-failover) |
+| Vista general (Overview) | [Trabajo en curso y actividad reciente](/docs/workspace/attention/#open-overview). Un espacio de trabajo tiene como máximo una pestaña de este tipo. |
+| Búsqueda (Search) | [Una búsqueda y sus resultados](/docs/workspace/search/#compare-searches). Puede comparar varias búsquedas en tiles distintos. |
+
+[Preferencias](/docs/preferences/settings/) se abre en una pestaña de la ventana actual. Si cambia de espacio de trabajo en una pantalla ancha, la pestaña sigue visible junto al nuevo espacio de trabajo.
 
 ## Cambiar de una pestaña a otra {#switch-between-tabs}
 
@@ -146,6 +153,10 @@ Repita la acción para volver a abrir la pestaña que cerró antes de esa. Cada 
 | Navegador | La misma dirección |
 | Archivo, imagen o artefacto | La misma vista |
 | Grupo de artefactos | La galería del grupo |
+| Memoria o vista general | La vista con su selección inicial |
+| Automatización | Las ejecuciones de la automatización guardada |
+| Intento anterior | La misma conversación, si sigue disponible |
+| Búsqueda | Una búsqueda nueva con la consulta vacía |
 | Pestaña padre con sus pestañas hijas | Todas ellas, en el mismo grupo |
 
 LeapMux no puede volver a abrir una pestaña mientras la máquina de esa pestaña está sin conexión. La lista no incluye las pestañas cuyo worktree eliminó junto con ellas.

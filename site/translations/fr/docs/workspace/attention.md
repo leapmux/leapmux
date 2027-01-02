@@ -3,7 +3,7 @@ title: "Onglets qui ont besoin de vous"
 description: "Agents en attente dans tous vos espaces de travail, approbations dans la barre latérale, examen des modifications et coupure du son de fin de tour par appareil."
 type: docs
 weight: 4
-source_blob: abf497e9a6337e9d054e6ba29565e3ddf5ed5730
+source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
 ---
 
 Regardez sous **Workspaces** dans la barre latérale gauche pour voir quels agents attendent une réponse. Vous pouvez y approuver une commande sans quitter la discussion que vous lisez.
@@ -35,6 +35,8 @@ La liste ignore normalement les [onglets en sourdine et les onglets délégués]
 ## Ouvrir Overview {#open-overview}
 
 Appuyez sur `⇧⌘M` / `Ctrl+Shift+M`, choisissez **Toggle Overview** dans la palette de commandes ou choisissez **Overview** dans le menu de la section des espaces de travail. Choisissez **Current Workspace** ou **All Workspaces** pour changer la portée de la vue.
+
+Cliquez sur **Open in Tab** pour garder la vue Overview à côté de votre travail. L’onglet conserve la portée et la période que vous avez choisies.
 
 Overview réunit les éléments qui requièrent votre attention, les agents au travail et un résumé de l’activité récente. Dans **Since you were away (digest)**, choisissez **Last Visit**, **1h**, **24h** ou **7d**. Le résumé compte les tours terminés, les tâches et les exécutions d’automatisations, et inclut l’utilisation enregistrée par les Workers connectés.
 

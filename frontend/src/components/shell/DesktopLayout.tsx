@@ -433,10 +433,10 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
   createEffect(() => props.setLeftSidebarVisible?.(!leftSide.collapsed()))
   createEffect(() => props.setRightSidebarVisible?.(!rightSide.collapsed()))
 
-  // --- Auto-collapse / expand on viewport resize ---
-  const applyViewportResize = () => {
+  // A window-local Preferences tab changes the space for the workspace without resizing the window.
+  const applyViewportResize = (viewportWidth: number) => {
     const decision = decideAutoCollapse({
-      viewportWidth: window.innerWidth,
+      viewportWidth,
       leftCollapsed: leftSide.collapsed(),
       rightCollapsed: rightSide.collapsed(),
       leftWidth: leftSide.width(),
@@ -453,14 +453,18 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
     saveSidebarState()
   }
 
-  let resizeRafId: number | null = null
-  const handleViewportResize = () => {
-    if (resizeRafId !== null)
-      return
-    resizeRafId = requestAnimationFrame(() => {
-      resizeRafId = null
-      applyViewportResize()
+  const observeLayout = (element: HTMLElement) => {
+    // Keep the saved sidebars on first paint. Observe only changes to the available width.
+    let lastWidth = window.innerWidth
+    const observer = createRafResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width
+      if (width && width !== lastWidth) {
+        lastWidth = width
+        applyViewportResize(width)
+      }
     })
+    observer?.observe(element)
+    onCleanup(() => observer?.disconnect())
   }
 
   onCleanup(onStorageAccountChange(() => {
@@ -478,12 +482,8 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
     applySavedSidebar(readSavedSidebar())
   }))
 
-  window.addEventListener('resize', handleViewportResize)
   onCleanup(onBeforeStorageFlush(() => saveSidebarState.flush()))
   onCleanup(() => {
-    window.removeEventListener('resize', handleViewportResize)
-    if (resizeRafId !== null)
-      cancelAnimationFrame(resizeRafId)
     saveSidebarState.flush()
     props.setExpandLeftSidebar?.(undefined)
     props.setExpandRightSidebar?.(undefined)
@@ -495,7 +495,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
 
   return (
     <>
-      <div class={styles.shell} style={{ display: 'flex' }}>
+      <div ref={observeLayout} class={styles.shell} style={{ display: 'flex' }}>
         {/* Left sidebar */}
         <div
           class={styles.sidebar}

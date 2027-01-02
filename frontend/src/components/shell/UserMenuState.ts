@@ -8,16 +8,15 @@ import { OPEN_DIALOG_SELECTOR } from '~/lib/textInputBehavior'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 
 /**
- * The search parameter that carries the Preferences dialog: its presence
- * opens the dialog, and its value is the category id to show (a NAV_GROUPS
- * id, e.g. 'appearance' or 'admin-email').
+ * The prefs parameter opens Preferences at the specified category. A workspace shows
+ * the tab beside its tiles. Other pages can show the same settings in a dialog.
  *
  * PREFERENCES HAS AN ADDRESS, and the address is the one source of truth for
  * both facts. Three things follow, and a signal supplied none of them:
  *
- *   - The Back button closes the dialog, because opening it pushes a history
+ *   - The Back button closes Preferences, because opening it pushes a history
  *     entry.
- *   - A pasted link opens the dialog on the section it specifies.
+ *   - A pasted link opens Preferences on the section it specifies.
  *   - The OAuth step-up leg has a real target to return the browser to. It is
  *     a full-document navigation out of the app, and it used to come back to
  *     "/" with the panel gone. An account that holds no password and no
@@ -25,12 +24,8 @@ import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
  *     changing the email or detaching a provider could not be completed at
  *     all.
  *
- * A SEARCH PARAMETER rather than a `/preferences/:category` route, because
- * Preferences renders OVER the app rather than in place of it. A route would
- * have to keep the shell mounted underneath and render nothing in the outlet,
- * which states the same arrangement less honestly, and it would take the
- * desktop Apple-menu item away from the page it opens over. A search parameter
- * modifies the current page, which is what the dialog does.
+ * Keeping the current route preserves the mounted workspace and lets the
+ * desktop Apple menu open Preferences on any page with a signed-in account.
  */
 const PREFERENCES_PARAM = 'prefs'
 
@@ -63,7 +58,7 @@ interface PreferencesAddressHandle {
 const [address, setAddress] = createSignal<PreferencesAddressHandle | null>(null)
 
 /**
- * Whether the open dialog owns a history entry that this app pushed.
+ * Whether Preferences owns a history entry that this app pushed.
  *
  * The address cannot carry this, and the two cases need different closes.
  * `/?prefs=account` reads the same whether `openPreferences` pushed it or the
@@ -73,7 +68,7 @@ const [address, setAddress] = createSignal<PreferencesAddressHandle | null>(null
  * entry before it belongs to another site, or does not exist.
  *
  * It goes stale in one direction only, and harmlessly. The user can press Back
- * themselves, or Forward again, which opens and closes the dialog without
+ * themselves, or Forward again, which opens and closes Preferences without
  * calling either function here. The next open pushes and writes the flag
  * again; a close that finds it false replaces instead, which leaves one extra
  * entry and never leaves the app.
@@ -174,7 +169,7 @@ export function openAgentDiagnostics(workerId?: string): void {
 }
 
 /**
- * The category the Preferences dialog shows, or null while it is closed.
+ * The category Preferences shows, or null while it is closed.
  *
  * The name predates the address: the value is the category, and "null means
  * closed" is what makes it read as a condition at the one mount.
@@ -183,12 +178,12 @@ export function showPreferencesDialog(): string | null {
   return address()?.category() ?? null
 }
 
-/** Whether the Preferences dialog is open and is the topmost open dialog. */
+/** Whether Back or Close should dismiss Preferences in this window. */
 export function isPreferencesTopmostDialog(): boolean {
   if (showPreferencesDialog() === null || typeof document === 'undefined')
     return false
   // Any non-native ARIA dialog (such as mobile TabSheet) opened above Preferences blocks dismissal.
-  if (document.querySelector('[role="dialog"]:not(dialog), [role="alertdialog"]:not(dialog)') !== null)
+  if (document.querySelector('[role="dialog"]:not(dialog):not([aria-hidden="true"]), [role="alertdialog"]:not(dialog):not([aria-hidden="true"])') !== null)
     return false
   // Prefer toastLayer's open-order modal stack (mirrors browser top-layer order across arbitrary DOM positions).
   const trackedTopmost = topmostModalDialog()
@@ -196,6 +191,8 @@ export function isPreferencesTopmostDialog(): boolean {
     return trackedTopmost.matches('[data-testid="preferences-dialog"]')
   // Fallback when dialogs were mounted without hostToasts (e.g. lightweight DOM tests).
   const openDialogs = document.querySelectorAll(OPEN_DIALOG_SELECTOR)
+  if (!openDialogs.length && document.activeElement?.closest('[data-testid="preferences-tab"]'))
+    return true
   const topmost = openDialogs.length > 0
     ? openDialogs[openDialogs.length - 1]
     : null
@@ -204,15 +201,13 @@ export function isPreferencesTopmostDialog(): boolean {
 
 /**
  * Puts Preferences on `category`, from any entry point (the app menu, the
- * shortcut, the desktop menu item) -- and from the dialog's own navigation,
- * which moves an already-open dialog to another section.
+ * shortcut, the desktop menu item) or the navigation inside Preferences.
  *
- * A closed dialog PUSHES, so the Back button closes it again. An open one
- * REPLACES, so browsing the sections does not fill the history.
+ * Opening Preferences pushes a history entry so Back closes it. Browsing
+ * sections replaces that entry to keep the history short.
  *
- * It does nothing while no Router exists, which is the desktop launcher before
- * it connects. The dialog cannot render there either: it mounts under the same
- * Router.
+ * Before the desktop launcher connects, it has no Router. Preferences
+ * needs the Router to open and to render.
  */
 export function openPreferences(category: string = DEFAULT_NAV_GROUP_ID): void {
   const current = targetSignal()
@@ -234,7 +229,7 @@ export function openDevtoolsFromNativeMenu(): void {
     showWarnToast('Open a connected workspace to use developer tools')
 }
 
-/** Close the Preferences dialog. */
+/** Close Preferences. */
 export function closePreferences(): void {
   clearPreferencesTarget()
   const here = address()

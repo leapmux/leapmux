@@ -104,11 +104,11 @@ test.describe('Turn End Sound Preferences', () => {
     await expectDoorbellQuiet(page, 0, boundary)
   })
 
-  test('should NOT play sound when opening and closing Preferences dialog', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  test('should NOT play sound when opening and closing Preferences', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
     void authenticatedWorkspace // fixture trigger
     await prepareUiSoundProbe(page, leapmuxServer.adminUserId, modelScript)
 
-    // Open and close the Preferences dialog (no full navigation)
+    // Open and close Preferences (no full navigation)
     const dialog = await openSettingsAt(page)
     await dialog.getByLabel('Close').click()
     await expect(dialog).not.toBeVisible()

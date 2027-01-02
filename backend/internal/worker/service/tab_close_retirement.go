@@ -59,8 +59,8 @@ func (svc *Service) lockBrowserTabForRetirement(key ownedTabKey) func() {
 // retireTabResource writes SQL only. Its caller publishes effects after commit.
 func (svc *Service) retireTabResource(ctx context.Context, q *db.Queries, key ownedTabKey) (tabCloseRetirement, error) {
 	var retirement tabCloseRetirement
-	switch key.tabType {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+	switch {
+	case key.tabType == leapmuxv1.TabType_TAB_TYPE_AGENT:
 		ids, err := q.ListAgentTreeIDs(ctx, key.tabID)
 		if err != nil {
 			return retirement, err
@@ -90,11 +90,11 @@ func (svc *Service) retireTabResource(ctx context.Context, q *db.Queries, key ow
 			retirement.ClosedAgentIDs = append(retirement.ClosedAgentIDs, id)
 		}
 		return retirement, firstErr
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+	case key.tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		retired, err := rowsAffected(q.CloseTerminal(ctx, key.tabID))
 		retirement.RetiredLiveRow = retired
 		return retirement, err
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+	case isPayloadTabType(key.tabType):
 		kind, err := revokeTabPayloadRow(ctx, q, key.userID, key.tabID, tabcreation.IsArtifactViewerTabType(key.tabType))
 		retirement.PayloadKind = kind
 		retirement.RetiredLiveRow = kind != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED

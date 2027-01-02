@@ -3,24 +3,26 @@ title: "Exécutions, nettoyage et modifications par les agents"
 description: "Exécutions d’automatisation : limites de durée, notifications, nettoyage des worktrees et branches, confiance et restauration des modifications d’un agent."
 type: docs
 weight: 3
-source_blob: 7208e256ec9093f13baa726f22a679fe36409935
+source_blob: 2ab0b408ba3e47849bbba4b137c7b7e36d8f7c0a
 ---
 
 Chaque fois qu’une automatisation démarre, LeapMux ouvre une exécution dans l’espace de travail de cette automatisation. Cette page explique ce qui appartient à une exécution, comment le nettoyage traite ses fichiers et ses branches, comment fonctionnent les notifications et comment examiner ou annuler les modifications qu’un agent a apportées à une automatisation.
 
 ## Consulter les exécutions {#inspect-runs}
 
-Dans la barre latérale gauche, chaque automatisation dispose de sa propre ligne d’espace de travail. Ouvrez le menu **`⋯`** de l’espace de travail et choisissez **Show Runs…** (ou cliquez sur **Show Runs** sur une carte d’automatisation dans [Onglets qui ont besoin de vous](/docs/workspace/attention/)) pour ouvrir la boîte de dialogue des exécutions.
+Dans la barre latérale gauche, chaque automatisation dispose de sa propre ligne d’espace de travail. Ouvrez le menu **`⋯`** de l’espace de travail et choisissez **Show Runs…** (ou cliquez sur **Show Runs** sur une carte d’automatisation dans [Onglets qui ont besoin de vous](/docs/workspace/attention/)) pour ouvrir la vue **Runs** de l’onglet de l’automatisation.
 
 {{< screenshot src="automations-in-the-sidebar" alt="La barre latérale gauche avec la ligne d’espace de travail d’une automatisation, ses onglets d’exécution et une carte d’alerte d’automatisation sous Workspaces" caption="Chaque automatisation dispose de son propre espace de travail dans la barre latérale et de ses alertes sous Workspaces." >}}
 
-Si l’espace de travail ne contient aucun onglet, cliquez sur son nom pour voir le calendrier ainsi que la date et l’heure de la prochaine exécution ou vérification. Cliquez sur **Run Now** pour lancer une exécution, sur **Show Runs…** pour ouvrir l’historique ou sur **Edit…** pour modifier l’automatisation.
+Si l’espace de travail ne contient aucun onglet, cliquez sur son nom pour ouvrir l’onglet de l’automatisation. Avant même la première exécution, **Runs** affiche le calendrier ainsi que la date et l’heure de la prochaine exécution ou vérification. Cliquez sur **Run Now** pour lancer une exécution.
 
-{{< screenshot src="automation-workspace" alt="Calendrier et prochaine exécution de Review Dependabot PRs au-dessus des boutons Run Now, Show Runs… et Edit…" caption="Sélectionner l’espace de travail ne lance aucune exécution." >}}
+Ouvrez **Configuration** pour modifier l’automatisation et **Versions** pour comparer les modifications. Ouvrez une exécution pour consulter la discussion ou la sortie du terminal dans un onglet distinct. Si vous fermez l’onglet de l’automatisation, le calendrier reste en vigueur et les exécutions en cours se poursuivent.
 
-{{< screenshot src="automation-runs" alt="La boîte de dialogue Automation Runs répertoriant les exécutions récentes avec leur état, la durée écoulée et les boutons pour ouvrir, arrêter, mettre en pause ou exécuter maintenant" caption="Consultez les exécutions récentes, mettez l’automatisation en pause ou reprenez-la, ou démarrez une exécution immédiatement." >}}
+{{< screenshot src="automation-workspace" alt="Calendrier et prochaine exécution de Review Dependabot PRs dans l’onglet de l’automatisation" caption="Sélectionner l’espace de travail ne lance aucune exécution." >}}
 
-Le badge en forme d’horloge indique le temps écoulé depuis le début de l’exécution. Il figure sur l’onglet principal dans la barre latérale et dans **Show Runs…**. Survolez le badge pour voir l’heure exacte de début.
+{{< screenshot src="automation-runs" alt="La vue Runs répertoriant les exécutions récentes avec leur état, la durée écoulée et les boutons pour ouvrir, arrêter, mettre en pause ou exécuter maintenant" caption="Consultez les exécutions récentes, mettez l’automatisation en pause ou reprenez-la, ou démarrez une exécution immédiatement." >}}
+
+Dans la barre latérale, l’onglet principal de chaque exécution affiche un badge en forme d’horloge. Dans la vue **Runs**, ce badge apparaît sur la ligne de l’exécution. Il indique le temps écoulé depuis le début de l’exécution. Survolez le badge pour connaître l’heure exacte de début.
 
 Chaque ligne indique l’état de l’exécution, ce qui l’a démarrée (un calendrier, une vérification, un événement webhook ou un démarrage manuel), sa durée d’exécution et tout dossier ou branche que le nettoyage a conservé. Vous pouvez aussi lister et consulter les exécutions avec `leapmux automation runs <automation>`, et consulter les événements webhook acceptés, rejetés, dédupliqués ou bloqués par la limitation de débit avec `leapmux automation webhook deliveries <automation>`.
 
@@ -68,7 +70,7 @@ Chaque Worker dispose d’un paramètre de conservation qui détermine combien d
 
 Lorsque le nettoyage supprime une ancienne exécution, il ferme ses onglets et supprime les dossiers qu’elle a créés, selon les règles suivantes :
 
-- **Les modifications non validées et les commits uniques sont conservés :** le nettoyage conserve un worktree lorsqu’il contient des fichiers suivis modifiés ou nouveaux, des fichiers non suivis ou des commits qu’aucune autre branche locale, étiquette ou branche de suivi à distance ne contient. La boîte de dialogue des exécutions indique pourquoi le dossier a été conservé.
+- **Les modifications non validées et les commits uniques sont conservés :** le nettoyage conserve un worktree lorsqu’il contient des fichiers suivis modifiés ou nouveaux, des fichiers non suivis ou des commits qu’aucune autre branche locale, étiquette ou branche de suivi à distance ne contient. La vue **Runs** indique pourquoi le dossier a été conservé.
 - **Les fichiers ignorés par Git disparaissent avec le worktree :** le nettoyage supprime sans demander votre accord les fichiers ignorés en même temps qu’un worktree propre, y compris les plans et les registres dans `.leapmux`. Un clone Git placé dans un dossier ignoré disparaît aussi, avec ses commits.
 - **Branches :** pour **Create New Worktree**, le nettoyage supprime la branche de l’exécution lorsqu’aucun commit unique ne risque d’être perdu. Pour **Create New Branch**, le nettoyage applique la même règle et supprime la branche de l’exécution lorsque le checkout n’est plus sur cette branche et qu’aucun commit unique ne risque d’être perdu.
 - **Dossiers Scratch :** le nettoyage supprime le dossier Scratch créé par l’exécution, sauf si vous avez repris la main sur l’exécution, épinglé son onglet ou choisi **Keep** lors de la fermeture du dernier onglet.

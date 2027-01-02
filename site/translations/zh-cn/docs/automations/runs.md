@@ -3,24 +3,26 @@ title: "运行、清理与智能体的更改"
 description: "了解自动化运行的工作方式：时间限制、通知、worktree 与分支清理、文件夹信任，以及如何还原智能体对自动化所做的更改。"
 type: docs
 weight: 3
-source_blob: 7208e256ec9093f13baa726f22a679fe36409935
+source_blob: 2ab0b408ba3e47849bbba4b137c7b7e36d8f7c0a
 ---
 
 每次自动化启动时，LeapMux 都会在该自动化的工作空间中打开一次运行。本页说明一次运行包含哪些内容、清理如何处理其文件和分支、通知如何工作，以及如何审查或撤销智能体对自动化所做的更改。
 
 ## 查看运行 {#inspect-runs}
 
-在左侧边栏中，每个自动化都有自己的工作空间行。打开该工作空间的 **`⋯`** 菜单并选择 **Show Runs…**（或在[需要您处理的标签页](/docs/workspace/attention/)中的自动化卡片上点击 **Show Runs**），即可打开运行对话框。
+在左侧边栏中，每个自动化都有自己的工作空间行。打开该工作空间的 **`⋯`** 菜单并选择 **Show Runs…**（或在[需要您处理的标签页](/docs/workspace/attention/)中的自动化卡片上点击 **Show Runs**），即可打开自动化标签页中的 **Runs** 视图。
 
 {{< screenshot src="automations-in-the-sidebar" alt="左侧边栏中显示一个自动化工作空间行、其运行标签页，以及 Workspaces 下方的自动化提醒卡片" caption="每个自动化在侧边栏中都有自己的工作空间，并在 Workspaces 下方显示提醒。" >}}
 
-如果工作空间没有标签页，请点击工作空间的名称，查看计划和下次运行或检查的时间。点击 **Run Now** 可立即运行，点击 **Show Runs…** 可打开运行历史记录，点击 **Edit…** 可修改自动化。
+如果工作空间没有标签页，点击工作空间名称即可打开自动化标签页。即使在首次运行之前，**Runs** 也会显示计划和下次运行或检查的时间。点击 **Run Now** 即可启动一次运行。
 
-{{< screenshot src="automation-workspace" alt="Run Now、Show Runs… 和 Edit… 按钮上方显示的 Review Dependabot PRs 的计划和下次运行时间" caption="选择工作空间不会触发运行。" >}}
+打开 **Configuration** 可以编辑自动化，打开 **Versions** 可以比较各版本的更改。打开某次运行，即可在单独的标签页中查看该次运行的聊天内容或终端输出。关闭自动化标签页不会影响计划或尚未结束的运行。
 
-{{< screenshot src="automation-runs" alt="Automation Runs 对话框，列出最近的运行及其状态、已运行时间，以及打开、停止、暂停或立即运行的按钮" caption="查看最近的运行、暂停或恢复自动化，或者立即启动一次运行。" >}}
+{{< screenshot src="automation-workspace" alt="自动化标签页中显示的 Review Dependabot PRs 的计划和下次运行时间" caption="选择工作空间不会触发运行。" >}}
 
-侧边栏中的主标签页和 **Show Runs…** 对话框里都有时钟徽标，显示从本次运行开始到现在过了多久。将鼠标指针悬停在徽标上，即可查看确切的开始时间。
+{{< screenshot src="automation-runs" alt="Runs 视图，列出最近的运行及其状态、已运行时间，以及打开、停止、暂停或立即运行的按钮" caption="查看最近的运行、暂停或恢复自动化，或者立即启动一次运行。" >}}
+
+侧边栏中的主标签页和 **Runs** 视图中的运行记录上都有时钟徽标，显示本次运行已开始多久。将指针悬停在徽标上即可查看确切的开始时间。
 
 每一行显示运行的状态、触发原因（定时计划、检查、webhook 事件或手动启动）、运行耗时，以及清理时保留的任何文件夹或分支。也可以使用 `leapmux automation runs <automation>` 列出和查看运行，并使用 `leapmux automation webhook deliveries <automation>` 查看已接受、已拒绝、已去重或受速率限制的 webhook 事件。
 
@@ -68,7 +70,7 @@ source_blob: 7208e256ec9093f13baa726f22a679fe36409935
 
 清理移除旧的运行时，会关闭该运行的标签页并删除该运行创建的文件夹，遵循以下规则：
 
-- **保留未提交的更改和独有提交：**\ 当 worktree 中包含已修改或新增的已跟踪文件、未跟踪文件，或者没有任何其他本地分支、标签或远程跟踪分支包含的提交时，清理会保留该 worktree。运行对话框会显示保留该文件夹的原因。
+- **保留未提交的更改和独有提交：**\ 当 worktree 中包含已修改或新增的已跟踪文件、未跟踪文件，或者没有任何其他本地分支、标签或远程跟踪分支包含的提交时，清理会保留该 worktree。**Runs** 视图会显示保留该文件夹的原因。
 - **Git 忽略的文件会随 worktree 一起删除：**\ 清理会在不询问的情况下，将 Git 忽略的文件连同干净的 worktree 一起删除，包括 `.leapmux` 中的计划和账本。位于被忽略文件夹内的 Git 克隆及其提交也会一并删除。
 - **分支：**\ 对于 **Create New Worktree**，只要不会丢失独有提交，清理就会删除该运行的分支。对于 **Create New Branch**，清理遵循相同规则：当 checkout 不再位于该分支上且不会丢失独有提交时，删除该运行的分支。
 - **Scratch 文件夹：**\ 清理会删除该运行创建的 Scratch 文件夹，除非您接管了该运行、固定了其标签页，或在关闭最后一个标签页时选择了 **Keep**。

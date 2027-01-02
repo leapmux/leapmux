@@ -15,7 +15,7 @@ import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
-import { clickRowMenuItem, clickWorkspaceMenuItem, openAgentInfoCard, openAppAs, openPreferencesDialog, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, tabById, workspaceRow } from './helpers/ui'
+import { clickRowMenuItem, clickWorkspaceMenuItem, openAgentInfoCard, openAppAs, openPreferencesDialog, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, stableBox, tabById, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo, git } from './helpers/worktree'
 
@@ -31,7 +31,7 @@ function repoWithRemote(name: string): string {
 async function openMemory(page: Page, level?: string): Promise<Locator> {
   const item = page.getByTestId('sidebar-open-memory').filter({ visible: true })
   await clickRowMenuItem(null, sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('sidebar-section-menu-workspaces_in_progress'), item)
-  const dialog = page.getByTestId('memory-dialog')
+  const dialog = page.getByTestId('memory-tab')
   await expect(dialog).toBeVisible()
   if (level)
     await showLevel(dialog, level)
@@ -59,12 +59,13 @@ test('turns the memory on, and shows each change of an entry on two devices', as
   const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Checkout')
   const traffic = recordHubTraffic(page)
   await openAppAs(page, adminToken)
+  await openWorkspace(page, workspaceId)
   const dialog = await openMemory(page)
   await expect(dialog.getByTestId('memory-switch-card')).toContainText('Claude Code, Codex, and Muse Code start without their own memories in LeapMux.')
   await dialog.getByRole('button', { name: 'Turn On' }).click()
   await expect(dialog.getByTestId('memory-switch-card')).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Import Memories…' }).click()
-  const importer = page.getByRole('dialog', { name: 'Import Memories' })
+  await dialog.getByTestId('memory-levels').getByRole('button', { name: 'Import Memories…' }).click()
+  const importer = dialog.getByRole('region', { name: 'Import Memories' })
   await importer.getByRole('button', { name: 'Cancel' }).click()
   await expect(importer).toBeHidden()
 
@@ -81,6 +82,7 @@ test('turns the memory on, and shows each change of an entry on two devices', as
 
   await withExtraClients(browser, leapmuxServer, 1, async ([peer]) => {
     await openAppAs(peer, adminToken)
+    await openWorkspace(peer, workspaceId)
     const other = await openMemory(peer)
     await expect(entry(other, 'Port of the test database')).toContainText('It needs port 5432.')
 
@@ -122,14 +124,14 @@ test('turns the memory on, and shows each change of an entry on two devices', as
     expect(await traffic.contains(text), text).toBe(false)
 })
 
-test('edits a text with the Markdown editor, and changes only what the user edits', async ({ page, leapmuxServer }) => {
+test('edits a text with the Markdown editor, and changes only what the user edits', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   await setMemoryViaAPI(leapmuxServer, true)
   // The editor would write each of these blocks in another form.
   const text = '규칙\n====\n- a\n    - [a.md](a.md)\n\nRead the [guide](http://x.test/guide).\n\n\n~~~js\nconst a = 1\n~~~'
   const id = await addMemoryEntryViaAPI(leapmuxServer, 'The rules', text)
   const saved = async () => (await runCLI(cli, ['memory', 'get', id]) as { text: string }).text
-  await openAppAs(page, leapmuxServer.adminToken)
+  await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
   const dialog = await openMemory(page)
   const field = dialog.getByRole('textbox', { name: 'Text', exact: true })
   const edit = async () => {
@@ -162,7 +164,6 @@ test('edits a text with the Markdown editor, and changes only what the user edit
   const gap = await dialog.getByTestId('memory-level-trigger').evaluate((el, other) => el.getBoundingClientRect().right - other!.getBoundingClientRect().right, card)
   expect(gap, 'the menu of the levels ends where the cards end').toBeCloseTo(0, 0)
   await edit()
-  // The launcher behind the dialog has an editor also.
   const box = dialog.getByTestId('memory-text-box')
   for (const [target, menu] of [
     [field.getByText('guide', { exact: true }), box.getByTestId('link-popover')],
@@ -215,16 +216,17 @@ test('answers the memory command of an agent, and posts a review notice for a hi
   await notice.getByTestId('needs-attention-dismiss').click()
   await expect(notice).toHaveCount(0)
 
-  let dialog = await openMemory(page, 'You')
+  const dialog = await openMemory(page, 'You')
   await expect(entry(dialog, 'Token rotation')).toBeVisible()
   await showLevel(dialog, 'payments-api')
   const docker = entry(dialog, 'Docker')
   await expect(docker.getByText('New', { exact: true })).toBeVisible()
   await expect(docker).toContainText('Claude Code')
-  await page.keyboard.press('Escape')
-  dialog = await openMemory(page, 'payments-api')
+  await tabById(page, agentId).click()
+  await openMemory(page)
+  await expect(page.getByRole('tab', { name: 'Memory', exact: true })).toHaveCount(1)
   await expect(entry(dialog, 'Docker').getByText('New', { exact: true }), 'the user saw it').toHaveCount(0)
-  await page.keyboard.press('Escape')
+  await tabById(page, agentId).click()
   await expect(dialog).toBeHidden()
 
   // The card of the agent, and the palette.
@@ -232,15 +234,14 @@ test('answers the memory command of an agent, and posts a review notice for a hi
   const row = card.getByTestId('info-row-memory')
   await expect(row).toContainText(/^Memory(?!Loading)/)
   await row.getByRole('button').click()
-  dialog = page.getByTestId('memory-dialog')
   await expect(dialog.getByText('What this agent gets from the shared memory')).toBeVisible()
   await expect(entry(dialog, 'Docker')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await tabById(page, agentId).click()
   await expect(dialog).toBeHidden()
   await page.keyboard.press(`${PLATFORM_MOD}+Shift+P`)
   await page.keyboard.type('docker')
   await page.getByRole('menuitemradio', { name: /Docker/ }).first().click()
-  await expect(entry(page.getByTestId('memory-dialog'), 'Docker')).toBeVisible()
+  await expect(entry(dialog, 'Docker')).toBeVisible()
 })
 
 /**
@@ -311,6 +312,8 @@ test('shows the branch of an entry until an agent merges it', async ({ page, lea
   const saved = (await runCLI(cli, ['memory', 'list']) as { entries: { id: string }[] }).entries[0]!.id
   await runCLI(cli, ['memory', 'edit', saved, '--append', 'Close the store before you copy it.'])
   await clickRowMenuItem(null, tokens.getByTestId('memory-entry-more'), page.getByRole('menuitem', { name: 'History…' }).filter({ visible: true }))
+  await expect(tokens.getByTestId('memory-history')).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expectFirstLines(page)
   await page.setViewportSize({ width: 390, height: 844 })
   await expectFirstLines(page)
@@ -321,12 +324,14 @@ test('asks where the entries of a deleted workspace go', async ({ page, leapmuxS
   const { hubUrl, adminToken, workerId } = leapmuxServer
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   await setMemoryViaAPI(leapmuxServer, true)
+  const remaining = await createWorkspaceViaAPI(hubUrl, adminToken, 'Remaining')
   const kept = await createWorkspaceViaAPI(hubUrl, adminToken, 'Checkout')
   const lost = await createWorkspaceViaAPI(hubUrl, adminToken, 'Experiment')
   await runCLI(cli, ['terminal', 'open', '--workspace', kept, '--worker', workerId, '--dir', repoWithRemote('payments-api'), '--no-focus'])
   await addMemoryEntryViaAPI(leapmuxServer, 'The port of the mobile tests', 'It is 4327.', workspaceLevel(kept))
   await addMemoryEntryViaAPI(leapmuxServer, 'The cause', 'It was the cache.', workspaceLevel(lost))
   await openAppAs(page, adminToken)
+  await openWorkspace(page, remaining)
   const remove = async (workspaceId: string) => {
     await clickWorkspaceMenuItem(page, workspaceId, 'Delete')
     return page.getByRole('dialog', { name: 'Delete Workspace' })
@@ -505,16 +510,79 @@ test('brings a deleted entry back from an exported file', async ({ page, leapmux
   expect(await runCLI(cli, ['memory', 'get', id])).toMatchObject({ title: 'Port of the test database', state: 'saved' })
 })
 
-test('shows the levels in a menu on a phone', async ({ page, leapmuxServer }) => {
+test('keeps the repository name readable when the Memory actions need another row', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
+  await setMemoryViaAPI(leapmuxServer, true)
+  await addMemoryEntryViaAPI(leapmuxServer, 'Test database', 'Use port 5433.', repositoryLevel(PAYMENTS))
+  await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
+  await page.setViewportSize({ width: 1280, height: 940 })
+  const tab = await openMemory(page, 'acme/payments-api')
+  const contentTop = await tab.evaluate(el => el.getBoundingClientRect().top + Number.parseFloat(getComputedStyle(el).paddingTop))
+  expect(await tab.getByTestId('memory-levels').evaluate(el => el.getBoundingClientRect().top)).toBeCloseTo(contentTop, 0)
+  const title = tab.getByRole('heading', { name: 'acme/payments-api', exact: true })
+  const description = tab.getByText(PAYMENTS)
+  const incorporate = tab.getByRole('button', { name: 'Incorporate into AGENTS.md…' })
+  const add = tab.getByRole('button', { name: 'Add Entry' })
+  const more = tab.getByTestId('memory-level-more')
+  await expect(title).toBeVisible()
+  await expect(description).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  for (const line of [title, description]) {
+    const lines = await line.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return range.getClientRects().length
+    })
+    expect(lines, line.toString()).toBe(1)
+  }
+  const belowDescription = async () => {
+    const top = await incorporate.evaluate(el => el.getBoundingClientRect().top)
+    return top >= await description.evaluate(el => el.getBoundingClientRect().bottom)
+  }
+  expect(await belowDescription()).toBe(true)
+  await incorporate.press('Tab')
+  await expect(add).toBeFocused()
+  await add.press('Tab')
+  await expect(more).toBeFocused()
+
+  // Just above the compact layout, the actions can be wider than the details column.
+  await page.setViewportSize({ width: 1160, height: 940 })
+  await expect(title).toBeVisible()
+  await expect(incorporate).toBeInViewport({ ratio: 1 })
+  await expect(add).toBeInViewport({ ratio: 1 })
+  await expect(more).toBeInViewport({ ratio: 1 })
+  const [addBox, moreBox] = await Promise.all([stableBox(add), stableBox(more)])
+  expect(moreBox.x).toBeGreaterThanOrEqual(addBox.x + addBox.width)
+  expect(moreBox.y + moreBox.height / 2).toBeCloseTo(addBox.y + addBox.height / 2, 0)
+
+  // Resizing the same tab must keep its repository when the list becomes a menu and back.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(tab.getByTestId('memory-level-trigger')).toContainText('acme/payments-api')
+  await expect(incorporate).toBeHidden()
+  await expect(entry(tab, 'Test database')).toBeVisible()
+
+  await page.setViewportSize({ width: 1720, height: 940 })
+  await expect(title).toBeVisible()
+  await expect(incorporate).toBeVisible()
+  await expect.poll(belowDescription).toBe(false)
+})
+
+test('shows the levels in a menu on a phone', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
   await setMemoryViaAPI(leapmuxServer, true)
   await addMemoryEntryViaAPI(leapmuxServer, 'Port of the test database', 'It needs port 5433.', repositoryLevel(PAYMENTS))
+  await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
   await page.setViewportSize({ width: 390, height: 844 })
-  await openAppAs(page, leapmuxServer.adminToken)
   await openPreferencesDialog(page, 'memory')
   await page.getByRole('button', { name: 'Open Memory…' }).click()
-  const dialog = page.getByTestId('memory-dialog')
+  const dialog = page.getByTestId('memory-tab')
   await dialog.getByTestId('memory-level-trigger').click()
   await page.getByRole('menuitemradio', { name: /payments-api/ }).click()
   await expect(entry(dialog, 'Port of the test database')).toBeVisible()
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), 'nothing stands outside of the screen').toBe(true)
+  await dialog.getByRole('button', { name: 'Add Entry' }).press('Tab')
+  await expect(dialog.getByTestId('memory-level-more')).toBeFocused()
+  await dialog.getByTestId('memory-level-trigger').click()
+  await page.getByRole('menuitemradio', { name: 'Import Memories…' }).click()
+  const importer = dialog.getByRole('region', { name: 'Import Memories' })
+  await importer.getByRole('button', { name: 'Cancel' }).click()
+  await expect(entry(dialog, 'Port of the test database')).toBeVisible()
 })

@@ -156,6 +156,14 @@ export const ControlDecisionFooter: Component<{
               )}
             </Index>
           </Show>
+          <Show when={props.hasEditorContent || props.negativeAction}>
+            <DecisionButton action={negative()} outline keepsFocus busy={isSending(negative())} onPress={press} />
+          </Show>
+          <Show when={!props.hasEditorContent}>
+            <Show when={props.positiveAction}>
+              {action => <DecisionButton action={action()} busy={isSending(action())} onPress={press} />}
+            </Show>
+          </Show>
           <Show when={!props.hasEditorContent && additionalActions().length}>
             <DropdownMenu trigger={moreHorizontalTrigger({ 'title': 'More Actions', 'data-testid': 'control-more-actions' })} aria-label="More Actions">
               <Index each={additionalActions()}>
@@ -184,14 +192,6 @@ export const ControlDecisionFooter: Component<{
                 }}
               </Index>
             </DropdownMenu>
-          </Show>
-          <Show when={props.hasEditorContent || props.negativeAction}>
-            <DecisionButton action={negative()} outline keepsFocus busy={isSending(negative())} onPress={press} />
-          </Show>
-          <Show when={!props.hasEditorContent}>
-            <Show when={props.positiveAction}>
-              {action => <DecisionButton action={action()} busy={isSending(action())} onPress={press} />}
-            </Show>
           </Show>
         </>
       )}

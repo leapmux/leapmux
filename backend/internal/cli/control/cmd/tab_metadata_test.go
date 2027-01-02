@@ -69,6 +69,16 @@ func (d *tabMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 			payload.Kind = &leapmuxv1.TabPayload_File{File: &leapmuxv1.FileTabPayload{FilePath: `/src/notes\archived.md`}}
 		case "image-chart":
 			payload.Kind = &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{Title: "Chart "}}
+		case "memory":
+			payload.Kind = &leapmuxv1.TabPayload_Memory{Memory: &leapmuxv1.MemoryTabPayload{}}
+		case "automation":
+			payload.Kind = &leapmuxv1.TabPayload_Automation{Automation: &leapmuxv1.AutomationTabPayload{AutomationId: "saved"}}
+		case "previous-attempt":
+			payload.Kind = &leapmuxv1.TabPayload_PreviousAttempt{PreviousAttempt: &leapmuxv1.PreviousAttemptTabPayload{AgentId: "attempt"}}
+		case "overview":
+			payload.Kind = &leapmuxv1.TabPayload_Overview{Overview: &leapmuxv1.OverviewTabPayload{}}
+		case "search":
+			payload.Kind = &leapmuxv1.TabPayload_Search{Search: &leapmuxv1.SearchTabPayload{}}
 		case "browser-dev":
 			payload.Kind = &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: "http://ada:s3cret@localhost:5173/settings?token=abc"}}
 		case "browser-blank":
@@ -93,13 +103,18 @@ func TestRunTabList_UsesBatchedAgentDetailsAndWorkerViewerTitles(t *testing.T) {
 		tab("file-posix", "root-1", leapmuxv1.TabType_TAB_TYPE_FILE).
 		tab("image-chart", "root-1", leapmuxv1.TabType_TAB_TYPE_IMAGE).
 		tab("artifact-plan", "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACT).
+		tab("memory", "root-1", leapmuxv1.TabType_TAB_TYPE_MEMORY).
+		tab("automation", "root-1", leapmuxv1.TabType_TAB_TYPE_AUTOMATION).
+		tab("previous-attempt", "root-1", leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT).
+		tab("overview", "root-1", leapmuxv1.TabType_TAB_TYPE_OVERVIEW).
+		tab("search", "root-1", leapmuxv1.TabType_TAB_TYPE_SEARCH).
 		tab("group-steps", "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP).st}
 	dispatcher := &tabMetadataDispatcher{}
 	startSpawnIPC(t, hub, dispatcher)
 	data := runControl(t, "tab", "list").Data(t)
 	list, ok := data["tabs"].([]any)
 	require.True(t, ok)
-	require.Len(t, list, 7)
+	require.Len(t, list, 12)
 	rows := make(map[string]map[string]any, len(list))
 	for _, item := range list {
 		row := item.(map[string]any)
@@ -114,12 +129,17 @@ func TestRunTabList_UsesBatchedAgentDetailsAndWorkerViewerTitles(t *testing.T) {
 	assert.Equal(t, "Chart ", rows["image-chart"]["title"])
 	assert.Equal(t, "Rollout plan", rows["artifact-plan"]["title"])
 	assert.Equal(t, "Checkout steps", rows["group-steps"]["title"])
+	assert.Equal(t, "Memory", rows["memory"]["title"])
+	assert.Equal(t, "Automation", rows["automation"]["title"])
+	assert.Equal(t, "Previous Attempt", rows["previous-attempt"]["title"])
+	assert.Equal(t, "Overview", rows["overview"]["title"])
+	assert.Equal(t, "Search", rows["search"]["title"])
 
 	dispatcher.mu.Lock()
 	defer dispatcher.mu.Unlock()
 	require.Len(t, dispatcher.agentRequests, 1)
 	assert.ElementsMatch(t, []string{"agent-alpha", "agent-beta"}, dispatcher.agentRequests[0])
-	assert.ElementsMatch(t, []string{"file-win", "file-posix", "image-chart", "artifact-plan", "group-steps"}, dispatcher.viewerRequests)
+	assert.ElementsMatch(t, []string{"file-win", "file-posix", "image-chart", "artifact-plan", "group-steps", "memory", "automation", "previous-attempt", "overview", "search"}, dispatcher.viewerRequests)
 }
 
 // `tab list` asks the Worker for the payload of each Browser tab, as it does

@@ -25,6 +25,14 @@ export const panel = style({
   },
 })
 
+export const tabPanel = style({
+  display: 'flex',
+  flexDirection: 'column',
+  height: '100%',
+  minWidth: 0,
+  overflow: 'hidden',
+})
+
 export const header = style({
   display: 'flex',
   flexWrap: 'wrap',

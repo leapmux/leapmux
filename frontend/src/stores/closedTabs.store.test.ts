@@ -547,6 +547,24 @@ describe('closedTabItemFromTab', () => {
     expect(restored['ws-1']?.[0]?.items).toEqual([item])
   })
 
+  it('restores utility tabs without saving queries or editor content', () => {
+    const base = { workspaceId: 'ws-1', workerId: 'w-1', tileId: 'tile' }
+    const items = [
+      closedTabItemFromTab({ ...base, id: 'a', type: TabType.AUTOMATION, automationId: 'job' })!,
+      closedTabItemFromTab({ ...base, id: 'b', type: TabType.PREVIOUS_ATTEMPT, attemptAgentId: 'old' })!,
+      closedTabItemFromTab({ ...base, id: 'c', type: TabType.SEARCH })!,
+      closedTabItemFromTab({ ...base, id: 'd', type: TabType.OVERVIEW })!,
+      closedTabItemFromTab({ ...base, id: 'e', type: TabType.MEMORY })!,
+    ]
+    const store = createClosedTabStore()
+    store.push({ id: 'closed', workspaceId: 'ws-1', closedAt: 100, label: 'Views', items })
+    const restored = deserializeClosedTabs(serializeClosedTabs(store))
+    expect(restored['ws-1']?.[0]?.items).toEqual(items)
+    expect(items[0]).toMatchObject({ kind: 'automation', targetId: 'job' })
+    expect(items[1]).toMatchObject({ kind: 'previousAttempt', targetId: 'old' })
+    expect(closedTabItemFromTab({ ...base, id: 'f', type: TabType.PREVIOUS_ATTEMPT })).toBeUndefined()
+  })
+
   it('persists and restores closed Side Chats tabs across reload', () => {
     const sideChatsTab: SideChatsTab = {
       type: TabType.SIDE_CHATS,

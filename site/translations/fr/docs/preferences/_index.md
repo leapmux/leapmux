@@ -5,10 +5,10 @@ type: docs
 weight: 6
 sidebar:
   open: false
-source_blob: f251f6e0d43c8913334d753886dcdf99fe7b7e60
+source_blob: 791ca01cdadf24cdf8c56bc1185db0b899561770
 ---
 
-Ces pages indiquent où se trouve chaque paramètre. Pour ouvrir la boîte de dialogue **Preferences** depuis n’importe quel endroit de LeapMux, appuyez sur `⌘,` / `Ctrl+,`.
+Ces pages indiquent où se trouve chaque paramètre. Pour ouvrir **Preferences** depuis n’importe quel endroit de LeapMux, appuyez sur `⌘,` / `Ctrl+,`.
 
 {{< cards >}}
   {{< card link="/docs/preferences/settings/" title="Préférences" icon="cog" subtitle="Tous les paramètres avec leur valeur par défaut : thèmes, polices, sons, icône de la zone de notification et terminaux." >}}

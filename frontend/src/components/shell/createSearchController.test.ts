@@ -101,6 +101,39 @@ function setupController(overrides: Partial<SearchControllerDeps> = {}) {
 }
 
 describe('createSearchController (DESIGN-16)', () => {
+  it('steps through the active tab using its own query and returns to quick search on close', async () => {
+    const { controller, store, mocks, dispose } = setupController({ activeTabId: () => 'search' })
+    createRoot((end) => {
+      try {
+        const tab = createSearchStore({ seed: { ...store.snapshot(), rawQuery: 'local' } })
+        const hit = create(SearchHitSchema, {
+          domain: SearchDomain.CHAT,
+          workerId: 'w-on',
+          target: { case: 'chat', value: create(ChatHitTargetSchema, { agentId: 'ag-open', seq: 4n, messageId: 'message' }) },
+        })
+        vi.spyOn(tab, 'stepNextResult').mockReturnValue(hit)
+        vi.spyOn(tab, 'stepPreviousResult').mockReturnValue(hit)
+        vi.spyOn(store, 'stepNextResult')
+        controller.registerTab('search', tab)
+        controller.stepNextResult()
+        controller.stepPreviousResult()
+        expect(store.stepNextResult).not.toHaveBeenCalled()
+      }
+      finally {
+        end()
+      }
+    })
+    try {
+      await vi.waitFor(() => expect(mocks.revealChatTarget).toHaveBeenCalledTimes(2))
+      expect(mocks.revealChatTarget).toHaveBeenCalledWith(expect.objectContaining({ query: 'local', navigationCause: 'cycle' }))
+      controller.stepNextResult()
+      expect(store.stepNextResult).toHaveBeenCalledOnce()
+    }
+    finally {
+      dispose()
+    }
+  })
+
   it('computes runtime search context and deduplicated workspace roots per online Worker', () => {
     const { controller, dispose } = setupController()
     try {
@@ -313,7 +346,7 @@ describe('createSearchController (DESIGN-16)', () => {
       }))
       expect(mocks.openArtifactGroup).toHaveBeenCalledTimes(1)
 
-      // Memory hit opens memory dialog target.
+      // A Memory hit opens the matching entry.
       controller.handleOpenHit(create(SearchHitSchema, {
         domain: SearchDomain.MEMORY,
         hitId: 'mem:1',

@@ -675,23 +675,10 @@ message QuakePanelCommand {
 // The Hub's canonical TabRecord carries identity, placement, and initial
 // presentation preferences.
 //
-// One message for both kinds rather than one mechanism per kind: a FILE tab's
-// path and an IMAGE tab's message reference are the same class of secret, they
-// are registered, replayed, re-read and revoked at exactly the same points in
-// a tab's life, and every reader below the oneof (the worktree link, the
-// branch group, the orphan reconciler) treats them identically.
+// The Worker registers, replays and revokes each kind with its tab.
 message TabPayload {
-  // The tab's git working directory, and the reason such a tab is a
-  // first-class git citizen rather than a type shared code routes around.
-  // agents.working_dir / terminals.working_dir are what every branch-context
-  // operation resolves a tab through -- last-tab close inspection, the
-  // sibling-on-this-branch scan, push -- and this is that tab's entry in the
-  // same lookup.
-  //
-  // It is the ORIGINATING tab's working dir, forwarded by the client that
-  // opened this one, not something derived from the payload. Optional: a
-  // caller with no originating tab to name leaves it empty and the worker
-  // falls back (for a FILE tab, to the file's own directory).
+  // Optional working directory of the originating tab. Only file and browser
+  // tabs participate in Git operations. A file tab defaults to its file's directory.
   string working_dir = 1;
 
   oneof kind {
@@ -702,7 +689,12 @@ message TabPayload {
     BrowserTabPayload         browser          = 6;
     UsageTabPayload           usage            = 7;
     ArtifactGroupAddress      artifact_group   = 8;
-    SideChatsTabPayload side_chats = 9;
+    SideChatsTabPayload       side_chats       = 9;
+    MemoryTabPayload          memory           = 10;
+    AutomationTabPayload      automation       = 11;
+    PreviousAttemptTabPayload previous_attempt = 12;
+    OverviewTabPayload        overview         = 13;
+    SearchTabPayload          search           = 14;
   }
 }
 
@@ -713,6 +705,23 @@ message UsageTabPayload {}
 // SideChatsTabPayload marks the tab that lists the side chats of each online Worker.
 // It does not participate in git worktree ref-counting.
 message SideChatsTabPayload {}
+
+message MemoryTabPayload {}
+
+// The Worker that owns the saved Automation stores this tab.
+message AutomationTabPayload {
+  string automation_id = 1;
+}
+
+// The viewer reads the historical transcript on its original Worker.
+message PreviousAttemptTabPayload {
+  string agent_id = 1;
+}
+
+message OverviewTabPayload {}
+
+// Each view keeps its own query and results locally.
+message SearchTabPayload {}
 
 // ArtifactLibraryTabPayload marks a workspace Artifacts Library manager tab.
 // It reuses TabPayload.working_dir for optional workspace context without

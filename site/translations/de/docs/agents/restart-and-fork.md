@@ -3,7 +3,7 @@ title: "Neu starten, fortsetzen und forken"
 description: "Einen Agent nach einer Aktualisierung oder neuen Anmeldung neu starten, eine alte Sitzung fortsetzen, eine Unterhaltung forken und Startprobleme beheben."
 type: docs
 weight: 6
-source_blob: d8bc7e1893ae86e1eeeebf101f5ee9de721a2c99
+source_blob: 5989879c168e70379886a66919cce6e0e292e339
 ---
 
 Diese Seite zeigt, wie Sie eine neue Version eines Agents laden, wie Sie eine alte Unterhaltung fortsetzen und wie Sie ausgehend von derselben Unterhaltung eine zweite Richtung ausprobieren.
@@ -54,7 +54,7 @@ Der Befehl lehnt einen beschäftigten Agent ab, es sei denn, Sie fügen `--allow
 
 LeapMux startet den Ersatz-Agent, bevor es den Agent des bisherigen Anbieters stoppt. Der Ersatz-Agent übernimmt die Kachel, den Worktree, die Rolle und die übertragbaren Nachrichten aus der Eingabewarteschlange. Eingaben, die an eine Genehmigung oder Frage in der nativen Sitzung des bisherigen Anbieters gebunden sind, bleiben beim vorherigen Versuch. LeapMux meldet diese Eingaben als nicht zugestellt.
 
-Öffnen Sie **Info** und klicken Sie auf **Previous Attempt**, um den früheren Chatverlauf zu lesen. Solange LeapMux die Zuordnung speichert, führt eine Tab-Abfrage mit der früheren Agent-ID zum Ersatz-Agent. Ein Fork erstellt einen separaten Tab mit einer eigenen Sitzung.
+Öffnen Sie **Info** und klicken Sie auf **Previous Attempt**, um den früheren Chatverlauf zu lesen. Klicken Sie auf **Open in Tab**, um den schreibgeschützten Chatverlauf neben dem Ersatz-Agent anzuzeigen. Wenn Sie den Chatverlauf schließen, läuft der Ersatz-Agent weiter. Solange LeapMux die Zuordnung speichert, führt eine Tab-Abfrage mit der früheren Agent-ID zum Ersatz-Agent. Ein Fork erstellt einen separaten Tab mit einer eigenen Sitzung.
 
 {{< screenshot src="agent-failover" alt="Der Dialog Failover to Another Agent mit dem aktuellen Tab, den Auswahlmöglichkeiten für den Ersatz, der Übergabenotiz und der Schaltfläche Fail Over." >}}
 

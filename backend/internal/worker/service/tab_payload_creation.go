@@ -114,6 +114,10 @@ func (svc *Service) handleRegisterTabPayload(ctx context.Context, caller channel
 		sendInvalidArgument(sender, "only a Browser payload accepts a checkout pin")
 		return
 	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT && r.GetPayload().GetPreviousAttempt().GetAgentId() == r.GetCreation().GetTabId() {
+		sendInvalidArgument(sender, "the viewer needs its own tab ID")
+		return
+	}
 	if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 		if err := svc.authorizeBrowserPayload(caller, r.GetPayload()); err != nil {
 			sendBrowserError(sender, err)
@@ -128,6 +132,10 @@ func (svc *Service) handleRegisterTabPayload(ctx context.Context, caller channel
 // to RPC status codes, keeping ErrInvalidTabPayload as InvalidArgument and
 // delegating artifact and browser errors to sendArtifactOrBrowserError.
 func sendPayloadCreationError(sender channel.ResponseWriter, err error) {
+	if errors.Is(err, errAutomationGone) || errors.Is(err, errAttemptUnavailable) {
+		sendNotFoundError(sender, err.Error())
+		return
+	}
 	if errors.Is(err, ErrInvalidTabPayload) {
 		sendInvalidArgument(sender, err.Error())
 		return
@@ -222,6 +230,34 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 	sendProtoResponse(sender, &leapmuxv1.RegisterTabPayloadResponse{Publication: publication})
 }
 
+var errAttemptUnavailable = errors.New("the previous attempt is unavailable")
+
+// Check the target in the transaction that creates its viewer. A later
+// deletion can leave the viewer open, but it cannot redirect the viewer.
+func (svc *Service) checkViewerTarget(ctx context.Context, q *db.Queries, op *creationOperation, payload *leapmuxv1.TabPayload) error {
+	if automation := payload.GetAutomation(); automation != nil {
+		row, err := svc.shownAutomation(ctx, q, automation.GetAutomationId())
+		if err != nil {
+			return err
+		}
+		if row.OwnerUserID != op.key().owner || row.WorkspaceState != workspaceReady ||
+			row.WorkspaceID != op.publication.GetCreation().GetPlacement().GetWorkspaceId() {
+			return errAutomationGone
+		}
+	}
+	if attempt := payload.GetPreviousAttempt(); attempt != nil {
+		row, err := q.GetAgentByID(ctx, attempt.GetAgentId())
+		if err == nil {
+			err = svc.requireHistoricalFailoverAttempt(ctx, q, op.caller.UserID, row)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return errAttemptUnavailable
+		}
+		return err
+	}
+	return nil
+}
+
 // persistPayloadCreation orders registration before cancellation can revoke the payload.
 func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmuxv1.TabPayload, stagedDoc *stagedBrowserDoc) error {
 	// Authorize the source that the caller gave. The stored payload refers to the pin
@@ -279,6 +315,9 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 		}
 	}
 	err = op.persistLocked(&payloadCreationRuntime{}, func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
+		if err := svc.checkViewerTarget(ctx, q, op, stored); err != nil {
+			return err
+		}
 		if browserPayload := stored.GetBrowser(); browserPayload != nil {
 			if err := reserveBrowserProfile(ctx, q, op.key().owner, op.key().tabID, browserPayload.GetProfileId()); err != nil {
 				return err

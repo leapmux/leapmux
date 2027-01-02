@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
@@ -1523,7 +1524,7 @@ func (svc *Service) agentAttemptCreation(ctx context.Context, userID userid.User
 	if err != nil {
 		return db.TabCreation{}, err
 	}
-	return svc.exactAgentCreation(ctx, userID, rootID)
+	return svc.exactAgentCreation(ctx, svc.Queries, userID, rootID)
 }
 
 func (svc *Service) isLiveUnreplacedAgentTree(ctx context.Context, agentRow db.Agent) (bool, error) {
@@ -1574,43 +1575,44 @@ func (svc *Service) allowExactAttemptRead(ctx context.Context, userID userid.Use
 	if live {
 		return nil
 	}
-	return svc.requireHistoricalFailoverAttempt(ctx, userID, agentRow)
+	return svc.requireHistoricalFailoverAttempt(ctx, svc.Queries, userID, agentRow)
 }
 
 // requireHistoricalFailoverAttempt verifies that agentRow belongs to an owned
 // failover attempt whose root was actually replaced by a successor. Ordinary
 // closed agents have no replacement and must not expose transcripts through
 // historical_attempt.
-func (svc *Service) requireHistoricalFailoverAttempt(ctx context.Context, userID userid.UserID, agentRow db.Agent) error {
+func (svc *Service) requireHistoricalFailoverAttempt(ctx context.Context, q *db.Queries, userID userid.UserID, agentRow db.Agent) error {
 	if svc.WorkerID == "" || !callerIsWorkerOwner(svc, userID) {
 		return sql.ErrNoRows
 	}
-	rootID, err := svc.Queries.GetRootAgentID(ctx, agentRow.ID)
+	rootID, err := q.GetRootAgentID(ctx, agentRow.ID)
 	if err != nil {
 		return err
 	}
-	if _, err := svc.exactAgentCreation(ctx, userID, rootID); err != nil {
+	if _, err := svc.exactAgentCreation(ctx, q, userID, rootID); err != nil {
 		return err
 	}
-	rootRow := agentRow
+	replacementID := agentRow.ReplacedByAgentID
 	if rootID != agentRow.ID {
-		rootRow, err = svc.getAgentByID(ctx, rootID)
+		root, err := q.GetAgentLifecycleMeta(ctx, rootID)
 		if err != nil {
 			return err
 		}
+		replacementID = root.ReplacedByAgentID
 	}
-	if rootRow.ReplacedByAgentID == "" {
+	if replacementID == "" {
 		return sql.ErrNoRows
 	}
 	return nil
 }
 
-func (svc *Service) exactAgentCreation(ctx context.Context, userID userid.UserID, agentID string) (db.TabCreation, error) {
+func (svc *Service) exactAgentCreation(ctx context.Context, q *db.Queries, userID userid.UserID, agentID string) (db.TabCreation, error) {
 	owner, ok := userid.OwnerFilter(userID)
 	if !ok || svc.WorkerID == "" || !callerIsWorkerOwner(svc, userID) {
 		return db.TabCreation{}, sql.ErrNoRows
 	}
-	record, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{
+	record, err := q.GetTabCreation(ctx, db.GetTabCreationParams{
 		UserID: owner, WorkerID: svc.WorkerID, TabID: agentID,
 	})
 	if err == nil && record.TabType != int64(leapmuxv1.TabType_TAB_TYPE_AGENT) {
@@ -1636,7 +1638,7 @@ func (svc *Service) liveAgentAttempt(ctx context.Context, userID userid.UserID, 
 		return row, nil
 	}
 	for hops := 0; hops <= maxAgentReplacementHops; hops++ {
-		if _, err := svc.exactAgentCreation(ctx, userID, row.ID); err != nil {
+		if _, err := svc.exactAgentCreation(ctx, svc.Queries, userID, row.ID); err != nil {
 			return db.Agent{}, err
 		}
 		if row.ReplacedByAgentID == "" {
@@ -5651,17 +5653,18 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 // tabTypeReadScope returns the scope that governs the facts a tab of this kind
 // carries, and whether a scope applies.
 //
-// Every real TabType has an explicit scope: AGENT, IMAGE, USAGE, and SIDE_CHATS use agent:read,
-// ARTIFACT, ARTIFACT_GROUP, and ARTIFACTS use artifact:read, TERMINAL uses terminal:read,
-// BROWSER uses browser:read, and FILE uses file:read. TAB_TYPE_UNSPECIFIED
-// returns (_, false) and callerReadsTabType fails closed on it.
-//
+// The read scope of a viewer also permits closing it, except for IMAGE,
+// BROWSER and the artifact viewers. Each search RPC checks its own scope.
 // The switch lists every kind and has no default, so `exhaustive` fails the
 // build when a new TabType arrives without an answer here. A default would
 // silently let the next payload-backed kind slip past per-kind access checks.
 func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 	switch tabType {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+	case leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS,
+		leapmuxv1.TabType_TAB_TYPE_MEMORY, leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
+		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT, leapmuxv1.TabType_TAB_TYPE_OVERVIEW, leapmuxv1.TabType_TAB_TYPE_SEARCH:
+		return authscope.TabCloseScope(tabType), true
+	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE:
 		return leapmuxv1.Scope_SCOPE_AGENT_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		return leapmuxv1.Scope_SCOPE_ARTIFACT_READ, true
