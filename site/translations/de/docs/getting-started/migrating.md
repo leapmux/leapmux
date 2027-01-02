@@ -3,7 +3,7 @@ title: "Von tmux oder einem anderen Tool umsteigen"
 description: "Von tmux zu LeapMux in sechs Schritten: Agents, Shells und Skripte übertragen, tmux-Aufgaben nachschlagen und Worktrees aus Orca, Herdr oder Paseo mitnehmen."
 type: docs
 weight: 6
-source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
+source_blob: 3af91b665894088562b76ea88cd102b618107e28
 ---
 
 Diese Seite zeigt, wie Sie Ihre Arbeit aus `tmux` in LeapMux übertragen, eine Sitzung nach der anderen. Sie können `tmux` dabei geöffnet lassen. Wenn Sie Orca, Herdr, cmux, T3 Code oder Paseo verwenden, gehen Sie zu [Von einem anderen Tool umsteigen](#move-from-another-tool).
@@ -86,7 +86,7 @@ Ein `tmux`-Server lässt Ihre Programme weiterlaufen, auch wenn Sie die Sitzung 
 | Zurückscrollen | `prefix [` | Scrollen Sie, oder drücken Sie `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
 | Ein Pane schließen | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | Kurz eine Shell öffnen | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
-| Das Pane finden, das Ihre Aufmerksamkeit erfordert | Eine Glockenmarkierung am Fenster | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
+| Das Pane finden, das Ihre Aufmerksamkeit erfordert | Eine Glockenmarkierung am Fenster | `⌘J` / `Ctrl+J` | `leapmux tree --attention` |
 
 Ein Webbrowser behält einige dieser Tastenkürzel für sich, zum Beispiel das für einen neuen Tab. Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle auf und zeigt, wie Sie eines ändern.
 
@@ -95,7 +95,7 @@ In einem Terminal-Tab unter Windows und Linux werden `Ctrl+[` und `Ctrl+]` an da
 Einige Teile von `tmux` haben in LeapMux keine Entsprechung:
 
 - LeapMux hat keine Präfixtaste und liest `.tmux.conf` nicht.
-- Eine Kachel hat keinen Zoom. Drücken Sie `⇧⌘O` / `Ctrl+Shift+O`, um einen Tab in einem schwebenden Fenster über den Kacheln anzuzeigen.
+- Eine Kachel hat keinen Zoom. Wählen Sie in der Befehlspalette **Toggle Floating Tab**, um einen Tab in einem schwebenden Fenster über den Kacheln anzuzeigen.
 - Sie können nicht in mehrere Terminals gleichzeitig tippen.
 
 ## Ihre Skripte ersetzen {#replace-your-scripts}

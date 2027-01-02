@@ -3,7 +3,7 @@ title: "需要您处理的标签页"
 description: "查找各个工作空间中等待您回应的智能体，在侧边栏中处理审批请求，审查更改，并了解如何仅在一台设备上关闭轮次结束提示音。"
 type: docs
 weight: 4
-source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
+source_blob: 771e5d95040ec7f7fbebaa9d82958d20bb0f943b
 ---
 
 左侧边栏的 **Workspaces** 下方列出了正在等待您回应的智能体。可以直接在这里批准智能体的命令执行请求，无需离开当前聊天。
@@ -12,7 +12,7 @@ source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
 
 ## 读懂列表 {#read-the-list}
 
-点击列表中的标签页即可打开它，或按 `⇧⌘A` / `Ctrl+Shift+A` 跳到列表中的下一个标签页。该快捷键会跳过没有对应标签页的条目，例如有关共享记忆的问题。
+点击列表中的标签页即可打开它，或按 `⌘J` / `Ctrl+J` 跳到列表中的下一个标签页。在 Windows 或 Linux 上，如果焦点在终端中，请按 `Ctrl+Shift+J`。该快捷键会跳过没有对应标签页的条目，例如有关共享记忆的问题。
 
 **Workspaces** 旁的铃铛会显示条目数。点击铃铛可以隐藏或显示列表。列表为空时，铃铛会消失。
 
@@ -34,7 +34,7 @@ source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
 
 ## 打开概览 {#open-overview}
 
-按 `⇧⌘M` / `Ctrl+Shift+M`，在命令面板中选择 **Toggle Overview**，或在工作空间分区菜单中选择 **Overview**。选择 **Current Workspace** 或 **All Workspaces** 可以更改显示范围。
+按 `⇧⌘O` / `Ctrl+Shift+O`，在命令面板中选择 **Toggle Overview**，或在工作空间分区菜单中选择 **Overview**。选择 **Current Workspace** 或 **All Workspaces** 可以更改显示范围。
 
 点击 **Open in Tab**，即可让概览一直显示在工作内容旁边。该标签页会保留您选择的显示范围和时间段。
 

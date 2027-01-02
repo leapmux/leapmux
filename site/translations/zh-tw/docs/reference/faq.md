@@ -3,7 +3,7 @@ title: "常見問題"
 description: "LeapMux 常見問題的簡短解答：費用、訂閱方案、遙測資料、支援的電腦與代理程式、worktree、手機、其他機器，以及資料。"
 type: docs
 weight: 5
-source_blob: 05dda64ec972fcbce79b75706a9f100e90b42e3f
+source_blob: 6efd58d2ff7971c426ae7dcbc41bbb2e0e5dd2af
 ---
 
 本頁提供常見問題的簡短解答。每則解答都附有詳細說明頁面的連結。
@@ -98,7 +98,7 @@ LeapMux 沒有 pull request 功能。請要求代理程式建立，或在終端�
 
 ### 如何知道代理程式需要我處理？ {#how-do-i-know-that-an-agent-needs-me}
 
-左側邊欄會列出每個等待您處理的分頁，按 `⇧⌘A` / `Ctrl+Shift+A` 即可前往下一個。代理程式完成工作或向您提問時，LeapMux 也會播放音效，但不會傳送推播通知至手機。請參閱[需要您處理的分頁](/docs/workspace/attention/)。
+左側邊欄會列出每個等待您處理的分頁，按 `⌘J` / `Ctrl+J` 即可前往下一個。代理程式完成工作或向您提問時，LeapMux 也會播放音效，但不會傳送推播通知至手機。請參閱[需要您處理的分頁](/docs/workspace/attention/)。
 
 ### 如何移除占滿磁碟的舊 worktree？ {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 

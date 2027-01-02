@@ -6,7 +6,7 @@ import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
 import { openLocalDraft } from './helpers/localDraft'
 import { sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
-import { composerEditor, expectAgentTabCount, launcherForTile, openAgentInfoCard, openAgentViaUI, tabById } from './helpers/ui'
+import { composerEditor, expectAgentTabCount, launcherForTile, openAgentInfoCard, openAgentViaUI, openPaletteWithKeys, tabById } from './helpers/ui'
 
 /**
  * Smoke test for the tab bar's new-agent flow. The TabBar component's
@@ -19,6 +19,23 @@ import { composerEditor, expectAgentTabCount, launcherForTile, openAgentInfoCard
  */
 
 test.describe('TabBar Improvements', () => {
+  test('floats a tab from the palette and returns it through its menu without a shortcut', async ({ page, authenticatedWorkspace }) => {
+    const tab = tabById(page, authenticatedWorkspace.agentId)
+    await tab.click()
+    await openPaletteWithKeys(page)
+    const palette = page.getByTestId('command-palette')
+    await palette.getByTestId('command-palette-search').fill('>Toggle Floating Tab')
+    await palette.getByRole('menuitemradio', { name: 'Toggle Floating Tab' }).click()
+    const floating = page.getByTestId('floating-window')
+    await expect(floating.getByTestId('tab')).toHaveAttribute('data-tab-id', authenticatedWorkspace.agentId)
+    await tab.click({ button: 'right' })
+    const dock = page.locator('[data-testid="tab-bar-tab-menu"]:popover-open').getByTestId('tab-menu-pop')
+    await expect(dock).toHaveText('Pop In to Main Window')
+    await dock.click()
+    await expect(floating).toHaveCount(0)
+    await expect(tab).toBeVisible()
+  })
+
   test('separates the new tab buttons from the tab strip and tile actions', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     const buttons = page.getByTestId('new-tab-button').filter({ visible: true }).locator('../..')

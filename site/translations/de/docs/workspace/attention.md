@@ -3,7 +3,7 @@ title: "Tabs, die Ihre Aufmerksamkeit erfordern"
 description: "Wartende Agents aller Workspaces finden, Genehmigungsanfragen in der Seitenleiste klären, Änderungen prüfen und den Ton am Durchgangsende pro Gerät ausschalten."
 type: docs
 weight: 4
-source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
+source_blob: 771e5d95040ec7f7fbebaa9d82958d20bb0f943b
 ---
 
 In der linken Seitenleiste sehen Sie unter **Workspaces**, welche Agents auf eine Antwort warten. Dort können Sie einen Befehl genehmigen, ohne den Chat zu verlassen, den Sie gerade lesen.
@@ -12,7 +12,7 @@ In der linken Seitenleiste sehen Sie unter **Workspaces**, welche Agents auf ein
 
 ## Die Liste lesen {#read-the-list}
 
-Klicken Sie auf einen Tab in der Liste, um ihn zu öffnen. Mit `⇧⌘A` / `Ctrl+Shift+A` wechseln Sie zum nächsten Tab in der Liste. Das Tastenkürzel überspringt Einträge ohne Tab, zum Beispiel Fragen zum gemeinsamen Gedächtnis.
+Klicken Sie auf einen Tab in der Liste, um ihn zu öffnen. Mit `⌘J` / `Ctrl+J` wechseln Sie zum nächsten Tab in der Liste. Wenn unter Windows oder Linux ein Terminal den Fokus hat, drücken Sie `Ctrl+Shift+J`. Das Tastenkürzel überspringt Einträge ohne Tab, zum Beispiel Fragen zum gemeinsamen Gedächtnis.
 
 Die Glocke neben **Workspaces** zeigt die Anzahl der Einträge an. Klicken Sie auf die Glocke, um die Liste aus- oder einzublenden. Die Glocke verschwindet, wenn die Liste leer ist.
 
@@ -34,7 +34,7 @@ Die Liste überspringt normalerweise [stummgeschaltete und delegierte Tabs](/doc
 
 ## Overview öffnen {#open-overview}
 
-Drücken Sie `⇧⌘M` / `Ctrl+Shift+M`, wählen Sie **Toggle Overview** in der Befehlspalette oder wählen Sie **Overview** im Menü des Workspace-Abschnitts. Wählen Sie **Current Workspace** oder **All Workspaces**, um den Umfang der Ansicht zu ändern.
+Drücken Sie `⇧⌘O` / `Ctrl+Shift+O`, wählen Sie **Toggle Overview** in der Befehlspalette oder wählen Sie **Overview** im Menü des Workspace-Abschnitts. Wählen Sie **Current Workspace** oder **All Workspaces**, um den Umfang der Ansicht zu ändern.
 
 Klicken Sie auf **Open in Tab**, damit Overview neben Ihrer Arbeit sichtbar bleibt. Der Tab behält den gewählten Umfang der Ansicht und den gewählten Zeitraum bei.
 

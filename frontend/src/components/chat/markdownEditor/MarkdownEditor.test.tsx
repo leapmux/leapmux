@@ -1672,10 +1672,9 @@ describe('MarkdownEditor surface', () => {
 
   /**
    * `useShortcuts` reads `data-chat-input` for the `chatInputFocused` context,
-   * and `$mod+j` maps to `chat.sendMessage` there -- so a goal editor carrying
-   * it would send a chat message from inside a dialog. The test ids are the
-   * same fact: about twenty E2E specs address `composer-editor` with an unscoped
-   * locator, which a second element of that name breaks.
+   * which a custom `chat.sendMessage` shortcut inherits. A goal editor with
+   * that marker could send a chat message. A second `composer-editor` would
+   * also break the unscoped locators in the E2E tests.
    */
   it('leaves every chat marker off another surface', async () => {
     const { container } = render(() => (

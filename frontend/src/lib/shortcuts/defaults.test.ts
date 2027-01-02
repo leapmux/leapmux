@@ -83,11 +83,20 @@ describe('default keybindings', () => {
     const commands = ['app.newWorkspace', 'app.nextAttentionTab', 'app.commandPalette']
     expect(commands.map(command => ALL_DEFAULTS.filter(b => b.command === command))).toEqual([
       [{ key: '$mod+Alt+n', command: 'app.newWorkspace', when: '!dialogOpen' }],
-      [{ key: '$mod+Shift+a', command: 'app.nextAttentionTab', when: '!dialogOpen' }],
+      [
+        { key: '$mod+j', command: 'app.nextAttentionTab', when: '!dialogOpen && (!terminalFocused || platform == "mac")' },
+        { key: 'Control+Shift+j', command: 'app.nextAttentionTab', when: '!dialogOpen && terminalFocused && platform != "mac"' },
+      ],
       [{ key: '$mod+k', command: 'app.commandPalette', when: '!dialogOpen' }],
     ])
     // The two commands for scratch work have no key. The menu of the section and the palette have them.
     expect(ALL_DEFAULTS.filter(b => b.command.startsWith('app.newScratch'))).toEqual([])
+  })
+
+  it('leaves Toggle Floating Tab unbound and preserves its dialog guard on rebinding', () => {
+    expect(WORKSPACE_KEYBINDINGS.some(b => b.command === 'app.toggleFloatingTab')).toBe(false)
+    expect(COMMAND_DEFAULT_WHEN['app.toggleFloatingTab']).toBe('!dialogOpen')
+    expect(COMMAND_DEFAULT_WHEN['app.nextAttentionTab']).toBe('!dialogOpen')
   })
 
   it('pins the seven chat landmark navigation bindings whole', () => {
@@ -107,7 +116,7 @@ describe('default keybindings', () => {
       { key: '$mod+Alt+Shift+ArrowUp', command: 'chat.previousAttention', when },
       { key: '$mod+Alt+Shift+ArrowDown', command: 'chat.nextAttention', when },
       { key: '$mod+Alt+e', command: 'chat.nextError', when },
-      { key: '$mod+Alt+o', command: 'chat.toggleOutline', when },
+      { key: '$mod+o', command: 'chat.toggleOutline', when },
       { key: '$mod+Alt+b', command: 'chat.navigateBack', when },
     ])
   })

@@ -3,7 +3,7 @@ title: "Tile 与浮动窗口"
 description: "将智能体、其更改的差异和终端并排显示：拆分 tile、创建网格、让标签页浮动在其他标签页上方，并隐藏侧边栏。"
 type: docs
 weight: 5
-source_blob: 69b0d579051f0a6982d3a45e3d7ba3a16481f2b4
+source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
 ---
 
 tile 是窗口中的一个区域，有自己的标签栏，一次显示一个标签页。本页介绍如何将窗口划分为多个 tile，以及如何让标签页浮动在它们上方，以便同时查看多个标签页。
@@ -28,7 +28,7 @@ LeapMux 会保留每个工作空间的布局，并在[您的所有设备](/docs/
 
 {{< video-clip src="tiling-floating-layout" alt="动画演示：先左右拆分 tile，再上下拆分，为两个文件标签页选择 Move to Tile，将智能体标签页弹出为浮动窗口，将该窗口移到右下角并设为半透明，使用 Move to Tile 将标签页重新停靠，然后在 Quake 终端中运行测试" caption="拆分 tile，将标签页移入其中，并让智能体浮动在它们上方。" >}}
 
-宽度小于 172 像素的 tile 只有一个 **`…`** 按钮，用于代替其他按钮。它的菜单可以打开新标签页、拆分或关闭 tile，并包含 **Make a 2×2 Grid**。菜单中没有弹出标签页的命令。如需弹出标签页，请按 `⇧⌘O` / `Ctrl+Shift+O`。
+宽度小于 172 像素的 tile 只有一个 **`…`** 按钮，用于代替其他按钮。如需让标签页浮动显示，请在菜单中选择 **Pop Out to Floating Window**。
 
 ## 调整 tile 的大小 {#change-the-size-of-a-tile}
 
@@ -61,9 +61,9 @@ LeapMux 会保留每个工作空间的布局，并在[您的所有设备](/docs/
 {{< screenshot src="floating-window" alt="包含三个 tile 的工作空间，右下角上方有一个透明的浮动终端窗口" caption="浮动在 tile 上方的终端。可以看到它后面的文字。" >}}
 
 1. 选择标签页。
-2. 点击标签栏右端的 **Pop Out to Floating Window**，或按 `⇧⌘O` / `Ctrl+Shift+O`。
+2. 点击标签栏右端的 **Pop Out to Floating Window**，或在命令面板中选择 **Toggle Floating Tab**。
 
-如需将标签页放回原处，请点击 **Pop In to Main Window**，或者在焦点位于浮动窗口时再次按相同的按键。
+如需将标签页放回原处，请点击 **Pop In to Main Window**。
 
 | 目的 | 操作 |
 | --- | --- |

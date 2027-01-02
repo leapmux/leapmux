@@ -73,7 +73,7 @@ beforeEach(() => {
   registerCommand({ id: 'terminal.lineStart', title: 'Go to Line Start', handler: () => {} })
   activateBindings([
     { key: '$mod+Comma', command: 'app.openPreferences' },
-    { key: '$mod+Shift+a', command: 'app.nextAttentionTab' },
+    { key: '$mod+j', command: 'app.nextAttentionTab' },
     { key: 'Control+a', command: 'terminal.lineStart', when: 'terminalFocused' },
   ], 'workspace')
   actions = { openPrompt: vi.fn(), openHistoryEntry: vi.fn(), openWorkspace: vi.fn(), openTab: vi.fn(), openMemory: vi.fn(), openFile: vi.fn(), runCommand: vi.fn() }
@@ -141,7 +141,7 @@ describe('the entries of the palette', () => {
       files: ['backend/scope.go'],
     }))
     expect(rows()).toEqual([
-      expect.stringMatching(/^Auth PKCE · Approval: task test-backend-fast -- -short.*A$/),
+      expect.stringMatching(/^Auth PKCE · Approval: task test-backend-fast -- -short.*J$/),
       'Auth PKCE · Needs answer: Planner',
       'Workspace · Auth PKCEActive',
       'Workspace · Token store',

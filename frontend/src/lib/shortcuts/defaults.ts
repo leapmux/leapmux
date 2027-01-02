@@ -14,13 +14,12 @@ export const CORE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+q', command: 'app.quit', when: 'isDesktop' },
 ]
 
-// Command-level default `when` clauses for commands that either have no
-// physical default chord (`app.togglePinTab`, `app.showNavigationHistory`,
-// `chat.sendMessage`) or split their physical defaults across platform/host
-// conditions (`app.goBack`, `app.goForward`) so user overrides inherit a
-// platform-neutral clause instead of a platform-specific one.
+// A custom binding needs a platform-neutral condition when its command
+// has no default key or uses different keys across platforms or contexts.
 export const COMMAND_DEFAULT_WHEN: Readonly<Record<string, string>> = {
   'app.togglePinTab': '!dialogOpen',
+  'app.toggleFloatingTab': '!dialogOpen',
+  'app.nextAttentionTab': '!dialogOpen',
   'app.goBack': '!dialogOpen',
   'app.goForward': '!dialogOpen',
   'app.showNavigationHistory': '!dialogOpen',
@@ -42,7 +41,7 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+Shift+t', command: 'app.reopenClosedTab', when: '!dialogOpen' },
   { key: '$mod+Shift+n', command: 'app.reopenClosedTab', when: '!dialogOpen' },
   { key: '$mod+Shift+b', command: 'app.configureBrowserTab', when: '!dialogOpen' },
-  { key: '$mod+Shift+m', command: 'app.toggleOverview', when: '!dialogOpen && !browserFocused' },
+  { key: '$mod+Shift+o', command: 'app.toggleOverview', when: '!dialogOpen && !browserFocused' },
   { key: '$mod+Shift+f', command: 'terminal.find', when: 'terminalFocused && platform != "mac" && !dialogOpen' },
   { key: '$mod+Shift+f', command: 'app.toggleLauncherFullView', when: 'launcherExpandable && !dialogOpen' },
   { key: '$mod+Shift+f', command: 'app.openGlobalSearch', when: '!launcherExpandable && !dialogOpen && !browserFocused && (!terminalFocused || platform == "mac")' },
@@ -51,7 +50,6 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: 'Shift+F4', command: 'app.searchPreviousResult', when: '!dialogOpen && !terminalFocused && !browserFocused' },
   { key: '$mod+Alt+n', command: 'app.newWorkspace', when: '!dialogOpen' },
   { key: '$mod+u', command: 'app.openUsage', when: '!dialogOpen && (!terminalFocused || platform == "mac")' },
-  { key: '$mod+Shift+o', command: 'app.toggleFloatingTab', when: '!dialogOpen' },
   // Refresh New Tab precedes Refresh Directory Tree because `resolve` picks
   // the first matching binding: on a New Tab draft, `$mod+r` / `F5` refreshes
   // the launcher's workers, providers, selected catalog, Git info, shells, and
@@ -92,7 +90,10 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+PageDown', command: 'app.nextTab' },
   { key: 'Control+Shift+Tab', command: 'app.previousTab', when: 'isDesktop' },
   { key: 'Control+Tab', command: 'app.nextTab', when: 'isDesktop' },
-  { key: '$mod+Shift+a', command: 'app.nextAttentionTab', when: '!dialogOpen' },
+  // Leave Ctrl+J (line feed) to the focused shell. Command+J has no
+  // such conflict on macOS.
+  { key: '$mod+j', command: 'app.nextAttentionTab', when: '!dialogOpen && (!terminalFocused || platform == "mac")' },
+  { key: 'Control+Shift+j', command: 'app.nextAttentionTab', when: '!dialogOpen && terminalFocused && platform != "mac"' },
 
   // Global navigation history
   // User overrides inherit `!dialogOpen` from `COMMAND_DEFAULT_WHEN`.
@@ -119,7 +120,7 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+Alt+Shift+ArrowUp', command: 'chat.previousAttention', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
   { key: '$mod+Alt+Shift+ArrowDown', command: 'chat.nextAttention', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
   { key: '$mod+Alt+e', command: 'chat.nextError', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
-  { key: '$mod+Alt+o', command: 'chat.toggleOutline', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
+  { key: '$mod+o', command: 'chat.toggleOutline', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
   { key: '$mod+Alt+b', command: 'chat.navigateBack', when: 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen' },
 
   // Layout

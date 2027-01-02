@@ -3,7 +3,7 @@ title: "Pestañas que requieren su atención"
 description: "Vea qué agentes esperan en sus espacios de trabajo, apruebe o deniegue en la barra lateral, revise cambios y silencie el sonido de fin de turno por dispositivo."
 type: docs
 weight: 4
-source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
+source_blob: 771e5d95040ec7f7fbebaa9d82958d20bb0f943b
 ---
 
 Debajo de **Workspaces**, en la barra lateral izquierda, puede ver qué agentes esperan una respuesta. Allí puede aprobar un comando sin salir del chat que está leyendo.
@@ -12,7 +12,7 @@ Debajo de **Workspaces**, en la barra lateral izquierda, puede ver qué agentes 
 
 ## Leer la lista {#read-the-list}
 
-Haga clic en una pestaña de la lista para abrirla o presione `⇧⌘A` / `Ctrl+Shift+A` para ir a la siguiente pestaña de la lista. El atajo omite los elementos que no tienen pestaña, como las preguntas sobre la memoria compartida.
+Haga clic en una pestaña de la lista para abrirla o presione `⌘J` / `Ctrl+J` para ir a la siguiente pestaña de la lista. En Windows o Linux, si una terminal tiene el foco, presione `Ctrl+Shift+J`. El atajo omite los elementos que no tienen pestaña, como las preguntas sobre la memoria compartida.
 
 La campana junto a **Workspaces** indica el número de elementos. Haga clic en la campana para ocultar o mostrar la lista. La campana desaparece cuando la lista está vacía.
 
@@ -34,7 +34,7 @@ Por lo general, la lista omite las [pestañas silenciadas y delegadas](/docs/wor
 
 ## Abrir Overview {#open-overview}
 
-Presione `⇧⌘M` / `Ctrl+Shift+M`, seleccione **Toggle Overview** en la paleta de comandos o seleccione **Overview** en el menú de la sección de espacios de trabajo. Seleccione **Current Workspace** o **All Workspaces** para cambiar el alcance de la vista.
+Presione `⇧⌘O` / `Ctrl+Shift+O`, seleccione **Toggle Overview** en la paleta de comandos o seleccione **Overview** en el menú de la sección de espacios de trabajo. Seleccione **Current Workspace** o **All Workspaces** para cambiar el alcance de la vista.
 
 Haga clic en **Open in Tab** para mantener Overview a la vista junto a su trabajo. La pestaña conserva el alcance y el intervalo de tiempo que seleccionó.
 

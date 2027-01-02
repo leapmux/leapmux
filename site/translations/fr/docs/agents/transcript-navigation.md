@@ -3,7 +3,7 @@ title: "Se repérer dans une longue discussion"
 description: "Retrouvez vos prompts, les erreurs et le premier nouveau message d’une longue discussion : en-tête, plan, rail de défilement et raccourcis clavier."
 type: docs
 weight: 7
-source_blob: 4bfc12d18c7a51a4a74ed76be7343c95b973a64f
+source_blob: 99200161a390cd9c2d0ba1ef7c06778f66ee1800
 ---
 
 Cette page explique comment trouver un endroit précis dans une longue discussion : l’un de vos prompts, une erreur ou le premier message que vous n’avez pas encore lu. Toutes ces méthodes fonctionnent pour l’ensemble de la discussion, y compris pour les anciens messages que le navigateur n’a pas encore chargés.
@@ -23,7 +23,7 @@ Avec `⌥⌘E` / `Ctrl+Alt+E`, vous passez à l’erreur suivante. La page [Racc
 
 ## Rechercher et filtrer avec le plan {#search-and-filter-with-the-outline}
 
-Cliquez sur l’en-tête, ou appuyez sur `⌥⌘O` / `Ctrl+Alt+O`, pour ouvrir le plan (**Outline**). Il répertorie vos prompts, du plus récent au plus ancien. Cliquez sur une ligne pour y accéder.
+Cliquez sur l’en-tête, ou appuyez sur `⌘O` / `Ctrl+O`, pour ouvrir le plan (**Outline**). Il répertorie vos prompts, du plus récent au plus ancien. Cliquez sur une ligne pour y accéder.
 
 {{< screenshot src="transcript-outline-panel" alt="Le plan sur la partie droite d’une discussion, avec 21 prompts, les filtres All, Needs you, Errors et Reports, le champ Filter prompts et une liste de prompts avec leur heure, leur durée et leur nombre de tours" caption="Le plan, qui répertorie chaque prompt avec son heure, sa durée et ses tours." >}}
 

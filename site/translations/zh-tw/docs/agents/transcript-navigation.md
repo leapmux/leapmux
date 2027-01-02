@@ -3,7 +3,7 @@ title: "在較長的聊天中尋找特定位置"
 description: "使用標題列、大綱、捲動軌道與鍵盤快速鍵，在較長的代理程式聊天中尋找您的提示詞、錯誤與第一則新訊息。"
 type: docs
 weight: 7
-source_blob: 4bfc12d18c7a51a4a74ed76be7343c95b973a64f
+source_blob: 99200161a390cd9c2d0ba1ef7c06778f66ee1800
 ---
 
 本頁說明如何在較長的聊天中尋找特定位置：您的某則提示詞、某個錯誤，或您尚未看過的第一則訊息。這些功能都適用於整個聊天，包括瀏覽器尚未載入的舊訊息。
@@ -23,7 +23,7 @@ LeapMux 會標示聊天中的重要位置。標示的位置稱為「標記點」
 
 ## 使用大綱搜尋與篩選 {#search-and-filter-with-the-outline}
 
-按一下標題列，或按 `⌥⌘O` / `Ctrl+Alt+O`，即可開啟 **Outline**。大綱會列出您的提示詞，最新的在最前面。按一下其中一列即可跳到該處。
+按一下標題列，或按 `⌘O` / `Ctrl+O`，即可開啟 **Outline**。大綱會列出您的提示詞，最新的在最前面。按一下其中一列即可跳到該處。
 
 {{< screenshot src="transcript-outline-panel" alt="覆蓋聊天右側部分的大綱，其中有 21 則提示詞，All、Needs you、Errors 與 Reports 篩選條件，Filter prompts 欄位，以及附有時間、持續時間與回合數的提示詞清單" caption="大綱會列出每則提示詞，以及其時間、持續時間與回合。" >}}
 

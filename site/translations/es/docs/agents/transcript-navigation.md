@@ -3,7 +3,7 @@ title: "Encontrar un punto en un chat largo"
 description: "Encuentre sus prompts, los errores y el primer mensaje nuevo de un chat largo con el encabezado, el esquema, el riel de desplazamiento y los atajos."
 type: docs
 weight: 7
-source_blob: 4bfc12d18c7a51a4a74ed76be7343c95b973a64f
+source_blob: 99200161a390cd9c2d0ba1ef7c06778f66ee1800
 ---
 
 Esta página explica cómo encontrar un punto en un chat largo: uno de sus prompts, un error o el primer mensaje nuevo para usted. Todo ello funciona en el chat completo, también con los mensajes antiguos que el navegador todavía no ha cargado.
@@ -23,7 +23,7 @@ Con `⌥⌘E` / `Ctrl+Alt+E`, puede saltar al siguiente error. La página [Atajo
 
 ## Buscar y filtrar con el esquema {#search-and-filter-with-the-outline}
 
-Haga clic en el encabezado, o presione `⌥⌘O` / `Ctrl+Alt+O`, para abrir el esquema (**Outline**). Enumera sus prompts, con el más reciente en primer lugar. Haga clic en una fila para ir a ese punto.
+Haga clic en el encabezado, o presione `⌘O` / `Ctrl+O`, para abrir el esquema (**Outline**). Enumera sus prompts, con el más reciente en primer lugar. Haga clic en una fila para ir a ese punto.
 
 {{< screenshot src="transcript-outline-panel" alt="El esquema sobre la parte derecha de un chat, con 21 prompts, los filtros All, Needs you, Errors y Reports, el campo Filter prompts y una lista de prompts con su hora, su duración y su número de turnos" caption="El esquema muestra cada prompt con su hora, su duración y sus turnos." >}}
 

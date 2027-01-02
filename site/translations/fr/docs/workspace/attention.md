@@ -3,7 +3,7 @@ title: "Onglets qui ont besoin de vous"
 description: "Agents en attente dans tous vos espaces de travail, approbations dans la barre latérale, examen des modifications et coupure du son de fin de tour par appareil."
 type: docs
 weight: 4
-source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
+source_blob: 771e5d95040ec7f7fbebaa9d82958d20bb0f943b
 ---
 
 Regardez sous **Workspaces** dans la barre latérale gauche pour voir quels agents attendent une réponse. Vous pouvez y approuver une commande sans quitter la discussion que vous lisez.
@@ -12,7 +12,7 @@ Regardez sous **Workspaces** dans la barre latérale gauche pour voir quels agen
 
 ## Lire la liste {#read-the-list}
 
-Cliquez sur un onglet dans la liste pour l’ouvrir, ou appuyez sur `⇧⌘A` / `Ctrl+Shift+A` pour passer à l’onglet suivant de la liste. Le raccourci ignore les éléments sans onglet, comme les questions sur la mémoire partagée.
+Cliquez sur un onglet dans la liste pour l’ouvrir, ou appuyez sur `⌘J` / `Ctrl+J` pour passer à l’onglet suivant de la liste. Sous Windows ou Linux, si un terminal a le focus, appuyez sur `Ctrl+Shift+J`. Le raccourci ignore les éléments sans onglet, comme les questions sur la mémoire partagée.
 
 La cloche à côté de **Workspaces** indique le nombre d’éléments. Cliquez sur la cloche pour masquer ou afficher la liste. La cloche disparaît lorsque la liste est vide.
 
@@ -34,7 +34,7 @@ La liste ignore normalement les [onglets en sourdine et les onglets délégués]
 
 ## Ouvrir Overview {#open-overview}
 
-Appuyez sur `⇧⌘M` / `Ctrl+Shift+M`, choisissez **Toggle Overview** dans la palette de commandes ou choisissez **Overview** dans le menu de la section des espaces de travail. Choisissez **Current Workspace** ou **All Workspaces** pour changer la portée de la vue.
+Appuyez sur `⇧⌘O` / `Ctrl+Shift+O`, choisissez **Toggle Overview** dans la palette de commandes ou choisissez **Overview** dans le menu de la section des espaces de travail. Choisissez **Current Workspace** ou **All Workspaces** pour changer la portée de la vue.
 
 Cliquez sur **Open in Tab** pour garder la vue Overview à côté de votre travail. L’onglet conserve la portée et la période que vous avez choisies.
 

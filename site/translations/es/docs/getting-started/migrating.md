@@ -3,7 +3,7 @@ title: "Migrar desde tmux u otra herramienta"
 description: "Traslade sus agentes, shells y scripts de tmux a LeapMux en seis pasos, consulte sus tareas diarias de tmux y conserve sus worktrees de Orca, Herdr o Paseo."
 type: docs
 weight: 6
-source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
+source_blob: 3af91b665894088562b76ea88cd102b618107e28
 ---
 
 Esta página explica cómo trasladar a LeapMux el trabajo que hace en `tmux`, sesión por sesión. Puede mantener `tmux` abierto mientras lo hace. Si usa Orca, Herdr, cmux, T3 Code o Paseo, vaya a [Migrar desde otra herramienta](#move-from-another-tool).
@@ -86,7 +86,7 @@ Un servidor de `tmux` mantiene sus programas en marcha después de que usted se 
 | Desplazarse hacia atrás | `prefix [` | Desplácese, o `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
 | Cerrar un panel | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | Abrir un shell por un momento | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
-| Encontrar el panel que requiere su atención | Una marca de campana en la ventana | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
+| Encontrar el panel que requiere su atención | Una marca de campana en la ventana | `⌘J` / `Ctrl+J` | `leapmux tree --attention` |
 
 Un navegador web reserva algunos de estos atajos para sí mismo, como el de abrir una pestaña nueva. La página [Atajos de teclado](/docs/preferences/keyboard-shortcuts/) los enumera todos y muestra cómo cambiarlos.
 
@@ -95,7 +95,7 @@ En una pestaña de terminal en Windows y Linux, `Ctrl+[` y `Ctrl+]` pasan direct
 Algunas partes de `tmux` no tienen equivalente en LeapMux:
 
 - LeapMux no tiene tecla de prefijo y no lee `.tmux.conf`.
-- Un tile no tiene zoom. Presione `⇧⌘O` / `Ctrl+Shift+O` para mostrar una pestaña en una ventana flotante sobre los tiles.
+- Un tile no tiene zoom. Seleccione **Toggle Floating Tab** en la paleta de comandos para mostrar una pestaña en una ventana flotante sobre los tiles.
 - No puede escribir en varias terminales a la vez.
 
 ## Sustituir sus scripts {#replace-your-scripts}

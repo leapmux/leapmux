@@ -3,7 +3,7 @@ title: "Perguntas frequentes"
 description: "Respostas curtas sobre o LeapMux: custo, assinaturas, telemetria, computadores e agentes compatíveis, worktrees, celulares, outras máquinas e dados."
 type: docs
 weight: 5
-source_blob: 05dda64ec972fcbce79b75706a9f100e90b42e3f
+source_blob: 6efd58d2ff7971c426ae7dcbc41bbb2e0e5dd2af
 ---
 
 Esta página dá respostas curtas a perguntas comuns. Cada resposta contém um link para a página com os detalhes.
@@ -98,7 +98,7 @@ O LeapMux não tem um recurso de pull request. Peça ao agente que o abra ou rod
 
 ### Como sei que um agente precisa de mim? {#how-do-i-know-that-an-agent-needs-me}
 
-A barra lateral esquerda lista cada aba que espera por você, e `⇧⌘A` / `Ctrl+Shift+A` leva você à próxima. O LeapMux também reproduz um som quando um agente termina ou pergunta algo a você. Ele não envia nenhuma notificação push para um celular. Consulte [Abas que precisam de você](/docs/workspace/attention/).
+A barra lateral esquerda lista cada aba que espera por você, e `⌘J` / `Ctrl+J` leva você à próxima. O LeapMux também reproduz um som quando um agente termina ou pergunta algo a você. Ele não envia nenhuma notificação push para um celular. Consulte [Abas que precisam de você](/docs/workspace/attention/).
 
 ### Como removo as worktrees antigas que enchem o meu disco? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 

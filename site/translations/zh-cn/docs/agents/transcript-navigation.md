@@ -3,7 +3,7 @@ title: "在长聊天中定位"
 description: "使用顶栏、大纲、滚动轨道和键盘快捷键，在很长的智能体聊天中找到您的提示词、错误和第一条新消息。"
 type: docs
 weight: 7
-source_blob: 4bfc12d18c7a51a4a74ed76be7343c95b973a64f
+source_blob: 99200161a390cd9c2d0ba1ef7c06778f66ee1800
 ---
 
 本页介绍如何在长聊天中找到某个位置：您的某条提示词、某个错误，或您尚未看过的第一条消息。所有功能都适用于整个聊天，包括浏览器尚未加载的旧消息。
@@ -23,7 +23,7 @@ LeapMux 会标记聊天中的重要位置。被标记的位置称为“标记点
 
 ## 使用大纲搜索和筛选 {#search-and-filter-with-the-outline}
 
-点击顶栏，或按 `⌥⌘O` / `Ctrl+Alt+O`，即可打开 **Outline**（大纲）。大纲列出您的提示词，最新的排在最前面。点击某一行即可跳转到该位置。
+点击顶栏，或按 `⌘O` / `Ctrl+O`，即可打开 **Outline**（大纲）。大纲列出您的提示词，最新的排在最前面。点击某一行即可跳转到该位置。
 
 {{< screenshot src="transcript-outline-panel" alt="覆盖在聊天右侧的大纲，其中有 21 条提示词，All、Needs you、Errors 和 Reports 筛选器，Filter prompts 字段，以及显示时间、时长和轮次数的提示词列表" caption="大纲列出每条提示词及其时间、时长和轮次。" >}}
 

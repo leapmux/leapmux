@@ -3,7 +3,7 @@ title: "需要您處理的分頁"
 description: "在各個工作空間中找到等待回應的代理程式，在側邊欄回應核准要求，審查變更，並在單一裝置上停用回合結束音效。"
 type: docs
 weight: 4
-source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
+source_blob: 771e5d95040ec7f7fbebaa9d82958d20bb0f943b
 ---
 
 左側邊欄的 **Workspaces** 下方會列出正在等待您回應的代理程式。您可以直接在這裡核准命令，不必離開目前的聊天。
@@ -12,7 +12,7 @@ source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
 
 ## 查看清單 {#read-the-list}
 
-按一下清單中的分頁即可開啟該分頁，或按 `⇧⌘A` / `Ctrl+Shift+A` 跳到清單中的下一個分頁。這個快速鍵會略過沒有對應分頁的項目，例如關於共享記憶的提問。
+按一下清單中的分頁即可開啟該分頁，或按 `⌘J` / `Ctrl+J` 跳到清單中的下一個分頁。在 Windows 或 Linux 上，如果焦點在終端機中，請按 `Ctrl+Shift+J`。這個快速鍵會略過沒有對應分頁的項目，例如關於共享記憶的提問。
 
 **Workspaces** 旁的鈴鐺會顯示項目數量。按一下鈴鐺即可隱藏或顯示清單。清單為空時，鈴鐺會消失。
 
@@ -34,7 +34,7 @@ source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
 
 ## 開啟總覽 {#open-overview}
 
-按 `⇧⌘M` / `Ctrl+Shift+M`，在命令選擇區選取 **Toggle Overview**，或在工作空間區段的選單中選取 **Overview**。選取 **Current Workspace** 或 **All Workspaces** 即可變更顯示範圍。
+按 `⇧⌘O` / `Ctrl+Shift+O`，在命令選擇區選取 **Toggle Overview**，或在工作空間區段的選單中選取 **Overview**。選取 **Current Workspace** 或 **All Workspaces** 即可變更顯示範圍。
 
 按一下 **Open in Tab**，即可讓總覽與工作內容並排顯示。分頁會保留您選取的顯示範圍與時間區間。
 

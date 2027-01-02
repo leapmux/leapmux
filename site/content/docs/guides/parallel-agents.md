@@ -34,7 +34,7 @@ The example adds a rate limit to the login of a web service. Claude Code writes 
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-The left sidebar now shows one row for each branch, with the tab of its agent. You can work on something else. Press `⇧⌘A` / `Ctrl+Shift+A` to go to the next tab that needs you, and answer its question or its approval prompt.
+The left sidebar now shows one row for each branch, with the tab of its agent. You can work on something else. Press `⌘J` / `Ctrl+J` to go to the next tab that needs you, and answer its question or its approval prompt.
 
 When both agents are done, finish the work:
 

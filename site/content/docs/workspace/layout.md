@@ -31,7 +31,7 @@ The tabs of the old tile stay in the left or the upper tile. You can split a til
 
 {{< video-clip src="tiling-floating-layout" alt="Animated walkthrough of splitting a tile side by side and then top and bottom, choosing Move to Tile for two file tabs, popping the agent tab out into a floating window, moving the window to the lower right and making it translucent, docking the tab again with Move to Tile, and running the tests in the Quake terminal" caption="Split the tiles, move tabs into them, and float the agent above them." >}}
 
-A tile that is less than 172 pixels wide has one **`…`** button in place of the others. Its menu opens a new tab, splits or closes the tile, and holds **Make a 2×2 Grid**. It has no command to pop out a tab. Press `⇧⌘O` / `Ctrl+Shift+O` for that.
+A tile that is less than 172 pixels wide has one **`…`** button in place of the others. To float a tab, choose **Pop Out to Floating Window** from the menu.
 
 ## Change the size of a tile
 
@@ -64,7 +64,7 @@ You cannot close the last tile of a workspace.
 ## Float a tab above the tiles
 
 {{< tip-of-the-day >}}
-Press [[cmd:app.toggleFloatingTab]] to float a tab above your tiles. Scroll on its title bar to make the window transparent.
+Choose Toggle Floating Tab in the command palette to float a tab above your tiles. Scroll on its title bar to make the window transparent.
 {{< /tip-of-the-day >}}
 
 A floating window shows a tab above the tiles, inside the window of LeapMux.
@@ -72,9 +72,9 @@ A floating window shows a tab above the tiles, inside the window of LeapMux.
 {{< screenshot src="floating-window" alt="A workspace with three tiles and a transparent floating terminal window above the lower right corner" caption="A floating terminal above the tiles. You can read the text behind it." >}}
 
 1. Select the tab.
-2. Click **Pop Out to Floating Window** at the right end of the tab bar, or press `⇧⌘O` / `Ctrl+Shift+O`.
+2. Click **Pop Out to Floating Window** at the right end of the tab bar, or choose **Toggle Floating Tab** in the command palette.
 
-To put the tab back, click **Pop In to Main Window**, or press the same keys again while the floating window has the focus.
+To put the tab back, click **Pop In to Main Window**.
 
 | To | Do this |
 | --- | --- |

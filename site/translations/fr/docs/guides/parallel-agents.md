@@ -3,7 +3,7 @@ title: "Exécuter des agents en parallèle"
 description: "Répartissez une tâche entre deux agents, chacun dans son worktree, répondez à leurs questions, relisez et fusionnez les résultats, puis supprimez les worktrees."
 type: docs
 weight: 1
-source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
+source_blob: f2428d4e0405c79efd6eb86cc3c0dcd8dfc3e43a
 ---
 
 Ce guide montre comment répartir une même tâche entre deux agents qui travaillent en même temps. Chaque agent reçoit son propre worktree Git, c’est-à-dire un dossier séparé avec sa propre branche : aucun des agents n’écrase donc les fichiers de l’autre.
@@ -35,7 +35,7 @@ L’exemple ajoute une limitation de débit à l’authentification d’un servi
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-La barre latérale gauche affiche maintenant une ligne par branche, avec l’onglet de son agent. Vous pouvez travailler sur autre chose. Appuyez sur `⇧⌘A` / `Ctrl+Shift+A` pour accéder au prochain onglet qui requiert votre attention, et répondez à sa question ou à sa demande d’approbation.
+La barre latérale gauche affiche maintenant une ligne par branche, avec l’onglet de son agent. Vous pouvez travailler sur autre chose. Appuyez sur `⌘J` / `Ctrl+J` pour accéder au prochain onglet qui requiert votre attention, et répondez à sa question ou à sa demande d’approbation.
 
 Lorsque les deux agents ont terminé, finalisez le travail :
 

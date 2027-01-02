@@ -3,7 +3,7 @@ title: "Ejecutar agentes en paralelo"
 description: "Reparta una tarea entre dos agentes, cada uno en su worktree de Git, responda a sus preguntas, revise y fusione ambos resultados y, al final, haga limpieza."
 type: docs
 weight: 1
-source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
+source_blob: f2428d4e0405c79efd6eb86cc3c0dcd8dfc3e43a
 ---
 
 En esta guía, una tarea se reparte entre dos agentes que trabajan al mismo tiempo. Cada agente recibe su propio worktree de Git, que es una carpeta independiente con su propia rama, de modo que ninguno sobrescribe los archivos del otro.
@@ -35,7 +35,7 @@ El ejemplo añade un límite de frecuencia al inicio de sesión de un servicio w
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-La barra lateral izquierda muestra ahora una fila para cada rama, con la pestaña de su agente. Mientras tanto, puede trabajar en otra cosa. Presione `⇧⌘A` / `Ctrl+Shift+A` para ir a la siguiente pestaña que requiere su atención, y responda a su pregunta o a su solicitud de aprobación.
+La barra lateral izquierda muestra ahora una fila para cada rama, con la pestaña de su agente. Mientras tanto, puede trabajar en otra cosa. Presione `⌘J` / `Ctrl+J` para ir a la siguiente pestaña que requiere su atención, y responda a su pregunta o a su solicitud de aprobación.
 
 Cuando ambos agentes hayan terminado, complete el trabajo:
 

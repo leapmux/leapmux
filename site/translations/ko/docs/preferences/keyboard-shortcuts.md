@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
+source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -16,7 +16,7 @@ source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
 | 새 에이전트 열기 | `⌘N` | `Ctrl+N` |
 | 새 터미널 열기 | `⌘T` | `Ctrl+T` |
 | 어느 탭에서든 바로 쓸 수 있는 셸 열기 또는 닫기 | ``⌃` `` | ``Ctrl+` `` |
-| 응답이 필요한 다음 탭으로 이동하기 | `⇧⌘A` | `Ctrl+Shift+A` |
+| 응답이 필요한 다음 탭으로 이동하기 | `⌘J` | `Ctrl+J` |
 | 탭, 파일, 명령 검색하기 | `⌘K` | `Ctrl+K` |
 | 메시지 보내기(에이전트가 작업하는 동안에도 가능) | `⌘Enter` | `Ctrl+Enter` |
 | 타일을 두 열로 나누기 | `⇧⌘\` | `Ctrl+Shift+\` |
@@ -131,8 +131,8 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | Switch to Tab 1 to 9 | `⌘1`부터 `⌘9`까지 | `Ctrl+1`부터 `Ctrl+9`까지 또는 `Alt+1`부터 `Alt+9`까지 | 포커스가 있는 타일에 표시된 순서대로 탭을 세며, 초안도 포함됩니다. 숫자 키패드의 숫자는 작동하지 않습니다. |
 | Previous Tab | `⇧⌘[` 또는 `⌘PageUp` | `Ctrl+Shift+[` 또는 `Ctrl+PageUp` | LeapMux Desktop에서는 `Ctrl+Shift+Tab`으로도 이전 탭으로 이동할 수 있습니다. |
 | Next Tab | `⇧⌘]` 또는 `⌘PageDown` | `Ctrl+Shift+]` 또는 `Ctrl+PageDown` | LeapMux Desktop에서는 `Ctrl+Tab`으로도 다음 탭으로 이동할 수 있습니다. |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 모든 워크스페이스를 검색합니다. 질문과 승인 요청이 먼저 나옵니다. |
-| Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | 탭을 플로팅 창으로 옮기거나 메인 창으로 되돌립니다. |
+| Jump to Next Tab Needing Attention | `⌘J` | `Ctrl+J` | 모든 워크스페이스를 검색합니다. 질문과 승인 요청이 먼저 나옵니다. Windows나 Linux에서 터미널에 포커스가 있으면 `Ctrl+Shift+J`를 누르세요. |
+| Toggle Floating Tab | Unbound | Unbound | 탭을 플로팅 창으로 옮기거나 메인 창으로 되돌립니다. |
 | Locate Active Tab | Unbound | Unbound | 현재 탭을 사이드바에서 보여 줍니다. |
 | Toggle Pin Tab | Unbound | Unbound | 현재 탭을 고정하거나 고정을 해제합니다. |
 
@@ -167,7 +167,7 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | 두 열로 나눕니다. |
 | Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
 | Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
-| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | 작업 중인 에이전트, 확인이 필요한 항목, 최근 작업 요약을 표시합니다. |
+| Toggle Overview | `⇧⌘O` | `Ctrl+Shift+O` | 작업 중인 에이전트, 확인이 필요한 항목, 최근 작업 요약을 표시합니다. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | 에이전트 탭과 터미널 탭에서 사용할 수 있습니다. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | 에이전트 탭과 터미널 탭에서 사용할 수 있습니다. |
 
@@ -203,7 +203,7 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | 응답을 기다리거나, 중단되었거나, 실패한 턴입니다. |
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
-| Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
+| Toggle Chat Outline | `⌘O` | `Ctrl+O` | |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | 채팅 안에서 이동을 시작하기 전의 위치로 돌아갑니다. |
 | Send Message | Unbound | Unbound | 메시지를 보내는 키를 하나 더 추가합니다. |
 

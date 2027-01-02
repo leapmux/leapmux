@@ -3,7 +3,7 @@ title: "Tiles e janelas flutuantes"
 description: "Coloque um agente, o diff dele e um terminal lado a lado: divida um tile, crie uma grade, deixe uma aba flutuar acima das outras e oculte as barras laterais."
 type: docs
 weight: 5
-source_blob: 69b0d579051f0a6982d3a45e3d7ba3a16481f2b4
+source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
 ---
 
 Um tile é uma área da janela com a própria barra de abas e mostra uma aba por vez. Esta página mostra como dividir a janela em vários tiles e como deixar uma aba flutuar acima deles, para que você veja várias abas ao mesmo tempo.
@@ -28,7 +28,7 @@ As abas do tile antigo permanecem no tile da esquerda ou no de cima. Você pode 
 
 {{< video-clip src="tiling-floating-layout" alt="Demonstração animada que divide um tile lado a lado e depois em cima e embaixo, escolhe Move to Tile para duas abas de arquivo, leva a aba do agente para uma janela flutuante, move a janela para o canto inferior direito e a torna translúcida, encaixa a aba novamente com Move to Tile e roda os testes no terminal Quake" caption="Divida os tiles, mova abas para eles e deixe o agente flutuar acima deles." >}}
 
-Um tile com menos de 172 pixels de largura tem um único botão **`…`** no lugar dos outros. O menu desse botão abre uma nova aba, divide ou fecha o tile e contém **Make a 2×2 Grid**. Ele não tem um comando para levar uma aba para uma janela flutuante. Para isso, pressione `⇧⌘O` / `Ctrl+Shift+O`.
+Um tile com menos de 172 pixels de largura tem um único botão **`…`** no lugar dos outros. Para mostrar uma aba em uma janela flutuante, escolha **Pop Out to Floating Window** no menu.
 
 ## Mudar o tamanho de um tile {#change-the-size-of-a-tile}
 
@@ -61,9 +61,9 @@ Uma janela flutuante mostra uma aba acima dos tiles, dentro da janela do LeapMux
 {{< screenshot src="floating-window" alt="Workspace com três tiles e uma janela flutuante de terminal transparente acima do canto inferior direito" caption="Um terminal flutua acima dos tiles. Você pode ler o texto atrás dele." >}}
 
 1. Selecione a aba.
-2. Clique em **Pop Out to Floating Window** na extremidade direita da barra de abas ou pressione `⇧⌘O` / `Ctrl+Shift+O`.
+2. Clique em **Pop Out to Floating Window** na extremidade direita da barra de abas ou escolha **Toggle Floating Tab** na paleta de comandos.
 
-Para colocar a aba de volta, clique em **Pop In to Main Window** ou pressione as mesmas teclas novamente enquanto a janela flutuante está em foco.
+Para colocar a aba de volta, clique em **Pop In to Main Window**.
 
 | Para | Faça isto |
 | --- | --- |

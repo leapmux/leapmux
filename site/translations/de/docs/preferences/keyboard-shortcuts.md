@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
+source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -16,7 +16,7 @@ Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie änd
 | Einen neuen Agent öffnen | `⌘N` | `Ctrl+N` |
 | Ein neues Terminal öffnen | `⌘T` | `Ctrl+T` |
 | Eine Shell für zwischendurch über einem beliebigen Tab öffnen oder schließen | ``⌃` `` | ``Ctrl+` `` |
-| Zum nächsten Tab springen, der Sie braucht | `⇧⌘A` | `Ctrl+Shift+A` |
+| Zum nächsten Tab springen, der Sie braucht | `⌘J` | `Ctrl+J` |
 | Tabs, Dateien und Befehle suchen | `⌘K` | `Ctrl+K` |
 | Eine Nachricht senden, auch während der Agent arbeitet | `⌘Enter` | `Ctrl+Enter` |
 | Die Kachel in zwei Spalten teilen | `⇧⌘\` | `Ctrl+Shift+\` |
@@ -131,8 +131,8 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 | Switch to Tab 1 bis 9 | `⌘1` bis `⌘9` | `Ctrl+1` bis `Ctrl+9` oder `Alt+1` bis `Alt+9` | Zählt die Tabs der fokussierten Kachel in der angezeigten Reihenfolge, einschließlich Entwürfen. Die Ziffern des Ziffernblocks funktionieren hier nicht. |
 | Previous Tab | `⇧⌘[` oder `⌘PageUp` | `Ctrl+Shift+[` oder `Ctrl+PageUp` | In LeapMux Desktop wechselt auch `Ctrl+Shift+Tab` zum vorherigen Tab. |
 | Next Tab | `⇧⌘]` oder `⌘PageDown` | `Ctrl+Shift+]` oder `Ctrl+PageDown` | In LeapMux Desktop wechselt auch `Ctrl+Tab` zum nächsten Tab. |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Durchsucht alle Workspaces. Fragen und Genehmigungsanfragen kommen zuerst. |
-| Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Verschiebt den Tab in ein schwebendes Fenster oder zurück in das Hauptfenster. |
+| Jump to Next Tab Needing Attention | `⌘J` | `Ctrl+J` | Durchsucht alle Workspaces. Fragen und Genehmigungsanfragen kommen zuerst. Wenn unter Windows oder Linux ein Terminal den Fokus hat, drücken Sie `Ctrl+Shift+J`. |
+| Toggle Floating Tab | Unbound | Unbound | Verschiebt den Tab in ein schwebendes Fenster oder zurück in das Hauptfenster. |
 | Locate Active Tab | Unbound | Unbound | Zeigt den aktuellen Tab in der Seitenleiste. |
 | Toggle Pin Tab | Unbound | Unbound | Heftet den aktiven Tab an oder hebt das Anheften auf. |
 
@@ -167,7 +167,7 @@ Diese Tastenkürzel funktionieren im Launcher, dem Formular, mit dem Sie einen A
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Erzeugt zwei Spalten. |
 | Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
 | Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
-| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Zeigt arbeitende Agents, Einträge, die Ihre Aufmerksamkeit brauchen, und die Zusammenfassung. |
+| Toggle Overview | `⇧⌘O` | `Ctrl+Shift+O` | Zeigt arbeitende Agents, Einträge, die Ihre Aufmerksamkeit brauchen, und die Zusammenfassung. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Für Agent-Tabs und Terminal-Tabs. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Für Agent-Tabs und Terminal-Tabs. |
 
@@ -203,7 +203,7 @@ Diese Tasten funktionieren, solange die Tab-Leiste oder eine Zeile in der linken
 | Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | Ein Durchgang, der auf Sie wartet, gestoppt wurde oder fehlgeschlagen ist. |
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
-| Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
+| Toggle Chat Outline | `⌘O` | `Ctrl+O` | |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Kehrt zu der Stelle zurück, an der Sie waren, bevor Sie begonnen haben, durch den Chat zu springen. |
 | Send Message | Unbound | Unbound | Fügt ein weiteres Tastenkürzel hinzu, das eine Nachricht sendet. |
 

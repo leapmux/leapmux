@@ -149,7 +149,7 @@ sideChatTest('closes Overview with Escape while an empty composer has a permissi
   const composer = composerEditor(page)
   await expect(composer).toHaveText('')
   await composer.focus()
-  await page.keyboard.press(`${PLATFORM_MOD}+Shift+m`)
+  await page.keyboard.press(`${PLATFORM_MOD}+Shift+o`)
   const overview = page.getByTestId('overview-overlay')
   await expect(overview.getByRole('button', { name: 'Close Overview' })).toBeFocused()
   await expect(composer.locator('xpath=ancestor::*[@inert][1]')).toHaveCount(1)

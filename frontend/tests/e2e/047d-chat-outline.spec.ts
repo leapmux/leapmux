@@ -168,7 +168,7 @@ test.describe('chat outline and episode header', () => {
     const outline = visibleOnly(page.locator(OUTLINE))
     await expect(outline).toHaveCount(0)
 
-    await page.keyboard.press(`${PLATFORM_MOD}+Alt+o`)
+    await page.keyboard.press(`${PLATFORM_MOD}+o`)
     await expect(outline).toBeVisible()
     const search = visibleOnly(outline.locator(OUTLINE_FILTER_INPUT))
     await expect(search).toBeFocused()
@@ -179,7 +179,7 @@ test.describe('chat outline and episode header', () => {
     })
     await expect(search).toHaveCSS('border-top-color', ringColor)
 
-    await page.keyboard.press(`${PLATFORM_MOD}+Alt+o`)
+    await page.keyboard.press(`${PLATFORM_MOD}+o`)
     await expect(outline).toHaveCount(0)
   })
 

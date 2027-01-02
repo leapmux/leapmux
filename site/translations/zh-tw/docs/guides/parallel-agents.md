@@ -3,7 +3,7 @@ title: "平行執行代理程式"
 description: "將一項工作分配給兩個代理程式，為每個代理程式提供專屬的 Git worktree，回答其問題、審查兩份結果、進行合併，最後完成清理。"
 type: docs
 weight: 1
-source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
+source_blob: f2428d4e0405c79efd6eb86cc3c0dcd8dfc3e43a
 ---
 
 本指南將一項工作分配給兩個同時工作的代理程式。每個代理程式都有專屬的 Git worktree，也就是有自己分支的獨立資料夾，因此代理程式不會覆寫彼此的檔案。
@@ -35,7 +35,7 @@ source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-左側邊欄現在會為每個分支顯示一列，其中包含該分支代理程式的分頁。您可以先處理其他工作。按 `⇧⌘A` / `Ctrl+Shift+A` 可以前往下一個需要您處理的分頁，然後回答問題或回應核准要求。
+左側邊欄現在會為每個分支顯示一列，其中包含該分支代理程式的分頁。您可以先處理其他工作。按 `⌘J` / `Ctrl+J` 可以前往下一個需要您處理的分頁，然後回答問題或回應核准要求。
 
 兩個代理程式都完成後，請執行下列步驟以結束工作：
 

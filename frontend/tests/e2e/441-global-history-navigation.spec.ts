@@ -136,8 +136,8 @@ test.describe('global history navigation', () => {
       await modelScript.waitForSteps(stepStart + 1)
       await expect(attentionEntry(page, agentB)).toBeVisible()
 
-      // Jump from Workspace A to Workspace B approval via $mod+Shift+A.
-      await page.keyboard.press(`${PLATFORM_MOD}+Shift+a`)
+      // Jump from Workspace A to Workspace B approval via $mod+J.
+      await page.keyboard.press(`${PLATFORM_MOD}+j`)
       await expect(activeWorkspaceRow(page)).toHaveAttribute('data-testid', `workspace-item-${wsB}`)
       await waitForControlBanner(page)
 

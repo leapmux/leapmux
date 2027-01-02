@@ -3,7 +3,7 @@ title: "Migrar do tmux ou de outra ferramenta"
 description: "Leve agentes, shells e scripts do tmux para o LeapMux em seis etapas, consulte suas tarefas diárias do tmux e traga worktrees do Orca, do Herdr ou do Paseo."
 type: docs
 weight: 6
-source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
+source_blob: 3af91b665894088562b76ea88cd102b618107e28
 ---
 
 Esta página mostra como levar para o LeapMux o trabalho que você faz no `tmux`, uma sessão por vez. Você pode manter o `tmux` aberto durante esse processo. Se você usa o Orca, o Herdr, o cmux, o T3 Code ou o Paseo, vá para [Migrar de outra ferramenta](#move-from-another-tool).
@@ -86,7 +86,7 @@ Um servidor do `tmux` mantém seus programas em execução depois que você se d
 | Rolar para cima | `prefix [` | Role a tela ou use `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
 | Fechar um painel | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | Abrir um shell por um momento | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
-| Encontrar o painel que precisa de você | Uma marca de sinal sonoro (bell) na janela | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
+| Encontrar o painel que precisa de você | Uma marca de sinal sonoro (bell) na janela | `⌘J` / `Ctrl+J` | `leapmux tree --attention` |
 
 Um navegador web reserva alguns desses atalhos para si, como o de abrir uma nova aba. A página [Atalhos de teclado](/docs/preferences/keyboard-shortcuts/) lista todos eles e mostra como alterar um atalho.
 
@@ -95,7 +95,7 @@ Em uma aba de terminal no Windows e no Linux, `Ctrl+[` e `Ctrl+]` são repassado
 Algumas partes do `tmux` não têm equivalente no LeapMux:
 
 - O LeapMux não tem tecla de prefixo e não lê o `.tmux.conf`.
-- Um tile não tem zoom. Pressione `⇧⌘O` / `Ctrl+Shift+O` para mostrar uma aba em uma janela flutuante sobre os tiles.
+- Um tile não tem zoom. Escolha **Toggle Floating Tab** na paleta de comandos para mostrar uma aba em uma janela flutuante sobre os tiles.
 - Não é possível digitar em vários terminais ao mesmo tempo.
 
 ## Substituir seus scripts {#replace-your-scripts}

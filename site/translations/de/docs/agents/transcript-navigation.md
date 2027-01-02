@@ -3,7 +3,7 @@ title: "Eine Stelle in einem langen Chat finden"
 description: "Ihre Prompts, die Fehler und die erste neue Nachricht in einem langen Chat finden: mit der Kopfzeile, der Gliederung, der Scroll-Leiste und Tastenkürzeln."
 type: docs
 weight: 7
-source_blob: 4bfc12d18c7a51a4a74ed76be7343c95b973a64f
+source_blob: 99200161a390cd9c2d0ba1ef7c06778f66ee1800
 ---
 
 Diese Seite zeigt, wie Sie in einem langen Chat eine Stelle finden: einen Ihrer Prompts, einen Fehler oder die erste Nachricht, die für Sie neu ist. Das alles funktioniert für den ganzen Chat, auch für alte Nachrichten, die der Browser noch nicht geladen hat.
@@ -23,7 +23,7 @@ Mit `⌥⌘E` / `Ctrl+Alt+E` springen Sie zum nächsten Fehler. Die Seite [Taste
 
 ## Mit der Gliederung suchen und filtern {#search-and-filter-with-the-outline}
 
-Klicken Sie auf die Kopfzeile oder drücken Sie `⌥⌘O` / `Ctrl+Alt+O`, um die Gliederung (**Outline**) zu öffnen. Sie führt Ihre Prompts auf, den neuesten zuerst. Klicken Sie auf eine Zeile, um dorthin zu springen.
+Klicken Sie auf die Kopfzeile oder drücken Sie `⌘O` / `Ctrl+O`, um die Gliederung (**Outline**) zu öffnen. Sie führt Ihre Prompts auf, den neuesten zuerst. Klicken Sie auf eine Zeile, um dorthin zu springen.
 
 {{< screenshot src="transcript-outline-panel" alt="Die Gliederung über dem rechten Teil eines Chats mit 21 Prompts, den Filtern All, Needs you, Errors und Reports, dem Feld Filter prompts und einer Liste von Prompts mit Uhrzeit, Dauer und Anzahl der Durchgänge" caption="Die Gliederung zeigt zu jedem Prompt die Uhrzeit, die Dauer und die Durchgänge." >}}
 

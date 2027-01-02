@@ -3,7 +3,7 @@ title: "Häufige Fragen"
 description: "Häufige Fragen zu LeapMux kurz beantwortet: Kosten, Abonnements, Telemetrie, unterstützte Computer und Agents, Worktrees, Smartphones, andere Rechner und Daten."
 type: docs
 weight: 5
-source_blob: 05dda64ec972fcbce79b75706a9f100e90b42e3f
+source_blob: 6efd58d2ff7971c426ae7dcbc41bbb2e0e5dd2af
 ---
 
 Diese Seite gibt kurze Antworten auf häufige Fragen. Jede Antwort verweist auf die Seite mit den Einzelheiten.
@@ -98,7 +98,7 @@ LeapMux hat keine Funktion für Pull Requests. Bitten Sie den Agent, den Pull Re
 
 ### Woran erkenne ich, dass ein Agent mich braucht? {#how-do-i-know-that-an-agent-needs-me}
 
-Die linke Seitenleiste führt jeden Tab auf, der auf Sie wartet, und `⇧⌘A` / `Ctrl+Shift+A` bringt Sie zum nächsten. LeapMux spielt außerdem einen Ton ab, wenn ein Agent fertig ist oder Sie etwas fragt. Push-Nachrichten an ein Smartphone sendet LeapMux nicht. Siehe [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/).
+Die linke Seitenleiste führt jeden Tab auf, der auf Sie wartet, und `⌘J` / `Ctrl+J` bringt Sie zum nächsten. LeapMux spielt außerdem einen Ton ab, wenn ein Agent fertig ist oder Sie etwas fragt. Push-Nachrichten an ein Smartphone sendet LeapMux nicht. Siehe [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/).
 
 ### Wie entferne ich alte Worktrees, die meine Festplatte füllen? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 

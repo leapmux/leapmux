@@ -15,7 +15,7 @@ Look below **Workspaces** in the left sidebar to see which agents need an answer
 Press [[cmd:app.nextAttentionTab]] to go to the next tab that needs you, in any workspace.
 {{< /tip-of-the-day >}}
 
-Click a tab in the list to open it, or press `⇧⌘A` / `Ctrl+Shift+A` to jump to the next tab in the list. The shortcut skips items that have no tab, such as questions about shared memory.
+Click a tab in the list to open it, or press `⌘J` / `Ctrl+J` to jump to the next tab in the list. In a focused terminal on Windows or Linux, press `Ctrl+Shift+J`. The shortcut skips items that have no tab, such as questions about shared memory.
 
 The bell beside **Workspaces** shows the number of items. Click the bell to hide or show the list. The bell disappears when the list is empty.
 
@@ -37,7 +37,7 @@ The list normally skips [muted and delegated tabs](/docs/workspace/tabs/#tab-not
 
 ## Open Overview
 
-Press `⇧⌘M` / `Ctrl+Shift+M`, choose **Toggle Overview** in the command palette, or choose **Overview** in the workspace section menu. Choose **Current Workspace** or **All Workspaces** to change what it shows.
+Press `⇧⌘O` / `Ctrl+Shift+O`, choose **Toggle Overview** in the command palette, or choose **Overview** in the workspace section menu. Choose **Current Workspace** or **All Workspaces** to change what it shows.
 
 Click **Open in Tab** to keep Overview beside your work. The tab keeps the scope and time interval you selected.
 

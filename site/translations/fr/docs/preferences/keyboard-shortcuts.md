@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
+source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -16,7 +16,7 @@ Cette page répertorie les raccourcis clavier de LeapMux et explique comment les
 | Ouvrir un nouvel agent | `⌘N` | `Ctrl+N` |
 | Ouvrir un nouveau terminal | `⌘T` | `Ctrl+T` |
 | Ouvrir ou fermer un shell rapide par-dessus n’importe quel onglet | ``⌃` `` | ``Ctrl+` `` |
-| Passer au prochain onglet qui requiert votre attention | `⇧⌘A` | `Ctrl+Shift+A` |
+| Passer au prochain onglet qui requiert votre attention | `⌘J` | `Ctrl+J` |
 | Rechercher des onglets, des fichiers et des commandes | `⌘K` | `Ctrl+K` |
 | Envoyer un message, même pendant que l’agent travaille | `⌘Enter` | `Ctrl+Enter` |
 | Diviser la tuile en deux colonnes | `⇧⌘\` | `Ctrl+Shift+\` |
@@ -131,8 +131,8 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | Switch to Tab 1 à 9 | `⌘1` à `⌘9` | `Ctrl+1` à `Ctrl+9`, ou `Alt+1` à `Alt+9` | Compte les onglets dans l’ordre affiché dans la tuile qui a le focus, brouillons compris. Les chiffres du pavé numérique ne fonctionnent pas ici. |
 | Previous Tab | `⇧⌘[` ou `⌘PageUp` | `Ctrl+Shift+[` ou `Ctrl+PageUp` | Dans LeapMux Desktop, `Ctrl+Shift+Tab` passe aussi à l’onglet précédent. |
 | Next Tab | `⇧⌘]` ou `⌘PageDown` | `Ctrl+Shift+]` ou `Ctrl+PageDown` | Dans LeapMux Desktop, `Ctrl+Tab` passe aussi à l’onglet suivant. |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Recherche dans tous les espaces de travail. Les questions et les demandes d’approbation passent en premier. |
-| Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Déplace l’onglet dans une fenêtre flottante, ou le ramène dans la fenêtre principale. |
+| Jump to Next Tab Needing Attention | `⌘J` | `Ctrl+J` | Recherche dans tous les espaces de travail. Les questions et les demandes d’approbation passent en premier. Sous Windows ou Linux, si un terminal a le focus, appuyez sur `Ctrl+Shift+J`. |
+| Toggle Floating Tab | Unbound | Unbound | Déplace l’onglet dans une fenêtre flottante, ou le ramène dans la fenêtre principale. |
 | Locate Active Tab | Unbound | Unbound | Affiche l’onglet actuel dans la barre latérale. |
 | Toggle Pin Tab | Unbound | Unbound | Épingle ou désépingle l’onglet actif. |
 
@@ -167,7 +167,7 @@ Ces raccourcis fonctionnent dans le lanceur, le formulaire qui ouvre un agent, u
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Crée deux colonnes. |
 | Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
 | Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
-| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Affiche les agents au travail, les éléments qui requièrent votre attention et le résumé. |
+| Toggle Overview | `⇧⌘O` | `Ctrl+Shift+O` | Affiche les agents au travail, les éléments qui requièrent votre attention et le résumé. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Pour les onglets d’agent et de terminal. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Pour les onglets d’agent et de terminal. |
 
@@ -203,7 +203,7 @@ Ces touches fonctionnent lorsque la barre d’onglets ou une ligne de la barre l
 | Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | Un tour qui attend votre réponse, qui a été arrêté ou qui a échoué. |
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
-| Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
+| Toggle Chat Outline | `⌘O` | `Ctrl+O` | |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Revient à l’endroit où vous étiez avant de commencer à vous déplacer dans la discussion. |
 | Send Message | Unbound | Unbound | Ajoute un raccourci supplémentaire qui envoie un message. |
 

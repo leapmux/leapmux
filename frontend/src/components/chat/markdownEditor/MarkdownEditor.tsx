@@ -51,10 +51,9 @@ export { clearDraft }
  * ONE prop rather than a test id plus a flag, because the two facts below are
  * one fact. `data-chat-input` decides whether the app's chat keybindings treat
  * focus inside this box as the composer -- `useShortcuts` reads it for the
- * `chatInputFocused` context, and `$mod+j` maps to `chat.sendMessage` there --
- * and the test ids decide which box an E2E locator resolves to. A caller given
- * two props can change the id and forget the marker, and the symptom is Cmd+J
- * inside a dialog sending a chat message.
+ * `chatInputFocused` context, which a custom `chat.sendMessage` binding
+ * inherits. A second prop would let a caller change the test ID and leave
+ * that binding active inside a dialog.
  */
 export type MarkdownEditorSurface = 'automation' | 'chat' | 'comment' | 'goal' | 'launcher' | 'memory' | 'side-chat'
 
@@ -1215,9 +1214,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
           data-testid={ids().editor}
           aria-busy={draftSession.loading()}
           // Only the message composer claims it. `useShortcuts` reads it for the
-          // `chatInputFocused` context, and `$mod+j` sends the chat message
-          // there -- so a goal editor carrying it would send a message from
-          // inside a dialog. See `MarkdownEditorSurface`.
+          // `chatInputFocused` context of custom send shortcuts. See `MarkdownEditorSurface`.
           data-chat-input={markers().chatInput
             ? ''
             : undefined}

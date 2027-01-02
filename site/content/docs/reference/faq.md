@@ -97,7 +97,7 @@ LeapMux has no pull request feature. Ask the agent to open it, or run a tool suc
 
 ### How do I know that an agent needs me?
 
-The left sidebar lists each tab that waits for you, and `⇧⌘A` / `Ctrl+Shift+A` takes you to the next one. LeapMux also plays a sound when an agent finishes or asks you something. It sends no push message to a phone. See [Tabs That Need You](/docs/workspace/attention/).
+The left sidebar lists each tab that waits for you, and `⌘J` / `Ctrl+J` takes you to the next one. LeapMux also plays a sound when an agent finishes or asks you something. It sends no push message to a phone. See [Tabs That Need You](/docs/workspace/attention/).
 
 ### How do I remove old worktrees that fill my disk?
 

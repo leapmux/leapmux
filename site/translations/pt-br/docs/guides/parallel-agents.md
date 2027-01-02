@@ -3,7 +3,7 @@ title: "Rodar agentes em paralelo"
 description: "Divida uma tarefa entre dois agentes, cada um na própria worktree do Git. Responda às perguntas deles, revise e mescle os resultados e limpe tudo ao final."
 type: docs
 weight: 1
-source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
+source_blob: f2428d4e0405c79efd6eb86cc3c0dcd8dfc3e43a
 ---
 
 Neste guia, você divide uma tarefa entre dois agentes que trabalham ao mesmo tempo. Cada agente recebe a própria worktree do Git, que é uma pasta separada com um branch próprio. Assim, os agentes não sobrescrevem os arquivos um do outro.
@@ -35,7 +35,7 @@ O exemplo adiciona um limite de taxa ao login de um serviço web. O Claude Code 
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-A barra lateral esquerda agora mostra uma linha para cada branch, com a aba do agente correspondente. Você pode trabalhar em outra coisa. Pressione `⇧⌘A` / `Ctrl+Shift+A` para ir para a próxima aba que precisa de você e responda à pergunta ou à solicitação de aprovação dela.
+A barra lateral esquerda agora mostra uma linha para cada branch, com a aba do agente correspondente. Você pode trabalhar em outra coisa. Pressione `⌘J` / `Ctrl+J` para ir para a próxima aba que precisa de você e responda à pergunta ou à solicitação de aprovação dela.
 
 Quando os dois agentes terminarem, conclua o trabalho:
 

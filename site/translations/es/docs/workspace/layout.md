@@ -3,7 +3,7 @@ title: "Tiles y ventanas flotantes"
 description: "Coloque un agente, su diff y una terminal uno junto a otro: divida un tile, cree una cuadrícula, use ventanas flotantes y oculte las barras laterales."
 type: docs
 weight: 5
-source_blob: 69b0d579051f0a6982d3a45e3d7ba3a16481f2b4
+source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
 ---
 
 Un tile es un área de la ventana con su propia barra de pestañas, y muestra una pestaña a la vez. Esta página muestra cómo dividir la ventana en varios tiles y cómo mostrar una pestaña en una ventana flotante sobre ellos, para ver varias pestañas a la vez.
@@ -28,7 +28,7 @@ Las pestañas del tile original permanecen en el tile izquierdo o en el superior
 
 {{< video-clip src="tiling-floating-layout" alt="Demostración animada: se divide un tile en dos, uno junto a otro y luego uno encima del otro, se selecciona Move to Tile para dos pestañas de archivo, se extrae la pestaña del agente a una ventana flotante, se mueve la ventana a la parte inferior derecha y se hace translúcida, se vuelve a acoplar la pestaña con Move to Tile y se ejecutan las pruebas en la terminal Quake" caption="Divida los tiles, mueva pestañas a los tiles nuevos y muestre el agente en una ventana flotante por encima." >}}
 
-Un tile de menos de 172 píxeles de ancho tiene un solo botón **`…`** en lugar de los demás. Su menú abre una pestaña nueva, divide o cierra el tile y contiene **Make a 2×2 Grid**. No tiene ningún comando para sacar una pestaña a una ventana flotante. Para ello, presione `⇧⌘O` / `Ctrl+Shift+O`.
+Un tile de menos de 172 píxeles de ancho tiene un solo botón **`…`** en lugar de los demás. Para mostrar una pestaña en una ventana flotante, seleccione **Pop Out to Floating Window** en el menú.
 
 ## Cambiar el tamaño de un tile {#change-the-size-of-a-tile}
 
@@ -61,9 +61,9 @@ Una ventana flotante muestra una pestaña sobre los tiles, dentro de la ventana 
 {{< screenshot src="floating-window" alt="Espacio de trabajo con tres tiles y una ventana flotante de terminal, transparente, sobre la esquina inferior derecha" caption="Una terminal flotante sobre los tiles. Puede leer el texto situado detrás." >}}
 
 1. Seleccione la pestaña.
-2. Haga clic en **Pop Out to Floating Window**, en el extremo derecho de la barra de pestañas, o presione `⇧⌘O` / `Ctrl+Shift+O`.
+2. Haga clic en **Pop Out to Floating Window**, en el extremo derecho de la barra de pestañas, o seleccione **Toggle Floating Tab** en la paleta de comandos.
 
-Para devolver la pestaña a la ventana principal, haga clic en **Pop In to Main Window** o vuelva a presionar las mismas teclas mientras la ventana flotante tenga el foco.
+Para devolver la pestaña a la ventana principal, haga clic en **Pop In to Main Window**.
 
 | Para | Haga esto |
 | --- | --- |

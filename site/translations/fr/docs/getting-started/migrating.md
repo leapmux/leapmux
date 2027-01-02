@@ -3,7 +3,7 @@ title: "Migrer depuis tmux ou un autre outil"
 description: "Passez de tmux à LeapMux en six étapes avec vos agents, shells et scripts, retrouvez vos tâches tmux et reprenez vos worktrees d’Orca, de Herdr ou de Paseo."
 type: docs
 weight: 6
-source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
+source_blob: 3af91b665894088562b76ea88cd102b618107e28
 ---
 
 Cette page vous aide à transférer vers LeapMux le travail que vous effectuez dans `tmux`, une session à la fois. Vous pouvez garder `tmux` ouvert pendant la migration. Si vous utilisez Orca, Herdr, cmux, T3 Code ou Paseo, passez à la section [Migrer depuis un autre outil](#move-from-another-tool).
@@ -86,7 +86,7 @@ Lorsque vous vous détachez d’une session, le serveur `tmux` laisse vos progra
 | Remonter dans l’affichage | `prefix [` | Faites défiler l’affichage, ou appuyez sur `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
 | Fermer un volet | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | Ouvrir brièvement un shell | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
-| Trouver le volet qui requiert votre attention | Un indicateur de sonnerie (bell) sur la fenêtre | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
+| Trouver le volet qui requiert votre attention | Un indicateur de sonnerie (bell) sur la fenêtre | `⌘J` / `Ctrl+J` | `leapmux tree --attention` |
 
 Un navigateur web se réserve certains de ces raccourcis, comme celui qui ouvre un nouvel onglet. La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) les répertorie tous et indique comment en modifier un.
 
@@ -95,7 +95,7 @@ Dans un onglet de terminal sous Windows et Linux, `Ctrl+[` et `Ctrl+]` sont tran
 Certains éléments de `tmux` n’ont pas d’équivalent dans LeapMux :
 
 - LeapMux n’a pas de touche de préfixe et ne lit pas `.tmux.conf`.
-- Une tuile n’a pas de zoom. Appuyez sur `⇧⌘O` / `Ctrl+Shift+O` pour afficher un onglet dans une fenêtre flottante, au-dessus des tuiles.
+- Une tuile n’a pas de zoom. Choisissez **Toggle Floating Tab** dans la palette de commandes pour afficher un onglet dans une fenêtre flottante, au-dessus des tuiles.
 - Vous ne pouvez pas saisir de texte dans plusieurs terminaux à la fois.
 
 ## Remplacer vos scripts {#replace-your-scripts}

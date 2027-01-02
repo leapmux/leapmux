@@ -89,7 +89,7 @@ A `tmux` server keeps your programs running after you detach. To get the same wi
 | Scroll back | `prefix [` | Scroll, or `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
 | Close a pane | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | Open a shell for one moment | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
-| Find the pane that needs you | A bell mark on the window | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
+| Find the pane that needs you | A bell mark on the window | `⌘J` / `Ctrl+J` | `leapmux tree --attention` |
 
 A web browser keeps some of these shortcuts for itself, such as the one for a new tab. [Keyboard Shortcuts](/docs/preferences/keyboard-shortcuts/) lists them all and shows how to change one.
 
@@ -98,7 +98,7 @@ In a terminal tab on Windows and Linux, `Ctrl+[` and `Ctrl+]` pass through to th
 Some parts of `tmux` have no counterpart in LeapMux:
 
 - LeapMux has no prefix key, and it does not read `.tmux.conf`.
-- A tile has no zoom. Press `⇧⌘O` / `Ctrl+Shift+O` to show a tab in a floating window over the tiles.
+- A tile has no zoom. Choose **Toggle Floating Tab** in the command palette to show a tab in a floating window over the tiles.
 - You cannot type into several terminals at once.
 
 ## Replace your scripts

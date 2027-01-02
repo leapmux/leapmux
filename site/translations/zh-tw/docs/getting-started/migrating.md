@@ -3,7 +3,7 @@ title: "從 tmux 或其他工具移轉"
 description: "以 6 個步驟將代理程式、shell 與指令碼從 tmux 移至 LeapMux，查詢日常 tmux 工作的對應做法，並沿用 Orca、Herdr 或 Paseo 的 worktree。"
 type: docs
 weight: 6
-source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
+source_blob: 3af91b665894088562b76ea88cd102b618107e28
 ---
 
 本頁協助您將 `tmux` 中的工作移至 LeapMux，每次移轉一個工作階段。移轉期間可以讓 `tmux` 保持開啟。如果您使用 Orca、Herdr、cmux、T3 Code 或 Paseo，請直接前往[從其他工具移轉](#move-from-another-tool)。
@@ -86,7 +86,7 @@ tmux kill-session -t <session>
 | 向上捲動 | `prefix [` | 捲動，或按 `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
 | 關閉窗格 | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | 暫時開啟 shell | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
-| 找到需要您處理的窗格 | 視窗上的響鈴標記 | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
+| 找到需要您處理的窗格 | 視窗上的響鈴標記 | `⌘J` / `Ctrl+J` | `leapmux tree --attention` |
 
 網頁瀏覽器會保留其中部分快速鍵供自身使用，例如開啟新分頁的快速鍵。如需所有快速鍵的清單與變更方式，請參閱[鍵盤快速鍵](/docs/preferences/keyboard-shortcuts/)。
 
@@ -95,7 +95,7 @@ tmux kill-session -t <session>
 `tmux` 的部分功能在 LeapMux 中沒有對應項目：
 
 - LeapMux 沒有前置鍵，也不會讀取 `.tmux.conf`。
-- tile 沒有放大（zoom）功能。按 `⇧⌘O` / `Ctrl+Shift+O`，即可在 tile 上層的浮動視窗中顯示分頁。
+- tile 沒有放大（zoom）功能。在命令選擇區中選取 **Toggle Floating Tab**，即可在 tile 上層的浮動視窗中顯示分頁。
 - 您無法同時在多個終端機中輸入。
 
 ## 取代您的指令碼 {#replace-your-scripts}

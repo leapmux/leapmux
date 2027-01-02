@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
+source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -16,7 +16,7 @@ source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
 | 打开新的智能体 | `⌘N` | `Ctrl+N` |
 | 打开新的终端 | `⌘T` | `Ctrl+T` |
 | 在任意标签页上方打开或关闭快捷 shell | ``⌃` `` | ``Ctrl+` `` |
-| 跳转到下一个需要您处理的标签页 | `⇧⌘A` | `Ctrl+Shift+A` |
+| 跳转到下一个需要您处理的标签页 | `⌘J` | `Ctrl+J` |
 | 搜索标签页、文件和命令 | `⌘K` | `Ctrl+K` |
 | 发送消息，智能体工作时也可以使用 | `⌘Enter` | `Ctrl+Enter` |
 | 将 tile 拆分为两列 | `⇧⌘\` | `Ctrl+Shift+\` |
@@ -131,8 +131,8 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Switch to Tab 1 到 9（切换到第 1 到 9 个标签页） | `⌘1` 到 `⌘9` | `Ctrl+1` 到 `Ctrl+9`，或 `Alt+1` 到 `Alt+9` | 按获得焦点的 tile 中显示的顺序对标签页计数，包括草稿。数字小键盘上的数字在此处无效。 |
 | Previous Tab（上一个标签页） | `⇧⌘[` 或 `⌘PageUp` | `Ctrl+Shift+[` 或 `Ctrl+PageUp` | 在 LeapMux Desktop 中，`Ctrl+Shift+Tab` 也可以切换到上一个标签页。 |
 | Next Tab（下一个标签页） | `⇧⌘]` 或 `⌘PageDown` | `Ctrl+Shift+]` 或 `Ctrl+PageDown` | 在 LeapMux Desktop 中，`Ctrl+Tab` 也可以切换到下一个标签页。 |
-| Jump to Next Tab Needing Attention（跳转到下一个需要处理的标签页） | `⇧⌘A` | `Ctrl+Shift+A` | 在所有工作空间中查找。问题和审批请求优先。 |
-| Toggle Floating Tab（切换标签页的浮动状态） | `⇧⌘O` | `Ctrl+Shift+O` | 将标签页移到浮动窗口中，或移回主窗口。 |
+| Jump to Next Tab Needing Attention（跳转到下一个需要处理的标签页） | `⌘J` | `Ctrl+J` | 在所有工作空间中查找。问题和审批请求优先。在 Windows 或 Linux 上，如果焦点在终端中，请按 `Ctrl+Shift+J`。 |
+| Toggle Floating Tab（切换标签页的浮动状态） | Unbound | Unbound | 将标签页移到浮动窗口中，或移回主窗口。 |
 | Locate Active Tab（定位当前标签页） | Unbound | Unbound | 在侧边栏中显示当前标签页。 |
 | Toggle Pin Tab（切换标签页的固定状态） | Unbound | Unbound | 固定或取消固定当前标签页。 |
 
@@ -167,7 +167,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Split Tile Vertically（垂直拆分 tile） | `⇧⌘\` | `Ctrl+Shift+\` | 拆分为两列。 |
 | Toggle Left Sidebar（显示或隐藏左侧边栏） | `⌥⌘[` | `Ctrl+Alt+[` | |
 | Toggle Right Sidebar（显示或隐藏右侧边栏） | `⌥⌘]` | `Ctrl+Alt+]` | |
-| Toggle Overview（显示或隐藏概览） | `⇧⌘M` | `Ctrl+Shift+M` | 显示正在工作的智能体、需要处理的条目和活动摘要。 |
+| Toggle Overview（显示或隐藏概览） | `⇧⌘O` | `Ctrl+Shift+O` | 显示正在工作的智能体、需要处理的条目和活动摘要。 |
 | Scroll Active Tab Up One Page（将当前标签页向上滚动一页） | `⌥PageUp` | `Alt+PageUp` | 适用于智能体标签页和终端标签页。 |
 | Scroll Active Tab Down One Page（将当前标签页向下滚动一页） | `⌥PageDown` | `Alt+PageDown` | 适用于智能体标签页和终端标签页。 |
 
@@ -203,7 +203,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Go to Previous Landmark That Needs You（转到上一个需要您处理的标记点） | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | 等待您处理、已停止或已失败的轮次。 |
 | Go to Next Landmark That Needs You（转到下一个需要您处理的标记点） | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error（转到下一个错误） | `⌥⌘E` | `Ctrl+Alt+E` | |
-| Toggle Chat Outline（显示或隐藏聊天大纲） | `⌥⌘O` | `Ctrl+Alt+O` | |
+| Toggle Chat Outline（显示或隐藏聊天大纲） | `⌘O` | `Ctrl+O` | |
 | Go Back in Chat（在聊天中返回） | `⌥⌘B` | `Ctrl+Alt+B` | 返回在聊天中开始跳转之前的位置。 |
 | Send Message（发送消息） | Unbound | Unbound | 再添加一个用于发送消息的按键。 |
 

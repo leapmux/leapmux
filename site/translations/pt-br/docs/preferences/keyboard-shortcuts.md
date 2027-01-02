@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
+source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -16,7 +16,7 @@ Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No 
 | Abrir um novo agente | `⌘N` | `Ctrl+N` |
 | Abrir um novo terminal | `⌘T` | `Ctrl+T` |
 | Abrir ou fechar um shell rápido sobre qualquer aba | ``⌃` `` | ``Ctrl+` `` |
-| Ir para a próxima aba que precisa de você | `⇧⌘A` | `Ctrl+Shift+A` |
+| Ir para a próxima aba que precisa de você | `⌘J` | `Ctrl+J` |
 | Pesquisar abas, arquivos e comandos | `⌘K` | `Ctrl+K` |
 | Enviar uma mensagem, mesmo enquanto o agente trabalha | `⌘Enter` | `Ctrl+Enter` |
 | Dividir o tile em duas colunas | `⇧⌘\` | `Ctrl+Shift+\` |
@@ -131,8 +131,8 @@ As ações listadas em **Preferences → Keyboard Shortcuts** aparecem com o mes
 | Switch to Tab 1 a 9 | De `⌘1` a `⌘9` | De `Ctrl+1` a `Ctrl+9` ou de `Alt+1` a `Alt+9` | Conta as abas na ordem exibida no tile em foco, inclusive os rascunhos. Os dígitos do teclado numérico não funcionam aqui. |
 | Previous Tab | `⇧⌘[` ou `⌘PageUp` | `Ctrl+Shift+[` ou `Ctrl+PageUp` | No LeapMux Desktop, `Ctrl+Shift+Tab` também vai para a aba anterior. |
 | Next Tab | `⇧⌘]` ou `⌘PageDown` | `Ctrl+Shift+]` ou `Ctrl+PageDown` | No LeapMux Desktop, `Ctrl+Tab` também vai para a próxima aba. |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Pesquisa em todos os workspaces. As perguntas e as solicitações de aprovação vêm primeiro. |
-| Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Move a aba para uma janela flutuante ou de volta para a janela principal. |
+| Jump to Next Tab Needing Attention | `⌘J` | `Ctrl+J` | Pesquisa em todos os workspaces. As perguntas e as solicitações de aprovação vêm primeiro. No Windows ou no Linux, se o terminal estiver em foco, pressione `Ctrl+Shift+J`. |
+| Toggle Floating Tab | Unbound | Unbound | Move a aba para uma janela flutuante ou de volta para a janela principal. |
 | Locate Active Tab | Unbound | Unbound | Mostra a aba atual na barra lateral. |
 | Toggle Pin Tab | Unbound | Unbound | Fixa ou desafixa a aba ativa. |
 
@@ -167,7 +167,7 @@ Estas teclas funcionam no launcher, o formulário que abre um agente, um termina
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Cria duas colunas. |
 | Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
 | Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
-| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Mostra os agentes em atividade, os itens que precisam da sua atenção e o resumo da atividade recente. |
+| Toggle Overview | `⇧⌘O` | `Ctrl+Shift+O` | Mostra os agentes em atividade, os itens que precisam da sua atenção e o resumo da atividade recente. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Para abas de agente e de terminal. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Para abas de agente e de terminal. |
 
@@ -203,7 +203,7 @@ Estas teclas funcionam enquanto a barra de abas ou uma linha da barra lateral es
 | Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | Um turno que espera por você, que foi interrompido ou que falhou. |
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
-| Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
+| Toggle Chat Outline | `⌘O` | `Ctrl+O` | |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Volta ao ponto em que você estava antes de começar a saltar pelo chat. |
 | Send Message | Unbound | Unbound | Acrescenta mais uma tecla que envia uma mensagem. |
 

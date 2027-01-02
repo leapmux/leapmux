@@ -3,7 +3,7 @@ title: "tmuxなどのツールから移行する"
 description: "エージェント、シェル、スクリプトを、6つの手順でtmuxからLeapMuxに移行します。日常のtmux操作の対応表と、Orca、Herdr、Paseoのworktreeを引き継ぐ方法も掲載しています。"
 type: docs
 weight: 6
-source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
+source_blob: 3af91b665894088562b76ea88cd102b618107e28
 ---
 
 このページでは、`tmux`で行っている作業を、1セッションずつLeapMuxに移行します。移行の間、`tmux`は開いたままでかまいません。Orca、Herdr、cmux、T3 Code、Paseoを使っている場合は、「[別のツールから移行する](#move-from-another-tool)」に進んでください。
@@ -86,7 +86,7 @@ tmux kill-session -t <session>
 | スクロールしてさかのぼる | `prefix [` | スクロールするか、`⌥PageUp` / `Alt+PageUp`を押します。 | `leapmux terminal read <terminal> --scrollback` |
 | ペインを閉じる | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | 一時的にシェルを開く | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
-| 対応が必要なペインを見つける | ウィンドウのベルマーク | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
+| 対応が必要なペインを見つける | ウィンドウのベルマーク | `⌘J` / `Ctrl+J` | `leapmux tree --attention` |
 
 新しいタブを開くショートカットなど、一部のショートカットはWebブラウザー自体が使用します。すべてのショートカットと変更方法については、「[キーボードショートカット](/docs/preferences/keyboard-shortcuts/)」を参照してください。
 
@@ -95,7 +95,7 @@ WindowsとLinuxのターミナルタブでは、`Ctrl+[`と`Ctrl+]`がターミ�
 `tmux`の機能の一部は、LeapMuxにはありません。
 
 - LeapMuxにはプレフィックスキーがなく、`.tmux.conf`も読み取りません。
-- タイルにはズーム機能がありません。`⇧⌘O` / `Ctrl+Shift+O`を押すと、タブをタイルの上のフローティングウィンドウに表示できます。
+- タイルにはズーム機能がありません。コマンドパレットで**Toggle Floating Tab**を選ぶと、タブをタイルの上のフローティングウィンドウに表示できます。
 - 複数のターミナルに同時に入力することはできません。
 
 ## スクリプトを置き換える {#replace-your-scripts}

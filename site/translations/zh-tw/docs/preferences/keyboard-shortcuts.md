@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
+source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
 ---
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
@@ -16,7 +16,7 @@ source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
 | 開啟新的代理程式 | `⌘N` | `Ctrl+N` |
 | 開啟新的終端機 | `⌘T` | `Ctrl+T` |
 | 在任何分頁之上開啟或關閉快速 shell | ``⌃` `` | ``Ctrl+` `` |
-| 跳到下一個需要您處理的分頁 | `⇧⌘A` | `Ctrl+Shift+A` |
+| 跳到下一個需要您處理的分頁 | `⌘J` | `Ctrl+J` |
 | 搜尋分頁、檔案與命令 | `⌘K` | `Ctrl+K` |
 | 傳送訊息，在代理程式工作時也適用 | `⌘Enter` | `Ctrl+Enter` |
 | 將 tile 分割為兩欄 | `⇧⌘\` | `Ctrl+Shift+\` |
@@ -131,8 +131,8 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | Switch to Tab 1 至 9（切換到第 1 至 9 個分頁） | `⌘1` 至 `⌘9` | `Ctrl+1` 至 `Ctrl+9`，或 `Alt+1` 至 `Alt+9` | 依取得焦點的 tile 中顯示的分頁順序計算，包含草稿。數字鍵台的數字鍵在此處無效。 |
 | Previous Tab（上一個分頁） | `⇧⌘[` 或 `⌘PageUp` | `Ctrl+Shift+[` 或 `Ctrl+PageUp` | 在 LeapMux Desktop 中，`Ctrl+Shift+Tab` 也可以切換至上一個分頁。 |
 | Next Tab（下一個分頁） | `⇧⌘]` 或 `⌘PageDown` | `Ctrl+Shift+]` 或 `Ctrl+PageDown` | 在 LeapMux Desktop 中，`Ctrl+Tab` 也可以切換至下一個分頁。 |
-| Jump to Next Tab Needing Attention（跳到下一個需要處理的分頁） | `⇧⌘A` | `Ctrl+Shift+A` | 搜尋所有工作空間。提問與核准要求優先。 |
-| Toggle Floating Tab（切換浮動分頁） | `⇧⌘O` | `Ctrl+Shift+O` | 將分頁移到浮動視窗，或移回主視窗。 |
+| Jump to Next Tab Needing Attention（跳到下一個需要處理的分頁） | `⌘J` | `Ctrl+J` | 搜尋所有工作空間。提問與核准要求優先。在 Windows 或 Linux 上，如果焦點在終端機中，請按 `Ctrl+Shift+J`。 |
+| Toggle Floating Tab（切換浮動分頁） | Unbound | Unbound | 將分頁移到浮動視窗，或移回主視窗。 |
 | Locate Active Tab（尋找目前分頁的位置） | Unbound | Unbound | 在側邊欄中顯示目前的分頁。 |
 | Toggle Pin Tab（切換釘選分頁） | Unbound | Unbound | 釘選或取消釘選目前的分頁。 |
 
@@ -167,7 +167,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | Split Tile Vertically（垂直分割 tile） | `⇧⌘\` | `Ctrl+Shift+\` | 分割為左右兩欄。 |
 | Toggle Left Sidebar（切換左側邊欄） | `⌥⌘[` | `Ctrl+Alt+[` | |
 | Toggle Right Sidebar（切換右側邊欄） | `⌥⌘]` | `Ctrl+Alt+]` | |
-| Toggle Overview（切換總覽） | `⇧⌘M` | `Ctrl+Shift+M` | 顯示正在工作的代理程式、需要處理的項目與活動摘要。 |
+| Toggle Overview（切換總覽） | `⇧⌘O` | `Ctrl+Shift+O` | 顯示正在工作的代理程式、需要處理的項目與活動摘要。 |
 | Scroll Active Tab Up One Page（將目前分頁向上捲動一頁） | `⌥PageUp` | `Alt+PageUp` | 適用於代理程式與終端機分頁。 |
 | Scroll Active Tab Down One Page（將目前分頁向下捲動一頁） | `⌥PageDown` | `Alt+PageDown` | 適用於代理程式與終端機分頁。 |
 
@@ -203,7 +203,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | Go to Previous Landmark That Needs You（前往上一個需要您處理的標記點） | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | 等待您處理、已停止或失敗的回合。 |
 | Go to Next Landmark That Needs You（前往下一個需要您處理的標記點） | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error（前往下一個錯誤） | `⌥⌘E` | `Ctrl+Alt+E` | |
-| Toggle Chat Outline（切換聊天大綱） | `⌥⌘O` | `Ctrl+Alt+O` | |
+| Toggle Chat Outline（切換聊天大綱） | `⌘O` | `Ctrl+O` | |
 | Go Back in Chat（在聊天中返回） | `⌥⌘B` | `Ctrl+Alt+B` | 回到開始在聊天中跳移之前的位置。 |
 | Send Message（傳送訊息） | Unbound | Unbound | 額外增加一個傳送訊息的按鍵。 |
 

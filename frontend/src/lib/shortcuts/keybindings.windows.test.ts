@@ -26,6 +26,13 @@ afterEach(() => {
 })
 
 describe('activateBindings on Windows with AltGr', () => {
+  it('sends Ctrl+J to the terminal and jumps with Ctrl+Shift+J while it has focus', () => {
+    setContext('terminalFocused', true)
+    const j = { key: 'j', code: 'KeyJ', ctrlKey: true }
+    expect(press(j).prevented).toBe(false)
+    expect(press({ ...j, shiftKey: true }).ran).toEqual(['app.nextAttentionTab'])
+  })
+
   it('opens the palette before the shell and sends Ctrl+K with Ctrl+Shift+K only in a terminal', () => {
     const key = { key: 'k', code: 'KeyK', ctrlKey: true }
     const shifted = { ...key, key: 'K', shiftKey: true }
@@ -81,7 +88,7 @@ describe('activateBindings on Windows with AltGr', () => {
 
 describe('activateBindings on Windows with Ctrl and the left Alt', () => {
   it('runs a shortcut whose key types no character with AltGr', () => {
-    expect(press({ key: 'o', code: 'KeyO', ...CTRL_ALT }).ran).toEqual(['chat.toggleOutline'])
+    expect(press({ key: 'b', code: 'KeyB', ...CTRL_ALT }).ran).toEqual(['chat.navigateBack'])
     expect(press({ key: 'ArrowUp', code: 'ArrowUp', ...CTRL_ALT }).ran).toEqual(['chat.previousPrompt'])
   })
 

@@ -13,6 +13,15 @@ await vi.hoisted(async () => {
 const press = withDefaultShortcuts('mac')
 
 describe('activateBindings on macOS', () => {
+  it('jumps with Command+J even in a terminal and leaves Control+J to the shell', () => {
+    const key = { key: 'j', code: 'KeyJ' }
+    expect(press({ ...key, metaKey: true }).ran).toEqual(['app.nextAttentionTab'])
+    setContext('terminalFocused', true)
+    expect(press({ ...key, metaKey: true }).ran).toEqual(['app.nextAttentionTab'])
+    expect(press({ ...key, ctrlKey: true })).toEqual({ ran: [], prevented: false })
+    expect(press({ key: 'o', code: 'KeyO', metaKey: true }).prevented).toBe(false)
+  })
+
   it('gives Command+K to the palette and leaves Control+K to the shell', () => {
     setContext('terminalFocused', true)
     const key = { key: 'k', code: 'KeyK' }

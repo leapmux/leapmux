@@ -30,7 +30,7 @@ With `⌥⌘E` / `Ctrl+Alt+E`, you jump to the next error. [Keyboard Shortcuts](
 Press [[cmd:chat.toggleOutline]] to open the outline, and choose Needs you to see only the turns that wait for you or failed.
 {{< /tip-of-the-day >}}
 
-Click the header, or press `⌥⌘O` / `Ctrl+Alt+O`, to open the **Outline**. It lists your prompts with the newest first. Click a row to jump there.
+Click the header, or press `⌘O` / `Ctrl+O`, to open the **Outline**. It lists your prompts with the newest first. Click a row to jump there.
 
 {{< screenshot src="transcript-outline-panel" alt="The outline over the right part of a chat, with 21 prompts, the filters All, Needs you, Errors, and Reports, the field Filter prompts, and a list of prompts with their time, duration, and number of turns" caption="The outline lists each prompt with its time, its duration, and its turns." >}}
 

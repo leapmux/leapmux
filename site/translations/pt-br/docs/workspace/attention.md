@@ -3,7 +3,7 @@ title: "Abas que precisam de você"
 description: "Veja agentes em espera nos workspaces, responda a solicitações de aprovação na barra lateral, revise mudanças e silencie o som de fim de turno num dispositivo."
 type: docs
 weight: 4
-source_blob: e5b26a6918c57fa1e19eb5f9b68351f16c94ec24
+source_blob: 771e5d95040ec7f7fbebaa9d82958d20bb0f943b
 ---
 
 Na barra lateral esquerda, a lista abaixo de **Workspaces** mostra quais agentes aguardam uma resposta. Você pode aprovar um comando ali sem sair do chat que está lendo.
@@ -12,7 +12,7 @@ Na barra lateral esquerda, a lista abaixo de **Workspaces** mostra quais agentes
 
 ## Entender a lista {#read-the-list}
 
-Clique em uma aba da lista para abri-la. Para ir à próxima aba da lista, pressione `⇧⌘A` / `Ctrl+Shift+A`. O atalho ignora os itens sem aba, como as perguntas sobre a memória compartilhada.
+Clique em uma aba da lista para abri-la. Para ir à próxima aba da lista, pressione `⌘J` / `Ctrl+J`. No Windows ou no Linux, se o terminal estiver em foco, pressione `Ctrl+Shift+J`. O atalho ignora os itens sem aba, como as perguntas sobre a memória compartilhada.
 
 O sino ao lado de **Workspaces** mostra o número de itens. Para ocultar ou mostrar a lista, clique no sino. O sino desaparece quando a lista está vazia.
 
@@ -34,7 +34,7 @@ Normalmente, a lista ignora as [abas silenciadas e delegadas](/docs/workspace/ta
 
 ## Abrir a visão geral {#open-overview}
 
-Pressione `⇧⌘M` / `Ctrl+Shift+M`, escolha **Toggle Overview** na paleta de comandos ou escolha **Overview** no menu da seção de workspaces. Selecione **Current Workspace** ou **All Workspaces** para mudar o escopo da visão geral.
+Pressione `⇧⌘O` / `Ctrl+Shift+O`, escolha **Toggle Overview** na paleta de comandos ou escolha **Overview** no menu da seção de workspaces. Selecione **Current Workspace** ou **All Workspaces** para mudar o escopo da visão geral.
 
 Para manter a visão geral ao lado do seu trabalho, clique em **Open in Tab**. A aba mantém o escopo e o intervalo de tempo que você selecionou.
 

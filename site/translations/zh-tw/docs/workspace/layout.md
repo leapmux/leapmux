@@ -3,7 +3,7 @@ title: "Tile 與浮動視窗"
 description: "並排顯示代理程式、其變更的差異與終端機：分割 tile、建立網格、讓分頁浮動在其他分頁上方，以及隱藏側邊欄。"
 type: docs
 weight: 5
-source_blob: 69b0d579051f0a6982d3a45e3d7ba3a16481f2b4
+source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
 ---
 
 tile 是視窗中的一個區域，有自己的分頁列，一次顯示一個分頁。本頁說明如何將視窗劃分為多個 tile，以及如何讓分頁浮動在 tile 上方，以便同時查看多個分頁。
@@ -28,7 +28,7 @@ LeapMux 會保留每個工作空間的版面配置，並在[您的所有裝置](
 
 {{< video-clip src="tiling-floating-layout" alt="動畫示範：先將 tile 左右分割，再上下分割，對兩個檔案分頁選擇 Move to Tile，將代理程式分頁移出至浮動視窗，把該視窗移到右下方並設為半透明，使用 Move to Tile 將分頁重新放回，最後在 Quake 終端機中執行測試" caption="分割 tile，將分頁移入其中，並讓代理程式浮動在上方。" >}}
 
-寬度小於 172 像素的 tile 只有一個 **`…`** 按鈕，取代其他按鈕。其選單可以開啟新分頁、分割或關閉 tile，並包含 **Make a 2×2 Grid**。選單中沒有將分頁移出至浮動視窗的命令。若要移出至浮動視窗，請按 `⇧⌘O` / `Ctrl+Shift+O`。
+寬度小於 172 像素的 tile 只有一個 **`…`** 按鈕，取代其他按鈕。若要在浮動視窗中顯示分頁，請從選單中選取 **Pop Out to Floating Window**。
 
 ## 變更 tile 的大小 {#change-the-size-of-a-tile}
 
@@ -61,9 +61,9 @@ LeapMux 會保留每個工作空間的版面配置，並在[您的所有裝置](
 {{< screenshot src="floating-window" alt="包含 3 個 tile 的工作空間，右下角上方有一個透明的浮動終端機視窗" caption="浮動在 tile 上方的終端機。您可以閱讀其後方的文字。" >}}
 
 1. 選取分頁。
-2. 按一下分頁列右端的 **Pop Out to Floating Window**，或按 `⇧⌘O` / `Ctrl+Shift+O`。
+2. 按一下分頁列右端的 **Pop Out to Floating Window**，或在命令選擇區中選取 **Toggle Floating Tab**。
 
-若要將分頁放回，請按一下 **Pop In to Main Window**，或在浮動視窗為使用中視窗時，再次按相同的按鍵。
+若要將分頁放回，請按一下 **Pop In to Main Window**。
 
 | 目的 | 操作 |
 | --- | --- |

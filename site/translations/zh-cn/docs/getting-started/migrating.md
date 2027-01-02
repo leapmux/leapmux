@@ -3,7 +3,7 @@ title: "从 tmux 或其他工具迁移"
 description: "分六步将智能体、shell 和脚本从 tmux 迁移到 LeapMux，查询日常 tmux 任务的对应操作，并继续使用 Orca、Herdr 或 Paseo 的 worktree。"
 type: docs
 weight: 6
-source_blob: 6bcc60cf92ac010c1e707ae100b718a5ee71b9f7
+source_blob: 3af91b665894088562b76ea88cd102b618107e28
 ---
 
 本页介绍如何将您在 `tmux` 中的工作迁移到 LeapMux，每次迁移一个会话。迁移期间，您可以让 `tmux` 保持打开。如果您使用 Orca、Herdr、cmux、T3 Code 或 Paseo，请前往[从其他工具迁移](#move-from-another-tool)。
@@ -86,7 +86,7 @@ tmux kill-session -t <session>
 | 向上滚动 | `prefix [` | 滚动，或按 `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
 | 关闭窗格 | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | 临时打开 shell | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
-| 查找需要您处理的窗格 | 窗口上的响铃标记 | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
+| 查找需要您处理的窗格 | 窗口上的响铃标记 | `⌘J` / `Ctrl+J` | `leapmux tree --attention` |
 
 网页浏览器会将其中一些快捷键留作自用，例如打开新标签页的快捷键。[键盘快捷键](/docs/preferences/keyboard-shortcuts/)列出了所有快捷键，并介绍了如何更改快捷键。
 
@@ -95,7 +95,7 @@ tmux kill-session -t <session>
 `tmux` 的以下功能在 LeapMux 中没有对应功能：
 
 - LeapMux 没有前缀键，也不会读取 `.tmux.conf`。
-- tile 没有缩放（zoom）功能。按 `⇧⌘O` / `Ctrl+Shift+O`，可以在 tile 上方的浮动窗口中显示标签页。
+- tile 没有缩放（zoom）功能。在命令面板中选择 **Toggle Floating Tab**，可以在 tile 上方的浮动窗口中显示标签页。
 - 无法同时在多个终端中输入。
 
 ## 替换您的脚本 {#replace-your-scripts}

@@ -3,7 +3,7 @@ title: "에이전트를 병렬로 실행하기"
 description: "작업 하나를 두 에이전트에 나누어 맡기고, 각각 별도의 Git 워크트리를 쓰게 하고, 질문에 답하고, 두 결과를 검토하고 병합한 다음, 정리하는 방법을 설명합니다."
 type: docs
 weight: 1
-source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
+source_blob: f2428d4e0405c79efd6eb86cc3c0dcd8dfc3e43a
 ---
 
 이 가이드에서는 작업 하나를 두 에이전트에 나누어 맡기고 동시에 진행합니다. 각 에이전트는 자신의 Git 워크트리에서 작업합니다. 워크트리는 자체 브랜치가 있는 별도의 폴더이므로, 에이전트가 서로의 파일을 덮어쓰지 않습니다.
@@ -35,7 +35,7 @@ source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-이제 왼쪽 사이드바에 브랜치마다 한 줄씩 표시되고, 그 안에 에이전트의 탭이 있습니다. 그동안 다른 일을 해도 됩니다. `⇧⌘A` / `Ctrl+Shift+A`를 누르면 응답이 필요한 다음 탭으로 이동합니다. 그곳에서 에이전트의 질문이나 승인 요청에 답하세요.
+이제 왼쪽 사이드바에 브랜치마다 한 줄씩 표시되고, 그 안에 에이전트의 탭이 있습니다. 그동안 다른 일을 해도 됩니다. `⌘J` / `Ctrl+J`를 누르면 응답이 필요한 다음 탭으로 이동합니다. 그곳에서 에이전트의 질문이나 승인 요청에 답하세요.
 
 두 에이전트가 모두 끝나면 작업을 마무리하세요.
 

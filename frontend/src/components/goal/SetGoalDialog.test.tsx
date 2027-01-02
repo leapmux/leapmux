@@ -287,10 +287,10 @@ describe('SetGoalDialog', () => {
 
   /**
    * The goal editor is not the message composer. `useShortcuts` reads
-   * `data-chat-input` for the `chatInputFocused` context, and `$mod+j` sends the
-   * chat message there -- so the marker here would send a message from inside
-   * this dialog. The test id matters for the same kind of reason: about twenty
-   * E2E specs address `composer-editor` with an unscoped locator.
+   * `data-chat-input` for the `chatInputFocused` context of custom send
+   * shortcuts. The marker here could let one send a message from this dialog.
+   * The test ID also matters because E2E specs use an unscoped locator for
+   * `composer-editor`.
    */
   it('is not the chat composer', async () => {
     mount({ initialObjective: 'every test passes' })

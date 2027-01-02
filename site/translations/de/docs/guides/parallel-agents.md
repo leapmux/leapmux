@@ -3,7 +3,7 @@ title: "Agents parallel ausführen"
 description: "Teilen Sie eine Aufgabe auf zwei Agents mit eigenen Git-Worktrees auf, beantworten Sie Fragen, prüfen und mergen Sie beide Ergebnisse und räumen Sie auf."
 type: docs
 weight: 1
-source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
+source_blob: f2428d4e0405c79efd6eb86cc3c0dcd8dfc3e43a
 ---
 
 In dieser Anleitung teilen Sie eine Aufgabe auf zwei Agents auf, die gleichzeitig arbeiten. Jeder Agent erhält einen eigenen Git-Worktree, also einen separaten Ordner mit eigenem Branch. Dadurch überschreiben sich die Agents nicht gegenseitig ihre Dateien.
@@ -35,7 +35,7 @@ Das Beispiel ergänzt die Anmeldung eines Webdienstes um ein Ratenlimit. Claude 
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-Die linke Seitenleiste zeigt jetzt eine Zeile für jeden Branch mit dem Tab seines Agents. Sie können an etwas anderem arbeiten. Drücken Sie `⇧⌘A` / `Ctrl+Shift+A`, um zum nächsten Tab zu wechseln, der Ihre Aufmerksamkeit erfordert, und beantworten Sie dort die Frage oder die Genehmigungsanfrage.
+Die linke Seitenleiste zeigt jetzt eine Zeile für jeden Branch mit dem Tab seines Agents. Sie können an etwas anderem arbeiten. Drücken Sie `⌘J` / `Ctrl+J`, um zum nächsten Tab zu wechseln, der Ihre Aufmerksamkeit erfordert, und beantworten Sie dort die Frage oder die Genehmigungsanfrage.
 
 Wenn beide Agents fertig sind, schließen Sie die Arbeit ab:
 

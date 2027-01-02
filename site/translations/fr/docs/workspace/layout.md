@@ -3,7 +3,7 @@ title: "Tuiles et fenêtres flottantes"
 description: "Placez un agent, son diff et un terminal côte à côte : divisez une tuile, créez une grille, faites flotter un onglet et masquez les barres latérales."
 type: docs
 weight: 5
-source_blob: 69b0d579051f0a6982d3a45e3d7ba3a16481f2b4
+source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
 ---
 
 Une tuile est une zone de la fenêtre dotée de sa propre barre d’onglets, et elle affiche un seul onglet à la fois. Cette page explique comment diviser la fenêtre en plusieurs tuiles et comment faire flotter un onglet au-dessus d’elles, afin de voir plusieurs onglets en même temps.
@@ -28,7 +28,7 @@ Les onglets de l’ancienne tuile restent dans la tuile de gauche ou du haut. Vo
 
 {{< video-clip src="tiling-floating-layout" alt="Démonstration animée : une tuile est divisée en deux tuiles côte à côte, puis en deux tuiles l’une au-dessus de l’autre ; Move to Tile est choisi pour deux onglets de fichier ; l’onglet de l’agent est détaché dans une fenêtre flottante, qui est déplacée en bas à droite et rendue translucide ; l’onglet est remis en place avec Move to Tile, et les tests sont exécutés dans le terminal Quake" caption="Divisez les tuiles, déplacez-y des onglets et faites flotter l’agent au-dessus." >}}
 
-Une tuile de moins de 172 pixels de large n’a qu’un bouton **`…`** à la place des autres. Son menu permet d’ouvrir un nouvel onglet, de diviser ou de fermer la tuile, et contient **Make a 2×2 Grid**. Il ne propose aucune commande pour détacher un onglet. Pour cela, appuyez sur `⇧⌘O` / `Ctrl+Shift+O`.
+Une tuile de moins de 172 pixels de large n’a qu’un bouton **`…`** à la place des autres. Pour afficher un onglet dans une fenêtre flottante, choisissez **Pop Out to Floating Window** dans le menu.
 
 ## Changer la taille d’une tuile {#change-the-size-of-a-tile}
 
@@ -61,9 +61,9 @@ Une fenêtre flottante affiche un onglet au-dessus des tuiles, à l’intérieur
 {{< screenshot src="floating-window" alt="Un espace de travail avec trois tuiles et une fenêtre de terminal flottante et transparente au-dessus de l’angle inférieur droit" caption="Un terminal flottant au-dessus des tuiles. Vous pouvez lire le texte situé derrière." >}}
 
 1. Sélectionnez l’onglet.
-2. Cliquez sur **Pop Out to Floating Window** à l’extrémité droite de la barre d’onglets, ou appuyez sur `⇧⌘O` / `Ctrl+Shift+O`.
+2. Cliquez sur **Pop Out to Floating Window** à l’extrémité droite de la barre d’onglets, ou choisissez **Toggle Floating Tab** dans la palette de commandes.
 
-Pour remettre l’onglet en place, cliquez sur **Pop In to Main Window**, ou appuyez de nouveau sur les mêmes touches lorsque la fenêtre flottante est active.
+Pour remettre l’onglet en place, cliquez sur **Pop In to Main Window**.
 
 | Votre objectif | Procédure |
 | --- | --- |

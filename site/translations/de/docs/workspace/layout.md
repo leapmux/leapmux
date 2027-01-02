@@ -3,7 +3,7 @@ title: "Kacheln und schwebende Fenster"
 description: "Agent, Diff und Terminal nebeneinander: Teilen Sie eine Kachel, erstellen Sie ein Raster, lassen Sie einen Tab schweben und blenden Sie die Seitenleisten aus."
 type: docs
 weight: 5
-source_blob: 69b0d579051f0a6982d3a45e3d7ba3a16481f2b4
+source_blob: ebe67ec354a5bdf04df235c224e9b5a526c3e2ee
 ---
 
 Eine Kachel ist ein Bereich des Fensters mit eigener Tab-Leiste und zeigt immer nur einen Tab. Diese Seite zeigt, wie Sie das Fenster in mehrere Kacheln aufteilen und wie Sie einen Tab darüber schweben lassen, sodass Sie mehrere Tabs gleichzeitig sehen.
@@ -28,7 +28,7 @@ Die Tabs der alten Kachel bleiben in der linken oder der oberen Kachel. Sie kön
 
 {{< video-clip src="tiling-floating-layout" alt="Animierte Vorführung: Eine Kachel wird erst vertikal und dann horizontal geteilt, für zwei Datei-Tabs wird Move to Tile gewählt, der Agent-Tab wird in ein schwebendes Fenster ausgelagert, das Fenster wird nach unten rechts verschoben und durchscheinend gemacht, der Tab wird mit Move to Tile wieder angedockt, und die Tests laufen im Quake-Terminal" caption="Teilen Sie die Kacheln, verschieben Sie Tabs hinein und lassen Sie den Agent darüber schweben." >}}
 
-Eine Kachel, die weniger als 172 Pixel breit ist, hat anstelle der anderen Schaltflächen nur die Schaltfläche **`…`**. Ihr Menü öffnet einen neuen Tab, teilt oder schließt die Kachel und enthält **Make a 2×2 Grid**. Einen Befehl, um einen Tab in ein schwebendes Fenster auszulagern, enthält es nicht. Drücken Sie dafür `⇧⌘O` / `Ctrl+Shift+O`.
+Eine Kachel, die weniger als 172 Pixel breit ist, hat anstelle der anderen Schaltflächen nur die Schaltfläche **`…`**. Um einen Tab in einem schwebenden Fenster anzuzeigen, wählen Sie im Menü **Pop Out to Floating Window**.
 
 ## Die Größe einer Kachel ändern {#change-the-size-of-a-tile}
 
@@ -61,9 +61,9 @@ Ein schwebendes Fenster zeigt einen Tab über den Kacheln, innerhalb des LeapMux
 {{< screenshot src="floating-window" alt="Ein Workspace mit drei Kacheln und einem transparenten schwebenden Terminal-Fenster über der unteren rechten Ecke" caption="Ein Terminal schwebt über den Kacheln. Sie können den Text dahinter lesen." >}}
 
 1. Wählen Sie den Tab aus.
-2. Klicken Sie am rechten Ende der Tab-Leiste auf **Pop Out to Floating Window** oder drücken Sie `⇧⌘O` / `Ctrl+Shift+O`.
+2. Klicken Sie am rechten Ende der Tab-Leiste auf **Pop Out to Floating Window** oder wählen Sie in der Befehlspalette **Toggle Floating Tab**.
 
-Um den Tab zurückzuholen, klicken Sie auf **Pop In to Main Window** oder drücken Sie dieselben Tasten noch einmal, während das schwebende Fenster den Fokus hat.
+Um den Tab zurückzuholen, klicken Sie auf **Pop In to Main Window**.
 
 | Ihr Ziel | Vorgehen |
 | --- | --- |

@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
+source_blob: fda8450acce8d387f8f192fbb61107e811477ee4
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -16,7 +16,7 @@ source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
 | 新しいエージェントを開く | `⌘N` | `Ctrl+N` |
 | 新しいターミナルを開く | `⌘T` | `Ctrl+T` |
 | すぐに使えるシェルを、どのタブの上でも開閉する | ``⌃` `` | ``Ctrl+` `` |
-| 対応が必要な次のタブに移動する | `⇧⌘A` | `Ctrl+Shift+A` |
+| 対応が必要な次のタブに移動する | `⌘J` | `Ctrl+J` |
 | タブ、ファイル、コマンドを検索する | `⌘K` | `Ctrl+K` |
 | メッセージを送る（エージェントの作業中も同じ） | `⌘Enter` | `Ctrl+Enter` |
 | タイルを2列に分割する | `⇧⌘\` | `Ctrl+Shift+\` |
@@ -131,8 +131,8 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 | Switch to Tab 1～9 | `⌘1`～`⌘9` | `Ctrl+1`～`Ctrl+9`、または`Alt+1`～`Alt+9` | フォーカスのあるタイルに表示されている順に、下書きも含めてタブを数えます。テンキーの数字は、ここでは機能しません。 |
 | Previous Tab | `⇧⌘[`または`⌘PageUp` | `Ctrl+Shift+[`または`Ctrl+PageUp` | LeapMux Desktopでは、`Ctrl+Shift+Tab`でも前のタブに移動できます。 |
 | Next Tab | `⇧⌘]`または`⌘PageDown` | `Ctrl+Shift+]`または`Ctrl+PageDown` | LeapMux Desktopでは、`Ctrl+Tab`でも次のタブに移動できます。 |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 対応が必要な次のタブを、すべてのワークスペースから探します。質問と承認リクエストが優先されます。 |
-| Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | タブをフローティングウィンドウに移動するか、メインウィンドウに戻します。 |
+| Jump to Next Tab Needing Attention | `⌘J` | `Ctrl+J` | 対応が必要な次のタブを、すべてのワークスペースから探します。質問と承認リクエストが優先されます。WindowsまたはLinuxでターミナルにフォーカスがあるときは、`Ctrl+Shift+J`を押してください。 |
+| Toggle Floating Tab | Unbound | Unbound | タブをフローティングウィンドウに移動するか、メインウィンドウに戻します。 |
 | Locate Active Tab | Unbound | Unbound | 現在のタブをサイドバーに表示します。 |
 | Toggle Pin Tab | Unbound | Unbound | アクティブなタブのピン留めを切り替えます。 |
 
@@ -167,7 +167,7 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | 左右の2列に分割します。 |
 | Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
 | Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
-| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | 作業中のエージェント、対応が必要な項目、アクティビティの集計を表示します。 |
+| Toggle Overview | `⇧⌘O` | `Ctrl+Shift+O` | 作業中のエージェント、対応が必要な項目、アクティビティの集計を表示します。 |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | エージェントとターミナルのタブで使用できます。 |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | エージェントとターミナルのタブで使用できます。 |
 
@@ -203,7 +203,7 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 | Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | 対応を待っているターン、停止されたターン、または失敗したターンです。 |
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
-| Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
+| Toggle Chat Outline | `⌘O` | `Ctrl+O` | |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | チャット内で移動を始める前にいた場所に戻ります。 |
 | Send Message | Unbound | Unbound | メッセージを送信するキーを、もう1つ追加します。 |
 

@@ -19,7 +19,7 @@ Press [[cmd:app.nextAttentionTab]] to jump to the next tab that needs you, in an
 | Open a new agent | `⌘N` | `Ctrl+N` |
 | Open a new terminal | `⌘T` | `Ctrl+T` |
 | Open or close a quick shell over any tab | ``⌃` `` | ``Ctrl+` `` |
-| Jump to the next tab that needs you | `⇧⌘A` | `Ctrl+Shift+A` |
+| Jump to the next tab that needs you | `⌘J` | `Ctrl+J` |
 | Search tabs, files, and commands | `⌘K` | `Ctrl+K` |
 | Send a message, also while the agent works | `⌘Enter` | `Ctrl+Enter` |
 | Split the tile into two columns | `⇧⌘\` | `Ctrl+Shift+\` |
@@ -146,8 +146,8 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | Switch to Tab 1 to 9 | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9`, or `Alt+1` to `Alt+9` | Counts tabs in the order shown in the focused tile, including drafts. The digits of the numeric keypad do not work here. |
 | Previous Tab | `⇧⌘[` or `⌘PageUp` | `Ctrl+Shift+[` or `Ctrl+PageUp` | In LeapMux Desktop, `Ctrl+Shift+Tab` also steps to the previous tab. |
 | Next Tab | `⇧⌘]` or `⌘PageDown` | `Ctrl+Shift+]` or `Ctrl+PageDown` | In LeapMux Desktop, `Ctrl+Tab` also steps to the next tab. |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Searches all workspaces. Questions and approval prompts come first. |
-| Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Moves the tab into a floating window, or back into the main window. |
+| Jump to Next Tab Needing Attention | `⌘J` | `Ctrl+J` | Searches all workspaces. Questions and approval prompts come first. In a focused terminal on Windows or Linux, press `Ctrl+Shift+J`. |
+| Toggle Floating Tab | Unbound | Unbound | Moves the tab into a floating window, or back into the main window. |
 | Locate Active Tab | Unbound | Unbound | Shows the current tab in the sidebar. |
 | Toggle Pin Tab | Unbound | Unbound | Pins or unpins the active tab. |
 
@@ -186,7 +186,7 @@ These keys work in the launcher, the form that opens an agent, a terminal, or a 
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Makes two columns. |
 | Toggle Left Sidebar | `⌥⌘[` | `Ctrl+Alt+[` | |
 | Toggle Right Sidebar | `⌥⌘]` | `Ctrl+Alt+]` | |
-| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Shows working agents, items that need attention, and the digest. |
+| Toggle Overview | `⇧⌘O` | `Ctrl+Shift+O` | Shows working agents, items that need attention, and the digest. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | For agent and terminal tabs. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | For agent and terminal tabs. |
 
@@ -226,7 +226,7 @@ In a long chat, press [[cmd:chat.previousPrompt]] and [[cmd:chat.nextPrompt]] to
 | Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | A turn that waits for you, was stopped, or failed. |
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
-| Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
+| Toggle Chat Outline | `⌘O` | `Ctrl+O` | |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Returns to where you were before you started jumping through the chat. |
 | Send Message | Unbound | Unbound | Adds one more key that sends a message. |
 

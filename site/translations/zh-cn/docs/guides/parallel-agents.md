@@ -3,7 +3,7 @@ title: "并行运行智能体"
 description: "将一项任务分配给两个智能体，为每个智能体提供单独的 Git worktree，回答它们的问题，审查两份结果，将其合并，最后进行清理。"
 type: docs
 weight: 1
-source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
+source_blob: f2428d4e0405c79efd6eb86cc3c0dcd8dfc3e43a
 ---
 
 本指南介绍如何将一项任务分配给两个同时工作的智能体。每个智能体都有自己的 Git worktree，即一个拥有自己分支的单独文件夹，因此智能体不会覆盖彼此的文件。
@@ -35,7 +35,7 @@ source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-左侧边栏现在为每个分支显示一行，其中包含该分支的智能体标签页。您可以处理其他工作。按 `⇧⌘A` / `Ctrl+Shift+A` 可以转到下一个需要您处理的标签页，然后回答其中的问题或处理审批请求。
+左侧边栏现在为每个分支显示一行，其中包含该分支的智能体标签页。您可以处理其他工作。按 `⌘J` / `Ctrl+J` 可以转到下一个需要您处理的标签页，然后回答其中的问题或处理审批请求。
 
 两个智能体都完成后，按以下步骤完成收尾：
 

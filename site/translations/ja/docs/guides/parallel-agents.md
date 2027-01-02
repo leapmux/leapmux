@@ -3,7 +3,7 @@ title: "エージェントを並列で実行する"
 description: "1つのタスクを2つのエージェントに分担させ、それぞれに専用のGit worktreeを用意します。質問に答え、両方の結果をレビューしてマージし、最後に後片付けをします。"
 type: docs
 weight: 1
-source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
+source_blob: f2428d4e0405c79efd6eb86cc3c0dcd8dfc3e43a
 ---
 
 このガイドでは、1つのタスクを、同時に作業する2つのエージェントに分担させます。各エージェントは、専用のGit worktreeを使います。Git worktreeは、専用のブランチを持つ別のフォルダーです。そのため、エージェントが互いのファイルを上書きすることはありません。
@@ -35,7 +35,7 @@ source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-左サイドバーに、ブランチごとの行と、そのエージェントのタブが表示されます。その間、別の作業を進められます。`⇧⌘A` / `Ctrl+Shift+A`を押すと、対応が必要な次のタブに移動します。そのタブの質問に答えるか、承認リクエストに応答してください。
+左サイドバーに、ブランチごとの行と、そのエージェントのタブが表示されます。その間、別の作業を進められます。`⌘J` / `Ctrl+J`を押すと、対応が必要な次のタブに移動します。そのタブの質問に答えるか、承認リクエストに応答してください。
 
 両方のエージェントの作業が終わったら、次の手順で作業を完了します。
 
