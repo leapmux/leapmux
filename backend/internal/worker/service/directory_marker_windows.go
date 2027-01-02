@@ -2,9 +2,11 @@ package service
 
 import (
 	"errors"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -19,11 +21,27 @@ const (
 	directoryAccess = windows.FILE_LIST_DIRECTORY | windows.FILE_TRAVERSE | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE
 )
 
+// A write-through move can expose the destination before Windows closes
+// its handle with DELETE access. A concurrent open without FILE_SHARE_DELETE
+// then fails with a sharing violation. Keep that restriction: the Worker must
+// prevent a rename while it uses the directory. Serialize only the move and
+// the open of the same entry. Hash collisions only make other entries wait.
+var markerEntryLocks [64]sync.RWMutex
+
+func markerEntryLock(path string) *sync.RWMutex {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(path))
+	return &markerEntryLocks[h.Sum32()%uint32(len(markerEntryLocks))]
+}
+
 func openMarkerRoot(path string) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(gitutil.ExtendedDirectoryPath(path))
 	if err != nil {
 		return nil, err
 	}
+	lock := markerEntryLock(path)
+	lock.RLock()
+	defer lock.RUnlock()
 	h, err := windows.CreateFile(name, directoryAccess, markerSharing, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return nil, err
@@ -74,6 +92,9 @@ func (d *markerDirectory) relativeEntry(name string, directory bool, access, sha
 }
 
 func (d *markerDirectory) openEntry(name string, directory bool) (*os.File, error) {
+	lock := markerEntryLock(filepath.Join(d.path, name))
+	lock.RLock()
+	defer lock.RUnlock()
 	return d.relativeEntry(name, directory, 0, markerSharing, windows.FILE_OPEN)
 }
 
@@ -89,7 +110,11 @@ func (d *markerDirectory) createChild(name string) (*markerDirectory, error) {
 		move = d.hooks.Move
 	}
 	dest := filepath.Join(d.path, name)
-	if err := move(gitutil.ExtendedDirectoryPath(file.Name()), gitutil.ExtendedDirectoryPath(dest)); err != nil {
+	lock := markerEntryLock(dest)
+	lock.Lock()
+	err = move(gitutil.ExtendedDirectoryPath(file.Name()), gitutil.ExtendedDirectoryPath(dest))
+	lock.Unlock()
+	if err != nil {
 		cleanupErr := d.deleteEntry(stage, true, "", file)
 		if cleanupErr != nil {
 			return nil, errors.Join(err, cleanupErr)
@@ -115,7 +140,11 @@ func (d *markerDirectory) publish(name, token string, _ markerPublication) error
 	if err := d.verify(); err != nil {
 		return err
 	}
-	return atomicfile.CreateFileDurable(gitutil.ExtendedDirectoryPath(filepath.Join(d.path, name)), []byte(token), 0600)
+	dest := filepath.Join(d.path, name)
+	lock := markerEntryLock(dest)
+	lock.Lock()
+	defer lock.Unlock()
+	return atomicfile.CreateFileDurable(gitutil.ExtendedDirectoryPath(dest), []byte(token), 0600)
 }
 
 // ReOpenFile can deny access to a directory opened through NtCreateFile.

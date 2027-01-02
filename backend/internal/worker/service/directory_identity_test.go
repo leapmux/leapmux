@@ -243,44 +243,8 @@ func TestDirectoryMarker(t *testing.T) {
 func TestWorktreeMarkerPublication(t *testing.T) {
 	t.Parallel()
 	_, wt, info, key := nativeRemovalFixture(t)
-	const count = 3
-	type result struct {
-		value string
-		err   error
-	}
-	var ready sync.WaitGroup
-	ready.Add(count)
-	var writers [count]chan result
 	name := newRemovalMarkerName(wt, key)
-	for i := range count {
-		writers[i] = make(chan result, 1)
-		admin, err := openWorktreeAdmin(info.CommonDir, info.GitDir)
-		require.NoError(t, err)
-		admin.hooks = &markerHooks{before: func(op, _ string) error {
-			if op == "mkdir" {
-				ready.Done()
-				ready.Wait()
-			}
-			return nil
-		}}
-		go func() {
-			defer admin.close()
-			entry := worktreeRegistrationMarker
-			if i == 2 {
-				entry = name
-			}
-			value, err := publishWorktreeMarker(admin, entry, id.Generate(), i != 2)
-			writers[i] <- result{value, err}
-		}()
-	}
-	var tokens [count]string
-	for i, ch := range writers {
-		outcome := testutil.Receive(t, ch, "publication")
-		require.NoError(t, outcome.err)
-		tokens[i] = outcome.value
-	}
-	require.Equal(t, tokens[0], tokens[1])
-	require.NotEqual(t, tokens[0], tokens[2])
+	removalToken := raceMarkerWriters(t, info, name, "mkdir")
 	admin, err := openWorktreeAdmin(info.CommonDir, info.GitDir)
 	require.NoError(t, err)
 	defer admin.close()
@@ -321,7 +285,7 @@ func TestWorktreeMarkerPublication(t *testing.T) {
 	}
 	actual, err := readDirectoryMarker(markers, name)
 	require.NoError(t, err)
-	require.Equal(t, tokens[2], actual)
+	require.Equal(t, removalToken, actual)
 }
 
 func TestDirectoryMarkerKeepsSubstitutedTemporaryEntry(t *testing.T) {
@@ -352,6 +316,75 @@ func TestDirectoryMarkerKeepsSubstitutedTemporaryEntry(t *testing.T) {
 	raw, err := os.ReadFile(other)
 	require.NoError(t, err)
 	require.Equal(t, foreign, string(raw))
+}
+
+// Two writers enroll the same worktree. A third publishes a removal marker.
+// The barrier forces a collision on the directory or on its registration file.
+func raceMarkerWriters(t *testing.T, info *gitPathInfo, name, phase string) string {
+	t.Helper()
+	const count = 3
+	type result struct {
+		value string
+		err   error
+	}
+	var ready sync.WaitGroup
+	ready.Add(count)
+	var writers [count]chan result
+	var handles [count]*markerDirectory
+	for i := range handles {
+		admin, err := openWorktreeAdmin(info.CommonDir, info.GitDir)
+		require.NoError(t, err)
+		defer admin.close()
+		handles[i] = admin
+	}
+	for i, admin := range handles {
+		writers[i] = make(chan result, 1)
+		arrive := sync.OnceFunc(ready.Done)
+		admin.hooks = &markerHooks{before: func(op, _ string) error {
+			if op == phase {
+				arrive()
+				ready.Wait()
+			}
+			return nil
+		}}
+		go func() {
+			defer arrive() // Release peers if this writer fails before the barrier.
+			entry := worktreeRegistrationMarker
+			if i == 2 {
+				entry = name
+			}
+			value, err := publishWorktreeMarker(admin, entry, id.Generate(), i != 2)
+			writers[i] <- result{value, err}
+		}()
+	}
+	var results [count]result
+	for i, ch := range writers {
+		results[i] = testutil.Receive(t, ch, "publication")
+	}
+	var tokens [count]string
+	for i, outcome := range results {
+		require.NoError(t, outcome.err, "writer %d at %s", i, phase)
+		tokens[i] = outcome.value
+	}
+	require.Equal(t, tokens[0], tokens[1])
+	require.NotEqual(t, tokens[0], tokens[2])
+	return tokens[2]
+}
+
+func TestWorktreeMarkerPublicationInExistingDirectory(t *testing.T) {
+	t.Parallel()
+	_, wt, info, key := nativeRemovalFixture(t)
+	admin, err := openWorktreeAdmin(info.CommonDir, info.GitDir)
+	require.NoError(t, err)
+	defer admin.close()
+	markers, err := admin.mkdir(worktreeMarkerDirName)
+	require.NoError(t, err)
+	defer markers.close()
+	name := newRemovalMarkerName(wt, key)
+	token := raceMarkerWriters(t, info, name, "publish")
+	actual, err := readDirectoryMarker(markers, name)
+	require.NoError(t, err)
+	require.Equal(t, token, actual)
 }
 
 func TestWorktreeMarkerPublicationBeforeWinnerSync(t *testing.T) {
