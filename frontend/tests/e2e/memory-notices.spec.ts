@@ -28,14 +28,14 @@ import { bashToolCall } from './helpers/providerToolCalls'
 import { deliberateWorkingDir } from './helpers/providerWorkingDir'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
-import { clickRowMenuItem, needsAttentionRows, openAppAs, openPreferencesDialog, openWorkspace, sidebarSectionHeader } from './helpers/ui'
+import { clickRowMenuItem, needsAttentionRows, openAppAs, openPreferencesDialog, openWorkspace, sidebarSectionHeader, tabById } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
 
 async function openMemoryLevel(page: Page, levelName: string): Promise<Locator> {
   const item = page.getByTestId('sidebar-open-memory').filter({ visible: true })
   await clickRowMenuItem(null, sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('sidebar-section-menu-workspaces_in_progress'), item)
-  const dialog = page.getByTestId('memory-dialog')
+  const dialog = page.getByTestId('memory-tab')
   await expect(dialog).toBeVisible()
   const row = dialog.getByTestId('memory-levels').getByRole('button', { name: levelName })
   await row.click()
@@ -121,12 +121,12 @@ test('applies agent changes immediately, reviews and restores notices in Needs A
 
   // Verify Preferences -> Memory omits Smart/Bypass mode controls.
   await openPreferencesDialog(page, 'memory')
-  const prefs = page.getByRole('dialog', { name: 'Preferences' })
+  const prefs = page.getByTestId('preferences-tab')
   await expect(prefs).toBeVisible()
   await expect(prefs.getByRole('switch', { name: 'Shared memory' })).toBeVisible()
   await expect(prefs.getByText('When an agent changes the memory')).toHaveCount(0)
   await expect(prefs.getByRole('radio', { name: 'Bypass' })).toHaveCount(0)
-  await page.keyboard.press('Escape')
+  await tabById(page, agentId).click()
   await expect(prefs).toBeHidden()
 
   // Trigger all 7 agent mutations.
@@ -204,8 +204,14 @@ test('applies agent changes immediately, reviews and restores notices in Needs A
   const memDialog = await openMemoryLevel(page, 'On call')
   await expect(memDialog.locator('[data-memory-entry]').and(memDialog.getByRole('listitem', { name: 'Pager uses UTC', exact: true }))).toBeVisible()
   await expect(memDialog.locator('[data-memory-entry]').and(memDialog.getByRole('listitem', { name: 'Check deploys first', exact: true }))).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(memDialog).toBeHidden()
+  await memDialog.getByRole('button', { name: 'Versions' }).click()
+  await page.getByRole('menuitem', { name: 'Changed Launch Defaults' }).click()
+  const versions = memDialog.getByTestId('memory-versions')
+  await expect(versions.getByTestId('memory-notice-launch-defaults-table')).toBeVisible()
+  await expect(versions.getByRole('heading', { name: 'Earlier versions' })).toBeVisible()
+  await expect(reviewDialog).toHaveCount(0)
+  await versions.getByRole('button', { name: 'Close' }).click()
+  await expect(versions).toBeHidden()
 
   // 3. Changed Launch Defaults -> inspect dialog -> Dismiss via header × (keeps Bypass).
   const defaultsRow = needsAttentionRows(page).filter({ hasText: 'Changed Launch Defaults' })

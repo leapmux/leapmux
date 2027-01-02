@@ -2,7 +2,6 @@ import type { Component } from 'solid-js'
 import type { MemoryEntryView } from '~/generated/proto/leapmux/v1/memory_pb'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
-import { Dialog } from '~/components/common/Dialog'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { Spinner } from '~/components/common/Spinner'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -11,6 +10,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { keyOfLevel } from './levelKeys'
 import * as styles from './memory.css'
 import { entryBranch, writtenText } from './memoryNames'
+import { MemoryPanel } from './MemoryPanel'
 import { ARCHIVED_TARGET, arrivesInArchive } from './memoryShell'
 import { MemoryText } from './MemoryText'
 import { isoTime, useMemoryView } from './memoryView'
@@ -29,7 +29,7 @@ export const MemoryHistory: Component<{ entryId: string, onClose: () => void }> 
   })
 
   const present = createMemo(() => [...store.entries(), ...store.deleted()].find(({ entryId }) => entryId === props.entryId))
-  // Another device can add a version while the dialog is open.
+  // Another device can add a version while the history is open.
   createEffect(on([() => present()?.changeId, attempt], () => {
     let current = true
     onCleanup(() => {
@@ -79,7 +79,7 @@ export const MemoryHistory: Component<{ entryId: string, onClose: () => void }> 
   }
 
   return (
-    <Dialog title={`History of “${title()}”`} class={styles.dialog} onClose={props.onClose} data-testid="memory-history">
+    <MemoryPanel inline={view.inline} title={`History of “${title()}”`} class={styles.dialog} onClose={props.onClose} data-testid="memory-history">
       <section class={styles.dialogBody}>
         <UnconfirmedNotice />
         <Show when={failure()}>
@@ -156,6 +156,9 @@ export const MemoryHistory: Component<{ entryId: string, onClose: () => void }> 
         </Show>
         <p class={styles.muted}>{`LeapMux keeps each version for ${MEMORY_LIMITS.recoverDays} days.`}</p>
       </section>
-    </Dialog>
+      <Show when={view.inline}>
+        <button type="button" class="outline small" onClick={() => props.onClose()}>Close</button>
+      </Show>
+    </MemoryPanel>
   )
 }

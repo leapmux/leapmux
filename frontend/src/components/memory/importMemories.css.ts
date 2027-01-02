@@ -40,6 +40,7 @@ export const row = style({
   'padding': 'var(--space-2) 0',
   'borderTop': '1px solid var(--border)',
   'fontSize': 'var(--text-7)',
+  '@container': { [narrow]: { gridTemplateColumns: 'auto minmax(0, 1fr) auto' } },
   '@media': {
     [narrow]: { gridTemplateColumns: 'auto minmax(0, 1fr) auto' },
   },
@@ -93,6 +94,7 @@ export const plainTitle = style({
 })
 
 export const level = style({
+  '@container': { [narrow]: { gridColumn: '2 / -1' } },
   '@media': {
     // The level stands below the title on a phone.
     [narrow]: { gridColumn: '2 / -1' },

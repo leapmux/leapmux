@@ -1,8 +1,9 @@
-import type { Component } from 'solid-js'
+import type { Component, JSX } from 'solid-js'
 import type { LevelKey } from './levelKeys'
 import type { MemoryDraft } from './MemoryEntryForm'
 import type { MemoryTidyRow, RepositoryRolesGroup } from './MemoryLevels'
 import type { MemoryTarget } from './memoryShell'
+import type { MemoryTabViewProps } from './MemoryTabView'
 import type { MemoryPage } from './memoryView'
 import type { SaveOutcome } from './useMemorySave'
 import type { MemoryEntryView, MemoryRoleView, RoleFile } from '~/generated/proto/leapmux/v1/memory_pb'
@@ -10,10 +11,12 @@ import type { KnownAutomation } from '~/stores/automations.store'
 import type { MemoryStore } from '~/stores/memory.store'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import Search from 'lucide-solid/icons/search'
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
+import { Portal } from 'solid-js/web'
 import { collectSearchStream, streamSearchMemory } from '~/api/workerSearch'
 import { newAutomation, openAutomationDialog, refOf } from '~/components/automation/automationShell'
 import { isPaused } from '~/components/automation/automationState'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DiscardDialog } from '~/components/common/DiscardDialog'
@@ -46,6 +49,8 @@ import { MemoryEntryForm } from './MemoryEntryForm'
 import { INSTRUCTIONS_FORM, MemoryInstructions } from './MemoryInstructions'
 import { MemoryLevels } from './MemoryLevels'
 import { noticeOf, onlyMachine } from './memoryNotice'
+import { MemoryNoticeReviewDialog } from './MemoryNoticeReviewDialog'
+import { createMemoryNotices } from './memoryNotices'
 import { memoryShell } from './memoryShell'
 import { MemorySwitchCard } from './MemorySwitchCard'
 import { memoryLevelCompletionTarget } from './MemoryTextEditor'
@@ -137,10 +142,49 @@ export interface MemoryDialogProps {
   onClose: () => void
 }
 
-/** The shared memory: its levels at the left, and the entries of one level at the right. */
-export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
-  // oxlint-disable-next-line solid/reactivity -- One store belongs to one mount of the dialog.
-  const view = createMemoryView(props.store)
+interface TabHost {
+  width: () => number
+  visible: () => boolean
+  registerCloseGuard: MemoryTabViewProps['registerCloseGuard']
+}
+
+type MemoryContentProps = MemoryDialogProps & { tab?: never } | {
+  store: MemoryStore
+  target: MemoryTarget
+  tab: TabHost
+  onClose?: never
+}
+
+type Panel
+  = | { kind: 'role', role: MemoryRoleView | undefined }
+    | { kind: 'import', repositoryKey: string | undefined }
+    | { kind: 'versions', noticeId: string }
+
+/** The shared memory with its levels on the left and one level or editor on the right. */
+export const MemoryContent: Component<MemoryContentProps> = (props) => {
+  const [panel, setPanel] = createSignal<Panel>()
+  const closePanel = () => setPanel(undefined)
+  const tab = untrack(() => props.tab)
+  const closeDialog = untrack(() => props.onClose)
+  const view = createMemoryView(untrack(() => props.store), tab && { width: tab.width, closePanel })
+  if (tab)
+    onCleanup(tab.registerCloseGuard(view.requestClose))
+  const openPanel = (next: Panel) => {
+    if (tab)
+      view.guard.leave(() => setPanel(next))
+    else
+      setPanel(next)
+  }
+  const openElsewhere = (open: () => void) => {
+    if (!closeDialog) {
+      open()
+      return
+    }
+    view.guard.leave(() => {
+      closeDialog()
+      open()
+    })
+  }
   const { store, names } = view
   const [page, setPage] = createSignal<MemoryPage>(USER_LEVEL)
   const [query, setQuery] = createSignal('')
@@ -149,10 +193,20 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
   /** The search goes over every level, after Enter in the search field. */
   const [everywhere, setEverywhere] = createSignal(false)
   const [focusOn, setFocusOn] = createSignal<string>()
-  const [roleForm, setRoleForm] = createSignal<{ role: MemoryRoleView | undefined }>()
+  createEffect(() => {
+    const id = focusOn()
+    if (!id || (tab && !tab.visible()))
+      return
+    // Wait for the selected list to mount. A second link to the same entry can focus it again.
+    queueMicrotask(() => {
+      if (id === focusOn() && (!tab || tab.visible())) {
+        view.focusCard(id)
+        setFocusOn(undefined)
+      }
+    })
+  })
   const [deletingRole, setDeletingRole] = createSignal<string>()
   const [linking, setLinking] = createSignal<string>()
-  const [importing, setImporting] = createSignal<{ repositoryKey: string | undefined }>()
   const [openingTidy, setOpeningTidy] = createSignal(false)
   const [repoRoles, setRepoRoles] = createSignal<readonly MemoryRoleView[]>([])
   const [repoFile, setRepoFile] = createSignal<RoleFile | undefined>()
@@ -161,16 +215,18 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
     alive = false
   })
 
-  const activeFolder = createMemo(() => props.target.folder ?? memoryShell()?.activeFolder?.())
+  const [destination, setDestination] = createSignal<MemoryTarget>({})
+  const activeFolder = createMemo(() => destination().folder ?? (tab ? undefined : memoryShell()?.activeFolder?.()))
+  createEffect(on(activeFolder, () => {
+    setRepoFile(undefined)
+    setRepoRoles([])
+  }))
   createEffect(() => {
     const folder = activeFolder()
     // Re-read when the store status changes (e.g. a Worker comes online).
     store.status()
-    if (!folder || !folder.workerId || !folder.directory || typeof store.rolesOfFolder !== 'function') {
-      setRepoRoles([])
-      setRepoFile(undefined)
+    if (!folder || !folder.workerId || !folder.directory || typeof store.rolesOfFolder !== 'function')
       return
-    }
     const abort = new AbortController()
     onCleanup(() => abort.abort())
     void store.rolesOfFolder(folder.workerId, folder.directory, abort.signal).then(
@@ -204,44 +260,52 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
     }
   })
 
+  const selectPage = (next: MemoryPage) => {
+    setPage(next)
+    setEverywhere(false)
+    setFocusOn(undefined)
+  }
   const showPage = (next: MemoryPage) => {
-    if (next === page() && !everywhere())
-      return
-    view.guard.leave(() => {
-      setPage(next)
-      setEverywhere(false)
-      setFocusOn(undefined)
-    })
+    if (next !== page() || everywhere() || (tab && panel()))
+      view.guard.leave(() => selectPage(next))
   }
 
-  // ---- What the caller asked for ----
-
-  createEffect(() => {
-    const target = props.target
-    untrack(() => {
-      if (target.agent)
-        showPage('agent')
-      else if (target.level)
-        showPage(target.level)
-    })
-    // An entry can come with the first load, so this waits for it once.
-    let found = target.entryId === undefined
+  // Accept the entire target together. A refused link must leave the previous folder,
+  // agent, search and editor intact. Opening the tab without a link just focuses it.
+  createEffect(on(() => props.target, (target) => {
+    const initialPage = target.agent ? 'agent' : target.level
+    if (!target.entryId && !initialPage) {
+      const folder = target.folder
+      if (folder)
+        setDestination(prev => ({ ...prev, folder }))
+      return
+    }
+    const follow = (next: MemoryPage, id?: string) => {
+      view.guard.leave(() => batch(() => {
+        setDestination(target)
+        selectPage(next)
+        setQuery('')
+        setFocusOn(id)
+      }))
+    }
+    // A search result can supply the level before the first list arrives. Wait for
+    // the entry before interrupting an open editor with a discard decision.
+    if (initialPage && (!target.entryId || (!view.editing() && !panel())))
+      follow(initialPage)
+    if (!target.entryId)
+      return
+    // The entry can arrive after the link. A newer target cancels this subscription.
+    let found = false
     createEffect(() => {
       if (found)
         return
       const entry = [...store.entries(), ...store.deleted()].find(({ entryId }) => entryId === target.entryId)
-      if (!entry)
-        return
-      found = true
-      untrack(() => {
-        showPage(entry.deleted
-          ? 'deleted'
-          : keyOfLevel(entry.entry?.level) ?? USER_LEVEL)
-        setQuery('')
-        setFocusOn(entry.entryId)
-      })
+      if (entry) {
+        found = true
+        untrack(() => follow(entry.deleted ? 'deleted' : keyOfLevel(entry.entry?.level) ?? USER_LEVEL, entry.entryId))
+      }
     })
-  })
+  }))
 
   // ---- The page ----
 
@@ -390,7 +454,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
     if (now === 'deleted')
       return { name: 'Deleted', about: `LeapMux deletes these entries for good after ${MEMORY_LIMITS.recoverDays} days` }
     if (now === 'agent')
-      return { name: props.target.agent?.title ?? 'Agent', about: 'What this agent gets from the shared memory' }
+      return { name: destination().agent?.title ?? 'Agent', about: 'What this agent gets from the shared memory' }
     if (isViewingRepositoryRole()) {
       const id = levelParts(now).id
       return { name: repositoryRole()?.role?.name || repositoryRoleName(id), about: '' }
@@ -440,9 +504,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
   const incorporateBlock = () => (store.settings()?.enabled === false
     ? 'Turn the shared memory on first, because the agent reports its work there.'
     : view.block())
-  // oxlint-disable-next-line solid/reactivity -- It runs once, after the user left the form.
-  const incorporate = (key: string) => view.guard.leave(() => {
-    props.onClose()
+  const incorporate = (key: string) => openElsewhere(() => {
     memoryShell()?.incorporate(names.repositoryLabel(key), [key, ...names.linkedWith(key)])
   })
 
@@ -460,9 +522,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
     const existing = tidyAutomations()
     if (existing.length > 0) {
       const { target } = nextTidySummary(existing, new Date())
-      // oxlint-disable-next-line solid/reactivity -- It runs once, after the user left the form.
-      view.guard.leave(() => {
-        props.onClose()
+      openElsewhere(() => {
         const ref = refOf(target)
         const opener = memoryShell()?.openTidyRuns
         if (opener)
@@ -483,9 +543,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
         const spec = response.spec
         if (!spec)
           return
-        // oxlint-disable-next-line solid/reactivity -- It runs once, after the user left the form.
-        view.guard.leave(() => {
-          props.onClose()
+        openElsewhere(() => {
           const opener = memoryShell()?.tidyMemory
           if (opener)
             opener(workerId, spec)
@@ -524,11 +582,15 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
 
   // ---- The end ----
 
-  // Every change up to the newest one counts as seen, once the user closes the view.
-  onCleanup(() => {
-    const changes = untrack(() => [...store.entries(), ...store.deleted()]).flatMap(({ changedAt }) => (changedAt ? [timestampDate(changedAt).getTime()] : []))
-    if (changes.length > 0)
-      void store.markSeen(new Date(changes.reduce((latest, time) => Math.max(latest, time))))
+  // Hiding a tab ends a visit. Changes that arrive while hidden remain unread.
+  createEffect(() => {
+    if (tab && !tab.visible())
+      return
+    onCleanup(() => {
+      const changes = untrack(() => [...store.entries(), ...store.deleted()]).flatMap(({ changedAt }) => (changedAt ? [timestampDate(changedAt).getTime()] : []))
+      if (changes.length > 0)
+        void store.markSeen(new Date(changes.reduce((latest, time) => Math.max(latest, time))))
+    })
   })
 
   // A machine that waits for a copy shows only what it has, so an export of it would be no backup.
@@ -542,20 +604,76 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
     return kind === 'loading' || (kind === 'offline' && entriesOfPage().length === 0) || (kind === 'failed' && store.settings() === undefined)
   }
 
+  const notices = tab ? createMemoryNotices(store, names) : () => []
+  const Actions: Component = () => (
+    <>
+      <Show when={tab && notices().length > 0}>
+        <DropdownMenu aria-label="Versions" trigger={trigger => <button type="button" class="outline small" {...trigger}>Versions</button>}>
+          <For each={notices()}>
+            {item => <button type="button" role="menuitem" onClick={() => openPanel({ kind: 'versions', noticeId: item.noticeId })}>{item.title}</button>}
+          </For>
+        </DropdownMenu>
+      </Show>
+      <button type="button" class="outline small" onClick={() => openPanel({ kind: 'import', repositoryKey: undefined })}>
+        Import Memories…
+      </button>
+    </>
+  )
+  const Frame: Component<{ children: JSX.Element }> = frame => !closeDialog
+    ? (
+        <>
+          <div class={actionsFooter}><Actions /></div>
+          {frame.children}
+          <Portal><DiscardDialog guard={view.guard} what={panel() ? 'Changes' : 'Text'} /></Portal>
+        </>
+      )
+    : (
+        <Dialog title="Memory" headerActions={<Actions />} huge data-testid="memory-dialog" onClose={() => view.guard.leave(closeDialog)}>
+          {frame.children}
+          <DiscardDialog guard={view.guard} what="Text" />
+        </Dialog>
+      )
+  const PanelView: Component = () => (
+    <Show when={panel()} keyed>
+      {(current) => {
+        switch (current.kind) {
+          case 'role':
+            return (
+              <RoleDialog
+                role={current.role}
+                onSaved={roleId => tab ? selectPage(`role:${roleId}`) : showPage(`role:${roleId}`)}
+                onClose={closePanel}
+              />
+            )
+          case 'import':
+            return (
+              <ImportMemoriesDialog
+                store={store}
+                inline={tab && view}
+                repositoryKey={current.repositoryKey}
+                onClose={() => {
+                  if (tab)
+                    view.closeForm()
+                  closePanel()
+                }}
+              />
+            )
+          case 'versions':
+            return <MemoryNoticeReviewDialog inline store={store} target={{ noticeId: current.noticeId }} onClose={closePanel} />
+        }
+      }}
+    </Show>
+  )
+  const Details: Component<{ children: JSX.Element }> = details => (
+    <Show when={!tab || !panel()} fallback={<PanelView />}>
+      <div class={styles.details}>{details.children}</div>
+    </Show>
+  )
+
   return (
     <MemoryViewContext.Provider value={view}>
-      <Dialog
-        title="Memory"
-        headerActions={(
-          <button type="button" class="outline small" onClick={() => setImporting({ repositoryKey: undefined })}>
-            Import Memories…
-          </button>
-        )}
-        huge
-        data-testid="memory-dialog"
-        onClose={() => view.guard.leave(props.onClose)}
-      >
-        <div class={styles.body}>
+      <Frame>
+        <div class={styles.body} data-compact={view.compact() ? '' : undefined}>
           <MemorySwitchCard />
           <ListWithDetails
             list={(
@@ -564,17 +682,17 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                 repositoryRoles={repositoryRolesGroup()}
                 known={store.settings() !== undefined}
                 deleted={store.deleted().length}
-                agentTitle={props.target.agent?.title}
+                agentTitle={destination().agent?.title}
                 page={everywhere() ? USER_LEVEL : page()}
                 onPage={showPage}
-                onNewRole={() => setRoleForm({ role: undefined })}
+                onNewRole={() => openPanel({ kind: 'role', role: undefined })}
                 tidy={tidyRow()}
                 block={view.block()}
                 compact={view.compact()}
               />
             )}
           >
-            <div class={styles.details}>
+            <Details>
               <div class={styles.heading}>
                 <div class={isViewingRepositoryRole() ? styles.repoHeadingText : styles.headingText}>
                   <h3 class={styles.headingName}>{heading().name}</h3>
@@ -600,8 +718,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                         const folder = activeFolder()
                         if (!file || !folder)
                           return
-                        props.onClose()
-                        memoryShell()?.openFile?.(folder.workerId, file.path, folder.directory)
+                        openElsewhere(() => memoryShell()?.openFile?.(folder.workerId, file.path, folder.directory))
                       }}
                     >
                       Open File
@@ -619,7 +736,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                           {repo => <DisabledReasonMenuItem reason={incorporateBlock()} onClick={() => incorporate(repo())}>Incorporate into AGENTS.md…</DisabledReasonMenuItem>}
                         </Show>
                         <Show when={view.compact() && role()}>
-                          {present => <DisabledReasonMenuItem reason={view.block()} onClick={() => setRoleForm({ role: present() })}>Edit Role…</DisabledReasonMenuItem>}
+                          {present => <DisabledReasonMenuItem reason={view.block()} onClick={() => openPanel({ kind: 'role', role: present() })}>Edit Role…</DisabledReasonMenuItem>}
                         </Show>
                         <Show when={repository()}>
                           {repo => (
@@ -639,7 +756,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                           )}
                         </Show>
                         <Show when={repository()}>
-                          {repo => <button type="button" role="menuitem" onClick={() => setImporting({ repositoryKey: repo() })}>Import…</button>}
+                          {repo => <button type="button" role="menuitem" onClick={() => openPanel({ kind: 'import', repositoryKey: repo() })}>Import…</button>}
                         </Show>
                         <button type="button" role="menuitem" onClick={() => void exportLevel(false)}>Export…</button>
                         <button type="button" role="menuitem" onClick={() => void exportLevel(true)}>Export All…</button>
@@ -662,7 +779,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                       <Show when={!view.compact() && role()}>
                         {present => (
                           <Tooltip text={view.block()}>
-                            <button type="button" class="outline" disabled={Boolean(view.block())} onClick={() => setRoleForm({ role: present() })}>Edit Role…</button>
+                            <button type="button" class="outline" disabled={Boolean(view.block())} onClick={() => openPanel({ kind: 'role', role: present() })}>Edit Role…</button>
                           </Tooltip>
                         )}
                       </Show>
@@ -762,7 +879,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                   </Show>
                 )}
               </Show>
-              <Show when={page() === 'agent' && !everywhere() && props.target.agent}>
+              <Show when={page() === 'agent' && !everywhere() && destination().agent}>
                 {agent => <AgentMemory agent={agent()} matches={matches} />}
               </Show>
               <Show when={page() === 'deleted' && !everywhere()}>
@@ -774,7 +891,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                 </Show>
               </Show>
               <Show when={(level() && !isViewingRepositoryRole()) || everywhere()}>
-                <MemoryEntries entries={shown()} showLevel={everywhere()} focusOn={focusOn()} />
+                <MemoryEntries entries={shown()} showLevel={everywhere()} />
                 <Show when={entriesOfPage().length === 0 && words().length === 0 && !isUnread() && view.editing() !== NEW_ENTRY}>
                   <div class={styles.empty}>
                     <strong>No entries yet</strong>
@@ -798,18 +915,10 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                   </NoticeBox>
                 )}
               </Show>
-            </div>
+            </Details>
           </ListWithDetails>
         </div>
-        <Show when={roleForm()}>
-          {form => (
-            <RoleDialog
-              role={form().role}
-              onSaved={roleId => showPage(`role:${roleId}`)}
-              onClose={() => setRoleForm(undefined)}
-            />
-          )}
-        </Show>
+        <Show when={!tab}><PanelView /></Show>
         <Show when={deletingRole() !== undefined && store.roles().find(({ roleId }) => roleId === deletingRole())}>
           {present => (
             <DeleteRoleDialog
@@ -821,11 +930,9 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
         <Show when={linking()}>
           {key => <SameRepositoryDialog repositoryKey={key()} onClose={() => setLinking(undefined)} />}
         </Show>
-        <Show when={importing()}>
-          {from => <ImportMemoriesDialog store={store} repositoryKey={from().repositoryKey} onClose={() => setImporting(undefined)} />}
-        </Show>
-        <DiscardDialog guard={view.guard} what="Text" />
-      </Dialog>
+      </Frame>
     </MemoryViewContext.Provider>
   )
 }
+
+export const MemoryDialog: Component<MemoryDialogProps> = props => <MemoryContent {...props} />
