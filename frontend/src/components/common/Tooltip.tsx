@@ -116,12 +116,23 @@ function isElementFocused(el: Element | undefined): boolean {
   return Boolean(el && active && (active === el || el.contains(active)))
 }
 
+// Mouse entry reaches ancestors first. Focus bubbles in the opposite order.
+// Keep each request until it ends so both event orders pick the deepest
+// eligible trigger, including links with a delegated tooltip.
+const tooltipRequests = new Map<Element, () => boolean>()
+const hoverTriggers = new WeakMap<Element, () => void>()
+
 /** Shared show/hide timer controller for Tooltip and createAnchoredTooltip. */
 function createTooltipTimers() {
+  let trigger: Element | undefined
   let showTimer: ReturnType<typeof setTimeout> | undefined
   let hideTimer: ReturnType<typeof setTimeout> | undefined
 
   const clear = () => {
+    if (trigger) {
+      tooltipRequests.delete(trigger)
+      trigger = undefined
+    }
     clearTimeout(showTimer)
     clearTimeout(hideTimer)
     showTimer = undefined
@@ -131,10 +142,18 @@ function createTooltipTimers() {
   return {
     clear,
     hasShowTimer: () => showTimer !== undefined,
-    scheduleShow: (fn: () => void) => {
+    scheduleShow: (target: Element, eligible: () => boolean, fn: () => void) => {
       clear()
+      trigger = target
+      tooltipRequests.set(target, eligible)
       showTimer = setTimeout(() => {
         showTimer = undefined
+        if (!eligible())
+          return
+        for (const [other, canShow] of tooltipRequests) {
+          if (other !== target && target.contains(other) && canShow())
+            return
+        }
         fn()
       }, SHOW_DELAY_MS)
     },
@@ -614,6 +633,17 @@ export function Tooltip(props: TooltipProps) {
     return node as TooltipTarget
   }
 
+  /** Dismiss this tooltip immediately. */
+  const dismiss = () => {
+    timers.clear()
+    if (activeHide === dismiss) {
+      activeHide = undefined
+      // oxlint-disable-next-line no-use-before-define -- mutual recursion between dismiss and onPointerMove
+      document.removeEventListener('pointermove', onPointerMove)
+      setVisible(false)
+    }
+  }
+
   /**
    * Follow the target's disabled state for as long as this tooltip lives.
    *
@@ -635,6 +665,7 @@ export function Tooltip(props: TooltipProps) {
     // a busy chat screen holds hundreds and a virtualized list allocates and
     // disconnects one for each recycled row on the scroll path.
     if (!target || !hasTooltipContent()) {
+      dismiss()
       setDescribedAsDisabled(false)
       setTargetRefusesPointer(false)
       return
@@ -664,16 +695,6 @@ export function Tooltip(props: TooltipProps) {
   })
 
   const getTriggerRect = () => targetEl()?.getBoundingClientRect()
-
-  /** Dismiss this tooltip immediately. */
-  const dismiss = () => {
-    timers.clear()
-    if (activeHide === dismiss)
-      activeHide = undefined
-    // oxlint-disable-next-line no-use-before-define -- mutual recursion between dismiss and onPointerMove
-    document.removeEventListener('pointermove', onPointerMove)
-    setVisible(false)
-  }
 
   /**
    * Global pointermove handler active while the tooltip is visible.
@@ -705,11 +726,9 @@ export function Tooltip(props: TooltipProps) {
     if (!target || !rect)
       return
 
-    if (props.showWhen === 'clipped' && !isTargetClipped(target))
-      return
-
     // Dismiss any other visible tooltip first.
-    activeHide?.()
+    if (activeHide !== dismiss)
+      activeHide?.()
     activeHide = dismiss
 
     setPos(unclampedTooltipPos(rect, placement()))
@@ -763,9 +782,11 @@ export function Tooltip(props: TooltipProps) {
   })
 
   const show = () => {
-    if (!hasTooltipContent())
+    const target = targetEl()
+    if (!target || !hasTooltipContent())
       return
-    timers.scheduleShow(present)
+    const eligible = () => props.showWhen !== 'clipped' || isTargetClipped(target)
+    timers.scheduleShow(target, eligible, present)
   }
 
   const hide = () => {
@@ -833,6 +854,24 @@ export function Tooltip(props: TooltipProps) {
     const handleShow = wrapInOwner(showUnlessMenuOwnsPress)
     const handleFocusIn = wrapInOwner(showOnFocus)
     const handleHide = wrapInOwner(hide)
+    const handleLeave = (event: Event) => {
+      handleHide()
+      // Returning to the enclosing row does not fire another mouseenter on it.
+      if (!(event instanceof MouseEvent))
+        return
+      const next = event.relatedTarget
+      if (!(next instanceof Node))
+        return
+      for (let el = target.parentElement; el; el = el.parentElement) {
+        if (el.contains(next))
+          hoverTriggers.get(el)?.()
+      }
+    }
+    const resumeHover = () => {
+      if (!visible() && !timers.hasShowTimer())
+        handleShow()
+    }
+    hoverTriggers.set(target, resumeHover)
     // Clicking (or activating via Space/Enter) means that the user takes an
     // action — dismiss immediately so the tooltip doesn't linger over a
     // menu or state change. `click` fires for both mouse and keyboard.
@@ -840,16 +879,17 @@ export function Tooltip(props: TooltipProps) {
 
     for (const el of listenEls) {
       el.addEventListener('mouseenter', handleShow)
-      el.addEventListener('mouseleave', handleHide)
+      el.addEventListener('mouseleave', handleLeave)
       el.addEventListener('focusin', handleFocusIn)
       el.addEventListener('focusout', handleHide)
       el.addEventListener('click', handleDismiss)
     }
 
     onCleanup(() => {
+      hoverTriggers.delete(target)
       for (const el of listenEls) {
         el.removeEventListener('mouseenter', handleShow)
-        el.removeEventListener('mouseleave', handleHide)
+        el.removeEventListener('mouseleave', handleLeave)
         el.removeEventListener('focusin', handleFocusIn)
         el.removeEventListener('focusout', handleHide)
         el.removeEventListener('click', handleDismiss)
@@ -1191,7 +1231,8 @@ export function createAnchoredTooltip(options?: AnchoredTooltipOptions): Anchore
       schedulePositionClamp(() => tooltipEl, target.getBoundingClientRect(), 'above', setPos)
     }
     else if (!timers.hasShowTimer()) {
-      timers.scheduleShow(present)
+      const eligible = () => Boolean(displayText())
+      timers.scheduleShow(target, eligible, present)
     }
   })
 

@@ -2715,6 +2715,7 @@ describe('DirectoryTree child groups', () => {
      * the node of `src` ends below that, and so does the row of `main.ts`.
      */
     function layOut() {
+      Object.defineProperty(scrollContainer(), 'clientHeight', { value: 100 })
       return mockLayout((el) => {
         if (el === scrollContainer())
           return { top: 0, bottom: 100 }
@@ -2742,26 +2743,32 @@ describe('DirectoryTree child groups', () => {
         // The open has not ended, so the children are not at their full height.
         expect(scrollContainer().scrollTop).toBe(0)
 
-        // 100px of the node overflow, and the clamp keeps its 20px row in
-        // view: 80 - 0 - 20.
-        await waitFor(() => expect(scrollContainer().scrollTop).toBe(60))
+        // The children overflow by 100px. Scrolling 80px puts the parent at the top.
+        await waitFor(() => expect(scrollContainer().scrollTop).toBe(80))
       }
       finally {
         layout.mockRestore()
       }
     })
 
-    it('scrolls an opened directory into view at once under reduced motion', async () => {
+    it.each(['click', 'ArrowRight'])('reveals children after %s under reduced motion', async (input) => {
       reducedMotion.on = true
       mockTree()
       renderTree({ rootPath: root })
       await waitFor(() => expect(rowFor('src')).toBeTruthy())
       const layout = layOut()
       try {
-        fireEvent.click(rowFor('src')!)
+        const row = rowFor('src')!
+        if (input === 'click') {
+          fireEvent.click(row)
+        }
+        else {
+          row.focus()
+          fireEvent.keyDown(row, { key: input })
+        }
 
         // Microtasks only: no timer runs, and no `transitionend` fires.
-        await settleUntil(() => scrollContainer().scrollTop === 60)
+        await settleUntil(() => scrollContainer().scrollTop === 80)
       }
       finally {
         layout.mockRestore()
@@ -2807,7 +2814,7 @@ describe('DirectoryTree child groups', () => {
 
         fireEvent.transitionEnd(groupOf(rowFor('src')!))
 
-        expect(scrollContainer().scrollTop).toBe(60)
+        expect(scrollContainer().scrollTop).toBe(80)
       }
       finally {
         layout.mockRestore()

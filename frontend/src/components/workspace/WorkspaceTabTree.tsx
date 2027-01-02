@@ -83,7 +83,7 @@ import {
 import { WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
 import { FolderContextMenu } from './FolderContextMenu'
 import { CheckoutBranchMenu, DirectoryMenu, folderMenuActionsFor, newTabHere, NewTabHereButton, offlineReason, pinExplanation, retryPins, unpinLocation, usePlaceActions } from './placeMenus'
-import { revealWorkspaceRow } from './revealWorkspaceRow'
+import { revealExpandedRows, revealWorkspaceRow } from './revealWorkspaceRow'
 import { isReorderArrow } from './workspaceGroups'
 import { LEVEL_VAR } from './workspaceIndent'
 import { locationSortOrder } from './workspaceListState'
@@ -521,7 +521,6 @@ interface RowSelectionContextValue {
   tapController: TabTapController
   isCollapsed: (key: string) => boolean
   toggleCollapsed: (key: string) => void
-  setCollapsedMany: (keys: readonly string[], collapsed: boolean) => void
   isWorkerStreamOnline: (workerId: string) => boolean
   liveTab: (key: string) => Tab | undefined
   liveTabs: (tabs: readonly Tab[]) => Tab[]
@@ -589,7 +588,7 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
       containsCurrent={sel.currentAncestor() === `tab:${tabKey(props.tab)}`}
       onClick={() => sel.onTabClick(props.tab.type, props.tab.id)}
       onToggleChildren={props.childNodes.length > 0
-        ? () => sel.setCollapsedMany([`tab:${tabKey(props.tab)}`], !sel.isCollapsed(`tab:${tabKey(props.tab)}`))
+        ? () => sel.toggleCollapsed(`tab:${tabKey(props.tab)}`)
         : undefined}
       childrenOpen={!sel.isCollapsed(`tab:${tabKey(props.tab)}`)}
       hiddenChildNotification={sel.isCollapsed(`tab:${tabKey(props.tab)}`) && anyTabHasNotification(sel.liveTabs(flattenTabNodes(props.childNodes)))}
@@ -1142,7 +1141,6 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   }))
 
   const isCollapsed = (key: string) => isWorkspaceTreeRowCollapsed(props.workspaceId, key)
-  const toggleCollapsed = (key: string) => toggleWorkspaceTreeRowCollapsed(props.workspaceId, key)
   const setCollapsedMany = (keys: readonly string[], value: boolean) =>
     setWorkspaceTreeRowsCollapsed(props.workspaceId, keys, value)
 
@@ -1190,6 +1188,17 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     }
     return keys
   })
+  // A place contains all the tabs up to the next place. A tab contains
+  // only the following rows deeper than itself.
+  function subtreeEnd(keys: readonly string[], index: number, depth: number): number {
+    while (index + 1 < keys.length) {
+      const next = keys[index + 1]!
+      if (!next.startsWith('tab:') || (displayLocations().get(next.slice(4))?.depth ?? 0) <= depth)
+        break
+      index++
+    }
+    return index
+  }
   const boundary = createMemo(() => {
     if (drag?.sourceWorkspaceId?.() !== props.workspaceId)
       return
@@ -1203,14 +1212,8 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     if (index < 0)
       return
     const depth = tab ? displayLocations().get(intent.anchor)?.depth ?? 0 : 0
-    if (intent.after && !isCollapsed(start)) {
-      while (index + 1 < keys.length) {
-        const next = keys[index + 1]!
-        if (!next.startsWith('tab:') || (tab && (displayLocations().get(next.slice(4))?.depth ?? 0) <= depth))
-          break
-        index++
-      }
-    }
+    if (intent.after && !isCollapsed(start))
+      index = subtreeEnd(keys, index, tab ? depth : -1)
     return { key: keys[index]!, depth, edge: intent.after ? 'after' as const : 'before' as const }
   }, undefined, {
     equals: (a, b) => a === b || (!!a && !!b && a.key === b.key && a.depth === b.depth && a.edge === b.edge),
@@ -1221,6 +1224,25 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   // Place keys can contain NUL, which cannot appear in a CSS selector.
   const groupRow = (key: string) => Array.from(treeElement?.querySelectorAll<HTMLElement>('[data-place]') ?? [])
     .find(el => el.dataset.place === key)
+  function toggleCollapsed(key: string) {
+    toggleWorkspaceTreeRowCollapsed(props.workspaceId, key)
+    if (isCollapsed(key))
+      return
+    const tab = key.startsWith('tab:')
+    const row = tab ? tabRow(key.slice(4)) : groupRow(key)
+    const lastChild = () => {
+      const keys = visibleKeys()
+      const index = keys.indexOf(key)
+      if (index < 0 || isCollapsed(key))
+        return
+      const depth = tab ? displayLocations().get(key.slice(4))?.depth ?? 0 : -1
+      const end = subtreeEnd(keys, index, depth)
+      // A last child outside the row window cannot fit. The tree bottom
+      // then scrolls the parent to the top, where the same limit applies.
+      return end > index ? tabRow(keys[end]!.slice(4)) ?? treeElement : undefined
+    }
+    revealExpandedRows(props.scroller?.(), row ?? undefined, lastChild)
+  }
   const [focusKey, setFocusKey] = createSignal<string>()
   function focusTab(key: string) {
     setFocusKey(`tab:${key}`)
@@ -1276,7 +1298,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     const collapseKey = place ?? `tab:${key}`
     const right = event.key === 'ArrowRight'
     if (children?.length && isCollapsed(collapseKey) === right) {
-      setCollapsedMany([collapseKey], !right)
+      toggleCollapsed(collapseKey)
     }
     else if (right && children?.[0]) {
       focusTab(tabKey(children[0].tab))
@@ -1377,7 +1399,6 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     tapController,
     isCollapsed,
     toggleCollapsed,
-    setCollapsedMany,
     isWorkerStreamOnline: workerId => props.isWorkerStreamOnline(workerId),
     liveTab: key => tabByKey().get(key),
     liveTabs: tabs => tabs

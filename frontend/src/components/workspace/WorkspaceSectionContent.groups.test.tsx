@@ -4,10 +4,12 @@ import type { WorkspaceSectionContentProps } from './WorkspaceSectionContent'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { stubRect } from '~/test-support/clipStub'
+import { createManualFrames } from '~/test-support/manualFrames'
 import { pointerEvent } from '~/test-support/pointer'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
@@ -112,6 +114,35 @@ beforeEach(async () => {
 })
 
 describe('the groups of the workspaces', () => {
+  it('fits a repository group below its header and cancels the scroll on user input', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const scroller = document.createElement('div')
+    stubRect(scroller, { top: 0, bottom: 100 })
+    Object.defineProperty(scroller, 'clientHeight', { value: 100 })
+    document.body.append(scroller)
+    onTestFinished(() => scroller.remove())
+    scroller.style.scrollPaddingTop = '10px'
+    open({ a: APP, b: APP }, { scroller: () => scroller })
+    stubRect(header(APP), { top: 70, bottom: 98 })
+    const reopen = () => {
+      fireEvent.click(toggle(APP))
+      fireEvent.keyDown(toggle(APP), { key: 'ArrowRight' })
+      stubRect(screen.getByTestId('workspace-children-b'), { bottom: 200 })
+    }
+    reopen()
+    fireEvent.wheel(scroller)
+    frames.runFrames()
+    expect(scroller.scrollTop).toBe(0)
+    reopen()
+    frames.runFrames()
+    expect(scroller.scrollTop).toBe(60)
+  })
+
   it('follow the pinned group and its divider without repeating pinned workspaces', () => {
     open({ pin: APP, w: WEB, a: APP, s: 'several', n: 'none', b: APP, u: 'unknown' }, { pinned: ['pin'] })
     expect(list()).toEqual(['pin', '[app 2]', 'a', 'b', '[web 1]', 'w', '[Several repositories 1]', 's', '[No repository 1]', 'n', '[Repository not known 1]', 'u'])

@@ -17,6 +17,77 @@ describe('tooltip', () => {
     vi.restoreAllMocks()
   })
 
+  it('opens only the inner tooltip and restores the outer one when the pointer returns', () => {
+    const outer = vi.fn(() => 'Notification')
+    render(() => (
+      <Tooltip contentFactory={outer}>
+        <div data-testid="row">
+          <Tooltip text="Timestamp"><span>1m</span></Tooltip>
+        </div>
+      </Tooltip>
+    ))
+    const row = screen.getByTestId('row')
+    const time = screen.getByText('1m')
+    fireEvent.mouseEnter(row)
+    vi.advanceTimersByTime(SHOW_DELAY_MS - 1)
+    fireEvent.mouseEnter(time)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(outer).not.toHaveBeenCalled()
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Timestamp')
+    fireEvent.mouseLeave(time, { relatedTarget: row })
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Notification')
+  })
+
+  it('keeps the enclosing tooltip when a nested label fits or has no content', () => {
+    render(() => (
+      <Tooltip text="Enclosing">
+        <div data-testid="row">
+          <Tooltip showWhen="clipped" text="Label"><span>Fits</span></Tooltip>
+          <Tooltip text=""><span>Empty</span></Tooltip>
+        </div>
+      </Tooltip>
+    ))
+    const row = screen.getByTestId('row')
+    fireEvent.mouseEnter(row)
+    fireEvent.mouseEnter(screen.getByText('Fits'))
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    const outer = screen.getByRole('tooltip', { hidden: true })
+    expect(outer).toHaveTextContent('Enclosing')
+    const empty = screen.getByText('Empty')
+    fireEvent.mouseLeave(screen.getByText('Fits'), { relatedTarget: empty })
+    fireEvent.mouseEnter(empty)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(screen.getByRole('tooltip', { hidden: true })).toBe(outer)
+  })
+
+  it('releases the trigger when a visible tooltip loses its text', () => {
+    const [text, setText] = createSignal('Original')
+    render(() => <Tooltip text={text()}><span>Target</span></Tooltip>)
+    const target = screen.getByText('Target')
+    fireEvent.mouseEnter(target)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(target).toHaveAttribute('aria-describedby')
+    setText('')
+    expect(target).not.toHaveAttribute('aria-describedby')
+    setText('Updated')
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+    fireEvent.mouseEnter(target)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Updated')
+  })
+
+  it('gives a focused child priority over its enclosing tooltip', () => {
+    render(() => (
+      <Tooltip text="Row">
+        <div><Tooltip text="Child"><button type="button">Open</button></Tooltip></div>
+      </Tooltip>
+    ))
+    screen.getByRole('button').focus()
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Child')
+  })
+
   it('applies aria-describedby while visible', () => {
     render(() => (
       <Tooltip text="Tooltip text">
@@ -1126,6 +1197,22 @@ describe('createAnchoredTooltip', () => {
       anchor.remove()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('gives a delegated link priority over the row even when pointerover precedes mouseenter', () => {
+    const { tip } = mountTooltip()
+    const outer = vi.fn(() => 'Row')
+    render(() => (
+      <Tooltip contentFactory={outer}>
+        <div data-testid="row"><span>Link</span></div>
+      </Tooltip>
+    ))
+    const link = screen.getByText('Link')
+    tip.show(link, '/repo/example')
+    fireEvent.mouseEnter(screen.getByTestId('row'))
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(outer).not.toHaveBeenCalled()
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('/repo/example')
   })
 
   it('opens after SHOW_DELAY_MS, preserves pre-existing aria-describedby tokens, and restores them on hide and unmount', () => {

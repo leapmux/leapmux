@@ -53,6 +53,7 @@ import {
   openWorkspace,
   selectScratchFolder,
   sendMessage,
+  sidebarLeafIds,
   sidebarSectionHeader,
   userBubbles,
   visibleLauncher,
@@ -563,6 +564,45 @@ test('reopens the closed tab of a run without starting its program, and continue
   expect(continued.runId).toBe(ended.runId)
   expect(continued.agentId).toBe(reopenedId)
   expect(continued.userWrote).toBe(true)
+})
+
+test('puts the newest run first and marks a check blocked by a continued run', async ({ page, leapmuxServer, modelScript }) => {
+  const repo = realpathSync(createGitRepo(createTestDirectory('auto-order-'), 'repo'))
+  const gate = 'hold-continued-run'
+  await modelScript.rule(
+    { name: 'continued-run', priority: 'high', when: { body: 'KEEP_RUNNING' }, respond: { text: 'Done.', gate } },
+    { name: 'initial-run', when: { body: 'CHECK_ORDER' }, respond: { text: 'Checked.' } },
+  )
+  const { automationId, response } = await saveAutomationViaAPI(leapmuxServer, {
+    name: 'Check order',
+    launch: { agentProvider: AgentProvider.CLAUDE_CODE, workingDir: repo, permissionPreset: PermissionPresetKind.BYPASS },
+    instruction: modelScript.prompt('CHECK_ORDER'),
+    events: [{ title: 'Look', kind: { case: 'check', value: { command: 'exit 0', intervalSeconds: 60 } } }],
+    runLimitMs: 1800000n,
+  })
+  const workspaceId = response.automation!.workspaceId
+  await changeAutomationStateViaAPI(leapmuxServer, automationId, AutomationChangeKind.PAUSE)
+  await openAppAs(page, leapmuxServer.adminToken)
+  const first = (await runAutomationViaAPI(leapmuxServer, automationId)).run!
+  await expect.poll(async () => (await listAutomationRunsViaAPI(leapmuxServer, automationId)).runs[0]?.status).toBe(AutomationRunStatus.FINISHED)
+  const second = (await runAutomationViaAPI(leapmuxServer, automationId, 'KEEP_RUNNING')).run!
+  try {
+    await modelScript.waitForGate(gate)
+    await openWorkspace(page, workspaceId)
+    await expect.poll(() => sidebarLeafIds(page, workspaceId)).toEqual([second.agentId, first.agentId])
+
+    // Resume makes the check due immediately. A user message keeps the shared folder busy.
+    await runAutomationViaAPI(leapmuxServer, automationId, modelScript.prompt('Continue this run.'))
+    await changeAutomationStateViaAPI(leapmuxServer, automationId, AutomationChangeKind.RESUME)
+    const badge = workspaceRow(page, workspaceId).getByTestId('workspace-automation-state')
+    await expect(badge).toHaveText('Blocked')
+    await expect(badge).toContainClass('badge compact')
+    await expect(badge).toHaveAttribute('data-variant', 'warning')
+  }
+  finally {
+    await stopAutomationRunViaAPI(leapmuxServer, second.runId)
+    await modelScript.releaseGateIfHeld(gate)
+  }
 })
 
 test('runs with text as data and delivers a second text to the working run as a user message, and cleans up old runs while keeping pinned runs', async ({ page, leapmuxServer, modelScript }) => {

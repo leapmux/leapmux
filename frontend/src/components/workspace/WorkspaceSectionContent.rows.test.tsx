@@ -8,7 +8,7 @@ import type { AutomationInit } from '~/test-support/automations'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal, splitProps } from 'solid-js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AutomationNews, AutomationPauseReason, AutomationRunStatus } from '~/generated/proto/leapmux/v1/automation_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -22,7 +22,7 @@ import { deferred } from '~/test-support/async'
 import { automationSpec } from '~/test-support/automationForm'
 import { agent, at, automation, blockingRun, checkState, forgetAutomations, known, sendAutomations, timeState, waitingRun } from '~/test-support/automations'
 import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
-import { hoverForTooltip } from '~/test-support/clipStub'
+import { hoverForTooltip, stubRect } from '~/test-support/clipStub'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
@@ -54,7 +54,7 @@ vi.mock('~/api/workerRpc', async importOriginal => ({
 
 function noop() {}
 
-type SectionOptions = Partial<Pick<WorkspaceSectionContentProps, 'onSelect' | 'onSetPinned' | 'checkoutTabActions' | 'branchActions' | 'getTabsForWorkspace' | 'repoGitStore' | 'startActions' | 'isArchived' | 'isWorkerKnownOnline' | 'titleOf' | 'activeWorkspaceId' | 'reviewDebt' | 'reviewDebtActions' | 'onRename' | 'onTabClick' | 'workspaces' | 'automationOf' | 'renameBlockedReason' | 'onArchive' | 'onDelete' | 'sectionName' | 'tabItemOps'>> & {
+type SectionOptions = Partial<Pick<WorkspaceSectionContentProps, 'scroller' | 'onSelect' | 'onSetPinned' | 'checkoutTabActions' | 'branchActions' | 'getTabsForWorkspace' | 'repoGitStore' | 'startActions' | 'isArchived' | 'isWorkerKnownOnline' | 'titleOf' | 'activeWorkspaceId' | 'reviewDebt' | 'reviewDebtActions' | 'onRename' | 'onTabClick' | 'workspaces' | 'automationOf' | 'renameBlockedReason' | 'onArchive' | 'onDelete' | 'sectionName' | 'tabItemOps'>> & {
   workspaceIds?: readonly string[]
   /** The workspaces that the user pinned. */
   pinned?: readonly string[]
@@ -436,6 +436,9 @@ describe('the title of a workspace', () => {
 
   it('shows the tabs in the place of a title that nobody can give', () => {
     vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     const [tabs, setTabs] = createSignal([folderTab('a', '/notes'), folderTab('b', '/other')])
     const workspaces = [titledWorkspace('ws-1', undefined, { createdAt: timestampFromDate(new Date('2026-12-20T12:00:00Z')) })]
     renderSection({ workspaces, titleOf: () => ({ kind: 'unavailable' }), getTabsForWorkspace: tabs })
@@ -466,6 +469,22 @@ describe('the keys and the rename of a workspace', () => {
     expect(chevron()).toBeInTheDocument()
     setChildren([])
     expect(dot()).toBeInTheDocument()
+  })
+
+  it.each(['click', 'ArrowRight', ' '])('reveals the children that fit after expansion by %s', (input) => {
+    const scroller = document.createElement('div')
+    renderSection({ getTabsForWorkspace: tabs, scroller: () => scroller })
+    const row = screen.getByTestId('workspace-item-ws-1')
+    const children = screen.getByTestId('workspace-children-ws-1')
+    Object.defineProperty(scroller, 'clientHeight', { value: 100 })
+    stubRect(scroller, { top: 10, bottom: 110, height: 100 })
+    stubRect(row, { top: 80, bottom: 108 })
+    stubRect(children.firstElementChild!, { top: 108, bottom: 164 })
+    if (input === 'click')
+      fireEvent.click(chevron())
+    else
+      fireEvent.keyDown(label(), { key: input })
+    expect(scroller.scrollTop).toBe(54)
   })
 
   it('opens the row with ArrowRight, goes to its tabs with the next one, and closes it with ArrowLeft', () => {
@@ -630,6 +649,8 @@ describe('the row of an Automation', () => {
     expect(row().querySelector('[data-tab-count]')).toBeNull()
     send({ runAlerts: [blockingRun(NOW.toISOString())], pauseReason: AutomationPauseReason.USER })
     expect(state()).toHaveTextContent('Blocked')
+    expect(state()).toHaveClass('badge', 'compact')
+    expect(state()).toHaveAttribute('data-variant', 'warning')
     send({ pauseReason: AutomationPauseReason.USER, events: [monday] })
     expect(state()).toHaveTextContent('Paused')
     send({ events: [monday] })

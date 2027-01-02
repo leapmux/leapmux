@@ -62,6 +62,7 @@ import {
 } from './directoryTreeState'
 import { HighlightedFileText } from './FilesSearchInput'
 import { getGitFileIconClass, RowLabelWithStats, ViewedBadge, ViewedIcon } from './gitStatusUtils'
+import { scrollExpandedRows } from './scrollExpandedRows'
 import { CHILDREN_TRANSITION_MS } from './sharedTree.css'
 import { menuTrigger, sidebarActionsSticky } from './sidebarActions.css'
 
@@ -283,13 +284,19 @@ interface TreeContextValue {
   /** Record the row the browser just focused, so the tab stop follows it. */
   noteRowFocus: (path: string) => void
   /** Register a row's element, or forget it with `undefined`. */
-  registerRow: (path: string, el: HTMLElement | undefined) => void
+  registerRow: (path: string, row: RegisteredRow | undefined) => void
   /** O(1) selector checking whether `path` has a pending reveal cue awaiting mount/settle. */
   isPendingRevealCuePath: (path: string) => boolean
   /** O(1) selector checking whether `path` is currently displaying the reveal visual cue. */
   isActiveRevealCuePath: (path: string) => boolean
   /** Consume the pending reveal cue for a mounted, settled row element. */
   consumeRevealCue: (path: string, el: HTMLElement) => void
+}
+
+interface RegisteredRow {
+  el: HTMLElement
+  /** Right Arrow opens a directory without selecting it. */
+  expand?: () => void
 }
 
 /** One row of {@link visibleRows}: what the keyboard pattern needs, and no more. */
@@ -522,20 +529,8 @@ const TreeNode: Component<{
 
   const doScroll = () => {
     const container = tree.scrollContainer
-    if (!container || !wrapperRef)
-      return
-    const containerRect = container.getBoundingClientRect()
-    const wrapperRect = wrapperRef.getBoundingClientRect()
-    if (wrapperRect.bottom > containerRect.bottom) {
-      // Scroll so the children are visible, but clamp so the node
-      // row itself (the selected directory) stays visible at the top.
-      const nodeRowHeight = nodeRef
-        ? nodeRef.getBoundingClientRect().height
-        : 0
-      const overflow = wrapperRect.bottom - containerRect.bottom
-      const maxScroll = wrapperRect.top - containerRect.top - nodeRowHeight
-      container.scrollTop += Math.min(overflow, Math.max(0, maxScroll))
-    }
+    if (container && wrapperRef.isConnected && expanded())
+      scrollExpandedRows(container, nodeRef, wrapperRef)
   }
 
   // Set by an open that brings this directory's children into view. The scroll
@@ -594,25 +589,25 @@ const TreeNode: Component<{
   // clears it, which is the user's own "try again".
   const loadError = () => tree.unreadableReason(props.node.path)
 
+  const expand = async () => {
+    if (await doLoad() && nodeRef.isConnected) {
+      tree.setNodeExpanded(props.node.path, true)
+      scrollIntoViewIfNeeded()
+    }
+  }
+
   const toggle = async () => {
     if (!props.node.isDir) {
       tree.onSelect(props.node.path)
       tree.onFileOpen?.(props.node.path)
       return
     }
-    const ok = await doLoad()
-    // A directory that would not list does not expand: expanding it arms the
-    // re-fetch effect against a request that fails every time. Collapsing is
-    // always allowed, so this gates the OPEN direction alone.
-    const willExpand = !expanded() && ok
-
-    // Set expanded state before onSelect so that the scroll-on-select
-    // effect sees the correct state and skips scrolling on collapse.
-    tree.setNodeExpanded(props.node.path, willExpand)
+    // Select after the toggle so the selection effect skips a closed directory.
+    if (expanded())
+      tree.setNodeExpanded(props.node.path, false)
+    else
+      await expand()
     tree.onSelect(props.node.path)
-    if (willExpand) {
-      scrollIntoViewIfNeeded()
-    }
   }
 
   // Auto-expand when the reveal target moves under this node. The target is
@@ -745,7 +740,7 @@ const TreeNode: Component<{
         ref={(el) => {
           nodeRef = el
           setNodeEl(el)
-          tree.registerRow(props.node.path, el)
+          tree.registerRow(props.node.path, { el, expand })
         }}
         class={styles.node}
         classList={{
@@ -1536,12 +1531,12 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     return rows
   })
 
-  const rowEls = new Map<string, HTMLElement>()
-  const registerRow = (path: string, el: HTMLElement | undefined) => {
-    if (el)
-      rowEls.set(path, el)
+  const registeredRows = new Map<string, RegisteredRow>()
+  const registerRow = (path: string, row: RegisteredRow | undefined) => {
+    if (row)
+      registeredRows.set(path, row)
     else
-      rowEls.delete(path)
+      registeredRows.delete(path)
   }
 
   const [focusedPath, setFocusedPath] = createSignal('')
@@ -1558,7 +1553,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     setFocusedPath(path)
     // `isConnected` covers a row replaced between the walk and this call.
     // Focus on a detached element does nothing at all, and says nothing.
-    const el = rowEls.get(path)
+    const el = registeredRows.get(path)?.el
     if (el?.isConnected)
       el.focus()
   }
@@ -1631,7 +1626,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
           break
         e.preventDefault()
         if (!rowIsOpen(row)) {
-          setNodeExpanded(row.path, true)
+          registeredRows.get(row.path)?.expand?.()
           break
         }
         // Open already, so the key means "go inside". The first child is the
@@ -1669,7 +1664,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
         e.preventDefault()
         // The row's OWN click handler, never a copy of it. A click selects and
         // toggles together, and the two input methods must not drift apart.
-        const el = rowEls.get(row.path)
+        const el = registeredRows.get(row.path)?.el
         if (el?.isConnected)
           el.click()
         break
@@ -1688,7 +1683,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     const staticRoot = rootPath()
     if (!el || !el.isConnected)
       return
-    registerRow(staticRoot, el)
+    registerRow(staticRoot, { el })
     onCleanup(() => registerRow(staticRoot, undefined))
   })
 

@@ -8,13 +8,13 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
 import { boxCenter } from './helpers/drag'
-import { settleFrames } from './helpers/frames'
+import { settleFrames, settleTransitions } from './helpers/frames'
 import { withExtraClients } from './helpers/multiClient'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { terminalXterm } from './helpers/terminal'
-import { assistantBubbles, attentionToggle, branchGroupRow, directoryGroupRow, expandWorkspaceRow, expectSidebarBadgeOverlay, loginViaToken, needsAttentionRows, openWorkspace, selectedTabRow, setInitialBrowserPref, sidebarSectionHeader, viewersGroupRow, waitForWorkspaceReady, workspaceChildren, workspaceRow } from './helpers/ui'
+import { assistantBubbles, attentionToggle, branchGroupRow, collapseWorkspaceRow, directoryGroupRow, expandWorkspaceRow, expectSidebarBadgeOverlay, loginViaToken, needsAttentionRows, openWorkspace, selectedTabRow, setInitialBrowserPref, sidebarSectionHeader, viewersGroupRow, waitForWorkspaceReady, workspaceChildren, workspaceRow } from './helpers/ui'
 import { createGitRepo, git } from './helpers/worktree'
 
 test.describe('unified flat places and needs attention section', () => {
@@ -133,7 +133,12 @@ test.describe('unified flat places and needs attention section', () => {
     expect(await x(location) - checkoutLeft).toBe(2 * treeIndentPx)
     const locationBox = (await location.boundingBox())!
     expect(locationBox.width).toBeLessThanOrEqual(24)
-    expect(await x(childRow.getByTestId('sidebar-tab-label')) - checkoutLeft).toBe(2 * treeIndentPx + locationBox.width + 4)
+    // A terminal opened with --parent delegates notifications to that parent.
+    const attention = childRow.getByTestId('tab-attention-mode')
+    await expect(attention).toHaveAttribute('data-attention-mode', 'delegated')
+    const attentionBox = (await attention.boundingBox())!
+    expect(attentionBox.x - checkoutLeft).toBe(2 * treeIndentPx + locationBox.width + 4)
+    expect(await x(childRow.getByTestId('sidebar-tab-label'))).toBe(attentionBox.x + attentionBox.width + 4)
 
     // Give the repository and branch exactly enough space for both strings.
     const label = primaryCheckout.getByTestId('checkout-label')
@@ -325,6 +330,31 @@ test.describe('unified flat places and needs attention section', () => {
       const peerRow = needsAttentionRows(peer).filter({ hasText: 'Deploy shell' })
       await expect(peerRow).toHaveCount(1)
       await expect(peerRow).toContainText('Background WS')
+
+      await page.bringToFront()
+      const details = row.locator('[data-attention-open]')
+      const timestamp = await details.getAttribute('aria-description')
+      expect(timestamp).toBeTruthy()
+      const descriptions = await details.evaluateHandle((el) => {
+        const seen: string[] = []
+        const observer = new MutationObserver((records) => {
+          for (const record of records) {
+            if (record.oldValue)
+              seen.push(record.oldValue)
+          }
+        })
+        observer.observe(el, { attributes: true, attributeFilter: ['aria-describedby'], attributeOldValue: true })
+        return { seen, observer }
+      })
+      await details.locator('svg[class*="lucide-clock"]').hover()
+      await expect(page.getByRole('tooltip')).toHaveText(timestamp!)
+      expect(await descriptions.evaluate(({ seen, observer }) => {
+        observer.disconnect()
+        return seen
+      })).toEqual([])
+      await descriptions.dispose()
+      await row.getByTestId('needs-attention-reason').hover()
+      await expect(page.getByRole('tooltip')).toContainText('Deploy shell')
 
       // CLI `--attention` reports the exited tab too.
       const attentionList = await runCLI(cli, ['tab', 'list', '--attention']) as {
@@ -1117,6 +1147,18 @@ test.describe('unified flat places and needs attention section', () => {
       .locator('[data-testid="sidebar-section-scroll"]:visible')
       .first()
     await expect(scroller).toBeVisible()
+
+    const last = await scroller.locator('[data-testid^="workspace-item-"]:visible').last().getAttribute('data-testid')
+    const lastId = last!.slice('workspace-item-'.length)
+    await collapseWorkspaceRow(page, lastId)
+    await settleTransitions(scroller)
+    await scroller.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+    })
+    await expandWorkspaceRow(page, lastId)
+    await settleTransitions(scroller)
+    await expect(workspaceRow(page, lastId)).toBeInViewport({ ratio: 0.99 })
+    await expect(workspaceChildren(page, lastId).getByTestId('tab-tree-leaf').first()).toBeInViewport({ ratio: 0.99 })
 
     // Reset to top and record every scroll event so any mid-frame bounce is caught.
     await scroller.evaluate((el) => {

@@ -63,7 +63,7 @@ import { createListInUse } from './listInUse'
 import { newTabHere, NewTabHereButton, PlaceActionsContext } from './placeMenus'
 import { revealCurrentTabOnLoad } from './revealCurrentTabOnLoad'
 import { isTabPlacementSettling, revealSidebarTab } from './revealSidebarTab'
-import { revealWorkspaceRow } from './revealWorkspaceRow'
+import { revealExpandedRows, revealWorkspaceRow } from './revealWorkspaceRow'
 import { REVIEW_DEBT_WORKSPACES } from './reviewDebt'
 import { ReviewDebtNotice } from './ReviewDebtNotice'
 import { TitlePlaceholder } from './TitlePlaceholder'
@@ -619,6 +619,12 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         ? 'No tabs'
         : 'Empty'
     })
+    const childrenEnd = () => expanded() ? rowEl()?.nextElementSibling?.firstElementChild : undefined
+    const toggleExpanded = () => {
+      toggleWorkspaceExpanded(id)
+      if (expanded())
+        revealExpandedRows(props.scroller?.(), rowEl(), childrenEnd)
+    }
     const navigate = (e: KeyboardEvent) => {
       if (isReorderArrow(e)) {
         e.preventDefault()
@@ -641,7 +647,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
       }
       else if (e.key === ' ' && expandable()) {
         if (!e.repeat)
-          toggleWorkspaceExpanded(id)
+          toggleExpanded()
       }
       else if (e.shiftKey && e.key === 'F10') {
         rowEl()?.querySelector<HTMLElement>('[data-testid="workspace-row-menu-trigger"]')?.click()
@@ -650,7 +656,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         if (expanded())
           rowEl()?.nextElementSibling?.querySelector<HTMLElement>('[tabindex="0"],button')?.focus()
         else
-          setWorkspacesExpanded([id], true)
+          toggleExpanded()
       }
       else if (isTreeArrow(e) && e.key === 'ArrowLeft' && expanded()) {
         setWorkspacesExpanded([id], false)
@@ -738,7 +744,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               onDblClick={e => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation()
-                toggleWorkspaceExpanded(id)
+                toggleExpanded()
               }}
             >
               <ChevronRight
@@ -878,10 +884,12 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     id={stateId}
                     class={styles.itemHint}
                     classList={{
-                      'badge compact': state().kind === 'next',
-                      [styles.automationWarning]: state().kind === 'waits' || state().kind === 'blocked',
+                      'badge compact': state().kind === 'next' || state().kind === 'blocked',
+                      [styles.automationWarning]: state().kind === 'waits',
                     }}
-                    data-variant={state().kind === 'next' ? 'secondary' : undefined}
+                    data-variant={state().kind === 'blocked'
+                      ? 'warning'
+                      : state().kind === 'next' ? 'secondary' : undefined}
                     data-testid="workspace-automation-state"
                   >
                     {state().text}
@@ -1026,6 +1034,17 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   const renderGroup = (key: WorkspaceGroupKey) => {
     const group = createMemo(() => groups().find(row => row.key === key))
     const open = () => isGroupOpen(key)
+    const groupEnd = () => {
+      const id = group()?.workspaceIds.at(-1)
+      return open() && id ? workspaceRows.get(id)?.()?.nextElementSibling : undefined
+    }
+    const setOpen = (value: boolean) => {
+      if (filtering() || value === open())
+        return
+      setWorkspaceGroupCollapsed(key, !value)
+      if (value)
+        revealExpandedRows(props.scroller?.(), groupHeaders.get(key), groupEnd)
+    }
     const holdsCurrent = () => props.activeWorkspaceId !== null && (group()?.workspaceIds.includes(props.activeWorkspaceId) ?? false)
     onCleanup(() => groupHeaders.delete(key))
     return (
@@ -1041,17 +1060,13 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
           type="button"
           class={styles.repositoryGroupToggle}
           aria-expanded={open()}
-          onClick={() => {
-            // A filter shows the group in any case, so the click could change nothing that the user sees.
-            if (!filtering())
-              setWorkspaceGroupCollapsed(key, open())
-          }}
+          onClick={() => setOpen(!open())}
           onKeyDown={(e) => {
             if (!isTreeArrow(e) || filtering())
               return
             e.preventDefault()
             e.stopPropagation()
-            setWorkspaceGroupCollapsed(key, e.key === 'ArrowLeft')
+            setOpen(e.key === 'ArrowRight')
           }}
         >
           <ChevronRight size={14} class={`${shared.chevron} ${open() ? shared.chevronExpanded : ''}`} />

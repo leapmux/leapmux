@@ -741,19 +741,19 @@ describe('AgentInputQueue', () => {
     expect(handlers.onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 'one' }))
   })
 
-  it('arms Delete as an outline, never as a filled danger button', async () => {
+  it('keeps the danger outline on Delete through confirmation', async () => {
     renderQueue({
       items: [
         item('one'),
       ],
     })
-    await fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    const remove = screen.getByRole('button', { name: 'Delete' })
+    expect(remove).toHaveClass('outline')
+    expect(remove).toHaveAttribute('data-variant', 'danger')
+    await fireEvent.click(remove)
     const armed = screen.getByRole('button', { name: 'Confirm Delete?' })
-    // `data-variant` alone paints a filled danger background. Keeping the
-    // `outline` class is what reduces it to a danger BORDER, so the pair is
-    // the contract, not either half.
+    expect(armed).toHaveClass('outline')
     expect(armed).toHaveAttribute('data-variant', 'danger')
-    expect(armed.classList.contains('outline')).toBe(true)
   })
 
   it('disarms Delete when the button loses focus', async () => {

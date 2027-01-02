@@ -13,6 +13,8 @@ import { PHONE_METRICS, touchSwipe } from './helpers/touch'
 import {
   agentTabs,
   assistantBubbles,
+  chatScrollContainer,
+  chatScrollTop,
   readAttached,
   stableBox,
 } from './helpers/ui'
@@ -35,6 +37,7 @@ const test = base.extend({
       '# Local Guide Heading\n\nGuide body marker.\n',
     )
     writeFileSync(join(dir, 'docs', 'arch.png'), TINY_PNG_BYTES)
+    writeFileSync(join(dir, 'docs', 'report.png'), solidPngBytes(280, 160))
     writeFileSync(join(dir, 'docs', 'icon.svg'), TINY_SVG_SOURCE)
     try {
       await use(dir)
@@ -144,6 +147,46 @@ const longDeck = [
 
 test.describe('carousel touch navigation', () => {
   test.use(PHONE_METRICS)
+
+  test('scrolls over an image without expanding it and opens it on a tap', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    const answer = [
+      '```carousel',
+      '![Report](./docs/report.png)',
+      '<!-- slide -->',
+      'Next slide',
+      '```',
+      '',
+      ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i}.\n`),
+    ].join('\n')
+    await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the illustrated report.', answer })
+    const image = assistantBubbles(page).locator('[data-carousel-block] img')
+    await chatScrollContainer(page).evaluate((el) => {
+      el.scrollTop = 0
+    })
+    await expect(image).toBeInViewport()
+    const viewer = page.getByTestId('image-expand-dialog')
+    const box = await stableBox(image)
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    // Chromium sends a click after a short vertical drag that does not start a scroll.
+    await touchSwipe(page, { from: { x, y }, to: { x, y: y - 12 } })
+    await settleFrames(page)
+    await expect(viewer).toBeHidden()
+
+    const scroll = await chatScrollContainer(page).evaluateHandle(el => ({
+      done: new Promise<void>(resolve => el.addEventListener('scrollend', () => resolve(), { once: true })),
+    }))
+    const before = await chatScrollTop(page)
+    await touchSwipe(page, { from: { x, y }, to: { x, y: y - 100 } })
+    await expect.poll(() => chatScrollTop(page)).toBeGreaterThan(before)
+    await scroll.evaluate(state => state.done)
+    await scroll.dispose()
+    await expect(viewer).toBeHidden()
+    await image.tap()
+    await expect(viewer).toBeVisible()
+    await viewer.getByRole('button', { name: 'Close', exact: true }).tap()
+  })
 
   test('swipes between slides inline and expanded without opening drawers or losing vertical scrolling', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace

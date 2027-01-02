@@ -97,7 +97,7 @@ func TestRunStart_InANewWorktree(t *testing.T) {
 	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, tab.GetCreation().GetAttentionMode())
 	assert.Equal(t, "workspace-of-automation", tab.GetCreation().GetPlacement().GetWorkspaceId())
 	assert.NotNil(t, tab.GetCreation().GetPlacement().GetFirstLeaf())
-	assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_LAST, tab.GetCreation().GetPlacement().GetInsertion())
+	assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, tab.GetCreation().GetPlacement().GetInsertion())
 
 	require.Len(t, f.texts(), 1)
 	assert.True(t, strings.HasPrefix(f.texts()[0], run.AgentID+": "+taskLine+"\n\nFind the cause.\n\n<leapmux-event>\n"), f.texts()[0])

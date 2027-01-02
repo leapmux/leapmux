@@ -337,8 +337,9 @@ export function attachHorizontalSwipe(root: HTMLElement, opts: HorizontalSwipeOp
       if (Math.hypot(dx, dy) < AXIS_LOCK_PX)
         return
       if (Math.abs(dy) >= Math.abs(dx)) {
-        // The finger is going down or up the page. That press is the scroller's,
-        // and letting go here is what leaves its scroll untouched.
+        // Leave scrolling to the browser. A short drag can still produce a
+        // click on the image under the finger, even after we release the gesture.
+        swallowClick = true
         endGesture()
         return
       }
@@ -406,7 +407,7 @@ export function attachHorizontalSwipe(root: HTMLElement, opts: HorizontalSwipeOp
   }
 
   /**
-   * Swallow the click a completed swipe can synthesize.
+   * Swallow the click a vertical drag or a completed swipe can synthesize.
    *
    * Most engines suppress the click after a touch travels this far, but the
    * suppression is a heuristic rather than a rule, and the cost of the one that

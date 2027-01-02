@@ -519,13 +519,13 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
           />
           {/*
             Delete takes a second click, because an icon carries no word to read
-            before the press and the queued input is gone for good. The armed
-            state swaps the bin for a warning sign and turns the outline red,
-            and `confirmTooltip` changes the button's name so a screen reader
-            hears the armed state too.
+            before the press and the queued input is gone for good. The first
+            click swaps the bin for a warning sign and changes the accessible
+            name. The danger outline stays the same.
           */}
           <ConfirmButton
             class={ROW_ACTION_CLASS}
+            data-variant="danger"
             tooltip="Delete"
             confirmTooltip="Confirm Delete?"
             confirmLabel={<Icon icon={TriangleExclamationPoint} size="xs" />}

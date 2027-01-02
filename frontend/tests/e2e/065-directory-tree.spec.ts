@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { expect } from '@playwright/test'
 import { frontendRoot } from '~/test-support/sourceTree'
@@ -120,6 +120,26 @@ test.describe('DirectoryTree', () => {
     // Clipboard should contain the absolute path (ends with /package.json)
     expect(clipboardText).toContain('package.json')
     expect(isAbsolute(clipboardText)).toBe(true)
+  })
+
+  test('keeps the expanded folder at the top of Files when its children overflow', async ({ page, leapmuxServer }) => {
+    const root = createTestDirectory('expand-last-')
+    for (let i = 0; i < 15; i++)
+      mkdirSync(join(root, `folder-${i}`))
+    mkdirSync(join(root, 'last'))
+    for (let i = 0; i < 12; i++)
+      writeFileSync(join(root, 'last', `item-${i}.txt`), '')
+    await showWorkspaceWithAgents(page, leapmuxServer, 'Expand folder', { workingDir: root })
+    const tree = page.getByRole('tree', { name: 'Directory tree' })
+    const row = treeRow(page, 'last', { exact: true })
+    await expect(row).toBeVisible()
+    await tree.evaluate(el => el.parentElement!.style.maxHeight = '150px')
+    await row.click()
+    await expect(treeRow(page, 'item-0.txt')).toBeVisible()
+    await settleTransitions(tree)
+    await expect.poll(() => row.evaluate(el => Math.abs(
+      el.getBoundingClientRect().top - el.closest('[role="tree"]')!.parentElement!.getBoundingClientRect().top,
+    ))).toBeLessThanOrEqual(1)
   })
 
   test('collapsing a directory does not scroll the tree', async ({ page, authenticatedWorkspace }) => {

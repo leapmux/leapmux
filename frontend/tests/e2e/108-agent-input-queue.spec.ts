@@ -220,8 +220,12 @@ test.describe('agent input queue', () => {
       expect(rowIds).toHaveLength(2)
       for (const rowId of rowIds) {
         const row = page.getByTestId(rowId)
-        await row.getByRole('button', { name: 'Delete' }).click()
-        await row.getByRole('button', { name: 'Confirm Delete?' }).click()
+        const remove = row.getByRole('button', { name: 'Delete' })
+        await expect(remove).toHaveAttribute('data-variant', 'danger')
+        await remove.click()
+        const confirm = row.getByRole('button', { name: 'Confirm Delete?' })
+        await expect(confirm).toHaveAttribute('data-variant', 'danger')
+        await confirm.click()
         await expect(row).toHaveCount(0)
       }
       for (const clientPage of [page, secondPage])

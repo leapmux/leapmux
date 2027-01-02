@@ -12,6 +12,17 @@ describe('ConfirmButton', () => {
     vi.useRealTimers()
   })
 
+  it.each([undefined, 'secondary', 'danger'])('keeps the %s variant through both clicks', (variant) => {
+    render(() => <ConfirmButton data-variant={variant} onClick={() => {}}>Apply</ConfirmButton>)
+    const button = screen.getByRole('button')
+    expect(button.getAttribute('data-variant')).toBe(variant ?? null)
+    fireEvent.click(button)
+    expect(button).toHaveAccessibleName('Confirm?')
+    expect(button.getAttribute('data-variant')).toBe(variant ?? null)
+    fireEvent.click(button)
+    expect(button.getAttribute('data-variant')).toBe(variant ?? null)
+  })
+
   it('shows initial children text', () => {
     render(() => (
       <ConfirmButton onClick={() => {}}>

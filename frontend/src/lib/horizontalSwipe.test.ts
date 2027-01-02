@@ -753,6 +753,21 @@ describe('attachHorizontalSwipe', () => {
       expect(clicked).toHaveBeenCalledOnce()
     })
 
+    it('ignores a trailing click from a vertical drag and lets the next tap through', () => {
+      const h = mount()
+      const clicked = vi.fn()
+      h.root.addEventListener('click', clicked)
+      h.row.dispatchEvent(pointerEvent('pointerdown', { x: 200, y: 300, pointerType: 'touch' }))
+      h.row.dispatchEvent(pointerEvent('pointermove', { x: 201, y: 275, pointerType: 'touch' }))
+      h.row.dispatchEvent(pointerEvent('pointercancel', { x: 201, y: 275, pointerType: 'touch' }))
+      h.row.dispatchEvent(pointerClick())
+      expect(clicked).not.toHaveBeenCalled()
+      h.row.dispatchEvent(pointerEvent('pointerdown', { x: 201, y: 275, pointerType: 'touch' }))
+      h.row.dispatchEvent(pointerEvent('pointerup', { x: 201, y: 275, pointerType: 'touch' }))
+      h.row.dispatchEvent(pointerClick())
+      expect(clicked).toHaveBeenCalledOnce()
+    })
+
     it('leaves a plain tap alone', () => {
       const h = mount()
       const clicked = vi.fn()

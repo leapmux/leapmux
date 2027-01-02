@@ -277,7 +277,7 @@ func (e *AutomationEngine) openTabOfRun(ctx context.Context, run *db.AutomationR
 		Creation: &leapmuxv1.TabCreation{
 			TabId: run.AgentID, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL,
 			Placement: &leapmuxv1.TabPlacement{
-				WorkspaceId: row.WorkspaceID, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+				WorkspaceId: row.WorkspaceID, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_FIRST,
 				Destination: &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}},
 			},
 		},

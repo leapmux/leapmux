@@ -6,7 +6,7 @@ import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, onCleanup, Show } from 'solid-js'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentActivityState, AgentProvider, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -25,7 +25,8 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred, settle } from '~/test-support/async'
 import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
-import { hoverForTooltip, unhoverTooltip } from '~/test-support/clipStub'
+import { hoverForTooltip, stubRect, unhoverTooltip } from '~/test-support/clipStub'
+import { createManualFrames } from '~/test-support/manualFrames'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { TestWorkspaceTabTree } from '~/test-support/TestWorkspaceTabTree'
 import { reasonOf } from '~/test-support/tooltipReason'
@@ -866,6 +867,48 @@ describe('WorkspaceTabTree interactions', () => {
       gitToplevel: toplevel,
     } as Tab
   }
+
+  it.each([false, true])('reveals a reopened checkout and child tab with windowing %s', (windowed) => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const root = gitTab('root')
+    const child = { ...root, id: 'child', parentTabId: root.id }
+    const scroller = document.createElement('div')
+    stubRect(scroller, { top: 0, bottom: 100, height: 100 })
+    Object.defineProperty(scroller, 'clientHeight', { value: 100 })
+    renderTree(() => (
+      <TestWorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[root, child]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId={root.workspaceId}
+        scroller={() => scroller}
+        largeSection={windowed}
+      />
+    ))
+    const group = screen.getByTestId('tab-tree-branch-group')
+    const parent = () => screen.getAllByTestId('tab-tree-leaf')[0]!
+    const disclosure = () => within(parent()).getByRole('button', { name: /Child Tabs of/ })
+    fireEvent.click(disclosure())
+    fireEvent.click(group)
+    stubRect(group, { top: 72, bottom: 100 })
+    fireEvent.click(group)
+    stubRect(parent(), { top: 100, bottom: 128 })
+    frames.runFrames()
+    expect(scroller.scrollTop).toBe(28)
+    stubRect(parent(), { top: 72, bottom: 100 })
+    fireEvent.keyDown(parent(), { key: 'ArrowRight' })
+    stubRect(screen.getAllByTestId('tab-tree-leaf')[1]!, { top: 100, bottom: 128 })
+    frames.runFrames()
+    expect(scroller.scrollTop).toBe(56)
+  })
 
   it('distinguishes the current child from its collapsed ancestors and a draft', async () => {
     const root = gitTab('root')

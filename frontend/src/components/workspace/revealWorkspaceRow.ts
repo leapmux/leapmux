@@ -1,4 +1,5 @@
 import { onCleanup, untrack } from 'solid-js'
+import { scrollExpandedRows } from '~/components/tree/scrollExpandedRows'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 
 /** The input that shows that the user now decides the position of the list. */
@@ -29,7 +30,7 @@ export function centerUnlessVisible(scroller: HTMLElement, row: HTMLElement): vo
 const scrollOptions = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const
 
 /** The expansions that still run above `row`, in its tree or in its section, and still move it. */
-export function expansionsAbove(row: HTMLElement): Promise<Animation>[] {
+export function expansionsAbove(row: Element): Promise<Animation>[] {
   const transitions: Promise<Animation>[] = []
   for (let el = row.parentElement; el; el = el.parentElement) {
     for (const animation of el.getAnimations?.() ?? []) {
@@ -38,6 +39,33 @@ export function expansionsAbove(row: HTMLElement): Promise<Animation>[] {
     }
   }
   return transitions
+}
+
+/**
+ * A user opened a row. Wait for the grid to finish expanding before measuring
+ * its last child. A new gesture takes priority over this scroll.
+ */
+export function revealExpandedRows(
+  scroller: HTMLElement | undefined,
+  row: HTMLElement | undefined,
+  last: () => Element | null | undefined,
+): void {
+  if (!scroller || !row)
+    return
+  const controller = new AbortController()
+  for (const event of sidebarTakeoverEvents)
+    scroller.addEventListener(event, () => controller.abort(), { capture: true, passive: true, signal: controller.signal })
+  requestAnimationFrame(async () => {
+    const end = last()
+    if (end && !controller.signal.aborted) {
+      const transitions = expansionsAbove(end)
+      if (transitions.length)
+        await Promise.allSettled(transitions)
+      if (!controller.signal.aborted && row.isConnected && end.isConnected && last() === end)
+        scrollExpandedRows(scroller, row, end)
+    }
+    controller.abort()
+  })
 }
 
 export interface SidebarScrollRevealOptions {
