@@ -3,7 +3,7 @@ title: "等待代理程式、終端機與事件"
 description: "當代理程式回覆、提問或完成工作，終端機命令結束，或工作空間中發生任何事件時，繼續執行指令碼。"
 type: docs
 weight: 3
-source_blob: 8622f0938ff66466b64e8bdd07483af1af3f67f7
+source_blob: 3166896104ddb330e24fae17bc949c17e8e27cb9
 ---
 
 指令碼經常需要等待：等待代理程式的回覆、建置結束，或代理程式的提問。本頁的命令不需要 `sleep` 迴圈就能等待，因為 LeapMux 會在事件發生時通知命令。
@@ -32,7 +32,7 @@ source_blob: 8622f0938ff66466b64e8bdd07483af1af3f67f7
    leapmux agent send "$A" "Run npm test. Which tests fail, and why?" --wait --timeout 10m
    ```
 
-命令會輸出代理程式的最後一則回覆。使用 `--all` 時，會輸出每一則回覆。請務必指定 `--timeout`，否則命令會無限期等待。
+如果傳送訊息時代理程式已在工作，訊息會在佇列中等待，直到執行中的回合結束。命令會輸出代理程式的最後一則回覆。使用 `--all` 時，會輸出每一則回覆。請務必指定 `--timeout`，否則命令會無限期等待。
 
 結束代碼會告訴指令碼發生了什麼情況：
 

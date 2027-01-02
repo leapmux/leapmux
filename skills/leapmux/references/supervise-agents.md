@@ -51,8 +51,9 @@ Put everything that is missing into one message, with the evidence and the repai
 
 > Your report says that the lint passed, but `lint.log` ends with exit code 1 for `src/app.ts:21`. Fix the import order, and run the lint again. Leave the running test alone.
 
-- **The agent works:** send it with `--steer`. Use `--preempt` only to stop a wrong path.
-- **The agent is idle:** send it without a flag. Ask only for the missing part, so that it does not repeat a commit or a push.
+- **The agent works:** send it without an option, and the agent reads it during its turn. Use `--preempt` only to stop a wrong path.
+- **The agent must finish its present work first:** send it with `--queue`. An agent that waits for its own background task counts as working, so `--queue` also waits for the end of that task.
+- **The agent is idle:** send it without an option. Ask only for the missing part, so that it does not repeat a commit or a push.
 - **The delivery is uncertain:** run `leapmux agent request-status "$AGENT" <request-id>`. Do not send the message again.
 - **The same gap remains after two corrections:** stop, and tell the user.
 

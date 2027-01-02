@@ -273,6 +273,8 @@ type sendDeliveryDispatcher struct {
 	// and each preemption, as it does when no turn runs. The queue that it
 	// lists then holds no turn.
 	refusal string
+	// loseEnqueueAnswer queues the message and answers with an error, as a lost connection does.
+	loseEnqueueAnswer bool
 }
 
 func (d *sendDeliveryDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -291,6 +293,10 @@ func (d *sendDeliveryDispatcher) DispatchWith(_ context.Context, _ channel.Calle
 		d.mu.Lock()
 		d.inputID = input.GetInputId()
 		d.mu.Unlock()
+		if d.loseEnqueueAnswer {
+			_ = rw.SendError(int32(codes.Unavailable), "the answer was lost")
+			return
+		}
 		writeProtoResponse(rw, &leapmuxv1.EnqueueAgentInputResponse{Snapshot: queuedAlone(input.GetInputId(), false)})
 	case leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure:
 		if refusal != "" {
@@ -392,6 +398,26 @@ func TestRunAgentSend_JudgesARefusalOnTheSameChannel(t *testing.T) {
 				tc.method,
 				leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
 			}, disp.methods)
+		})
+	}
+}
+
+// The recovery after a lost answer reads the queue on a channel of its own. Only a steer needs one more.
+func TestRunAgentSend_OpensNoChannelForAQueuedMessageAfterALostAnswer(t *testing.T) {
+	agID := fullTestID("ag-send-delivery")
+	for name, tc := range map[string]struct {
+		args  []string
+		opens int
+	}{
+		"--queue":            {[]string{"--queue"}, 2},
+		"no delivery option": {nil, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			disp := &sendDeliveryDispatcher{loseEnqueueAnswer: true}
+			h := startSendDeliveryHarness(t, agID, disp)
+			data := runControl(t, append([]string{"agent", "send", agID, "urgent message", "--hub", h.url}, tc.args...)...).Data(t)
+			assert.Equal(t, agID, data["id"])
+			assert.Equal(t, tc.opens, h.channelOpens())
 		})
 	}
 }

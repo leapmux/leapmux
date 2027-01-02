@@ -31,7 +31,7 @@ The examples run in a tab in LeapMux. In your own terminal, first [choose where 
    leapmux agent send "$A" "Run npm test. Which tests fail, and why?" --wait --timeout 10m
    ```
 
-The command prints the last reply of the agent. With `--all`, it prints every reply. Always give a `--timeout`, because the command waits without a limit otherwise.
+If the agent already works when you send the message, the message waits in the queue until the running turn ends. The command prints the last reply of the agent. With `--all`, it prints every reply. Always give a `--timeout`, because the command waits without a limit otherwise.
 
 The exit code tells the script what happened:
 

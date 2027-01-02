@@ -190,11 +190,13 @@ Send a message to an agent.
 
 The text is the second argument, "-" to read it from stdin, or `--file`. A message that starts with "-" needs "--" before it, so that a misspelled flag never reaches the agent as text.
 
-The agent's input queue holds the message until the agent reads it. "agent queue list" shows the queue. Normally the queue holds new messages until the running turn ends and the queue can deliver them.
+The agent reads the message as soon as it can. An idle agent starts a turn with it. A working agent gets it in the running turn, ahead of the messages that wait for the turn to end. When the agent cannot take the message now, the message waits in the agent's input queue and the command still succeeds. "delivery" in the result says why it waits, and the text output also gives the command that delivers it earlier. "agent queue list" shows the queue.
 
-`--steer` delivers the message into the running turn, ahead of the messages that wait for the turn to end. An idle agent accepts the message as an ordinary send. The command fails with conflict when the running turn cannot take the message, for example because the queue is paused, or because the queue still delivers an earlier message. The message then stays in the queue until the queue can deliver it. `--steer` never goes through a pause.
+`--queue` keeps the message in the queue until the running turn and the background tasks of the agent end. Use it for new work that must not change the present work. `--wait` and `--at` also queue the message when you give no delivery option, because a reply to a steered message is the end of work that another message started.
 
-`--preempt` interrupts the running turn, and the agent reads the message next, ahead of the messages that wait. The work that the turn did not finish is lost. An idle agent accepts the message as an ordinary send. While the agent compacts its context, `--preempt` does not interrupt the compaction: the command says so on stderr, and the agent reads the message after the compaction. Like `--steer`, `--preempt` never goes through a pause: the command then fails with conflict, and the message stays in the queue. A subagent does not accept it.
+`--steer` requires the delivery into the running turn. An idle agent starts a turn with the message. The command fails with conflict when the running turn cannot take the message, for example because the queue is paused, or because the queue still delivers an earlier message. The message then stays in the queue until the queue can deliver it. `--steer` never goes through a pause.
+
+`--preempt` interrupts the running turn, and the agent reads the message next, ahead of the messages that wait. The work that the turn did not finish is lost. An idle agent starts a turn with the message. While the agent compacts its context, `--preempt` does not interrupt the compaction: the command says so on stderr, and the agent reads the message after the compaction. Like `--steer`, `--preempt` never goes through a pause: the command then fails with conflict, and the message stays in the queue. A subagent does not accept it.
 
 A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it exactly as the sender wrote it, so a slash command in it runs as a command, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A terminal that an agent opened, or restarted with `--command`, sends as that agent. A message from another terminal, or from outside LeapMux, reaches the agent as the user's.
 
@@ -223,13 +225,21 @@ leapmux agent send <agent> [text] [flags]
 |---|---|
 | `[text]` | The text, or "-" to read it from standard input. |
 
+**Message**
+
 | Flag | Description |
 |---|---|
 | `--file string` | read the message from this file ("-" reads stdin) |
 | `--attach string` | attach this file; repeat it for more than one (repeatable) |
 | `--at string` | hold the message until this time: an RFC 3339 time with its offset, or + and a duration from now, such as +10m |
-| `--steer` | deliver the message into the agent's running turn |
+| `--queue` | deliver the message after the agent's running turn and its background tasks |
+| `--steer` | deliver the message into the agent's running turn, or fail when the turn cannot take it |
 | `--preempt` | interrupt the running turn so that the agent reads this message next |
+
+**Wait**
+
+| Flag | Description |
+|---|---|
 | `--wait` | wait until the agent settles after the message, then print its last reply |
 | `--all` | with `--wait`, print every reply after the message, not only the last one |
 
@@ -237,6 +247,9 @@ _Common: `<agent>`, `--request-id`, `--timeout`, `--output-schema`, `--schema-re
 
 ```sh
 leapmux agent send 87a19d5f "Run the tests"
+
+# Give the agent new work after its present turn.
+leapmux agent send 87a19d5f "Then update the changelog" --queue
 
 # Send the contents of a file.
 leapmux agent send 87a19d5f --file prompt.md
@@ -606,7 +619,7 @@ _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-argu
 leapmux agent clear 87a19d5f
 
 # Clear the context, then give the agent its next task.
-leapmux agent clear 87a19d5f && leapmux agent send 87a19d5f "Review the diff of the last commit"
+leapmux agent clear 87a19d5f && leapmux agent send 87a19d5f "Review the diff of the last commit" --queue
 ```
 
 ### `leapmux agent compact`

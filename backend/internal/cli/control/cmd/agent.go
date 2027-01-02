@@ -194,20 +194,28 @@ The text is the second argument, "-" to read it from stdin, or --file. A
 message that starts with "-" needs "--" before it, so that a misspelled flag
 never reaches the agent as text.
 
-The agent's input queue holds the message until the agent reads it.
-"agent queue list" shows the queue. Normally the queue holds new messages
-until the running turn ends and the queue can deliver them.
+The agent reads the message as soon as it can. An idle agent starts a turn
+with it. A working agent gets it in the running turn, ahead of the messages
+that wait for the turn to end. When the agent cannot take the message now,
+the message waits in the agent's input queue and the command still succeeds.
+"delivery" in the result says why it waits, and the text output also gives
+the command that delivers it earlier. "agent queue list" shows the queue.
 
---steer delivers the message into the running turn, ahead of the messages
-that wait for the turn to end. An idle agent accepts the message as an
-ordinary send. The command fails with conflict when the running turn cannot
+--queue keeps the message in the queue until the running turn and the
+background tasks of the agent end. Use it for new work that must not change
+the present work. --wait and --at also queue the message when you give no
+delivery option, because a reply to a steered message is the end of work that
+another message started.
+
+--steer requires the delivery into the running turn. An idle agent starts a
+turn with the message. The command fails with conflict when the running turn cannot
 take the message, for example because the queue is paused, or because the
 queue still delivers an earlier message. The message then stays in the queue
 until the queue can deliver it. --steer never goes through a pause.
 
 --preempt interrupts the running turn, and the agent reads the message next,
 ahead of the messages that wait. The work that the turn did not finish is
-lost. An idle agent accepts the message as an ordinary send. While the agent
+lost. An idle agent starts a turn with the message. While the agent
 compacts its context, --preempt does not interrupt the compaction: the command
 says so on stderr, and the agent reads the message after the compaction. Like
 --steer, --preempt never goes through a pause: the command then fails with
@@ -267,6 +275,7 @@ The timeout counts from the Worker's enqueue acknowledgment.`, contracts.MaxAgen
 			},
 			Examples: []cli.Example{
 				{Command: `leapmux agent send 87a19d5f "Run the tests"`},
+				{Comment: "Give the agent new work after its present turn.", Command: `leapmux agent send 87a19d5f "Then update the changelog" --queue`},
 				{Comment: "Send the contents of a file.", Command: "leapmux agent send 87a19d5f --file prompt.md"},
 				{Comment: "Send a message that starts with a dash.", Command: `leapmux agent send 87a19d5f -- "-v is the verbose flag"`},
 				{Comment: "Ask a question and print the answer.", Command: `leapmux agent send 87a19d5f "Which tests fail?" --wait --timeout 30m`},
@@ -278,12 +287,13 @@ The timeout counts from the Worker's enqueue acknowledgment.`, contracts.MaxAgen
 				fs.String("file", "", `read the message from this file ("-" reads stdin)`)
 				fs.StringArray("attach", nil, "attach this file; repeat it for more than one")
 				fs.String("at", "", "hold the message until this time: an RFC 3339 time with its offset, or + and a duration from now, such as +10m")
-				fs.Bool("steer", false, "deliver the message into the agent's running turn")
+				fs.Bool("queue", false, "deliver the message after the agent's running turn and its background tasks")
+				fs.Bool("steer", false, "deliver the message into the agent's running turn, or fail when the turn cannot take it")
 				fs.Bool("preempt", false, "interrupt the running turn so that the agent reads this message next")
 				addRequestIDFlag(fs)
 				fs.Bool(sendExactAttemptFlag, false, "retry an input on the original agent attempt")
 				_ = fs.MarkHidden(sendExactAttemptFlag)
-				for _, name := range []string{"file", "attach", "at", "steer", "preempt", "request-id"} {
+				for _, name := range []string{"file", "attach", "at", "queue", "steer", "preempt", "request-id"} {
 					cli.SetFlagGroup(fs, name, "Message")
 				}
 				fs.Bool("wait", false, "wait until the agent settles after the message, then print its last reply")
@@ -791,18 +801,37 @@ func (r agentResult) QuietLines() []string {
 	return []string{r.ID}
 }
 
-// runAgentSend forwards a user message to the agent. The Worker queues it,
-// and sends it when the queue allows. With --steer or --preempt, it asks the
-// Worker to deliver it earlier. With --wait, it waits for the agent's reply.
-func runAgentSend(inv *cli.Invocation) (any, error) {
-	wait := boolFlag(inv, "wait")
-	steer := boolFlag(inv, "steer")
-	preempt := boolFlag(inv, "preempt")
-	if steer && preempt {
-		return nil, cli.Usagef("--steer and --preempt exclude each other")
+// readSendDelivery reads the delivery options of `agent send`. Without one, the message steers.
+// A wait and a schedule queue the message instead: the reply to a steered message is the end of a
+// turn that other work started, and a scheduled message has its own time.
+func readSendDelivery(inv *cli.Invocation, wait bool) (sendDeliveryMode, error) {
+	queue, steer, preempt := boolFlag(inv, "queue"), boolFlag(inv, "steer"), boolFlag(inv, "preempt")
+	if (queue && steer) || (queue && preempt) || (steer && preempt) {
+		return 0, cli.Usagef("--queue, --steer, and --preempt exclude each other")
 	}
 	if (steer || preempt) && inv.Changed("at") {
-		return nil, cli.Usagef("--steer and --preempt cannot be combined with --at")
+		return 0, cli.Usagef("--steer and --preempt cannot be combined with --at")
+	}
+	switch {
+	case steer:
+		return sendDeliverySteer, nil
+	case preempt:
+		return sendDeliveryPreempt, nil
+	case queue, wait, inv.Changed("at"):
+		return sendDeliveryNormal, nil
+	default:
+		return sendDeliverySteerOrQueue, nil
+	}
+}
+
+// runAgentSend forwards a user message to the agent. The Worker queues it. The
+// command then asks the Worker to deliver it earlier, as the delivery options
+// state (see readSendDelivery). With --wait, it waits for the agent's reply.
+func runAgentSend(inv *cli.Invocation) (any, error) {
+	wait := boolFlag(inv, "wait")
+	delivery, err := readSendDelivery(inv, wait)
+	if err != nil {
+		return nil, err
 	}
 	if err := validateWaitDependentFlags(inv, wait); err != nil {
 		return nil, err
@@ -853,44 +882,42 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 		receipt.RetryCommand = ""
 		return nil, wrapRetryReceipt(sendAttemptReplaced(originalAgentID), retryStageBeforeSend, receipt)
 	}
-	delivery := sendDeliveryNormal
-	if steer {
-		delivery = sendDeliverySteer
-	} else if preempt {
-		delivery = sendDeliveryPreempt
-	}
 	if !wait {
 		stage := retryStageBeforeSend
 		result := agentResult{ID: got.ID, InputID: inputID, RequestID: spec.requestID, ScheduledAt: spec.message.scheduledAt}
 		var hint string
+		// settle asks for the early delivery of the queued message, and then says where the message is.
+		settle := func(call workerCaller, agentID string, queue *leapmuxv1.AgentInputQueueSnapshot, acceptedSeq int64) error {
+			if acceptedSeq > 0 || !delivery.asksFor(findQueuedInput(queue, inputID)) {
+				result.Delivery, hint = inputDelivery(agentID, queue, acceptedSeq, inputID, time.Now())
+				return nil
+			}
+			delivered, err := deliverQueuedInput(call, agentID, inputID, delivery, printerNotice(inv))
+			if err != nil {
+				return err
+			}
+			if delivered.accepted {
+				result.Delivery = inputDelivered
+				return nil
+			}
+			result.Delivery, hint = inputDelivery(agentID, delivered.queue, 0, inputID, time.Now())
+			if delivered.comesNext {
+				hint = ""
+			}
+			return nil
+		}
 		if err := withWorkerChannel(reqSession.ctx, s.c, got.WorkerID, func(w workerCall) error {
 			request := spec.message.request(got.ID, inputID)
-			request.MustReachAgent = delivery != sendDeliveryNormal
+			request.MustReachAgent = delivery.mustReachAgent()
 			request.ExactAttempt = exactAttempt
 			stage = retryStageDuringSend
 			var ack leapmuxv1.EnqueueAgentInputResponse
 			if err := w.Call(reqSession.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, request, &ack); err != nil {
 				return err
 			}
-			if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 && queueHolds(ack.GetSnapshot(), inputID) {
-				stage = retryStageDuringWait
-				call := func(method string, in, out proto.Message) error { return w.Call(reqSession.ctx, method, in, out) }
-				delivered, err := deliverQueuedInput(call, got.ID, inputID, delivery, printerNotice(inv))
-				if err != nil {
-					return err
-				}
-				if delivered.accepted {
-					result.Delivery = inputDelivered
-					return nil
-				}
-				result.Delivery, hint = inputDelivery(got.ID, delivered.queue, 0, inputID, time.Now())
-				if delivered.comesNext {
-					hint = ""
-				}
-				return nil
-			}
-			result.Delivery, hint = inputDelivery(got.ID, ack.GetSnapshot(), ack.GetAcceptedSeq(), inputID, time.Now())
-			return nil
+			stage = retryStageDuringWait
+			call := func(method string, in, out proto.Message) error { return w.Call(reqSession.ctx, method, in, out) }
+			return settle(call, got.ID, ack.GetSnapshot(), ack.GetAcceptedSeq())
 		}); err != nil {
 			if stage != retryStageDuringSend || !ambiguousEnqueueReply(err) {
 				return nil, wrapRetryReceipt(err, stage, receipt)
@@ -908,7 +935,16 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 				return nil, wrapRetryReceipt(deliveryErr, retryStageDuringWait, receipt)
 			}
 			result.ID = observation.agentID
-			result.Delivery, hint = inputDelivery(result.ID, observation.observation.GetSnapshot(), inputAcceptedSeq(observation.observation), inputID, time.Now())
+			ctx, cancel := rpcDeadline(inv.Context)
+			defer cancel()
+			// The receipt proves that the queue has the message, so this sends nothing again. Only a steer needs
+			// the Worker once more, so the channel opens at the call.
+			call := func(method string, in, out proto.Message) error {
+				return withWorkerChannel(ctx, s.c, got.WorkerID, func(w workerCall) error { return w.Call(ctx, method, in, out) })
+			}
+			if err := settle(call, result.ID, observation.observation.GetSnapshot(), inputAcceptedSeq(observation.observation)); err != nil {
+				return nil, wrapRetryReceipt(err, retryStageDuringWait, receipt)
+			}
 		}
 		noticeInputDelivery(inv, hint)
 		return result, nil

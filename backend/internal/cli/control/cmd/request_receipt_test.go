@@ -262,6 +262,7 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 		inv := captureTestInvocation(t, "send <agent> [text]", func(fs *pflag.FlagSet) {
 			fs.StringArray("attach", nil, "")
 			fs.String("at", "", "")
+			fs.Bool("queue", false, "")
 			fs.Bool("steer", false, "")
 			fs.Bool("preempt", false, "")
 			fs.Bool("all", false, "")
@@ -275,6 +276,26 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 			quoted = `'-leading dash ''quote'''`
 		}
 		assert.Equal(t, "leapmux agent send ag-1 --timeout 30s --output-schema 'my schema.json' --schema-retries 4 --wait --exact-attempt --request-id req-1 -- "+quoted, got)
+	})
+
+	t.Run("agent send repeats the delivery option", func(t *testing.T) {
+		for _, flag := range []string{"--queue", "--steer", "--preempt", ""} {
+			args := []string{"ag-1"}
+			want := "leapmux agent send ag-1 "
+			if flag != "" {
+				args, want = append(args, flag), want+flag+" "
+			}
+			inv := captureTestInvocation(t, "send <agent> [text]", func(fs *pflag.FlagSet) {
+				for _, name := range []string{"queue", "steer", "preempt", "all"} {
+					fs.Bool(name, false, "")
+				}
+				fs.StringArray("attach", nil, "")
+				fs.String("at", "", "")
+				fs.Duration("timeout", 0, "")
+				addOutputSchemaFlags(fs)
+			}, args...)
+			assert.Equal(t, want+"--exact-attempt --request-id req-1 hi", buildAgentSendRetryCmd(inv, "ag-1", "hi", false, "req-1"))
+		}
 	})
 
 	t.Run("agent open and fork include frozen placement, schema-retries, fresh, and prompt", func(t *testing.T) {

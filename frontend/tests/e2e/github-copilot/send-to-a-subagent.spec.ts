@@ -94,6 +94,7 @@ copilotTest('returns exact replies from a background subagent while it runs and 
         'send',
         child,
         steerPrompt,
+        '--queue',
         '--request-id',
         requestId,
       ]
@@ -250,6 +251,7 @@ copilotTest('isolates a background subagent steer from an identical parent write
       'send',
       child,
       sharedPrompt,
+      '--queue',
       '--request-id',
       'copilot-background-child-parent-overlap',
     ]
@@ -340,6 +342,7 @@ copilotTest('waits on a background subagent permission and approves it on the ch
       'send',
       childId,
       steerPrompt,
+      '--queue',
       '--request-id',
       'copilot-child-steer-permission',
     ]

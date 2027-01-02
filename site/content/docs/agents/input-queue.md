@@ -32,7 +32,16 @@ The *input queue* is the list of messages that wait. The first message starts a 
 
 LeapMux keeps the queue on the machine of the agent. The messages stay when you reload the page, open LeapMux on another device, or restart LeapMux.
 
-On the command line, `leapmux agent send` queues a message. Add `--steer` to put it into the running turn, or `--at +10m` to schedule it. `--preempt` interrupts the running turn and sends the message next. It works for every agent, and the work that the turn did not finish is lost. When the message waits, the output says why, and which command brings the message to the agent earlier.
+On the command line, `leapmux agent send` puts the message into the running turn, as `⌘Enter` / `Ctrl+Enter` does in the app by default. If the agent cannot take the message now, the message waits in the queue. The output then says why, and which command brings the message to the agent earlier.
+
+These options change the delivery:
+
+- `--queue` puts the message into the queue, so the agent reads it after the running turn.
+- `--at +10m` schedules the message.
+- `--steer` fails if the running turn cannot take the message. The message then waits in the queue.
+- `--preempt` interrupts the running turn and sends the message next. It works for every agent, and the work that the turn did not finish is lost.
+
+With `--wait`, the command waits for the reply to your message. Such a message goes into the queue, unless you add `--steer` or `--preempt`.
 
 ## Change the messages that wait
 

@@ -35,8 +35,8 @@ Keep `--key leapmux-council` and start a fresh count for this round. For three m
 Send each member its prompt file and wait for all open members with `--any`:
 
 ```sh
-leapmux agent send "$C1" --file "$LEAPMUX_DIR/tmp/council-r2-a.md"
-leapmux agent send "$C2" --file "$LEAPMUX_DIR/tmp/council-r2-b.md"
+leapmux agent send "$C1" --file "$LEAPMUX_DIR/tmp/council-r2-a.md" --queue
+leapmux agent send "$C2" --file "$LEAPMUX_DIR/tmp/council-r2-b.md" --queue
 leapmux agent wait "$C1" "$C2" --any --timeout 15m --json
 ```
 

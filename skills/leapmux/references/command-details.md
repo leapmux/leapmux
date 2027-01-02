@@ -120,7 +120,7 @@ leapmux agent tasks "$A"
 leapmux agent usage "$A"
 ```
 
-`agent send`, `agent clear`, `agent compact`, and `agent request-status` print `delivery`: `delivered`, or why the message waits (`waits_for_turn`, `waits_for_time`, `waits_for_resume`, `waits_for_queue`, `waits_for_start`, or `waits_for_user`: the run of an Automation ended, and only the user can continue it). The text output also gives the command that brings the message to the agent earlier.
+`agent send`, `agent clear`, `agent compact`, and `agent request-status` print `delivery`: `delivered`, or why the message waits (`waits_for_turn`, `waits_for_time`, `waits_for_resume`, `waits_for_queue`, `waits_for_start`, or `waits_for_user`: the run of an Automation ended, and only the user can continue it). The text output also gives the command that brings the message to the agent earlier. A message that waits is no error of `agent send`, unless you pass `--steer` and the running turn cannot take it.
 
 ### Fork an agent, change it, or recover it
 

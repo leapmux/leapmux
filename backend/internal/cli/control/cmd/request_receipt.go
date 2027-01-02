@@ -225,6 +225,9 @@ func buildAgentSendRetryCmd(inv *cli.Invocation, agentID, text string, wait bool
 		if inv.Changed("at") {
 			parts = append(parts, "--at", shellquote.ForOS(runtime.GOOS).Arg(stringFlag(inv, "at")))
 		}
+		if boolFlag(inv, "queue") {
+			parts = append(parts, "--queue")
+		}
 		if boolFlag(inv, "steer") {
 			parts = append(parts, "--steer")
 		}

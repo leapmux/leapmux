@@ -3,7 +3,7 @@ title: "Aguardar agentes, terminais e eventos"
 description: "Continue um script quando um agente responder, perguntar algo ou terminar, quando um comando de terminal acabar ou quando houver qualquer evento nos workspaces."
 type: docs
 weight: 3
-source_blob: 8622f0938ff66466b64e8bdd07483af1af3f67f7
+source_blob: 3166896104ddb330e24fae17bc949c17e8e27cb9
 ---
 
 Um script precisa aguardar com frequência: a resposta de um agente, o fim de um build ou uma pergunta. Os comandos desta página aguardam sem um loop com `sleep`, porque o LeapMux avisa o comando quando algo acontece.
@@ -32,7 +32,7 @@ Rode os exemplos em uma aba no LeapMux. No seu próprio terminal, primeiro [esco
    leapmux agent send "$A" "Run npm test. Which tests fail, and why?" --wait --timeout 10m
    ```
 
-O comando exibe a última resposta do agente. Com `--all`, ele exibe todas as respostas. Sempre informe um `--timeout`, porque, sem essa opção, o comando aguarda sem limite.
+Se o agente já estiver trabalhando quando você enviar a mensagem, ela espera na fila até o turno em andamento terminar. O comando exibe a última resposta do agente. Com `--all`, ele exibe todas as respostas. Sempre informe um `--timeout`, porque, sem essa opção, o comando aguarda sem limite.
 
 O código de saída informa ao script o que aconteceu:
 

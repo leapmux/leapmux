@@ -967,7 +967,7 @@ message EnqueueAgentInputRequest {
   bool require_future_schedule = 7;
   // Match a previously recorded request without adding an input.
   bool require_existing = 8;
-  // The caller steers, or it waits for the reply. When only the user can continue the agent,
+  // The caller requires a steer or a preemption, or it waits for the reply. When only the user can continue the agent,
   // the Worker then refuses the input of an agent, and it queues nothing.
   bool must_reach_agent = 9;
   // Refuse the enqueue if agent_id resolves to a different attempt.

@@ -128,7 +128,7 @@ Remind the child only if the key is missing during work or you know the entry st
 
 Skip the reminder if the lookup fails, updates are unavailable, or the child is starting, paused, waiting for input, idle, or finished. Leave permission decisions, structured output requests, and shared council prompts unchanged.
 
-Append this reminder at most once per child per assignment, with the same delivery mode as the work message. Never send it separately. Even `--steer` can start a new turn if the child finishes before delivery. Do not wait for acknowledgment or check again for compliance.
+Append this reminder at most once per child per assignment, with the same delivery mode as the work message. Never send it separately. Even a message for the running turn can start a new turn if the child finishes before delivery. Do not wait for acknowledgment or check again for compliance.
 
 > At your next step, update your tab's `leapmux-task` status to show what you're doing. No separate reply needed.
 

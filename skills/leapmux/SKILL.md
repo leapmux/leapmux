@@ -36,7 +36,7 @@ For status and milestones of your own tab, follow [Tab status](references/tab-st
 | Show progress on this tab | `leapmux tab status set self --key task --progress 40 -- "Testing 2/5"` |
 | Open an agent and keep its ID | `A=$(leapmux agent open --child --provider codex --title parser-fix --file brief.md -q)` |
 | Send work, and wait for the reply | `leapmux agent send "$A" "Run the tests" --wait --timeout 15m` |
-| Send a correction into the running turn | `leapmux agent send "$A" "Use /v2/users" --steer` |
+| Send a correction into the running turn | `leapmux agent send "$A" "Use /v2/users"` |
 | Wait for the first of several agents | `leapmux agent wait "$A" "$B" --any --timeout 20m --json` |
 | Read and answer what an agent asks | `leapmux agent requests "$A"`, then `leapmux agent approve "$A" <request>` |
 | Read the last replies | `leapmux agent messages "$A" --limit 3 --markdown` |
@@ -85,12 +85,12 @@ Closing a parent closes every tab below it. Detach a tab first when it must stay
 
 ## 5. Send messages
 
-`leapmux agent send` puts a message in the input queue of the agent. Choose the delivery by the time at which the agent needs it:
+Choose the delivery by the time at which the agent needs the message:
 
-- **`--steer`:** The agent needs it during its current turn: an answer that it waits for, a correction, or a fact that changes its work. The agent reads it at its next step. An agent that waits for one long command, such as `leapmux agent wait`, reads it when that command returns.
-- **No flag:** New work. The agent reads it after its current turn ends, which can take many minutes.
+- **No option:** Now: an answer that it waits for, a correction, or a fact that changes its work. A working agent reads it at its next step. An agent that waits for one long command, such as `leapmux agent wait`, reads it when that command returns.
+- **`--queue`:** New work. The agent reads it after its current turn and its background tasks, which can take many minutes. `--wait` alone also queues.
 
-An idle agent reads the message at once, with or without `--steer`, unless its queue is paused. When a running turn cannot take the message, `--steer` fails with `conflict`. When the hint says that the message stays in the queue, do not send it again.
+An idle agent reads the message at once, unless its queue is paused. When the agent cannot take the message now, the command succeeds, and `delivery` says why the message waits in the queue. Do not send it again. `--steer` fails with `conflict` instead.
 
 To stop a turn that follows a wrong path, send the new message with `--preempt`:
 
@@ -100,7 +100,7 @@ leapmux agent send "$A" "Stop the refactoring. Fix only the failing test." --pre
 
 The turn ends without its unfinished work, and the agent reads the message next. While the agent compacts its context, the message waits for the end of the compaction. `leapmux agent interrupt "$A"` stops a turn without a message. It pauses the queue until `leapmux agent queue resume "$A"`.
 
-**Messages to your supervisor.** Never pass `--wait` when you message an agent that supervises you, such as `parent`. `--wait` returns when the turn of that agent ends, and that turn does not end while it waits for you. Both agents then wait until a timeout. Send the message with `--steer`, and end your turn. The answer arrives as your next message.
+**Messages to your supervisor.** Never pass `--wait` when you message an agent that supervises you, such as `parent`. `--wait` returns when the turn of that agent ends, and that turn does not end while it waits for you. Both agents then wait until a timeout. Send the message without an option, and end your turn. The answer arrives as your next message.
 
 ## 6. Wait without polling
 

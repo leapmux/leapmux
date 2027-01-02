@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -48,7 +49,7 @@ func inputDelivery(agentID string, queue *leapmuxv1.AgentInputQueueSnapshot, acc
 	if item == nil {
 		return "", ""
 	}
-	if item.GetDispatchesNow() || inputLocked(item) {
+	if agentTakesNow(item) {
 		return inputDelivered, ""
 	}
 	shortAgent := cli.ShortID(agentID)
@@ -74,10 +75,28 @@ func inputDelivery(agentID string, queue *leapmuxv1.AgentInputQueueSnapshot, acc
 		return inputWaitsForStart, "Queued. The agent is starting."
 	}
 	hint = "Queued. The agent is working and reads this after its turn."
-	if item.GetCanSteer() {
-		hint += fmt.Sprintf("\nTo put it into the running turn: leapmux agent queue steer %s %s", shortAgent, cli.ShortID(inputID))
+	shortInput := cli.ShortID(inputID)
+	switch {
+	case item.GetCanSteer():
+		hint += fmt.Sprintf("\nTo put it into the running turn: leapmux agent queue steer %s %s", shortAgent, shortInput)
+	case queue.GetActiveTurnSteerable() && isMessage(item) && slices.ContainsFunc(queue.GetItems(), inputLocked):
+		// The queue delivers one message at a time, so the steer works a moment later.
+		hint += fmt.Sprintf("\nTo put it into the running turn, when the agent has the message before it: leapmux agent queue steer %s %s", shortAgent, shortInput)
+	case queue.GetActiveTurn() && item.GetCanPreempt():
+		hint += fmt.Sprintf("\nTo interrupt the turn for it: leapmux agent queue preempt %s %s", shortAgent, shortInput)
 	}
 	return inputWaitsForTurn, hint
+}
+
+// isMessage reports whether item is a message of a user or an agent, and not a command such as a clear.
+func isMessage(item *leapmuxv1.QueuedAgentInput) bool {
+	return item.GetKind() == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE ||
+		item.GetKind() == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE
+}
+
+// agentTakesNow reports whether the agent has item, or gets it now.
+func agentTakesNow(item *leapmuxv1.QueuedAgentInput) bool {
+	return item.GetDispatchesNow() || inputLocked(item)
 }
 
 // runEnded reports whether the ended Automation run of the agent holds the queue.
