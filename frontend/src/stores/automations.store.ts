@@ -158,13 +158,13 @@ export function nextDueAt(event: AutomationEventState, now: Date): Date | undefi
   return new Date(due.getTime() + (Math.floor(late / interval) + 1) * interval)
 }
 
-/** The agent of the newest run that failed or reached its time limit, when the level before did not have this run yet. */
-export function newFailedRunAgent(before: Automation | undefined, { runAlerts }: Automation): string | undefined {
+/** The main tab of the newest run that failed or reached its time limit, when the level before did not have this run yet. */
+export function newFailedRunTab(before: Automation | undefined, { runAlerts }: Automation): string | undefined {
   const failed = (alerts: readonly AutomationRunAlert[]) =>
     alerts.filter(({ kind }) => kind === AutomationRunAlertKind.FAILED || kind === AutomationRunAlertKind.TIME_LIMIT)
   // The newest one stands first. An older one can come into the list when the user dismisses another one.
   const [newest] = failed(runAlerts)
   return failed(before?.runAlerts ?? []).some(({ runId }) => runId === newest?.runId)
     ? undefined
-    : newest?.agentIds[0]
+    : newest?.terminalId || newest?.agentIds[0]
 }

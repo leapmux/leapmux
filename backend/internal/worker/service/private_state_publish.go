@@ -537,6 +537,7 @@ func (svc *Service) agentStateLevelWithFacts(ctx context.Context, a *db.Agent, i
 		RoleId:                 a.RoleID,
 		WithoutWorkspaceMemory: a.WithoutWorkspaceMemory,
 		QuietTurnEnd:           inputs.facts.quiet[a.ID],
+		AutomationRunStartedAt: inputs.facts.starts[a.ID],
 		ResumeHandle:           a.ResumeHandle,
 		PermissionPresets:      catalog,
 		ScratchId:              scratchID,
@@ -717,6 +718,7 @@ func (svc *Service) publishTerminalState(ctx context.Context, terminalID, client
 	}
 	rec := terminalRecordFromDB(row)
 	level := svc.terminalStateLevel(&rec, 0)
+	level.AutomationRunStartedAt = svc.terminalRunStarts(ctx, []string{terminalID})[terminalID]
 	svc.PrivateEvents.PublishTerminalState(owner, level, clientID, clientSeq)
 	if level.GitToplevel == "" && svc.GitRepos != nil {
 		svc.GitRepos.TriggerColdDir(gitutil.ResolveGitDir(level.ShellStartDir, level.WorkingDir))
@@ -1239,9 +1241,11 @@ func (svc *Service) buildPrivateEventsSnapshot(
 				if batchErr != nil {
 					return failSnapshot("list terminals batch", batchErr)
 				}
+				starts := svc.terminalRunStarts(ctx, openTerminalIDs[start:end])
 				for i := range batch {
 					rec := terminalRecordFromDB(batch[i])
 					level := svc.terminalStateLevel(&rec, 0)
+					level.AutomationRunStartedAt = starts[rec.ID]
 					appendUpdate(&leapmuxv1.WorkerStateUpdate{
 						Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: level},
 					})
@@ -1443,7 +1447,11 @@ func (svc *Service) readPrivatePriority(ctx context.Context, caller channel.Call
 				rows[0] = terminalRecordFromQuake(q)
 				generation = q.generation
 			}
-			return &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: svc.terminalStateLevel(&rows[0], generation)}}
+			level := svc.terminalStateLevel(&rows[0], generation)
+			if !rows[0].IsQuake {
+				level.AutomationRunStartedAt = svc.terminalRunStarts(ctx, []string{id})[id]
+			}
+			return &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: level}}
 		}
 	}
 	if svc.TabPayloads != nil && allowed(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, nil) {

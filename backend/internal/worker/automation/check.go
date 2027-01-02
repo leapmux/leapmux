@@ -97,10 +97,11 @@ func FailureText(outcome *leapmuxv1.AutomationCommandOutcome) string {
 	}
 }
 
-// The two kinds of a command. The texts for the user have these words.
+// The kinds of a command. The texts for the user have these words.
 const (
 	KindCheck     = "check"
 	KindCondition = "condition"
+	KindTerminal  = "terminal command"
 )
 
 // ShellFault says why a command of a kind cannot start in a shell of this machine, or returns "". An empty shell is the
@@ -112,7 +113,7 @@ func ShellFault(kind, shell string) string {
 
 func findShell(kind, shell string) (program, fault string) {
 	shell = cmp.Or(shell, terminal.ResolveDefaultShell())
-	if terminal.ShellBaseName(shell) == "cmd" {
+	if kind != KindTerminal && terminal.ShellBaseName(shell) == "cmd" {
 		return "", fmt.Sprintf("cmd.exe cannot run a %s, because it reads no profile. Select PowerShell or Bash.", kind)
 	}
 	program, err := exec.LookPath(shell)

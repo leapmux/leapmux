@@ -283,11 +283,12 @@ type automationRow struct {
 	// PauseReason is "user", "agent", "workspace_archived", "workspace_deleted", "role_deleted", or "runs_failed".
 	PauseReason string `json:"pause_reason,omitempty"`
 	// NextAt is when the next event is due. It is absent for a paused Automation, and while a run holds each event back.
-	NextAt   automationMoment    `json:"next_at,omitzero" table:"NEXT"`
-	Runs     automationRunCounts `json:"runs" table:"RUNS"`
-	Problems automationProblems  `json:"problems,omitempty" table:"PROBLEMS"`
-	News     *automationNews     `json:"news,omitempty" table:"NEWS"`
-	// Provider is the program that a run starts now.
+	NextAt       automationMoment    `json:"next_at,omitzero" table:"NEXT"`
+	Runs         automationRunCounts `json:"runs" table:"RUNS"`
+	Problems     automationProblems  `json:"problems,omitempty" table:"PROBLEMS"`
+	News         *automationNews     `json:"news,omitempty" table:"NEWS"`
+	RunsTerminal bool                `json:"runs_terminal,omitempty"`
+	// Provider is the program that an agent run starts now.
 	Provider       string       `json:"provider,omitempty"`
 	Permissions    string       `json:"permissions,omitempty"`
 	PermissionMode string       `json:"permission_mode,omitempty"`
@@ -310,8 +311,11 @@ func automationRowOf(automation *leapmuxv1.Automation, machine *automationMachin
 		Revision: automation.GetRevision(), State: automationState(automation), PauseReason: enumToken(automation.GetPauseReason()),
 		NextAt: nextMoment(automation.GetEvents()), Runs: automationRunCountsOf(automation),
 		Problems: automationProblemsOf(automation), News: automationNewsOf(automation),
-		Provider: agentlabels.CLIAlias(automation.GetAgentProvider()), PermissionMode: automation.GetPermissionMode(), Repository: automation.GetRepositoryKey(),
+		RunsTerminal: automation.GetTerminal() != nil, PermissionMode: automation.GetPermissionMode(), Repository: automation.GetRepositoryKey(),
 		CreatedAt: formatTime(automation.GetCreatedAt()), UpdatedAt: formatTime(automation.GetUpdatedAt()),
+	}
+	if !row.RunsTerminal {
+		row.Provider = agentlabels.CLIAlias(automation.GetAgentProvider())
 	}
 	if preset := automation.GetPermissionPreset(); preset != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
 		row.Permissions = optionids.PermissionPresetName(preset)

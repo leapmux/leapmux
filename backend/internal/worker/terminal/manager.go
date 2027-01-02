@@ -134,11 +134,12 @@ var ErrTerminalShellChanged = errors.New("the terminal no longer has the observe
 // source of truth (the column is written once at OpenTerminal time and
 // never updated thereafter).
 type TerminalMeta struct {
-	WorkingDir    string
-	ShellStartDir string
-	Title         string
-	Cols          uint32
-	Rows          uint32
+	ExitAfterCommand bool
+	WorkingDir       string
+	ShellStartDir    string
+	Title            string
+	Cols             uint32
+	Rows             uint32
 }
 
 // TerminalSnapshot holds a point-in-time copy of a terminal's metadata and screen.
@@ -289,11 +290,12 @@ func (m *Manager) StartTerminal(ctx context.Context, opts Options, outputFn Outp
 			title = validate.CleanName(opts.Title)
 		}
 		return TerminalMeta{
-			WorkingDir:    opts.WorkingDir,
-			ShellStartDir: opts.ShellStartDir,
-			Title:         title,
-			Cols:          uint32(opts.Cols),
-			Rows:          uint32(opts.Rows),
+			ExitAfterCommand: opts.ExitAfterCommand,
+			WorkingDir:       opts.WorkingDir,
+			ShellStartDir:    opts.ShellStartDir,
+			Title:            title,
+			Cols:             uint32(opts.Cols),
+			Rows:             uint32(opts.Rows),
 		}
 	})
 	m.mu.Unlock()

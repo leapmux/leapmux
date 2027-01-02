@@ -233,12 +233,14 @@ func (svc *Service) prepareAutomationSpec(ctx context.Context, requested, presen
 
 	faults := svc.fillInZones(spec)
 	faults = append(faults, shellFaults(spec)...)
-	faults = append(faults, svc.checkFolders(ctx, launch)...)
-	permissionFaults, err := svc.fillInLaunchDefaults(ctx, launch, present.GetLaunch(), isNew)
-	if err != nil {
-		return nil, nil, err
+	faults = append(faults, svc.checkFolders(ctx, launch, automationfile.LaunchKey(spec))...)
+	if spec.GetTerminal() == nil {
+		permissionFaults, err := svc.fillInLaunchDefaults(ctx, launch, present.GetLaunch(), isNew || present.GetTerminal() != nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		faults = append(faults, permissionFaults...)
 	}
-	faults = append(faults, permissionFaults...)
 	automationfile.KeepEventIDs(spec, present)
 	for _, event := range spec.GetEvents() {
 		if event.GetEventId() == "" {
@@ -296,14 +298,17 @@ func shellFaults(spec *leapmuxv1.AutomationSpec) (faults []automationfile.Fault)
 	if condition := spec.GetOnlyIf(); condition != nil {
 		add("only_if_shell", automation.KindCondition, condition.GetShell())
 	}
+	if term := spec.GetTerminal(); term != nil {
+		add("terminal.shell", automation.KindTerminal, term.GetShell())
+	}
 	return faults
 }
 
 // checkFolders says which folders of a launch no run could use, and replaces a local base branch with the remote one that it
 // tracks. The launch of each run checks everything again, because a folder can go later.
-func (svc *Service) checkFolders(ctx context.Context, launch *leapmuxv1.AgentLaunch) (faults []automationfile.Fault) {
+func (svc *Service) checkFolders(ctx context.Context, launch *leapmuxv1.AgentLaunch, block string) (faults []automationfile.Fault) {
 	add := func(field, format string, args ...any) {
-		faults = append(faults, automationfile.Fault{Field: "agent." + field, Text: fmt.Sprintf(format, args...)})
+		faults = append(faults, automationfile.Fault{Field: block + "." + field, Text: fmt.Sprintf(format, args...)})
 	}
 	if launch.GetScratch() {
 		return nil

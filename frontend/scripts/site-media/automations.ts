@@ -147,7 +147,7 @@ export async function captureAutomations(
     await summary.getByText(/Weekdays at 09:00/).waitFor()
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      await snap(page, 'automation-workspace', theme, async () => padClip(await requireSettledBox(summary, 'the Automation details'), 12, 8), recorded)
+      await snap(page, 'automation-workspace', theme, async () => padClip(await requireSettledBox(summary, 'the Automation details'), 12, 8, VIEW), recorded)
     }
 
     // Expand Watch CI on main so the sidebar shot also shows its run checkout and tab.
@@ -176,7 +176,7 @@ export async function captureAutomations(
     await runsDialog.locator('[data-testid^="automation-run-row-"]').first().waitFor({ state: 'visible', timeout: 15_000 })
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      await snap(page, 'automation-runs', theme, async () => padClip(await requireSettledBox(runsDialog, 'the Automation Runs dialog'), 32, 28), recorded)
+      await snap(page, 'automation-runs', theme, async () => padClip(await requireSettledBox(runsDialog, 'the Automation Runs dialog'), 32, 28, VIEW), recorded)
     }
 
     // 3. Automation form (open Edit… from the Automation Runs dialog so all rich fields are populated).
@@ -186,7 +186,7 @@ export async function captureAutomations(
     await formDialog.getByLabel('Name').waitFor({ state: 'visible', timeout: 15_000 })
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      await snap(page, 'automation-form', theme, async () => padClip(await requireSettledBox(formDialog, 'the Automation form'), 32, 28), recorded)
+      await snap(page, 'automation-form', theme, async () => padClip(await requireSettledBox(formDialog, 'the Automation form'), 32, 28, VIEW), recorded)
     }
   }
   finally {

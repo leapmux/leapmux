@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { readOnlyText } from '~/components/common/textParts.css'
+import { controlReset } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 const phone = `(max-width: ${breakpoints.sm - 1}px)`
@@ -27,6 +28,27 @@ export const partLabel = style({
 })
 
 export const value = style([readOnlyText, { minHeight: 0, padding: 'var(--space-2) var(--space-3)' }])
+
+export const valueHeader = style({
+  display: 'flex',
+  alignItems: 'baseline',
+  justifyContent: 'space-between',
+  gap: 'var(--space-1)',
+  flexWrap: 'wrap',
+})
+
+export const sourceButton = style([controlReset, {
+  cursor: 'pointer',
+  marginBlockEnd: 'var(--space-1)',
+  color: 'var(--primary)',
+  fontSize: 'var(--text-8)',
+  selectors: {
+    '&:hover': { textDecoration: 'underline' },
+    '&:focus-visible': { outline: '2px solid var(--ring)' },
+  },
+}])
+
+export const preview = style({ whiteSpace: 'normal' })
 
 export const codeText = style({
   fontFamily: 'var(--font-mono)',

@@ -1886,8 +1886,13 @@ CREATE TABLE automation_runs (
     planned_at    DATETIME,
     exit_code     INTEGER CHECK (exit_code IS NULL OR typeof(exit_code) = 'integer'),
     cause_text    TEXT NOT NULL DEFAULT '',
-    -- Empty in a line without a run.
+    -- A run owns one main tab. A line without a run owns none.
     agent_id      TEXT NOT NULL DEFAULT '',
+    terminal_id   TEXT NOT NULL DEFAULT '',
+    tab_id        TEXT NOT NULL GENERATED ALWAYS AS (agent_id || terminal_id) VIRTUAL,
+    terminal_command TEXT NOT NULL DEFAULT '',
+    terminal_shell TEXT NOT NULL DEFAULT '',
+    command_exit_code INTEGER CHECK (command_exit_code IS NULL OR typeof(command_exit_code) = 'integer'),
     -- The first input. Its outcome tells a finished run from a failed one.
     input_id      TEXT NOT NULL DEFAULT '',
     -- Only a branch that the run created.
@@ -1934,8 +1939,10 @@ CREATE TABLE automation_runs (
     CHECK ((ended_at IS NULL) = (status IN (1, 2))),
     CHECK (released_at IS NULL OR ended_at IS NOT NULL),
     CHECK (cleaned_at IS NULL OR released_at IS NOT NULL),
-    -- A line without a run has no agent, and nothing is left to stop or to clean up.
-    CHECK ((status >= 7) = (agent_id = '')),
+    CHECK ((status >= 7) = (tab_id = '')),
+    CHECK (agent_id = '' OR terminal_id = ''),
+    CHECK ((terminal_id = '') = (terminal_command = '')),
+    CHECK (terminal_id <> '' OR (terminal_shell = '' AND command_exit_code IS NULL)),
     CHECK ((agent_id = '') = (input_id = '')),
     CHECK (status < 7 OR cleaned_at IS NOT NULL)
 );
@@ -1943,6 +1950,7 @@ CREATE INDEX idx_automation_runs_open ON automation_runs(automation_id, sequence
 CREATE INDEX idx_automation_runs_alert ON automation_runs(automation_id) WHERE alert IS NOT NULL;
 CREATE INDEX idx_automation_runs_event ON automation_runs(automation_id, event_id, sequence DESC);
 CREATE INDEX idx_automation_runs_newest ON automation_runs(automation_id, sequence DESC);
+CREATE UNIQUE INDEX idx_automation_runs_tab ON automation_runs(tab_id) WHERE tab_id <> '';
 CREATE UNIQUE INDEX idx_automation_runs_agent ON automation_runs(agent_id) WHERE agent_id <> '';
 
 -- How many finished runs of each Automation stay. 0 keeps every run.

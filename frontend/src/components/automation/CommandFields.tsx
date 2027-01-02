@@ -66,9 +66,9 @@ export function outcomeWords(kind: CommandKind, { answer, exitCode, failure, out
   }
   switch (answer) {
     case AutomationAnswer.RUN:
-      return { icon: TriangleExclamationPoint, look: 'attention', detail: `${ended}. A problem: an agent would start.`, outputLabel: 'The agent would get this output:', output }
+      return { icon: TriangleExclamationPoint, look: 'attention', detail: `${ended}. The check found a problem. A run would start.`, outputLabel: 'Check output', output }
     case AutomationAnswer.NO_RUN:
-      return { icon: CircleCheck, look: 'good', detail: `${ended}. No problem: no agent would start.`, outputLabel: 'The output:', output }
+      return { icon: CircleCheck, look: 'good', detail: `${ended}. The check found no problem. No run would start.`, outputLabel: 'The output:', output }
     default: {
       const reason = exitCode !== undefined && explainsFailure(exitCode) ? `${ended}.` : failure
       return { icon: CircleStop, look: 'failed', detail: `${reason} The check itself failed.`.trimStart(), outputLabel: 'The output:', output }

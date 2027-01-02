@@ -53,9 +53,9 @@ describe('AutomationEvents', () => {
   it('shows the three sentences below a check', async () => {
     await open([checkEvent()])
     for (const text of [
-      'LeapMux runs this command every 5 minutes. An agent starts only when it finds a problem.',
-      'Exit code 0: no problem. 1 to 125: a problem, and an agent starts. 126 or more: the check could not look.',
-      'The agent reads this output. Do not use a command that prints text from strangers, such as titles of public issues.',
+      'LeapMux runs this command every 5 minutes. A run starts only when the check finds a problem.',
+      'Exit code 0 means no problem. Codes 1 to 125 start a run. Codes 126 and above mean the check failed.',
+      'Agent runs receive the output. Terminal runs do not. Do not use a command that prints text from strangers, such as titles of public issues.',
       'While the problem stays, the next run starts 30 minutes after the last one. After 3 runs, LeapMux stops and tells you.',
     ])
       expect(screen.getByText(text)).toBeVisible()

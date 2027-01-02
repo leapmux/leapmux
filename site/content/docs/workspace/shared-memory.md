@@ -75,12 +75,12 @@ Routine unconfirmed entries at the **Repository** or **Workspace** level show a 
 
 Each card in [Tabs That Need You](/docs/workspace/attention/) lets you act without interrupting the agent:
 
-- **Review…** opens a dialog showing the current state, cumulative changes since version 1, and every earlier version with its own **Restore** button.
+- **Review…** opens a dialog showing the current state, cumulative changes since version 1, and every earlier version with its own **Restore** button. Use **Show Source** to inspect the Markdown behind instructions. Click **Acknowledge** to keep the current state and clear the card.
 - **Restore** (or **Restore…** when more than one earlier version exists) reverts the target to an earlier version. Restoring a **Deleted Role** brings back both the role and every entry deleted with it (skipping entries you already restored or moved elsewhere).
 - **Delete** removes a newly created entry or role. For a new role that already has entries or follow-up edits, **Delete** opens the review dialog first so nothing is lost silently.
 - **Snooze** hides the card for 30 minutes, 2 hours, or until tomorrow at 9:00, and **×** (Dismiss) clears the card while keeping the current state. Only you can dismiss or snooze a card, link repositories, or import notes.
 
-{{< screenshot src="role-approval-dialog" alt="The review dialog for a changed Reviewer role, showing the Bypass warning, current role fields, Changes since version 1, Earlier versions with per-version Restore buttons, and Dismiss." caption="A changed role in Review… shows the Bypass warning, cumulative diffs, and per-version Restore." >}}
+{{< screenshot src="role-approval-dialog" alt="The review dialog for a changed Reviewer role, showing the Bypass warning, current role fields, Changes since version 1, Earlier versions with per-version Restore buttons, and Acknowledge." caption="A changed role in Review… shows the Bypass warning, cumulative diffs, and per-version Restore." >}}
 
 On the command line, run `leapmux memory notices` to list active review cards, `leapmux memory notices <notice>` to inspect diffs and earlier versions, `leapmux memory revert <notice>` or `leapmux role restore <role>` to restore an earlier version, `leapmux role list --deleted` to see recoverable deleted roles, and `leapmux memory dismiss <notice>` or `leapmux memory snooze <notice>` to dismiss or snooze a card.
 

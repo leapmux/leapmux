@@ -29,7 +29,7 @@ export const CheckEventFields: Component<CheckEventFieldsProps> = (props) => {
   const intervalFaultId = createUniqueId()
   return (
     <>
-      <p class={styles.note}>{`LeapMux runs this command ${everyText(props.value.intervalSeconds)}. An agent starts only when it finds a problem.`}</p>
+      <p class={styles.note}>{`LeapMux runs this command ${everyText(props.value.intervalSeconds)}. A run starts only when the check finds a problem.`}</p>
       <CommandFields
         kind="check"
         label="Command"
@@ -43,8 +43,8 @@ export const CheckEventFields: Component<CheckEventFieldsProps> = (props) => {
         onTest={props.onTest}
         notes={(
           <>
-            <p class={styles.note}>Exit code 0: no problem. 1 to 125: a problem, and an agent starts. 126 or more: the check could not look.</p>
-            <p class={styles.note}>The agent reads this output. Do not use a command that prints text from strangers, such as titles of public issues.</p>
+            <p class={styles.note}>Exit code 0 means no problem. Codes 1 to 125 start a run. Codes 126 and above mean the check failed.</p>
+            <p class={styles.note}>Agent runs receive the output. Terminal runs do not. Do not use a command that prints text from strangers, such as titles of public issues.</p>
           </>
         )}
         beside={(

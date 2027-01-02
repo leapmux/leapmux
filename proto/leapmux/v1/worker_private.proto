@@ -533,6 +533,7 @@ message AgentStateLevel {
   bool supports_side_question = 54;
   uint64 failed_turn_seq = 55; // Non-zero when the latest turn ended in error/process exit; cleared when a new turn starts.
   string failed_turn_summary = 56; // Concise single-line failure reason for the composer failover banner.
+  string automation_run_started_at = 57; // Only on the main tab of a run.
 }
 
 message AgentStateRemoved {
@@ -558,6 +559,7 @@ message TerminalStateLevel {
   uint64 generation = 15;
   bool workspace_archived = 16;
   string scratch_id = 17; // Set when the terminal started in a scratch folder.
+  string automation_run_started_at = 18; // Only on the main tab of a run.
 }
 
 message TerminalStateRemoved {

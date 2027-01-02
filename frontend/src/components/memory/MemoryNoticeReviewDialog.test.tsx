@@ -89,7 +89,7 @@ describe('MemoryNoticeReviewDialog', () => {
           role: {
             name: 'Reviewer',
             whenToUse: 'Review pull requests.',
-            instructions: 'Read every changed line.',
+            instructions: 'Read **every** changed line.',
             agents: [{ provider: AgentProvider.CODEX, model: 'gpt-5.4', effort: 'high', permissions: { case: 'permissionPreset', value: PermissionPresetKind.BYPASS } }],
           },
         },
@@ -106,6 +106,9 @@ describe('MemoryNoticeReviewDialog', () => {
 
     const { onClose } = await open('r-rev')
     expect(dialog().getByRole('heading', { level: 2 })).toHaveTextContent('Changed Role: Reviewer')
+    expect(await dialog().findByText('every', { selector: 'strong' })).toBeVisible()
+    await press('Show Source')
+    expect(dialog().getByText('Read **every** changed line.')).toBeVisible()
     expect(dialog().getByText(/1 running agent uses this role\./)).toBeVisible()
     expect(screen.getByTestId('memory-notice-permission-warning')).toHaveTextContent('Bypass permissions: Starts with selects Codex with Bypass.')
     expect(dialog().getByText('Changes since version 1')).toBeVisible()
@@ -178,7 +181,7 @@ describe('MemoryNoticeReviewDialog', () => {
     })
     const r2 = await open('i-user')
     expect(dialog().getByRole('heading')).toHaveTextContent('Changed Instructions: You')
-    expect(dialog().getByText('Be brief.')).toBeVisible()
+    expect(await dialog().findByText('Be brief.')).toBeVisible()
     r2.unmount()
 
     machine.giveNotice('settings', {
@@ -254,7 +257,7 @@ describe('MemoryNoticeReviewDialog', () => {
     expect(dialog().getByText('Somebody dismissed this notice already, or restored an earlier version.')).toBeVisible()
   })
 
-  it('shows warning box, disabled Dismiss, and Retry on initial load failure and recovers on retry', async () => {
+  it('shows warning box, disabled Acknowledge, and Retry on initial load failure and recovers on retry', async () => {
     machine.giveNotice('settings', {
       kind: MemoryNoticeKind.CHANGED,
       target: { target: { case: 'settings', value: {} } },
@@ -270,16 +273,16 @@ describe('MemoryNoticeReviewDialog', () => {
 
     await open('settings')
     expect(dialog().getByText('Worker temporarily unreachable.')).toBeVisible()
-    expect(dialog().getByRole('button', { name: 'Dismiss' })).toBeDisabled()
+    expect(dialog().getByRole('button', { name: 'Acknowledge' })).toBeDisabled()
 
     failLoad = false
     fireEvent.click(dialog().getByRole('button', { name: 'Retry' }))
     await idle()
     expect(dialog().getByText('On')).toBeVisible()
-    expect(dialog().getByRole('button', { name: 'Dismiss' })).toBeEnabled()
+    expect(dialog().getByRole('button', { name: 'Acknowledge' })).toBeEnabled()
   })
 
-  it('handles Dismiss CAS conflict by warning and re-reading, then closes on valid Dismiss', async () => {
+  it('handles Acknowledge CAS conflict by warning and re-reading, then closes on valid Acknowledge', async () => {
     machine.giveNotice('settings', {
       kind: MemoryNoticeKind.CHANGED,
       target: { target: { case: 'settings', value: {} } },
@@ -301,14 +304,14 @@ describe('MemoryNoticeReviewDialog', () => {
     const initialReads = machine.requestsOf('getMemoryNotice').length
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
-    await press('Dismiss')
+    await press('Acknowledge')
     expect(toast.showWarnToast).toHaveBeenCalledWith('Somebody changed this meanwhile. Look at it again.', expect.anything())
     expect(onClose).not.toHaveBeenCalled()
     expect(machine.requestsOf('getMemoryNotice').length).toBeGreaterThan(initialReads)
 
     vi.advanceTimersByTime(SETTLE_MS)
     vi.useRealTimers()
-    await press('Dismiss')
+    await press('Acknowledge')
     expect(onClose).toHaveBeenCalledOnce()
     expect(machine.notices.has('settings')).toBe(false)
   })
@@ -350,7 +353,7 @@ describe('MemoryNoticeReviewDialog', () => {
       : undefined
     const r2 = await open('gone-race')
     expect(dialog().getByText('Somebody dismissed this notice already, or restored an earlier version.')).toBeVisible()
-    expect(dialog().queryByRole('button', { name: 'Dismiss' })).toBeNull()
+    expect(dialog().queryByRole('button', { name: 'Acknowledge' })).toBeNull()
     r2.unmount()
 
     // 3. CREATED role notice disables destructive Delete button when getMemoryNotice fails.

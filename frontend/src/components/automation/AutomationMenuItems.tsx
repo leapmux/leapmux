@@ -26,7 +26,9 @@ export const AutomationMenuItems: Component<{
       <button type="button" role="menuitem" onClick={() => openAutomationDialog({ kind: 'runs', automation: props.automation })}>Show Runs…</button>
       <Show when={!props.isArchived}>
         <DisabledReasonMenuItem reason={runReason()} onClick={() => void runNow(props.automation)}>Run Now</DisabledReasonMenuItem>
-        <DisabledReasonMenuItem reason={unavailable() ?? folderRefusal(runs())} onClick={() => openAutomationDialog({ kind: 'text', automation: props.automation })}>Run Now with Text…</DisabledReasonMenuItem>
+        <Show when={!level()?.terminal}>
+          <DisabledReasonMenuItem reason={unavailable() ?? folderRefusal(runs())} onClick={() => openAutomationDialog({ kind: 'text', automation: props.automation })}>Run Now with Text…</DisabledReasonMenuItem>
+        </Show>
         <DisabledReasonMenuItem reason={unavailable()} onClick={() => void (paused() ? resumeAutomation : pauseAutomation)(props.automation)}>{paused() ? 'Resume' : 'Pause'}</DisabledReasonMenuItem>
         <DisabledReasonMenuItem reason={unavailable()} onClick={() => editAutomation(props.automation)}>Edit…</DisabledReasonMenuItem>
       </Show>

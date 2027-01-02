@@ -188,6 +188,16 @@ export const diffStat = style({
 export const diffAdded = style({ color: 'var(--success-text)' })
 export const diffDeleted = style({ color: 'var(--danger-text)' })
 
+export const commandLine = style({
+  display: 'flex',
+  gap: 'var(--space-2)',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+  minWidth: 0,
+})
+
 export const cardControls = style({
   'display': 'flex',
   'alignItems': 'center',

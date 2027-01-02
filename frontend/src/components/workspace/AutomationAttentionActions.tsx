@@ -53,7 +53,7 @@ export function openAutomationEntry(item: AutomationAttentionItem, review: () =>
 async function openRunOf(item: AutomationAttentionItem, subject: SubjectOf<'blocks' | 'ended' | 'waits'>): Promise<void> {
   if (subject.kind === 'ended' && !subject.hasTab)
     return
-  automationShell()?.openRun(subject.alert.agentIds, item.known.automation.workspaceId)
+  automationShell()?.openRun(subject.alert.terminalId ? [subject.alert.terminalId] : subject.alert.agentIds, item.known.automation.workspaceId)
   if (subject.kind === 'ended')
     await dismissEntry(item.known, item.entry)
 }
@@ -61,7 +61,9 @@ async function openRunOf(item: AutomationAttentionItem, subject: SubjectOf<'bloc
 /** What an Automation of an agent does, on as few lines as possible, and the way to its complete content. */
 const NewsContent: Component<{ item: AutomationAttentionItem, row: AttentionRow, onReview: (button: HTMLButtonElement) => void }> = (props) => {
   const automation = () => props.item.known.automation
-  const permissions = () => permissionWords(automation())
+  const permissions = () => automation().terminal
+    ? { text: 'Terminal command', isWarning: true }
+    : permissionWords(automation())
   const isDeleted = () => automation().news === AutomationNews.DELETED
   const starts = () => automation().events.map(eventStartText).join(', ')
   /** What starts it, or what holds in the place of that. */
@@ -75,9 +77,10 @@ const NewsContent: Component<{ item: AutomationAttentionItem, row: AttentionRow,
   /** Each command, and what starts a paused Automation, because the line below has its state then. */
   const lines = createMemo(() => {
     const command = (start: string, bytes: number, label = '') => ({ label, text: `${showHiddenInCode(trimBlanks(start))}${bytes > utf8ByteLength(start) ? '…' : ''}`, isCommand: true })
-    const { condition, events } = automation()
+    const { condition, events, terminal } = automation()
     return [
       ...events.flatMap(({ kind }) => kind.case === 'check' ? [command(kind.value.commandStart, kind.value.commandBytes)] : []),
+      ...(terminal ? [command(terminal.commandStart, terminal.commandBytes, 'Terminal ')] : []),
       ...(condition ? [command(condition.commandStart, condition.commandBytes, 'Only if ')] : []),
       ...(isPaused(automation()) ? [{ label: '', text: starts(), isCommand: false }] : []),
     ]

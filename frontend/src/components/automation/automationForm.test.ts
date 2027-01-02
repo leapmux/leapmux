@@ -64,6 +64,7 @@ const withLaunch = (patch: Partial<AutomationDraft['launch']>) => (draft: Automa
 
 const SPECS: Record<string, AutomationSpec> = {
   'a time': spec(),
+  'a terminal command with its own shell': spec({ instruction: '', terminal: { command: 'echo foo\necho bar\n', shell: '/bin/sh' }, launch: { scratch: true } }),
   'nothing but what a save needs': create(AutomationSpecSchema, { events: [time()] }),
   'a time in another spelling': spec({ events: [time({ expression: ' FRI,Mon,wed  08:05 ', randomDelaySeconds: 420, runAfterAbsence: false })] }),
   'cron, and an expression that the app cannot read': spec({ events: [time({ expression: '0  9 * * MON-FRI' }), { ...time({ expression: 'every full moon' }), eventId: 'e-2', title: 'Full moon' }] }),
@@ -86,6 +87,23 @@ describe('specOf', () => {
     const draft = edited(stored)
     expect(toBinary(AutomationSpecSchema, specOf(draft, shows()))).toEqual(toBinary(AutomationSpecSchema, stored))
     expect(isChanged(draft, shows())).toBe(false)
+  })
+
+  it('shares only the location between run types and requires the matching content', () => {
+    const stored = spec({ launch: { workingDir: '/src/api', additionalDirs: ['/src/docs'], agentProvider: CODEX, roleId: 'r', permissionPreset: BYPASS } })
+    const draft = edited(stored, now => ({ ...now, runType: 'terminal' }))
+    expect(missingText(specOf(draft, shows()), undefined)).toBe('Write a terminal command.')
+    draft.now.terminal = { shell: 'zsh', command: 'git status' }
+    const terminal = specOf(draft, shows())
+    expect(terminal.launch).toMatchObject({ workingDir: '/src/api', additionalDirs: [], agentProvider: 0, permissionPreset: UNSPECIFIED })
+    expect(terminal.launch?.roleId).toBeUndefined()
+    expect(terminal.instruction).toBe('')
+    expect(terminal.terminal).toMatchObject(draft.now.terminal)
+    expect(missingText(terminal, undefined)).toBeUndefined()
+    const agent = specOf(edited(terminal, now => ({ ...now, runType: 'agent' })), shows())
+    expect(agent.terminal).toBeUndefined()
+    expect(agent.launch?.workingDir).toBe('/src/api')
+    expect(missingText(agent, undefined)).toBe('Write an instruction.')
   })
 
   it('keeps a value that the form does not know', () => {

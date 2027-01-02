@@ -94,9 +94,12 @@ func (e *AutomationEngine) RunNow(ctx context.Context, caller channel.Caller, au
 			if err != nil {
 				return err
 			}
+			if latestSpec.GetTerminal() != nil && text != "" {
+				return &rpcStatusError{code: codes.InvalidArgument, message: "Run Now with Text is available only for agent runs."}
+			}
 			sharesFolder := runsShareFolder(latestSpec.GetLaunch())
 			if works = runInTheWay(open, "", false); works != nil {
-				if strings.TrimSpace(text) == "" {
+				if strings.TrimSpace(text) == "" || works.TerminalID != "" {
 					return errRunByHandWorks
 				}
 				if _, err := q.GetAgentID(ctx, works.AgentID); errors.Is(err, sql.ErrNoRows) {

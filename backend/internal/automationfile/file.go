@@ -31,6 +31,7 @@ type document struct {
 	Name           text                 `yaml:"name,omitempty"`
 	Machine        text                 `yaml:"machine,omitempty"`
 	Agent          launchspec.Spec      `yaml:"agent,omitempty"`
+	Terminal       *Terminal            `yaml:"terminal,omitempty"`
 	Events         []event              `yaml:"events,omitempty"`
 	OnlyIf         text                 `yaml:"only_if,omitempty"`
 	OnlyIfShell    text                 `yaml:"only_if_shell,omitempty"`
@@ -39,7 +40,34 @@ type document struct {
 	NotifyWhenDone yamlfile.Value[bool] `yaml:"notify_when_done,omitempty"`
 	TidiesMemory   yamlfile.Value[bool] `yaml:"tidies_memory,omitempty"`
 
-	agentLine, eventsLine int
+	agentLine, terminalLine, eventsLine int
+}
+
+// Terminal is the command and location of a terminal run in a file.
+type Terminal struct {
+	WorkingDir     text                 `json:"working_dir,omitzero" yaml:"working_dir,omitempty"`
+	Scratch        yamlfile.Value[bool] `json:"scratch,omitzero" yaml:"scratch,omitempty"`
+	launchspec.Git `yaml:",inline"`
+	Shell          text `json:"shell,omitzero" yaml:"shell,omitempty"`
+	Command        text `json:"command" yaml:"command"`
+}
+
+func (d *document) location() launchspec.Spec {
+	if term := d.Terminal; term != nil {
+		return launchspec.Spec{WorkingDir: term.WorkingDir, Scratch: term.Scratch, Git: term.Git}
+	}
+	return d.Agent
+}
+
+// TerminalOf gives the terminal settings of a saved spec, or nil for agent runs.
+func TerminalOf(spec *leapmuxv1.AutomationSpec) *Terminal {
+	term := spec.GetTerminal()
+	if term == nil {
+		return nil
+	}
+	location := launchspec.FromLaunch(spec.GetLaunch(), nil)
+	return &Terminal{WorkingDir: location.WorkingDir, Scratch: location.Scratch, Git: location.Git,
+		Shell: stated(term.GetShell()), Command: yamlfile.Of(term.GetCommand())}
 }
 
 // event is a time, a check, or a webhook. Only the first four values belong to a time, only the next three belong to a check, and only webhook belongs to a webhook.
@@ -86,6 +114,11 @@ func readDocument(o *yamlfile.Object) document {
 	}
 	if agent := o.Object("agent"); agent != nil {
 		d.Agent = launchspec.Read(agent)
+	}
+	if term := o.Object("terminal"); term != nil {
+		d.Terminal = &Terminal{Command: yamlfile.Take[string](term, "command"), Shell: yamlfile.Take[string](term, "shell"),
+			WorkingDir: yamlfile.TakePath(term, "working_dir"), Scratch: yamlfile.Take[bool](term, "scratch"), Git: launchspec.ReadGit(term)}
+		d.terminalLine = term.Line
 	}
 	for _, item := range o.Objects("events") {
 		d.Events = append(d.Events, readEvent(item))
@@ -135,6 +168,10 @@ func (d *document) lines() map[string]int {
 	lines := map[string]int{"agent": d.agentLine, "events": d.eventsLine}
 	addLines(lines, "", reflect.ValueOf(d).Elem())
 	addLines(lines, "agent.", reflect.ValueOf(d.Agent))
+	if d.Terminal != nil {
+		lines["terminal"] = d.terminalLine
+		addLines(lines, "terminal.", reflect.ValueOf(*d.Terminal))
+	}
 	// Two values contradict each other here, and the later one is what the person looks at.
 	lines["agent.permission_mode"] = max(d.Agent.Permissions.Line, d.Agent.PermissionMode.Line)
 	for i, e := range d.Events {
@@ -221,7 +258,7 @@ func Read(data []byte) (*File, error) {
 		return nil, Faults{{Err: faultOf(err)}}
 	}
 	r := reader{lines: d.lines(), refused: map[string]bool{}}
-	file := &File{Machine: d.Machine, agent: d.Agent, spec: r.spec(&d), lines: r.lines}
+	file := &File{Machine: d.Machine, agent: d.location(), spec: r.spec(&d), lines: r.lines}
 	for _, fault := range Check(file.spec) {
 		// The reader left this value out, so Check misses it only for this reason.
 		if !r.refused[fault.Field] {
@@ -331,9 +368,18 @@ func (r *reader) spec(d *document) *leapmuxv1.AutomationSpec {
 		Name: d.Name.V, Instruction: d.Instruction.V, NotifyWhenDone: d.NotifyWhenDone.V, TidiesMemory: d.TidiesMemory.V,
 		RunLimitMs: r.duration(d.StopAfter, "stop_after", runLimit, contracts.AutomationRunDefaultMs),
 	}
-	launch, err := d.Agent.BuildWithoutRole(nil)
+	block := "agent"
+	if term := d.Terminal; term != nil {
+		block = "terminal"
+		if d.agentLine != 0 || d.Instruction.Set {
+			r.fail(block, yamlfile.Errorf(d.terminalLine, "Choose terminal or agent with instruction."))
+		}
+		spec.Terminal = &leapmuxv1.AutomationTerminal{Command: term.Command.V, Shell: r.optional(term.Shell, "terminal.shell")}
+	}
+	location := d.location()
+	launch, err := location.BuildWithoutRole(nil)
 	if err != nil {
-		r.fail("agent", faultOf(err))
+		r.fail(block, faultOf(err))
 	}
 	spec.Launch = launch
 	if d.OnlyIf.Set || d.OnlyIfShell.Set {
@@ -392,10 +438,14 @@ func (r *reader) event(field string, e event) *leapmuxv1.AutomationEvent {
 // The file always has the zone of a time, although the zone of the machine is the default: a machine can move.
 func Write(spec *leapmuxv1.AutomationSpec, machine string, roleName func(id string) string) (string, error) {
 	d := document{
-		Name: yamlfile.Of(spec.GetName()), Machine: stated(machine), Agent: launchspec.FromLaunch(spec.GetLaunch(), roleName),
+		Name: yamlfile.Of(spec.GetName()), Machine: stated(machine), Terminal: TerminalOf(spec),
 		OnlyIf: command(spec.GetOnlyIf().GetCommand()), OnlyIfShell: stated(spec.GetOnlyIf().GetShell()),
-		Instruction: yamlfile.Of(spec.GetInstruction()),
-		StopAfter:   runLimit.stated(spec.GetRunLimitMs(), contracts.AutomationRunDefaultMs),
+
+		StopAfter: runLimit.stated(spec.GetRunLimitMs(), contracts.AutomationRunDefaultMs),
+	}
+	if d.Terminal == nil {
+		d.Agent = launchspec.FromLaunch(spec.GetLaunch(), roleName)
+		d.Instruction = yamlfile.Of(spec.GetInstruction())
 	}
 	if spec.GetNotifyWhenDone() {
 		d.NotifyWhenDone = yamlfile.Of(true)

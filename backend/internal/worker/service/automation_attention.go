@@ -6,20 +6,25 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/timefmt"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
 // isQuietEnd is the rule of AgentInfo.quiet_turn_end for an agent or a terminal of an Automation run: nobody hears that
-// its turn or its program ends. Only the own agent of a run can speak for the run, and only when the run started with
+// its turn or its program ends. Only the main tab of a run can speak for the run, and only when the run started with
 // notify_when_done. After an input of the user, the run is a conversation, so every end counts again.
-func isQuietEnd(tabID, ownAgentID string, notifyWhenDone bool, userInputAt sqltime.SQLiteNullTime) bool {
-	return !userInputAt.Valid && (tabID != ownAgentID || !notifyWhenDone)
+func isQuietEnd(tabID, ownTabID string, notifyWhenDone bool, userInputAt sqltime.SQLiteNullTime) bool {
+	return !userInputAt.Valid && (tabID != ownTabID || !notifyWhenDone)
 }
 
-// quietAgents returns the agents of rows with quiet_turn_end. A subagent is never one of them: it has no opener, and the
-// app makes no sound for it.
-func (svc *Service) quietAgents(ctx context.Context, rows []db.Agent) map[string]bool {
-	quiet := make(map[string]bool)
+type agentRunFacts struct {
+	quiet  map[string]bool
+	starts map[string]string
+}
+
+// Only the main tab shows the start time. Other agents of the run can also have quiet ends.
+func (svc *Service) agentRuns(ctx context.Context, rows []db.Agent) agentRunFacts {
+	facts := agentRunFacts{quiet: make(map[string]bool), starts: make(map[string]string)}
 	for start := 0; start < len(rows); start += privateSnapshotBatchSize {
 		batch := rows[start:min(start+privateSnapshotBatchSize, len(rows))]
 		ids := make([]string, 0, len(batch))
@@ -30,13 +35,29 @@ func (svc *Service) quietAgents(ctx context.Context, rows []db.Agent) map[string
 		if err != nil {
 			// The user then hears of an end once too often, and not once too rarely.
 			slog.Warn("read the Automation runs of the agents failed", "error", err)
-			return nil
+			return agentRunFacts{}
 		}
 		for _, run := range runs {
-			quiet[run.TabID] = isQuietEnd(run.TabID, run.OwnAgentID, run.NotifyWhenDone, run.UserInputAt)
+			if run.TabID == run.OwnAgentID {
+				facts.starts[run.TabID] = timefmt.Format(run.StartedAt.Time)
+			}
+			facts.quiet[run.TabID] = isQuietEnd(run.TabID, run.OwnAgentID, run.NotifyWhenDone, run.UserInputAt)
 		}
 	}
-	return quiet
+	return facts
+}
+
+func (svc *Service) terminalRunStarts(ctx context.Context, ids []string) map[string]string {
+	runs, err := svc.Queries.ListTerminalRunStarts(ctx, ids)
+	if err != nil {
+		slog.Warn("read the Automation runs of the terminals failed", "error", err)
+		return nil
+	}
+	starts := make(map[string]string, len(runs))
+	for _, run := range runs {
+		starts[run.TerminalID] = timefmt.Format(run.StartedAt.Time)
+	}
+	return starts
 }
 
 // recordTabEnd records for Needs Attention that a turn ended (COMPLETED), that a program ended (EXIT), or that a program
@@ -72,7 +93,7 @@ func (svc *Service) recordTabEnd(ctx context.Context, tabType leapmuxv1.TabType,
 		return
 	}
 	mayBeQuiet := kind != leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR
-	if run != nil && mayBeQuiet && isQuietEnd(ownerID, run.AgentID, run.NotifyWhenDone, run.UserInputAt) {
+	if run != nil && mayBeQuiet && isQuietEnd(ownerID, run.TabID, run.NotifyWhenDone, run.UserInputAt) {
 		return
 	}
 	recorded := svc.recordTabAttentionLocked(ctx, tabType, tabID, kind, exitCode)

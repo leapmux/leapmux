@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { AutomationRun, AutomationRunFolder } from '~/generated/proto/leapmux/v1/automation_pb'
-import type { AgentTab, Tab } from '~/stores/tab.types'
+import type { AgentTab, Tab, TerminalTab } from '~/stores/tab.types'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import CircleCheck from 'lucide-solid/icons/circle-check'
 import CircleMinus from 'lucide-solid/icons/circle-minus'
@@ -8,8 +8,10 @@ import CircleQuestionMark from 'lucide-solid/icons/circle-question-mark'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Pin from 'lucide-solid/icons/pin'
 import Square from 'lucide-solid/icons/square'
+import Terminal from 'lucide-solid/icons/terminal'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
+import { MarkdownText } from '~/components/chat/MarkdownText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
@@ -21,10 +23,11 @@ import { AutomationRunStatus } from '~/generated/proto/leapmux/v1/automation_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { elapsedText } from '~/lib/durationText'
-import { showHiddenCharacters, trimBlanks } from '~/lib/hiddenCharacters'
+import { showHiddenCharacters, showHiddenInCode, trimBlanks } from '~/lib/hiddenCharacters'
 import { cleanPath, detectFlavor, relativeUnder } from '~/lib/paths'
 import { stopRun } from './automationActions'
 import * as styles from './automationRuns.css'
+import { RunStartBadge } from './RunStartBadge'
 
 const {
   STARTING,
@@ -125,7 +128,7 @@ export interface RunKeepInput {
 }
 
 export interface RunKeepState {
-  ownTab: AgentTab | undefined
+  ownTab: AgentTab | TerminalTab | undefined
   openedAgents: AgentTab[]
   ownTabPinned: boolean
   hasPinnedTab: boolean
@@ -137,7 +140,7 @@ export interface RunKeepState {
 }
 
 function collectRunFolderPaths(
-  ownTab: AgentTab | undefined,
+  ownTab: AgentTab | TerminalTab | undefined,
   localOpened: readonly AgentTab[],
   ownWorktree: boolean | undefined,
 ): string[] {
@@ -175,12 +178,12 @@ function collectRunFolderPaths(
 
 /** Determine whether cleanup leaves a run alone and list each reason in View B2 order. */
 export function evaluateRunKeepState(input: RunKeepInput): RunKeepState {
-  const ownTab = input.run.agentId
-    ? input.tabs.find((tab): tab is AgentTab => tab.type === TabType.AGENT && tab.id === input.run.agentId)
-    : undefined
+  const ownTab = input.tabs.find((tab): tab is AgentTab | TerminalTab =>
+    (tab.type === TabType.AGENT && tab.id === input.run.agentId)
+    || (tab.type === TabType.TERMINAL && tab.id === input.run.terminalId))
   const openedAgents = collectOpenedAgents(input.run.agentId, input.tabs, id => input.spawnedByAgentId?.(id))
   const localOpened = openedAgents.filter(agent => !agent.workerId || agent.workerId === input.workerId)
-  const localRunTabs: AgentTab[] = ownTab ? [ownTab, ...localOpened] : localOpened
+  const localRunTabs: (AgentTab | TerminalTab)[] = ownTab ? [ownTab, ...localOpened] : localOpened
 
   const ownTabPinned = Boolean(ownTab?.pinned)
   const hasPinnedTab = localRunTabs.some(tab => Boolean(tab.pinned))
@@ -291,7 +294,7 @@ export interface AutomationRunRowProps {
   isFolderPinned?: ((workerId: string, dir: string) => boolean) | undefined
   ownWorktree?: boolean | undefined
   now: Date
-  onOpenTab: (agentId: string) => void
+  onOpenTab: (tabId: string) => void
   onTogglePin?: ((tab: Tab) => void) | undefined
 }
 
@@ -423,6 +426,9 @@ export const AutomationRunRow: Component<AutomationRunRowProps> = (props) => {
           </span>
         </Show>
         <div class={styles.cardControls}>
+          <Show when={!nonRun() && props.run.startedAt}>
+            {start => <RunStartBadge timestamp={timestampDate(start()).getTime()} />}
+          </Show>
           <Show when={isPinned()}>
             <Tooltip text="Pinned" showWhen="always"><span class={styles.iconMuted} data-testid="automation-run-pin"><Icon icon={Pin} size="xs" /></span></Tooltip>
           </Show>
@@ -438,14 +444,14 @@ export const AutomationRunRow: Component<AutomationRunRowProps> = (props) => {
           </Show>
           <Show when={!nonRun()}>
             <Show
-              when={props.run.agentId}
+              when={props.run.agentId || props.run.terminalId}
               fallback={<span class={styles.statusText}>Tab closed</span>}
             >
-              {agentId => (
+              {tabId => (
                 <button
                   type="button"
                   class="outline small"
-                  onClick={() => props.onOpenTab(agentId())}
+                  onClick={() => props.onOpenTab(tabId())}
                 >
                   Open
                 </button>
@@ -482,8 +488,23 @@ export const AutomationRunRow: Component<AutomationRunRowProps> = (props) => {
         </div>
       </div>
 
+      <Show when={props.run.terminal}>
+        {term => (
+          <div class={styles.commandLine}>
+            <Icon icon={Terminal} size="sm" />
+            <code>{showHiddenInCode(term().command)}</code>
+            <Show when={props.run.commandExitCode !== undefined}>
+              <span class={styles.statusText} classList={{ [styles.statusDanger]: props.run.commandExitCode !== 0 }}>
+                {`Exit code ${props.run.commandExitCode}`}
+              </span>
+            </Show>
+          </div>
+        )}
+      </Show>
       <Show when={displayBody()}>
-        {text => <p class={styles.plainBody}>{text()}</p>}
+        {text => props.run.lastReply
+          ? <MarkdownText text={text()} nonInteractive />
+          : <p class={styles.plainBody}>{text()}</p>}
       </Show>
 
       <Show when={props.run.notice}>

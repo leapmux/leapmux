@@ -59,8 +59,8 @@ describe('outcomeWords', () => {
   }
 
   it('says what a check found', () => {
-    expect(words('check', { answer: RUN, exitCode: 1, durationMs: 220, output: 'x' })).toEqual({ look: 'attention', detail: 'Exit code 1 after 0.2 seconds. A problem: an agent would start.', outputLabel: 'The agent would get this output:', output: 'x' })
-    expect(words('check', { answer: NO_RUN, exitCode: 0, durationMs: 12_400, output: '' })).toMatchObject({ look: 'good', detail: 'Exit code 0 after 12 seconds. No problem: no agent would start.', outputLabel: 'The output:' })
+    expect(words('check', { answer: RUN, exitCode: 1, durationMs: 220, output: 'x' })).toEqual({ look: 'attention', detail: 'Exit code 1 after 0.2 seconds. The check found a problem. A run would start.', outputLabel: 'Check output', output: 'x' })
+    expect(words('check', { answer: NO_RUN, exitCode: 0, durationMs: 12_400, output: '' })).toMatchObject({ look: 'good', detail: 'Exit code 0 after 12 seconds. The check found no problem. No run would start.', outputLabel: 'The output:' })
   })
 
   it('says why a check could not look', () => {
@@ -83,13 +83,13 @@ describe('CommandFields', () => {
     const { onTest } = open()
     onTest.mockResolvedValue(outcome({ answer: RUN, exitCode: 1, durationMs: 400, output: '<b>90 %</b> <img src=x onerror=alert(1)> https://example.com' }))
     await test()
-    expect(result()).toBe('Exit code 1 after 0.4 seconds. A problem: an agent would start.')
-    expect(screen.getByText('The agent would get this output:')).toBeVisible()
+    expect(result()).toBe('Exit code 1 after 0.4 seconds. The check found a problem. A run would start.')
+    expect(screen.getByText('Check output')).toBeVisible()
     expect(output()!.textContent).toBe('<b>90 %</b> <img src=x onerror=alert(1)> https://example.com')
     expect(output()!.children).toHaveLength(0)
   })
 
-  it('says when no agent would start, and when the command printed nothing', async () => {
+  it('says when no run would start, and when the command printed nothing', async () => {
     const { onTest } = open()
     onTest.mockResolvedValue(outcome({ answer: NO_RUN, exitCode: 0, durationMs: 200, output: 'All good' }))
     await test()
@@ -126,7 +126,7 @@ describe('CommandFields', () => {
     expect(screen.getByRole('button', { name: 'Test Check' })).toBeDisabled()
     answer.resolve(outcome({ answer: NO_RUN, exitCode: 0, durationMs: 3000 }))
     await vi.advanceTimersByTimeAsync(5000)
-    expect(result()).toBe('Exit code 0 after 3.0 seconds. No problem: no agent would start.')
+    expect(result()).toBe('Exit code 0 after 3.0 seconds. The check found no problem. No run would start.')
     expect(screen.getByRole('button', { name: 'Test Check' })).toBeEnabled()
   })
 

@@ -1,12 +1,11 @@
 import type { Component } from 'solid-js'
-import type { ContentPart } from './automationContent'
 import type { ReviewButton } from '~/components/common/ReviewDialog'
 import type { ReviewDifference, ReviewEarlierVersion } from '~/components/common/ReviewVersions'
 import type { Automation, AutomationDifference, AutomationEarlierVersion, GetAutomationResponse } from '~/generated/proto/leapmux/v1/automation_pb'
 import type { KnownAutomation } from '~/stores/automations.store'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { Code } from '@connectrpc/connect'
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { workerAutomation } from '~/api/workerRpc'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { ReviewDialog } from '~/components/common/ReviewDialog'
@@ -30,16 +29,6 @@ import { contentOf } from './automationContent'
 import { refOf } from './automationShell'
 import { isPaused } from './automationState'
 
-const Part: Component<{ part: ContentPart }> = (props) => {
-  const id = createUniqueId()
-  return (
-    <div>
-      <div id={id} class={reviewStyles.partLabel}>{showHiddenInCode(props.part.label)}</div>
-      <ValueBox labelledBy={id} text={props.part.text} isCode={props.part.isCode} isWarning={props.part.isWarning} />
-    </div>
-  )
-}
-
 /** Permissions with Bypass and elevated shared-memory tidying rights carry a warning style. */
 function isDifferenceWarning(label: string, value: string): boolean {
   return (label === 'Permissions' && /\bBypass\b/.test(value))
@@ -52,6 +41,7 @@ function toReviewDifference(diff: AutomationDifference): ReviewDifference {
     oldValue: diff.oldValue,
     newValue: diff.newValue,
     isCode: diff.isCode,
+    isMarkdown: diff.label === 'Instruction',
     oldWarning: isDifferenceWarning(diff.label, diff.oldValue),
     newWarning: isDifferenceWarning(diff.label, diff.newValue),
   }
@@ -71,7 +61,7 @@ const PresentContent: Component<{ present: GetAutomationResponse }> = (props) =>
   const content = createMemo(() => contentOf(props.present.spec!, props.present.automation!, id => roleDisplayName(memory()?.roles() ?? [], id)))
   return (
     <>
-      <For each={content().main}>{part => <Part part={part} />}</For>
+      <For each={content().main}>{part => <ValueBox {...part} />}</For>
       <dl class={styles.restValues}>
         <For each={content().rest}>
           {part => (
@@ -185,7 +175,7 @@ export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose
     else
       void read()
   }
-  /** After a pause, the entry still waits for **Dismiss**. */
+  /** After a pause, the entry still waits for **Acknowledge**. */
   const stays = async (change: Promise<boolean>) => {
     await change
     return false
@@ -210,7 +200,7 @@ export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose
   const buttons = (): ReviewButton[] => {
     const dismiss: ReviewButton = {
       id: 'dismiss',
-      label: 'Dismiss',
+      label: 'Acknowledge',
       refusal: failure() !== undefined && present() === undefined ? 'LeapMux could not read the Automation.' : undefined,
       onPress: () => void act('dismiss', seen => dismissEntry(seen, 'news')),
     }
@@ -239,7 +229,7 @@ export const AutomationReviewDialog: Component<{ known: KnownAutomation, onClose
       onClose={() => props.onClose()}
       aside={(
         <Show when={versions().length > 0}>
-          <span class={reviewStyles.dismissNote}>Dismiss also deletes the earlier versions.</span>
+          <span class={reviewStyles.dismissNote}>Acknowledge also deletes the earlier versions.</span>
         </Show>
       )}
       testId="automation-review"

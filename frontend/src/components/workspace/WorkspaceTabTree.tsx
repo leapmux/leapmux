@@ -32,6 +32,7 @@ import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-po
 import WifiOff from 'lucide-solid/icons/wifi-off'
 import X from 'lucide-solid/icons/x'
 import { children, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, useContext } from 'solid-js'
+import { RunStartBadge } from '~/components/automation/RunStartBadge'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
@@ -79,6 +80,7 @@ import {
   rowWithRestingClusterAction,
   sidebarActions,
   sidebarActionsCluster,
+  sidebarActionsSlot,
 } from '../tree/sidebarActions.css'
 import { WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
 import { FolderContextMenu } from './FolderContextMenu'
@@ -276,6 +278,7 @@ const TabLeaf: Component<{
   const becomingParent = () => tabDrag?.parentDropId?.() === parentDropId
   const isNativeSubagent = () => isSubagentTab(props.tab)
   const canCloseLeaf = () => canCloseTab(props.archived, props.tab)
+  const runStart = () => (props.tab.type === CommonTabType.AGENT || props.tab.type === CommonTabType.TERMINAL) && props.tab.automationRunStartedAt
   const hasNotificationDot = () => Boolean(props.tab.hasNotification || props.hiddenChildNotification)
   /* oxlint-disable solid/reactivity -- stable identifier for the draggable row */
   const dragRow = createGuardedDraggableRow(
@@ -315,7 +318,7 @@ const TabLeaf: Component<{
         ? css.nativeSubagentRow
         : ''}`}
       classList={{
-        [rowWithRestingAction]: hasNotificationDot(),
+        [rowWithRestingAction]: hasNotificationDot() && !runStart(),
       }}
       style={{
         [LEVEL_VAR]: String(props.depth),
@@ -441,10 +444,14 @@ const TabLeaf: Component<{
         <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
           {dirs => <Tooltip text={dirs().join('\n')}><span class="badge compact" data-tab-hover-detail="" data-variant="secondary">{`+${dirs().length}`}</span></Tooltip>}
         </Show>
+        <Show when={runStart()}>
+          {timestamp => <RunStartBadge timestamp={timestamp()} compact />}
+        </Show>
         <TabStatusBadge details={details()} layout="sidebar" disableTooltip={!!bindHover} />
       </div>
       {/* A double click on the row renames the tab, and one on a button is only two clicks on it. */}
-      <div class={sidebarActions} onDblClick={e => e.stopPropagation()}>
+      {/* Keep the time under the pointer while the Close and menu buttons appear. */}
+      <div class={runStart() ? sidebarActionsSlot : sidebarActions} onDblClick={e => e.stopPropagation()}>
         <Show when={canCloseLeaf()}>
           <IconButton
             icon={X}

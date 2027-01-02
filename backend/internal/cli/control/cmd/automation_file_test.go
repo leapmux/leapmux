@@ -98,6 +98,23 @@ func TestAutomationCreate_OfAnAgent(t *testing.T) {
 	}, data["commands"], "JSON has the exact text")
 }
 
+func TestAutomationCreate_Terminal(t *testing.T) {
+	machine := &fakeAutomations{name: "mac-mini"}
+	startAutomationTab(t, machine)
+	path := writeAutomationFile(t, `name: Report
+terminal:
+  scratch: true
+  shell: bash
+  command: |
+    echo report
+events:
+  - time: daily 09:00
+`)
+	data := runControl(t, "automation", "create", path).Data(t)
+	assert.Equal(t, []any{map[string]any{"kind": "terminal", "shell": "bash", "command": "echo report\n"}}, data["commands"])
+	runControl(t, "automation", "test", "--file", path).requireFailure(t, cli.CodeUsage)
+}
+
 func TestAutomationCreate_SaysEveryFault(t *testing.T) {
 	machine, _ := startOneMachine(t)
 	path := writeAutomationFile(t, "name: x\nagent:\n  provider: clippy\nevents:\n  - time: weekdays 9\n  - check: ls\n    every: 10s\nonly_if_shell: bash\n")

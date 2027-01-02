@@ -175,9 +175,9 @@ type automationStart struct {
 	LatestAt automationMoment `json:"latest_at,omitzero"`
 }
 
-// automationCommand is a check, or the condition.
+// automationCommand describes a check, a condition, or a terminal command.
 type automationCommand struct {
-	// Kind is "check" or "only_if".
+	// Kind is "check", "only_if", or "terminal".
 	Kind    string `json:"kind"`
 	Title   string `json:"title,omitempty"`
 	Shell   string `json:"shell,omitempty"`
@@ -185,18 +185,22 @@ type automationCommand struct {
 }
 
 const (
-	commandCheck  = "check"
-	commandOnlyIf = "only_if"
+	commandCheck    = "check"
+	commandOnlyIf   = "only_if"
+	commandTerminal = "terminal"
 )
 
 func (c automationCommand) label() string {
-	if c.Kind == commandOnlyIf {
+	switch c.Kind {
+	case commandTerminal:
+		return "Terminal"
+	case commandOnlyIf:
 		return "Only if"
 	}
 	return "Check “" + c.Title + "”"
 }
 
-func automationCommandsOf(spec *leapmuxv1.AutomationSpec) []automationCommand {
+func testableCommandsOf(spec *leapmuxv1.AutomationSpec) []automationCommand {
 	var commands []automationCommand
 	for _, event := range spec.GetEvents() {
 		if check := event.GetCheck(); check != nil {
@@ -410,7 +414,10 @@ func saveAutomationFile(inv *cli.Invocation, mayChange bool) (any, error) {
 			}
 		}
 		if isAgentTab() {
-			result.Commands = automationCommandsOf(spec)
+			result.Commands = testableCommandsOf(spec)
+			if term := spec.GetTerminal(); term != nil {
+				result.Commands = append(result.Commands, automationCommand{Kind: commandTerminal, Shell: term.GetShell(), Command: term.GetCommand()})
+			}
 		}
 		return err
 	})
@@ -696,7 +703,7 @@ func runAutomationTest(inv *cli.Invocation) (any, error) {
 			}
 			workerID, spec = found.machine.id, resp.GetSpec()
 		}
-		commands := automationCommandsOf(spec)
+		commands := testableCommandsOf(spec)
 		var skipped []automationTest
 		for _, event := range spec.GetEvents() {
 			if event.GetWebhook() != nil {

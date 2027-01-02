@@ -63,6 +63,16 @@ func Differences(before, after Version, programs Programs, roleName func(id stri
 	}
 	c.compareTidiesMemory()
 	c.compareCommands()
+	if before.Spec.GetTerminal() != nil || after.Spec.GetTerminal() != nil {
+		kind := func(spec *leapmuxv1.AutomationSpec) value {
+			if spec.GetTerminal() != nil {
+				return plain("Terminal")
+			}
+			return plain("Agent")
+		}
+		c.compare("Each run starts", kind(before.Spec), kind(after.Spec))
+		c.compareCommand(place{kind: "Terminal"}, before.Spec.GetTerminal(), after.Spec.GetTerminal())
+	}
 	c.comparePermissions()
 	c.compareAgent()
 	c.compare("Instruction", plain(before.Spec.GetInstruction()), plain(after.Spec.GetInstruction()))
@@ -124,7 +134,7 @@ func (c *comparison) compareTidiesMemory() {
 
 // ---- The commands ----
 
-// shellCommand is a check or a condition.
+// shellCommand is a check, a condition, or a terminal command.
 type shellCommand interface {
 	GetShell() string
 	GetCommand() string
@@ -155,7 +165,7 @@ func (c *comparison) compareCommands() {
 func (c *comparison) compareCommand(p place, old, next shellCommand) {
 	before, after := plain(old.GetCommand()), plain(next.GetCommand())
 	if before.text != "" && after.text == "" {
-		// Only a condition can have no command. Its shell goes with it.
+		// A removed condition or terminal command takes its shell with it.
 		c.compareCode(p.label(inShell(old)), before, after)
 		return
 	}

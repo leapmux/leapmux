@@ -5,7 +5,7 @@ import { createEffect, createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AutomationEventStateSchema, AutomationNews, AutomationRunAlertKind, AutomationSchema } from '~/generated/proto/leapmux/v1/automation_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
-import { createAutomationsStore, newFailedRunAgent, nextDueAt } from './automations.store'
+import { createAutomationsStore, newFailedRunTab, nextDueAt } from './automations.store'
 
 const level = (automationId: string, init: MessageInitShape<typeof AutomationSchema> = {}) => create(AutomationSchema, { automationId, name: automationId, ...init })
 
@@ -175,11 +175,12 @@ describe('nextDueAt', () => {
   })
 })
 
-describe('newFailedRunAgent', () => {
+describe('newFailedRunTab', () => {
   const { BLOCKS, FAILED, TIME_LIMIT, WAITS_FOR_USER } = AutomationRunAlertKind
   const alerts = (...runs: [string, AutomationRunAlertKind][]) => level('a', { runAlerts: runs.map(([runId, kind]) => ({ runId, kind, agentIds: [`agent of ${runId}`] })) })
 
   it.each([
+    ['a terminal run that failed', alerts(), level('a', { runAlerts: [{ runId: 'r1', kind: FAILED, terminalId: 'term' }] }), 'term'],
     ['a run that failed', alerts(), alerts(['r1', FAILED]), 'agent of r1'],
     ['a run that reached its limit', alerts(['r1', FAILED]), alerts(['r2', TIME_LIMIT], ['r1', FAILED]), 'agent of r2'],
     ['a run that waited before', alerts(['r1', WAITS_FOR_USER]), alerts(['r1', FAILED]), 'agent of r1'],
@@ -189,6 +190,6 @@ describe('newFailedRunAgent', () => {
     ['a run that waits or blocks', alerts(), alerts(['r1', WAITS_FOR_USER], ['r2', BLOCKS]), undefined],
     ['no alert', alerts(['r1', FAILED]), alerts(), undefined],
   ])('for %s', (_, before, now, agentId) => {
-    expect(newFailedRunAgent(before, now)).toBe(agentId)
+    expect(newFailedRunTab(before, now)).toBe(agentId)
   })
 })

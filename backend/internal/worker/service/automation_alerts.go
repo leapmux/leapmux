@@ -59,9 +59,13 @@ func (e *AutomationEngine) runAlerts(ctx context.Context, automation *db.Automat
 	}
 	for i := range ended[:min(len(ended), endedRunAlertsMax)] {
 		run := &ended[i]
-		alerts = append(alerts, &leapmuxv1.AutomationRunAlert{
-			RunId: run.ID, Title: run.Title, AgentIds: []string{run.AgentID}, Kind: *run.Alert, Text: run.Failure,
-		})
+		alert := &leapmuxv1.AutomationRunAlert{
+			RunId: run.ID, Title: run.Title, TerminalId: run.TerminalID, Kind: *run.Alert, Text: run.Failure,
+		}
+		if run.AgentID != "" {
+			alert.AgentIds = []string{run.AgentID}
+		}
+		alerts = append(alerts, alert)
 	}
 	return alerts, nil
 }
@@ -206,11 +210,11 @@ func endRunAlert(ctx context.Context, q *db.Queries, run *db.AutomationRun) erro
 // dismissAlertOfClosedTab ends the alert of the run whose own tab the user closes. A close by an agent ends nothing, and
 // neither does one that the Worker learns from its Hub. The close goes on after a fault, and the entry then stays.
 func (e *AutomationEngine) dismissAlertOfClosedTab(ctx context.Context, caller channel.Caller, tab *leapmuxv1.TabIdent) {
-	if len(caller.Agents) > 0 || tab.GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT {
+	if len(caller.Agents) > 0 || (tab.GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT && tab.GetTabType() != leapmuxv1.TabType_TAB_TYPE_TERMINAL) {
 		return
 	}
 	run, err := runOfTab(ctx, e.svc.Queries, tab.GetTabId())
-	if err == nil && run != nil && run.AgentID == tab.GetTabId() && run.Alert != nil {
+	if err == nil && run != nil && run.TabID == tab.GetTabId() && run.Alert != nil {
 		err = e.dismissRunAlert(ctx, run.AutomationID, oneRunEntry+run.ID)
 	}
 	if err != nil {

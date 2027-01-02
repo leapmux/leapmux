@@ -90,6 +90,13 @@ func (e *AutomationEngine) endAfterRestart(ctx context.Context, run *db.Automati
 	if run.EndedAt.Valid {
 		return runEnd{}, true, nil
 	}
+	if run.TerminalID != "" {
+		if run.Status == runWorking {
+			return endOf(runEndsNow(runInterrupted, "LeapMux restarted while the terminal command ran.")), true, nil
+		}
+		// The durable terminal creation knows whether it claimed the command.
+		return runEnd{}, false, nil
+	}
 	agents, err := e.svc.Queries.ListOpenAgentIDsOfRun(ctx, run.ID)
 	if err != nil {
 		return runEnd{}, false, fmt.Errorf("list its agents: %w", err)
@@ -140,7 +147,7 @@ func (e *AutomationEngine) storeEndAfterRestart(ctx context.Context, run *db.Aut
 		return fmt.Errorf("store the end of the run: %w", err)
 	}
 	if ending.givesAlert() {
-		e.svc.acknowledgeTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, run.AgentID)
+		e.svc.acknowledgeTabAttention(ctx, runTabType(run), run.TabID)
 	}
 	// The result needs Git, and the start of the Worker does not wait for it.
 	e.start(func() { e.storeResult(run) })

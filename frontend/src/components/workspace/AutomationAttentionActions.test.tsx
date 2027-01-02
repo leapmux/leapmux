@@ -1,7 +1,7 @@
 import type { AttentionItem, AttentionQueueActions, AutomationAttentionItem } from './attentionQueue'
 import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { KnownAutomation } from '~/stores/automations.store'
-import type { AgentTab } from '~/stores/tab.types'
+import type { AgentTab, Tab } from '~/stores/tab.types'
 import type { AutomationInit } from '~/test-support/automations'
 import { Code } from '@connectrpc/connect'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
@@ -36,7 +36,7 @@ const since = at('2026-12-24T11:00:00Z')
 const by = agent('PKCE verifier')
 const tab = (id = 'agent-run-1') => ({ type: TabType.AGENT, id, title: 'run', workspaceId: 'ws-1', tileId: 'tile-1', position: '0', workerId: 'w-1' }) as AgentTab
 
-function queueOf(automations: readonly KnownAutomation[], tabs: readonly AgentTab[] = [tab()]) {
+function queueOf(automations: readonly KnownAutomation[], tabs: readonly Tab[] = [tab()]) {
   return buildAttentionQueue({
     workspaces: [titledWorkspace('ws-1', 'x')],
     titleOf: fakeTitleOf,
@@ -51,7 +51,7 @@ function queueOf(automations: readonly KnownAutomation[], tabs: readonly AgentTa
 
 const shell = { deleteAutomation: vi.fn(async () => true), openRun: vi.fn(), openWorkspace: vi.fn() }
 
-function open(automations: readonly KnownAutomation[], { tabs, machines = 1, isWaiting = true }: { tabs?: readonly AgentTab[], machines?: number, isWaiting?: boolean } = {}) {
+function open(automations: readonly KnownAutomation[], { tabs, machines = 1, isWaiting = true }: { tabs?: readonly Tab[], machines?: number, isWaiting?: boolean } = {}) {
   const [shown, setShown] = createSignal(automations)
   sendAutomations(...automations)
   const actions = { permissionPresets: () => undefined, answer: vi.fn(), answerQuestion: vi.fn(), review: vi.fn(async () => {}), snooze: vi.fn(async () => {}) } as unknown as AttentionQueueActions
@@ -114,6 +114,14 @@ describe('the runs', () => {
     expect(rpc.setAutomationNotice).toHaveBeenLastCalledWith('w-1', expect.objectContaining({ change: { case: 'dismiss', value: 'run/run-3' } }))
     await press('Dismiss')
     expect(rpc.setAutomationNotice).toHaveBeenLastCalledWith('w-1', expect.objectContaining({ change: { case: 'dismiss', value: 'runs/run-3' } }))
+  })
+
+  it('opens the terminal when its command fails', async () => {
+    open([known({ runAlerts: [failedRun({ agentIds: [], terminalId: 'term-1' })] })], {
+      tabs: [{ ...tab('term-1'), type: TabType.TERMINAL }],
+    })
+    await press('Open')
+    expect(shell.openRun).toHaveBeenCalledExactlyOnceWith(['term-1'], 'ws-1')
   })
 
   it('cannot open a run without a tab, and can dismiss it', async () => {
@@ -216,6 +224,12 @@ describe('an Automation of an agent', () => {
     expect(buttons()).toEqual(['Delete', 'Pause'])
     await press('Review: Watch payments-api')
     expect(actions.review).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'automation', entry: 'news' }))
+  })
+
+  it('shows the terminal command and its warning in the news', () => {
+    open([news({ terminal: { commandStart: 'git status', commandBytes: 10 } })])
+    expect(box()).toHaveTextContent('Terminal git status')
+    expect(permissions().querySelector(`.${warningWord}`)).toHaveTextContent('Terminal command')
   })
 
   it('marks a command that the level cuts, and each hidden character of it', () => {
@@ -336,7 +350,7 @@ describe('every entry', () => {
 })
 
 describe('openAutomationEntry', () => {
-  const select = (init: AutomationInit, tabs?: readonly AgentTab[]) => {
+  const select = (init: AutomationInit, tabs?: readonly Tab[]) => {
     const review = vi.fn()
     const { onSelect } = open([known(init)], { ...(tabs && { tabs }) })
     fireEvent.click(row().querySelector('[data-attention-open]')!)

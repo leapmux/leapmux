@@ -47,7 +47,8 @@ type runState struct {
 	// ofNewInput: an input that the queue still holds caused this end. So a run that ended before worked again.
 	ofNewInput bool
 	// noProgram: the own agent of the run has no open program, so nothing can wake the run up.
-	noProgram bool
+	noProgram   bool
+	commandExit sql.NullInt64
 }
 
 // sameAs reports whether the run does the same as before. The agents that ask can change meanwhile.
@@ -167,6 +168,9 @@ func waitsForRetry(input inputqueue.SnapshotItem) bool {
 //
 // Only the own agent can make a run fail. The state of a run that does not have the tab of its agent yet stays.
 func (svc *Service) readRunState(ctx context.Context, run *db.AutomationRun) (runState, error) {
+	if run.TerminalID != "" {
+		return svc.readTerminalRun(ctx, run)
+	}
 	own, err := svc.getAgentByID(ctx, run.AgentID)
 	if errors.Is(err, sql.ErrNoRows) && run.Status == runStarting {
 		return runState{kind: runStays}, nil

@@ -757,6 +757,15 @@ describe('useTerminalOperations.handleterminalinput', () => {
     })
   })
 
+  it('keeps the completed Automation output on Enter and lets Ctrl+D close the terminal', async () => {
+    const { ops, metadata, onCloseExitedTab } = setup(TerminalStatus.EXITED)
+    metadata.patch('tid-1', { automationRunStartedAt: '2026-12-28T08:00:00Z' })
+    await ops.handleTerminalInput('tid-1', new Uint8Array([0x0D]))
+    await ops.handleTerminalInput('tid-1', new Uint8Array([0x04]))
+    expect(restartTerminalMock).not.toHaveBeenCalled()
+    expect(onCloseExitedTab).toHaveBeenCalledOnce()
+  })
+
   it('restarts a terminal that failed to start, with the same shell or a chosen one', async () => {
     const { ops } = setup(TerminalStatus.STARTUP_FAILED)
     await ops.restartTerminal('tid-1')

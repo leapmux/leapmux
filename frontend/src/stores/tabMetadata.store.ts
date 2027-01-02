@@ -157,6 +157,7 @@ export interface AgentMeta {
   withoutWorkspaceMemory?: boolean | undefined
   /** Nobody hears that a turn or the program of this agent ends (`AgentInfo.quiet_turn_end`). */
   quietTurnEnd?: boolean | undefined
+  automationRunStartedAt?: string | undefined
   /** How a queued input reaches the agent while its turn runs (see AgentInfo.queued_input_dispatch). */
   queuedInputDispatch?: QueuedInputDispatch | undefined
   providerChildKey?: string | undefined
@@ -795,6 +796,7 @@ export function agentStateLevelMetadata(
     permissionPresets: [...level.permissionPresets],
     pendingPermissionPreset: level.pendingPermissionPreset ?? null,
     scratchId: level.scratchId,
+    automationRunStartedAt: level.automationRunStartedAt || undefined,
     additionalDirs: [...level.additionalDirs],
     createdAt: level.createdAt,
     messageSeqHwm: level.messageSeqHwm,
@@ -847,6 +849,7 @@ export function terminalStateLevelMetadata(
     workingDir: level.workingDir,
     shellStartDir: level.shellStartDir,
     scratchId: level.scratchId,
+    automationRunStartedAt: level.automationRunStartedAt || undefined,
     gitToplevel: level.gitToplevel,
     shell: level.shell,
     startupError: level.startupError,

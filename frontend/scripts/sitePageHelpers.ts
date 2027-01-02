@@ -128,13 +128,13 @@ export function unionRects(a: ClipRect, b: ClipRect): ClipRect {
   }
 }
 
-export function padClip(rect: ClipRect, padX: number, padY = padX): ClipRect {
+export function padClip(rect: ClipRect, padX: number, padY = padX, viewport = VIEWPORT): ClipRect {
   return clampClip({
     x: rect.x - padX,
     y: rect.y - padY,
     width: rect.width + padX * 2,
     height: rect.height + padY * 2,
-  })
+  }, viewport)
 }
 
 /** Wait for the syntax colors before a capture, and report a capture that cannot wait longer. */

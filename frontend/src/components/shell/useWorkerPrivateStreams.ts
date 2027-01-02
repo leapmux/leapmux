@@ -36,7 +36,7 @@ import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/ag
 import { TabType as TabTypeEnum } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
-import { QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { QuakePanelAction, TabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { clearPerTurnLiveState } from '~/hooks/agentEvents'
 import { createTerminalWatchInterest } from '~/hooks/terminalEvents'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
@@ -52,7 +52,7 @@ import { workerMetaSync } from '~/lib/workerMetaSync'
 import { openWorkerPrivateEventStream } from '~/lib/workerPrivateEvents'
 import { createWorkerRetryWaits } from '~/lib/workerRetryWaits'
 import { accountStore } from '~/stores/accountStore.store'
-import { automationsStore, newFailedRunAgent } from '~/stores/automations.store'
+import { automationsStore, newFailedRunTab } from '~/stores/automations.store'
 import { browserProfilesStore } from '~/stores/browserProfiles.store'
 import { notificationChannelsStore } from '~/stores/notificationChannels.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
@@ -156,7 +156,9 @@ export interface UseWorkerPrivateStreamsOpts {
    * Triggered on a level of an Automation with a run that failed or reached its time limit just now. The attention mode of
    * its tab does not matter. The first state of a stream triggers nothing.
    */
-  onAutomationRunFailed?: (agentId: string) => void
+  onAutomationRunFailed?: (tabId: string) => void
+  /** A successful terminal run with Tell Me. Only live, new attention plays a sound. */
+  onTerminalRunFinished?: (tabId: string) => void
   /** Triggered on live `AgentTurnEndEvent` (wired to active-workspace `turnEndRefresh`). */
   onAgentTurnEnd?: (workerId: string, agentId: string) => void
   /** Triggered on live `AgentInputReplyEvent`. */
@@ -1036,6 +1038,13 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
               { attentionSeq: evt.attentionSeq, ackSeq: evt.ackSeq },
             )
           }
+          if (!streamEntry.bootstrapping && evt.tab.tabType === TabTypeEnum.TERMINAL
+            && evt.kind === TabAttentionKind.EXIT && evt.exitCode === 0 && evt.attentionSeq > evt.ackSeq) {
+            const tabId = evt.tab.tabId
+            const before = untrack(() => opts.metadata.get(tabId))
+            if (before?.automationRunStartedAt && evt.attentionSeq > (before.attentionSeq ?? 0n))
+              opts.onTerminalRunFinished?.(tabId)
+          }
           opts.metadata.applyTabAttentionState(workerId, evt)
           opts.onTabAttention?.(workerId, evt)
         },
@@ -1087,11 +1096,11 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             return
           const before = untrack(() => automations.find(evt.automationId))
           automations.applyLevel(workerId, evt)
-          const agentId = streamEntry.bootstrapping
+          const tabId = streamEntry.bootstrapping
             ? undefined
-            : newFailedRunAgent(before?.automation, evt)
-          if (agentId !== undefined)
-            opts.onAutomationRunFailed?.(agentId)
+            : newFailedRunTab(before?.automation, evt)
+          if (tabId !== undefined)
+            opts.onAutomationRunFailed?.(tabId)
         },
         onAutomationRemoved: (automationId) => {
           if (isCurrent())

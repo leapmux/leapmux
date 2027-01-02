@@ -11,7 +11,7 @@ import { GitMode } from '~/hooks/useGitModeState'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { faultSentence, isChanged, limitFaults, newCheck, newTime, newWebhook, specOf } from './automationForm'
 
-type OwnFields = Pick<AutomationDraft, 'condition' | 'events' | 'name' | 'notifyWhenDone' | 'runLimitMs' | 'tidiesMemory'>
+type OwnFields = Pick<AutomationDraft, 'runType' | 'terminal' | 'condition' | 'events' | 'name' | 'notifyWhenDone' | 'runLimitMs' | 'tidiesMemory'>
 /** The values of one event that a control changes. */
 export type EventPatch = Partial<Pick<TimeDraft, 'controls' | 'randomDelaySeconds' | 'runAfterAbsence' | 'zone'> & Pick<CheckDraft, 'command' | 'intervalSeconds' | 'shell'> & Omit<WebhookDraft, 'kind'>> & { title?: string }
 
@@ -33,6 +33,8 @@ const FILE_KEYS: Record<keyof Required<EventPatch>, string> = {
   dedupWindowSeconds: 'webhook.dedup_window_seconds',
 }
 const OWN_KEYS: Record<keyof OwnFields, readonly string[]> = {
+  runType: ['terminal', 'terminal.shell', 'terminal.command', 'instruction', 'agent'],
+  terminal: ['terminal', 'terminal.command', 'terminal.shell'],
   name: ['name'],
   events: ['events'],
   condition: ['only_if', 'only_if_shell'],
@@ -166,7 +168,7 @@ export function useAutomationForm(options: AutomationFormOptions) {
   /** A fault of an event stays at this event when the user removes another one, so it has the key of the event. */
   const withEventKeys = (faults: readonly AutomationFault[]) => faults.map(({ field, text }) => ({
     text,
-    field: field.replace(/^events\[(\d+)\]/, (_, i: string) => state.events[Number(i)]?.key ?? 'events'),
+    field: field.replace(/^terminal\.(?!command$|shell$)/, 'agent.').replace(/^events\[(\d+)\]/, (_, i: string) => state.events[Number(i)]?.key ?? 'events'),
   }))
   function clearRefused(isOver: (field: string) => boolean) {
     setRefused(faults => faults.some(({ field }) => isOver(field)) ? faults.filter(({ field }) => !isOver(field)) : faults)

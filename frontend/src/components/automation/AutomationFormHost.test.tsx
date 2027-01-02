@@ -187,7 +187,7 @@ describe('AutomationFormHost for a stored Automation', () => {
     await edit()
     await press('Test Check')
     expect(calls.testAutomationCommand).toHaveBeenCalledExactlyOnceWith('w-1', { command: { case: 'check', value: { command: 'df -Pk /', shell: '', intervalSeconds: 300 } }, launch: expect.objectContaining({ workingDir: REPOSITORY, permissionPreset: PermissionPresetKind.SMART }) }, { signal: expect.any(AbortSignal), waitWhileConnected: true, retryUnavailable: false })
-    expect(screen.getByText('Exit code 1 after 0.4 seconds. A problem: an agent would start.')).toBeVisible()
+    expect(screen.getByText('Exit code 1 after 0.4 seconds. The check found a problem. A run would start.')).toBeVisible()
   })
 
   it('asks the machine for the next run', async () => {

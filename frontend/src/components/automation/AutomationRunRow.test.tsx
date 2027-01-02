@@ -186,7 +186,7 @@ describe('evaluateRunKeepState', () => {
 })
 
 describe('AutomationRunRow', () => {
-  it('renders last reply and run output as plain text without HTML or links, and clamps long output with Show All', () => {
+  it('renders a Markdown reply safely and keeps check output literal under Show All', async () => {
     const run = makeRun({
       lastReply: '**bold** <script>alert(1)</script> https://example.com',
       text: 'line 1\nline 2\nline 3\nline 4\nline 5',
@@ -202,10 +202,9 @@ describe('AutomationRunRow', () => {
       />
     ))
 
-    expect(container.querySelector('a')).toBeNull()
-    expect(container.querySelector('strong')).toBeNull()
+    await vi.waitFor(() => expect(container.querySelector('strong')).toHaveTextContent('bold'))
     expect(container.querySelector('script')).toBeNull()
-    expect(screen.getByText('**bold** <script>alert(1)</script> https://example.com')).toBeInTheDocument()
+    expect(container.querySelector('pre')).toHaveTextContent('line 1 line 2 line 3 line 4 line 5')
 
     const toggle = screen.getByRole('button', { name: 'Show All' })
     fireEvent.click(toggle)

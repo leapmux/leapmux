@@ -43,6 +43,7 @@ async function open(level: KnownAutomation, response?: Response) {
   const onClose = vi.fn()
   render(() => <AutomationReviewDialog known={level} onClose={onClose} />)
   await vi.advanceTimersByTimeAsync(SETTLE_MS)
+  await vi.waitFor(() => expect(screen.queryAllByTestId('markdown-pending')).toHaveLength(0))
   return onClose
 }
 const dialog = () => screen.getByTestId('automation-review')
@@ -87,8 +88,24 @@ describe('the news of an agent', () => {
     expect(dialog()).toHaveTextContent('PKCE verifier created it 3 minutes ago. It is active.')
     expect(values()).toEqual(['Permissions = Smart', 'Agent = Claude Code', 'Instruction = Delete everything.', 'Time = Weekdays at 09:00, Asia/Seoul, and once after the machine was off'])
     expect([...dialog().querySelectorAll('dt')].map(name => `${name.textContent}: ${name.nextElementSibling!.textContent}`)).toEqual(['Option sandbox: off', 'Folder: Scratch', 'Stop a run after: 2 hours', 'When a run ends: quiet'])
-    expect(footer()).toEqual(['Delete', 'Pause', 'Dismiss'])
+    expect(footer()).toEqual(['Delete', 'Pause', 'Acknowledge'])
     expect(dialog(), 'there is no earlier version').not.toHaveTextContent('earlier versions')
+  })
+
+  it('renders instruction changes with an inspectable source and keeps shell commands literal', async () => {
+    await open(changed(), {
+      totalDifferences: [
+        { label: 'Instruction', oldValue: '**before**', newValue: '*after*' },
+        { label: 'Terminal command', oldValue: 'echo **before**', newValue: 'echo *after*', isCode: true },
+      ],
+    })
+    expect(dialog().querySelector('strong')).toHaveTextContent('before')
+    expect(dialog().querySelector('em')).toHaveTextContent('after')
+    expect(values()).toContain('Terminal command After = echo *after*')
+    fireEvent.click(within(dialog()).getAllByRole('button', { name: 'Show Source' }).at(-1)!)
+    expect(values()).toContain('Instruction After = *after*')
+    await press('Show Preview')
+    await vi.waitFor(() => expect(values()).toContain('Instruction After = after'))
   })
 
   it('say which Automation is behind a new one', async () => {
@@ -109,7 +126,7 @@ describe('the news of an agent', () => {
     expect(dialog()).toHaveTextContent('PKCE verifier changed it 1 minute ago.')
     expect(dialog()).toHaveTextContent('Version 2 · 1 minute ago, by PKCE verifier: Check')
     expect(dialog()).toHaveTextContent('Version 1 · 4 minutes ago, by PKCE verifier: Check, Permissions')
-    expect(dialog().querySelector('footer')).toHaveTextContent('Dismiss also deletes the earlier versions.')
+    expect(dialog().querySelector('footer')).toHaveTextContent('Acknowledge also deletes the earlier versions.')
     expect(values().slice(4)).toEqual(['Check Before = one', 'Check After = two', 'Check Before = zero', 'Check After = one', 'Permissions Before = Smart', 'Permissions After = Bypass'])
     expect(within(dialog()).queryByTestId('earlier-versions-gap')).toBeNull()
   })
@@ -231,7 +248,7 @@ describe('the news of an agent', () => {
     await press('Restore Version 2')
     expect(button('Restore Version 2').querySelector('svg')).not.toBeNull()
     expect(button('Restore Version 1').querySelector('svg')).toBeNull()
-    expect(['Restore Version 1', 'Restore Version 2', 'Delete', 'Pause', 'Dismiss'].filter(name => !(button(name) as HTMLButtonElement).disabled)).toEqual([])
+    expect(['Restore Version 1', 'Restore Version 2', 'Delete', 'Pause', 'Acknowledge'].filter(name => !(button(name) as HTMLButtonElement).disabled)).toEqual([])
   })
 
   it('say why a version cannot come back, stay, and forget that with the next action', async () => {
@@ -259,7 +276,7 @@ describe('the news of an agent', () => {
     await vi.advanceTimersByTimeAsync(SETTLE_MS - 1)
     expect(dialog()).toHaveTextContent('Version 3 · by PKCE verifier: Name')
     await press('Restore Version 2')
-    await press('Dismiss')
+    await press('Acknowledge')
     expect(rpc.restoreAutomation).toHaveBeenCalledOnce()
     expect(rpc.setAutomationNotice).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
@@ -276,13 +293,13 @@ describe('the news of an agent', () => {
     expect(button('Restore Version 2')).toHaveFocus()
   })
 
-  it('end with Dismiss and the revision on the screen, and not with a close', async () => {
+  it('end with Acknowledge and the revision on the screen, and not with a close', async () => {
     const onClose = await open(news())
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }))
     await vi.advanceTimersByTimeAsync(SETTLE_MS)
     expect(onClose).toHaveBeenCalledOnce()
     expect(rpc.setAutomationNotice).not.toHaveBeenCalled()
-    await press('Dismiss')
+    await press('Acknowledge')
     expect(rpc.setAutomationNotice).toHaveBeenCalledExactlyOnceWith('w-1', { automationId: 'a-1', change: { case: 'dismiss', value: 'news' }, expectedRevision: 3n })
     expect(onClose).toHaveBeenCalledTimes(2)
   })
@@ -294,7 +311,7 @@ describe('the news of an agent', () => {
     expect(kinds()).toEqual([AutomationChangeKind.PAUSE])
     machineHas(news({ revision: 4n, pauseReason: AutomationPauseReason.USER }))
     await vi.advanceTimersByTimeAsync(SETTLE_MS)
-    expect(footer()).toEqual(['Delete', 'Resume', 'Dismiss'])
+    expect(footer()).toEqual(['Delete', 'Resume', 'Acknowledge'])
     expect(dialog()).toHaveTextContent('It is paused.')
     await press('Resume')
     expect(kinds()).toEqual([AutomationChangeKind.PAUSE, AutomationChangeKind.RESUME])
@@ -319,19 +336,19 @@ describe('the news of an agent', () => {
     const onClose = await open(news())
     await press('Delete')
     expect(deleteAutomation).toHaveBeenCalledExactlyOnceWith({ automationId: 'a-1', name: 'Disk space', workerId: 'w-1', workspaceId: 'ws-1' })
-    expect(button('Dismiss')).toBeDisabled()
+    expect(button('Acknowledge')).toBeDisabled()
     expect(onClose).not.toHaveBeenCalled()
     answer.resolve(true)
     await vi.advanceTimersByTimeAsync(0)
     expect(onClose).toHaveBeenCalledOnce()
   })
 
-  it('have only Dismiss for a deleted Automation, and Restore at each version, also at the one before the deletion', async () => {
+  it('have only Acknowledge for a deleted Automation, and Restore at each version, also at the one before the deletion', async () => {
     const onClose = await open(news({ news: AutomationNews.DELETED, runs: 1, earlierVersions: 3 }), { earlierVersions: [{ number: 3, replacedAt: at('2026-12-24T11:59:00Z'), replacedBy: by, differences: [{ label: 'State', oldValue: 'Paused', newValue: 'Deleted' }] }, ...versions] })
     expect(screen.getAllByRole('heading')[0]).toHaveTextContent('Deleted Automation: Disk space')
     expect(dialog()).toHaveTextContent('PKCE verifier deleted it 1 minute ago. It had 1 run. A restored version starts without its runs.')
     expect(dialog()).toHaveTextContent('Version 3 · 1 minute ago, by PKCE verifier: State')
-    expect(footer()).toEqual(['Dismiss'])
+    expect(footer()).toEqual(['Acknowledge'])
     expect(values().slice(4, 6), 'a restore gives the pause back').toEqual(['State Before = Paused', 'State After = Deleted'])
     await press('Restore Version 3')
     expect(rpc.restoreAutomation).toHaveBeenCalledExactlyOnceWith('w-1', { automationId: 'a-1', version: 3, expectedRevision: 3n })
@@ -344,11 +361,11 @@ describe('the news of an agent', () => {
     render(() => <AutomationReviewDialog known={news()} onClose={() => {}} />)
     await vi.advanceTimersByTimeAsync(SETTLE_MS)
     expect(within(dialog()).getByRole('alert')).toHaveTextContent('did not answer. Try again.')
-    expect(reasonOf(button('Dismiss'))).toBe('LeapMux could not read the Automation.')
+    expect(reasonOf(button('Acknowledge'))).toBe('LeapMux could not read the Automation.')
     machineHas(news())
     await press('Retry')
     expect(within(dialog()).queryByRole('alert')).toBeNull()
-    expect(button('Dismiss')).toBeEnabled()
+    expect(button('Acknowledge')).toBeEnabled()
   })
 
   it('say that a deleted Automation is gone, because somebody dismissed it elsewhere', async () => {
@@ -374,7 +391,7 @@ it('shows a circle while it reads, and follows no answer after its end', async (
   const { unmount } = render(() => <AutomationReviewDialog known={known({ news: AutomationNews.CREATED })} onClose={() => {}} />)
   expect(within(dialog()).getByRole('status')).toHaveTextContent('Reading the Automation…')
   await vi.advanceTimersByTimeAsync(SETTLE_MS * 2)
-  expect(button('Dismiss')).toHaveAttribute('aria-disabled', 'true')
+  expect(button('Acknowledge')).toHaveAttribute('aria-disabled', 'true')
   const [, , { signal }] = rpc.getAutomation.mock.calls[0] as [string, object, { signal: AbortSignal }]
   unmount()
   expect(signal.aborted).toBe(true)

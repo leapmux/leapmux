@@ -96,7 +96,7 @@ test('applies agent changes immediately, reviews and restores notices in Needs A
             'call_apply_all',
             [
               'leapmux role create "Triage" --when "Classify new issues." --instructions "Triage incoming issues." --provider codex --permissions smart',
-              'leapmux role edit Reviewer --when "Review plans, pull requests, or CI failures." --instructions "Read the whole change and CI logs." --provider codex --permissions smart',
+              'leapmux role edit Reviewer --when "Review plans, pull requests, or CI failures." --instructions "Read the whole change and **CI logs**." --provider codex --permissions smart',
               'leapmux role edit Reviewer --provider codex --permissions bypass',
               'leapmux role delete "On call"',
               'leapmux agent defaults --context new-automations --provider codex --permissions bypass',
@@ -175,6 +175,8 @@ test('applies agent changes immediately, reviews and restores notices in Needs A
   await expect(reviewDialog.getByTestId('memory-notice-permission-warning')).toBeVisible()
   await expect(reviewDialog.getByText('Changes since version 1')).toBeVisible()
   await expect(reviewDialog.getByRole('heading', { name: 'Earlier versions' })).toBeVisible()
+  await expect(reviewDialog.locator('strong').filter({ hasText: 'CI logs' }).first()).toBeVisible()
+  await expect(reviewDialog.getByRole('button', { name: 'Acknowledge' })).toBeVisible()
   const restoreV1 = reviewDialog.getByRole('button', { name: 'Restore Version 1' })
   await expect(restoreV1).not.toHaveAttribute('aria-disabled', 'true')
   await restoreV1.click()

@@ -29,7 +29,6 @@ import type { BranchRef, PendingReason } from '~/components/workspace/workspaceT
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
-import type { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { LinkConfirmState, UntrustedLinkTrustAction } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
@@ -125,6 +124,7 @@ import { useWorkspace } from '~/context/WorkspaceContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { WorkerLifecycleAction } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { createLinkConfirm } from '~/hooks/createLinkConfirm'
@@ -1151,6 +1151,10 @@ export const AppShell: Component = () => {
       invalidateAgentCommandsCache(workerId, agentId)
     },
     onAutomationRunFailed: agentSettled.playAlertSound,
+    onTerminalRunFinished: (tabId) => {
+      if (canNotifyOnCompletion(tabId, AgentSettleCause.PROCESS_EXIT))
+        agentSettled.playAlertSound(tabId)
+    },
     onAgentTurnEnd: (_workerId, agentId) => turnEndRefresh.notify(agentId),
     onTerminalSignal: (_workerId, evt) => {
       const badgeDeps = {
@@ -3000,21 +3004,21 @@ export const AppShell: Component = () => {
     }
   }
 
-  /** Show the tab with the question of one of these agents. A subagent can ask without a tab, so its tab opens first. */
-  function openAutomationRun(agentIds: readonly string[], workspaceId: string) {
+  /** Open the run tab, preferring an agent with a question. A subagent can ask without a tab, so its tab opens first. */
+  function openAutomationRun(tabIds: readonly string[], workspaceId: string) {
     const asks = (id: string) => controlStore.getRequests(id).length > 0
-    const agentId = agentIds.find(asks) ?? agentIds[0]
-    if (agentId === undefined)
+    const tabId = tabIds.find(asks) ?? tabIds[0]
+    if (tabId === undefined)
       return
-    const tab = tabView.getAgentTab(agentId)
+    const tab = tabView.getAgentTab(tabId) ?? tabView.getTerminalTab(tabId)
     if (tab) {
       showAttentionTab(tab, { focusPrompt: hasBlockingPrompt(tab) })
       return
     }
     // The registry of an agent has its subagents. Without a match, any agent of this workspace gives the right machine and tile.
     const roots = tabView.forWorkspace(workspaceId).filter(({ type }) => type === TabType.AGENT)
-    const root = roots.find(({ id }) => chatStore.backgroundTasks.get(id).some(task => task.childAgentId === agentId)) ?? roots[0]
-    void openSubagentTab(openSubagentDeps, { childAgentId: agentId, ...(root && { rootAgentId: root.id }) }).then((result) => {
+    const root = roots.find(({ id }) => chatStore.backgroundTasks.get(id).some(task => task.childAgentId === tabId)) ?? roots[0]
+    void openSubagentTab(openSubagentDeps, { childAgentId: tabId, ...(root && { rootAgentId: root.id }) }).then((result) => {
       if (result === 'no-tile')
         showWarnToast('LeapMux could not open the tab of this question.')
     })

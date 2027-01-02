@@ -40,12 +40,12 @@ test('tests check commands and Only if conditions in the form', async ({ page, l
   await cmdInput.fill('echo "disk 95% full"; exit 1')
   await testCheckBtn.click()
   await expect(dialog.getByTestId('automation-test-output')).toContainText('disk 95% full')
-  await expect(dialog).toContainText('A problem: an agent would start.')
+  await expect(dialog).toContainText('The check found a problem. A run would start.')
 
   // 2. Healthy (exit 0)
   await cmdInput.fill('exit 0')
   await testCheckBtn.click()
-  await expect(dialog).toContainText('No problem: no agent would start.')
+  await expect(dialog).toContainText('The check found no problem. No run would start.')
 
   // 3. Missing program (exit 127)
   await cmdInput.fill('leapmux_nonexistent_binary_xyz_42')

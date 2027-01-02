@@ -14,7 +14,7 @@ import type {
 import type { MemoryStore } from '~/stores/memory.store'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { Code } from '@connectrpc/connect'
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { ReviewDialog } from '~/components/common/ReviewDialog'
@@ -52,6 +52,7 @@ function toReviewDifference(diff: MemoryNoticeDifference): ReviewDifference {
     label: diff.label,
     oldValue: diff.oldValue,
     newValue: diff.newValue,
+    isMarkdown: diff.label === 'Instructions',
     newWarning: diff.isWarning,
   }
 }
@@ -63,16 +64,6 @@ function toReviewEarlierVersion(version: MemoryNoticeEarlierVersion): ReviewEarl
     replacedByLabel: noticeActorLabel(version.replacedBy),
     differences: version.differences.map(toReviewDifference),
   }
-}
-
-const LabeledValue: Component<{ label: string, text: string, isWarning?: boolean | undefined, emptyLabel?: string | undefined }> = (props) => {
-  const id = createUniqueId()
-  return (
-    <div>
-      <div id={id} class={reviewStyles.partLabel}>{showHiddenCharacters(props.label)}</div>
-      <ValueBox labelledBy={id} text={props.text} isWarning={props.isWarning} emptyLabel={props.emptyLabel} />
-    </div>
-  )
 }
 
 /** Present state of a Role (live or deleted). */
@@ -105,9 +96,9 @@ const RolePresent: Component<{ roleView: MemoryRoleView, isCreated: boolean, isD
           {createdEntriesInfo()}
         </NoticeBox>
       </Show>
-      <LabeledValue label="When to use it" text={role()?.whenToUse ?? ''} />
-      <LabeledValue label="Starts with" text={startsWith()} isWarning={startsWithWarning()} />
-      <LabeledValue label="Instructions" text={role()?.instructions ?? ''} />
+      <ValueBox label="When to use it" text={role()?.whenToUse ?? ''} />
+      <ValueBox label="Starts with" text={startsWith()} isWarning={startsWithWarning()} />
+      <ValueBox isMarkdown label="Instructions" text={role()?.instructions ?? ''} />
     </>
   )
 }
@@ -207,8 +198,9 @@ const PresentContent: Component<{ view: MemoryNoticeView, names: MemoryNames }> 
             return name ? `Instructions (${name})` : 'Instructions'
           }
           return (
-            <LabeledValue
+            <ValueBox
               label={label()}
+              isMarkdown
               text={instrView().instructions?.text ?? ''}
               emptyLabel="Cleared"
             />
@@ -217,7 +209,7 @@ const PresentContent: Component<{ view: MemoryNoticeView, names: MemoryNames }> 
       </Show>
       <Show when={presentSettings()}>
         {settingsView => (
-          <LabeledValue
+          <ValueBox
             label="Shared memory"
             text={settingsView().settings?.enabled ? 'On' : 'Off'}
           />
@@ -234,11 +226,11 @@ const PresentContent: Component<{ view: MemoryNoticeView, names: MemoryNames }> 
                   {`This entry was deleted and remains recoverable for ${MEMORY_LIMITS.recoverDays} days.`}
                 </NoticeBox>
               </Show>
-              <LabeledValue label="Title" text={entry()?.title ?? props.view.notice?.targetLabel ?? ''} />
+              <ValueBox label="Title" text={entry()?.title ?? props.view.notice?.targetLabel ?? ''} />
               <Show when={lvl()}>
-                {name => <LabeledValue label="Level" text={name()} />}
+                {name => <ValueBox label="Level" text={name()} />}
               </Show>
-              <LabeledValue label="Text" text={entry()?.text ?? ''} />
+              <ValueBox label="Text" text={entry()?.text ?? ''} />
             </>
           )
         }}
@@ -283,18 +275,18 @@ function footerAsideText(view: MemoryNoticeView): string {
   const target = notice?.target?.target
   if (target?.case === 'roleId' && notice?.kind === MemoryNoticeKind.DELETED) {
     return view.deletedEntries > 0
-      ? `Dismiss keeps the deletion. The role and its ${pluralize(view.deletedEntries, 'entry', 'entries')} stay recoverable for ${MEMORY_LIMITS.recoverDays} days.`
-      : `Dismiss keeps the deletion. The role stays recoverable for ${MEMORY_LIMITS.recoverDays} days.`
+      ? `Acknowledge keeps the deletion. The role and its ${pluralize(view.deletedEntries, 'entry', 'entries')} stay recoverable for ${MEMORY_LIMITS.recoverDays} days.`
+      : `Acknowledge keeps the deletion. The role stays recoverable for ${MEMORY_LIMITS.recoverDays} days.`
   }
   if (target?.case === 'launchDefaults')
-    return `Dismiss keeps the current defaults. Earlier versions stay recoverable for ${MEMORY_LIMITS.recoverDays} days.`
-  return `Dismiss keeps the current state. Earlier versions stay recoverable for ${MEMORY_LIMITS.recoverDays} days.`
+    return `Acknowledge keeps the current defaults. Earlier versions stay recoverable for ${MEMORY_LIMITS.recoverDays} days.`
+  return `Acknowledge keeps the current state. Earlier versions stay recoverable for ${MEMORY_LIMITS.recoverDays} days.`
 }
 
 /**
  * Post-change review dialog for a MemoryNotice (Role, Instructions, Memory Settings, Launch Defaults, or Entry).
  *
- * Follows the notice live while open and passes `expectedChangeId` on Dismiss and Restore so concurrent changes
+ * Follows the notice live while open and passes `expectedChangeId` on Acknowledge and Restore so concurrent changes
  * are never silently overwritten or dismissed.
  */
 export const MemoryNoticeReviewDialog: Component<{
@@ -423,7 +415,7 @@ export const MemoryNoticeReviewDialog: Component<{
     const loadRefusal = failure() !== undefined && detail() === undefined ? 'LeapMux could not read this notice.' : undefined
     const dismiss: ReviewButton = {
       id: 'dismiss',
-      label: 'Dismiss',
+      label: 'Acknowledge',
       refusal: loadRefusal,
       onPress: () => void act('dismiss', seen => dismissMemoryNotice(store, seen)),
     }

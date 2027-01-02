@@ -494,7 +494,7 @@ var noFile = map[protoreflect.FullName]string{
 	"leapmux.v1.AutomationEvent.event_id": "The Worker creates it, and KeepEventIDs finds it again.",
 }
 
-// fullSpec has a value in each other field.
+// fullSpec has a value in every field of an agent run that belongs to the file.
 func fullSpec() *leapmuxv1.AutomationSpec {
 	spec := documentedSpec()
 	spec.NotifyWhenDone = true
@@ -513,7 +513,11 @@ func fullSpec() *leapmuxv1.AutomationSpec {
 // Without this test, a new setting of an Automation gets lost in each export, and nobody sees it.
 func TestFile_KnowsEachFieldOfASpec(t *testing.T) {
 	t.Parallel()
-	complete := write(t, fullSpec())
+	terminal := fullSpec()
+	terminal.Terminal = &leapmuxv1.AutomationTerminal{Shell: "bash", Command: "git status"}
+	terminal.Instruction, terminal.TidiesMemory = "", false
+	terminal.Launch = &leapmuxv1.AgentLaunch{WorkingDir: "~/src/payments-api", GitSetup: worktree("automation/watch", "origin/main")}
+	roundTrip(t, terminal)
 	messages := map[string]func(*leapmuxv1.AutomationSpec) proto.Message{
 		"the Automation": func(s *leapmuxv1.AutomationSpec) proto.Message { return s },
 		"a time":         func(s *leapmuxv1.AutomationSpec) proto.Message { return s.Events[0] },
@@ -523,11 +527,16 @@ func TestFile_KnowsEachFieldOfASpec(t *testing.T) {
 		"a webhook":      func(s *leapmuxv1.AutomationSpec) proto.Message { return s.Events[2] },
 		"its settings":   func(s *leapmuxv1.AutomationSpec) proto.Message { return s.Events[2].GetWebhook() },
 		"the condition":  func(s *leapmuxv1.AutomationSpec) proto.Message { return s.OnlyIf },
+		"the terminal":   func(s *leapmuxv1.AutomationSpec) proto.Message { return s.Terminal },
 	}
 	for name, message := range messages {
-		fields := message(fullSpec()).ProtoReflect().Descriptor().Fields()
+		fields := message(terminal).ProtoReflect().Descriptor().Fields()
 		for i := range fields.Len() {
-			field, spec := fields.Get(i), fullSpec()
+			field := fields.Get(i)
+			spec := fullSpec()
+			if field.FullName() == "leapmux.v1.AutomationSpec.terminal" || field.ContainingMessage() == terminal.Terminal.ProtoReflect().Descriptor() {
+				spec = proto.CloneOf(terminal)
+			}
 			if noFile[field.FullName()] != "" {
 				continue
 			}
@@ -536,6 +545,7 @@ func TestFile_KnowsEachFieldOfASpec(t *testing.T) {
 				continue // The other kind of event.
 			}
 			require.True(t, reflected.Has(field), "%s: %s needs a key in the file and a value in fullSpec, or a reason in noFile", name, field.FullName())
+			complete := write(t, spec)
 			reflected.Clear(field)
 			assert.NotEqual(t, complete, write(t, spec), "%s: the file must show %s", name, field.FullName())
 		}
@@ -624,4 +634,21 @@ events:
 	_, err = Read([]byte(mixed))
 	require.ErrorContains(t, err, "A webhook must be a separate event.")
 	assert.NotContains(t, err.Error(), "zone")
+}
+
+func TestTerminalAutomationFile(t *testing.T) {
+	t.Parallel()
+	const header = "name: Payments\nevents:\n  - time: daily 09:00\n"
+	const command = "terminal:\n  working_dir: /repo\n  shell: bash\n  command: |\n    echo ready\n    task test-payments\n"
+	spec := readSpec(t, header+command)
+	require.Equal(t, "/repo", spec.GetLaunch().GetWorkingDir())
+	require.Equal(t, "echo ready\ntask test-payments\n", spec.GetTerminal().GetCommand())
+	require.Equal(t, "bash", spec.GetTerminal().GetShell())
+	file := roundTrip(t, spec)
+	assert.NotContains(t, file, "agent:")
+	assert.NotContains(t, file, "instruction:")
+	for _, invalid := range []string{"terminal: {}\n", "terminal: {command: ' '}\n", command + "agent: {}\n", command + "instruction: other\n", command + "tidies_memory: true\n"} {
+		_, err := Read([]byte(header + invalid))
+		require.Error(t, err, invalid)
+	}
 }

@@ -264,7 +264,7 @@ func (svc *Service) movedTabs(ctx context.Context, cache *cleanupTabCache) ([]*l
 	if err != nil {
 		return nil, err
 	}
-	ofAutomation, err := svc.workspacesOfOwnAgents(ctx, tabs)
+	ofAutomation, err := svc.workspacesOfRunTabs(ctx, tabs)
 	if err != nil {
 		return nil, err
 	}
@@ -298,21 +298,21 @@ func (svc *Service) movedTabs(ctx context.Context, cache *cleanupTabCache) ([]*l
 	return moved, nil
 }
 
-// workspacesOfOwnAgents returns the workspace of the Automation for each of these tabs that is the own agent of a run.
-func (svc *Service) workspacesOfOwnAgents(ctx context.Context, tabs []*leapmuxv1.WorkerTabState) (map[string]string, error) {
+// workspacesOfRunTabs returns the workspace of the Automation for each of these tabs that is the main tab of a run.
+func (svc *Service) workspacesOfRunTabs(ctx context.Context, tabs []*leapmuxv1.WorkerTabState) (map[string]string, error) {
 	var ids []string
 	for _, tab := range tabs {
-		if tab.GetTab().GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT {
+		if tab.GetTab().GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT || tab.GetTab().GetTabType() == leapmuxv1.TabType_TAB_TYPE_TERMINAL {
 			ids = append(ids, tab.GetTab().GetTabId())
 		}
 	}
-	rows, err := svc.Queries.ListWorkspacesOfOwnAgents(ctx, ids)
+	rows, err := svc.Queries.ListWorkspacesOfRunTabs(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list the workspaces of the runs: %w", err)
 	}
 	workspaces := make(map[string]string, len(rows))
 	for _, row := range rows {
-		workspaces[row.AgentID] = row.WorkspaceID
+		workspaces[row.TabID] = row.WorkspaceID
 	}
 	return workspaces, nil
 }
@@ -407,7 +407,7 @@ func (e *AutomationEngine) confirmClaim(ctx context.Context, runID string) (*db.
 		changed := false
 		for i := range run.Folders {
 			folder := &run.Folders[i]
-			if folder.Title != "" || folder.IsOwn || folder.TabID == run.AgentID {
+			if folder.Title != "" || folder.IsOwn || folder.TabID == run.TabID {
 				continue
 			}
 			if folder.Title, err = titleOfTab(ctx, q, folder.TabID); err != nil {

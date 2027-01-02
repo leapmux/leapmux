@@ -183,6 +183,7 @@ export interface AgentTab extends BaseTab {
   todoCurrent?: string | undefined
   /** The scratch folder that the agent started in. */
   scratchId?: string | undefined
+  automationRunStartedAt?: string | undefined
   additionalDirs?: string[] | undefined
   type: TabType.AGENT
   agentProvider?: AgentProvider | undefined
@@ -256,6 +257,7 @@ export interface TerminalTab extends BaseTab {
   status?: TerminalStatus | undefined
   /** The scratch folder that the terminal started in. */
   scratchId?: string | undefined
+  automationRunStartedAt?: string | undefined
   /** Working directory the shell was originally spawned in. */
   shellStartDir?: string | undefined
   /** Resolved shell binary path running in this terminal (for example, `/bin/zsh`). */

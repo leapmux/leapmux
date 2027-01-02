@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js'
-import { createUniqueId, For, Show } from 'solid-js'
+import { createSignal, createUniqueId, For, Show } from 'solid-js'
+import { MarkdownText } from '~/components/chat/MarkdownText'
 import { createSharedTicker } from '~/lib/createSharedTicker'
 import { agoText } from '~/lib/durationText'
 import { showHiddenCharacters, showHiddenInCode } from '~/lib/hiddenCharacters'
@@ -26,6 +27,7 @@ export interface ReviewDifference {
   oldValue: string
   newValue: string
   isCode?: boolean | undefined
+  isMarkdown?: boolean | undefined
   oldWarning?: boolean | undefined
   newWarning?: boolean | undefined
 }
@@ -39,46 +41,66 @@ export interface ReviewEarlierVersion {
 
 /** One read-only text in a box. Code uses monospace and keeps hidden-character escapes readable. */
 export const ValueBox: Component<{
-  labelledBy: string
+  label: string
+  fieldId?: string
   text: string
   isCode?: boolean | undefined
+  isMarkdown?: boolean | undefined
   isWarning?: boolean | undefined
   emptyLabel?: string | undefined
-}> = props => (
-  // The keyboard can scroll it.
-  <div
-    class={styles.value}
-    classList={{ [styles.codeValue]: Boolean(props.isCode), [styles.attention]: Boolean(props.isWarning) }}
-    role="group"
-    aria-labelledby={props.labelledBy}
-    tabIndex={0}
-  >
-    <Show when={props.text !== ''} fallback={<span class={styles.absentValue}>{props.emptyLabel ?? 'Not set'}</span>}>
-      {props.isCode ? showHiddenInCode(props.text) : showHiddenCharacters(props.text)}
-    </Show>
-  </div>
-)
+}> = (props) => {
+  const labelId = createUniqueId()
+  const valueId = createUniqueId()
+  const [source, setSource] = createSignal(false)
+  const markdown = () => props.isMarkdown && !props.isCode && props.text !== ''
+  const text = () => props.isCode ? showHiddenInCode(props.text) : showHiddenCharacters(props.text)
+  return (
+    <div>
+      <div class={styles.valueHeader}>
+        <div id={labelId} class={props.fieldId ? textLabel : styles.partLabel}>{showHiddenInCode(props.label)}</div>
+        <Show when={markdown()}>
+          <button type="button" class={styles.sourceButton} aria-controls={valueId} onClick={() => setSource(value => !value)}>
+            {source() ? 'Show Preview' : 'Show Source'}
+          </button>
+        </Show>
+      </div>
+      <div
+        id={valueId}
+        class={styles.value}
+        classList={{ [styles.codeValue]: Boolean(props.isCode || source()), [styles.attention]: Boolean(props.isWarning) }}
+        role="group"
+        aria-labelledby={props.fieldId ? `${props.fieldId} ${labelId}` : labelId}
+        tabIndex={0}
+      >
+        <Show when={props.text !== ''} fallback={<span class={styles.absentValue}>{props.emptyLabel ?? 'Not set'}</span>}>
+          <Show when={markdown() && !source()} fallback={text()}>
+            <div class={styles.preview}><MarkdownText text={text()} nonInteractive /></div>
+          </Show>
+        </Show>
+      </div>
+    </div>
+  )
+}
 
 /** Side-by-side Before / After boxes for one changed field. */
 export const DifferenceBoxes: Component<{ difference: ReviewDifference, hideLabel: boolean }> = (props) => {
-  const ids = { label: createUniqueId(), before: createUniqueId(), after: createUniqueId() }
-  const side = (id: string, label: string, value: string, warn?: boolean) => (
-    <div>
-      <div id={id} class={textLabel}>{label}</div>
-      <ValueBox
-        labelledBy={`${ids.label} ${id}`}
-        text={value}
-        isCode={props.difference.isCode}
-        isWarning={warn}
-      />
-    </div>
+  const fieldId = createUniqueId()
+  const side = (label: string, value: string, warn?: boolean) => (
+    <ValueBox
+      label={label}
+      fieldId={fieldId}
+      text={value}
+      isCode={props.difference.isCode}
+      isMarkdown={props.difference.isMarkdown}
+      isWarning={warn}
+    />
   )
   return (
     <div>
-      <div id={ids.label} class={styles.partLabel} hidden={props.hideLabel}>{showHiddenInCode(props.difference.label)}</div>
+      <div id={fieldId} class={styles.partLabel} hidden={props.hideLabel}>{showHiddenInCode(props.difference.label)}</div>
       <div class={styles.sideBySide}>
-        {side(ids.before, 'Before', props.difference.oldValue, props.difference.oldWarning)}
-        {side(ids.after, 'After', props.difference.newValue, props.difference.newWarning)}
+        {side('Before', props.difference.oldValue, props.difference.oldWarning)}
+        {side('After', props.difference.newValue, props.difference.newWarning)}
       </div>
     </div>
   )

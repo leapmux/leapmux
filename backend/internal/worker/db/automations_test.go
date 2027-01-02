@@ -54,7 +54,7 @@ func TestAutomationRunChecks(t *testing.T) {
 		endCheck   = "(ended_at IS NULL) = (status IN (1, 2))"
 		openCheck  = "released_at IS NULL OR ended_at IS NOT NULL"
 		cleanCheck = "cleaned_at IS NULL OR released_at IS NOT NULL"
-		agentCheck = "(status >= 7) = (agent_id = '')"
+		agentCheck = "(status >= 7) = (tab_id = '')"
 		inputCheck = "(agent_id = '') = (input_id = '')"
 		lineCheck  = "status < 7 OR cleaned_at IS NOT NULL"
 	)

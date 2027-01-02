@@ -7,7 +7,7 @@ argument-hint: "<schedule, check to watch, or automation to create, change, paus
 
 # LeapMux Automations
 
-An Automation runs an agent on a schedule or when a check command finds a problem. Each Automation lives on one Worker as a YAML specification, and each run opens in its own workspace and tab.
+An Automation starts an agent or runs a terminal command on a schedule, when a check finds a problem, or on a webhook. Each Automation lives on one Worker and has its own workspace. Each run opens a tab.
 
 ## 1. Is an Automation right?
 
@@ -70,14 +70,18 @@ Read [references/checks.md](references/checks.md) (or run `leapmux skill show le
 Every check command must obey these rules:
 
 - **Distinguish "no answer" from "a problem":** exit `0` for no problem, `1` to `125` for a problem, and `126` or more when the check could not look. **A command that asks another machine must end with `exit 126` when it gets no answer.** Otherwise a network drop or expired sign-in wakes an agent at night.
-- **Print what the agent needs:** print what is wrong, where it happened, and a link. The agent receives the last 4 KB of output.
+- **Print what the agent needs:** print what is wrong, where it happened, and a link. Only an agent run receives the last 4 KB of output.
 - **Prevent repeat runs while a fix waits:** while a problem stays, the next run starts 30 minutes after the last one, and LeapMux pauses the event after 3 runs. **When the fix waits for the user, such as in a pull request, the check must count that open pull request as "no problem" (`exit 0`).**
 - **Use a YAML block scalar:** write the command behind `check: |` on the lines below it. In a single-line YAML string, YAML drops a leading `!` and cuts everything after ` #`.
 - **Test before saving:** run `leapmux automation test --file <path>` and confirm the exit code and output before you save.
 
 Also keep each check fast, read-only, free of secrets in its text, and free of untrusted text from strangers (such as titles of public issues).
 
-## 5. A good instruction
+## 5. Choose a terminal command or agent instructions
+
+For a fixed shell command, use `terminal` instead of `agent` and `instruction`. Set `command`, an optional `shell`, and the folder and Git settings in `terminal`. The command runs with the user’s account. LeapMux does not insert check output or webhook data. Exit code 0 means success. The run tab keeps the output. Use `automation run` without text to start it by hand.
+
+For agent runs, write the task in `instruction`.
 
 Nobody watches an Automation run while it works, so the instruction must stand on its own:
 
@@ -105,7 +109,7 @@ Nobody watches an Automation run while it works, so the instruction must stand o
 4. Create the Automation with `leapmux automation create "$FILE"`.
 5. Report in chat:
    - The Automation name
-   - The role it uses (if any)
+   - The terminal command or the agent and its role (if any)
    - When it runs next
    - What it may do (including permissions and external actions)
    - Each check or `only_if` command

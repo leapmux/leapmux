@@ -12,7 +12,7 @@ import { OPTION_ID_EFFORT, OPTION_ID_MODEL, OPTION_ID_PERMISSION_MODE } from '~/
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { AUTOMATION } from '~/generated/contracts/automations'
 import { AgentLaunchSchema, PermissionPresetKind, AgentProvider as Provider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { AutomationConditionSchema, AutomationEventSchema, AutomationSpecSchema, AutomationWebhookMode } from '~/generated/proto/leapmux/v1/automation_pb'
+import { AutomationConditionSchema, AutomationEventSchema, AutomationSpecSchema, AutomationTerminalSchema, AutomationWebhookMode } from '~/generated/proto/leapmux/v1/automation_pb'
 import { GitSetupSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { intentForSetup, setupForIntent } from '~/hooks/useGitModeState'
 import { buildSchedule, readSchedule, scheduleText } from '~/lib/automationSchedule'
@@ -76,6 +76,8 @@ export interface LaunchDraft extends Pick<AgentDraftForm, 'additionalDirs' | 'gi
 }
 
 export interface AutomationDraft {
+  runType: 'agent' | 'terminal'
+  terminal: CommandDraft
   name: string
   events: readonly EventDraft[]
   launch: LaunchDraft
@@ -99,6 +101,8 @@ export interface ShownLaunch {
 /** A new Automation without any event. */
 export function newDraft(at: { workerId: string, workingDir: string }): AutomationDraft {
   return {
+    runType: 'agent',
+    terminal: { command: '', shell: '' },
     name: '',
     events: [],
     launch: { ...at, additionalDirs: [], git: undefined, options: {}, prompt: '', provider: undefined, roleId: undefined, startupOptions: {}, withoutWorkspaceMemory: undefined, scratch: false, storedPreset: PermissionPresetKind.UNSPECIFIED },
@@ -179,6 +183,8 @@ export function expressionOf({ days, weekdays, time, cron }: TimeControls): stri
 
 export function draftOf(spec: AutomationSpec, workerId: string): AutomationDraft {
   return {
+    runType: spec.terminal ? 'terminal' : 'agent',
+    terminal: { command: spec.terminal?.command ?? '', shell: spec.terminal?.shell ?? '' },
     name: spec.name,
     events: spec.events.flatMap(event => draftOfEvent(event) ?? []),
     launch: launchDraftOf(spec.launch ?? create(AgentLaunchSchema), spec.instruction, workerId),
@@ -252,11 +258,24 @@ export function specOf({ now, start, base }: DraftWithStart, shown: ShownLaunch)
   const spec = base ? clone(AutomationSpecSchema, base) : create(AutomationSpecSchema)
   if (!base || now.name !== start.name)
     spec.name = now.name.trim()
-  if (!base || !isSame(now.launch, start.launch))
-    spec.launch = launchOf(now.launch, base && { draft: start.launch, launch: base.launch ?? create(AgentLaunchSchema) }, shown)
-  // The editor can drop the empty lines around the text.
-  if (!base || now.launch.prompt.trim() !== start.launch.prompt.trim())
-    spec.instruction = now.launch.prompt
+  if (now.runType === 'terminal') {
+    const { workingDir, scratch, git } = now.launch
+    spec.launch = create(AgentLaunchSchema, { workingDir, scratch })
+    const setup = !scratch && git && setupForIntent(git)
+    if (setup)
+      spec.launch.gitSetup = create(GitSetupSchema, setup)
+    spec.terminal = create(AutomationTerminalSchema, now.terminal)
+    spec.instruction = ''
+  }
+  else {
+    delete spec.terminal
+    const agentBase = base?.terminal ? undefined : base
+    if (!agentBase || !isSame(now.launch, start.launch))
+      spec.launch = launchOf(now.launch, agentBase && { draft: start.launch, launch: agentBase.launch ?? create(AgentLaunchSchema) }, shown)
+    // The editor can drop the empty lines around the text.
+    if (!agentBase || now.launch.prompt.trim() !== start.launch.prompt.trim())
+      spec.instruction = now.launch.prompt
+  }
   if (!base || !isSame(now.events, start.events))
     spec.events = now.events.map(event => eventOf(event, base ? start.events : [], base?.events ?? []))
   if (!base || !isSame(now.condition, start.condition)) {
@@ -473,6 +492,7 @@ export function limitFaults(spec: AutomationSpec): AutomationFault[] {
     known.add(identity)
   })
   checkBytes('only_if', 'command', spec.onlyIf?.command ?? '', AUTOMATION.check.commandMaxBytes)
+  checkBytes('terminal.command', 'command', spec.terminal?.command ?? '', AUTOMATION.check.commandMaxBytes)
   checkBytes('instruction', 'instruction', spec.instruction, AUTOMATION.instructionMaxBytes)
   return faults
 }
@@ -491,6 +511,8 @@ export function missingText(spec: AutomationSpec, launch: string | undefined): s
     if (kind.case === 'check' && kind.value.command.trim() === '')
       return 'Write the command of the check.'
   }
+  if (spec.terminal)
+    return launch ?? (spec.terminal.command.trim() === '' ? 'Write a terminal command.' : undefined)
   return launch ?? (spec.instruction.trim() === '' ? 'Write an instruction.' : undefined)
 }
 
@@ -535,6 +557,9 @@ export function changesText(theirs: AutomationSpec, before: AutomationSpec): str
     theirs.name !== before.name && `the name “${theirs.name}”`,
     ...eventChanges(theirs.events, before.events),
     ...launchChanges(theirs.launch ?? create(AgentLaunchSchema), before.launch ?? create(AgentLaunchSchema)),
+    Boolean(theirs.terminal) !== Boolean(before.terminal) && (theirs.terminal ? 'a terminal run' : 'an agent run'),
+    theirs.terminal?.command !== before.terminal?.command && 'another terminal command',
+    theirs.terminal?.shell !== before.terminal?.shell && 'another terminal shell',
     theirs.instruction !== before.instruction && 'another instruction',
     theirs.onlyIf?.command !== before.onlyIf?.command && (theirs.onlyIf ? `${before.onlyIf ? 'another' : 'a'} condition` : 'no condition'),
     theirs.onlyIf?.command === before.onlyIf?.command && theirs.onlyIf?.shell !== before.onlyIf?.shell && 'another shell for the condition',

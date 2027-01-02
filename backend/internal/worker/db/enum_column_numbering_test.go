@@ -356,7 +356,7 @@ func TestAutomationRunCheckOrdinals(t *testing.T) {
 	for _, check := range []string{
 		fmt.Sprintf("CHECK ((ended_at IS NULL) = (status IN (%d, %d)))",
 			leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_STARTING, leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_WORKING),
-		fmt.Sprintf("CHECK ((status >= %d) = (agent_id = ''))", leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_SKIPPED),
+		fmt.Sprintf("CHECK ((status >= %d) = (tab_id = ''))", leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_SKIPPED),
 		fmt.Sprintf("CHECK (status < %d OR cleaned_at IS NOT NULL)", leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_SKIPPED),
 	} {
 		assert.Equal(t, 1, strings.Count(migration, check), check)

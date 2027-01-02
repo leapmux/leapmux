@@ -10,6 +10,8 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/launchspec"
@@ -48,10 +50,20 @@ func Check(spec *leapmuxv1.AutomationSpec) []Fault {
 	case !fitsOneLine(name):
 		c.add("name", "The name must not have %s.", outsideOneLine)
 	}
-	c.launch(spec.GetLaunch())
+	c.launch(spec.GetLaunch(), LaunchKey(spec))
 	c.events(spec.GetEvents())
 	c.condition(spec.GetOnlyIf())
-	switch instruction := spec.GetInstruction(); {
+	switch instruction, term := spec.GetInstruction(), spec.GetTerminal(); {
+	case term != nil:
+		c.command("terminal.command", "The terminal", term.GetCommand())
+		if strings.ContainsRune(term.GetCommand(), 0) {
+			c.add("terminal.command", "The command cannot contain a null byte.")
+		}
+		launch := spec.GetLaunch()
+		location := &leapmuxv1.AgentLaunch{WorkingDir: launch.GetWorkingDir(), Scratch: launch.GetScratch(), GitSetup: launch.GetGitSetup()}
+		if instruction != "" || spec.GetTidiesMemory() || (launch != nil && !proto.Equal(launch, location)) {
+			c.add("terminal", "A terminal run cannot use agent settings or instructions.")
+		}
 	case isBlank(instruction):
 		c.add("instruction", "An Automation needs an instruction.")
 	case len(instruction) > contracts.AutomationInstructionMaxBytes:
@@ -89,20 +101,28 @@ func (c *checker) command(field, what, command string) {
 	}
 }
 
-func (c *checker) launch(launch *leapmuxv1.AgentLaunch) {
+// LaunchKey returns the section of an Automation file that holds the folder and Git settings.
+func LaunchKey(spec *leapmuxv1.AutomationSpec) string {
+	if spec.GetTerminal() != nil {
+		return "terminal"
+	}
+	return "agent"
+}
+
+func (c *checker) launch(launch *leapmuxv1.AgentLaunch, block string) {
 	// launchspec has the rules of a launch. It reads the same words from a file.
 	written := launchspec.FromLaunch(launch, nil)
 	if _, err := written.BuildWithoutRole(nil); err != nil {
-		c.add("agent", "%s", err)
+		c.add(block, "%s", err)
 	}
 	if launch.GetPermissionPreset() != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED &&
 		launch.GetAgentProvider() != leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS &&
 		launch.GetOptions()[optionids.PermissionMode] != "" {
 		c.add("agent.permission_mode", "Choose permissions or a permission mode, and not both.")
 	}
-	field, prefix := "agent.worktree", launch.GetGitSetup().GetCreateWorktree().GetBranch()
+	field, prefix := block+".worktree", launch.GetGitSetup().GetCreateWorktree().GetBranch()
 	if prefix == "" {
-		field, prefix = "agent.new_branch", launch.GetGitSetup().GetCreateBranch().GetName()
+		field, prefix = block+".new_branch", launch.GetGitSetup().GetCreateBranch().GetName()
 	}
 	if prefix == "" {
 		return

@@ -300,6 +300,25 @@ func TestAutomationGet_ShowsHiddenCharacters(t *testing.T) {
 	assert.Equal(t, "Watch\u200b it", data["name"])
 }
 
+func TestAutomationGet_Terminal(t *testing.T) {
+	spec := watchSpec()
+	spec.Instruction = ""
+	spec.Launch = &leapmuxv1.AgentLaunch{Scratch: true}
+	spec.Terminal = &leapmuxv1.AutomationTerminal{Shell: "bash", Command: "echo done"}
+	watch := testAutomation(watchID, spec)
+	watch.Automation.Terminal = &leapmuxv1.AutomationTerminalState{CommandStart: spec.GetTerminal().GetCommand()}
+	startOneMachine(t, watch)
+	text := string(runControlText(t, "automation", "get", "3kf8").ok(t))
+	assert.Contains(t, text, "Terminal")
+	assert.Contains(t, text, "echo done")
+	assert.NotContains(t, text, "Instruction")
+	data := runControl(t, "automation", "get", "3kf8").Data(t)
+	assert.NotContains(t, data, "agent")
+	assert.NotContains(t, data, "instruction")
+	assert.NotContains(t, data, "provider")
+	assert.Equal(t, map[string]any{"scratch": true, "command": "echo done", "shell": "bash"}, data["terminal"])
+}
+
 func TestAutomationGet_WhatWasDeleted(t *testing.T) {
 	startOneMachine(t, deletedAutomation(fullTestID("9del0000"), "Old"))
 	assert.Equal(t, "There is no Automation \"Old\".", runControl(t, "automation", "get", "Old").requireFailure(t, cli.CodeNotFound).Message)

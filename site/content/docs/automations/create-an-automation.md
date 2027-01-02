@@ -5,14 +5,14 @@ type: docs
 weight: 1
 ---
 
-An Automation starts a coding agent on one of your machines on a schedule, when a check command fails, or when you start it yourself. This page shows how to create one and how its options work.
+Create an Automation to start an agent or run a terminal command on a schedule, after a check, or from a webhook. You can also start a run yourself.
 
 ## Before you begin
 
 You need:
 
-- An online machine (Worker) with the agent program installed and signed in.
-- A folder for the agent, or **Scratch** for a fresh empty folder on each run.
+- An online machine (Worker). For agent runs, install the agent program and sign in.
+- A working folder, or **Scratch** for a fresh empty folder on each run.
 
 ## Create one in the app
 
@@ -22,17 +22,19 @@ You need:
    - **Time:** a schedule such as `weekdays 09:00` or `0 */6 * * *`, a time zone, a **Start** delay, and what to do if the machine was off (**Missed**).
    - **Check:** a command and how often to run it. See [Checks and Conditions](/docs/automations/checks/).
    - **Webhook:** an HTTPS endpoint that starts a run when an external system notifies LeapMux. See [Start from a webhook](#start-from-a-webhook).
-4. Under **Each run starts**, choose the machine, the folder, the Git mode, the role, the agent, and the permissions.
+4. Under **Each run starts**, choose **Agent** or **Terminal**. Choose the machine, folder, and Git mode.
    - For **Create New Worktree** and **Create New Branch**, enter a **Branch prefix**. Each run creates a unique branch that starts with this prefix.
-   - A new Automation starts with your [launch defaults](/docs/agents/permissions/#launch-defaults) for new Automations (agent, model, effort, and permissions). You can change them in the form.
+   - An agent run starts with your [launch defaults](/docs/agents/permissions/#launch-defaults) for new Automations (agent, model, effort, and permissions). You can change them in the form.
    - A role can come from your account or from `.leapmux/conf/roles.yaml` in the repository. Each run reads `.leapmux/conf/roles.yaml` from the Automation's working folder, not from the new worktree it creates.
-5. Write the task in the instruction box. A slash command at the start of the instruction does not run as a command.
+5. Specify the task.
+   - For **Agent**, choose a role, agent, and permissions. Write the instructions in Markdown. A slash command at the start of the instruction does not run as a command.
+   - For **Terminal**, select the shell and enter the command. The Worker runs it directly with your account. The shell receives the saved command without check output or webhook text.
 6. Click **Change…** beside **Run Options** to set a condition, a time limit, or notifications.
 7. Click **Create Automation**.
 
 {{< screenshot src="automation-form" alt="The Automation dialog with Name and Starts on events at the top, and Each run starts with machine, folder, Scratch, Git mode, Branch prefix, Base branch, and instruction below" caption="The Automation form: Name and Starts on events at the top, and Each run starts below." >}}
 
-To edit an Automation later, open the **`⋯`** menu of its workspace in the sidebar and choose **Edit…**. To start a run immediately without waiting for an event, choose **Run Now** or **Run Now with Text…** in the same menu.
+To edit an Automation later, open the **`⋯`** menu of its workspace in the sidebar and choose **Edit…**. To start a run immediately without waiting for an event, choose **Run Now** in the same menu. For an agent run, **Run Now with Text…** adds a message.
 
 ## Combine schedules, checks, and conditions
 
@@ -85,12 +87,24 @@ In both modes, a question, an approval prompt, a failure, and a run that hits it
 
 ## Create and test from the command line
 
-Write an Automation as a YAML file, test its check commands without creating a run, and save it on the Worker:
+For a terminal run, use a `terminal` section in place of `agent` and `instruction`. This example runs `git status` each weekday. Replace `/src/api` with your repository folder.
+
+```yaml
+name: Repository status
+events:
+  - time: weekdays 09:00
+terminal:
+  working_dir: /src/api
+  command: |
+    git status --short
+```
+
+Save your Automation as `ci-watch.yaml`. The test command runs the checks and the condition only. Use **Run Now** or the last command below to run the task.
 
 ```sh
 leapmux automation test --file ci-watch.yaml
 leapmux automation create ci-watch.yaml
-leapmux automation run "Watch CI on main"
+leapmux automation run "Repository status"
 ```
 
 Use `leapmux automation apply ci-watch.yaml` to update an existing Automation from the same file, or `leapmux automation export <automation>` to write an existing Automation to YAML. An agent with the [`leapmux-automations` skill](/docs/cli/agent-skills/) can also write, test, and save Automations for you.

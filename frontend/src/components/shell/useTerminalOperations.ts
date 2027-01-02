@@ -244,7 +244,7 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
    */
   const restartTerminal = async (terminalId: string, shell?: string) => {
     const tab = view.getTerminalTab(terminalId)
-    if (!tab || !props.isActiveWorkspaceMutatable() || props.isQuakeTerminal(terminalId) || restartInflight.has(terminalId))
+    if (!tab || tab.automationRunStartedAt || !props.isActiveWorkspaceMutatable() || props.isQuakeTerminal(terminalId) || restartInflight.has(terminalId))
       return
     if (tab.status !== TerminalStatus.EXITED && tab.status !== TerminalStatus.STARTUP_FAILED)
       return

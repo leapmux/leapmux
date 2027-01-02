@@ -216,7 +216,7 @@ const Form: Component<FormProps> = (props) => {
   }
   const hasCheck = createMemo(() => form.state.events.some(({ kind }) => kind === 'check'))
   // One list for all commands of the form. The options show the shell of a condition at once.
-  const shells = useAvailableShells(workerId, () => hasCheck() || form.state.condition.command !== '' || optionsOpen())
+  const shells = useAvailableShells(workerId, () => form.state.runType === 'terminal' || hasCheck() || form.state.condition.command !== '' || optionsOpen())
   const test = (command: AutomationTest['request']['command'], signal: AbortSignal) =>
     props.onTest({ workerId: workerId(), request: { command: command!, launch: form.spec().launch! }, signal })
 
@@ -304,7 +304,7 @@ const Form: Component<FormProps> = (props) => {
   }
   const optionFaults = () => ['only_if', 'only_if_shell', 'stop_after'].flatMap(field => form.faultAt(field) ?? [])
   /** Faults of values that this form does not show. Each other one stands below its control. */
-  const otherFaults = () => form.faults().filter(({ field }) => !/^(?:name|events|instruction|only_if|only_if_shell|stop_after|agent(?:\..*)?)$/.test(field)
+  const otherFaults = () => form.faults().filter(({ field }) => !/^(?:name|events|instruction|only_if|only_if_shell|stop_after|terminal(?:\..*)?|agent(?:\..*)?)$/.test(field)
     && !form.state.events.some(({ key }) => field === key || field.startsWith(`${key}.`)))
 
   return (
@@ -341,6 +341,7 @@ const Form: Component<FormProps> = (props) => {
             tidyStatus={tidyStatus()}
           />
           <AutomationLaunchFields
+            shells={shells}
             form={form}
             isStored={isStored()}
             hasSeveralMachines={props.machines.length > 1}

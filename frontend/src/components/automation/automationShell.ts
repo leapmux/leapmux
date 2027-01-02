@@ -125,7 +125,7 @@ export interface AutomationShell {
   /** Ask the user, and delete an Automation. It resolves with whether the Automation is gone. */
   deleteAutomation: (automation: AutomationRef) => Promise<boolean>
   /** Show the tab with the question of one of these agents, or the first tab without a question. It opens the tab of a subagent. */
-  openRun: (agentIds: readonly string[], workspaceId: string) => void
+  openRun: (tabIds: readonly string[], workspaceId: string) => void
   /** Show the workspace of an Automation. */
   openWorkspace: (workspaceId: string) => void
   /** Every open tab across all workspaces and machines, for tracing agents opened by a run. */

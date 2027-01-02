@@ -19,17 +19,21 @@ If the workspace has no tabs, click its name to see the schedule and the next ru
 
 {{< screenshot src="automation-runs" alt="The Automation Runs dialog listing recent runs with their state, elapsed time, and buttons to open, stop, pause, or run now" caption="Inspect recent runs, pause or resume the Automation, or start a run now." >}}
 
+The clock badge on the main tab in the sidebar and in **Show Runs…** shows how long ago the run started. Hover over it for the exact time.
+
 Each row shows the state of the run, what started it (a schedule, a check, a webhook event, or a manual start), how long it ran, and any folder or branch that cleanup kept. You can also list and inspect runs with `leapmux automation runs <automation>`, and inspect accepted, rejected, deduplicated, or rate-limited webhook events with `leapmux automation webhook deliveries <automation>`.
 
 ## What belongs to a run, and when it ends
 
-A run owns its main agent tab and every agent or terminal tab that it opens on the same Worker, directly or through another child tab. An agent that a run opens on another machine runs on its own and does not belong to the run.
+A terminal run opens one terminal tab. Exit code 0 means success. Any other exit code means failure. **Open** shows the terminal output without running the command again. To repeat the command, choose **Run Now**.
+
+An agent run owns its main agent tab and every agent or terminal tab that it opens on the same Worker, directly or through another child tab. An agent that a run opens on another machine runs on its own and does not belong to the run.
 
 - **Time limit:** **A run stops after** limits how long a run works. The timer pauses while the run waits for your answer to an approval prompt or a question. If you manually pause the agent's queue, the timer continues to run.
-- **After a run finishes:** A finished run keeps its agent program open for 10 minutes, or until its time limit when that comes first. Then LeapMux stops the program. You can still read the conversation, and a message from you starts the program again in the same conversation.
+- **After a run finishes:** A finished agent run keeps its agent program open for 10 minutes, or until its time limit when that comes first. Then LeapMux stops the program. You can still read the conversation, and a message from you starts the program again in the same conversation.
 - **Alarms inside a run:** If an agent schedules a follow-up with its own built-in alarm or background sleep, that alarm runs inside the agent's process and disappears when LeapMux stops the program. Use `leapmux agent send <agent> "<message>" --at <time>` instead: LeapMux stores scheduled messages in the queue and counts a pending scheduled message as active work for the run.
 - **Taking over a run:** When you send a message to a run's agent, LeapMux ends the run's time limit, keeps the run's agent program open after the run finishes, and excludes that run from automatic cleanup. After a run ends, **Failover to Another Agent…** in the menu of its tab has the same effect, and the run continues with the new agent. While that run is working, it follows the [overlapping-run rules](#overlapping-runs) below.
-- **Reopening a closed tab:** When you close the tab of a run, the run ends. If you [reopen the tab](/docs/workspace/tabs/#reopen-a-closed-tab), it belongs to the same run again, and its agent program starts only when you send a message. After a run ends, the same applies to each agent tab that the run opened, as long as the run's own tab is open.
+- **Reopening a closed tab:** When you close the main tab of an agent run, the run ends. If you [reopen the tab](/docs/workspace/tabs/#reopen-a-closed-tab), it belongs to the same run again, and its agent program starts only when you send a message. After a run ends, the same applies to each agent tab that the run opened, as long as the run's own tab is open.
 - **Messages from another agent:** A message that another agent sends to an ended run waits in the queue until you resume it, because only you can continue an ended run.
 - **Pinning a tab:** Choosing **Pin Tab** on a run tab keeps that run from automatic cleanup.
 
@@ -42,7 +46,7 @@ What happens while a run is already working depends on what tries to start next 
 | Check | Waits until the run ends, then waits 30 minutes | Waits, then runs immediately after the run ends | Keeps running on its own interval |
 | Time schedule | Records **Skipped** and moves to the next planned time | Records **Skipped** and moves to the next planned time | Starts its own run in parallel |
 | **Run Now** | Refuses to start a second manual run | Refuses to start | Starts a manual run in parallel |
-| **Run Now with Text…** | Queues your text to the working manual run | Refuses to start | Starts a manual run in parallel |
+| **Run Now with Text…** (agent only) | Queues your text to the working manual run | Refuses to start | Starts a manual run in parallel |
 
 - **Shared folders:** Runs share a folder in every mode except **Create New Worktree** and **Scratch** — that includes **Use Current State**, **Create New Branch**, **Switch to Branch**, **Use Existing Worktree**, and any non-Git folder. Only one run works in a shared folder at a time.
 - **Finished runs with an open agent program:** After a run ends, it no longer blocks new runs, even while its agent program is still open. Before the next run starts for the same event or manual run, or for any run in a shared folder, LeapMux stops that open program first.
@@ -84,7 +88,8 @@ An agent in a tab can create, edit, pause, or delete any Automation on your Work
 - Every change by an agent appears in **Tabs That Need You** as **New Automation**, **Changed Automation**, or **Deleted Automation**.
 - Click **Review…** (or **Restore…** when a deleted Automation had several versions) to see every changed field, including **Changes since version 1** and **Load Earlier Versions** when an agent edited an Automation many times.
 - Click **Restore** — or run `leapmux automation restore <automation>` — to bring back an earlier version or a deleted Automation.
-- Click **Dismiss** to accept the current state. Dismissing clears the alert and deletes the saved earlier versions of that change.
+- Click **Show Source** to inspect the Markdown behind an instruction.
+- **Acknowledge** clears the alert and deletes earlier versions of the change. Click it to keep the current state.
 
 ## Related
 

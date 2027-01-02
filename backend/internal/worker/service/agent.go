@@ -2106,12 +2106,11 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 type agentFacts struct {
 	// turnEnds is the result of sessionTurnEnds.
 	turnEnds map[string]bool
-	// quiet is the result of quietAgents.
-	quiet map[string]bool
+	agentRunFacts
 }
 
 func (svc *Service) readAgentFacts(ctx context.Context, rows []db.Agent) agentFacts {
-	return agentFacts{turnEnds: svc.sessionTurnEnds(ctx, rows), quiet: svc.quietAgents(ctx, rows)}
+	return agentFacts{turnEnds: svc.sessionTurnEnds(ctx, rows), agentRunFacts: svc.agentRuns(ctx, rows)}
 }
 
 func (svc *Service) agentToProtoWithFacts(a *db.Agent, live agentLiveness, gs *leapmuxv1.GitRepoStatus, facts agentFacts) *leapmuxv1.AgentInfo {

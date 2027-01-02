@@ -45,16 +45,26 @@ func (e *AutomationEngine) storeResult(run *db.AutomationRun) {
 // readRunResult reads the last reply of the own agent and the changed lines in its folder. A fault leaves a part empty,
 // because the end of a run must not wait for it.
 func (svc *Service) readRunResult(ctx context.Context, run *db.AutomationRun) runResult {
-	own, err := svc.getAgentByID(ctx, run.AgentID)
-	if err != nil {
-		return runResult{} // The tab never existed, or it is gone.
-	}
 	var result runResult
-	result.lastReply, err = svc.lastReplyOf(ctx, &own)
-	if err != nil {
-		slog.Warn("read the last reply of an Automation run failed", "run_id", run.ID, "error", err)
+	var dir string
+	var err error
+	if run.TerminalID != "" {
+		dir, err = svc.Queries.GetTerminalWorkingDir(ctx, run.TerminalID)
+		if err != nil {
+			return result
+		}
+	} else {
+		own, readErr := svc.getAgentByID(ctx, run.AgentID)
+		if readErr != nil {
+			return result
+		}
+		dir = own.WorkingDir
+		result.lastReply, err = svc.lastReplyOf(ctx, &own)
+		if err != nil {
+			slog.Warn("read the last reply of an Automation run failed", "run_id", run.ID, "error", err)
+		}
 	}
-	result.addedLines, result.deletedLines, err = changedLinesOfRun(ctx, run, own.WorkingDir)
+	result.addedLines, result.deletedLines, err = changedLinesOfRun(ctx, run, dir)
 	if err != nil {
 		slog.Warn("count the changed lines of an Automation run failed", "run_id", run.ID, "error", err)
 	}

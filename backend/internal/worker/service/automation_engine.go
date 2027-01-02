@@ -381,7 +381,7 @@ func (e *AutomationEngine) lookLocked(ctx context.Context, runID string, worked 
 		then = append(then, func() { e.publishRuns(run.AutomationID) })
 	}
 	switch {
-	case w.isOver(now) && state.status == runFinished:
+	case w.isOver(now) && state.status == runFinished && run.AgentID != "":
 		if !w.finishing {
 			w.finishing = e.start(func() { e.finish(runID, w) })
 		}
@@ -394,13 +394,17 @@ func (e *AutomationEngine) lookLocked(ctx context.Context, runID string, worked 
 	return then, nil
 }
 
-// storeWork stores that a run works, and reports whether it did not work before. A run starts until its agent took an
-// input. An ended run that comes here works again, with the same row, and it loses its end.
+// storeWork stores that a run works, and reports whether it did not work before. A run starts until its agent takes an
+// input or its terminal starts. An ended run that comes here works again, with the same row, and it loses its end.
 func (e *AutomationEngine) storeWork(ctx context.Context, run *db.AutomationRun) (started bool, err error) {
 	if run.Status == runWorking {
 		return false, nil
 	}
-	if run.Status == runStarting {
+	if run.Status == runStarting && run.TerminalID != "" {
+		if !e.svc.Terminals.HasTerminal(run.TerminalID) {
+			return false, nil
+		}
+	} else if run.Status == runStarting {
 		if _, err := e.svc.Queries.GetLastAcceptedInput(ctx, run.AgentID); errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		} else if err != nil {

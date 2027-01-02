@@ -476,8 +476,8 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 		},
 		{
 			name:  "GetRunOfTab",
-			index: "idx_automation_runs_agent",
-			seek:  "SEARCH automation_runs USING INDEX idx_automation_runs_agent (agent_id=?)",
+			index: "idx_automation_runs_tab",
+			seek:  "SEARCH automation_runs USING INDEX idx_automation_runs_tab (tab_id=?)",
 			run: func(t *testing.T) {
 				_, err := q.GetRunOfTab(t.Context(), "tab")
 				require.ErrorIs(t, err, sql.ErrNoRows)
@@ -534,8 +534,8 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 		},
 		{
 			name:  "ListOpenTerminalIDsOfAutomation",
-			index: "idx_automation_runs_agent",
-			seek:  "SEARCH r EXISTS USING INDEX idx_automation_runs_agent (agent_id=?)",
+			index: "idx_automation_runs_tab",
+			seek:  "SEARCH r EXISTS USING INDEX idx_automation_runs_tab (tab_id=?)",
 			run: func(t *testing.T) {
 				rows, err := q.ListOpenTerminalIDsOfAutomation(t.Context(), "automation")
 				require.NoError(t, err)

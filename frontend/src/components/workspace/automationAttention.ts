@@ -116,7 +116,7 @@ export interface AutomationAttentionInput {
   /** Whether a tab shows the question of an agent, so that the Automation need not. */
   showsQuestion: (agentId: string) => boolean
   /** Whether an agent has a tab that the user can open. */
-  hasTab: (agentId: string) => boolean
+  hasTab: (tabId: string) => boolean
   /** When an agent asked its oldest question, in epoch milliseconds, or 0. */
   askedAt: (agentId: string) => number
 }
@@ -154,7 +154,7 @@ function runDrafts({ runAlerts }: Automation, { now, showsQuestion, hasTab, aske
     drafts.push({
       id: 'ended',
       entry: `run/${newest.runId}`,
-      subject: { kind: 'ended', alert: newest, isTimeLimit, others: ended.length - 1, hasTab: newest.agentIds.some(hasTab) },
+      subject: { kind: 'ended', alert: newest, isTimeLimit, others: ended.length - 1, hasTab: newest.terminalId ? hasTab(newest.terminalId) : newest.agentIds.some(hasTab) },
       // The machine says how long it was: "Stopped after 2 hours."
       reason: isTimeLimit
         ? newest.text.replace(/\.$/, '') || 'Stopped at its time limit'

@@ -90,7 +90,7 @@ events:
     every: 10m
     title: Health check
 instruction: |
-${indentBlock(modelScript.prompt('Check the service.'))}
+${indentBlock(modelScript.prompt('Check the **service**.'))}
 `)
 
   const tempDeleteYaml = join(dir, 'temp-delete.yaml')
@@ -188,6 +188,10 @@ ${indentBlock(modelScript.prompt('Watch the endpoint (AGENT_BYPASS_RUN).'))}
   const reviewDialog = page.getByRole('dialog')
   await expect(reviewDialog).toBeVisible()
   await expect(reviewDialog).toContainText('changed by agent')
+  await expect(reviewDialog.locator('strong').filter({ hasText: 'service' }).first()).toBeVisible()
+  await expect(reviewDialog.getByRole('button', { name: 'Acknowledge' })).toBeVisible()
+  await reviewDialog.getByRole('button', { name: 'Show Source' }).first().click()
+  await expect(reviewDialog).toContainText('Check the **service**.')
   await reviewDialog.getByRole('button', { name: 'Restore' }).last().click()
   await retryUntilPass(async () => {
     const detail = await getAutomationViaAPI(leapmuxServer, userAuto.automationId)

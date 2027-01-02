@@ -304,7 +304,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  agent         Start, message, watch and configure coding agents\n" +
 	"  memory        Read and change the memory that your agents share\n" +
 	"  role          Give agents a role with its own instructions and memory\n" +
-	"  automation    Run agents on a schedule, a failed check, or a webhook\n" +
+	"  automation    Run agents or terminal commands on a schedule, a failed check, or a webhook\n" +
 	"  artifact      Publish, download, and manage saved artifacts\n" +
 	"  terminal      Open, type into, read and resize terminals\n" +
 	"  browser       Open, read, and act on web pages in browser tabs that a Worker runs\n" +
@@ -970,9 +970,9 @@ var controlReferenceGroups = []controlReferenceGroup{
 	{
 		slug:        "automations",
 		title:       "Automations",
-		description: "Reference for leapmux automation commands: create, test, run, pause, and restore the agents that start at a time or on a problem.",
+		description: "Use leapmux automation to create, test, run, pause, and restore Automations that start agents or terminal commands.",
 		icon:        "clock",
-		subtitle:    "Create, test, run, and pause the agents that start at a time or when a check finds a problem.",
+		subtitle:    "Start agents or terminal commands on a schedule, a failed check, or a webhook.",
 		intro:       "These commands take the output flags of the [flags of every command](/docs/reference/commands/#flags-of-every-command), but not `--hub`, `--ssh`, or `--via-worker`. In a tab, they act as this tab, so the rules for an agent hold.",
 		weight:      14,
 		commands:    []string{"automation"},

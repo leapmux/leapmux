@@ -229,7 +229,7 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
     const worktree = ownWorktree()
     return runs().filter(run =>
       run.status === AutomationRunStatus.FINISHED
-      && Boolean(run.agentId)
+      && Boolean(run.agentId || run.terminalId)
       && evaluateRunKeepState({
         run,
         workerId: wId,
@@ -367,7 +367,7 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
               trigger={moreHorizontalTrigger({ 'data-testid': 'automation-runs-header-menu', 'title': 'More Actions' })}
               data-testid="automation-runs-header-menu-items"
             >
-              <Show when={!isArchived()}>
+              <Show when={!isArchived() && !automation()?.terminal}>
                 <DisabledReasonMenuItem
                   reason={runTextReason()}
                   onClick={() => openAutomationDialog({ kind: 'text', automation: currentRef() })}
@@ -636,8 +636,8 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
                         isFolderPinned={isFolderPinned}
                         ownWorktree={ownWorktree()}
                         now={now()}
-                        onOpenTab={(agentId) => {
-                          shell()?.openRun([agentId], workspaceId())
+                        onOpenTab={(tabId) => {
+                          shell()?.openRun([tabId], workspaceId())
                           props.onClose()
                         }}
                         onTogglePin={shell()?.toggleTabPin}

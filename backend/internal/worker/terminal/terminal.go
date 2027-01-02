@@ -481,6 +481,8 @@ type Options struct {
 	// terminal's row, which holds no command, so a restart that the user asks
 	// for does not run the command again.
 	InitialCommand string
+	// ExitAfterCommand makes the shell exit with the command status.
+	ExitAfterCommand bool
 	// InitialCommandDir is the private Worker parent for launch files.
 	InitialCommandDir string
 	// ReleaseInitialCommand authorizes a durable launch and calls expose
@@ -618,7 +620,12 @@ func spawnTerminal(
 	}
 	env := spawnEnv(os.Environ(), opts.WorkingDir, opts.ExtraEnv)
 	var bootstrap *initialCommandBootstrap
-	if opts.InitialCommand != "" {
+	if opts.ExitAfterCommand {
+		if opts.InitialCommand == "" || opts.ReleaseInitialCommand == nil {
+			return nil, errors.New("a terminal run needs a command and a launch authorization")
+		}
+		args = CommandArgs(shell, true, opts.InitialCommand)
+	} else if opts.InitialCommand != "" {
 		if err := CheckInitialCommand(shell, opts.InitialCommand); err != nil {
 			return nil, err
 		}
@@ -683,7 +690,13 @@ func spawnTerminal(
 		}
 		return nil, err
 	}
-	if err := owner.Start(); err != nil {
+	start := owner.Start
+	if opts.ExitAfterCommand {
+		// The command is part of the launch itself. Claim it before the process
+		// can start so recovery never repeats a command with an unknown outcome.
+		start = func() error { return opts.ReleaseInitialCommand(ctx, owner.Start) }
+	}
+	if err := start(); err != nil {
 		_ = ptmx.Close()
 		if bootstrap != nil {
 			bootstrap.close()

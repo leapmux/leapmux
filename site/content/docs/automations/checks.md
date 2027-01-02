@@ -47,7 +47,7 @@ A literal block keeps quotes, colons, `#` characters, and newlines unchanged. Wi
 
 ### What the agent receives from a check
 
-When a check starts a run, LeapMux passes the combined standard output and standard error of the check to the agent, marked as data.
+When a check starts an agent run, LeapMux passes the combined standard output and standard error of the check to the agent, marked as data. A terminal run receives no check output.
 
 - LeapMux cuts the output at 4,096 bytes (4 KB) so a noisy command does not fill the context.
 - Print only the facts that the agent needs, such as a status code, a mount point, or a run URL.

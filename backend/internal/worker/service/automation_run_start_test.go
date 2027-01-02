@@ -19,6 +19,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/seal"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/worker/accountstore/accountstoretest"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/automation/stored"
@@ -423,13 +424,15 @@ func TestRunStart_ARunKeepsItsSettings(t *testing.T) {
 	run := f.works(t)
 	f.save(t, func(s *leapmuxv1.AutomationSpec) { s.NotifyWhenDone = true })
 	assert.False(t, f.newest(t).NotifyWhenDone)
-	assert.True(t, f.svc.quietAgents(t.Context(), []db.Agent{requireAgentRow(t, f.svc, run.AgentID)})[run.AgentID])
+	facts := f.svc.agentRuns(t.Context(), []db.Agent{requireAgentRow(t, f.svc, run.AgentID)})
+	assert.True(t, facts.quiet[run.AgentID])
+	assert.Equal(t, timefmt.Format(run.StartedAt.Time), facts.starts[run.AgentID])
 	f.finishesNow(t)
 	f.at(t, "29 09:00:00")
 	next := f.works(t)
 	require.NotEqual(t, run.ID, next.ID)
 	assert.True(t, next.NotifyWhenDone)
-	assert.False(t, f.svc.quietAgents(t.Context(), []db.Agent{requireAgentRow(t, f.svc, next.AgentID)})[next.AgentID])
+	assert.False(t, f.svc.agentRuns(t.Context(), []db.Agent{requireAgentRow(t, f.svc, next.AgentID)}).quiet[next.AgentID])
 }
 
 // A new run closes the open programs of the ended runs in its way, and it starts only after they are gone. A run in its

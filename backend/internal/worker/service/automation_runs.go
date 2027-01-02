@@ -145,7 +145,7 @@ func (c *runClaims) isClaimed(runID string) bool {
 	return claimed
 }
 
-// runOfTab returns the run that owns a tab, or nil. A run owns the tab of its own agent, and each agent and
+// runOfTab returns the run that owns a tab, or nil. A run owns its main terminal or agent tab, and each agent and
 // each terminal that this agent opened, directly or through other agents. A subagent has no opener of its own,
 // so a caller asks for its root agent.
 func runOfTab(ctx context.Context, q *db.Queries, tabID string) (*db.AutomationRun, error) {
@@ -185,7 +185,11 @@ func replaceOwnAgent(ctx context.Context, q *db.Queries, run *db.AutomationRun, 
 // end the new program also. The end of the stop starts what waits (see finishContinuation).
 func (svc *Service) mayStartProgram(ctx context.Context, tabID string) (bool, error) {
 	run, err := runOfTab(ctx, svc.Queries, tabID)
-	return err == nil && (run == nil || !run.ReleasedAt.Valid && !svc.automations.stops.isRunning(run.ID)), err
+	return err == nil && svc.runAllowsStart(run), err
+}
+
+func (svc *Service) runAllowsStart(run *db.AutomationRun) bool {
+	return run == nil || !run.ReleasedAt.Valid && !svc.automations.stops.isRunning(run.ID)
 }
 
 // checkProgramStart is mayStartProgram for a function that starts a program: the error is errRunMayNotStart, or
@@ -205,11 +209,18 @@ func (svc *Service) checkProgramStart(ctx context.Context, tabID string) error {
 // refuseProgramStart returns the refusal of a call that would start a program of the tab, or nil when the run of
 // the tab allows the start.
 func (svc *Service) refuseProgramStart(ctx context.Context, caller channel.Caller, tabID string) error {
-	may, err := svc.mayStartProgram(ctx, tabID)
-	if err != nil || may {
+	run, err := runOfTab(ctx, svc.Queries, tabID)
+	if err != nil {
 		return err
 	}
-	return refusalOfEndedRun(caller)
+	if run != nil && run.TerminalID != "" {
+		// Replacing the command would attribute the second shell's exit to this run.
+		return &rpcStatusError{code: codes.FailedPrecondition, message: "This terminal belongs to an Automation. Use Run Now to start another run."}
+	}
+	if !svc.runAllowsStart(run) {
+		return refusalOfEndedRun(caller)
+	}
+	return nil
 }
 
 func refusalOfEndedRun(caller channel.Caller) *rpcStatusError {

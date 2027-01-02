@@ -53,10 +53,16 @@ func (e *AutomationEngine) level(ctx context.Context, row *db.Automation) (*leap
 	q, now, launch := e.svc.Queries, e.svc.Clock.Now(), spec.GetLaunch()
 	level := &leapmuxv1.Automation{
 		AutomationId: row.ID, WorkspaceId: row.WorkspaceID, Revision: uint64(row.Revision), Name: spec.GetName(),
-		AgentProvider: e.svc.programOf(ctx, launch), PermissionPreset: launch.GetPermissionPreset(),
-		PermissionMode: launch.GetOptions()[agent.OptionIDPermissionMode], RepositoryKey: e.repositoryKeyOf(row.ID, launch),
+		PermissionPreset: launch.GetPermissionPreset(),
+		PermissionMode:   launch.GetOptions()[agent.OptionIDPermissionMode], RepositoryKey: e.repositoryKeyOf(row.ID, launch),
 		CreatedAt: timestamppb.New(row.CreatedAt.Time), UpdatedAt: timestamppb.New(row.UpdatedAt.Time),
 		Runs: uint32(row.DeletedRuns), TidiesMemory: spec.GetTidiesMemory(),
+	}
+	if term := spec.GetTerminal(); term != nil {
+		start, size := commandStart(term.GetCommand())
+		level.Terminal = &leapmuxv1.AutomationTerminalState{CommandStart: start, CommandBytes: size}
+	} else {
+		level.AgentProvider = e.svc.programOf(ctx, launch)
 	}
 	if level.CreatedBy, err = decodeAgentActor(row.CreatedBy); err != nil {
 		return nil, err
@@ -222,15 +228,17 @@ func (e *AutomationEngine) conditionState(ctx context.Context, row *db.Automatio
 
 // runsForClient returns lines of the list of an Automation as a client gets them.
 func (e *AutomationEngine) runsForClient(ctx context.Context, lines []db.AutomationRun) ([]*leapmuxv1.AutomationRun, error) {
-	ids := make([]string, 0, len(lines))
+	var ids db.ListOpenRunTabIDsAmongParams
 	for i := range lines {
 		if lines[i].AgentID != "" {
-			ids = append(ids, lines[i].AgentID)
+			ids.Ids = append(ids.Ids, lines[i].AgentID)
+		} else if lines[i].TerminalID != "" {
+			ids.TerminalIds = append(ids.TerminalIds, lines[i].TerminalID)
 		}
 	}
-	open, err := e.svc.Queries.ListOpenAgentIDsAmong(ctx, ids)
+	open, err := e.svc.Queries.ListOpenRunTabIDsAmong(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("list the open agents of the runs: %w", err)
+		return nil, fmt.Errorf("list the open tabs of the runs: %w", err)
 	}
 	base, err := e.svc.scratchBase()
 	if err != nil {
@@ -238,12 +246,12 @@ func (e *AutomationEngine) runsForClient(ctx context.Context, lines []db.Automat
 	}
 	runs := make([]*leapmuxv1.AutomationRun, len(lines))
 	for i := range lines {
-		runs[i] = e.runForClient(&lines[i], slices.Contains(open, lines[i].AgentID), base)
+		runs[i] = e.runForClient(&lines[i], slices.Contains(open, lines[i].TabID), base)
 	}
 	return runs, nil
 }
 
-// runForClient is runsForClient for one line. hasTab says that the tab of its own agent is open.
+// runForClient is runsForClient for one line. hasTab says that the main tab is open.
 func (e *AutomationEngine) runForClient(line *db.AutomationRun, hasTab bool, scratchBase string) *leapmuxv1.AutomationRun {
 	run := &leapmuxv1.AutomationRun{
 		RunId: line.ID, AutomationId: line.AutomationID, EventId: line.EventID, Status: line.Status, Branch: line.Branch, Title: line.Title,
@@ -258,6 +266,13 @@ func (e *AutomationEngine) runForClient(line *db.AutomationRun, hasTab bool, scr
 	// The tab of a run that starts does not exist yet.
 	if hasTab || line.Status == runStarting {
 		run.AgentId = line.AgentID
+		run.TerminalId = line.TerminalID
+	}
+	if line.TerminalID != "" {
+		run.Terminal = &leapmuxv1.AutomationTerminal{Command: line.TerminalCommand, Shell: line.TerminalShell}
+		if line.CommandExitCode.Valid {
+			run.CommandExitCode = new(int32(line.CommandExitCode.Int64))
+		}
 	}
 	waits, deadline := e.liveRun(line)
 	run.WaitsForUser = waits

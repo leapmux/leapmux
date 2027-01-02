@@ -115,6 +115,19 @@ func onlyIf(shell, command string) specEdit {
 	}
 }
 
+func TestDifferences_Terminal(t *testing.T) {
+	t.Parallel()
+	before := &leapmuxv1.AutomationSpec{Terminal: &leapmuxv1.AutomationTerminal{Shell: "sh", Command: "git status"}}
+	after := &leapmuxv1.AutomationSpec{Terminal: &leapmuxv1.AutomationTerminal{Shell: "bash", Command: "git diff"}}
+	assert.Equal(t, []Difference{
+		{Label: "Terminal", Old: "git status", New: "git diff", IsCode: true},
+		{Label: "Terminal, shell", Old: "sh", New: "bash", IsCode: true},
+	}, differences(before, after))
+	agent := &leapmuxv1.AutomationSpec{Instruction: "Review the changes."}
+	assert.Contains(t, linesOf(differences(before, agent)), "Each run starts: Terminal → Agent")
+	assert.Contains(t, linesOf(differences(before, agent)), "Terminal, in sh: git status → ")
+}
+
 func TestDifferences_OneValue(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {

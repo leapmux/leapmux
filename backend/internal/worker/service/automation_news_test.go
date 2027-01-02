@@ -402,7 +402,7 @@ func TestDeletedAutomation_ATabInAnotherWorkspace(t *testing.T) {
 	resumed, err := f.svc.Queries.ListRootAgentIDsForResume(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, resumed, stays, "a restart of the Worker starts it")
-	assert.Empty(t, f.svc.quietAgents(t.Context(), []db.Agent{requireAgentRow(t, f.svc, stays)}))
+	assert.Empty(t, f.svc.agentRuns(t.Context(), []db.Agent{requireAgentRow(t, f.svc, stays)}).quiet)
 	require.Empty(t, f.send(t, userCaller(), messageTo(stays, "in", "go on")))
 	testutil.RequireEventually(t, func() bool {
 		texts := f.texts()

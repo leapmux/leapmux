@@ -1148,7 +1148,7 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
                       title="Terminal failed to start"
                       error={terminal()?.startupError ?? ''}
                     >
-                      <Show when={props.onRestart}>
+                      <Show when={!terminal()?.automationRunStartedAt && props.onRestart}>
                         {restart => (
                           <RestartTerminalButton
                             workerId={terminal()?.workerId ?? ''}

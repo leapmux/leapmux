@@ -325,6 +325,7 @@ describe('useWorkerPrivateStreams', () => {
       setWorkers: (ids: readonly string[]) => void
       automations: ReturnType<typeof createAutomationsStore>
       onAutomationRunFailed: ReturnType<typeof vi.fn>
+      onTerminalRunFinished: ReturnType<typeof vi.fn>
       shown: () => string[]
     }) => Promise<void> | void): Promise<void> {
       await createRoot(async (dispose) => {
@@ -335,6 +336,7 @@ describe('useWorkerPrivateStreams', () => {
           const [workers, setWorkers] = createSignal(of(['w1', 'w2']))
           const automations = createAutomationsStore()
           const onAutomationRunFailed = vi.fn()
+          const onTerminalRunFinished = vi.fn()
           useWorkerPrivateStreams({
             workers,
             state: () => getLayoutBridge()?.speculativeState() ?? null,
@@ -345,6 +347,7 @@ describe('useWorkerPrivateStreams', () => {
             tabTunnels: stores.tunnels,
             automations,
             onAutomationRunFailed,
+            onTerminalRunFinished,
             revealTab: () => {},
             revealWorkspace: () => {},
           })
@@ -353,6 +356,7 @@ describe('useWorkerPrivateStreams', () => {
             setWorkers: ids => setWorkers(of(ids)),
             automations,
             onAutomationRunFailed,
+            onTerminalRunFinished,
             shown: () => automations.all().map(({ workerId, online, automation }) => `${workerId} ${automation.automationId}${online ? '' : ' (offline)'}`),
           })
         }
@@ -398,6 +402,28 @@ describe('useWorkerPrivateStreams', () => {
         const before = automations.runsVersion('w1', 'a')
         opened[0]!.onAutomationRunsChanged('a')
         expect(automations.runsVersion('w1', 'a')).not.toBe(before)
+      })
+    })
+
+    it('rings once for a live successful terminal run with attention and never for its replay', async () => {
+      await withStreams(({ onTerminalRunFinished }) => {
+        const stream = opened[0]!
+        stream.onSubscribed()
+        const exit = (attentionSeq: bigint, exitCode = 0) => stream.onTabAttention(create(TabAttentionStateSchema, {
+          tab: { tabId: 'term', tabType: TabType.TERMINAL },
+          kind: ProtoTabAttentionKind.EXIT,
+          attentionSeq,
+          exitCode,
+        }))
+        stream.onTerminalState(create(TerminalStateLevelSchema, { terminalId: 'term', automationRunStartedAt: '2026-12-28T08:00:00Z' }))
+        exit(1n)
+        stream.onBootstrapComplete(complete())
+        exit(1n)
+        exit(2n, 17)
+        expect(onTerminalRunFinished).not.toHaveBeenCalled()
+        exit(3n)
+        exit(3n)
+        expect(onTerminalRunFinished).toHaveBeenCalledExactlyOnceWith('term')
       })
     })
 

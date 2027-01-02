@@ -136,6 +136,23 @@ iiii0000: Condition failed, `+day+`
 	assert.Len(t, rows[3]["kept_folders"], 3)
 }
 
+func TestAutomationRuns_Terminal(t *testing.T) {
+	startRuns(t, testRun("aaaa", runFinished, func(run *leapmuxv1.AutomationRun) {
+		run.TerminalId = fullTestID("abcde123")
+		run.Terminal = &leapmuxv1.AutomationTerminal{Shell: "bash", Command: "echo done"}
+		run.ExitCode, run.CommandExitCode, run.EndedAt = new(int32(3)), new(int32(0)), atTestTime(time.Minute)
+	}))
+	text := string(runControlText(t, "automation", "runs", "3kf8", "--run", "aaaa").ok(t))
+	assert.Contains(t, text, "terminal: abcde123")
+	assert.Contains(t, text, "echo done")
+	assert.Contains(t, text, "command exit code: 0")
+	row := rowsOf(t, runControl(t, "automation", "runs", "3kf8").Data(t), "runs")[0]
+	assert.Equal(t, fullTestID("abcde123"), row["terminal_id"])
+	assert.NotContains(t, row, "agent_id")
+	assert.EqualValues(t, 3, row["exit_code"])
+	assert.EqualValues(t, 0, row["command_exit_code"])
+}
+
 func TestAutomationRuns_OneRunWithItsCompleteOutput(t *testing.T) {
 	lines := make([]string, 40)
 	for i := range lines {

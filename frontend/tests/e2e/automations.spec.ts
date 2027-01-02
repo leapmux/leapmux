@@ -36,6 +36,7 @@ import { askUserQuestionToolCall, bashToolCall } from './helpers/providerToolCal
 import { deliberateWorkingDir } from './helpers/providerWorkingDir'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
+import { waitForTerminalText } from './helpers/terminal'
 import { armTurnEndSound, soundReceiptCursor, waitForIdleSoundReceipt } from './helpers/turnEndSound'
 import {
   agentTabs,
@@ -54,6 +55,7 @@ import {
   selectScratchFolder,
   sendMessage,
   sidebarLeafIds,
+  sidebarLeaves,
   sidebarSectionHeader,
   userBubbles,
   visibleLauncher,
@@ -566,6 +568,56 @@ test('reopens the closed tab of a run without starting its program, and continue
   expect(continued.userWrote).toBe(true)
 })
 
+test('runs a terminal command, keeps its output, and shows when it started in both lists', async ({ page, leapmuxServer }) => {
+  await openAppAs(page, leapmuxServer.adminToken)
+  const section = sidebarSectionHeader(page, 'workspaces_in_progress')
+  await clickRowMenuItem(null, section.getByTestId('sidebar-section-menu-workspaces_in_progress'), page.getByRole('menuitem', { name: 'New Automation…' }))
+  const dialog = page.getByTestId('automation-dialog')
+  await dialog.getByLabel('Name').fill('Terminal digest')
+  await dialog.getByTestId('automation-add-event').click()
+  await page.getByRole('menuitem', { name: /Time/i }).click()
+  const type = dialog.getByRole('radiogroup', { name: 'Run type' })
+  await type.getByRole('radio', { name: 'Terminal' }).click()
+  await selectScratchFolder(dialog)
+  await expect(dialog.getByTestId('terminal-command-box')).toHaveAttribute('data-theme', /light|dark/)
+  const command = dialog.getByTestId('terminal-initial-command')
+  await expect(dialog.getByTestId('automation-save')).toBeDisabled()
+  await command.fill('echo AUTOMATION_TERMINAL_OK')
+  await type.getByRole('radio', { name: 'Agent' }).click()
+  await expect(automationInstructionEditor(dialog)).toBeVisible()
+  await type.getByRole('radio', { name: 'Terminal' }).click()
+  await expect(command).toHaveValue('echo AUTOMATION_TERMINAL_OK')
+  await dialog.getByTestId('automation-save').click()
+  await expect(dialog).toBeHidden()
+
+  const created = (await listAutomationsViaAPI(leapmuxServer)).find(a => a.name === 'Terminal digest')!
+  expect(created.terminal?.commandStart).toBe('echo AUTOMATION_TERMINAL_OK')
+  const { workspaceId } = created
+  await workspaceRowTitle(page, workspaceId).click()
+  await clickWorkspaceMenuItem(page, workspaceId, 'Edit…')
+  await expect(command).toHaveValue('echo AUTOMATION_TERMINAL_OK')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await clickWorkspaceMenuItem(page, workspaceId, 'Run Now')
+  const finished = await retryUntilPass(async () => {
+    const { runs } = await listAutomationRunsViaAPI(leapmuxServer, created.automationId)
+    expect(runs).toHaveLength(1)
+    expect(runs[0]?.status).toBe(AutomationRunStatus.FINISHED)
+    return runs[0]!
+  })
+  expect(finished.commandExitCode).toBe(0)
+  expect(finished.agentId).toBe('')
+  expect(finished.terminalId).toBeTruthy()
+  await expect(sidebarLeaves(page, workspaceId).getByTestId('run-start')).toBeVisible()
+  await clickWorkspaceMenuItem(page, workspaceId, 'Show Runs…')
+  const history = page.getByRole('dialog', { name: 'Terminal digest' })
+  const row = history.getByTestId(`automation-run-row-${finished.runId}`)
+  await expect(row.getByTestId('run-start')).toContainText('ago')
+  await expect(row).toContainText('Exit code 0')
+  await row.getByRole('button', { name: 'Open', exact: true }).click()
+  await expect(history).toBeHidden()
+  await waitForTerminalText(page, 'AUTOMATION_TERMINAL_OK')
+})
+
 test('puts the newest run first and marks a check blocked by a continued run', async ({ page, leapmuxServer, modelScript }) => {
   const repo = realpathSync(createGitRepo(createTestDirectory('auto-order-'), 'repo'))
   const gate = 'hold-continued-run'
@@ -593,6 +645,10 @@ test('puts the newest run first and marks a check blocked by a continued run', a
     await modelScript.waitForGate(gate)
     await openWorkspace(page, workspaceId)
     await expect.poll(() => sidebarLeafIds(page, workspaceId)).toEqual([second.agentId, first.agentId])
+    const starts = sidebarLeaves(page, workspaceId).getByTestId('run-start')
+    await expect(starts).toHaveCount(2)
+    await starts.first().hover()
+    await expect(page.getByRole('tooltip')).toContainText('Started ')
 
     // Resume makes the check due immediately. A user message keeps the shared folder busy.
     await runAutomationViaAPI(leapmuxServer, automationId, modelScript.prompt('Continue this run.'))

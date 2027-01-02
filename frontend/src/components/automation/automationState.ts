@@ -85,6 +85,8 @@ export function eventStartText({ kind }: Pick<AutomationEventState, 'kind'>): st
   switch (kind.case) {
     case 'time':
       return scheduleText(kind.value.expression)
+    case 'webhook':
+      return 'Webhook'
     case 'check':
       return capitalize(everyText(kind.value.intervalSeconds))
     default:

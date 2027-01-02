@@ -63,13 +63,17 @@ type automationRunRow struct {
 	// Failure says why the run failed. For "condition_failed", it has the last lines of the condition.
 	Failure string `json:"failure,omitempty"`
 	// Notice says what was different in this run, or why a time was skipped.
-	Notice       string `json:"notice,omitempty"`
-	AgentID      string `json:"agent_id,omitempty"`
-	Branch       string `json:"branch,omitempty"`
-	LastReply    string `json:"last_reply,omitempty"`
-	AddedLines   int32  `json:"added_lines,omitempty"`
-	DeletedLines int32  `json:"deleted_lines,omitempty"`
-	StartedAt    string `json:"started_at,omitempty"`
+	Notice          string `json:"notice,omitempty"`
+	AgentID         string `json:"agent_id,omitempty"`
+	TerminalID      string `json:"terminal_id,omitempty"`
+	Command         string `json:"command,omitempty"`
+	Shell           string `json:"shell,omitempty"`
+	CommandExitCode *int32 `json:"command_exit_code,omitempty"`
+	Branch          string `json:"branch,omitempty"`
+	LastReply       string `json:"last_reply,omitempty"`
+	AddedLines      int32  `json:"added_lines,omitempty"`
+	DeletedLines    int32  `json:"deleted_lines,omitempty"`
+	StartedAt       string `json:"started_at,omitempty"`
 	// EndedAt is the last question for a line without a run.
 	EndedAt string `json:"ended_at,omitempty"`
 	// ClosesAt is when LeapMux closes the program. It is absent while the run waits for the user, and without a time limit.
@@ -145,6 +149,7 @@ func automationRunRowOf(run *leapmuxv1.AutomationRun, ref string) automationRunR
 	return automationRunRow{
 		ID: run.GetRunId(), AutomationID: run.GetAutomationId(), Status: enumToken(run.GetStatus()), WaitsForUser: run.GetWaitsForUser(), Title: run.GetTitle(),
 		EventID: run.GetEventId(), PlannedAt: formatTime(run.GetPlannedAt()), ExitCode: run.ExitCode, Text: run.GetText(), Failure: run.GetFailure(), Notice: run.GetNotice(),
+		TerminalID: run.GetTerminalId(), Command: run.GetTerminal().GetCommand(), Shell: run.GetTerminal().GetShell(), CommandExitCode: run.CommandExitCode,
 		AgentID: run.GetAgentId(), Branch: run.GetBranch(), LastReply: run.GetLastReply(), AddedLines: run.GetAddedLines(), DeletedLines: run.GetDeletedLines(),
 		StartedAt: formatTime(run.GetStartedAt()), EndedAt: formatTime(run.GetEndedAt()), ClosesAt: formatTime(run.GetDeadline()),
 		ProgramOpen: run.GetProgramOpen(), UserWrote: run.GetUserWrote(), KeptFolders: keptFoldersOf(run.GetKeptFolders()), run: run, ref: ref,
@@ -223,7 +228,18 @@ func (r *automationRunRow) addTo(p *textPage, isComplete bool) {
 
 // addRun writes what only a run has.
 func (r *automationRunRow) addRun(p *textPage, isComplete bool) {
-	if r.AgentID != "" {
+	if r.Command != "" {
+		p.key(2, "shell", r.Shell)
+		if r.CommandExitCode != nil {
+			p.key(2, "command exit code", fmt.Sprint(*r.CommandExitCode))
+		}
+		if isComplete {
+			p.block(2, r.Command, true)
+		}
+	}
+	if r.TerminalID != "" {
+		p.key(2, "terminal", cli.ShortID(r.TerminalID))
+	} else if r.AgentID != "" {
 		p.key(2, "agent", cli.ShortID(r.AgentID))
 	} else if r.EndedAt != "" {
 		p.line(2, "Its tab is closed.")
@@ -434,7 +450,7 @@ func (a *automationCall) noteAboutRuns(f *foundAutomation, list automationRuns) 
 // completeRuns adds what the machine of the Automation does not know: the agents that a run opened on other machines, and why
 // the cleanup leaves a run alone. A caller without the right for these calls gets the list without them.
 func (a *automationCall) completeRuns(f *foundAutomation, rows []automationRunRow) {
-	hasTab := slices.ContainsFunc(rows, func(row automationRunRow) bool { return row.AgentID != "" })
+	hasTab := slices.ContainsFunc(rows, func(row automationRunRow) bool { return row.AgentID != "" || row.TerminalID != "" })
 	if !hasTab {
 		return
 	}
@@ -519,10 +535,11 @@ func (a *automationCall) keptRuns(f *foundAutomation, rows []automationRunRow, o
 		hasOwnWorktree, err = resp.GetSpec().GetLaunch().GetGitSetup().GetCreateWorktree() != nil, errors.Join(err, readErr)
 	}
 	for _, row := range rows {
-		if row.EndedAt == "" || row.AgentID == "" {
+		tabID := cmp.Or(row.AgentID, row.TerminalID)
+		if row.EndedAt == "" || tabID == "" {
 			continue
 		}
-		tabs, folders := []string{row.AgentID}, []string(nil)
+		tabs, folders := []string{tabID}, []string(nil)
 		if len(pinnedFolders) > 0 {
 			folders = a.foldersOfRun(f, row, opened[row.ID], hasOwnWorktree)
 		}
@@ -579,7 +596,7 @@ func (a *automationCall) pinnedFolders(workerID string, layout *layoutSnapshot) 
 	return slices.Collect(maps.Values(dirsOfPins(a.s.ctx, w, workerID, pinIDs)))
 }
 
-// foldersOfRun returns the folders that belong to a run: the new worktree or the scratch folder of its own agent, and the
+// foldersOfRun returns the folders that belong to a run: the new worktree or the scratch folder of its main tab, and the
 // scratch folders of the agents that it opened. Only the machine knows which worktree an opened agent created.
 func (a *automationCall) foldersOfRun(f *foundAutomation, row automationRunRow, opened []openedAgent, hasOwnWorktree bool) []string {
 	var folders []string
@@ -590,6 +607,20 @@ func (a *automationCall) foldersOfRun(f *foundAutomation, row automationRunRow, 
 		case isWorktreeOfRun && agent.GetGitStatus().GetToplevel() != "":
 			folders = append(folders, agent.GetGitStatus().GetToplevel())
 		}
+	}
+	if row.TerminalID != "" {
+		resp := &leapmuxv1.ListTerminalsResponse{}
+		if err := a.call(f.machine.id, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, &leapmuxv1.ListTerminalsRequest{TabIds: []string{row.TerminalID}}, resp); err != nil {
+			return nil
+		}
+		for _, terminal := range resp.GetTerminals() {
+			if terminal.GetScratchId() != "" {
+				folders = append(folders, terminal.GetWorkingDir())
+			} else if hasOwnWorktree && terminal.GetGitStatus().GetToplevel() != "" {
+				folders = append(folders, terminal.GetGitStatus().GetToplevel())
+			}
+		}
+		return folders
 	}
 	resp := &leapmuxv1.ListAgentsResponse{}
 	if err := a.call(f.machine.id, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{row.AgentID}}, resp); err != nil {

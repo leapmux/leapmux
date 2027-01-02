@@ -476,7 +476,7 @@ export function buildAttentionQueue(opts: BuildAttentionQueueOptions): Attention
       const tab = tabOf.get(agentId)
       return tab !== undefined && showsPrompt(tab, opts, now)
     },
-    hasTab: agentId => tabOf.has(agentId),
+    hasTab: tabId => tabOf.has(tabId),
     askedAt: agentId => oldestRequestAt(opts.getControlRequests(agentId)),
   }))
 

@@ -1,6 +1,6 @@
 ---
 title: "Automations"
-description: "Reference for leapmux automation commands: create, test, run, pause, and restore the agents that start at a time or on a problem."
+description: "Use leapmux automation to create, test, run, pause, and restore Automations that start agents or terminal commands."
 type: docs
 weight: 14
 ---
@@ -13,7 +13,7 @@ These commands take the output flags of the [flags of every command](/docs/refer
 
 ## `leapmux automation`
 
-Run agents on a schedule, a failed check, or a webhook.
+Run agents or terminal commands on a schedule, a failed check, or a webhook.
 
 ### `leapmux automation webhook`
 
@@ -208,20 +208,21 @@ The keys of the file:
 - check: a command that finds a problem, with a title. Also shell and every.
 - webhook: an external trigger with mode ("doorbell" or "mailbox"). A mailbox webhook also accepts signature_header, max_runs_per_hour, and dedup_window_seconds.
 - only_if: a command that runs before each run, and only_if_shell.
-- instruction: the task of each run.
+- instruction: the task of each agent run.
+- terminal: use this instead of agent and instruction to run a command. Set command, optionally shell, and the same folder or Git settings as for an agent. Exit code zero means success. LeapMux never adds event text to the command.
 - stop_after: the time limit of a run (default: 2h).
 - notify_when_done: true tells you when a run ends.
 - tidies_memory: true tidies up the shared memory. Its agent can change the entries of every level except the workspaces when the run looks at them, and read the committed files of your repositories on this machine.
 
-Write each command on the lines below "check: |" or "only_if: |". In one line, YAML drops a "!" at the start and cuts everything after " #".
+Write each command on the lines below "command: |", "check: |" or "only_if: |". In one line, YAML drops a "!" at the start and cuts everything after " #".
 
 The exit code of a check decides:
 
 - 0: no problem.
-- 1 to 125: a problem, and an agent starts.
+- 1 to 125: a problem starts a run.
 - 126 or more: the check could not look.
 
-The agent reads the output of the check. Do not use a command that prints text from strangers, such as titles of public issues.
+Only agent runs receive the output of the check. Do not use a command that prints text from strangers, such as titles of public issues.
 
 The condition only_if has other codes. 0: the run starts. 1: no run starts. Another code is an error.
 
@@ -262,10 +263,10 @@ An event keeps its state when its kind and its title stay the same. A run that w
 The exit code of a check decides:
 
 - 0: no problem.
-- 1 to 125: a problem, and an agent starts.
+- 1 to 125: a problem starts a run.
 - 126 or more: the check could not look.
 
-The agent reads the output of the check. Do not use a command that prints text from strangers, such as titles of public issues.
+Only agent runs receive the output of the check. Do not use a command that prints text from strangers, such as titles of public issues.
 
 The condition only_if has other codes. 0: the run starts. 1: no run starts. Another code is an error.
 
@@ -351,7 +352,7 @@ leapmux automation test "Watch payments-api"
 
 ### `leapmux automation run`
 
-Start a run now, without its events and without the condition. The agent gets the text as data, beside the instruction. While a run that you started still works, its agent gets the text as your message, and no new run starts. An agent cannot start an Automation whose run led to its work.
+Start a run now, without its events and without the condition. Only agent runs accept text. The agent gets the text as data, beside the instruction. While a run that you started still works, its agent gets the text as your message, and no new run starts. An agent cannot start an Automation whose run led to its work.
 
 _Mutates state._
 

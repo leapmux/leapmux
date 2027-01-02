@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it, vi } from 'vitest'
-import { clickHoveredAction, demoPromptCommand } from './sitePageHelpers'
+import { clickHoveredAction, demoPromptCommand, padClip } from './sitePageHelpers'
+
+describe('padClip', () => {
+  it('keeps the bottom of the Automation form on a taller capture page', () => {
+    const dialog = { x: 272, y: 150, width: 736, height: 820 }
+    expect(padClip(dialog, 32, 28, { width: 1280, height: 1120 })).toEqual({ x: 240, y: 122, width: 800, height: 876 })
+    expect(padClip(dialog, 32, 28).height).toBe(778)
+  })
+})
 
 describe('clickHoveredAction', () => {
   it('hovers once and clicks once with a bounded attempt timeout when the row stays hovered', async () => {

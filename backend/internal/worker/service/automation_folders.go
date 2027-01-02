@@ -28,7 +28,7 @@ func (op *creationOperation) addFolderToRun(ctx context.Context, q *db.Queries, 
 	folder := stored.Folder{TabID: op.key().tabID}
 	startup := runtime.startupIntent()
 	if startup != nil && startup.Plan.Mode == gitModeCreateBranch {
-		return q.SetBranchRepositoryOfRun(ctx, db.SetBranchRepositoryOfRunParams{Repository: startup.Plan.RepoGitDir, AgentID: folder.TabID})
+		return q.SetBranchRepositoryOfRun(ctx, db.SetBranchRepositoryOfRunParams{Repository: startup.Plan.RepoGitDir, TabID: folder.TabID})
 	}
 	switch {
 	case op.scratch != nil:

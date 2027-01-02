@@ -86,14 +86,14 @@ type Server = Parameters<typeof setMemoryViaAPI>[0]
 
 /** Wait until ReviewDialog's 500 ms settling guard finishes and footer buttons reach full opacity. */
 async function waitForReviewDialogSettled(page: Page, dialog: Locator): Promise<void> {
-  const dismissBtn = dialog.getByRole('button', { name: 'Dismiss', exact: true })
-  await dismissBtn.waitFor({ state: 'visible', timeout: 15_000 })
-  await page.waitForTimeout(700)
+  const acknowledge = dialog.getByRole('button', { name: 'Acknowledge', exact: true })
+  await acknowledge.waitFor({ state: 'visible', timeout: 15_000 })
+  await dialog.getByTestId('markdown-pending').first().waitFor({ state: 'hidden' })
   await waitFor('review dialog buttons settled at full opacity', async () => {
-    const disabled = await dismissBtn.getAttribute('aria-disabled')
+    const disabled = await acknowledge.getAttribute('aria-disabled')
     if (disabled === 'true')
       return false
-    const opacity = await dismissBtn.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity || '1'))
+    const opacity = await acknowledge.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity || '1'))
     return opacity >= 0.99
   }, 10_000, 100)
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())

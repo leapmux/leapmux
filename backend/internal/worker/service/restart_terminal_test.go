@@ -524,7 +524,7 @@ func TestFormatTerminalExitedNotice(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := string(formatTerminalExitedNotice(tc.code))
+			got := string(new(terminalExitSnapshot).formatTerminalExitedNotice(tc.code))
 			assert.Contains(t, got, tc.want, "rendered notice must contain the expected exit-code text")
 			assert.True(t, bytes.HasSuffix([]byte(got), terminalExitedNoticeSuffix),
 				"every notice must end with the idempotency suffix")

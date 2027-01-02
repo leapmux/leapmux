@@ -36,12 +36,13 @@ type runEnd struct {
 	alert leapmuxv1.AutomationRunAlertKind
 	// nothingWorks is the only reason of this end. So an input that came since the decision keeps the run.
 	nothingWorks bool
+	commandExit  sql.NullInt64
 }
 
 // endOf is the end of a run in a state that is over. A failure and an interruption by LeapMux give an entry, and a stop
 // by the user gives none.
 func endOf(state runState) runEnd {
-	end := runEnd{status: state.status, failure: state.failure, nothingWorks: state.settles}
+	end := runEnd{status: state.status, failure: state.failure, nothingWorks: state.settles, commandExit: state.commandExit}
 	if state.status == runFailed || state.status == runInterrupted {
 		end.alert = leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_FAILED
 	}
@@ -111,6 +112,11 @@ func (r *runEnding) store(ctx context.Context, tx *sql.Tx) error {
 		_, err = q.EndAutomationRun(ctx, params)
 	}
 	if err == nil {
+		if r.end.commandExit.Valid {
+			if err := q.StoreRunCommandExit(ctx, db.StoreRunCommandExitParams{ID: r.run.ID, CommandExitCode: r.end.commandExit}); err != nil {
+				return err
+			}
+		}
 		r.paused, err = r.engine.afterRunEnd(ctx, q, &r.run, r.end.status, r.at)
 	}
 	return err
@@ -168,7 +174,7 @@ func (r *runEnding) close() {
 	e := r.engine
 	if r.givesAlert() {
 		// One failure has one entry, and it stands at the Automation.
-		e.svc.acknowledgeTabAttention(e.ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, r.run.AgentID)
+		e.svc.acknowledgeTabAttention(e.ctx, runTabType(&r.run), r.run.TabID)
 	}
 	e.publishRuns(r.run.AutomationID)
 	if !r.run.EndedAt.Valid {
@@ -176,9 +182,9 @@ func (r *runEnding) close() {
 		e.noticeRun(leapmuxv1.AutomationNoticeKind_AUTOMATION_NOTICE_KIND_RUN_ENDED, r.run.AutomationID, r.run.ID)
 		if r.givesAlert() {
 			e.svc.Notifications.Publish(notify.Event{
-				Kind: notify.AutomationFailure, Owner: e.svc.agentPublicationOwner(r.run.AgentID),
+				Kind: notify.AutomationFailure, Owner: e.svc.agentPublicationOwner(r.run.TabID),
 				Title: automationRunAlertTitle(r.end), Body: shellwrap.CleanOutput([]byte(r.end.failure)),
-				URL: notificationTabLink(r.run.AgentID), Tag: r.run.ID,
+				URL: notificationTabLink(r.run.TabID), Tag: r.run.ID,
 			})
 		}
 	}
@@ -320,10 +326,6 @@ func (e *AutomationEngine) endLocked(ctx context.Context, run *db.AutomationRun,
 // closeRun stores the end of a run, and that its programs are closed, in one transaction with the pause of the queue of
 // its own agent. So no program of the run starts from this moment on, and an input of the user meets an ended run.
 func (e *AutomationEngine) closeRun(ctx context.Context, r *runEnding) (then []func(), err error) {
-	inputs, err := e.inputsOfRun(ctx, &r.run)
-	if err != nil {
-		return nil, err
-	}
 	apply := func(tx *sql.Tx) error {
 		if err := r.store(ctx, tx); err != nil {
 			return err
@@ -336,12 +338,19 @@ func (e *AutomationEngine) closeRun(ctx context.Context, r *runEnding) (then []f
 		r.endStop = e.svc.beginRunStop(r.run.ID) // The last step, so only a commit that fails ends the stop again.
 		return nil
 	}
-	_, err = e.svc.getAgentByID(ctx, r.run.AgentID)
+	if r.run.AgentID != "" {
+		_, err = e.svc.getAgentByID(ctx, r.run.AgentID)
+	}
 	switch {
-	case err == nil:
-		_, err = e.svc.InputQueue.EndAgentWork(ctx, r.run.AgentID, inputs, apply)
-	case errors.Is(err, sql.ErrNoRows): // The tab of the agent does not exist yet, or it is gone.
+	case r.run.AgentID == "" || errors.Is(err, sql.ErrNoRows):
+		// A terminal run and a run without its agent tab have no queue to pause.
 		err = e.svc.inTransaction(ctx, apply)
+	case err == nil:
+		inputs, readErr := e.inputsOfRun(ctx, &r.run)
+		if readErr != nil {
+			return nil, readErr
+		}
+		_, err = e.svc.InputQueue.EndAgentWork(ctx, r.run.AgentID, inputs, apply)
 	}
 	if err != nil {
 		if r.endStop != nil {

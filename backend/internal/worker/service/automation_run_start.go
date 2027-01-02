@@ -28,7 +28,7 @@ import (
 //
 //  1. Wait until the programs of the older runs in the way are gone.
 //  2. Fetch the base of a new branch.
-//  3. Open the tab of the agent. Its first input stands in the queue from the transaction that stores the tab.
+//  3. Open the main tab. The Worker queues an agent instruction or starts a terminal command.
 
 // fetchTimeout is how long the fetch of a base may take.
 const fetchTimeout = time.Minute
@@ -47,14 +47,20 @@ type runCause struct {
 	causedBy stored.IDs
 }
 
-// insertRun stores a new run, with the IDs of its agent and of its first input.
+// insertRun assigns a main tab ID and records the command or the first agent input.
 func (e *AutomationEngine) insertRun(ctx context.Context, q *db.Queries, automationID, runID string, spec *leapmuxv1.AutomationSpec, cause runCause, now time.Time) error {
-	if err := q.InsertAutomationRun(ctx, db.InsertAutomationRunParams{
+	params := db.InsertAutomationRunParams{
 		ID: runID, AutomationID: automationID, EventID: cause.eventID, Status: runStarting, Title: cause.title,
 		PlannedAt: cause.plannedAt, ExitCode: cause.exitCode, CauseText: cause.text, CausedBy: cause.causedBy,
-		AgentID: id.Generate(), InputID: id.Generate(),
 		NotifyWhenDone: spec.GetNotifyWhenDone(), TidiesMemory: spec.GetTidiesMemory(), StartedAt: sqltime.NewSQLiteTime(now),
-	}); err != nil {
+	}
+	if command := spec.GetTerminal(); command != nil {
+		params.TerminalID = id.Generate()
+		params.TerminalCommand, params.TerminalShell = command.GetCommand(), command.GetShell()
+	} else {
+		params.AgentID, params.InputID = id.Generate(), id.Generate()
+	}
+	if err := q.InsertAutomationRun(ctx, params); err != nil {
 		return fmt.Errorf("store a new run: %w", err)
 	}
 	if cause.notice != "" {
@@ -130,7 +136,7 @@ func (e *AutomationEngine) startOpening(runID string) {
 // openRun takes a run from its row to an open tab, or ends it with the reason. When the Worker stops, the run keeps its
 // state, and the next start goes on.
 func (e *AutomationEngine) openRun(runID string) {
-	err := e.openAgentOfRun(e.ctx, runID)
+	err := e.openRunTab(e.ctx, runID)
 	if err != nil && e.ctx.Err() == nil {
 		if err = e.endOpening(e.ctx, runID, err); err != nil && e.ctx.Err() == nil {
 			slog.Error("end an Automation run that did not start failed", "run_id", runID, "error", err)
@@ -169,9 +175,9 @@ func (e *AutomationEngine) endOpening(ctx context.Context, runID string, cause e
 	return err
 }
 
-// openAgentOfRun goes on with a run that did nothing yet. It opens the tab, or it continues the creation of the tab that
+// openRunTab goes on with a run that did nothing yet. It opens the tab, or it continues the creation of the tab that
 // a stop of the Worker met. Then it reads what the Hub said about the tab. It does nothing for a run that ended.
-func (e *AutomationEngine) openAgentOfRun(ctx context.Context, runID string) error {
+func (e *AutomationEngine) openRunTab(ctx context.Context, runID string) error {
 	svc := e.svc
 	ownerID, ok := userid.OwnerFilter(svc.RegisteredBy())
 	if !ok {
@@ -191,13 +197,18 @@ func (e *AutomationEngine) openAgentOfRun(ctx context.Context, runID string) err
 		}
 		return err
 	}
-	key := db.GetTabCreationParams{UserID: ownerID, WorkerID: svc.WorkerID, TabID: run.AgentID}
+	key := db.GetTabCreationParams{UserID: ownerID, WorkerID: svc.WorkerID, TabID: run.TabID}
 	creation, err := svc.Queries.GetTabCreation(ctx, key)
 	switch {
 	case err == nil && (creation.State == creationPending || creation.State == creationPublished):
 		err = svc.resumeTabCreation(ctx, creation)
 	case errors.Is(err, sql.ErrNoRows):
-		if _, err = svc.getAgentByID(ctx, run.AgentID); errors.Is(err, sql.ErrNoRows) {
+		if run.TerminalID != "" {
+			_, err = svc.Queries.GetTerminalID(ctx, run.TerminalID)
+		} else {
+			_, err = svc.getAgentByID(ctx, run.AgentID)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
 			err = e.openTabOfRun(ctx, &run, row, spec)
 		}
 	}
@@ -230,6 +241,9 @@ func refusalOfHub(creation *db.TabCreation) error {
 // stored it.
 func (e *AutomationEngine) openTabOfRun(ctx context.Context, run *db.AutomationRun, row *db.Automation, spec *leapmuxv1.AutomationSpec) error {
 	svc := e.svc
+	if (run.TerminalID != "") != (spec.GetTerminal() != nil) {
+		return errors.New("the run type changed before the tab opened")
+	}
 	launch := proto.CloneOf(spec.GetLaunch())
 	if roleID := launch.GetRoleId(); roleID != "" {
 		if _, err := svc.memoryRole(ctx, roleID, svc.roleDirectoryForLaunch(ctx, userid.UserID{}, launch)); err != nil {
@@ -245,8 +259,13 @@ func (e *AutomationEngine) openTabOfRun(ctx context.Context, run *db.AutomationR
 		return err
 	}
 	// An agent can have changed the Automation since the decision. row and spec are of one version.
-	if err := svc.Queries.SetAutomationRunAgents(ctx, db.SetAutomationRunAgentsParams{ID: run.ID, Agents: row.Agents}); err != nil {
-		return fmt.Errorf("store the agents behind a run: %w", err)
+	run.Agents = row.Agents
+	run.TerminalCommand = spec.GetTerminal().GetCommand()
+	run.TerminalShell = spec.GetTerminal().GetShell()
+	if err := svc.Queries.SetAutomationRunLaunch(ctx, db.SetAutomationRunLaunchParams{
+		ID: run.ID, Agents: run.Agents, TerminalCommand: run.TerminalCommand, TerminalShell: run.TerminalShell,
+	}); err != nil {
+		return fmt.Errorf("store the launch of a run: %w", err)
 	}
 	if err := e.awaitStops(ctx, run, launch); err != nil {
 		return err
@@ -260,10 +279,6 @@ func (e *AutomationEngine) openTabOfRun(ctx context.Context, run *db.AutomationR
 			}
 		}
 	}
-	input, err := e.firstInput(ctx, run, spec, staleBase)
-	if err != nil {
-		return err
-	}
 	// The user can have stopped the run during the wait or the fetch. The transaction that stores the tab asks again.
 	if now, err := svc.Queries.GetAutomationRun(ctx, run.ID); err != nil || now.ReleasedAt.Valid {
 		return err
@@ -271,17 +286,34 @@ func (e *AutomationEngine) openTabOfRun(ctx context.Context, run *db.AutomationR
 	// Nobody opened this tab: the instruction has no sender, and no agent counts as an opener.
 	caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
 	caller.InitiatingWorkerID = svc.WorkerID
-	var answer creationFlight
-	svc.openAgentWithInput(ctx, caller, &leapmuxv1.OpenAgentRequest{
-		Launch: launch, Title: run.Title, InitialMessage: &input, InitialMessageId: &run.InputID,
-		Creation: &leapmuxv1.TabCreation{
-			TabId: run.AgentID, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL,
-			Placement: &leapmuxv1.TabPlacement{
-				WorkspaceId: row.WorkspaceID, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_FIRST,
-				Destination: &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}},
-			},
+	creation := &leapmuxv1.TabCreation{
+		TabId: run.TabID, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL,
+		Placement: &leapmuxv1.TabPlacement{
+			WorkspaceId: row.WorkspaceID, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_FIRST,
+			Destination: &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}},
 		},
-	}, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION, creationResponse{&answer})
+	}
+	var answer creationFlight
+	if run.TerminalID != "" {
+		calling, err := callingRunOf(ctx, svc.Queries, run)
+		if err != nil {
+			return err
+		}
+		caller.Run = calling
+		svc.openTerminal(ctx, caller, &leapmuxv1.OpenTerminalRequest{
+			Target: &leapmuxv1.OpenTerminalRequest_Creation{Creation: creation}, Title: run.Title, Shell: run.TerminalShell, InitialCommand: run.TerminalCommand,
+			WorkingDir: launch.GetWorkingDir(), Scratch: launch.GetScratch(), GitSetup: launch.GetGitSetup(),
+		}, creationResponse{&answer}, run.ID)
+	} else {
+		input, err := e.firstInput(ctx, run, spec, staleBase)
+		if err != nil {
+			return err
+		}
+		svc.openAgentWithInput(ctx, caller, &leapmuxv1.OpenAgentRequest{
+			Launch: launch, Title: run.Title, InitialMessage: &input, InitialMessageId: &run.InputID,
+			Creation: creation,
+		}, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION, creationResponse{&answer})
+	}
 	if answer.code != 0 {
 		return errors.New(answer.message)
 	}

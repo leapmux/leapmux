@@ -23,10 +23,10 @@ const defaultAutomationSnooze = 30 * time.Minute
 // automationCodesHelp says what the exit codes of the commands mean, in the words of the app.
 const automationCodesHelp = `The exit code of a check decides:
   - 0: no problem.
-  - 1 to 125: a problem, and an agent starts.
+  - 1 to 125: a problem starts a run.
   - 126 or more: the check could not look.
 
-The agent reads the output of the check. Do not use a command that prints text from
+Only agent runs receive the output of the check. Do not use a command that prints text from
 strangers, such as titles of public issues.
 
 The condition only_if has other codes. 0: the run starts. 1: no run starts. Another
@@ -39,7 +39,7 @@ func newAutomationCommand() *cobra.Command {
 	familyFlag := func(fs *pflag.FlagSet) {
 		fs.Bool("family", false, "also each Automation that the runs of this one created, also through others, on every online machine")
 	}
-	cmd := cli.Group("automation", "Run agents on a schedule, a failed check, or a webhook",
+	cmd := cli.Group("automation", "Run agents or terminal commands on a schedule, a failed check, or a webhook",
 		newAutomationWebhookCommand(),
 		newAutomationFireLeaf(),
 		newAutomationRelayLeaf(),
@@ -102,14 +102,17 @@ The keys of the file:
       - webhook: an external trigger with mode ("doorbell" or "mailbox"). A mailbox webhook
         also accepts signature_header, max_runs_per_hour, and dedup_window_seconds.
   - only_if: a command that runs before each run, and only_if_shell.
-  - instruction: the task of each run.
+  - instruction: the task of each agent run.
+  - terminal: use this instead of agent and instruction to run a command. Set command,
+    optionally shell, and the same folder or Git settings as for an agent. Exit code
+    zero means success. LeapMux never adds event text to the command.
   - stop_after: the time limit of a run (default: 2h).
   - notify_when_done: true tells you when a run ends.
   - tidies_memory: true tidies up the shared memory. Its agent can change the entries
     of every level except the workspaces when the run looks at them, and read the
     committed files of your repositories on this machine.
 
-Write each command on the lines below "check: |" or "only_if: |". In one line, YAML drops
+Write each command on the lines below "command: |", "check: |" or "only_if: |". In one line, YAML drops
 a "!" at the start and cuts everything after " #".
 
 ` + automationCodesHelp,
@@ -189,7 +192,7 @@ each one, and it says whether a run would start. It starts no run and stores not
 			Use:     "run <automation>",
 			Short:   "Start a run now, or send a text to the run that you started",
 			Mutates: true,
-			Long: `Start a run now, without its events and without the condition. The agent gets the text as
+			Long: `Start a run now, without its events and without the condition. Only agent runs accept text. The agent gets the text as
 data, beside the instruction. While a run that you started still works, its agent gets
 the text as your message, and no new run starts. An agent cannot start an Automation whose
 run led to its work.`,

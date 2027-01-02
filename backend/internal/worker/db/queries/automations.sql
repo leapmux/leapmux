@@ -77,11 +77,12 @@ ON CONFLICT (automation_id, event_id) DO UPDATE SET
 -- first input. The other columns get their values while the run works and at its end.
 -- name: InsertAutomationRun :exec
 INSERT INTO automation_runs (
-    id, automation_id, event_id, status, title, planned_at, exit_code, cause_text, agent_id, input_id,
+    id, automation_id, event_id, status, title, planned_at, exit_code, cause_text, agent_id, input_id, terminal_id, terminal_command, terminal_shell,
     notify_when_done, tidies_memory, caused_by, started_at
 ) VALUES (
     sqlc.arg(id), sqlc.arg(automation_id), sqlc.arg(event_id), sqlc.arg(status), sqlc.arg(title),
     sqlc.narg(planned_at), sqlc.narg(exit_code), sqlc.arg(cause_text), sqlc.arg(agent_id), sqlc.arg(input_id),
+    sqlc.arg(terminal_id), sqlc.arg(terminal_command), sqlc.arg(terminal_shell),
     sqlc.arg(notify_when_done), sqlc.arg(tidies_memory), sqlc.arg(caused_by), sqlc.arg(started_at)
 );
 
@@ -131,8 +132,8 @@ WHERE r.automation_id = sqlc.arg(automation_id) AND r.agent_id <> '' AND r.agent
 )
 LIMIT 1;
 
--- GetRunOfTab returns the run that owns a tab. The tab is an agent or a terminal. A run owns the tab
--- of its own agent, and each tab that has this agent among its openers. The list of the openers is
+-- GetRunOfTab returns the run that owns a tab. A run owns its main terminal or agent tab
+-- and each tab that has its agent among its openers. The list of the openers is
 -- complete, so one look covers every depth. The own agent of a run has no opener, so a tab belongs to
 -- at most one run.
 --
@@ -140,7 +141,7 @@ LIMIT 1;
 -- that is a plain string. A line without a run has no agent, so it owns no tab.
 -- name: GetRunOfTab :one
 SELECT * FROM automation_runs
-WHERE agent_id IN (
+WHERE tab_id IN (
     SELECT CAST(sqlc.arg(tab_id) AS TEXT)
     UNION ALL
     SELECT json_extract(a.opened_by_agents, o.fullkey || '.id')
@@ -148,7 +149,7 @@ WHERE agent_id IN (
     UNION ALL
     SELECT json_extract(t.opened_by_agents, o.fullkey || '.id')
     FROM terminals AS t, json_each(t.opened_by_agents) AS o WHERE t.id = sqlc.arg(tab_id)
-) AND agent_id <> ''
+) AND tab_id <> ''
 LIMIT 1;
 
 -- ReplaceOwnAgentOfRun gives a run another own agent.
@@ -182,15 +183,16 @@ WHERE EXISTS (
 -- name: SetOpenersOfAgent :exec
 UPDATE agents SET opened_by_agents = sqlc.arg(opened_by_agents) WHERE id = sqlc.arg(id);
 
--- ListWorkspacesOfOwnAgents gives the workspace of the Automation for each agent of the list that is the own agent of a run.
--- name: ListWorkspacesOfOwnAgents :many
-SELECT r.agent_id, a.workspace_id FROM automation_runs AS r
+-- ListWorkspacesOfRunTabs gives the workspace of the Automation for each main tab of a run.
+-- name: ListWorkspacesOfRunTabs :many
+SELECT r.tab_id, a.workspace_id FROM automation_runs AS r
 JOIN automations AS a ON a.id = r.automation_id
-WHERE r.agent_id <> '' AND r.agent_id IN (sqlc.slice('ids'));
+WHERE r.tab_id <> '' AND r.tab_id IN (sqlc.slice('ids'));
 
--- SetAutomationRunAgents stores the agents behind the version that a run uses. The opening of the tab reads the version.
--- name: SetAutomationRunAgents :exec
-UPDATE automation_runs SET agents = sqlc.arg(agents) WHERE id = sqlc.arg(id);
+-- Store the command and its authors from the same version as the folder used to open the tab.
+-- name: SetAutomationRunLaunch :exec
+UPDATE automation_runs SET agents = sqlc.arg(agents), terminal_command = sqlc.arg(terminal_command),
+    terminal_shell = sqlc.arg(terminal_shell) WHERE id = sqlc.arg(id);
 
 -- GetStatedRunOfTab returns the run that another Worker stated at the creation of a tab, or the run of a deleted
 -- Automation. The tab is an agent or a terminal.
@@ -237,7 +239,7 @@ WHERE id = sqlc.arg(id) AND revision = sqlc.arg(expected_revision);
 UPDATE automations
 SET revision = revision + (workspace_state <> sqlc.arg(deleting)),
     deleted_runs = CASE WHEN workspace_state = sqlc.arg(deleting) THEN deleted_runs ELSE (
-        SELECT COUNT(*) FROM automation_runs AS r WHERE r.automation_id = automations.id AND r.agent_id <> ''
+        SELECT COUNT(*) FROM automation_runs AS r WHERE r.automation_id = automations.id AND r.tab_id <> ''
     ) END,
     workspace_state = sqlc.arg(deleting),
     delete_scratch = delete_scratch OR CAST(sqlc.arg(delete_scratch) AS BOOLEAN), updated_at = sqlc.arg(at)
@@ -292,9 +294,20 @@ SELECT * FROM automation_runs
 WHERE automation_id = sqlc.arg(automation_id) AND sequence < sqlc.arg(before)
 ORDER BY sequence DESC LIMIT sqlc.arg(runs);
 
--- ListOpenAgentIDsAmong returns those of some agents that are open.
--- name: ListOpenAgentIDsAmong :many
-SELECT id FROM agents WHERE closed_at IS NULL AND id IN (sqlc.slice('ids'));
+-- ListOpenRunTabIDsAmong returns the open run tabs among these IDs.
+-- name: ListOpenRunTabIDsAmong :many
+SELECT a.id FROM agents AS a WHERE a.closed_at IS NULL AND a.id IN (sqlc.slice('ids'))
+UNION ALL SELECT t.id FROM terminals AS t WHERE t.closed_at IS NULL AND t.id IN (sqlc.slice('terminal_ids'));
+
+-- name: ListTerminalRunStarts :many
+SELECT terminal_id, started_at FROM automation_runs
+WHERE tab_id <> '' AND tab_id IN (sqlc.slice('ids')) AND terminal_id <> '';
+
+-- name: GetTerminalRunState :one
+SELECT closed_at, workspace_archived, startup_error FROM terminals WHERE id = ?;
+
+-- name: StoreRunCommandExit :exec
+UPDATE automation_runs SET command_exit_code = sqlc.arg(command_exit_code) WHERE id = sqlc.arg(id);
 
 -- ListOpenAgentIDsOfAutomation is ListOpenAgentIDsOfRun for every run of an Automation. It starts from the open agents,
 -- because there are far more old runs. The "+" lets SQLite find the run by its agent, and not through each run of the
@@ -316,7 +329,8 @@ ORDER BY a.id;
 SELECT t.id FROM terminals AS t
 WHERE t.closed_at IS NULL AND EXISTS (
   SELECT 1 FROM automation_runs AS r
-  WHERE +r.automation_id = sqlc.arg(automation_id) AND r.agent_id <> '' AND r.agent_id IN (
+  WHERE +r.automation_id = sqlc.arg(automation_id) AND r.tab_id <> '' AND r.tab_id IN (
+    SELECT t.id UNION ALL
     SELECT json_extract(t.opened_by_agents, o.fullkey || '.id') FROM json_each(t.opened_by_agents) AS o
   )
 )
@@ -324,7 +338,7 @@ ORDER BY t.id;
 
 -- ListFoldersOfAutomation gives the folders of each run that has one, with the own agent of the run.
 -- name: ListFoldersOfAutomation :many
-SELECT agent_id, folders FROM automation_runs WHERE automation_id = ? AND folders <> '[]' ORDER BY sequence;
+SELECT tab_id, folders FROM automation_runs WHERE automation_id = ? AND folders <> '[]' ORDER BY sequence;
 
 -- CountScratchFoldersOfAutomation counts the scratch folders of the runs of an Automation that still exist.
 -- name: CountScratchFoldersOfAutomation :one
@@ -373,7 +387,7 @@ ORDER BY a.id;
 -- ListRunsOfAgents gives, for each agent of the list that belongs to a run, what decides who hears of its end. An agent
 -- belongs to a run as in GetRunOfTab.
 -- name: ListRunsOfAgents :many
-SELECT a.id AS tab_id, r.agent_id AS own_agent_id, r.notify_when_done, r.user_input_at
+SELECT a.id AS tab_id, r.agent_id AS own_agent_id, r.notify_when_done, r.user_input_at, r.started_at
 FROM agents AS a
 JOIN automation_runs AS r ON r.agent_id IN (
     SELECT a.id
@@ -414,12 +428,12 @@ ORDER BY q.agent_id;
 -- ended ones with an open program. SQLite cannot know how few there are, and it would read every old run. So the query
 -- says which index has them.
 -- name: ListOpenRuns :many
-SELECT * FROM automation_runs INDEXED BY idx_automation_runs_open WHERE released_at IS NULL AND agent_id <> '' ORDER BY sequence;
+SELECT * FROM automation_runs INDEXED BY idx_automation_runs_open WHERE released_at IS NULL AND tab_id <> '' ORDER BY sequence;
 
 -- ListOpenRunsOfAutomation is ListOpenRuns for one Automation.
 -- name: ListOpenRunsOfAutomation :many
 SELECT * FROM automation_runs INDEXED BY idx_automation_runs_open
-WHERE automation_id = sqlc.arg(automation_id) AND released_at IS NULL AND agent_id <> ''
+WHERE automation_id = sqlc.arg(automation_id) AND released_at IS NULL AND tab_id <> ''
 ORDER BY sequence;
 
 -- ListAgentIDsOfRun lists the agents of a run as ListOpenAgentIDsOfRun does, and also the closed ones.
@@ -433,15 +447,15 @@ WHERE r.agent_id <> ''
   ))
 ORDER BY a.id;
 
--- ListOpenTerminalIDsOfRun lists the open terminals that the agents of a run opened.
+-- ListOpenTerminalIDsOfRun lists the main terminal of a run or the terminals its agents opened, while open.
 -- name: ListOpenTerminalIDsOfRun :many
 SELECT t.id FROM terminals AS t
 JOIN automation_runs AS r ON r.id = sqlc.arg(run_id)
-WHERE t.closed_at IS NULL AND r.agent_id <> ''
+WHERE t.closed_at IS NULL AND (t.id = r.terminal_id OR (r.agent_id <> ''
   AND EXISTS (
     SELECT 1 FROM json_each(t.opened_by_agents) AS o
     WHERE json_extract(t.opened_by_agents, o.fullkey || '.id') = r.agent_id
-  )
+  )))
 ORDER BY t.id;
 
 -- ListEndedRunsToHold lists the ended runs with closed programs that a stop of the Worker left without their last
@@ -513,7 +527,7 @@ WHERE automation_id = sqlc.arg(automation_id) AND event_id = sqlc.arg(event_id) 
 -- name: ListNewestEndedRuns :many
 SELECT r.status FROM automation_runs AS r
 JOIN automations AS a ON a.id = r.automation_id
-WHERE r.automation_id = sqlc.arg(automation_id) AND r.agent_id <> '' AND r.ended_at IS NOT NULL
+WHERE r.automation_id = sqlc.arg(automation_id) AND r.tab_id <> '' AND r.ended_at IS NOT NULL
   AND r.sequence > a.resumed_after_run
 ORDER BY r.sequence DESC LIMIT sqlc.arg(runs);
 
@@ -521,7 +535,7 @@ ORDER BY r.sequence DESC LIMIT sqlc.arg(runs);
 -- after a number that ended. A line without a run is not there.
 -- name: ListUnsolvedEnds :many
 SELECT ended_at FROM automation_runs
-WHERE automation_id = sqlc.arg(automation_id) AND event_id = sqlc.arg(event_id) AND agent_id <> ''
+WHERE automation_id = sqlc.arg(automation_id) AND event_id = sqlc.arg(event_id) AND tab_id <> ''
   AND ended_at IS NOT NULL AND sequence > sqlc.arg(solved_after_run)
 ORDER BY ended_at, sequence;
 
@@ -605,7 +619,7 @@ UPDATE automation_runs SET cleaned_at = sqlc.arg(at) WHERE id = sqlc.arg(id) AND
 
 -- SetBranchRepositoryOfRun stores where the own agent of a run creates only a branch. It changes nothing for each other tab.
 -- name: SetBranchRepositoryOfRun :exec
-UPDATE automation_runs SET branch_repository = sqlc.arg(repository) WHERE agent_id = CAST(sqlc.arg(agent_id) AS TEXT) AND agent_id <> '';
+UPDATE automation_runs SET branch_repository = sqlc.arg(repository) WHERE tab_id = CAST(sqlc.arg(tab_id) AS TEXT) AND tab_id <> '';
 
 -- GetRunOfFolder gives the run with a folder that this tab created. The row of the tab can be gone.
 -- name: GetRunOfFolder :one
@@ -629,7 +643,7 @@ SELECT DISTINCT working_dir FROM agents WHERE agent_provider = sqlc.arg(agent_pr
 
 -- ListAutomationsWithManyRuns lists the Automations with more runs than their list keeps.
 -- name: ListAutomationsWithManyRuns :many
-SELECT automation_id FROM automation_runs WHERE agent_id <> ''
+SELECT automation_id FROM automation_runs WHERE tab_id <> ''
 GROUP BY automation_id HAVING COUNT(*) > CAST(sqlc.arg(kept) AS INTEGER);
 
 -- DeleteOldAutomationRuns deletes the runs of an Automation beyond the newest ones. A run stays as long as one of its
@@ -637,20 +651,22 @@ GROUP BY automation_id HAVING COUNT(*) > CAST(sqlc.arg(kept) AS INTEGER);
 -- because no other row says that LeapMux created this folder.
 -- name: DeleteOldAutomationRuns :exec
 DELETE FROM automation_runs
-WHERE automation_runs.automation_id = sqlc.arg(automation_id) AND automation_runs.agent_id <> '' AND automation_runs.released_at IS NOT NULL
+WHERE automation_runs.automation_id = sqlc.arg(automation_id) AND automation_runs.tab_id <> '' AND automation_runs.released_at IS NOT NULL
   AND automation_runs.folders = '[]'
   AND automation_runs.sequence < (
-    SELECT n.sequence FROM automation_runs AS n WHERE n.automation_id = sqlc.arg(automation_id) AND n.agent_id <> ''
+    SELECT n.sequence FROM automation_runs AS n WHERE n.automation_id = sqlc.arg(automation_id) AND n.tab_id <> ''
     ORDER BY n.sequence DESC LIMIT 1 OFFSET CAST(sqlc.arg(kept) AS INTEGER) - 1
   )
-  AND automation_runs.agent_id NOT IN (
+  AND automation_runs.tab_id NOT IN (
     SELECT a.id FROM agents AS a WHERE a.closed_at IS NULL
     UNION
     SELECT COALESCE(json_extract(a.opened_by_agents, o.fullkey || '.id'), '') FROM agents AS a, json_each(a.opened_by_agents) AS o WHERE a.closed_at IS NULL
+    UNION
+    SELECT t.id FROM terminals AS t WHERE t.closed_at IS NULL
     UNION
     SELECT COALESCE(json_extract(t.opened_by_agents, o.fullkey || '.id'), '') FROM terminals AS t, json_each(t.opened_by_agents) AS o WHERE t.closed_at IS NULL
   );
 
 -- DeleteOldAutomationLines deletes the lines without a run whose last question or decision is older than the limit.
 -- name: DeleteOldAutomationLines :exec
-DELETE FROM automation_runs WHERE agent_id = '' AND ended_at < sqlc.arg(before);
+DELETE FROM automation_runs WHERE tab_id = '' AND ended_at < sqlc.arg(before);

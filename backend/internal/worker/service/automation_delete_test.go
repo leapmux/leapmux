@@ -133,7 +133,7 @@ func TestDeleteAutomation_ATabInAnotherWorkspace(t *testing.T) {
 		}
 	}}
 	registerAgentWatch(f.svc, app.channelID, "helper", app)
-	require.True(t, f.svc.quietAgents(t.Context(), []db.Agent{requireAgentRow(t, f.svc, stays)})[stays], "its end is quiet as long as the run exists")
+	require.True(t, f.svc.agentRuns(t.Context(), []db.Agent{requireAgentRow(t, f.svc, stays)}).quiet[stays], "its end is quiet as long as the run exists")
 
 	response := f.deletes(t, true)
 	require.Len(t, response.GetKeptFolders(), 2)
@@ -160,7 +160,7 @@ func TestDeleteAutomation_ATabInAnotherWorkspace(t *testing.T) {
 	resumed, err := f.svc.Queries.ListRootAgentIDsForResume(t.Context())
 	require.NoError(t, err)
 	assert.Subset(t, resumed, []string{stays, "helper"}, "a restart of the Worker starts them again")
-	assert.Empty(t, f.svc.quietAgents(t.Context(), []db.Agent{requireAgentRow(t, f.svc, stays)}))
+	assert.Empty(t, f.svc.agentRuns(t.Context(), []db.Agent{requireAgentRow(t, f.svc, stays)}).quiet)
 
 	require.Empty(t, f.send(t, userCaller(), messageTo(stays, "in", "go on")))
 	testutil.RequireEventually(t, func() bool {

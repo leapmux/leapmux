@@ -24,7 +24,7 @@ import (
 	"github.com/leapmux/leapmux/util/validate"
 )
 
-func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenTerminalRequest, sender channel.ResponseWriter, op *creationOperation) {
+func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenTerminalRequest, sender channel.ResponseWriter, op *creationOperation, runID string) {
 	if svc.refuseIfShuttingDown(sender) {
 		return
 	}
@@ -140,9 +140,11 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 	if isQuake && svc.adoptExistingQuakeTerminal(sender, workingDir) {
 		return
 	}
-	if err := terminal.CheckInitialCommand(shell, r.GetInitialCommand()); err != nil {
-		sendInvalidArgument(sender, err.Error())
-		return
+	if runID == "" {
+		if err := terminal.CheckInitialCommand(shell, r.GetInitialCommand()); err != nil {
+			sendInvalidArgument(sender, err.Error())
+			return
+		}
 	}
 	callerRun, err := svc.runOfCaller(ctx, caller)
 	if err != nil {
@@ -266,7 +268,7 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 			ShellStartDir:  shellStartDir,
 			Cols:           uint16(cols),
 			Rows:           uint16(rows),
-			InitialCommand: r.GetInitialCommand(),
+			InitialCommand: r.GetInitialCommand(), RunID: runID,
 		},
 		Title:     terminalTitle,
 		ScratchID: scratchID,
@@ -393,6 +395,8 @@ type terminalCreationOptions struct {
 	Cols           uint16
 	Rows           uint16
 	InitialCommand string
+	// Only a terminal that is the main tab of an Automation runs a single command.
+	RunID string `json:",omitempty"`
 }
 
 func (o terminalCreationOptions) terminalOptions(title string) terminal.Options {
@@ -404,7 +408,7 @@ func (o terminalCreationOptions) terminalOptions(title string) terminal.Options 
 		Title:          title,
 		Cols:           o.Cols,
 		Rows:           o.Rows,
-		InitialCommand: o.InitialCommand,
+		InitialCommand: o.InitialCommand, ExitAfterCommand: o.RunID != "",
 	}
 }
 
@@ -428,14 +432,19 @@ func (r *terminalCreationRuntime) response(publication *leapmuxv1.PublishedTab) 
 }
 
 func (svc *Service) handleOpenTerminal(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenTerminalRequest, sender channel.ResponseWriter) {
+	svc.openTerminal(ctx, caller, r, sender, "")
+}
+
+func (svc *Service) openTerminal(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenTerminalRequest, sender channel.ResponseWriter, runID string) {
 	if r.GetQuake() != nil {
-		svc.prepareTerminalCreation(ctx, caller, r, sender, nil)
+		svc.prepareTerminalCreation(ctx, caller, r, sender, nil, runID)
 		return
 	}
 	svc.coordinateCreation(ctx, caller, r, r.GetCreation(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, sender, func(op *creationOperation, writer channel.ResponseWriter) {
-		svc.prepareTerminalCreation(op.coordinator.ctx, caller, op.request.(*leapmuxv1.OpenTerminalRequest), writer, op)
+		svc.prepareTerminalCreation(op.coordinator.ctx, caller, op.request.(*leapmuxv1.OpenTerminalRequest), writer, op, runID)
 	})
 }
+
 func (svc *Service) restoreTerminalCreation(op *creationOperation, sender channel.ResponseWriter) {
 	var runtime terminalCreationRuntime
 	if err := json.Unmarshal(op.record.RuntimePayload, &runtime); err != nil {
@@ -538,7 +547,20 @@ func (svc *Service) finishTerminalCreation(op *creationOperation, caller channel
 		}
 	}
 	start := func() {
-		go svc.runTerminalStartup(startupCtx, termOpts, spawnInfo, runtime.Startup.Plan, svc.makeTerminalOutputFn(runtime.Options.ID), svc.makeTerminalExitFn(), handle)
+		go func() {
+			exit := svc.makeTerminalExitFn()
+			if runID := runtime.Options.RunID; runID != "" {
+				// A short command can exit before the startup registry reports success.
+				// Read the state after both transitions, whichever happens first.
+				defer svc.automations.noteRun(runID)
+				onExit := exit
+				exit = func(id string, code int) {
+					onExit(id, code)
+					svc.automations.noteRun(runID)
+				}
+			}
+			svc.runTerminalStartup(startupCtx, termOpts, spawnInfo, runtime.Startup.Plan, svc.makeTerminalOutputFn(runtime.Options.ID), exit, handle)
+		}()
 	}
 	if op == nil {
 		start()

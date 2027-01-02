@@ -10,6 +10,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/automationfile"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/launchspec"
@@ -24,11 +25,12 @@ import (
 // tidies_memory, and the ones of an event are the keys of the file of `automation apply`.
 type automationDetail struct {
 	automationRow
-	Agent  launchspec.Spec   `json:"agent"`
-	Events []automationEvent `json:"events"`
-	OnlyIf *automationOnlyIf `json:"only_if,omitempty"`
+	Agent    *launchspec.Spec         `json:"agent,omitempty"`
+	Terminal *automationfile.Terminal `json:"terminal,omitempty"`
+	Events   []automationEvent        `json:"events"`
+	OnlyIf   *automationOnlyIf        `json:"only_if,omitempty"`
 	// Instruction is the task of each run.
-	Instruction    string               `json:"instruction"`
+	Instruction    string               `json:"instruction,omitempty"`
 	StopAfter      string               `json:"stop_after"`
 	NotifyWhenDone bool                 `json:"notify_when_done"`
 	TidiesMemory   bool                 `json:"tidies_memory,omitempty"`
@@ -93,10 +95,11 @@ type automationRunAlert struct {
 	RunID string `json:"run_id"`
 	Title string `json:"title"`
 	// Kind is "waits_for_user", "failed", "time_limit", or "blocks".
-	Kind     string           `json:"kind"`
-	AgentIDs []string         `json:"agent_ids,omitempty"`
-	Since    automationMoment `json:"since,omitzero"`
-	Text     string           `json:"text,omitempty"`
+	Kind       string           `json:"kind"`
+	TerminalID string           `json:"terminal_id,omitempty"`
+	AgentIDs   []string         `json:"agent_ids,omitempty"`
+	Since      automationMoment `json:"since,omitzero"`
+	Text       string           `json:"text,omitempty"`
 }
 
 func (r automationRunAlert) sentence() string {
@@ -250,13 +253,16 @@ func (a *automationCall) detail(f *foundAutomation, allVersions bool) (automatio
 	}
 	d := automationDetail{
 		automationRow: automationRowOf(automation, f.machine),
-		Agent:         launchspec.FromLaunch(spec.GetLaunch(), a.roleName(f.machine.id)),
+		Terminal:      automationfile.TerminalOf(spec),
 		Events:        automationEventsOf(automation, spec),
 		Instruction:   spec.GetInstruction(), StopAfter: config.FormatDuration(time.Duration(spec.GetRunLimitMs()) * time.Millisecond),
 		NotifyWhenDone: spec.GetNotifyWhenDone(), TidiesMemory: spec.GetTidiesMemory(),
 		TotalDifferences: automationDifferencesOf(resp.GetTotalDifferences()),
 		EarlierVersions:  automationVersionsOf(earlier), ScratchFolders: resp.GetScratchFolders(),
 		Family: f.family(), WorkerWarnings: f.all.missing, stateText: automationStateText(automation),
+	}
+	if d.Terminal == nil {
+		d.Agent = new(launchspec.FromLaunch(spec.GetLaunch(), a.roleName(f.machine.id)))
 	}
 	if condition := spec.GetOnlyIf(); condition != nil {
 		state := automation.GetCondition()
@@ -267,7 +273,7 @@ func (a *automationCall) detail(f *foundAutomation, allVersions bool) (automatio
 	}
 	for _, alert := range automation.GetRunAlerts() {
 		d.RunAlerts = append(d.RunAlerts, automationRunAlert{
-			RunID: alert.GetRunId(), Title: alert.GetTitle(), Kind: enumToken(alert.GetKind()), AgentIDs: alert.GetAgentIds(), Since: momentOf(alert.GetSince(), ""), Text: alert.GetText(),
+			RunID: alert.GetRunId(), Title: alert.GetTitle(), Kind: enumToken(alert.GetKind()), AgentIDs: alert.GetAgentIds(), TerminalID: alert.GetTerminalId(), Since: momentOf(alert.GetSince(), ""), Text: alert.GetText(),
 		})
 	}
 	for _, snooze := range automation.GetSnoozes() {
@@ -368,9 +374,16 @@ func (d *automationDetail) addContent(p *textPage) {
 	if d.OnlyIf != nil {
 		d.OnlyIf.addTo(p, cli.ShortID(d.ID))
 	}
-	p.heading("Agent")
-	if agent, err := yamlfile.Write(d.Agent); err == nil {
-		p.block(2, string(agent), true)
+	if d.Terminal != nil {
+		p.heading("Terminal")
+		if terminal, err := yamlfile.Write(*d.Terminal); err == nil {
+			p.block(2, string(terminal), true)
+		}
+	} else if d.Agent != nil {
+		p.heading("Agent")
+		if agent, err := yamlfile.Write(*d.Agent); err == nil {
+			p.block(2, string(agent), true)
+		}
 	}
 	p.heading("Runs")
 	limit, _ := config.ParseDuration(d.StopAfter)
@@ -385,8 +398,10 @@ func (d *automationDetail) addContent(p *textPage) {
 		p.line(2, "%s", memory.TidyRightsSentence1)
 		p.line(2, "%s", memory.TidyRightsSentence2)
 	}
-	p.heading("Instruction")
-	p.block(2, d.Instruction, false)
+	if d.Terminal == nil {
+		p.heading("Instruction")
+		p.block(2, d.Instruction, false)
+	}
 }
 
 func (e *automationEvent) addTo(p *textPage, ref string) {

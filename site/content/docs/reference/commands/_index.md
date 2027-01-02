@@ -79,7 +79,7 @@ Commands that act on this computer only, such as `guide`, `context show`, `daemo
   {{< card link="/docs/reference/commands/artifacts/" title="Artifacts" icon="chart-bar" subtitle="Publish reports and files, download an exact revision, or close a saved view." >}}
   {{< card link="/docs/reference/commands/usage/" title="Usage" icon="chart-bar" subtitle="Inspect AI agent token usage, estimated costs, model prices, subscription quotas, and sessions." >}}
   {{< card link="/docs/reference/commands/memory/" title="Shared Memory" icon="book-open" subtitle="Read, save, and review what your agents share, export or import it, and give your agents roles." >}}
-  {{< card link="/docs/reference/commands/automations/" title="Automations" icon="clock" subtitle="Create, test, run, and pause the agents that start at a time or when a check finds a problem." >}}
+  {{< card link="/docs/reference/commands/automations/" title="Automations" icon="clock" subtitle="Start agents or terminal commands on a schedule, a failed check, or a webhook." >}}
   {{< card link="/docs/reference/commands/daemon/" title="Daemon" icon="server" subtitle="Start, stop, and configure LeapMux as a service on this computer." >}}
   {{< card link="/docs/reference/commands/recover/" title="Recover" icon="shield-check" subtitle="Repair a Hub that nobody can sign in to, and manage its keys and database." >}}
   {{< card link="/docs/reference/commands/search/" title="Search" icon="search" subtitle="Search across chats, code, artifacts, shared memory, reviews, and automations over E2EE." >}}

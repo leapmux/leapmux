@@ -17,6 +17,7 @@ export interface ContentPart {
   text: string
   /** It is a command, a path, or a branch, so each of its characters counts. */
   isCode: boolean
+  isMarkdown?: boolean
   /** It can do something without a question that Smart asks about. */
   isWarning?: boolean
 }
@@ -48,9 +49,13 @@ export function contentOf(spec: AutomationSpec, { agentProvider }: Pick<Automati
         ? [code(withTitle(`Check, ${everyText(kind.value.intervalSeconds)}${inShell(kind.value.shell)}`, title), kind.value.command)]
         : []),
       ...(spec.onlyIf ? [code(`Only if${inShell(spec.onlyIf.shell)}`, spec.onlyIf.command)] : []),
-      { ...prose('Permissions', permissions.text), isWarning: permissions.isWarning },
-      prose('Agent', agentProviderLabel(launch?.agentProvider || agentProvider)),
-      prose('Instruction', spec.instruction),
+      ...(spec.terminal
+        ? [code(`Terminal command${inShell(spec.terminal.shell)}`, spec.terminal.command)]
+        : [
+            { ...prose('Permissions', permissions.text), isWarning: permissions.isWarning },
+            prose('Agent', agentProviderLabel(launch?.agentProvider || agentProvider)),
+            { ...prose('Instruction', spec.instruction), isMarkdown: true },
+          ]),
       ...spec.events.flatMap(({ title, kind }) => kind.case === 'time' ? [prose(withTitle('Time', title), timeText(kind.value))] : []),
     ],
     rest: [

@@ -62,19 +62,27 @@ message AutomationEvent {
   }
 }
 
+// A terminal run executes one command. The shell exits when the command ends.
+message AutomationTerminal {
+  string command = 1;
+  string shell = 2; // Empty selects the default shell of the Worker.
+}
+
 message AutomationSpec {
   string name = 1; // Also the title of its workspace.
-  // The branch of git_setup is the branch prefix. Each run adds the date and the time. The
-  // permission mode is always set: a save without one takes the mode of the role, else the preference
-  // of the user for new Automations.
+  // The branch of git_setup is the branch prefix. Each run adds the date and the time.
+  // An agent run without an explicit permission mode uses the role or the user's default
+  // for new Automations. A terminal run has no agent permissions.
   AgentLaunch launch = 2;
-  string instruction = 3; // Never empty.
+  string instruction = 3; // Required for agent runs. Empty for terminal runs.
   repeated AutomationEvent events = 4;
   uint64 run_limit_ms = 5; // A run ends after this much work.
   // A finished run tells the user, as each other agent does. False: it is quiet.
   bool notify_when_done = 6;
   AutomationCondition only_if = 7; // Absent: no question before a run.
   bool tidies_memory = 8;          // True: it tidies up the shared memory (Section 3.35).
+  // When present, only working_dir, scratch and git_setup of launch apply.
+  AutomationTerminal terminal = 9;
 }
 
 enum AutomationPauseReason {
@@ -104,6 +112,11 @@ message AutomationDifference {
   string new_value = 3;
   // The values are a command, a path, or a branch, so the dialog shows them in the font of code.
   bool is_code = 4;
+}
+
+message AutomationTerminalState {
+  string command_start = 1; // As in AutomationCheckState.
+  uint32 command_bytes = 2;
 }
 
 message AutomationCheckState {
@@ -200,6 +213,7 @@ message AutomationRunAlert {
   // row of the Automation says "Blocked" at once.
   google.protobuf.Timestamp since = 5;
   string text = 6; // With FAILED: the reason.
+  string terminal_id = 7; // A terminal run has this instead of agent_ids.
 }
 
 // Automation is what the lists and Needs Attention show. The instruction and the options
@@ -231,6 +245,7 @@ message Automation {
   uint32 runs = 21;             // With AUTOMATION_NEWS_DELETED: how many runs it had.
   AutomationConditionState condition = 22; // Absent without a condition.
   bool tidies_memory = 23;                 // True: it tidies up the shared memory.
+  AutomationTerminalState terminal = 24; // Absent for agent runs.
 }
 
 enum AutomationRunStatus {
@@ -288,6 +303,9 @@ message AutomationRun {
   // What was different, such as "It worked without the MCP servers of the project, because GitHub Copilot
   // does not trust ~/src/payments-api.", or why a time was skipped.
   string notice = 22;
+  string terminal_id = 23; // Empty after cleanup. A terminal run has no agent_id.
+  AutomationTerminal terminal = 24; // What this run executed, even after a later edit.
+  optional int32 command_exit_code = 25; // Independent of the check that triggered the run.
 }
 
 message ListAutomationsRequest {}

@@ -19,6 +19,7 @@ func SortFaults(faults []Fault) {
 // The keys of a file in their order, by the type that holds them. An event is an element of "events".
 var (
 	documentKeys = keysOf(reflect.TypeFor[document]())
+	terminalKeys = keysOf(reflect.TypeFor[Terminal]())
 	agentKeys    = keysOf(reflect.TypeFor[launchspec.Spec]())
 	eventKeys    = keysOf(reflect.TypeFor[event]())
 )
@@ -50,6 +51,9 @@ func placeOf(field string) []int {
 	first, rest, _ := strings.Cut(field, ".")
 	place := []int{slices.Index(documentKeys, first)}
 	keys := agentKeys
+	if first == "terminal" {
+		keys = terminalKeys
+	}
 	if match := eventPlace.FindStringSubmatch(first); match != nil {
 		number, _ := strconv.Atoi(match[1])
 		place, keys = []int{slices.Index(documentKeys, "events"), number}, eventKeys
