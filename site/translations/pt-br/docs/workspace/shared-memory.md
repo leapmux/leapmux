@@ -3,7 +3,7 @@ title: "Memória compartilhada e funções"
 description: "Dê uma só memória aos agentes de todos os fornecedores: salve fatos, revise o que os agentes alteram, atribua funções e importe anotações existentes."
 type: docs
 weight: 5
-source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
+source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 ---
 
 A memória compartilhada contém fatos e instruções que todos os agentes no LeapMux leem, qualquer que seja o fornecedor deles. Esta página mostra como ativá-la, como trabalhar com as entradas dela e onde o LeapMux as armazena.
@@ -72,12 +72,12 @@ Entradas rotineiras não confirmadas no nível **Repository** ou **Workspace** e
 
 Cada cartão em [Abas que precisam de você](/docs/workspace/attention/) permite agir sem interromper o agente:
 
-- **Review…** abre uma caixa de diálogo que mostra o estado atual, as alterações acumuladas desde a versão 1 e todas as versões anteriores, cada uma com o próprio botão **Restore**.
+- **Review…** abre uma caixa de diálogo que mostra o estado atual, as alterações acumuladas desde a versão 1 e todas as versões anteriores, cada uma com o próprio botão **Restore**. Use **Show Source** para ver o código Markdown das instruções. Clique em **Acknowledge** para manter o estado atual e remover o cartão.
 - **Restore** (ou **Restore…** quando há mais de uma versão anterior) reverte o item para uma versão anterior. Restaurar uma **Deleted Role** traz de volta tanto a função quanto todas as entradas excluídas junto com ela (ignorando entradas que você já restaurou ou moveu para outro lugar).
 - **Delete** remove uma entrada ou função recém-criada. No caso de uma nova função que já tenha entradas ou edições posteriores, **Delete** abre primeiro a caixa de diálogo de revisão para que nada seja perdido silenciosamente.
 - **Snooze** oculta o cartão por 30 minutos, 2 horas ou até amanhã às 9:00, e **×** (Dismiss) limpa o cartão mantendo o estado atual. Somente você pode descartar ou adiar um cartão, vincular repositórios ou importar anotações.
 
-{{< screenshot src="role-approval-dialog" alt="Caixa de diálogo de revisão para uma função Reviewer alterada, mostrando o aviso de Bypass, os campos atuais da função, Changes since version 1, Earlier versions com botões Restore por versão e Dismiss." caption="Uma função alterada em Review… mostra o aviso de Bypass, os diffs acumulados e Restore por versão." >}}
+{{< screenshot src="role-approval-dialog" alt="Caixa de diálogo de revisão para uma função Reviewer alterada, mostrando o aviso de Bypass, os campos atuais da função, Changes since version 1, Earlier versions com botões Restore por versão e Acknowledge." caption="Uma função alterada em Review… mostra o aviso de Bypass, os diffs acumulados e Restore por versão." >}}
 
 Na linha de comando, rode `leapmux memory notices` para listar os cartões de revisão ativos, `leapmux memory notices <notice>` para inspecionar diffs e versões anteriores, `leapmux memory revert <notice>` ou `leapmux role restore <role>` para restaurar uma versão anterior, `leapmux role list --deleted` para ver funções excluídas recuperáveis e `leapmux memory dismiss <notice>` ou `leapmux memory snooze <notice>` para descartar ou adiar um cartão.
 

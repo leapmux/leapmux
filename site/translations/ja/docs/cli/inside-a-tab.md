@@ -3,7 +3,7 @@ title: "タブの中で使うコマンド"
 description: "LeapMuxのタブがエージェントやスクリプトに提供するもの（leapmuxコマンド、サインイン情報、一時ファイル用のフォルダー）と、タブではできないことを説明します。"
 type: docs
 weight: 5
-source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
+source_blob: 7bea4ba49a2ef9b5cec2aeef4dbc30c0a80d141b
 ---
 
 LeapMuxのタブの中で動作するエージェントやスクリプトは、セットアップなしで`leapmux`コマンドを使えます。このページでは、タブがコマンドに提供するもの、タブが拒否する操作、スクリプトから作業の状況をユーザーに知らせる方法を説明します。
@@ -111,6 +111,8 @@ leapmux tab status clear self --key tests
 ```sh
 npm test; leapmux notify "Tests are done" --body "Exit code $?"
 ```
+
+通知を送信したエージェントタブまたはターミナルタブをLeapMuxが特定できる場合は、通知のボタンをクリックするとそのタブが開きます。別のタブやワークスペースを開くには、`--tab <tab>`または`--workspace <workspace>`を使ってください。
 
 開いているすべてのウィンドウでタブを前面に表示するには、`leapmux tab reveal <tab>`を使います。
 

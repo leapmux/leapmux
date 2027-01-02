@@ -3,7 +3,7 @@ title: "Exécutions, nettoyage et modifications par les agents"
 description: "Exécutions d’automatisation : limites de durée, notifications, nettoyage des worktrees et branches, confiance et restauration des modifications d’un agent."
 type: docs
 weight: 3
-source_blob: 5114b631c0fb71a6f5c1dac500af11d29770a9ae
+source_blob: 7208e256ec9093f13baa726f22a679fe36409935
 ---
 
 Chaque fois qu’une automatisation démarre, LeapMux ouvre une exécution dans l’espace de travail de cette automatisation. Cette page explique ce qui appartient à une exécution, comment le nettoyage traite ses fichiers et ses branches, comment fonctionnent les notifications et comment examiner ou annuler les modifications qu’un agent a apportées à une automatisation.
@@ -20,17 +20,21 @@ Si l’espace de travail ne contient aucun onglet, cliquez sur son nom pour voir
 
 {{< screenshot src="automation-runs" alt="La boîte de dialogue Automation Runs répertoriant les exécutions récentes avec leur état, la durée écoulée et les boutons pour ouvrir, arrêter, mettre en pause ou exécuter maintenant" caption="Consultez les exécutions récentes, mettez l’automatisation en pause ou reprenez-la, ou démarrez une exécution immédiatement." >}}
 
+Le badge en forme d’horloge indique le temps écoulé depuis le début de l’exécution. Il figure sur l’onglet principal dans la barre latérale et dans **Show Runs…**. Survolez le badge pour voir l’heure exacte de début.
+
 Chaque ligne indique l’état de l’exécution, ce qui l’a démarrée (un calendrier, une vérification, un événement webhook ou un démarrage manuel), sa durée d’exécution et tout dossier ou branche que le nettoyage a conservé. Vous pouvez aussi lister et consulter les exécutions avec `leapmux automation runs <automation>`, et consulter les événements webhook acceptés, rejetés, dédupliqués ou bloqués par la limitation de débit avec `leapmux automation webhook deliveries <automation>`.
 
 ## Ce qui appartient à une exécution et quand elle se termine {#what-belongs-to-a-run-and-when-it-ends}
 
-Une exécution possède son onglet d’agent principal ainsi que tout onglet d’agent ou de terminal qu’elle ouvre sur le même Worker, directement ou par l’intermédiaire d’un autre onglet enfant. Un agent qu’une exécution ouvre sur une autre machine s’exécute de manière indépendante et n’appartient pas à l’exécution.
+Une exécution dans un terminal ouvre un onglet de terminal. Le code de sortie 0 indique un succès. Tout autre code de sortie indique un échec. **Open** affiche la sortie du terminal sans relancer la commande. Pour la relancer, choisissez **Run Now**.
+
+Une exécution avec un agent possède son onglet d’agent principal ainsi que tout onglet d’agent ou de terminal qu’elle ouvre sur le même Worker, directement ou par l’intermédiaire d’un autre onglet enfant. Un agent qu’une exécution ouvre sur une autre machine s’exécute de manière indépendante et n’appartient pas à l’exécution.
 
 - **Limite de durée :** **A run stops after** limite le temps pendant lequel une exécution travaille. Le minuteur se met en pause pendant que l’exécution attend votre réponse à une demande d’approbation ou à une question. Si vous mettez manuellement la file d’attente de l’agent en pause, le minuteur continue de s’écouler.
-- **Une fois l’exécution terminée :** une exécution terminée garde son programme d’agent ouvert pendant 10 minutes, ou jusqu’à sa limite de durée si celle-ci arrive plus tôt. LeapMux arrête ensuite le programme. Vous pouvez toujours lire la conversation, et un message de votre part redémarre le programme pour la poursuivre.
+- **Une fois l’exécution terminée :** après une exécution avec un agent, le programme de l’agent reste ouvert pendant 10 minutes ou jusqu’à la limite de durée de l’exécution si celle-ci est atteinte plus tôt. LeapMux arrête ensuite le programme. Vous pouvez toujours lire la conversation, et un message de votre part redémarre le programme pour la poursuivre.
 - **Alarmes à l’intérieur d’une exécution :** si un agent planifie une suite avec sa propre alarme intégrée ou une pause en arrière-plan, cette alarme s’exécute dans le processus de l’agent et disparaît lorsque LeapMux arrête le programme. Utilisez plutôt `leapmux agent send <agent> "<message>" --at <time>` : LeapMux enregistre les messages planifiés dans la file d’attente et compte un message planifié en attente comme un travail actif de l’exécution.
 - **Reprendre la main sur une exécution :** lorsque vous envoyez un message à l’agent d’une exécution, LeapMux met fin à la limite de durée de l’exécution, garde le programme d’agent ouvert une fois l’exécution terminée et exclut cette exécution du nettoyage automatique. Une fois l’exécution terminée, **Failover to Another Agent…**, dans le menu de son onglet, a le même effet, et l’exécution se poursuit avec le nouvel agent. Tant que cette exécution travaille, elle suit les [règles relatives aux exécutions simultanées](#overlapping-runs) ci-dessous.
-- **Rouvrir un onglet fermé :** lorsque vous fermez l’onglet d’une exécution, l’exécution se termine. Si vous [rouvrez l’onglet](/docs/workspace/tabs/#reopen-a-closed-tab), il appartient de nouveau à la même exécution, et son programme d’agent ne démarre que lorsque vous envoyez un message. Une fois l’exécution terminée, il en va de même pour chaque onglet d’agent qu’elle a ouvert, tant que l’onglet de l’exécution elle-même est ouvert.
+- **Rouvrir un onglet fermé :** lorsque vous fermez l’onglet principal d’une exécution avec un agent, l’exécution se termine. Si vous [rouvrez l’onglet](/docs/workspace/tabs/#reopen-a-closed-tab), il appartient de nouveau à la même exécution, et son programme d’agent ne démarre que lorsque vous envoyez un message. Une fois l’exécution terminée, il en va de même pour chaque onglet d’agent qu’elle a ouvert, tant que l’onglet de l’exécution elle-même est ouvert.
 - **Messages d’un autre agent :** un message qu’un autre agent envoie à une exécution terminée attend dans la file d’attente jusqu’à ce que vous la repreniez, car vous seul pouvez poursuivre une exécution terminée.
 - **Épingler un onglet :** choisir **Pin Tab** sur un onglet d’exécution protège cette exécution contre le nettoyage automatique.
 
@@ -43,7 +47,7 @@ Ce qui se passe pendant qu’une exécution travaille déjà dépend de ce qui t
 | Vérification | Attend la fin de l’exécution, puis attend 30 minutes | Attend, puis s’exécute immédiatement après la fin de l’exécution | Continue de s’exécuter à son propre intervalle |
 | Planification horaire | Enregistre **Skipped** et passe à l’heure planifiée suivante | Enregistre **Skipped** et passe à l’heure planifiée suivante | Démarre sa propre exécution en parallèle |
 | **Run Now** | Refuse de démarrer une seconde exécution manuelle | Refuse de démarrer | Démarre une exécution manuelle en parallèle |
-| **Run Now with Text…** | Met votre texte en file d’attente pour l’exécution manuelle active | Refuse de démarrer | Démarre une exécution manuelle en parallèle |
+| **Run Now with Text…** (avec un agent uniquement) | Met votre texte en file d’attente pour l’exécution manuelle active | Refuse de démarrer | Démarre une exécution manuelle en parallèle |
 
 - **Dossiers partagés :** les exécutions partagent un dossier dans tous les modes sauf **Create New Worktree** et **Scratch** — cela inclut **Use Current State**, **Create New Branch**, **Switch to Branch**, **Use Existing Worktree** et tout dossier hors Git. Une seule exécution travaille à la fois dans un dossier partagé.
 - **Exécutions terminées dont le programme d’agent reste ouvert :** une fois terminée, une exécution ne bloque plus les nouvelles exécutions, même si son programme d’agent est encore ouvert. Avant le démarrage de l’exécution suivante pour le même événement ou la même exécution manuelle, ou pour toute exécution dans un dossier partagé, LeapMux arrête d’abord ce programme ouvert.
@@ -85,7 +89,8 @@ Un agent dans un onglet peut créer, modifier, mettre en pause ou supprimer imm�
 - Chaque modification effectuée par un agent apparaît dans **Tabs That Need You** en tant que **New Automation**, **Changed Automation** ou **Deleted Automation**.
 - Cliquez sur **Review…** (ou sur **Restore…** lorsqu’une automatisation supprimée comportait plusieurs versions) pour voir chaque champ modifié, y compris **Changes since version 1** et **Load Earlier Versions** lorsqu’un agent a modifié une automatisation à plusieurs reprises.
 - Cliquez sur **Restore** — ou exécutez `leapmux automation restore <automation>` — pour restaurer une version antérieure ou une automatisation supprimée.
-- Cliquez sur **Dismiss** pour accepter l’état actuel. Fermer l’alerte la supprime et efface les versions antérieures enregistrées pour cette modification.
+- Cliquez sur **Show Source** pour consulter le code source Markdown d’une instruction.
+- **Acknowledge** ferme l’alerte et supprime les versions antérieures de la modification. Cliquez sur ce bouton pour conserver l’état actuel.
 
 ## Pages associées {#related}
 

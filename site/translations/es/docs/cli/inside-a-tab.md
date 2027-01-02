@@ -3,7 +3,7 @@ title: "Comandos dentro de una pestaña"
 description: "Qué ofrece una pestaña de LeapMux a un agente o script (el comando leapmux, un inicio de sesión y una carpeta para archivos temporales) y qué no puede hacer."
 type: docs
 weight: 5
-source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
+source_blob: 7bea4ba49a2ef9b5cec2aeef4dbc30c0a80d141b
 ---
 
 Un agente o un script que se ejecuta en una pestaña de LeapMux puede usar el comando `leapmux` sin ninguna configuración. Esta página explica qué ofrece una pestaña a un comando, qué le deniega y cómo un script le informa a usted de su trabajo.
@@ -111,6 +111,8 @@ Envíe una notificación a cada ventana abierta de LeapMux. Cuando la ventana es
 ```sh
 npm test; leapmux notify "Tests are done" --body "Exit code $?"
 ```
+
+Cuando LeapMux identifica la pestaña de agente o de terminal que envió la notificación, haga clic en el botón de la notificación para abrir esa pestaña. Use `--tab <tab>` o `--workspace <workspace>` para abrir otro destino.
 
 Ponga una pestaña en primer plano en cada ventana abierta con `leapmux tab reveal <tab>`.
 

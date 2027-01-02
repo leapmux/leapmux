@@ -1,14 +1,14 @@
 ---
 title: "Automatisierungen"
-description: "Coding-Agents nach Zeitplan oder bei fehlgeschlagener Prüfung starten, Ausführungen und Bereinigung prüfen und Änderungen durch Agents wiederherstellen."
+description: "Agents oder Terminalbefehle nach Zeitplan oder bei gescheiterter Prüfung starten, Ausführungen und Bereinigung prüfen, Änderungen von Agents wiederherstellen."
 type: docs
 weight: 5
 sidebar:
   open: false
-source_blob: 1a64e3ed07fac77d0e323fe0aad91444465b26e0
+source_blob: 0a06b7f5217adb1f038ae307f4c934bcc0e262c1
 ---
 
-Eine **Automation** (Automatisierung) startet einen Coding-Agent auf einem Ihrer Rechner nach einem Zeitplan oder wenn ein Prüfbefehl fehlschlägt. Jede Automatisierung hat ihren eigenen Workspace in der linken Seitenleiste und führt eine Liste ihrer Ausführungen.
+Eine **Automation** (Automatisierung) startet auf einem Ihrer Rechner einen Agent oder führt dort einen Befehl im Terminal aus. Ein Zeitplan, eine Prüfung oder ein Webhook kann eine Ausführung starten. Jede Automatisierung hat ihren eigenen Workspace in der linken Seitenleiste und führt eine Liste ihrer Ausführungen.
 
 {{< cards >}}
   {{< card link="/docs/automations/create-an-automation/" title="Eine Automatisierung erstellen" icon="clock" subtitle="Rechner, Ordner, Zeitplan oder Prüfung, Bedingung und Benachrichtigungsoptionen auswählen." >}}

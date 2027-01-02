@@ -3,7 +3,7 @@ title: "역할로 반복 작업 자동화하기"
 description: "저장소 역할, 시작 기본값, 공유 메모리, 자동화를 조합해 실패한 CI를 고치고 아침 요약을 보내며 Dependabot 풀 리퀘스트를 분류하는 방법을 설명합니다."
 type: docs
 weight: 9
-source_blob: c06fcaf678f70120fedd32926515e58dd2684ae3
+source_blob: b6b9094710fb14638c937a7d7437e589fe67df66
 ---
 
 이 가이드에서는 [저장소 역할](/docs/workspace/shared-memory/#share-roles-in-a-repository), [시작 기본값](/docs/agents/permissions/#launch-defaults), [공유 메모리](/docs/workspace/shared-memory/), [자동화](/docs/automations/)를 조합해 Git 저장소용 반복 구성을 만듭니다. 끝까지 따라 하면 컴퓨터가 `main`의 CI를 감시하고, 평일 아침 요약을 보내며, Dependabot 풀 리퀘스트를 스스로 분류합니다.
@@ -202,7 +202,7 @@ leapmux automation run "Morning repository digest"
 
 - **실행 확인하기:** 왼쪽 사이드바에서 자동화 워크스페이스의 **`⋯`** 메뉴를 열고 **Show Runs…**\ 를 선택하거나 `leapmux automation runs "Fix CI on main"`을 실행하면 각 실행의 상태, 소요 시간, 보관된 워크트리를 확인하고 **Pause**로 일시 정지하거나 **Run Now**로 바로 실행할 수 있습니다.
 - **에이전트가 변경한 자동화 검토하기:** 에이전트가 자동화를 만들거나 수정하거나 삭제하면 [확인이 필요한 탭](/docs/workspace/attention/)에 **New Automation**, **Changed Automation**, 또는 **Deleted Automation**이 표시됩니다. **Review…**\ 를 클릭해 변경된 모든 필드를 확인하거나, **Restore**를 클릭해 이전 버전으로 복원하세요.
-- **에이전트가 변경한 역할과 시작 기본값 검토하기:** 에이전트가 계정 역할을 만들거나 수정·삭제하거나, 지침을 수정하거나, 공유 메모리를 켜고 끄거나, 시작 기본값을 변경하면 그 변경이 바로 적용되고 **Tabs That Need You**에 카드가 표시됩니다. **Review…**\ 를 클릭하면 누적 변경 사항과 이전 버전을 볼 수 있고, **Restore**를 클릭하면 이전 상태로 되돌릴 수 있으며(역할과 함께 삭제된 항목도 복원됩니다), **Dismiss**를 클릭하면 현재 상태를 유지합니다.
+- **에이전트가 변경한 역할과 시작 기본값 검토하기:** 에이전트가 계정 역할을 만들거나 수정·삭제하거나, 지침을 수정하거나, 공유 메모리를 켜고 끄거나, 시작 기본값을 변경하면 그 변경이 바로 적용되고 **Tabs That Need You**에 카드가 표시됩니다. **Review…**\ 를 클릭하면 누적 변경 사항과 이전 버전을 볼 수 있고, **Restore**를 클릭하면 이전 상태로 되돌릴 수 있으며(역할과 함께 삭제된 항목도 복원됩니다), **Acknowledge**를 클릭하면 현재 상태를 유지합니다.
 - **에이전트에 새 자동화 작성 맡기기:** **Preferences → Developer Tools**에서 [Agent Skills](/docs/cli/agent-skills/)를 설치한 다음, 어느 에이전트 탭에서든 `/leapmux-automations`를 호출하고 원하는 일정이나 검사를 설명하세요. 에이전트가 YAML을 작성하고 `leapmux automation test --file <path>`로 모든 검사를 테스트한 뒤 자동화를 만들어 줍니다.
 
 ## 다음 단계 {#next-steps}

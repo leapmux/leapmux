@@ -3,7 +3,7 @@ title: "Comprobaciones y condiciones"
 description: "Escriba comprobaciones y condiciones Only if para automatizaciones: códigos de salida, shells, formato YAML, límites de salida y ejemplos probados."
 type: docs
 weight: 2
-source_blob: 7b502a613c304331479d25571873834a08002245
+source_blob: f202c11261e7d630c5836cd69a98e6ee756fa0bd
 ---
 
 Una **comprobación** consulta un sistema periódicamente e inicia una ejecución cuando detecta un problema. Una condición **Only if** se ejecuta antes de cada ejecución programada o activada por una comprobación y decide si la ejecución puede iniciarse. Esta página explica los códigos de salida, los shells, los límites y comandos probados.
@@ -48,7 +48,7 @@ Un bloque literal mantiene intactos las comillas, los dos puntos, los caracteres
 
 ### Qué recibe el agente de una comprobación {#what-the-agent-receives-from-a-check}
 
-Cuando una comprobación inicia una ejecución, LeapMux pasa al agente la salida estándar y el error estándar combinados de la comprobación, marcados como datos.
+Cuando una comprobación inicia una ejecución de agente, LeapMux combina la salida estándar y el error estándar de la comprobación y los pasa al agente marcados como datos. Las ejecuciones en terminal no reciben la salida de la comprobación.
 
 - LeapMux recorta la salida a 4096 bytes (4 KB) para que un comando con mucha salida no llene el contexto.
 - Imprima solo los datos que el agente necesita, como un código de estado, un punto de montaje o la URL de una ejecución.

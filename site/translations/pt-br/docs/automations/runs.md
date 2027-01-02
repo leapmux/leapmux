@@ -3,7 +3,7 @@ title: "Execuções, limpeza e alterações feitas por agentes"
 description: "Como funcionam as execuções de automação: limites de tempo, notificações, limpeza de worktrees e branches, confiança em pastas e restauração de alterações."
 type: docs
 weight: 3
-source_blob: 5114b631c0fb71a6f5c1dac500af11d29770a9ae
+source_blob: 7208e256ec9093f13baa726f22a679fe36409935
 ---
 
 Cada vez que uma automação começa, o LeapMux abre uma execução no workspace dessa automação. Esta página explica o que pertence a uma execução, como a limpeza trata os arquivos e branches dela, como funcionam as notificações e como revisar ou desfazer alterações feitas por um agente em uma automação.
@@ -20,17 +20,21 @@ Se o workspace não tiver abas, clique no nome dele para ver a programação e o
 
 {{< screenshot src="automation-runs" alt="Caixa de diálogo Automation Runs listando execuções recentes com o estado, o tempo decorrido e botões para abrir, parar, pausar ou rodar agora" caption="Inspecione execuções recentes, pause ou retome a automação ou inicie uma execução agora." >}}
 
+O selo com o relógio indica há quanto tempo a execução começou. Ele aparece na aba principal da execução na barra lateral e em **Show Runs…**. Passe o ponteiro sobre o selo para ver a hora exata.
+
 Cada linha mostra o estado da execução, o que a iniciou (uma programação, uma verificação, um evento de webhook ou um início manual), quanto tempo ela levou e qualquer pasta ou branch que a limpeza manteve. Você também pode listar e inspecionar execuções com `leapmux automation runs <automation>` e inspecionar eventos de webhook aceitos, recusados, deduplicados ou bloqueados pelo limite de taxa com `leapmux automation webhook deliveries <automation>`.
 
 ## O que pertence a uma execução e quando ela termina {#what-belongs-to-a-run-and-when-it-ends}
 
-Uma execução é dona da própria aba de agente principal e de cada aba de agente ou de terminal que ela abre no mesmo Worker, diretamente ou por meio de outra aba filha. Um agente que uma execução abre em outra máquina roda por conta própria e não pertence à execução.
+Uma execução em terminal abre uma única aba de terminal. O código de saída 0 indica sucesso. Qualquer outro código de saída indica falha. **Open** mostra a saída do terminal sem rodar o comando de novo. Para repetir o comando, escolha **Run Now**.
+
+Uma execução de agente inclui a aba principal do agente e todas as abas de agente ou de terminal que a execução abre no mesmo Worker, diretamente ou por meio de outra aba filha. Um agente que uma execução abre em outra máquina roda por conta própria e não pertence à execução.
 
 - **Limite de tempo:** **A run stops after** limita por quanto tempo uma execução trabalha. O temporizador pausa enquanto a execução aguarda a sua resposta a uma solicitação de aprovação ou a uma pergunta. Se você pausar manualmente a fila do agente, o temporizador continua rodando.
-- **Depois que uma execução termina:** Uma execução concluída mantém o programa do agente aberto por 10 minutos, ou até o limite de tempo, se ele chegar antes. Depois disso, o LeapMux encerra o programa. Você ainda pode ler a conversa, e uma mensagem sua inicia o programa novamente para continuá-la.
+- **Depois que uma execução termina:** Quando uma execução de agente termina, o programa do agente continua aberto por 10 minutos ou até o limite de tempo da execução, o que ocorrer primeiro. Depois disso, o LeapMux encerra o programa. Você ainda pode ler a conversa, e uma mensagem sua inicia o programa novamente para continuá-la.
 - **Alarmes dentro de uma execução:** Se um agente agendar uma etapa futura com o próprio alarme interno ou com uma espera em segundo plano, esse alarme roda dentro do processo do agente e desaparece quando o LeapMux encerra o programa. Em vez disso, use `leapmux agent send <agent> "<message>" --at <time>`: o LeapMux armazena mensagens agendadas na fila e considera uma mensagem agendada pendente como trabalho ativo da execução.
 - **Assumir uma execução:** Quando você envia uma mensagem ao agente de uma execução, o LeapMux encerra o limite de tempo da execução, mantém o programa do agente aberto depois que ela termina e a deixa fora da limpeza automática. Depois que uma execução termina, **Failover to Another Agent…** no menu da aba dela tem o mesmo efeito, e a execução continua com o novo agente. Enquanto estiver em execução, essa execução segue as [regras de execuções sobrepostas](#overlapping-runs) abaixo.
-- **Reabrir uma aba fechada:** Quando você fecha a aba de uma execução, a execução termina. Se você [reabrir a aba](/docs/workspace/tabs/#reopen-a-closed-tab), ela volta a pertencer à mesma execução, e o programa do agente inicia apenas quando você envia uma mensagem. Depois que uma execução termina, o mesmo vale para cada aba de agente que a execução abriu, desde que a aba da própria execução esteja aberta.
+- **Reabrir uma aba fechada:** Quando você fecha a aba principal de uma execução de agente, a execução termina. Se você [reabrir a aba](/docs/workspace/tabs/#reopen-a-closed-tab), ela volta a pertencer à mesma execução, e o programa do agente inicia apenas quando você envia uma mensagem. Depois que uma execução termina, o mesmo vale para cada aba de agente que a execução abriu, desde que a aba da própria execução esteja aberta.
 - **Mensagens de outro agente:** Uma mensagem que outro agente envia para uma execução encerrada aguarda na fila até você retomá-la, porque somente você pode continuar uma execução encerrada.
 - **Fixar uma aba:** Escolher **Pin Tab** em uma aba de execução protege essa execução contra a limpeza automática.
 
@@ -43,7 +47,7 @@ O que acontece enquanto uma execução já está em andamento depende do que ten
 | Verificação | Aguarda até a execução terminar e depois espera 30 minutos | Aguarda e depois roda imediatamente após o término da execução | Continua rodando no próprio intervalo |
 | Agendamento de horário | Registra **Skipped** e avança para o próximo horário planejado | Registra **Skipped** e avança para o próximo horário planejado | Inicia a própria execução em paralelo |
 | **Run Now** | Recusa iniciar uma segunda execução manual | Recusa iniciar | Inicia uma execução manual em paralelo |
-| **Run Now with Text…** | Coloca o seu texto na fila para a execução manual em execução | Recusa iniciar | Inicia uma execução manual em paralelo |
+| **Run Now with Text…** (apenas para agentes) | Coloca o seu texto na fila para a execução manual em andamento | Recusa iniciar | Inicia uma execução manual em paralelo |
 
 - **Pastas compartilhadas:** As execuções compartilham uma pasta em todos os modos, exceto **Create New Worktree** e **Scratch** — isso inclui **Use Current State**, **Create New Branch**, **Switch to Branch**, **Use Existing Worktree** e qualquer pasta sem Git. Apenas uma execução roda por vez em uma pasta compartilhada.
 - **Execuções concluídas com o programa do agente aberto:** Depois que uma execução termina, ela deixa de bloquear novas execuções, mesmo que o programa do agente ainda esteja aberto. Antes que a próxima execução comece para o mesmo evento ou execução manual, ou para qualquer execução em uma pasta compartilhada, o LeapMux encerra primeiro esse programa aberto.
@@ -85,7 +89,8 @@ Um agente em uma aba pode criar, editar, pausar ou excluir imediatamente qualque
 - Cada alteração feita por um agente aparece em **Tabs That Need You** como **New Automation**, **Changed Automation** ou **Deleted Automation**.
 - Clique em **Review…** (ou em **Restore…** quando uma automação excluída teve várias versões) para ver cada campo alterado, inclusive **Changes since version 1** e **Load Earlier Versions** quando um agente editou uma automação muitas vezes.
 - Clique em **Restore** — ou rode `leapmux automation restore <automation>` — para restaurar uma versão anterior ou uma automação excluída.
-- Clique em **Dismiss** para aceitar o estado atual. Descartar limpa o alerta e exclui as versões anteriores salvas dessa alteração.
+- Clique em **Show Source** para ver o código Markdown de uma instrução.
+- **Acknowledge** limpa o alerta e exclui as versões anteriores da alteração. Clique nesse botão para manter o estado atual.
 
 ## Páginas relacionadas {#related}
 

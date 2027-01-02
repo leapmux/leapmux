@@ -130,7 +130,7 @@ product_terms:
     fr: "groupe d’artefacts"
     de: "Artefakt-Gruppe"
   - term: Automation
-    means: "A recurring task on a Worker that starts a coding agent on a schedule or when a check fails. It is no bot and no hook."
+    means: "A recurring task on a Worker. A schedule, a check, or a webhook can start an agent or run a terminal command."
     ko: "자동화"
     ja: "オートメーション"
     zh-cn: "自动化"
@@ -514,7 +514,7 @@ terms:
     fr: "condition"
     de: "Bedingung"
   - en: event
-    means: "A schedule or check under Starts on that triggers an Automation run."
+    means: "A schedule, check, or webhook under Starts on that triggers an Automation run."
     ko: "이벤트"
     ja: "イベント"
     zh-cn: "事件"
@@ -544,7 +544,7 @@ terms:
     fr: "délai aléatoire"
     de: "zufällige Verzögerung"
   - en: run
-    means: "One execution of an Automation, including its main agent tab and any child tabs and temporary folders it creates."
+    means: "One execution of an Automation, including its main agent or terminal tab and any child tabs and temporary folders it creates."
     ko: "실행"
     ja: "実行"
     zh-cn: "运行"

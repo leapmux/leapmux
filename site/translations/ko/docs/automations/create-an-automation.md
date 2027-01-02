@@ -3,17 +3,17 @@ title: "자동화 만들기"
 description: "LeapMux에서 자동화를 만들고 일정이나 검사를 설정하는 방법을 설명합니다. 무작위 지연, Only if 조건, Quiet·Tell Me 선택, CLI 실행도 다룹니다."
 type: docs
 weight: 1
-source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
+source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 ---
 
-자동화는 일정에 따라, 검사 명령이 실패할 때, 또는 사용자가 직접 시작할 때 컴퓨터에서 코딩 에이전트를 시작합니다. 이 페이지에서는 자동화를 만드는 방법과 각 옵션의 작동 방식을 설명합니다.
+자동화를 만들면 일정, 검사 결과 또는 웹훅에 따라 에이전트를 시작하거나 터미널 명령을 실행할 수 있습니다. 직접 실행을 시작할 수도 있습니다.
 
 ## 시작하기 전에 {#before-you-begin}
 
 다음이 필요합니다.
 
-- 에이전트 프로그램이 설치되어 있고 로그인된 온라인 컴퓨터(Worker).
-- 에이전트가 사용할 폴더, 또는 실행할 때마다 빈 새 폴더를 만드는 **Scratch**.
+- 온라인 상태인 컴퓨터(Worker). 에이전트를 실행하려면 에이전트 프로그램을 설치하고 로그인하세요.
+- 작업 폴더 또는 실행할 때마다 새 빈 폴더를 만드는 **Scratch**.
 
 ## 앱에서 만들기 {#create-one-in-the-app}
 
@@ -23,17 +23,19 @@ source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
    - **Time:** `weekdays 09:00`이나 `0 */6 * * *` 같은 일정, 시간대, **Start** 지연, 컴퓨터가 꺼져 있었을 때의 동작(**Missed**).
    - **Check:** 검사 명령과 실행 주기. [검사와 조건](/docs/automations/checks/)을 참고하세요.
    - **Webhook:** 외부 시스템이 LeapMux에 알릴 때 실행을 시작하는 HTTPS 엔드포인트. [웹훅으로 시작하기](#start-from-a-webhook)를 참고하세요.
-4. **Each run starts** 아래에서 컴퓨터, 폴더, Git 모드, 역할, 에이전트, 권한을 선택하세요.
+4. **Each run starts** 아래에서 **Agent** 또는 **Terminal**을 선택하세요. 컴퓨터, 폴더, Git 모드를 선택하세요.
    - **Create New Worktree**와 **Create New Branch**에서는 **Branch prefix**를 입력하세요. 각 실행은 이 접두사로 시작하는 고유한 브랜치를 만듭니다.
-   - 새 자동화는 새 자동화용 [시작 기본값](/docs/agents/permissions/#launch-defaults)(에이전트, 모델, 추론 강도, 권한)으로 시작합니다. 양식에서 이를 변경할 수 있습니다.
+   - 에이전트 실행에는 새 자동화용 [시작 기본값](/docs/agents/permissions/#launch-defaults)(에이전트, 모델, 추론 강도, 권한)이 적용됩니다. 양식에서 변경할 수 있습니다.
    - 역할은 계정이나 저장소의 `.leapmux/conf/roles.yaml`에서 가져올 수 있습니다. 각 실행은 새로 만든 워크트리가 아니라 자동화의 작업 폴더에서 `.leapmux/conf/roles.yaml`을 읽습니다.
-5. 지시 입력란에 작업을 작성하세요. 지시 내용 맨 앞에 쓴 슬래시 명령은 명령으로 실행되지 않습니다.
+5. 작업을 지정하세요.
+   - **Agent**를 선택했다면 역할, 에이전트, 권한을 선택하세요. 지침은 Markdown으로 작성하세요. 지침 맨 앞의 슬래시 명령은 명령으로 실행되지 않습니다.
+   - **Terminal**을 선택했다면 셸을 선택하고 명령을 입력하세요. Worker가 사용자 계정으로 명령을 직접 실행합니다. 셸에는 저장된 명령만 전달되며 검사 출력이나 웹훅 텍스트는 전달되지 않습니다.
 6. 조건, 제한 시간, 알림을 설정하려면 **Run Options** 옆의 **Change…**\ 를 클릭하세요.
 7. **Create Automation**을 클릭하세요.
 
 {{< screenshot src="automation-form" alt="자동화 대화 상자. 위쪽에 Name과 Starts on 이벤트가 있고, 아래쪽에 컴퓨터, 폴더, Scratch, Git 모드, Branch prefix, Base branch, 지시 내용이 포함된 Each run starts가 표시되어 있습니다." caption="자동화 양식. 위쪽에 Name과 Starts on 이벤트가, 아래쪽에 Each run starts가 있습니다." >}}
 
-나중에 자동화를 수정하려면 사이드바에서 해당 워크스페이스의 **`⋯`** 메뉴를 열고 **Edit…**\ 를 선택하세요. 이벤트를 기다리지 않고 즉시 실행을 시작하려면 같은 메뉴에서 **Run Now** 또는 **Run Now with Text…**\ 를 선택하세요.
+나중에 자동화를 수정하려면 사이드바에서 해당 워크스페이스의 **`⋯`** 메뉴를 열고 **Edit…**\ 를 선택하세요. 이벤트를 기다리지 않고 즉시 실행을 시작하려면 같은 메뉴에서 **Run Now**를 선택하세요. 에이전트 실행에 메시지를 추가하려면 **Run Now with Text…**\ 를 선택하세요.
 
 ## 일정, 검사, 조건 조합하기 {#combine-schedules-checks-and-conditions}
 
@@ -86,13 +88,26 @@ source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
 
 ## 명령줄에서 만들고 테스트하기 {#create-and-test-from-the-command-line}
 
-자동화를 YAML 파일로 작성하고, 실행을 만들지 않은 채 검사 명령을 테스트한 뒤 Worker에 저장할 수 있습니다.
+터미널 명령을 실행하려면 `agent`와 `instruction` 대신 `terminal` 섹션을 사용하세요. 다음 예제는 평일마다 `git status`를 실행합니다. `/src/api`를 저장소 폴더로 바꾸세요.
+
+```yaml
+name: Repository status
+events:
+  - time: weekdays 09:00
+terminal:
+  working_dir: /src/api
+  command: |
+    git status --short
+```
+
+예제를 `ci-watch.yaml`로 저장하세요. 자동화를 만들고 실행을 시작하세요.
 
 ```sh
-leapmux automation test --file ci-watch.yaml
 leapmux automation create ci-watch.yaml
-leapmux automation run "Watch CI on main"
+leapmux automation run "Repository status"
 ```
+
+파일에 검사나 **Only if** 조건이 있으면 `leapmux automation test --file ci-watch.yaml`로 실행을 시작하지 않고 검사와 조건을 테스트할 수 있습니다.
 
 같은 파일로 기존 자동화를 업데이트하려면 `leapmux automation apply ci-watch.yaml`을, 기존 자동화를 YAML로 내보내려면 `leapmux automation export <automation>`을 사용하세요. [`leapmux-automations` 스킬](/docs/cli/agent-skills/)이 있는 에이전트가 대신 자동화를 작성하고 테스트해 저장할 수도 있습니다.
 

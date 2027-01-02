@@ -1,14 +1,14 @@
 ---
 title: "Automações"
-description: "Rode agentes em horários programados ou quando uma verificação falhar, inspecione execuções e limpeza e restaure alterações feitas por agentes."
+description: "Rode agentes ou comandos de terminal em horários programados ou se uma verificação falhar. Revise as execuções e a limpeza e restaure alterações de agentes."
 type: docs
 weight: 5
 sidebar:
   open: false
-source_blob: 1a64e3ed07fac77d0e323fe0aad91444465b26e0
+source_blob: 0a06b7f5217adb1f038ae307f4c934bcc0e262c1
 ---
 
-Uma automação (**Automation**) inicia um agente de programação em uma das suas máquinas em um horário programado ou quando um comando de verificação falha. Cada automação tem o próprio workspace na barra lateral esquerda e mantém uma lista das execuções dela.
+Uma automação (**Automation**) inicia um agente ou roda um comando de terminal em uma das suas máquinas. Uma programação, uma verificação ou um webhook pode iniciar uma execução. Cada automação tem o próprio workspace na barra lateral esquerda e mantém uma lista das execuções dela.
 
 {{< cards >}}
   {{< card link="/docs/automations/create-an-automation/" title="Criar uma automação" icon="clock" subtitle="Escolha a máquina, a pasta, o horário ou a verificação, a condição e as opções de notificação." >}}

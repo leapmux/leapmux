@@ -3,7 +3,7 @@ title: "使用角色將例行工作自動化"
 description: "結合儲存庫角色、啟動預設值、共享記憶與自動化，自動修正失敗的 CI、傳送晨間摘要，並分類處理 Dependabot pull request。"
 type: docs
 weight: 9
-source_blob: c06fcaf678f70120fedd32926515e58dd2684ae3
+source_blob: b6b9094710fb14638c937a7d7437e589fe67df66
 ---
 
 本指南將[儲存庫角色](/docs/workspace/shared-memory/#share-roles-in-a-repository)、[啟動預設值](/docs/agents/permissions/#launch-defaults)、[共享記憶](/docs/workspace/shared-memory/)與[自動化](/docs/automations/)整合成一套用於 Git 儲存庫的例行自動化設定。完成後，您的機器會自動監看 `main` 上的 CI、在平日早晨傳送摘要，並自行分類處理 Dependabot pull request。
@@ -202,7 +202,7 @@ leapmux automation run "Morning repository digest"
 
 - **查看執行：**\ 開啟左側邊欄中自動化工作空間的 **`⋯`** 選單，然後選擇 **Show Runs…**（或執行 `leapmux automation runs "Fix CI on main"`），即可查看每次執行的狀態、執行時間與保留的 worktree，或是使用 **Pause** 暫停，或觸發 **Run Now** 立即執行。
 - **審查代理程式對自動化的變更：**\ 如果代理程式建立、編輯或刪除了自動化，[需要您處理的分頁](/docs/workspace/attention/)會顯示 **New Automation**、**Changed Automation** 或 **Deleted Automation**。按一下 **Review…** 即可查看每個變更的欄位，或按一下 **Restore** 還原為較早的版本。
-- **審查代理程式對角色與啟動預設值的變更：**\ 當代理程式建立、編輯或刪除帳號角色、編輯指示、切換共享記憶，或變更啟動預設值時，該變更會立即生效，並在 **Tabs That Need You** 中顯示一張卡片。按一下 **Review…** 即可查看累計變更與較早的版本，按一下 **Restore** 即可還原（包括還原隨角色一併刪除的條目），或按一下 **Dismiss** 保留目前狀態。
+- **審查代理程式對角色與啟動預設值的變更：**\ 當代理程式建立、編輯或刪除帳號角色、編輯指示、切換共享記憶，或變更啟動預設值時，該變更會立即生效，並在 **Tabs That Need You** 中顯示一張卡片。按一下 **Review…** 即可查看累計變更與較早的版本，按一下 **Restore** 即可還原（包括還原隨角色一併刪除的條目），或按一下 **Acknowledge** 保留目前狀態。
 - **讓代理程式撰寫新的自動化：**\ 在 **Preferences → Developer Tools** 中安裝 [Agent Skills](/docs/cli/agent-skills/)，接著在任何代理程式分頁中呼叫 `/leapmux-automations`，並描述您需要的排程或檢查。代理程式會撰寫 YAML、使用 `leapmux automation test --file <path>` 測試每個檢查，並為您建立該自動化。
 
 ## 後續步驟 {#next-steps}

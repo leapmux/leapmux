@@ -3,7 +3,7 @@ title: "ロールを使って定期作業を自動化する"
 description: "リポジトリのロール、起動時のデフォルト、共有メモリ、オートメーションを組み合わせて、失敗したCIの修正、朝のダイジェスト送信、Dependabotのプルリクエストのトリアージを自動化します。"
 type: docs
 weight: 9
-source_blob: c06fcaf678f70120fedd32926515e58dd2684ae3
+source_blob: b6b9094710fb14638c937a7d7437e589fe67df66
 ---
 
 このガイドでは、[リポジトリのロール](/docs/workspace/shared-memory/#share-roles-in-a-repository)、[起動時のデフォルト](/docs/agents/permissions/#launch-defaults)、[共有メモリ](/docs/workspace/shared-memory/)、[オートメーション](/docs/automations/)を組み合わせて、Gitリポジトリ向けの1つの定期実行構成を作ります。完了すると、自分のマシンが`main`のCIを監視し、平日の朝にダイジェストを送り、Dependabotのプルリクエストを自動でトリアージするようになります。
@@ -202,7 +202,7 @@ leapmux automation run "Morning repository digest"
 
 - **実行を確認する:** 左サイドバーでオートメーションのワークスペースの\ **`⋯`**\ メニューを開いて**Show Runs…**\ を選択する（または`leapmux automation runs "Fix CI on main"`を実行する）と、各実行の状態、経過時間、残されたworktreeを確認できるほか、**Pause**や**Run Now**も操作できます。
 - **エージェントによるオートメーションの変更をレビューする:** エージェントがオートメーションを作成、編集、または削除すると、「[対応が必要なタブ](/docs/workspace/attention/)」に**New Automation**、**Changed Automation**、または**Deleted Automation**が表示されます。変更されたすべての項目を確認するには**Review…**\ を、以前のバージョンを復元するには**Restore**をクリックしてください。
-- **エージェントによるロールと起動時のデフォルトの変更をレビューする:** エージェントがアカウントのロールを作成・編集・削除したり、指示を編集したり、共有メモリのオン・オフを切り替えたり、起動時のデフォルトを変更したりすると、変更はすぐに適用され、**Tabs That Need You**にカードが表示されます。累計の変更内容と以前のバージョンを確認するには**Review…**\ を、元に戻す（ロールと一緒に削除されたエントリーの復元を含みます）には**Restore**を、現在の状態を維持するには**Dismiss**をクリックしてください。
+- **エージェントによるロールと起動時のデフォルトの変更をレビューする:** エージェントがアカウントのロールを作成・編集・削除したり、指示を編集したり、共有メモリのオン・オフを切り替えたり、起動時のデフォルトを変更したりすると、変更はすぐに適用され、**Tabs That Need You**にカードが表示されます。累計の変更内容と以前のバージョンを確認するには**Review…**\ を、元に戻す（ロールと一緒に削除されたエントリーの復元を含みます）には**Restore**を、現在の状態を維持するには**Acknowledge**をクリックしてください。
 - **新しいオートメーションの作成をエージェントに任せる:** **Preferences → Developer Tools**で「[Agent Skills](/docs/cli/agent-skills/)」をインストールし、任意のエージェントタブで`/leapmux-automations`を呼び出して希望するスケジュールやチェックを伝えてください。エージェントがYAMLを作成し、`leapmux automation test --file <path>`ですべてのチェックをテストしたうえで、オートメーションを作成します。
 
 ## 次のステップ {#next-steps}

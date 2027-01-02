@@ -3,7 +3,7 @@ title: "Commandes dans un onglet"
 description: "Ce qu’un onglet LeapMux fournit à un agent ou un script (commande leapmux, authentification, dossier de fichiers temporaires) et ce qu’il ne peut pas faire."
 type: docs
 weight: 5
-source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
+source_blob: 7bea4ba49a2ef9b5cec2aeef4dbc30c0a80d141b
 ---
 
 Un agent ou un script qui s’exécute dans un onglet de LeapMux peut utiliser la commande `leapmux` sans aucune configuration. Cette page explique ce qu’un onglet fournit à une commande, ce qu’il refuse et comment un script vous informe de son travail.
@@ -111,6 +111,8 @@ Envoyez une notification à chaque fenêtre LeapMux ouverte. Lorsque la fenêtre
 ```sh
 npm test; leapmux notify "Tests are done" --body "Exit code $?"
 ```
+
+Si LeapMux identifie l’onglet d’agent ou de terminal qui a envoyé la notification, cliquez sur le bouton de la notification pour ouvrir cet onglet. Pour ouvrir une autre destination, utilisez `--tab <tab>` ou `--workspace <workspace>`.
 
 Placez un onglet au premier plan dans chaque fenêtre ouverte avec `leapmux tab reveal <tab>`.
 

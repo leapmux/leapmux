@@ -3,7 +3,7 @@ title: "共享记忆与角色"
 description: "让所有厂商的智能体共用一套记忆：保存事实，审查智能体的更改，为智能体分配角色，并导入您已有的笔记。"
 type: docs
 weight: 5
-source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
+source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 ---
 
 共享记忆保存事实和指令，供 LeapMux 中的所有智能体读取，无论智能体来自哪个厂商。本页介绍如何开启共享记忆、如何管理其中的条目，以及 LeapMux 将它们存储在哪里。
@@ -72,12 +72,12 @@ LeapMux 会将已删除的条目和以前的版本保留 {{< duration account-st
 
 借助[需要您处理的标签页](/docs/workspace/attention/)中的每张卡片，您都可以在不中断智能体的情况下处理更改：
 
-- **Review…** 会打开一个对话框，显示当前状态、自第 1 版以来的累计更改，以及每个早期版本及其各自的 **Restore** 按钮。
+- **Review…** 会打开一个对话框，显示当前状态、自第 1 版以来的累计更改，以及每个早期版本及其各自的 **Restore** 按钮。点击 **Show Source** 可查看指令的 Markdown 源码。点击 **Acknowledge** 可保留当前状态并清除卡片。
 - **Restore**（存在多个早期版本时显示为 **Restore…**）会将目标还原到早期版本。还原 **Deleted Role** 会同时恢复该角色以及随它一并删除的所有条目（跳过您已还原或移至他处的条目）。
 - **Delete** 会删除新创建的条目或角色。如果新角色已有条目或后续编辑，**Delete** 会先打开审查对话框，避免静默丢失任何内容。
 - **Snooze** 可将卡片隐藏 30 分钟、2 小时或直到明天 9:00，**×**（Dismiss）则会清除卡片并保留当前状态。只有您才能关闭或延后卡片、关联仓库或导入笔记。
 
-{{< screenshot src="role-approval-dialog" alt="已更改的 Reviewer 角色的审查对话框，显示 Bypass 警告、当前角色字段、Changes since version 1、带各版本 Restore 按钮的 Earlier versions，以及 Dismiss 按钮" caption="Review… 中已更改的角色会显示 Bypass 警告、累计差异和各版本的 Restore。" >}}
+{{< screenshot src="role-approval-dialog" alt="已更改的 Reviewer 角色的审查对话框，显示 Bypass 警告、当前角色字段、Changes since version 1、带各版本 Restore 按钮的 Earlier versions，以及 Acknowledge 按钮" caption="Review… 中已更改的角色会显示 Bypass 警告、累计差异和各版本的 Restore。" >}}
 
 在命令行中，运行 `leapmux memory notices` 可列出活动中的审查卡片，运行 `leapmux memory notices <notice>` 可查看差异和早期版本，运行 `leapmux memory revert <notice>` 或 `leapmux role restore <role>` 可还原早期版本，运行 `leapmux role list --deleted` 可查看可恢复的已删除角色，运行 `leapmux memory dismiss <notice>` 或 `leapmux memory snooze <notice>` 可关闭或延后卡片。
 

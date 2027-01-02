@@ -1,14 +1,14 @@
 ---
 title: "自動化"
-description: "依排程或在檢查失敗時執行程式開發代理程式，查看執行紀錄與清理作業，並還原代理程式對自動化所做的變更。"
+description: "依排程或在檢查失敗時啟動代理程式或執行終端機命令，查看執行記錄與清理作業，並還原代理程式對自動化所做的變更。"
 type: docs
 weight: 5
 sidebar:
   open: false
-source_blob: 1a64e3ed07fac77d0e323fe0aad91444465b26e0
+source_blob: 0a06b7f5217adb1f038ae307f4c934bcc0e262c1
 ---
 
-自動化（**Automation**）會依排程或在檢查命令失敗時，在您的其中一台機器上啟動程式開發代理程式。每個自動化在左側邊欄中都有專屬的工作空間，並會保留其執行清單。
+自動化（**Automation**）會在您的其中一台機器上啟動代理程式或執行終端機命令。排程、檢查或 webhook 都可以觸發一次執行。每個自動化在左側邊欄中都有專屬的工作空間，並會保留其執行清單。
 
 {{< cards >}}
   {{< card link="/docs/automations/create-an-automation/" title="建立自動化" icon="clock" subtitle="選擇機器、資料夾、排程或檢查、條件與通知選項。" >}}

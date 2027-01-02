@@ -3,7 +3,7 @@ title: "Vérifications et conditions"
 description: "Écrivez des vérifications et conditions Only if pour vos automatisations : codes de sortie, shells, format YAML, limites de sortie et exemples testés."
 type: docs
 weight: 2
-source_blob: 7b502a613c304331479d25571873834a08002245
+source_blob: f202c11261e7d630c5836cd69a98e6ee756fa0bd
 ---
 
 Une **vérification** interroge un système à intervalle régulier et démarre une exécution lorsqu’elle détecte un problème. Une condition **Only if** s’exécute avant chaque exécution planifiée ou déclenchée par une vérification et décide si l’exécution peut démarrer. Cette page explique leurs codes de sortie, les shells utilisés, les limites et des commandes testées.
@@ -48,7 +48,7 @@ Un bloc littéral conserve les guillemets, les deux-points, les caractères `#` 
 
 ### Ce que l’agent reçoit d’une vérification {#what-the-agent-receives-from-a-check}
 
-Lorsqu’une vérification démarre une exécution, LeapMux transmet à l’agent la sortie standard et la sortie d’erreur combinées de la vérification, en les marquant comme données.
+Lorsqu’une vérification déclenche une exécution avec un agent, LeapMux combine la sortie standard et la sortie d’erreur de la vérification. LeapMux les transmet à l’agent en les marquant comme données. Lors d’une exécution dans un terminal, le shell ne reçoit aucune sortie de la vérification.
 
 - LeapMux tronque la sortie à 4 096 octets (4 Ko) afin qu’une commande bavarde ne remplisse pas le contexte.
 - Affichez uniquement les faits dont l’agent a besoin, comme un code d’état, un point de montage ou l’URL d’une exécution.

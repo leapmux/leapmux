@@ -3,7 +3,7 @@ title: "标签页内的命令"
 description: "了解 LeapMux 的标签页为智能体或脚本提供的内容：leapmux 命令、登录信息，以及存放临时文件的文件夹，并了解标签页无法执行的操作。"
 type: docs
 weight: 5
-source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
+source_blob: 7bea4ba49a2ef9b5cec2aeef4dbc30c0a80d141b
 ---
 
 在 LeapMux 标签页中运行的智能体或脚本无需任何设置，即可使用 `leapmux` 命令。本页说明标签页为命令提供了什么、会拒绝哪些操作，以及脚本如何向您报告工作情况。
@@ -111,6 +111,8 @@ leapmux tab status clear self --key tests
 ```sh
 npm test; leapmux notify "Tests are done" --body "Exit code $?"
 ```
+
+如果 LeapMux 能识别发送通知的智能体标签页或终端标签页，点击通知上的按钮即可打开该标签页。要打开其他标签页或工作空间，请使用 `--tab <tab>` 或 `--workspace <workspace>`。
 
 使用 `leapmux tab reveal <tab>`，可以在每个打开的窗口中将标签页切换到前台。
 

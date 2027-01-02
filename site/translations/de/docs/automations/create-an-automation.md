@@ -3,17 +3,17 @@ title: "Eine Automatisierung erstellen"
 description: "Eine Automatisierung in LeapMux erstellen: Zeitplan oder Prüfung, zufällige Verzögerung, Bedingung, Benachrichtigungen und Start über die CLI."
 type: docs
 weight: 1
-source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
+source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 ---
 
-Eine Automatisierung startet einen Coding-Agent auf einem Ihrer Rechner nach einem Zeitplan, wenn ein Prüfbefehl fehlschlägt oder wenn Sie die Automatisierung selbst starten. Diese Seite zeigt, wie Sie eine Automatisierung erstellen und wie ihre Optionen funktionieren.
+Erstellen Sie eine Automatisierung, um nach einem Zeitplan, nach einer Prüfung oder über einen Webhook einen Agent zu starten oder einen Befehl im Terminal auszuführen. Sie können eine Ausführung auch selbst starten.
 
 ## Bevor Sie beginnen {#before-you-begin}
 
 Sie benötigen:
 
-- Einen Rechner (Worker), der online ist und auf dem das Programm des Agents installiert und angemeldet ist.
-- Einen Ordner für den Agent oder **Scratch** für einen neuen, leeren Ordner bei jeder Ausführung.
+- Einen Rechner (Worker), der online ist. Für Ausführungen mit einem Agent installieren Sie das Programm des Agents und melden Sie sich darin an.
+- Einen Arbeitsordner oder **Scratch** für einen neuen, leeren Ordner bei jeder Ausführung.
 
 ## Eine Automatisierung in der App erstellen {#create-one-in-the-app}
 
@@ -23,17 +23,19 @@ Sie benötigen:
    - **Time:** ein Zeitplan wie `weekdays 09:00` oder `0 */6 * * *`, eine Zeitzone, eine Verzögerung unter **Start** und das Verhalten, wenn der Rechner ausgeschaltet war (**Missed**).
    - **Check:** ein Befehl und das Intervall, in dem er läuft. Siehe [Prüfungen und Bedingungen](/docs/automations/checks/).
    - **Webhook:** ein HTTPS-Endpunkt, der eine Ausführung startet, wenn ein externes System LeapMux benachrichtigt. Siehe [Über einen Webhook starten](#start-from-a-webhook).
-4. Wählen Sie unter **Each run starts** den Rechner, den Ordner, den Git-Modus, die Rolle, den Agent und die Berechtigungen aus.
+4. Wählen Sie unter **Each run starts** die Option **Agent** oder **Terminal**. Wählen Sie den Rechner, den Ordner und den Git-Modus aus.
    - Geben Sie für **Create New Worktree** und **Create New Branch** ein **Branch prefix** ein. Jede Ausführung erstellt einen eindeutigen Branch, der mit diesem Branch-Präfix beginnt.
-   - Eine neue Automatisierung startet mit Ihren [Startstandards](/docs/agents/permissions/#launch-defaults) für neue Automatisierungen (Agent, Modell, Denkaufwand und Berechtigungen). Sie können diese im Formular ändern.
+   - Eine Ausführung mit einem Agent startet mit Ihren [Startstandards](/docs/agents/permissions/#launch-defaults) für neue Automatisierungen (Agent, Modell, Denkaufwand und Berechtigungen). Sie können diese im Formular ändern.
    - Eine Rolle kann aus Ihrem Konto oder aus `.leapmux/conf/roles.yaml` im Repository stammen. Jede Ausführung liest `.leapmux/conf/roles.yaml` aus dem Arbeitsordner der Automatisierung und nicht aus dem neuen Worktree, den die Ausführung erstellt.
-5. Schreiben Sie die Aufgabe in das Anweisungsfeld. Ein Slash-Befehl am Anfang der Anweisung wird nicht als Befehl ausgeführt.
+5. Geben Sie die Aufgabe an.
+   - Wählen Sie für **Agent** eine Rolle, einen Agent und die Berechtigungen aus. Schreiben Sie die Anweisungen in Markdown. Ein Slash-Befehl am Anfang der Anweisung wird nicht als Befehl ausgeführt.
+   - Wählen Sie für **Terminal** die Shell aus und geben Sie den Befehl ein. Der Worker führt ihn direkt unter Ihrem Konto aus. Die Shell erhält den gespeicherten Befehl ohne die Ausgabe der Prüfung und ohne den Text des Webhooks.
 6. Klicken Sie neben **Run Options** auf **Change…**, um eine Bedingung, ein Zeitlimit oder Benachrichtigungen festzulegen.
 7. Klicken Sie auf **Create Automation**.
 
 {{< screenshot src="automation-form" alt="Automatisierungsdialog mit Name und Starts on-Ereignissen oben sowie Each run starts mit Rechner, Ordner, Scratch, Git-Modus, Branch prefix, Base branch und Anweisung unten" caption="Das Formular für Automatisierungen: oben Name und Ereignisse unter Starts on, unten Each run starts." >}}
 
-Um eine Automatisierung später zu bearbeiten, öffnen Sie das Menü **`⋯`** ihres Workspaces in der Seitenleiste und wählen Sie **Edit…**. Um sofort eine Ausführung zu starten, ohne auf ein Ereignis zu warten, wählen Sie in demselben Menü **Run Now** oder **Run Now with Text…**.
+Um eine Automatisierung später zu bearbeiten, öffnen Sie das Menü **`⋯`** ihres Workspaces in der Seitenleiste und wählen Sie **Edit…**. Um sofort eine Ausführung zu starten, ohne auf ein Ereignis zu warten, wählen Sie in demselben Menü **Run Now**. Bei einer Ausführung mit einem Agent können Sie mit **Run Now with Text…** eine Nachricht hinzufügen.
 
 ## Zeitpläne, Prüfungen und Bedingungen kombinieren {#combine-schedules-checks-and-conditions}
 
@@ -86,13 +88,26 @@ In beiden Modi erreichen Sie eine Frage, eine Genehmigungsanfrage, ein Fehler un
 
 ## Über die Befehlszeile erstellen und testen {#create-and-test-from-the-command-line}
 
-Schreiben Sie eine Automatisierung als YAML-Datei, testen Sie ihre Prüfbefehle, ohne eine Ausführung zu erstellen, und speichern Sie die Datei auf dem Worker:
+Verwenden Sie für eine Ausführung im Terminal den Abschnitt `terminal` anstelle von `agent` und `instruction`. In diesem Beispiel läuft `git status` montags bis freitags. Ersetzen Sie `/src/api` durch den Ordner Ihres Repositorys.
+
+```yaml
+name: Repository status
+events:
+  - time: weekdays 09:00
+terminal:
+  working_dir: /src/api
+  command: |
+    git status --short
+```
+
+Speichern Sie das Beispiel als `ci-watch.yaml`. Erstellen Sie die Automatisierung und starten Sie eine Ausführung.
 
 ```sh
-leapmux automation test --file ci-watch.yaml
 leapmux automation create ci-watch.yaml
-leapmux automation run "Watch CI on main"
+leapmux automation run "Repository status"
 ```
+
+Wenn Ihre Datei Prüfungen oder eine **Only if**-Bedingung enthält, können Sie diese mit `leapmux automation test --file ci-watch.yaml` testen, ohne eine Ausführung zu starten.
 
 Verwenden Sie `leapmux automation apply ci-watch.yaml`, um eine vorhandene Automatisierung aus derselben Datei zu aktualisieren, oder `leapmux automation export <automation>`, um eine vorhandene Automatisierung als YAML auszugeben. Ein Agent mit dem [Skill `leapmux-automations`](/docs/cli/agent-skills/) kann Automatisierungen ebenfalls für Sie schreiben, testen und speichern.
 

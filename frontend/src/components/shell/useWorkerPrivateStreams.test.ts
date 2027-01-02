@@ -2226,7 +2226,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     })
   })
 
-  it('shows a notification with the title of the tab that sent it', async () => {
+  it('opens the sending agent at its current placement when there is no explicit destination', async () => {
     await createRoot(async (dispose) => {
       try {
         const s = mountTwoWorkers()
@@ -2244,8 +2244,16 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
           title: 'Tests passed',
           body: 'All 42',
           sourceTabTitle: 'Builder',
-          destination: undefined,
+          destination: { label: 'Open Builder', run: expect.any(Function) },
         })
+        const content = showUserNotification.mock.calls[0]![0] as UserNotificationContent
+        s.stores.metadata.patch('a1', { title: 'Renamed' })
+        content.destination!.run()
+        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a1', title: 'Renamed' }))
+        s.publisher.remove('a1')
+        await flush()
+        content.destination!.run()
+        expect(s.revealTab).toHaveBeenCalledOnce()
       }
       finally { dispose() }
     })
@@ -2283,8 +2291,30 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
           title: 'Explicit alert',
           body: 'Delegated source still notifies',
           sourceTabTitle: 'Delegated Worker',
-          destination: undefined,
+          destination: { label: 'Open Delegated Worker', run: expect.any(Function) },
         })
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('keeps an explicit workspace destination when the sending tab is known', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        await flush()
+        s.streamOf('w1').onUserNotification({
+          id: 'notice',
+          title: 'Ready',
+          body: '',
+          sourceTabId: 'a1',
+          destination: create(NotificationDestinationSchema, { target: { case: 'workspaceId', value: WS } }),
+        })
+        const content = showUserNotification.mock.calls[0]![0] as UserNotificationContent
+        expect(content.sourceTabTitle).toBe('Builder')
+        content.destination!.run()
+        expect(s.revealWorkspace).toHaveBeenCalledExactlyOnceWith(WS)
+        expect(s.revealTab).not.toHaveBeenCalled()
       }
       finally { dispose() }
     })
@@ -2529,7 +2559,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
           title: 'Tests passed',
           body: '',
           sourceTabTitle: 'Agent',
-          destination: undefined,
+          destination: { label: 'Open Agent', run: expect.any(Function) },
         })
       }
       finally { dispose() }

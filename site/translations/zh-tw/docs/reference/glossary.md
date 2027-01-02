@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
+source_blob: ce82ced4e3a4071415c7ea21701a39c1e627d92c
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -44,7 +44,7 @@ Hub 上描述[應用程式](#app)的項目：應用程式的名稱、可以返�
 
 ### Automation（自動化） {#automation}
 
-在您的其中一台 Worker 上定期執行的任務，會依排程或在檢查命令失敗時啟動程式開發代理程式。每個自動化都有專屬的工作空間，並會保留其執行清單。請參閱[自動化](/docs/automations/)。
+一項週期性工作，會在您的其中一個 Worker 上啟動代理程式或執行終端機命令。每個自動化都有專屬的工作空間，並會保留其執行清單。請參閱[自動化](/docs/automations/)。
 
 ## B {#b}
 
@@ -116,7 +116,7 @@ Hub 用來顯示[應用程式](#app)所要求權限的頁面，其中有 **Deny*
 
 ### Event（事件） {#event}
 
-**Starts on** 下方的排程或檢查命令，用來啟動[自動化](#automation)的一次[執行](#run)。同一個自動化上的多個事件屬於 OR 關係。請參閱[建立自動化](/docs/automations/create-an-automation/)。
+**Starts on** 下方的排程、檢查命令或 webhook，用來啟動[自動化](#automation)的一次[執行](#run)。同一個自動化上的多個事件屬於 OR 關係。請參閱[建立自動化](/docs/automations/create-an-automation/)。
 
 ## F {#f}
 
@@ -238,7 +238,7 @@ LeapMux 的命令列。您在應用程式中執行的操作，都可以透過此
 
 ### Run（執行） {#run}
 
-[自動化](#automation)的一次運作，包含其主要的代理程式分頁、在同一個 Worker 上開啟的所有子分頁，以及所建立的臨時 worktree 或 Scratch 資料夾。請參閱[執行、清理與代理程式的變更](/docs/automations/runs/)。
+[自動化](#automation)的一次運作，包含主要分頁（代理程式或終端機）、在同一個 Worker 上開啟的所有子分頁，以及所建立的臨時 worktree 或 Scratch 資料夾。請參閱[執行、清理與代理程式的變更](/docs/automations/runs/)。
 
 ## S {#s}
 

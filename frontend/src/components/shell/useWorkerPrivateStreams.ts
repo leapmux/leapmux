@@ -637,34 +637,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           return !retiredTabIds.has(tabId)
         return record.workerId === workerId
       }
-      const notificationAction = (destination: NotificationDestination | undefined): NotificationToastContent['destination'] => {
+      const notificationAction = (destination: NotificationDestination | undefined, source: Tab | undefined): NotificationToastContent['destination'] => {
         const target = destination?.target
-        if (target?.case === 'tab') {
-          // The destination states the type of its tab, so a tab of another
-          // type with the same id is not the destination.
-          const findTab = () => {
-            const tab = opts.view.getById(target.value.tabType, target.value.tabId)
-            return tab?.workerId === workerId
-              ? tab
-              : undefined
-          }
-          const tab = findTab()
-          return {
-            label: tab
-              ? `Open ${tabDisplayLabel(tab)}`
-              : 'Open Tab',
-            run: () => {
-              if (!isCurrent())
-                return
-              openOrLoad(isCurrent, () => {
-                const current = findTab()
-                if (current)
-                  opts.revealTab(current)
-                return current !== undefined
-              }, () => opts.loadArchivedWorkspaceOfTab?.(target.value.tabId))
-            },
-          }
-        }
         if (target?.case === 'workspaceId') {
           return {
             label: 'Open Workspace',
@@ -680,7 +654,31 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             },
           }
         }
-        return undefined
+        // An explicit destination wins. Otherwise the Worker identified the sending tab.
+        const address = target?.case === 'tab'
+          ? target.value
+          : source && { tabType: source.type, tabId: source.id }
+        if (!address)
+          return undefined
+        const { tabType, tabId } = address
+        const findTab = () => {
+          const tab = opts.view.getById(tabType, tabId)
+          return tab?.workerId === workerId ? tab : undefined
+        }
+        const tab = findTab()
+        return {
+          label: tab ? `Open ${tabDisplayLabel(tab)}` : 'Open Tab',
+          run: () => {
+            if (!isCurrent())
+              return
+            openOrLoad(isCurrent, () => {
+              const current = findTab()
+              if (current)
+                opts.revealTab(current)
+              return current !== undefined
+            }, () => opts.loadArchivedWorkspaceOfTab?.(tabId))
+          },
+        }
       }
       const dispatchControls = (agentId: string, requests: readonly AgentControlRequest[]) => {
         // A stream can stay open for other agents after this one moves.
@@ -1253,7 +1251,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             id: evt.id,
             title: evt.title,
             body: evt.body,
-            destination: notificationAction(evt.destination),
+            destination: notificationAction(evt.destination, source),
             sourceTabTitle: source === undefined
               ? undefined
               : tabDisplayLabel(source),

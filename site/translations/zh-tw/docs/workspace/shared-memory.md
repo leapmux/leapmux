@@ -3,7 +3,7 @@ title: "共享記憶與角色"
 description: "讓不同廠商的代理程式使用同一份記憶：儲存事實、審查代理程式的變更、為代理程式指定角色，並匯入您現有的筆記。"
 type: docs
 weight: 5
-source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
+source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 ---
 
 共享記憶包含事實與指示，LeapMux 中的所有代理程式都會讀取，不論來自哪家廠商。本頁說明如何啟用共享記憶、如何使用其中的條目，以及 LeapMux 將這些內容儲存在哪裡。
@@ -72,12 +72,12 @@ LeapMux 會將已刪除的條目與先前的版本保留 {{< duration account-st
 
 [需要您處理的分頁](/docs/workspace/attention/)中的每張卡片，都能讓您在不中斷代理程式的情況下進行處理：
 
-- **Review…** 會開啟對話方塊，顯示目前狀態、自版本 1 以來的累計變更，以及每個較早的版本與各自的 **Restore** 按鈕。
+- **Review…** 會開啟對話方塊，顯示目前狀態、自版本 1 以來的累計變更，以及每個較早的版本與各自的 **Restore** 按鈕。按一下 **Show Source** 可查看指示的 Markdown 原始碼。按一下 **Acknowledge** 可保留目前狀態並清除卡片。
 - **Restore**（若有兩個以上較早的版本，則顯示 **Restore…**）會將目標還原為較早的版本。還原 **Deleted Role** 會一併還原該角色與隨之刪除的所有條目（會略過您先前已還原或移至其他位置的條目）。
 - **Delete** 會移除新建的條目或角色。如果新角色已有條目或後續編輯，**Delete** 會先開啟審查對話方塊，避免在未察覺的情況下遺失內容。
 - **Snooze** 會將卡片隱藏 30 分鐘、2 小時或直到明天 9:00，而 **×**（Dismiss）則會清除卡片並保留目前狀態。只有您能清除或延後卡片、連結儲存庫或匯入筆記。
 
-{{< screenshot src="role-approval-dialog" alt="已變更的 Reviewer 角色審查對話方塊，顯示 Bypass 警告、目前的角色欄位、Changes since version 1、附有各版本 Restore 按鈕的 Earlier versions，以及 Dismiss。" caption="在 Review… 中檢視已變更的角色時，會顯示 Bypass 警告、累計差異與各版本的 Restore。" >}}
+{{< screenshot src="role-approval-dialog" alt="已變更的 Reviewer 角色審查對話方塊，顯示 Bypass 警告、目前的角色欄位、Changes since version 1、附有各版本 Restore 按鈕的 Earlier versions，以及 Acknowledge。" caption="在 Review… 中檢視已變更的角色時，會顯示 Bypass 警告、累計差異與各版本的 Restore。" >}}
 
 在命令列中，執行 `leapmux memory notices` 可列出使用中的審查卡片，執行 `leapmux memory notices <notice>` 可查看差異與較早的版本，執行 `leapmux memory revert <notice>` 或 `leapmux role restore <role>` 可還原較早的版本，執行 `leapmux role list --deleted` 可查看可還原的已刪除角色，執行 `leapmux memory dismiss <notice>` 或 `leapmux memory snooze <notice>` 則可清除或延後卡片。
 

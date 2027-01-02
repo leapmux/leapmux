@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
+source_blob: ce82ced4e3a4071415c7ea21701a39c1e627d92c
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -44,7 +44,7 @@ Ein Ordner mit zusammengehörigen [Artefakten](#artifact), zum Beispiel den Scre
 
 ### Automation (Automatisierung) {#automation}
 
-Eine wiederkehrende Aufgabe auf einem Ihrer Worker, die einen Coding-Agent nach einem Zeitplan oder bei einem fehlgeschlagenen Prüfbefehl startet. Jede Automatisierung hat ihren eigenen Workspace und führt eine Liste ihrer Ausführungen. Siehe [Automatisierungen](/docs/automations/).
+Eine wiederkehrende Aufgabe, die auf einem Ihrer Worker einen Agent startet oder einen Befehl im Terminal ausführt. Jede Automatisierung hat ihren eigenen Workspace und führt eine Liste ihrer Ausführungen. Siehe [Automatisierungen](/docs/automations/).
 
 ## B {#b}
 
@@ -116,7 +116,7 @@ Die Verschlüsselung von Ihrer App bis zu Ihrem Worker, sodass der Hub dazwische
 
 ### Event (Ereignis) {#event}
 
-Ein Zeitplan oder ein Prüfbefehl unter **Starts on**, der eine [Ausführung](#run) einer [Automatisierung](#automation) startet. Mehrere Ereignisse in einer Automatisierung wirken wie ein ODER. Siehe [Eine Automatisierung erstellen](/docs/automations/create-an-automation/).
+Ein Zeitplan, ein Prüfbefehl oder ein Webhook unter **Starts on**, der eine [Ausführung](#run) einer [Automatisierung](#automation) startet. Mehrere Ereignisse in einer Automatisierung wirken wie ein ODER. Siehe [Eine Automatisierung erstellen](/docs/automations/create-an-automation/).
 
 ## F {#f}
 
@@ -238,7 +238,7 @@ Eine von Ihnen definierte Aufgabe für Agents, zum Beispiel „Reviewer“, in I
 
 ### Run (Ausführung) {#run}
 
-Ein einzelner Durchlauf einer [Automatisierung](#automation), einschließlich ihres Haupt-Agent-Tabs, aller untergeordneten Tabs, die sie auf demselben Worker öffnet, sowie des temporären Worktrees oder Scratch-Ordners, den sie erstellt. Siehe [Ausführungen, Bereinigung und Änderungen durch Agents](/docs/automations/runs/).
+Ein einzelner Durchlauf einer [Automatisierung](#automation), einschließlich ihres Haupt-Tabs (Agent oder Terminal), aller untergeordneten Tabs, die sie auf demselben Worker öffnet, sowie des temporären Worktrees oder Scratch-Ordners, den sie erstellt. Siehe [Ausführungen, Bereinigung und Änderungen durch Agents](/docs/automations/runs/).
 
 ## S {#s}
 

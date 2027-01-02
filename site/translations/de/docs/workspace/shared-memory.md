@@ -3,7 +3,7 @@ title: "Gemeinsames Gedächtnis und Rollen"
 description: "Ein Gedächtnis für die Agents aller Anbieter: Fakten speichern, Änderungen von Agents prüfen, Rollen zuweisen und vorhandene Notizen importieren."
 type: docs
 weight: 5
-source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
+source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 ---
 
 Das gemeinsame Gedächtnis enthält Fakten und Anweisungen, die jeder Agent in LeapMux liest, unabhängig von seinem Anbieter. Diese Seite zeigt, wie Sie es aktivieren, wie Sie mit den Einträgen arbeiten und wo LeapMux die Einträge speichert.
@@ -72,12 +72,12 @@ Normale unbestätigte Einträge auf **Repository**- oder **Workspace**-Ebene erh
 
 Über jede Karte in [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/) können Sie handeln, ohne den Agent zu unterbrechen:
 
-- **Review…** öffnet einen Dialog mit dem aktuellen Zustand, den kumulativen Änderungen seit Version 1 und jeder früheren Version mit einer eigenen Schaltfläche **Restore**.
+- **Review…** öffnet einen Dialog mit dem aktuellen Zustand, den kumulativen Änderungen seit Version 1 und jeder früheren Version mit einer eigenen Schaltfläche **Restore**. Mit **Show Source** prüfen Sie den Markdown-Quelltext der Anweisungen. Klicken Sie auf **Acknowledge**, um den aktuellen Zustand beizubehalten und die Karte zu schließen.
 - **Restore** (oder **Restore…**, wenn mehr als eine frühere Version vorhanden ist) setzt das Ziel auf eine frühere Version zurück. Das Wiederherstellen einer **Deleted Role** stellt sowohl die Rolle als auch jeden mit ihr gelöschten Eintrag wieder her (Einträge, die Sie bereits wiederhergestellt oder verschoben haben, werden übersprungen).
 - **Delete** entfernt einen neu erstellten Eintrag oder eine neu erstellte Rolle. Bei einer neuen Rolle, die bereits Einträge oder weitere Bearbeitungen hat, öffnet **Delete** zuerst den Prüfdialog, damit nichts stillschweigend verloren geht.
 - **Snooze** blendet die Karte für 30 Minuten, 2 Stunden oder bis morgen um 9:00 Uhr aus, und **×** (Dismiss) entfernt die Karte und behält den aktuellen Zustand bei. Nur Sie können eine Karte schließen oder zurückstellen, Repositorys verknüpfen oder Notizen importieren.
 
-{{< screenshot src="role-approval-dialog" alt="Der Prüfdialog für eine geänderte Rolle Reviewer mit der Bypass-Warnung, den aktuellen Rollenfeldern, Changes since version 1, Earlier versions mit Schaltflächen Restore pro Version sowie Dismiss." caption="Bei einer geänderten Rolle zeigt Review… die Bypass-Warnung, kumulative Diffs und Restore pro Version an." >}}
+{{< screenshot src="role-approval-dialog" alt="Der Prüfdialog für eine geänderte Rolle Reviewer mit der Bypass-Warnung, den aktuellen Rollenfeldern, Changes since version 1, Earlier versions mit Schaltflächen Restore pro Version sowie Acknowledge." caption="Bei einer geänderten Rolle zeigt Review… die Bypass-Warnung, kumulative Diffs und Restore pro Version an." >}}
 
 Über die Befehlszeile listet `leapmux memory notices` aktive Prüfkarten auf, `leapmux memory notices <notice>` zeigt Diffs und frühere Versionen, `leapmux memory revert <notice>` oder `leapmux role restore <role>` stellt eine frühere Version wieder her, `leapmux role list --deleted` zeigt wiederherstellbare gelöschte Rollen, und `leapmux memory dismiss <notice>` oder `leapmux memory snooze <notice>` schließt eine Karte oder stellt sie zurück.
 

@@ -3,7 +3,7 @@ title: "Ausführungen, Bereinigung und Änderungen durch Agents"
 description: "Ausführungen von Automatisierungen: Zeitlimits, Benachrichtigungen, Bereinigung von Worktrees und Branches, Ordnervertrauen und Wiederherstellung."
 type: docs
 weight: 3
-source_blob: 5114b631c0fb71a6f5c1dac500af11d29770a9ae
+source_blob: 7208e256ec9093f13baa726f22a679fe36409935
 ---
 
 Jedes Mal, wenn eine Automatisierung startet, öffnet LeapMux eine Ausführung im Workspace der Automatisierung. Diese Seite erklärt, was zu einer Ausführung gehört, wie die Bereinigung mit ihren Dateien und Branches umgeht, wie Benachrichtigungen funktionieren und wie Sie Änderungen prüfen oder rückgängig machen, die ein Agent an einer Automatisierung vorgenommen hat.
@@ -20,17 +20,21 @@ Wenn der Workspace keine Tabs enthält, klicken Sie auf seinen Namen. Sie sehen 
 
 {{< screenshot src="automation-runs" alt="Dialog Automation Runs mit einer Liste der letzten Ausführungen samt Status, Laufzeit und Schaltflächen zum Öffnen, Stoppen, Anhalten oder sofortigen Starten" caption="Prüfen Sie die letzten Ausführungen, halten Sie die Automatisierung an, setzen Sie diese fort oder starten Sie sofort eine Ausführung." >}}
 
+Das Badge mit der Uhr zeigt an, wie lange der Start der Ausführung zurückliegt. Sie finden es am Haupt-Tab in der Seitenleiste und unter **Show Runs…**. Bewegen Sie den Mauszeiger über das Badge, um die genaue Startzeit zu sehen.
+
 Jede Zeile zeigt den Status der Ausführung, den Auslöser (einen Zeitplan, eine Prüfung, ein Webhook-Ereignis oder einen manuellen Start), die Laufzeit sowie alle Ordner und Branches, die die Bereinigung behalten hat. Sie können Ausführungen auch mit `leapmux automation runs <automation>` auflisten und prüfen sowie angenommene, abgelehnte, deduplizierte oder durch das Ratenlimit begrenzte Webhook-Ereignisse mit `leapmux automation webhook deliveries <automation>` prüfen.
 
 ## Was zu einer Ausführung gehört und wann sie endet {#what-belongs-to-a-run-and-when-it-ends}
 
-Zu einer Ausführung gehören ihr Haupt-Agent-Tab und jeder Agent- oder Terminal-Tab, den dieser auf demselben Worker öffnet – direkt oder über einen weiteren untergeordneten Tab. Ein Agent, den eine Ausführung auf einem anderen Rechner öffnet, läuft eigenständig und gehört nicht zur Ausführung.
+Eine Ausführung im Terminal öffnet einen Terminal-Tab. Exit-Code 0 bedeutet Erfolg, jeder andere Exit-Code bedeutet einen Fehler. Mit **Open** sehen Sie die Terminalausgabe, ohne den Befehl erneut auszuführen. Um den Befehl zu wiederholen, wählen Sie **Run Now**.
+
+Zu einer Ausführung mit einem Agent gehören ihr Haupt-Agent-Tab und jeder Agent- oder Terminal-Tab, den dieser auf demselben Worker öffnet – direkt oder über einen weiteren untergeordneten Tab. Ein Agent, den eine Ausführung auf einem anderen Rechner öffnet, läuft eigenständig und gehört nicht zur Ausführung.
 
 - **Zeitlimit:** **A run stops after** begrenzt, wie lange eine Ausführung arbeitet. Der Timer pausiert, während die Ausführung auf Ihre Antwort auf eine Genehmigungsanfrage oder eine Frage wartet. Wenn Sie die Warteschlange des Agents manuell anhalten, läuft der Timer weiter.
-- **Nach dem Ende einer Ausführung:** Eine beendete Ausführung hält das Programm ihres Agents 10 Minuten lang geöffnet, oder bis zum Zeitlimit, wenn dieses früher erreicht ist. Danach stoppt LeapMux das Programm. Sie können die Unterhaltung weiterhin lesen, und eine Nachricht von Ihnen startet das Programm in derselben Unterhaltung wieder.
+- **Nach dem Ende einer Ausführung:** Nach einer Ausführung mit einem Agent bleibt das Programm des Agents noch 10 Minuten geöffnet oder bis zum Zeitlimit, falls dieses früher erreicht ist. Danach stoppt LeapMux das Programm. Sie können die Unterhaltung weiterhin lesen, und eine Nachricht von Ihnen startet das Programm in derselben Unterhaltung wieder.
 - **Wecker innerhalb einer Ausführung:** Wenn ein Agent eine Folgeaktion über einen eigenen eingebauten Wecker oder ein Sleep im Hintergrund plant, läuft dieser Wecker im Prozess des Agents und geht verloren, sobald LeapMux das Programm stoppt. Verwenden Sie stattdessen `leapmux agent send <agent> "<message>" --at <time>`: LeapMux speichert geplante Nachrichten in der Warteschlange und wertet eine ausstehende geplante Nachricht als aktive Arbeit der Ausführung.
 - **Eine Ausführung übernehmen:** Wenn Sie dem Agent einer Ausführung eine Nachricht senden, beendet LeapMux das Zeitlimit der Ausführung, hält das Agent-Programm der Ausführung auch nach ihrem Ende geöffnet und schließt diese Ausführung von der automatischen Bereinigung aus. Nach dem Ende einer Ausführung hat **Failover to Another Agent…** im Menü ihres Tabs dieselbe Wirkung, und die Ausführung wird mit dem neuen Agent fortgesetzt. Solange diese Ausführung arbeitet, gelten die [Regeln für sich überschneidende Ausführungen](#overlapping-runs) unten.
-- **Einen geschlossenen Tab wieder öffnen:** Wenn Sie den Tab einer Ausführung schließen, endet die Ausführung. Wenn Sie [den Tab wieder öffnen](/docs/workspace/tabs/#reopen-a-closed-tab), gehört er wieder zu derselben Ausführung, und das Programm seines Agents startet erst, wenn Sie eine Nachricht senden. Nach dem Ende einer Ausführung gilt dasselbe für jeden Agent-Tab, den die Ausführung geöffnet hat, solange der eigene Tab der Ausführung geöffnet ist.
+- **Einen geschlossenen Tab wieder öffnen:** Wenn Sie den Haupt-Tab einer Ausführung mit einem Agent schließen, endet die Ausführung. Wenn Sie [den Tab wieder öffnen](/docs/workspace/tabs/#reopen-a-closed-tab), gehört er wieder zu derselben Ausführung, und das Programm seines Agents startet erst, wenn Sie eine Nachricht senden. Nach dem Ende einer Ausführung gilt dasselbe für jeden Agent-Tab, den die Ausführung geöffnet hat, solange der eigene Tab der Ausführung geöffnet ist.
 - **Nachrichten von einem anderen Agent:** Eine Nachricht, die ein anderer Agent an eine beendete Ausführung sendet, wartet in der Warteschlange, bis Sie die Ausführung selbst fortsetzen, denn nur Sie können eine beendete Ausführung fortsetzen.
 - **Einen Tab anheften:** Wenn Sie für den Tab einer Ausführung **Pin Tab** wählen, bleibt diese Ausführung von der automatischen Bereinigung ausgeschlossen.
 
@@ -43,7 +47,7 @@ Was geschieht, während bereits eine Ausführung arbeitet, hängt davon ab, was 
 | Prüfung | Wartet, bis die Ausführung endet, und wartet dann 30 Minuten | Wartet und läuft dann sofort nach dem Ende der Ausführung | Läuft im eigenen Intervall weiter |
 | Zeitplan | Trägt **Skipped** ein und geht zum nächsten geplanten Zeitpunkt über | Trägt **Skipped** ein und geht zum nächsten geplanten Zeitpunkt über | Startet parallel eine eigene Ausführung |
 | **Run Now** | Lehnt den Start einer zweiten manuellen Ausführung ab | Lehnt den Start ab | Startet parallel eine manuelle Ausführung |
-| **Run Now with Text…** | Stellt Ihren Text in die Warteschlange der laufenden manuellen Ausführung ein | Lehnt den Start ab | Startet parallel eine manuelle Ausführung |
+| **Run Now with Text…** (nur mit Agent) | Stellt Ihren Text in die Warteschlange der laufenden manuellen Ausführung ein | Lehnt den Start ab | Startet parallel eine manuelle Ausführung |
 
 - **Gemeinsame Ordner:** Ausführungen teilen sich in jedem Modus außer **Create New Worktree** und **Scratch** einen Ordner – dazu gehören **Use Current State**, **Create New Branch**, **Switch to Branch**, **Use Existing Worktree** und jeder Ordner ohne Git. In einem gemeinsamen Ordner arbeitet immer nur eine Ausführung gleichzeitig.
 - **Beendete Ausführungen mit geöffnetem Agent-Programm:** Sobald eine Ausführung beendet ist, blockiert sie keine neuen Ausführungen mehr, auch wenn ihr Agent-Programm noch geöffnet ist. Bevor die nächste Ausführung desselben Ereignisses oder derselben manuellen Ausführung – oder in einem gemeinsamen Ordner eine beliebige Ausführung – startet, stoppt LeapMux dieses geöffnete Programm zuerst.
@@ -85,7 +89,8 @@ Ein Agent in einem Tab kann jede Automatisierung auf Ihren Workern sofort erstel
 - Jede Änderung durch einen Agent erscheint in **Tabs That Need You** als **New Automation**, **Changed Automation** oder **Deleted Automation**.
 - Klicken Sie auf **Review…** (oder auf **Restore…**, wenn eine gelöschte Automatisierung mehrere Versionen hatte), um jedes geänderte Feld zu sehen – einschließlich **Changes since version 1** und **Load Earlier Versions**, wenn ein Agent eine Automatisierung mehrfach bearbeitet hat.
 - Klicken Sie auf **Restore** – oder führen Sie `leapmux automation restore <automation>` aus –, um eine frühere Version oder eine gelöschte Automatisierung wiederherzustellen.
-- Klicken Sie auf **Dismiss**, um den aktuellen Zustand zu übernehmen. Damit schließen Sie den Hinweis und löschen die gespeicherten früheren Versionen dieser Änderung.
+- Klicken Sie auf **Show Source**, um den Markdown-Quelltext einer Anweisung zu prüfen.
+- **Acknowledge** schließt den Hinweis und löscht die früheren Versionen der Änderung. Klicken Sie darauf, um den aktuellen Zustand beizubehalten.
 
 ## Verwandte Seiten {#related}
 

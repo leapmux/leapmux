@@ -1,14 +1,14 @@
 ---
 title: "Automatizaciones"
-description: "Ejecute agentes de programación según un horario o cuando falle una comprobación, supervise las ejecuciones y restaure cambios hechos por agentes."
+description: "Ejecute agentes o comandos de terminal según un horario o si falla una comprobación. Revise las ejecuciones y la limpieza y restaure cambios de agentes."
 type: docs
 weight: 5
 sidebar:
   open: false
-source_blob: 1a64e3ed07fac77d0e323fe0aad91444465b26e0
+source_blob: 0a06b7f5217adb1f038ae307f4c934bcc0e262c1
 ---
 
-Una automatización (**Automation**) inicia un agente de programación en una de sus máquinas según una programación horaria o cuando falla un comando de comprobación. Cada automatización tiene su propio espacio de trabajo en la barra lateral izquierda y mantiene una lista de sus ejecuciones.
+Una automatización (**Automation**) inicia un agente o ejecuta un comando de terminal en una de sus máquinas. Un horario, una comprobación o un webhook pueden iniciar una ejecución. Cada automatización tiene su propio espacio de trabajo en la barra lateral izquierda y mantiene una lista de sus ejecuciones.
 
 {{< cards >}}
   {{< card link="/docs/automations/create-an-automation/" title="Crear una automatización" icon="clock" subtitle="Elija la máquina, la carpeta, la programación o comprobación, la condición y las opciones de notificación." >}}

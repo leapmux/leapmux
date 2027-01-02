@@ -21,8 +21,8 @@ shows a message with the title and the body for a short time. While a window is
 hidden, it also shows a desktop notification, when "Desktop notifications" is
 on in Preferences.
 
-The Worker identifies the sending tab when the command runs inside one.
-Use --tab or --workspace to attach a destination the user can open.
+The notification opens the sending tab when the window knows that tab.
+Use --tab or --workspace to choose a different destination.
 
 With --tab, the notification goes through the destination's Worker. For
 other notifications, the command uses the sending tab's Worker. Outside a

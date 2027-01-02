@@ -3,7 +3,7 @@ title: "Prüfungen und Bedingungen"
 description: "Prüfbefehle und Bedingungen mit Only if für Automatisierungen: Exit-Codes, Shells, YAML-Formatierung, Ausgabelimits und getestete Beispiele."
 type: docs
 weight: 2
-source_blob: 7b502a613c304331479d25571873834a08002245
+source_blob: f202c11261e7d630c5836cd69a98e6ee756fa0bd
 ---
 
 Eine **Prüfung** fragt ein System in einem festen Intervall ab und startet eine Ausführung, wenn sie ein Problem findet. Eine **Only if**-Bedingung läuft vor jeder geplanten oder durch eine Prüfung ausgelösten Ausführung und entscheidet, ob die Ausführung starten darf. Diese Seite erklärt Exit-Codes, Shells, Grenzen und getestete Befehle.
@@ -48,7 +48,7 @@ Ein Literal-Block erhält Anführungszeichen, Doppelpunkte, `#`-Zeichen und Zeil
 
 ### Was der Agent von einer Prüfung erhält {#what-the-agent-receives-from-a-check}
 
-Wenn eine Prüfung eine Ausführung startet, übergibt LeapMux die kombinierte Standardausgabe und Fehlerausgabe der Prüfung als Daten gekennzeichnet an den Agent.
+Wenn eine Prüfung eine Ausführung mit einem Agent startet, fasst LeapMux die Standardausgabe und die Fehlerausgabe der Prüfung zusammen. LeapMux kennzeichnet diese Ausgabe als Daten und übergibt sie dem Agent. Bei einer Ausführung im Terminal erhält die Shell keine Ausgabe der Prüfung.
 
 - LeapMux schneidet die Ausgabe nach 4.096 Bytes (4 KB) ab, damit ein gesprächiger Befehl den Kontext nicht füllt.
 - Geben Sie nur die Fakten aus, die der Agent benötigt, zum Beispiel einen Statuscode, einen Einhängepunkt oder eine URL der Ausführung.

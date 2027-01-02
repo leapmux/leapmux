@@ -3,17 +3,17 @@ title: "Crear una automatización"
 description: "Cree una automatización en LeapMux: defina horarios o comprobaciones, añada retrasos aleatorios o condiciones, elija notificaciones y ejecútela con la CLI."
 type: docs
 weight: 1
-source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
+source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 ---
 
-Una automatización inicia un agente de programación en una de sus máquinas según una programación horaria, cuando falla un comando de comprobación o cuando usted la inicia manualmente. Esta página explica cómo crear una y cómo funcionan sus opciones.
+Cree una automatización para iniciar un agente o ejecutar un comando de terminal según un horario, tras una comprobación o mediante un webhook. También puede iniciar una ejecución manualmente.
 
 ## Antes de empezar {#before-you-begin}
 
 Necesita lo siguiente:
 
-- Una máquina (Worker) conectada con el programa del agente instalado y con la sesión iniciada.
-- Una carpeta para el agente, o **Scratch** para crear una carpeta vacía nueva en cada ejecución.
+- Una máquina (Worker) conectada. Para las ejecuciones de agente, instale el programa del agente e inicie sesión.
+- Una carpeta de trabajo, o **Scratch** para crear una carpeta vacía nueva en cada ejecución.
 
 ## Crear una en la aplicación {#create-one-in-the-app}
 
@@ -23,17 +23,19 @@ Necesita lo siguiente:
    - **Time:** una programación horaria como `weekdays 09:00` o `0 */6 * * *`, una zona horaria, un retraso en **Start** y qué hacer si la máquina estuvo apagada (**Missed**).
    - **Check:** un comando y con qué frecuencia ejecutarlo. Consulte [Comprobaciones y condiciones](/docs/automations/checks/).
    - **Webhook:** un endpoint HTTPS que inicia una ejecución cuando un sistema externo notifica a LeapMux. Consulte [Iniciar desde un webhook](#start-from-a-webhook).
-4. Debajo de **Each run starts**, elija la máquina, la carpeta, el modo de Git, el rol, el agente y los permisos.
+4. En **Each run starts**, seleccione **Agent** o **Terminal**. Seleccione la máquina, la carpeta y el modo de Git.
    - Para **Create New Worktree** y **Create New Branch**, escriba un prefijo en **Branch prefix**. Cada ejecución crea una rama única que comienza por ese prefijo de la rama.
-   - Una automatización nueva empieza con sus [valores predeterminados de inicio](/docs/agents/permissions/#launch-defaults) para nuevas automatizaciones (agente, modelo, nivel de esfuerzo y permisos). Puede cambiarlos en el formulario.
+   - Una ejecución de agente empieza con sus [valores predeterminados de inicio](/docs/agents/permissions/#launch-defaults) para nuevas automatizaciones (agente, modelo, nivel de esfuerzo y permisos). Puede cambiarlos en el formulario.
    - Un rol puede proceder de su cuenta o de `.leapmux/conf/roles.yaml` en el repositorio. Cada ejecución lee `.leapmux/conf/roles.yaml` desde la carpeta de trabajo de la automatización, no desde el worktree nuevo que crea.
-5. Escriba la tarea en el cuadro de instrucciones. Un comando de barra al principio de la instrucción no se ejecuta como comando.
+5. Especifique la tarea.
+   - Para **Agent**, seleccione un rol, un agente y los permisos. Escriba las instrucciones en Markdown. Un comando de barra al principio de la instrucción no se ejecuta como comando.
+   - Para **Terminal**, seleccione el shell y escriba el comando. El Worker ejecuta el comando directamente con la cuenta de usted. El shell recibe el comando guardado sin la salida de la comprobación ni el texto del webhook.
 6. Haga clic en **Change…** junto a **Run Options** para configurar una condición, un límite de tiempo o las notificaciones.
 7. Haga clic en **Create Automation**.
 
 {{< screenshot src="automation-form" alt="El cuadro de diálogo de automatización con Name y los eventos de Starts on arriba, y Each run starts con la máquina, la carpeta, Scratch, el modo de Git, Branch prefix, Base branch y la instrucción abajo" caption="El formulario de automatización: Name y los eventos de Starts on arriba, y Each run starts abajo." >}}
 
-Para editar una automatización más adelante, abra el menú **`⋯`** de su espacio de trabajo en la barra lateral y seleccione **Edit…**. Para iniciar una ejecución de inmediato sin esperar a un evento, seleccione **Run Now** o **Run Now with Text…** en el mismo menú.
+Para editar una automatización más adelante, abra el menú **`⋯`** de su espacio de trabajo en la barra lateral y seleccione **Edit…**. Para iniciar una ejecución de inmediato sin esperar a un evento, seleccione **Run Now** en el mismo menú. En una ejecución de agente, **Run Now with Text…** añade un mensaje.
 
 ## Combinar programaciones, comprobaciones y condiciones {#combine-schedules-checks-and-conditions}
 
@@ -86,13 +88,26 @@ En ambos modos, las preguntas, las solicitudes de aprobación, los errores y las
 
 ## Crear y probar desde la línea de comandos {#create-and-test-from-the-command-line}
 
-Escriba una automatización en un archivo YAML, pruebe sus comandos de comprobación sin crear ninguna ejecución y guárdela en el Worker:
+Para una ejecución en terminal, use una sección `terminal` en lugar de `agent` e `instruction`. Este ejemplo ejecuta `git status` de lunes a viernes. Sustituya `/src/api` por la carpeta de su repositorio.
+
+```yaml
+name: Repository status
+events:
+  - time: weekdays 09:00
+terminal:
+  working_dir: /src/api
+  command: |
+    git status --short
+```
+
+Guarde el ejemplo como `ci-watch.yaml`. Cree la automatización e inicie una ejecución.
 
 ```sh
-leapmux automation test --file ci-watch.yaml
 leapmux automation create ci-watch.yaml
-leapmux automation run "Watch CI on main"
+leapmux automation run "Repository status"
 ```
+
+Si su archivo incluye comprobaciones o una condición **Only if**, use `leapmux automation test --file ci-watch.yaml` para probarlas sin iniciar una ejecución.
 
 Use `leapmux automation apply ci-watch.yaml` para actualizar una automatización existente desde el mismo archivo, o `leapmux automation export <automation>` para escribir una automatización existente en YAML. Un agente con la [skill `leapmux-automations`](/docs/cli/agent-skills/) también puede escribir, probar y guardar automatizaciones por usted.
 

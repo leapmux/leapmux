@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
+source_blob: ce82ced4e3a4071415c7ea21701a39c1e627d92c
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -44,7 +44,7 @@ Hub 上描述一个[应用](#app)的条目，包括应用的名称、可以返�
 
 ### Automation（自动化） {#automation}
 
-在您的某台 Worker 上定期执行的任务，按计划或在检查命令失败时启动编程智能体。每个自动化都有自己的工作空间，并保存其运行列表。请参阅[自动化](/docs/automations/)。
+一项周期性任务，在您的某个 Worker 上启动智能体或执行终端命令。每个自动化都有自己的工作空间，并保存其运行列表。请参阅[自动化](/docs/automations/)。
 
 ## B {#b}
 
@@ -116,7 +116,7 @@ LeapMux 的一种运行方式：Hub 在一台电脑上运行，Worker 在其他�
 
 ### Event（事件） {#event}
 
-**Starts on** 下方的定时计划或检查命令，用于启动[自动化](#automation)的一次[运行](#run)。同一个自动化上的多个事件按“或”（OR）关系生效。请参阅[创建自动化](/docs/automations/create-an-automation/)。
+**Starts on** 下方的定时计划、检查命令或 webhook，用于启动[自动化](#automation)的一次[运行](#run)。同一个自动化上的多个事件按“或”（OR）关系生效。请参阅[创建自动化](/docs/automations/create-an-automation/)。
 
 ## F {#f}
 
@@ -238,7 +238,7 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ### Run（运行） {#run}
 
-[自动化](#automation)的一次执行，包括其主智能体标签页、它在同一 Worker 上打开的所有子标签页，以及它创建的临时 worktree 或 Scratch 文件夹。请参阅[运行、清理与智能体的更改](/docs/automations/runs/)。
+[自动化](#automation)的一次执行，包括主标签页（智能体或终端）、它在同一 Worker 上打开的所有子标签页，以及它创建的临时 worktree 或 Scratch 文件夹。请参阅[运行、清理与智能体的更改](/docs/automations/runs/)。
 
 ## S {#s}
 

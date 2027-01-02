@@ -54,9 +54,10 @@ test.describe('control CLI notify', () => {
     await expect(toast.locator('.toast-body')).toHaveText('All 42 tests passed')
     // The CLI ran outside every tab, so the notification names none.
     await expect(toast.locator('.toast-source')).toHaveCount(0)
+    await expect(toast.locator('[data-toast-action]')).toHaveCount(0)
   })
 
-  test('names the tab whose process sent the notification', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  test('opens the sending terminal from a notification without an explicit destination', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const opened = await runCLI(cli, [
       'terminal',
@@ -80,7 +81,13 @@ test.describe('control CLI notify', () => {
     await typeInTerminal(page, '"$LEAPMUX_CONTROL_CLI" notify "Tests passed in the terminal"')
 
     await expectToastRecorded(page, 'Tests passed in the terminal')
-    await expect(notificationToast(page, 'Tests passed in the terminal').locator('.toast-source')).toHaveText('From Notifier')
+    const toast = notificationToast(page, 'Tests passed in the terminal')
+    await expect(toast.locator('.toast-source')).toHaveText('From Notifier')
+    await tabById(page, authenticatedWorkspace.agentId).click()
+    await expect(terminalTab).toHaveAttribute('aria-selected', 'false')
+    await toast.getByRole('button', { name: 'Open Notifier' }).click()
+    await expect(terminalTab).toHaveAttribute('aria-selected', 'true')
+    await expect(toast).toHaveCount(0)
   })
 
   test('opens an addressed tab and clears a notification by ID', async ({ page, authenticatedWorkspace, leapmuxServer }) => {

@@ -3,17 +3,17 @@ title: "建立自動化"
 description: "在 LeapMux 中建立自動化：設定排程或檢查、新增隨機延遲或 Only if 條件、選擇 Quiet 或 Tell Me，並從命令列執行。"
 type: docs
 weight: 1
-source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
+source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 ---
 
-自動化會依排程、在檢查命令失敗時，或由您手動啟動時，在您的其中一台機器上啟動程式開發代理程式。本頁說明如何建立自動化，以及各項選項的運作方式。
+建立自動化後，可以依排程、在檢查後或透過 webhook 啟動代理程式或執行終端機命令。您也可以手動啟動一次執行。
 
 ## 開始之前 {#before-you-begin}
 
 您需要：
 
-- 一台在線上的機器（Worker），且已安裝並登入代理程式的程式。
-- 供代理程式使用的資料夾，或選取 **Scratch** 讓每次執行都使用全新的空白資料夾。
+- 一台在線上的機器（Worker）。若要執行代理程式，請先安裝代理程式並登入。
+- 一個工作資料夾。也可以選取 **Scratch**，讓每次執行都使用全新的空白資料夾。
 
 ## 在應用程式中建立自動化 {#create-one-in-the-app}
 
@@ -23,17 +23,19 @@ source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
    - **Time：**\ 排程（例如 `weekdays 09:00` 或 `0 */6 * * *`）、時區、**Start** 延遲時間，以及機器關機時的處理方式（**Missed**）。
    - **Check：**\ 檢查命令與執行頻率。請參閱[檢查與條件](/docs/automations/checks/)。
    - **Webhook：**\ 一個 HTTPS 端點，會在外部系統通知 LeapMux 時啟動執行。請參閱[透過 webhook 啟動](#start-from-a-webhook)。
-4. 在 **Each run starts** 下方選擇機器、資料夾、Git 模式、角色、代理程式與權限。
+4. 在 **Each run starts** 下方選取 **Agent** 或 **Terminal**。選取機器、資料夾與 Git 模式。
    - 若使用 **Create New Worktree** 或 **Create New Branch**，請輸入 **Branch prefix**。每次執行都會建立以此分支前綴開頭的唯一分支。
-   - 新的自動化會以您為新自動化設定的[啟動預設值](/docs/agents/permissions/#launch-defaults)（代理程式、模型、推理強度與權限）啟動。您可以在表單中變更這些設定。
+   - 執行代理程式時，會套用您為新自動化設定的[啟動預設值](/docs/agents/permissions/#launch-defaults)（代理程式、模型、推理強度與權限）。您可以在表單中變更這些設定。
    - 角色可來自您的帳號，或來自儲存庫中的 `.leapmux/conf/roles.yaml`。每次執行都會從該自動化的工作資料夾讀取 `.leapmux/conf/roles.yaml`，而不是從所建立的新 worktree 讀取。
-5. 在指示方塊中撰寫任務內容。位於指示開頭的斜線命令不會當作命令執行。
+5. 指定工作內容。
+   - 若選取 **Agent**，請選取角色、代理程式與權限。使用 Markdown 撰寫指示。指示開頭的斜線命令不會當作命令執行。
+   - 若選取 **Terminal**，請選取 shell 並輸入命令。Worker 會使用您的帳號直接執行該命令。shell 收到的是已儲存的命令，不含檢查輸出或 webhook 文字。
 6. 按一下 **Run Options** 旁的 **Change…**\ 來設定條件、時間限制或通知。
 7. 按一下 **Create Automation**。
 
 {{< screenshot src="automation-form" alt="自動化對話方塊，上方包含 Name 與 Starts on 事件，下方包含含有機器、資料夾、Scratch、Git 模式、Branch prefix、Base branch 與指示的 Each run starts" caption="自動化表單：上方為 Name 與 Starts on 事件，下方為 Each run starts。" >}}
 
-若要稍後編輯自動化，請開啟側邊欄中該自動化工作空間的 **`⋯`** 選單，然後選擇 **Edit…**。若要不等待事件就立即啟動一次執行，請在同一個選單中選擇 **Run Now** 或 **Run Now with Text…**。
+若要稍後編輯自動化，請開啟側邊欄中該自動化工作空間的 **`⋯`** 選單，然後選取 **Edit…**。若要不等待事件就立即啟動一次執行，請在同一個選單中選取 **Run Now**。若要執行代理程式，可以選取 **Run Now with Text…** 新增一則訊息。
 
 ## 組合排程、檢查與條件 {#combine-schedules-checks-and-conditions}
 
@@ -86,13 +88,26 @@ source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
 
 ## 從命令列建立並測試 {#create-and-test-from-the-command-line}
 
-將自動化撰寫為 YAML 檔案，在不建立執行的情況下測試其檢查命令，然後儲存到 Worker 上：
+若要在終端機中執行命令，請用 `terminal` 區段取代 `agent` 與 `instruction`。以下範例會在每週一到週五執行 `git status`。將 `/src/api` 換成您的儲存庫資料夾。
+
+```yaml
+name: Repository status
+events:
+  - time: weekdays 09:00
+terminal:
+  working_dir: /src/api
+  command: |
+    git status --short
+```
+
+將範例儲存為 `ci-watch.yaml`。建立自動化並啟動一次執行。
 
 ```sh
-leapmux automation test --file ci-watch.yaml
 leapmux automation create ci-watch.yaml
-leapmux automation run "Watch CI on main"
+leapmux automation run "Repository status"
 ```
+
+如果檔案中有檢查或 **Only if** 條件，可以使用 `leapmux automation test --file ci-watch.yaml` 測試這些檢查或條件，無須啟動執行。
 
 使用 `leapmux automation apply ci-watch.yaml` 可從同一個檔案更新現有的自動化，或使用 `leapmux automation export <automation>` 將現有的自動化寫入 YAML。具備 [`leapmux-automations` 技能](/docs/cli/agent-skills/)的代理程式也可以為您撰寫、測試並儲存自動化。
 

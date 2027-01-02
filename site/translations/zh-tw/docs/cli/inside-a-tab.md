@@ -3,7 +3,7 @@ title: "分頁內的命令"
 description: "LeapMux 的分頁為代理程式或指令碼提供的內容：leapmux 命令、登入資訊，以及存放暫存檔案的資料夾。同時說明分頁無法執行的操作。"
 type: docs
 weight: 5
-source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
+source_blob: 7bea4ba49a2ef9b5cec2aeef4dbc30c0a80d141b
 ---
 
 在 LeapMux 分頁中執行的代理程式或指令碼，不需要任何設定就能使用 `leapmux` 命令。本頁說明分頁為命令提供的內容、分頁會拒絕的操作，以及指令碼如何向您回報工作狀況。
@@ -111,6 +111,8 @@ leapmux tab status clear self --key tests
 ```sh
 npm test; leapmux notify "Tests are done" --body "Exit code $?"
 ```
+
+如果 LeapMux 能辨識出傳送通知的代理程式分頁或終端機分頁，按一下通知上的按鈕即可開啟該分頁。若要開啟其他分頁或工作空間，請使用 `--tab <tab>` 或 `--workspace <workspace>`。
 
 使用 `leapmux tab reveal <tab>`，即可在每個開啟的視窗中切換至該分頁。
 

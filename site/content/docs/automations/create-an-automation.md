@@ -99,13 +99,14 @@ terminal:
     git status --short
 ```
 
-Save your Automation as `ci-watch.yaml`. The test command runs the checks and the condition only. Use **Run Now** or the last command below to run the task.
+Save the example as `ci-watch.yaml`. Create the Automation and start a run.
 
 ```sh
-leapmux automation test --file ci-watch.yaml
 leapmux automation create ci-watch.yaml
 leapmux automation run "Repository status"
 ```
+
+If your file includes checks or an **Only if** condition, use `leapmux automation test --file ci-watch.yaml` to test them without starting a run.
 
 Use `leapmux automation apply ci-watch.yaml` to update an existing Automation from the same file, or `leapmux automation export <automation>` to write an existing Automation to YAML. An agent with the [`leapmux-automations` skill](/docs/cli/agent-skills/) can also write, test, and save Automations for you.
 

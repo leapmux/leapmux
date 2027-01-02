@@ -3,17 +3,17 @@ title: "オートメーションを作成する"
 description: "LeapMuxでオートメーションを作成します。スケジュールやチェック、ランダムな遅延、Only if条件、QuietとTell Meの設定、CLIからの実行方法を説明します。"
 type: docs
 weight: 1
-source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
+source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 ---
 
-オートメーションは、スケジュールに従って、チェックコマンドが失敗したとき、または自分で手動実行したときに、いずれかのマシンでコーディングエージェントを起動します。このページでは、オートメーションの作成手順と各オプションの仕組みを説明します。
+オートメーションを作成すると、スケジュール、チェックの結果、Webhookに応じて、エージェントを起動したり、ターミナルでコマンドを実行したりできます。手動でも実行できます。
 
 ## 始める前に {#before-you-begin}
 
 次のものが必要です。
 
-- エージェントのプログラムがインストールされ、サインイン済みのオンラインのマシン（Worker）
-- エージェント用のフォルダー、または実行ごとに空の新しいフォルダーを作る**Scratch**
+- オンラインのマシン（Worker）。エージェントを使う場合は、エージェントのプログラムをインストールしてサインインしてください。
+- 作業フォルダー、または実行ごとに空の新しいフォルダーを作る**Scratch**
 
 ## アプリで作成する {#create-one-in-the-app}
 
@@ -23,17 +23,19 @@ source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
    - **Time:** `weekdays 09:00`や`0 */6 * * *`などのスケジュール、タイムゾーン、**Start**の遅延、マシンがオフだった場合の動作（**Missed**）を設定します。
    - **Check:** コマンドと実行間隔を設定します。詳しくは、「[チェックと条件](/docs/automations/checks/)」を参照してください。
    - **Webhook:** 外部システムがLeapMuxに通知したときに実行を開始するHTTPSエンドポイントです。詳しくは、「[Webhookから起動する](#start-from-a-webhook)」を参照してください。
-4. **Each run starts**の下で、マシン、フォルダー、Gitモード、ロール、エージェント、権限を選択します。
+4. **Each run starts**で**Agent**または**Terminal**を選択します。マシン、フォルダー、Gitモードを選択します。
    - **Create New Worktree**と**Create New Branch**では、**Branch prefix**（ブランチの接頭辞）を入力します。実行ごとに、この接頭辞で始まる一意のブランチが作成されます。
-   - 新しいオートメーションは、新しいオートメーション用の[起動時のデフォルト](/docs/agents/permissions/#launch-defaults)（エージェント、モデル、推論強度、権限）が初期値として選択されます。フォーム内で変更できます。
+   - エージェントを起動する場合は、新しいオートメーション用の[起動時のデフォルト](/docs/agents/permissions/#launch-defaults)（エージェント、モデル、推論強度、権限）が適用されます。フォーム内で変更できます。
    - ロールは、自分のアカウント、またはリポジトリの`.leapmux/conf/roles.yaml`から選べます。各実行では、新しく作成されるworktreeではなく、オートメーションの作業フォルダーから`.leapmux/conf/roles.yaml`を読み取ります。
-5. 指示欄にタスクを入力します。指示の先頭にスラッシュコマンドを書いても、コマンドとしては実行されません。
+5. タスクを指定します。
+   - **Agent**の場合は、ロール、エージェント、権限を選択します。指示はMarkdownで記述します。指示の先頭にスラッシュコマンドを書いても、コマンドとしては実行されません。
+   - **Terminal**の場合は、シェルを選んでコマンドを入力します。Workerはユーザーのアカウントでコマンドを直接実行します。シェルには保存したコマンドだけが渡され、チェックの出力やWebhookのテキストは渡されません。
 6. **Run Options**の横にある**Change…**\ をクリックし、条件、制限時間、通知を設定します。
 7. **Create Automation**をクリックします。
 
 {{< screenshot src="automation-form" alt="オートメーションダイアログ。上部にNameとStarts onのイベント、下部にマシン、フォルダー、Scratch、Gitモード、Branch prefix、Base branch、指示を含むEach run startsが表示された画面" caption="オートメーションのフォームです。上部にNameとStarts onのイベント、下部にEach run startsがあります。" >}}
 
-オートメーションを後から編集するには、サイドバーにあるそのワークスペースの\ **`⋯`**\ メニューを開き、**Edit…**\ を選択してください。イベントを待たずに今すぐ実行を始めるには、同じメニューで**Run Now**または**Run Now with Text…**\ を選択してください。
+オートメーションを後から編集するには、サイドバーにあるそのワークスペースの\ **`⋯`**\ メニューを開き、**Edit…**\ を選択してください。イベントを待たずに今すぐ実行を始めるには、同じメニューで**Run Now**を選択してください。エージェントにメッセージを追加するには、**Run Now with Text…**\ を選択してください。
 
 ## スケジュール、チェック、条件を組み合わせる {#combine-schedules-checks-and-conditions}
 
@@ -86,13 +88,26 @@ Webhookイベントは、外部のスクリプト、CIジョブ、またはサ�
 
 ## コマンドラインから作成してテストする {#create-and-test-from-the-command-line}
 
-オートメーションをYAMLファイルとして記述し、実行を作成せずにチェックコマンドをテストしてからWorkerに保存できます。
+ターミナルでコマンドを実行するには、`agent`と`instruction`の代わりに`terminal`セクションを使います。この例では平日に毎日`git status`を実行します。`/src/api`をリポジトリのフォルダーに置き換えてください。
+
+```yaml
+name: Repository status
+events:
+  - time: weekdays 09:00
+terminal:
+  working_dir: /src/api
+  command: |
+    git status --short
+```
+
+この例を`ci-watch.yaml`として保存します。オートメーションを作成して実行します。
 
 ```sh
-leapmux automation test --file ci-watch.yaml
 leapmux automation create ci-watch.yaml
-leapmux automation run "Watch CI on main"
+leapmux automation run "Repository status"
 ```
+
+ファイルにチェックや**Only if**の条件がある場合は、`leapmux automation test --file ci-watch.yaml`でオートメーションを実行せずにチェックや条件をテストできます。
 
 既存のオートメーションを同じファイルから更新するには`leapmux automation apply ci-watch.yaml`を、既存のオートメーションをYAMLに書き出すには`leapmux automation export <automation>`を使用してください。[`leapmux-automations`スキル](/docs/cli/agent-skills/)を使えるエージェントに、オートメーションの作成、テスト、保存を任せることもできます。
 

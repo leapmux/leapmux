@@ -43,7 +43,7 @@ A folder of related [artifacts](#artifact), such as the screenshots and the repo
 
 ### Automation
 
-A recurring task on one of your Workers that starts a coding agent on a schedule or when a check command fails. Each Automation has its own workspace and keeps a list of its runs. See [Automations](/docs/automations/).
+A recurring task that starts an agent or runs a terminal command on one of your Workers. Each Automation has its own workspace and keeps a list of its runs. See [Automations](/docs/automations/).
 
 ## B
 
@@ -115,7 +115,7 @@ Encryption from your app to your Worker, so that the Hub between them cannot rea
 
 ### Event
 
-A schedule or a check command under **Starts on** that starts a [run](#run) of an [Automation](#automation). Several events on one Automation act as OR. See [Create an Automation](/docs/automations/create-an-automation/).
+A schedule, check command, or webhook under **Starts on** that starts a [run](#run) of an [Automation](#automation). Several events on one Automation act as OR. See [Create an Automation](/docs/automations/create-an-automation/).
 
 ## F
 
@@ -237,7 +237,7 @@ A job that you define for agents, such as "Reviewer", in your account or in `.le
 
 ### Run
 
-One execution of an [Automation](#automation), including its main agent tab, any child tabs it opens on the same Worker, and the temporary worktree or scratch folder it creates. See [Runs, Cleanup, and Changes by Agents](/docs/automations/runs/).
+One execution of an [Automation](#automation), including its main agent or terminal tab, any child tabs it opens on the same Worker, and the temporary worktree or scratch folder it creates. See [Runs, Cleanup, and Changes by Agents](/docs/automations/runs/).
 
 ## S
 

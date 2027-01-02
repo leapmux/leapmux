@@ -3,7 +3,7 @@ title: "Befehle in einem Tab"
 description: "Was ein Tab in LeapMux einem Agent oder Skript bietet: den Befehl leapmux, eine Anmeldung und einen Ordner für temporäre Dateien. Und was er nicht kann."
 type: docs
 weight: 5
-source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
+source_blob: 7bea4ba49a2ef9b5cec2aeef4dbc30c0a80d141b
 ---
 
 Ein Agent oder ein Skript in einem Tab in LeapMux kann den Befehl `leapmux` ohne jede Einrichtung verwenden. Diese Seite erklärt, was ein Tab einem Befehl bereitstellt, was er verweigert und wie ein Skript Sie über seine Arbeit informiert.
@@ -111,6 +111,8 @@ Senden Sie eine Benachrichtigung an jedes geöffnete Fenster von LeapMux. Wenn d
 ```sh
 npm test; leapmux notify "Tests are done" --body "Exit code $?"
 ```
+
+Wenn LeapMux weiß, welcher Agent- oder Terminal-Tab die Benachrichtigung gesendet hat, klicken Sie auf die Schaltfläche in der Benachrichtigung, um diesen Tab zu öffnen. Mit `--tab <tab>` oder `--workspace <workspace>` können Sie stattdessen ein anderes Ziel öffnen.
 
 Mit `leapmux tab reveal <tab>` holen Sie einen Tab in jedem geöffneten Fenster in den Vordergrund.
 

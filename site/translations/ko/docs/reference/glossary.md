@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
+source_blob: ce82ced4e3a4071415c7ea21701a39c1e627d92c
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -44,7 +44,7 @@ Hub에서 [앱](#app)을 설명하는 항목입니다. 앱의 이름, 앱에 허
 
 ### Automation(자동화) {#automation}
 
-일정에 따라 또는 검사 명령이 실패할 때 코딩 에이전트를 시작하는 Worker의 반복 작업입니다. 각 자동화는 자체 워크스페이스를 가지며 실행 목록을 유지합니다. [자동화](/docs/automations/)를 참고하세요.
+사용자의 Worker 중 하나에서 에이전트를 시작하거나 터미널 명령을 실행하는 반복 작업입니다. 각 자동화는 자체 워크스페이스를 가지며 실행 목록을 유지합니다. [자동화](/docs/automations/)를 참고하세요.
 
 ## B {#b}
 
@@ -116,7 +116,7 @@ Worker의 탭에서 `leapmux` 명령이 로그인 없이 작동하게 하는 자
 
 ### Event(이벤트) {#event}
 
-[자동화](#automation)의 [실행](#run)을 시작하는 **Starts on** 아래의 일정이나 검사 명령입니다. 자동화 하나에 있는 여러 이벤트는 OR로 동작합니다. [자동화 만들기](/docs/automations/create-an-automation/)를 참고하세요.
+[자동화](#automation)의 [실행](#run)을 시작하는 **Starts on** 아래의 일정, 검사 명령 또는 웹훅입니다. 자동화 하나에 있는 여러 이벤트는 OR로 동작합니다. [자동화 만들기](/docs/automations/create-an-automation/)를 참고하세요.
 
 ## F {#f}
 
@@ -238,7 +238,7 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 ### Run(실행) {#run}
 
-[자동화](#automation)의 한 번의 실행입니다. 주 에이전트 탭, 같은 Worker에서 연 모든 하위 탭, 그리고 생성한 임시 워크트리나 스크래치 폴더를 포함합니다. [실행, 정리, 에이전트의 변경 사항](/docs/automations/runs/)을 참고하세요.
+[자동화](#automation)의 한 번의 실행입니다. 주 탭(에이전트 또는 터미널), 같은 Worker에서 연 모든 하위 탭, 그리고 생성한 임시 워크트리나 스크래치 폴더를 포함합니다. [실행, 정리, 에이전트의 변경 사항](/docs/automations/runs/)을 참고하세요.
 
 ## S {#s}
 

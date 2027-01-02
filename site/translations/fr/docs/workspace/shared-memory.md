@@ -3,7 +3,7 @@ title: "Mémoire partagée et rôles"
 description: "Donnez une même mémoire aux agents de tous les fournisseurs : enregistrez des faits, examinez leurs modifications, attribuez des rôles et importez vos notes."
 type: docs
 weight: 5
-source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
+source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 ---
 
 La mémoire partagée contient des faits et des instructions que tous les agents lisent dans LeapMux, quel que soit leur fournisseur. Cette page explique comment l’activer, comment gérer ses entrées et où LeapMux les conserve.
@@ -72,12 +72,12 @@ Les entrées courantes non confirmées de portée **Repository** ou **Workspace*
 
 Chaque carte dans [Onglets qui ont besoin de vous](/docs/workspace/attention/) vous permet d’agir sans interrompre l’agent :
 
-- **Review…** ouvre une boîte de dialogue affichant l’état actuel, les modifications cumulées depuis la version 1 et chaque version antérieure avec son propre bouton **Restore**.
+- **Review…** ouvre une boîte de dialogue affichant l’état actuel, les modifications cumulées depuis la version 1 et chaque version antérieure avec son propre bouton **Restore**. Utilisez **Show Source** pour consulter le code source Markdown des instructions. Cliquez sur **Acknowledge** pour conserver l’état actuel et fermer la carte.
 - **Restore** (ou **Restore…** lorsqu’il existe plusieurs versions antérieures) revient à une version antérieure de l’élément. Restaurer un **Deleted Role** rétablit à la fois le rôle et toutes les entrées supprimées avec lui (sans toucher aux entrées que vous avez déjà restaurées ou déplacées ailleurs).
 - **Delete** supprime une entrée ou un rôle nouvellement créé. Pour un nouveau rôle qui possède déjà des entrées ou a reçu des modifications ultérieures, **Delete** ouvre d’abord la boîte de dialogue d’examen afin que rien ne soit perdu à votre insu.
 - **Snooze** masque la carte pendant 30 minutes, 2 heures ou jusqu’au lendemain à 9 h 00, et **×** (Dismiss) retire la carte tout en conservant l’état actuel. Vous seul pouvez retirer ou reporter une carte, associer des dépôts ou importer des notes.
 
-{{< screenshot src="role-approval-dialog" alt="La boîte de dialogue d’examen d’un rôle Reviewer modifié, affichant l’avertissement Bypass, les champs actuels du rôle, Changes since version 1, Earlier versions avec des boutons Restore par version, et Dismiss." caption="Dans Review…, un rôle modifié affiche l’avertissement Bypass, les diffs cumulés et un bouton Restore pour chaque version." >}}
+{{< screenshot src="role-approval-dialog" alt="La boîte de dialogue d’examen d’un rôle Reviewer modifié, affichant l’avertissement Bypass, les champs actuels du rôle, Changes since version 1, Earlier versions avec des boutons Restore par version, et Acknowledge." caption="Dans Review…, un rôle modifié affiche l’avertissement Bypass, les diffs cumulés et un bouton Restore pour chaque version." >}}
 
 Depuis la ligne de commande, exécutez `leapmux memory notices` pour répertorier les cartes d’examen actives, `leapmux memory notices <notice>` pour examiner les diffs et les versions antérieures, `leapmux memory revert <notice>` ou `leapmux role restore <role>` pour restaurer une version antérieure, `leapmux role list --deleted` pour afficher les rôles supprimés récupérables, et `leapmux memory dismiss <notice>` ou `leapmux memory snooze <notice>` pour retirer ou reporter une carte.
 

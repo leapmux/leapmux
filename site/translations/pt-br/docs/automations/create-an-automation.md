@@ -3,17 +3,17 @@ title: "Criar uma automação"
 description: "Crie uma automação no LeapMux: configure horários ou verificações, atraso aleatório, condição Only if, Quiet ou Tell Me e execução pela CLI."
 type: docs
 weight: 1
-source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
+source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 ---
 
-Uma automação inicia um agente de programação em uma das suas máquinas em um horário programado, quando um comando de verificação falha ou quando você mesmo a inicia. Esta página mostra como criar uma automação e como as opções dela funcionam.
+Crie uma automação para iniciar um agente ou rodar um comando de terminal em um horário programado, após uma verificação ou por meio de um webhook. Você também pode iniciar uma execução manualmente.
 
 ## Antes de começar {#before-you-begin}
 
 Você precisa de:
 
-- Uma máquina (Worker) online, com o programa do agente instalado e com login feito.
-- Uma pasta para o agente, ou **Scratch** para criar uma pasta vazia nova em cada execução.
+- Uma máquina (Worker) online. Para as execuções de agente, instale o programa do agente e faça login.
+- Uma pasta de trabalho, ou **Scratch** para criar uma pasta vazia nova em cada execução.
 
 ## Criar uma automação no aplicativo {#create-one-in-the-app}
 
@@ -23,17 +23,19 @@ Você precisa de:
    - **Time:** uma programação como `weekdays 09:00` ou `0 */6 * * *`, um fuso horário, um atraso em **Start** e o que fazer se a máquina estiver desligada (**Missed**).
    - **Check:** um comando e a frequência com que ele roda. Consulte [Verificações e condições](/docs/automations/checks/).
    - **Webhook:** um endpoint HTTPS que inicia uma execução quando um sistema externo notifica o LeapMux. Consulte [Iniciar a partir de um webhook](#start-from-a-webhook).
-4. Em **Each run starts**, escolha a máquina, a pasta, o modo do Git, a função, o agente e as permissões.
+4. Em **Each run starts**, escolha **Agent** ou **Terminal**. Escolha a máquina, a pasta e o modo do Git.
    - Para **Create New Worktree** e **Create New Branch**, informe um **Branch prefix** (prefixo do branch). Cada execução cria um branch exclusivo que começa com esse prefixo.
-   - Uma nova automação começa com os seus [padrões de inicialização](/docs/agents/permissions/#launch-defaults) para novas automações (agente, modelo, nível de esforço e permissões). Você pode alterá-los no formulário.
+   - Uma execução de agente começa com os seus [padrões de inicialização](/docs/agents/permissions/#launch-defaults) para novas automações (agente, modelo, nível de esforço e permissões). Você pode alterá-los no formulário.
    - Uma função pode vir da sua conta ou de `.leapmux/conf/roles.yaml` no repositório. Cada execução lê `.leapmux/conf/roles.yaml` da pasta de trabalho da automação, e não da nova worktree que a execução cria.
-5. Escreva a tarefa na caixa de instruções. Um comando de barra no início da instrução não roda como comando.
+5. Especifique a tarefa.
+   - Para **Agent**, escolha uma função, um agente e as permissões. Escreva as instruções em Markdown. Um comando de barra no início da instrução não roda como comando.
+   - Para **Terminal**, selecione o shell e digite o comando. O Worker roda o comando diretamente com a sua conta. O shell recebe o comando salvo sem a saída da verificação nem o texto do webhook.
 6. Clique em **Change…** ao lado de **Run Options** para definir uma condição, um limite de tempo ou notificações.
 7. Clique em **Create Automation**.
 
 {{< screenshot src="automation-form" alt="Caixa de diálogo da automação com Name e eventos de Starts on na parte superior, e Each run starts com máquina, pasta, Scratch, modo Git, Branch prefix, Base branch e instrução na parte inferior" caption="O formulário de automação mostra Name e os eventos de Starts on na parte superior, e Each run starts na parte inferior." >}}
 
-Para editar uma automação mais tarde, abra o menu **`⋯`** do workspace dela na barra lateral e escolha **Edit…**. Para iniciar uma execução imediatamente sem esperar um evento, escolha **Run Now** ou **Run Now with Text…** no mesmo menu.
+Para editar uma automação mais tarde, abra o menu **`⋯`** do workspace dela na barra lateral e escolha **Edit…**. Para iniciar uma execução imediatamente sem esperar um evento, escolha **Run Now** no mesmo menu. Em uma execução de agente, **Run Now with Text…** adiciona uma mensagem.
 
 ## Combinar programações, verificações e condições {#combine-schedules-checks-and-conditions}
 
@@ -86,13 +88,26 @@ Nos dois modos, uma pergunta, uma solicitação de aprovação, uma falha e uma 
 
 ## Criar e testar pela linha de comando {#create-and-test-from-the-command-line}
 
-Escreva uma automação em um arquivo YAML, teste os comandos de verificação dela sem criar uma execução e salve-a no Worker:
+Para uma execução em terminal, use uma seção `terminal` no lugar de `agent` e `instruction`. Este exemplo roda `git status` de segunda a sexta-feira. Substitua `/src/api` pela pasta do seu repositório.
+
+```yaml
+name: Repository status
+events:
+  - time: weekdays 09:00
+terminal:
+  working_dir: /src/api
+  command: |
+    git status --short
+```
+
+Salve o exemplo como `ci-watch.yaml`. Crie a automação e inicie uma execução.
 
 ```sh
-leapmux automation test --file ci-watch.yaml
 leapmux automation create ci-watch.yaml
-leapmux automation run "Watch CI on main"
+leapmux automation run "Repository status"
 ```
+
+Se o arquivo incluir verificações ou uma condição **Only if**, use `leapmux automation test --file ci-watch.yaml` para testá-las sem iniciar uma execução.
 
 Use `leapmux automation apply ci-watch.yaml` para atualizar uma automação existente a partir do mesmo arquivo, ou `leapmux automation export <automation>` para gravar uma automação existente em YAML. Um agente com a [skill `leapmux-automations`](/docs/cli/agent-skills/) também pode escrever, testar e salvar automações para você.
 

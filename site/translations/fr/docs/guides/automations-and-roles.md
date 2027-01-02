@@ -3,7 +3,7 @@ title: "Automatiser les tâches récurrentes avec des rôles"
 description: "Combinez rôles de dépôt, paramètres par défaut au démarrage, mémoire partagée et automatisations : CI en échec, résumés matinaux et pull requests Dependabot."
 type: docs
 weight: 9
-source_blob: c06fcaf678f70120fedd32926515e58dd2684ae3
+source_blob: b6b9094710fb14638c937a7d7437e589fe67df66
 ---
 
 Ce guide combine les [rôles de dépôt](/docs/workspace/shared-memory/#share-roles-in-a-repository), les [paramètres par défaut au démarrage](/docs/agents/permissions/#launch-defaults), la [mémoire partagée](/docs/workspace/shared-memory/) et les [automatisations](/docs/automations/) dans une même configuration récurrente pour un dépôt Git. À la fin, votre machine surveille la CI sur `main`, envoie un résumé chaque matin de semaine et trie seule les pull requests Dependabot.
@@ -202,7 +202,7 @@ Chaque automatisation apparaît comme son propre espace de travail dans la barre
 
 - **Consulter les exécutions :** ouvrez le menu **`⋯`** de l’espace de travail d’une automatisation dans la barre latérale gauche et choisissez **Show Runs…** (ou exécutez `leapmux automation runs "Fix CI on main"`) pour voir l’état, la durée et les worktrees conservés de chaque exécution, ou pour choisir **Pause** ou lancer **Run Now**.
 - **Examiner les modifications d’automatisations par les agents :** si un agent crée, modifie ou supprime une automatisation, **New Automation**, **Changed Automation** ou **Deleted Automation** apparaît dans [Onglets qui ont besoin de vous](/docs/workspace/attention/). Cliquez sur **Review…** pour examiner chaque champ modifié, ou sur **Restore** pour restaurer une version antérieure.
-- **Examiner les modifications apportées par les agents aux rôles et aux paramètres par défaut au démarrage :** lorsqu’un agent crée, modifie ou supprime un rôle du compte, modifie des instructions, active ou désactive la mémoire partagée ou modifie les paramètres par défaut au démarrage, la modification s’applique immédiatement et publie une carte dans **Tabs That Need You**. Cliquez sur **Review…** pour examiner les modifications cumulées et les versions antérieures, cliquez sur **Restore** pour revenir en arrière (y compris pour restaurer les entrées supprimées avec un rôle), ou cliquez sur **Dismiss** pour conserver l’état actuel.
+- **Examiner les modifications apportées par les agents aux rôles et aux paramètres par défaut au démarrage :** lorsqu’un agent crée, modifie ou supprime un rôle du compte, modifie des instructions, active ou désactive la mémoire partagée ou modifie les paramètres par défaut au démarrage, la modification s’applique immédiatement et publie une carte dans **Tabs That Need You**. Cliquez sur **Review…** pour examiner les modifications cumulées et les versions antérieures, cliquez sur **Restore** pour revenir en arrière (y compris pour restaurer les entrées supprimées avec un rôle), ou cliquez sur **Acknowledge** pour conserver l’état actuel.
 - **Laisser un agent écrire de nouvelles automatisations :** installez les [Agent Skills](/docs/cli/agent-skills/) dans **Preferences → Developer Tools**, puis appelez `/leapmux-automations` dans n’importe quel onglet d’agent et décrivez le calendrier ou la vérification souhaités. L’agent écrit le fichier YAML, teste chaque vérification avec `leapmux automation test --file <path>` et crée l’automatisation pour vous.
 
 ## Étapes suivantes {#next-steps}

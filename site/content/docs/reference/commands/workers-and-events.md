@@ -839,7 +839,7 @@ leapmux events --checkpoint "$LEAPMUX_DIR/tmp/account-events.json" --kind termin
 
 Show a notification in every LeapMux window that you have open. Each window shows a message with the title and the body for a short time. While a window is hidden, it also shows a desktop notification, when "Desktop notifications" is on in Preferences.
 
-The Worker identifies the sending tab when the command runs inside one. Use `--tab` or `--workspace` to attach a destination the user can open.
+The notification opens the sending tab when the window knows that tab. Use `--tab` or `--workspace` to choose a different destination.
 
 With `--tab`, the notification goes through the destination's Worker. For other notifications, the command uses the sending tab's Worker. Outside a tab, pass `--worker`. A window hears a Worker while one of your tabs runs there.
 
@@ -888,7 +888,7 @@ Aliases: `notif`.
 
 Show a notification in every LeapMux window that you have open. Each window shows a message with the title and the body for a short time. While a window is hidden, it also shows a desktop notification, when "Desktop notifications" is on in Preferences.
 
-The Worker identifies the sending tab when the command runs inside one. Use `--tab` or `--workspace` to attach a destination the user can open.
+The notification opens the sending tab when the window knows that tab. Use `--tab` or `--workspace` to choose a different destination.
 
 With `--tab`, the notification goes through the destination's Worker. For other notifications, the command uses the sending tab's Worker. Outside a tab, pass `--worker`. A window hears a Worker while one of your tabs runs there.
 

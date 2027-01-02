@@ -3,7 +3,7 @@ title: "共有メモリとロール"
 description: "すべてのプロバイダーのエージェントで、1つの共有メモリを使う方法を説明します。情報の保存、エージェントによる変更のレビュー、ロールの割り当て、既存のメモのインポートを取り上げます。"
 type: docs
 weight: 5
-source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
+source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 ---
 
 共有メモリは、プロバイダーを問わず、LeapMuxのすべてのエージェントが読み取る情報と指示をまとめたものです。このページでは、共有メモリをオンにする方法、エントリーの扱い方、LeapMuxが共有メモリを保存する場所を説明します。
@@ -72,12 +72,12 @@ LeapMuxは、削除したエントリーと以前のバージョンを{{< durati
 
 「[対応が必要なタブ](/docs/workspace/attention/)」の各カードでは、エージェントの作業を中断せずに次の操作ができます。
 
-- **Review…**\ は、現在の状態、バージョン1からの累計の変更内容、およびそれぞれに**Restore**ボタンが付いたすべての以前のバージョンを表示するダイアログを開きます。
+- **Review…**\ は、現在の状態、バージョン1からの累計の変更内容、およびそれぞれに**Restore**ボタンが付いたすべての以前のバージョンを表示するダイアログを開きます。**Show Source**をクリックすると、指示のMarkdownソースを確認できます。**Acknowledge**をクリックすると、現在の状態を維持したままカードが消えます。
 - **Restore**（以前のバージョンが複数ある場合は**Restore…**\ ）は、対象を以前のバージョンに戻します。**Deleted Role**を復元すると、ロールと、そのロールと一緒に削除されたすべてのエントリーの両方が復元されます（すでに復元したエントリーや別の場所へ移動したエントリーは除きます）。
 - **Delete**は、新しく作成されたエントリーまたはロールを削除します。新しいロールにすでにエントリーや追加の編集がある場合、意図せず内容が失われないよう、**Delete**は先にレビューダイアログを開きます。
 - **Snooze**は、カードを30分間、2時間、または明日の9:00まで隠します。**×**（Dismiss）は、現在の状態を維持したままカードを閉じます。カードを閉じたりスヌーズしたりする操作、リポジトリの関連付け、メモのインポートを行えるのはユーザーだけです。
 
-{{< screenshot src="role-approval-dialog" alt="変更されたReviewerロールのレビューダイアログ。Bypassの警告、現在のロール項目、Changes since version 1、バージョンごとのRestoreボタン付きのEarlier versions、Dismissが表示された画面" caption="変更されたロールをReview…で開くと、Bypassの警告、累計の差分、バージョンごとのRestoreが表示されます。" >}}
+{{< screenshot src="role-approval-dialog" alt="変更されたReviewerロールのレビューダイアログ。Bypassの警告、現在のロール項目、Changes since version 1、バージョンごとのRestoreボタン付きのEarlier versions、Acknowledgeが表示された画面" caption="変更されたロールをReview…で開くと、Bypassの警告、累計の差分、バージョンごとのRestoreが表示されます。" >}}
 
 コマンドラインでは、`leapmux memory notices`でアクティブなレビューカードを一覧表示し、`leapmux memory notices <notice>`で差分と以前のバージョンを確認できます。以前のバージョンを復元するには`leapmux memory revert <notice>`または`leapmux role restore <role>`を、復元できる削除済みロールを確認するには`leapmux role list --deleted`を、カードを閉じたりスヌーズしたりするには`leapmux memory dismiss <notice>`または`leapmux memory snooze <notice>`を実行してください。
 

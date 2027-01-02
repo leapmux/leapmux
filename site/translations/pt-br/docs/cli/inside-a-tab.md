@@ -3,7 +3,7 @@ title: "Comandos dentro de uma aba"
 description: "O que uma aba no LeapMux dá a um agente ou script: o comando leapmux, um login e uma pasta para arquivos temporários. Veja o que ela não pode fazer."
 type: docs
 weight: 5
-source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
+source_blob: 7bea4ba49a2ef9b5cec2aeef4dbc30c0a80d141b
 ---
 
 Um agente ou um script que roda em uma aba no LeapMux pode usar o comando `leapmux` sem nenhuma preparação. Esta página explica o que uma aba fornece a um comando, o que ela recusa e como um script informa você sobre o próprio trabalho.
@@ -111,6 +111,8 @@ Envie uma notificação para cada janela aberta do LeapMux. Quando a janela est�
 ```sh
 npm test; leapmux notify "Tests are done" --body "Exit code $?"
 ```
+
+Quando o LeapMux identifica a aba de agente ou de terminal que enviou a notificação, clique no botão da notificação para abrir essa aba. Para abrir outro destino, use `--tab <tab>` ou `--workspace <workspace>`.
 
 Traga uma aba para a frente em cada janela aberta com `leapmux tab reveal <tab>`.
 

@@ -3,7 +3,7 @@ title: "공유 메모리와 역할"
 description: "개발사가 다른 에이전트도 메모리 하나를 함께 쓸 수 있습니다. 정보를 저장하고, 에이전트가 변경한 내용을 검토하고, 에이전트에 역할을 맡기고, 기존 메모를 가져오는 방법을 설명합니다."
 type: docs
 weight: 5
-source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
+source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 ---
 
 공유 메모리에는 개발사에 관계없이 LeapMux의 모든 에이전트가 읽는 정보와 지침이 들어 있습니다. 이 페이지에서는 공유 메모리를 켜는 방법, 항목을 다루는 방법, LeapMux가 항목을 저장하는 위치를 설명합니다.
@@ -72,12 +72,12 @@ LeapMux는 삭제된 항목과 이전 버전을 {{< duration account-store-reten
 
 [확인이 필요한 탭](/docs/workspace/attention/)의 각 카드를 사용하면 에이전트를 중단하지 않고 처리할 수 있습니다.
 
-- **Review…**\ 는 현재 상태, 버전 1 이후의 누적 변경 사항, 그리고 각 버전의 **Restore** 버튼이 있는 이전 버전 목록을 대화 상자로 엽니다.
+- **Review…**\ 는 현재 상태, 버전 1 이후의 누적 변경 사항, 그리고 각 버전의 **Restore** 버튼이 있는 이전 버전 목록을 대화 상자로 엽니다. **Show Source**를 클릭하면 지침의 Markdown 원문을 볼 수 있습니다. **Acknowledge**를 클릭하면 현재 상태를 유지하고 카드를 지웁니다.
 - **Restore**(이전 버전이 두 개 이상이면 **Restore…**)는 대상을 이전 버전으로 되돌립니다. **Deleted Role**을 복원하면 역할뿐 아니라 함께 삭제된 모든 항목도 복원됩니다(이미 복원했거나 다른 곳으로 옮긴 항목은 건너뜁니다).
 - **Delete**는 새로 만든 항목이나 역할을 삭제합니다. 이미 항목이나 후속 수정이 있는 새 역할의 경우, 아무런 안내 없이 내용이 사라지지 않도록 **Delete**가 먼저 검토 대화 상자를 엽니다.
 - **Snooze**는 카드를 30분, 2시간, 또는 내일 오전 9시까지 숨기고, **×**(Dismiss)는 현재 상태를 유지한 채 카드를 닫습니다. 카드를 닫거나 다시 알림으로 미루는 작업, 저장소를 연결하는 작업, 메모를 가져오는 작업은 사용자만 할 수 있습니다.
 
-{{< screenshot src="role-approval-dialog" alt="변경된 Reviewer 역할의 검토 대화 상자. Bypass 경고, 현재 역할 필드, Changes since version 1, 버전별 Restore 버튼이 있는 Earlier versions, Dismiss 버튼이 표시되어 있습니다." caption="Review…에서 변경된 역할은 Bypass 경고, 누적 diff, 버전별 Restore를 보여 줍니다." >}}
+{{< screenshot src="role-approval-dialog" alt="변경된 Reviewer 역할의 검토 대화 상자. Bypass 경고, 현재 역할 필드, Changes since version 1, 버전별 Restore 버튼이 있는 Earlier versions, Acknowledge 버튼이 표시되어 있습니다." caption="Review…에서 변경된 역할은 Bypass 경고, 누적 diff, 버전별 Restore를 보여 줍니다." >}}
 
 명령줄에서는 `leapmux memory notices`로 활성 검토 카드 목록을 보고, `leapmux memory notices <notice>`로 diff와 이전 버전을 보며, `leapmux memory revert <notice>`나 `leapmux role restore <role>`로 이전 버전을 복원하고, `leapmux role list --deleted`로 복원할 수 있는 삭제된 역할을 보며, `leapmux memory dismiss <notice>`나 `leapmux memory snooze <notice>`로 카드를 닫거나 다시 알림으로 미룰 수 있습니다.
 

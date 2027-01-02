@@ -3,7 +3,7 @@ title: "Wiederkehrende Aufgaben mit Rollen automatisieren"
 description: "Repository-Rollen, Startstandards, gemeinsames Gedächtnis und Automatisierungen: fehlgeschlagene CI beheben, Morgenberichte senden, Dependabot-PRs sichten."
 type: docs
 weight: 9
-source_blob: c06fcaf678f70120fedd32926515e58dd2684ae3
+source_blob: b6b9094710fb14638c937a7d7437e589fe67df66
 ---
 
 Mit dieser Anleitung kombinieren Sie [Repository-Rollen](/docs/workspace/shared-memory/#share-roles-in-a-repository), [Startstandards](/docs/agents/permissions/#launch-defaults), das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) und [Automatisierungen](/docs/automations/) zu einem wiederkehrenden Setup für ein Git-Repository. Am Ende überwacht Ihr Rechner die CI auf `main`, sendet werktags einen Morgenbericht und sichtet Pull Requests von Dependabot selbstständig.
@@ -202,7 +202,7 @@ Jede Automatisierung erscheint als eigener Workspace in der linken Seitenleiste,
 
 - **Ausführungen prüfen:** Öffnen Sie das Menü **`⋯`** des Workspaces einer Automatisierung in der linken Seitenleiste und wählen Sie **Show Runs…** (oder führen Sie `leapmux automation runs "Fix CI on main"` aus), um Status, Laufzeit und behaltene Worktrees jeder Ausführung zu sehen oder um **Pause** oder **Run Now** auszulösen.
 - **Änderungen von Agents an Automatisierungen prüfen:** Wenn ein Agent eine Automatisierung erstellt, bearbeitet oder löscht, zeigt die Liste [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/) die Einträge **New Automation**, **Changed Automation** oder **Deleted Automation** an. Klicken Sie auf **Review…**, um jedes geänderte Feld zu prüfen, oder auf **Restore**, um eine frühere Version wiederherzustellen.
-- **Änderungen von Agents an Rollen und Startstandards prüfen:** Wenn ein Agent eine Kontorolle erstellt, bearbeitet oder löscht, Anweisungen bearbeitet, das gemeinsame Gedächtnis ein- oder ausschaltet oder Startstandards ändert, gilt die Änderung sofort und erstellt eine Karte unter **Tabs That Need You**. Klicken Sie auf **Review…**, um kumulative Änderungen und frühere Versionen zu prüfen, auf **Restore**, um die Änderung rückgängig zu machen (einschließlich der Wiederherstellung von Einträgen, die mit einer Rolle gelöscht wurden), oder auf **Dismiss**, um den aktuellen Zustand beizubehalten.
+- **Änderungen von Agents an Rollen und Startstandards prüfen:** Wenn ein Agent eine Kontorolle erstellt, bearbeitet oder löscht, Anweisungen bearbeitet, das gemeinsame Gedächtnis ein- oder ausschaltet oder Startstandards ändert, gilt die Änderung sofort und erstellt eine Karte unter **Tabs That Need You**. Klicken Sie auf **Review…**, um kumulative Änderungen und frühere Versionen zu prüfen, auf **Restore**, um die Änderung rückgängig zu machen (einschließlich der Wiederherstellung von Einträgen, die mit einer Rolle gelöscht wurden), oder auf **Acknowledge**, um den aktuellen Zustand beizubehalten.
 - **Einen Agent neue Automatisierungen schreiben lassen:** Installieren Sie die [Agent Skills](/docs/cli/agent-skills/) unter **Preferences → Developer Tools**, rufen Sie `/leapmux-automations` in einem beliebigen Agent-Tab auf und beschreiben Sie den gewünschten Zeitplan oder Prüfbefehl. Der Agent schreibt das YAML, testet jede Prüfung mit `leapmux automation test --file <path>` und erstellt die Automatisierung für Sie.
 
 ## Nächste Schritte {#next-steps}

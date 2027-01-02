@@ -3,7 +3,7 @@ title: "Memoria compartida y roles"
 description: "Dé una misma memoria a los agentes de todos los proveedores: guarde datos, revise qué cambian los agentes, asigne roles e importe las notas que ya tiene."
 type: docs
 weight: 5
-source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
+source_blob: c849f8fc5d65f4357a9db3e49ee8168848bf255d
 ---
 
 La memoria compartida contiene datos e instrucciones que leen todos los agentes en LeapMux, sea cual sea su proveedor. Esta página muestra cómo activarla, cómo trabajar con sus entradas y dónde las guarda LeapMux.
@@ -72,12 +72,12 @@ Las entradas habituales sin confirmar en el ámbito **Repository** o **Workspace
 
 Cada tarjeta en [Pestañas que requieren su atención](/docs/workspace/attention/) le permite actuar sin interrumpir al agente:
 
-- **Review…** abre un cuadro de diálogo que muestra el estado actual, los cambios acumulados desde la versión 1 y cada versión anterior con su propio botón **Restore**.
+- **Review…** abre un cuadro de diálogo que muestra el estado actual, los cambios acumulados desde la versión 1 y cada versión anterior con su propio botón **Restore**. Use **Show Source** para ver el código Markdown de las instrucciones. Haga clic en **Acknowledge** para mantener el estado actual y quitar la tarjeta.
 - **Restore** (o **Restore…** cuando existe más de una versión anterior) revierte el destino a una versión anterior. Al restaurar un **Deleted Role**, se restauran tanto el rol como todas las entradas eliminadas junto con él (sin incluir las entradas que usted ya restauró o movió a otro lugar).
 - **Delete** elimina una entrada o un rol recién creados. En el caso de un rol nuevo que ya tiene entradas o ediciones posteriores, **Delete** abre primero el cuadro de diálogo de revisión para que no se pierda nada sin avisar.
 - **Snooze** oculta la tarjeta durante 30 minutos, 2 horas o hasta mañana a las 9:00, y **×** (Dismiss) quita la tarjeta y mantiene el estado actual. Solo usted puede descartar o posponer una tarjeta, vincular repositorios o importar notas.
 
-{{< screenshot src="role-approval-dialog" alt="Cuadro de diálogo de revisión para un rol Reviewer modificado, que muestra la advertencia de Bypass, los campos actuales del rol, Changes since version 1, Earlier versions con botones Restore por versión y Dismiss." caption="Un rol modificado en Review… muestra la advertencia de Bypass, los diffs acumulados y Restore para cada versión." >}}
+{{< screenshot src="role-approval-dialog" alt="Cuadro de diálogo de revisión para un rol Reviewer modificado, que muestra la advertencia de Bypass, los campos actuales del rol, Changes since version 1, Earlier versions con botones Restore por versión y Acknowledge." caption="Un rol modificado en Review… muestra la advertencia de Bypass, los diffs acumulados y Restore para cada versión." >}}
 
 En la línea de comandos, ejecute `leapmux memory notices` para enumerar las tarjetas de revisión activas y `leapmux memory notices <notice>` para inspeccionar los diffs y las versiones anteriores. Use `leapmux memory revert <notice>` o `leapmux role restore <role>` para restaurar una versión anterior, `leapmux role list --deleted` para ver los roles eliminados recuperables, y `leapmux memory dismiss <notice>` o `leapmux memory snooze <notice>` para descartar o posponer una tarjeta.
 

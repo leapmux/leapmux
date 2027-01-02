@@ -3,7 +3,7 @@ title: "Automatizar tarefas recorrentes com funções"
 description: "Combine funções de repositório, padrões de inicialização, memória compartilhada e automações: corrija a CI, envie resumos e faça triagem de PRs do Dependabot."
 type: docs
 weight: 9
-source_blob: c06fcaf678f70120fedd32926515e58dd2684ae3
+source_blob: b6b9094710fb14638c937a7d7437e589fe67df66
 ---
 
 Este guia combina [funções de repositório](/docs/workspace/shared-memory/#share-roles-in-a-repository), [padrões de inicialização](/docs/agents/permissions/#launch-defaults), [memória compartilhada](/docs/workspace/shared-memory/) e [automações](/docs/automations/) em uma única rotina recorrente para um repositório Git. Ao final, sua máquina monitora a CI em `main`, envia um resumo nas manhãs dos dias úteis e faz a triagem de pull requests do Dependabot por conta própria.
@@ -202,7 +202,7 @@ Cada automação aparece como o próprio workspace na barra lateral esquerda, e 
 
 - **Inspecionar execuções:** Abra o menu **`⋯`** de um workspace de automação na barra lateral esquerda e escolha **Show Runs…** (ou rode `leapmux automation runs "Fix CI on main"`) para ver o estado, a duração e as worktrees mantidas de cada execução, pausar com **Pause** ou iniciar uma execução com **Run Now**.
 - **Revisar alterações de agentes em automações:** Se um agente criar, editar ou excluir uma automação, [Abas que precisam de você](/docs/workspace/attention/) mostra **New Automation**, **Changed Automation** ou **Deleted Automation**. Clique em **Review…** para inspecionar cada campo alterado ou em **Restore** para restaurar uma versão anterior.
-- **Revisar alterações de agentes em funções e padrões de inicialização:** Quando um agente cria, edita ou exclui uma função da conta, edita instruções, ativa ou desativa a memória compartilhada ou altera padrões de inicialização, a alteração é aplicada imediatamente e gera um cartão em **Tabs That Need You**. Clique em **Review…** para inspecionar as alterações acumuladas e as versões anteriores, clique em **Restore** para reverter (inclusive restaurando entradas excluídas junto com uma função) ou clique em **Dismiss** para manter o estado atual.
+- **Revisar alterações de agentes em funções e padrões de inicialização:** Quando um agente cria, edita ou exclui uma função da conta, edita instruções, ativa ou desativa a memória compartilhada ou altera padrões de inicialização, a alteração é aplicada imediatamente e gera um cartão em **Tabs That Need You**. Clique em **Review…** para inspecionar as alterações acumuladas e as versões anteriores, clique em **Restore** para reverter (inclusive restaurando entradas excluídas junto com uma função) ou clique em **Acknowledge** para manter o estado atual.
 - **Deixar um agente escrever novas automações:** Instale as [Agent Skills](/docs/cli/agent-skills/) em **Preferences → Developer Tools**, chame `/leapmux-automations` em qualquer aba de agente e descreva a programação ou a verificação desejada. O agente escreve o YAML, testa cada verificação com `leapmux automation test --file <path>` e cria a automação para você.
 
 ## Próximos passos {#next-steps}

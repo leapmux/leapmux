@@ -3,7 +3,7 @@ title: "탭 안에서 쓰는 명령"
 description: "LeapMux의 탭이 에이전트나 스크립트에 제공하는 것(leapmux 명령, 로그인, 임시 파일용 폴더)과 탭에서 할 수 없는 일을 설명합니다."
 type: docs
 weight: 5
-source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
+source_blob: 7bea4ba49a2ef9b5cec2aeef4dbc30c0a80d141b
 ---
 
 LeapMux의 탭에서 실행되는 에이전트나 스크립트는 아무런 설정 없이 `leapmux` 명령을 쓸 수 있습니다. 이 페이지에서는 탭이 명령에 무엇을 제공하고 무엇을 거부하는지, 그리고 스크립트가 작업 상황을 사용자에게 알리는 방법을 설명합니다.
@@ -111,6 +111,8 @@ leapmux tab status clear self --key tests
 ```sh
 npm test; leapmux notify "Tests are done" --body "Exit code $?"
 ```
+
+LeapMux가 알림을 보낸 에이전트 탭이나 터미널 탭을 식별할 수 있으면 알림의 버튼을 클릭해 해당 탭을 열 수 있습니다. 다른 탭이나 워크스페이스를 열려면 `--tab <tab>` 또는 `--workspace <workspace>`를 사용하세요.
 
 `leapmux tab reveal <tab>`은 열려 있는 모든 창에서 탭을 맨 앞으로 가져옵니다.
 

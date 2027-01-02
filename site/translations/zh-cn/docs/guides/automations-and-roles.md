@@ -3,7 +3,7 @@ title: "使用角色自动化定期任务"
 description: "结合仓库角色、启动默认值、共享记忆和自动化，自动修复失败的 CI、发送晨间摘要，并分类审查 Dependabot 拉取请求。"
 type: docs
 weight: 9
-source_blob: c06fcaf678f70120fedd32926515e58dd2684ae3
+source_blob: b6b9094710fb14638c937a7d7437e589fe67df66
 ---
 
 本指南将[仓库角色](/docs/workspace/shared-memory/#share-roles-in-a-repository)、[启动默认值](/docs/agents/permissions/#launch-defaults)、[共享记忆](/docs/workspace/shared-memory/)和[自动化](/docs/automations/)组合为一套面向 Git 仓库的定期自动化方案。完成后，您的机器会自动监控 `main` 上的 CI、在每个工作日早上发送摘要，并自动分类审查 Dependabot 拉取请求。
@@ -202,7 +202,7 @@ leapmux automation run "Morning repository digest"
 
 - **查看运行：**\ 打开左侧边栏中自动化工作空间的 **`⋯`** 菜单并选择 **Show Runs…**（或运行 `leapmux automation runs "Fix CI on main"`），即可查看每次运行的状态、耗时和保留的 worktree，也可以点击 **Pause** 或 **Run Now**。
 - **审查智能体对自动化的更改：**\ 如果智能体创建、编辑或删除了自动化，[需要您处理的标签页](/docs/workspace/attention/)会显示 **New Automation**、**Changed Automation** 或 **Deleted Automation**。点击 **Review…** 可查看每个发生更改的字段，点击 **Restore** 可还原早期版本。
-- **审查智能体对角色和启动默认值的更改：**\ 当智能体创建、编辑或删除账户角色、编辑指令、切换共享记忆开关或更改启动默认值时，更改会立即生效，并在 **Tabs That Need You** 中显示一张卡片。点击 **Review…** 可查看累计更改和早期版本，点击 **Restore** 可还原（包括还原随角色一并删除的条目），或点击 **Dismiss** 保留当前状态。
+- **审查智能体对角色和启动默认值的更改：**\ 当智能体创建、编辑或删除账户角色、编辑指令、切换共享记忆开关或更改启动默认值时，更改会立即生效，并在 **Tabs That Need You** 中显示一张卡片。点击 **Review…** 可查看累计更改和早期版本，点击 **Restore** 可还原（包括还原随角色一并删除的条目），或点击 **Acknowledge** 保留当前状态。
 - **让智能体编写新的自动化：**\ 在 **Preferences → Developer Tools** 中安装 [Agent Skills](/docs/cli/agent-skills/)，然后在任意智能体标签页中调用 `/leapmux-automations` 并描述所需的定时计划或检查。智能体会编写 YAML、使用 `leapmux automation test --file <path>` 测试每条检查，并为您创建自动化。
 
 ## 后续步骤 {#next-steps}

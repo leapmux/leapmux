@@ -3,7 +3,7 @@ title: "Glossaire"
 description: "La signification des termes de LeapMux et de sa documentation, d’agent à worktree. Chaque entrée contient une courte définition et un lien vers la page dédiée."
 type: docs
 weight: 6
-source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
+source_blob: ce82ced4e3a4071415c7ea21701a39c1e627d92c
 ---
 
 Cette page définit les termes employés dans LeapMux et dans sa documentation. Chaque entrée renvoie à la page qui donne les détails.
@@ -44,7 +44,7 @@ Un dossier d’[artefacts](#artifact) liés, comme les captures d’écran et le
 
 ### Automation (automatisation) {#automation}
 
-Une tâche récurrente sur l’un de vos Workers qui démarre un agent de programmation selon un calendrier ou lorsqu’une commande de vérification échoue. Chaque automatisation dispose de son propre espace de travail et conserve la liste de ses exécutions. Consultez la page [Automatisations](/docs/automations/).
+Une tâche récurrente qui démarre un agent ou exécute une commande de terminal sur l’un de vos Workers. Chaque automatisation dispose de son propre espace de travail et conserve la liste de ses exécutions. Consultez la page [Automatisations](/docs/automations/).
 
 ## B {#b}
 
@@ -116,7 +116,7 @@ Le chiffrement entre votre application et votre Worker, grâce auquel le Hub sit
 
 ### Event (événement) {#event}
 
-Un calendrier ou une commande de vérification sous **Starts on** qui démarre une [exécution](#run) d’une [automatisation](#automation). Plusieurs événements sur une même automatisation fonctionnent comme un OU logique (OR). Consultez la page [Créer une automatisation](/docs/automations/create-an-automation/).
+Un calendrier, une commande de vérification ou un webhook sous **Starts on** qui démarre une [exécution](#run) d’une [automatisation](#automation). Plusieurs événements sur une même automatisation fonctionnent comme un OU logique (OR). Consultez la page [Créer une automatisation](/docs/automations/create-an-automation/).
 
 ## F {#f}
 
@@ -238,7 +238,7 @@ Un type de mission que vous définissez pour des agents, comme « Reviewer »,
 
 ### Run (exécution) {#run}
 
-Une exécution d’une [automatisation](#automation), qui comprend son onglet d’agent principal, les onglets enfants qu’elle ouvre sur le même Worker et le worktree ou le dossier Scratch temporaire qu’elle crée. Consultez la page [Exécutions, nettoyage et modifications par les agents](/docs/automations/runs/).
+Une exécution d’une [automatisation](#automation), qui comprend son onglet principal (agent ou terminal), les onglets enfants qu’elle ouvre sur le même Worker et le worktree ou le dossier Scratch temporaire qu’elle crée. Consultez la page [Exécutions, nettoyage et modifications par les agents](/docs/automations/runs/).
 
 ## S {#s}
 

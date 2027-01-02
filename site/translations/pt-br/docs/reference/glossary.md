@@ -3,7 +3,7 @@ title: "Glossário"
 description: "O significado dos termos do LeapMux e da documentação, de agent a worktree. Cada verbete tem uma definição curta e um link para a página que o explica."
 type: docs
 weight: 6
-source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
+source_blob: ce82ced4e3a4071415c7ea21701a39c1e627d92c
 ---
 
 Esta página define os termos usados no LeapMux e na documentação. Cada verbete contém um link para a página com os detalhes.
@@ -44,7 +44,7 @@ Uma pasta de [artefatos](#artifact) relacionados, como as capturas de tela e o r
 
 ### Automation (automação) {#automation}
 
-Uma tarefa recorrente em um dos seus Workers que inicia um agente de programação em um horário programado ou quando um comando de verificação falha. Cada automação tem o próprio workspace e mantém uma lista das execuções dela. Consulte [Automações](/docs/automations/).
+Uma tarefa recorrente que inicia um agente ou roda um comando de terminal em um dos seus Workers. Cada automação tem o próprio workspace e mantém uma lista das execuções dela. Consulte [Automações](/docs/automations/).
 
 ## B {#b}
 
@@ -116,7 +116,7 @@ A criptografia do seu aplicativo até o seu Worker, para que o Hub entre os dois
 
 ### Event (evento) {#event}
 
-Uma programação ou um comando de verificação em **Starts on** que inicia uma [execução](#run) de uma [automação](#automation). Vários eventos em uma mesma automação funcionam como OU (OR). Consulte [Criar uma automação](/docs/automations/create-an-automation/).
+Uma programação, um comando de verificação ou um webhook em **Starts on** que inicia uma [execução](#run) de uma [automação](#automation). Vários eventos em uma mesma automação funcionam como OU (OR). Consulte [Criar uma automação](/docs/automations/create-an-automation/).
 
 ## F {#f}
 
@@ -238,7 +238,7 @@ Um papel que você define para agentes, como “Reviewer” (revisor), na sua co
 
 ### Run (execução) {#run}
 
-Uma execução de uma [automação](#automation), incluindo a aba de agente principal dela, todas as abas filhas que ela abre no mesmo Worker e a worktree temporária ou a pasta Scratch que ela cria. Consulte [Execuções, limpeza e alterações feitas por agentes](/docs/automations/runs/).
+Uma execução de uma [automação](#automation), incluindo a aba principal de agente ou de terminal, todas as abas filhas que ela abre no mesmo Worker e a worktree temporária ou a pasta Scratch que ela cria. Consulte [Execuções, limpeza e alterações feitas por agentes](/docs/automations/runs/).
 
 ## S {#s}
 

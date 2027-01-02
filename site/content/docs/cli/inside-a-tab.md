@@ -123,6 +123,8 @@ Send a notification to each open LeapMux window. When the window is hidden, you 
 npm test; leapmux notify "Tests are done" --body "Exit code $?"
 ```
 
+When LeapMux knows which agent or terminal tab sent the notification, click the button on the notification to open that tab. Use `--tab <tab>` or `--workspace <workspace>` to open a different destination instead.
+
 Bring a tab to the front in each open window with `leapmux tab reveal <tab>`.
 
 To give the user a report or a file, publish an [artifact](/docs/workspace/artifacts/).

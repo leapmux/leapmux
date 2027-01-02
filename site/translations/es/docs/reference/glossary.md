@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
+source_blob: ce82ced4e3a4071415c7ea21701a39c1e627d92c
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -44,7 +44,7 @@ Una carpeta de [artefactos](#artifact) relacionados, como las capturas de pantal
 
 ### Automation (automatización) {#automation}
 
-Una tarea periódica en uno de sus Workers que inicia un agente de programación según una programación horaria o cuando falla un comando de comprobación. Cada automatización tiene su propio espacio de trabajo y mantiene una lista de sus ejecuciones. Consulte [Automatizaciones](/docs/automations/).
+Una tarea periódica que inicia un agente o ejecuta un comando de terminal en uno de sus Workers. Cada automatización tiene su propio espacio de trabajo y mantiene una lista de sus ejecuciones. Consulte [Automatizaciones](/docs/automations/).
 
 ## B {#b}
 
@@ -116,7 +116,7 @@ El cifrado desde su aplicación hasta su Worker, para que el Hub situado entre a
 
 ### Event (evento) {#event}
 
-Una programación horaria o un comando de comprobación debajo de **Starts on** que inicia una [ejecución](#run) de una [automatización](#automation). Varios eventos en una misma automatización actúan como OR. Consulte [Crear una automatización](/docs/automations/create-an-automation/).
+Una programación horaria, un comando de comprobación o un webhook debajo de **Starts on** que inicia una [ejecución](#run) de una [automatización](#automation). Varios eventos en una misma automatización actúan como OR. Consulte [Crear una automatización](/docs/automations/create-an-automation/).
 
 ## F {#f}
 
@@ -238,7 +238,7 @@ Un trabajo que usted define para los agentes, como “Reviewer” (revisor), en 
 
 ### Run (ejecución) {#run}
 
-Una ejecución de una [automatización](#automation), incluidas su pestaña de agente principal, cualquier pestaña hija que abra en el mismo Worker y el worktree o la carpeta Scratch temporales que crea. Consulte [Ejecuciones, limpieza y cambios hechos por agentes](/docs/automations/runs/).
+Una ejecución de una [automatización](#automation). Incluye la pestaña principal de agente o de terminal, todas las pestañas hijas que la ejecución abre en el mismo Worker y el worktree temporal o la carpeta Scratch que crea. Consulte [Ejecuciones, limpieza y cambios hechos por agentes](/docs/automations/runs/).
 
 ## S {#s}
 

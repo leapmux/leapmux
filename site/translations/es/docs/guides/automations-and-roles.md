@@ -3,7 +3,7 @@ title: "Automatizar tareas periódicas con roles"
 description: "Combine roles de repositorio, valores predeterminados de inicio, memoria compartida y automatizaciones: corrija CI, envíe resúmenes y clasifique pull requests."
 type: docs
 weight: 9
-source_blob: c06fcaf678f70120fedd32926515e58dd2684ae3
+source_blob: b6b9094710fb14638c937a7d7437e589fe67df66
 ---
 
 Esta guía combina [roles de repositorio](/docs/workspace/shared-memory/#share-roles-in-a-repository), [valores predeterminados de inicio](/docs/agents/permissions/#launch-defaults), [memoria compartida](/docs/workspace/shared-memory/) y [automatizaciones](/docs/automations/) en una sola configuración periódica para un repositorio de Git. Al terminar, su máquina supervisa CI en `main`, envía un resumen cada mañana de lunes a viernes y clasifica por sí sola los pull requests de Dependabot.
@@ -202,7 +202,7 @@ Cada automatización aparece como un espacio de trabajo propio en la barra later
 
 - **Inspeccionar las ejecuciones:** Abra el menú **`⋯`** del espacio de trabajo de una automatización en la barra lateral izquierda y seleccione **Show Runs…** (o ejecute `leapmux automation runs "Fix CI on main"`) para ver el estado, la duración y los worktrees conservados de cada ejecución, o para usar **Pause** o **Run Now**.
 - **Revisar los cambios de los agentes en las automatizaciones:** Si un agente crea, edita o elimina una automatización, [Pestañas que requieren su atención](/docs/workspace/attention/) muestra **New Automation**, **Changed Automation** o **Deleted Automation**. Haga clic en **Review…** para inspeccionar cada campo modificado o en **Restore** para restaurar una versión anterior.
-- **Revisar los cambios de los agentes en roles y valores predeterminados de inicio:** Cuando un agente crea, edita o elimina un rol de cuenta, edita instrucciones, activa o desactiva la memoria compartida o cambia los valores predeterminados de inicio, el cambio se aplica de inmediato y añade una tarjeta en **Tabs That Need You**. Haga clic en **Review…** para inspeccionar los cambios acumulados y las versiones anteriores, haga clic en **Restore** para revertir el cambio (lo que incluye restaurar las entradas eliminadas junto con un rol) o haga clic en **Dismiss** para mantener el estado actual.
+- **Revisar los cambios de los agentes en roles y valores predeterminados de inicio:** Cuando un agente crea, edita o elimina un rol de cuenta, edita instrucciones, activa o desactiva la memoria compartida o cambia los valores predeterminados de inicio, el cambio se aplica de inmediato y añade una tarjeta en **Tabs That Need You**. Haga clic en **Review…** para inspeccionar los cambios acumulados y las versiones anteriores, haga clic en **Restore** para revertir el cambio (lo que incluye restaurar las entradas eliminadas junto con un rol) o haga clic en **Acknowledge** para mantener el estado actual.
 - **Dejar que un agente escriba automatizaciones nuevas:** Instale [Agent Skills](/docs/cli/agent-skills/) en **Preferences → Developer Tools**; después, invoque `/leapmux-automations` en cualquier pestaña de agente y describa la programación horaria o la comprobación que desea. El agente escribe el YAML, prueba cada comprobación con `leapmux automation test --file <path>` y crea la automatización por usted.
 
 ## Siguientes pasos {#next-steps}

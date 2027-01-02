@@ -3,17 +3,17 @@ title: "创建自动化"
 description: "在 LeapMux 中创建自动化：设置计划或检查、添加随机延迟或 Only if 条件、选择 Quiet 或 Tell Me，以及从命令行运行自动化。"
 type: docs
 weight: 1
-source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
+source_blob: d46cdcc302ff900943316ec157f3b732152a098c
 ---
 
-自动化可以在您的一台机器上按计划、在检查命令失败时，或由您手动启动编程智能体。本页介绍如何创建自动化，以及各项选项的作用。
+创建自动化后，可以按计划、在检查后或通过 webhook 启动智能体或执行终端命令。您也可以手动启动一次运行。
 
 ## 开始之前 {#before-you-begin}
 
 您需要：
 
-- 一台在线的机器（Worker），其中已安装并登录智能体程序。
-- 一个供智能体使用的文件夹，或选择 **Scratch** 在每次运行时使用新的空文件夹。
+- 一台在线的机器（Worker）。如果要运行智能体，请先安装智能体程序并登录。
+- 一个工作文件夹。也可以选择 **Scratch**，让每次运行都使用新的空文件夹。
 
 ## 在应用中创建 {#create-one-in-the-app}
 
@@ -23,17 +23,19 @@ source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
    - **Time：**\ 定时计划（例如 `weekdays 09:00` 或 `0 */6 * * *`）、时区、**Start** 延迟，以及机器关机时的处理方式（**Missed**）。
    - **Check：**\ 检查命令及其运行频率。请参阅[检查与条件](/docs/automations/checks/)。
    - **Webhook：**\ 一个 HTTPS 端点，在外部系统通知 LeapMux 时启动一次运行。请参阅[通过 webhook 启动](#start-from-a-webhook)。
-4. 在 **Each run starts** 下方选择机器、文件夹、Git 模式、角色、智能体和权限。
+4. 在 **Each run starts** 下方选择 **Agent** 或 **Terminal**。选择机器、文件夹和 Git 模式。
    - 对于 **Create New Worktree** 和 **Create New Branch**，请输入一个 **Branch prefix**。每次运行都会创建一个以此分支前缀开头的唯一分支。
-   - 新建自动化默认使用您为新自动化设置的[启动默认值](/docs/agents/permissions/#launch-defaults)（智能体、模型、推理强度和权限）。您可以在表单中更改这些设置。
+   - 智能体运行时会使用您为新自动化设置的[启动默认值](/docs/agents/permissions/#launch-defaults)（智能体、模型、推理强度和权限）。您可以在表单中更改这些设置。
    - 角色可以来自您的账户，也可以来自仓库中的 `.leapmux/conf/roles.yaml`。每次运行都会从自动化的工作文件夹读取 `.leapmux/conf/roles.yaml`，而不是从它新建的 worktree 中读取。
-5. 在指令框中写明任务。位于指令开头的斜杠命令不会作为命令执行。
+5. 指定任务。
+   - 如果选择 **Agent**，请选择角色、智能体和权限。用 Markdown 编写指令。指令开头的斜杠命令不会作为命令执行。
+   - 如果选择 **Terminal**，请选择 shell 并输入命令。Worker 会用您的账户直接执行该命令。shell 收到的是保存的命令，不包含检查输出或 webhook 文本。
 6. 点击 **Run Options** 旁的 **Change…**，以设置条件、时间限制或通知。
 7. 点击 **Create Automation**。
 
 {{< screenshot src="automation-form" alt="自动化对话框，上方包含 Name 和 Starts on 事件，下方包含带有机器、文件夹、Scratch、Git 模式、Branch prefix、Base branch 和指令的 Each run starts" caption="自动化表单：上方为 Name 和 Starts on 事件，下方为 Each run starts。" >}}
 
-如需稍后编辑自动化，请打开侧边栏中该自动化工作空间的 **`⋯`** 菜单，并选择 **Edit…**。如需不等待事件而立即启动一次运行，请在同一菜单中选择 **Run Now** 或 **Run Now with Text…**。
+如需稍后编辑自动化，请打开侧边栏中该自动化工作空间的 **`⋯`** 菜单，并选择 **Edit…**。如需不等待事件而立即启动一次运行，请在同一菜单中选择 **Run Now**。如果要运行智能体，可以选择 **Run Now with Text…** 添加一条消息。
 
 ## 组合定时计划、检查和条件 {#combine-schedules-checks-and-conditions}
 
@@ -86,13 +88,26 @@ source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
 
 ## 从命令行创建与测试 {#create-and-test-from-the-command-line}
 
-将自动化编写为 YAML 文件，在不创建运行的情况下测试其检查命令，并将其保存到 Worker 上：
+要在终端中运行命令，请用 `terminal` 部分替代 `agent` 和 `instruction`。以下示例会在每周一至周五执行 `git status`。将 `/src/api` 替换为您的仓库文件夹。
+
+```yaml
+name: Repository status
+events:
+  - time: weekdays 09:00
+terminal:
+  working_dir: /src/api
+  command: |
+    git status --short
+```
+
+将示例保存为 `ci-watch.yaml`。创建自动化并启动一次运行。
 
 ```sh
-leapmux automation test --file ci-watch.yaml
 leapmux automation create ci-watch.yaml
-leapmux automation run "Watch CI on main"
+leapmux automation run "Repository status"
 ```
+
+如果文件中有检查或 **Only if** 条件，可以用 `leapmux automation test --file ci-watch.yaml` 进行测试，无需启动运行。
 
 使用 `leapmux automation apply ci-watch.yaml` 可从同一文件更新现有自动化，或使用 `leapmux automation export <automation>` 将现有自动化导出为 YAML。配备 [`leapmux-automations` 技能](/docs/cli/agent-skills/)的智能体也可以为您编写、测试和保存自动化。
 

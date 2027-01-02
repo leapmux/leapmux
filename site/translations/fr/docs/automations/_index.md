@@ -1,14 +1,14 @@
 ---
 title: "Automatisations"
-description: "Exécutez des agents selon un calendrier ou si une vérification échoue, consultez leurs exécutions et le nettoyage, et restaurez les modifications des agents."
+description: "Planifiez agents et commandes de terminal ou lancez-les si une vérification échoue. Suivez les exécutions et le nettoyage, restaurez les changements des agents."
 type: docs
 weight: 5
 sidebar:
   open: false
-source_blob: 1a64e3ed07fac77d0e323fe0aad91444465b26e0
+source_blob: 0a06b7f5217adb1f038ae307f4c934bcc0e262c1
 ---
 
-Une automatisation (**Automation**) démarre un agent de programmation sur l’une de vos machines selon un calendrier ou lorsqu’une commande de vérification échoue. Chaque automatisation dispose de son propre espace de travail dans la barre latérale gauche et conserve la liste de ses exécutions.
+Une automatisation (**Automation**) démarre un agent ou exécute une commande de terminal sur l’une de vos machines. Un calendrier, une vérification ou un webhook peut déclencher une exécution. Chaque automatisation dispose de son propre espace de travail dans la barre latérale gauche et conserve la liste de ses exécutions.
 
 {{< cards >}}
   {{< card link="/docs/automations/create-an-automation/" title="Créer une automatisation" icon="clock" subtitle="Choisissez la machine, le dossier, le calendrier ou la vérification, la condition et les options de notification." >}}
