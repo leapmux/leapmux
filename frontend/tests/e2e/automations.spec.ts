@@ -584,7 +584,10 @@ test('puts the newest run first and marks a check blocked by a continued run', a
   await changeAutomationStateViaAPI(leapmuxServer, automationId, AutomationChangeKind.PAUSE)
   await openAppAs(page, leapmuxServer.adminToken)
   const first = (await runAutomationViaAPI(leapmuxServer, automationId)).run!
-  await expect.poll(async () => (await listAutomationRunsViaAPI(leapmuxServer, automationId)).runs[0]?.status).toBe(AutomationRunStatus.FINISHED)
+  await retryUntilPass(async () => {
+    const { runs } = await listAutomationRunsViaAPI(leapmuxServer, automationId)
+    expect(runs.find(run => run.runId === first.runId)?.status).toBe(AutomationRunStatus.FINISHED)
+  })
   const second = (await runAutomationViaAPI(leapmuxServer, automationId, 'KEEP_RUNNING')).run!
   try {
     await modelScript.waitForGate(gate)

@@ -673,9 +673,9 @@ func (c *cdpClient) readLoop() {
 	}
 }
 
-// pump relays the browser's messages to the client until the client
-// disconnects. The end of the pipe, a browser that stopped, disconnects it;
-// a per-stream queue overflow disconnects only this client.
+// pump relays browser messages and disconnects only this client on overflow.
+// When the pipe ends, the session disconnects its clients after it detaches
+// the stopped browser. An earlier close would let a client reconnect to it.
 func (c *cdpClient) pump() {
 	for {
 		event, ok := c.events.Next(c.ctx)
@@ -683,8 +683,6 @@ func (c *cdpClient) pump() {
 			if c.events.Overflowed() {
 				c.writeCancel()
 				c.disconnect(cdpReasonWriteFailed)
-			} else if c.ctx.Err() == nil {
-				c.disconnect(cdpReasonBrowserStopped)
 			}
 			return
 		}

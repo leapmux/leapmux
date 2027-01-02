@@ -1564,6 +1564,21 @@ func TestCdpProxyEndpointStartsAgainAfterItsClose(t *testing.T) {
 	}
 }
 
+// Run the pump after the pipe ends but before the manager suspends the
+// session. A reconnect in this interval would still get the dead browser.
+func TestCdpProxyPumpLeavesCrashDisconnectToSession(t *testing.T) {
+	t.Parallel()
+	reader, writer := io.Pipe()
+	conn := cdpconn.NewConn(reader, writer)
+	client := &cdpClient{
+		ctx:    t.Context(),
+		events: conn.Subscribe(""),
+		cancel: func() { t.Fatal("the pump disconnected the client before the session detached the browser") },
+	}
+	require.NoError(t, conn.Close())
+	client.pump()
+}
+
 // A browser that crashes disconnects the client with the reason that asks it
 // to connect again, and the endpoint stays for it.
 func TestCdpProxyBrowserCrashDisconnectsTheClient(t *testing.T) {
@@ -1578,6 +1593,10 @@ func TestCdpProxyBrowserCrashDisconnectsTheClient(t *testing.T) {
 	defer cancel()
 	_ = pageOf(t, s, "p1").proc.conn.Call(ctx, "", "Fake.crash", nil, nil)
 	requireClosedWith(t, client, cdpReasonBrowserStopped)
+	s.mu.Lock()
+	detached := s.proc == nil
+	s.mu.Unlock()
+	require.True(t, detached, "a client that receives the close can reconnect immediately")
 	require.Eventually(t, func() bool { return managerHolds(f.m) == 0 }, cdpTestWait, 10*time.Millisecond, "the client's end releases its hold")
 
 	again, _, err := DialCDPForTest(t, url)
