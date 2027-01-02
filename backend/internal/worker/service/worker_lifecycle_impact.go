@@ -88,12 +88,10 @@ func (i *LifecycleInventory) Load(ctx context.Context, q *db.Queries, owner user
 	}
 	kept := make([]*v1.TabIdent, 0, len(tabs))
 	for _, tab := range tabs {
-		switch tab.GetTabType() {
-		case v1.TabType_TAB_TYPE_UNSPECIFIED:
-			return errIncompleteImpact
-		case v1.TabType_TAB_TYPE_FILE, v1.TabType_TAB_TYPE_IMAGE, v1.TabType_TAB_TYPE_ARTIFACT, v1.TabType_TAB_TYPE_ARTIFACT_GROUP, v1.TabType_TAB_TYPE_ARTIFACTS, v1.TabType_TAB_TYPE_BROWSER, v1.TabType_TAB_TYPE_USAGE, v1.TabType_TAB_TYPE_SIDE_CHATS:
+		switch kind := tab.GetTabType(); {
+		case isPayloadTabType(kind):
 			// BuildTabSync already filtered these payloads by owner.
-		case v1.TabType_TAB_TYPE_TERMINAL:
+		case kind == v1.TabType_TAB_TYPE_TERMINAL:
 			mine, known := owned[tab.TabId]
 			if !known {
 				return errIncompleteImpact
@@ -101,7 +99,7 @@ func (i *LifecycleInventory) Load(ctx context.Context, q *db.Queries, owner user
 			if !mine {
 				continue
 			}
-		case v1.TabType_TAB_TYPE_AGENT:
+		case kind == v1.TabType_TAB_TYPE_AGENT:
 			root := i.AgentRoots[tab.TabId]
 			if root == "" {
 				return errIncompleteImpact
@@ -110,6 +108,8 @@ func (i *LifecycleInventory) Load(ctx context.Context, q *db.Queries, owner user
 				delete(i.AgentRoots, tab.TabId)
 				continue
 			}
+		default:
+			return errIncompleteImpact
 		}
 		kept = append(kept, tab)
 	}

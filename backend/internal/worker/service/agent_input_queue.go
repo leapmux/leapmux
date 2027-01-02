@@ -823,11 +823,11 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 					return
 				}
 				if attempt.ReplacedByAgentID != "" {
-					if _, err := svc.exactAgentCreation(ctx, caller.UserID, attempt.ID); err != nil {
+					if _, err := svc.exactAgentCreation(ctx, svc.Queries, caller.UserID, attempt.ID); err != nil {
 						sendNotFoundError(sender, "the historical agent attempt is unavailable")
 						return
 					}
-					_, err := svc.exactAgentCreation(ctx, caller.UserID, attempt.ReplacedByAgentID)
+					_, err := svc.exactAgentCreation(ctx, svc.Queries, caller.UserID, attempt.ReplacedByAgentID)
 					if err == nil {
 						response.ReplacedByAgentId = attempt.ReplacedByAgentID
 					} else if !errors.Is(err, sql.ErrNoRows) {

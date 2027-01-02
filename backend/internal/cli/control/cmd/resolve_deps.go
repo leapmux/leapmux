@@ -327,7 +327,19 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 			wt.agents = append(wt.agents, t.GetTab().GetTabId())
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			wt.terminals = append(wt.terminals, t.GetTab().GetTabId())
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+		case leapmuxv1.TabType_TAB_TYPE_FILE,
+			leapmuxv1.TabType_TAB_TYPE_IMAGE,
+			leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+			leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
+			leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
+			leapmuxv1.TabType_TAB_TYPE_BROWSER,
+			leapmuxv1.TabType_TAB_TYPE_USAGE,
+			leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS,
+			leapmuxv1.TabType_TAB_TYPE_MEMORY,
+			leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
+			leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
+			leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
+			leapmuxv1.TabType_TAB_TYPE_SEARCH:
 			wt.viewers = append(wt.viewers, t.GetTab())
 		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 			// The Worker reports nothing for a tab of an unknown type.
@@ -530,6 +542,21 @@ func viewerTabTitle(kind leapmuxv1.TabType, described describedTabPayload) (stri
 	}
 	if kind == leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS && payload.GetSideChats() != nil {
 		return "Side Chats", true
+	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_MEMORY && payload.GetMemory() != nil {
+		return "Memory", true
+	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_AUTOMATION && payload.GetAutomation() != nil {
+		return "Automation", true
+	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT && payload.GetPreviousAttempt() != nil {
+		return "Previous Attempt", true
+	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_OVERVIEW && payload.GetOverview() != nil {
+		return "Overview", true
+	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_SEARCH && payload.GetSearch() != nil {
+		return "Search", true
 	}
 	if browserPayload := payload.GetBrowser(); kind == leapmuxv1.TabType_TAB_TYPE_BROWSER && browserPayload != nil {
 		if title := strings.TrimSpace(browserPayload.GetTitle()); title != "" {

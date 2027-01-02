@@ -964,7 +964,8 @@ CREATE TABLE worker_tab_payloads (
     tab_id       TEXT NOT NULL,
     -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE,
     -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER, 8 = USAGE, 9 = ARTIFACT_GROUP,
-    -- 10 = SIDE_CHATS.
+    -- 10 = SIDE_CHATS, 11 = MEMORY, 12 = AUTOMATION, 13 = PREVIOUS_ATTEMPT,
+    -- 14 = OVERVIEW, 15 = SEARCH.
     -- TestWorkerTabPayloadTypesMatchThePayloadKinds pins the set to the kinds
     -- of TabPayload's oneof. Stored rather than derived from the payload so
     -- tab_locations can project it without decoding a blob, and so a row whose
@@ -977,38 +978,17 @@ CREATE TABLE worker_tab_payloads (
     -- newOwnedTabKey and bootstrap's payload-tab filter -- have no default
     -- case, so an out-of-range row would be keyed against nothing in the hub's
     -- tab list and reaped as an orphan.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 10),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 15),
     -- The serialized leapmux.v1.TabPayload. Opaque here on purpose: the shared
     -- columns beside it are exactly what shared code reads, and the kind-
     -- specific half belongs to the kind. Adding a payload kind is a proto
     -- change plus the tab_type CHECK above, and no other schema change.
     payload      BLOB NOT NULL,
-    -- The tab's git working directory, and the reason such a tab is a
-    -- first-class git citizen rather than a type shared code routes around.
-    -- agents.working_dir / terminals.working_dir are what every branch-context
-    -- operation resolves a tab through -- last-tab close inspection, the
-    -- sibling-on-this-branch scan, push -- and this column is this tab's entry
-    -- in that same lookup (see getTabWorkingDir).
-    --
-    -- It is the ORIGINATING tab's working dir, forwarded by the client that
-    -- opened this one, not something derived from the payload. A file (or an
-    -- image) is opened from an agent or terminal tab, and the branch group the
-    -- new tab renders in is that tab's; deriving a dir from a file path
-    -- instead would answer for whatever repo the file happens to sit in, which
-    -- is a different question and a different answer whenever the two diverge.
-    -- Writers that have no originating tab (`leapmux control tab open
-    -- --type=file`) fall back to the file's own directory, normalized once at
-    -- write time in TabPayloadStore.Register so every reader can just read the
-    -- column. It is duplicated out of the blob for that reason: SQL reads it.
+    -- Only FILE and BROWSER tabs store their Git working directory here so
+    -- tab_locations can read it without decoding the payload. A FILE tab uses
+    -- the originating directory or defaults to the directory of the file.
     working_dir  TEXT NOT NULL DEFAULT '',
-    -- Mirrors agents.workspace_archived and terminals.workspace_archived, and
-    -- exists for one reason: such a tab is a live reference to its working
-    -- directory, so the quake terminal there ends only when no such tab is
-    -- left. An ARCHIVED tab is not a live reference -- nobody can reach the
-    -- panel from it -- so the count needs the flag, not only the row.
-    --
-    -- The tab owns no process, so unlike the other two tables nothing here
-    -- pauses or stops on the flag. It is read, never acted on.
+    -- Archived tabs do not count toward the lifetime of a quake terminal.
     workspace_archived INTEGER NOT NULL DEFAULT 0,
     created_at   DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     PRIMARY KEY (user_id, tab_id)
@@ -1411,9 +1391,7 @@ CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_
 -- HARD DELETED on close, so its presence IS its openness.
 --
 -- The projection covers Git-participating payload-backed kinds only (FILE = 3
--- and BROWSER = 7); IMAGE (4), ARTIFACT (5), ARTIFACTS (6), USAGE (8),
--- ARTIFACT_GROUP (9), and SIDE_CHATS (10) never participate in worktrees or
--- quake reference counts.
+-- and BROWSER = 7). Other payloads never count toward worktrees or quake terminals.
 -- TestTabLocationsPayloadFilterMatchesProtoOrdinals pins the literals below.
 --
 -- workspace_archived rides along so the QUAKE REFERENCE COUNT can read this
@@ -1436,7 +1414,7 @@ CREATE TABLE tab_creations (
     worker_id TEXT NOT NULL CHECK (worker_id <> ''),
     tab_id TEXT NOT NULL,
     -- TabType ordinal. TestTabCreationEnumColumnsMatchProto pins the range.
-    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 10),
+    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 15),
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
     request_payload BLOB NOT NULL,
     publication_payload BLOB NOT NULL,

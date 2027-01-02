@@ -21,13 +21,9 @@ import (
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
-// TabPayloadStore keeps the private display data for FILE, IMAGE, and ARTIFACT
-// tabs under (user_id, tab_id). Clients receive the payload through
-// WatchWorkerPrivateEvents or GetTabPayload on the Worker E2EE channel.
-//
-// FILE payloads derive a worktree directory. IMAGE and ARTIFACT use the same
-// payload storage without pinning any directory or worktree; ARTIFACT keeps
-// its saved revision through a separate reference.
+// TabPayloadStore keeps private display data under (user_id, tab_id).
+// Clients receive it through WatchWorkerPrivateEvents or GetTabPayload
+// on the encrypted Worker channel. Only file and browser tabs pin worktrees.
 type TabPayloadStore struct {
 	q         *db.Queries
 	events    *PrivateEventsBus
@@ -58,8 +54,8 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 	if err != nil {
 		return fmt.Errorf("register tab payload: %w: %w", ErrInvalidTabPayload, err)
 	}
-	if tabcreation.IsArtifactViewerTabType(tabType) {
-		return fmt.Errorf("artifact viewers require transactional creation: %w", ErrInvalidTabPayload)
+	if tabcreation.IsArtifactViewerTabType(tabType) || p.Payload.GetAutomation() != nil || p.Payload.GetPreviousAttempt() != nil {
+		return fmt.Errorf("this viewer requires transactional creation: %w", ErrInvalidTabPayload)
 	}
 	stored := proto.Clone(p.Payload).(*leapmuxv1.TabPayload)
 	if browserPayload := stored.GetBrowser(); browserPayload != nil {
@@ -302,6 +298,22 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 		return leapmuxv1.TabType_TAB_TYPE_USAGE, nil
 	case *leapmuxv1.TabPayload_SideChats:
 		return leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS, nil
+	case *leapmuxv1.TabPayload_Memory:
+		return leapmuxv1.TabType_TAB_TYPE_MEMORY, nil
+	case *leapmuxv1.TabPayload_Automation:
+		if !tabcreation.ValidTabID(kind.Automation.GetAutomationId()) {
+			return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, errAutomationID
+		}
+		return leapmuxv1.TabType_TAB_TYPE_AUTOMATION, nil
+	case *leapmuxv1.TabPayload_PreviousAttempt:
+		if !tabcreation.ValidTabID(kind.PreviousAttempt.GetAgentId()) {
+			return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, errors.New("a previous attempt requires a valid agent ID")
+		}
+		return leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT, nil
+	case *leapmuxv1.TabPayload_Overview:
+		return leapmuxv1.TabType_TAB_TYPE_OVERVIEW, nil
+	case *leapmuxv1.TabPayload_Search:
+		return leapmuxv1.TabType_TAB_TYPE_SEARCH, nil
 	case *leapmuxv1.TabPayload_Browser:
 		// Only the RPC entry checks caller rights, creator, and binding.
 		// Stored payloads and events have no caller.
@@ -333,7 +345,12 @@ func isPayloadTabType(t leapmuxv1.TabType) bool {
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 		leapmuxv1.TabType_TAB_TYPE_BROWSER,
 		leapmuxv1.TabType_TAB_TYPE_USAGE,
-		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS,
+		leapmuxv1.TabType_TAB_TYPE_MEMORY,
+		leapmuxv1.TabType_TAB_TYPE_AUTOMATION,
+		leapmuxv1.TabType_TAB_TYPE_PREVIOUS_ATTEMPT,
+		leapmuxv1.TabType_TAB_TYPE_OVERVIEW,
+		leapmuxv1.TabType_TAB_TYPE_SEARCH:
 		return true
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 		leapmuxv1.TabType_TAB_TYPE_AGENT,
@@ -363,12 +380,10 @@ func tabPayloadLinkDir(payload *leapmuxv1.TabPayload) string {
 	return ""
 }
 
-// resolveTabPayloadWorkingDir picks the working dir a tab is stored with.
-// IMAGE and ARTIFACT tabs have no working directory or worktree association,
-// so they always store "". FILE tabs normalize the caller's working dir with
-// the file's own directory as fallback.
+// File and browser tabs use a Git directory. The artifact library keeps
+// optional directory context in its payload only. Other viewers ignore it.
 func resolveTabPayloadWorkingDir(payload *leapmuxv1.TabPayload) (string, error) {
-	if payload.GetArtifact() != nil || payload.GetArtifactGroup() != nil || payload.GetImage() != nil || payload.GetUsage() != nil || payload.GetSideChats() != nil {
+	if payload.GetFile() == nil && payload.GetBrowser() == nil && payload.GetArtifactLibrary() == nil {
 		return "", nil
 	}
 	raw := payload.GetWorkingDir()
