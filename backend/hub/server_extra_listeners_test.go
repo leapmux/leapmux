@@ -48,7 +48,7 @@ func startTestServerIn(t *testing.T, cfg *config.Config, dataDir, localListen st
 	t.Cleanup(stop)
 	select {
 	case <-srv.Ready():
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the Hub did not finish initialization")
 	}
 	return srv, stop

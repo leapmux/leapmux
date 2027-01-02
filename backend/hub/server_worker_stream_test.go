@@ -34,7 +34,7 @@ import (
 func TestServer_AWorkerRegistersAndConnectsThroughAnHTTP1OnlyProxy(t *testing.T) {
 	t.Parallel()
 	srv := startTestServer(t, &config.Config{})
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	owner := storetest.SeedUser(t, srv.store, "proxy-worker-owner")
 	key := id.Generate()
 	require.NoError(t, srv.store.RegistrationKeys().Create(ctx, store.CreateRegistrationKeyParams{KeyHash: srv.hasher.Hash(key), ID: id.Generate(), CreatedBy: userid.MustNew(owner.ID), ExpiresAt: time.Now().Add(time.Hour)}))
@@ -93,7 +93,7 @@ func TestServer_AWorkerRegistersAndConnectsThroughAnHTTP1OnlyProxy(t *testing.T)
 func TestServer_ShutdownTellsAConnectedWorkerAndEndsItsStream(t *testing.T) {
 	logs := testutil.CaptureDefaultLogger(t)
 	srv, stop := startTestServerIn(t, &config.Config{}, t.TempDir(), locallistentest.UniqueListenURL(t, "worker-shutdown"))
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	owner := storetest.SeedUser(t, srv.store, "shutdown-worker-owner")
 	hello := workermgrtest.TestHello()
 	credentials, err := srv.RegisterWorker(ctx, owner.ID, hello.GetKeys())
@@ -108,10 +108,13 @@ func TestServer_ShutdownTellsAConnectedWorkerAndEndsItsStream(t *testing.T) {
 	greeting, err := stream.Receive(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, greeting.GetWorkerIdentity())
+	// Registration writes to SQLite. Give shutdown its own wait for the
+	// WebSocket close and the release of the Hub's database lease.
+	shutdownCtx := testutil.WallClockContext(t)
 	stopped := make(chan struct{})
 	go func() { stop(); close(stopped) }()
 	for {
-		notification, err := stream.Receive(ctx)
+		notification, err := stream.Receive(shutdownCtx)
 		require.NoError(t, err)
 		if notification.GetHubShuttingDown() != nil {
 			assert.Equal(t, int32(10), notification.GetHubShuttingDown().GetRetryDelaySeconds())
@@ -120,13 +123,13 @@ func TestServer_ShutdownTellsAConnectedWorkerAndEndsItsStream(t *testing.T) {
 		require.True(t, notification.GetWorkerIdentity() != nil || notification.GetMessagingListenerAssignment() != nil,
 			"only an identity redelivery or messaging listener assignment may precede shutdown")
 	}
-	_, err = stream.Receive(ctx)
+	_, err = stream.Receive(shutdownCtx)
 	require.Error(t, err)
 	assert.True(t, websocket.CloseStatus(err) == websocket.StatusNormalClosure || errors.Is(err, io.EOF), "unexpected stream end: %v", err)
 	select {
 	case <-stopped:
-	case <-ctx.Done():
-		t.Fatal("Hub shutdown did not drain its Worker stream")
+	case <-shutdownCtx.Done():
+		t.Fatalf("Hub shutdown did not finish after the Worker stream closed. Hub log follows.\n%s", logs.String())
 	}
 	assert.NotContains(t, logs.String(), "websocket handler drain timed out")
 }
