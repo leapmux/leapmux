@@ -475,9 +475,10 @@ describe('side chats in a file', () => {
 
   it('goes back from a part of a large file to the start of it for a jump to a card there', async () => {
     const scrolled = spyOnCardScroll()
-    working = Array.from({ length: 200_000 }, (_, index) => `line ${index + 1}`).join('\n')
+    // Long lines pass the read limit of the viewer with few rows, and each row takes time.
+    working = Array.from({ length: 5_000 }, (_, index) => `line ${index + 1} ${'x'.repeat(300)}`).join('\n')
     const id = open(linesSource({ line: 5 }))
-    const view = await mount({ searchWindowRequest: { aroundByteOffset: working.indexOf('line 150000'), targetLine: 150_000, nonce: 1 } })
+    const view = await mount({ searchWindowRequest: { aroundByteOffset: working.indexOf('line 4000 '), targetLine: 4_000, nonce: 1 } })
     await shown()
     expect(screen.getByTestId('file-large-window-banner')).toBeInTheDocument()
     expect(footer()).toHaveTextContent('1 side chat past the shown part')
