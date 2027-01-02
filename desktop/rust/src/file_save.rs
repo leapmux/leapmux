@@ -109,7 +109,7 @@ pub(crate) const MAX_SAVE_COLLISION_ATTEMPTS: u32 = 1024;
 ///
 /// Two invariants load-bearing for #285:
 /// - Distinctive (`.leapmux.tmp`, not a bare `.tmp`): distinctive enough
-///   that the startup sweep never matches a generic `*.tmp` some other
+///   that the sweep never matches a generic `*.tmp` some other
 ///   tool left in Downloads. This is a naming convention, not a hard
 ///   guarantee against a foreign file that deliberately reuses the
 ///   suffix; what makes the sweep safe for *our* files is that
@@ -174,6 +174,8 @@ pub(crate) struct SaveStreamRegistry {
     /// Starts at 1 so a freshly constructed registry never hands out 0 —
     /// keeps "0 == sentinel" assumptions on the JS side safe.
     next_id: AtomicU64,
+    #[cfg(target_os = "macos")]
+    first_download: std::sync::Once,
     // Recovers from poisoning via the `recover` helper; the per-handle
     // `Arc<Mutex<File>>` in `write_chunk` is the exception and fails closed.
     // See the PendingMap comment above and
@@ -185,6 +187,8 @@ impl SaveStreamRegistry {
     pub(crate) fn new() -> Self {
         Self {
             next_id: AtomicU64::new(1),
+            #[cfg(target_os = "macos")]
+            first_download: std::sync::Once::new(),
             handles: Mutex::new(HashMap::new()),
         }
     }
@@ -356,7 +360,7 @@ impl SaveStreamRegistry {
     /// exit) covers a dead JS pump or a normal quit, but a hard process
     /// death (SIGKILL, crash, power loss) takes this registry down with it
     /// and strands the partial on disk. `sweep_orphan_tmps` reclaims those
-    /// left in Downloads at the next startup (a Save-as partial stranded
+    /// left in Downloads at the next sweep (a Save-as partial stranded
     /// elsewhere is inert, not swept -- see `open_tmp_for_write`); until
     /// then a stale partial is indistinguishable from a live reservation
     /// and forces a spurious "(N)" suffix (see `open_unique_tmp`). See
@@ -388,29 +392,36 @@ impl SaveStreamRegistry {
         }
     }
 
-    /// Delete orphaned save partials under `dir` left by a prior hard
-    /// process death. Safe at the sole (startup) call site because three
-    /// legs hold together there:
-    ///
-    /// 1. Distinctive suffix (`is_partial_name`) — a match is a LeapMux
-    ///    save partial by construction: `defuse_final_path` keeps every
-    ///    LeapMux *final* clear of `SAVE_TMP_SUFFIX`, and a generic `*.tmp`
-    ///    from another tool never matches.
-    /// 2. `tauri-plugin-single-instance` — no other LeapMux process can
-    ///    be mid-save when this runs at startup.
-    /// 3. The registry is empty and not yet `manage`d at the call site, so
-    ///    none of our own saves is in flight.
-    ///
-    /// The live-`tmp_path` cross-check below spares any partial already in
-    /// the registry, but it is NOT enough on its own to make a *periodic*
-    /// call safe: `live` is snapshotted before `read_dir`, so a save that
-    /// starts afterward is on disk yet absent from the snapshot, and the
-    /// comparison is byte-exact on uncanonicalized paths. A future periodic
-    /// caller must first close that race (snapshot under the same lock that
-    /// guards insert, or re-check membership immediately before each
-    /// remove) and pass the identical `dirs::download_dir()` value
-    /// `file_save_open` uses. See https://github.com/leapmux/leapmux/issues/285.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn before_save_as(&self, file: &Path, downloads: &Path) {
+        use std::os::unix::fs::MetadataExt;
+        let Some(parent) = file.parent() else { return };
+        // A native save dialog can resolve a symlink in the Downloads path.
+        // Compare directory identity before a partial can become visible.
+        let same_directory = parent == downloads
+            || matches!(
+                (std::fs::metadata(parent), std::fs::metadata(downloads)),
+                (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino()
+            );
+        if same_directory {
+            self.sweep_orphan_tmps(downloads);
+        }
+    }
+
+    /// Only the first download on macOS may sweep. Downloads is protected
+    /// and even listing it at startup prompts before a user chooses a mode.
+    /// Both save paths wait here before creating a partial. A concurrent
+    /// sweep could delete a new file before insert records its handle.
     pub(crate) fn sweep_orphan_tmps(&self, dir: &Path) {
+        #[cfg(target_os = "macos")]
+        self.first_download.call_once(|| self.remove_orphans(dir));
+        #[cfg(not(target_os = "macos"))]
+        self.remove_orphans(dir);
+    }
+
+    // Single-instance startup and the reserved suffix distinguish these
+    // partials from other files. See https://github.com/leapmux/leapmux/issues/285.
+    fn remove_orphans(&self, dir: &Path) {
         let live: HashSet<PathBuf> = {
             let guard = recover(&self.handles);
             guard.values().map(|h| h.tmp_path.clone()).collect()
@@ -496,7 +507,7 @@ pub(crate) fn is_partial_name(name: &OsStr) -> bool {
 /// same reserved-suffix defuse: the Downloads auto-name flow inside
 /// `open_unique_tmp`, and the Save-as dialog via this helper. Without it a
 /// server-supplied name like `report.leapmux.tmp` (or a Save-as target
-/// typed into Downloads) would commit a real final the next startup sweep
+/// typed into Downloads) would commit a real final the next sweep
 /// removes. See https://github.com/leapmux/leapmux/issues/285.
 pub(crate) fn defuse_final_path(path: PathBuf) -> PathBuf {
     if path.file_name().is_some_and(is_partial_name) {
@@ -527,7 +538,7 @@ pub(crate) fn resolve_save_as_final(chosen: PathBuf) -> Result<PathBuf, String> 
             Ok(true) => {
                 return Err(format!(
                     "cannot save: {} already exists (a name ending in \
-                     {SAVE_TMP_SUFFIX} was redirected to avoid the startup sweep)",
+                     {SAVE_TMP_SUFFIX} was redirected to avoid the sweep)",
                     final_path.display()
                 ))
             }
@@ -601,14 +612,14 @@ pub(crate) struct SaveStreamHandle {
 /// `sweep_orphan_tmps` reclaims it (#285). Filenames that themselves end
 /// in `SAVE_TMP_SUFFIX` are defused by appending `.download` before the
 /// collision loop — otherwise a committed final ending in the suffix
-/// would be deleted by the next startup sweep.
+/// would be deleted by the next sweep.
 pub(crate) fn open_unique_tmp(
     dir: PathBuf,
     filename: String,
 ) -> Result<(std::fs::File, PathBuf, PathBuf), String> {
     // Defuse reserved-suffix finals: a server-supplied name like
     // `report.leapmux.tmp` would otherwise commit a final the next
-    // startup sweep would delete. Collision candidates built from the
+    // sweep would delete. Collision candidates built from the
     // defused name (`evil.leapmux.tmp (1).download`) never end in the
     // suffix. `file_save_open_dialog` applies the same defuse
     // (`defuse_final_path`) to Save-as targets.
@@ -674,8 +685,16 @@ pub(crate) async fn file_save_open(
         .to_string_lossy()
         .into_owned();
     let registry = registry.inner().clone();
-    let (file, tmp_path, final_path) =
-        run_blocking(move || open_unique_tmp(downloads, safe_name)).await?;
+    let (file, tmp_path, final_path) = run_blocking({
+        #[cfg(target_os = "macos")]
+        let registry = registry.clone();
+        move || {
+            #[cfg(target_os = "macos")]
+            registry.sweep_orphan_tmps(&downloads);
+            open_unique_tmp(downloads, safe_name)
+        }
+    })
+    .await?;
     Ok(registry.insert(file, tmp_path, final_path))
 }
 
@@ -704,7 +723,7 @@ pub(crate) async fn file_save_open_dialog(
         return Ok(None);
     };
     // Defuse a Save-as target whose name ends in the reserved partial
-    // suffix so the next startup sweep can't mistake the committed final
+    // suffix so the next sweep can't mistake the committed final
     // for an orphan and delete it (#285) -- the same guard `open_unique_tmp`
     // applies to the Downloads flow. This runs after the native dialog's
     // own overwrite prompt, so for such a name the `.download` variant is
@@ -718,7 +737,15 @@ pub(crate) async fn file_save_open_dialog(
     let registry = registry.inner().clone();
     let (file, tmp_path) = run_blocking({
         let final_path = final_path.clone();
-        move || open_tmp_for_write(&final_path)
+        #[cfg(target_os = "macos")]
+        let registry = registry.clone();
+        move || {
+            #[cfg(target_os = "macos")]
+            if let Some(downloads) = dirs::download_dir() {
+                registry.before_save_as(&final_path, &downloads);
+            }
+            open_tmp_for_write(&final_path)
+        }
     })
     .await?;
     Ok(Some(registry.insert(file, tmp_path, final_path)))

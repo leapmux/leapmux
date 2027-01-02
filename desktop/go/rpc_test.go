@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/lifecycle"
 	tunnelpkg "github.com/leapmux/leapmux/tunnel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -760,7 +761,8 @@ func TestRPCSessionClosesRelayOnUndeliverableEventFrame(t *testing.T) {
 	relayCtx, relayCancel := context.WithCancel(app.ctx)
 	t.Cleanup(relayCancel)
 	relay := &ChannelRelay{
-		ws: ws, ctx: relayCtx, cancel: relayCancel, done: make(chan struct{}), emit: app.EmitEvent,
+		kind: controlRelayKind,
+		ws:   ws, ctx: relayCtx, cancel: relayCancel, done: make(chan struct{}), emit: app.EmitEvent,
 	}
 	relay.stampOwner(1) // the wrapper id this relay was installed under
 	go relay.runReadLoop()
@@ -806,7 +808,7 @@ func TestRPCSessionClosesRelayOnUndeliverableEventFrame(t *testing.T) {
 func TestCloseRelayForUndeliverableEvent_LeavesSuccessorRelayAlone(t *testing.T) {
 	app := NewApp("")
 	t.Cleanup(func() {
-		// Detach the synthetic nil-ws relay before Shutdown calls closeChannelRelayOn.
+		// Detach the synthetic nil-ws relay before Shutdown calls detachRelays.
 		app.lifecycleMu.Lock()
 		if app.connection != nil {
 			app.connection.relay = nil
@@ -820,6 +822,7 @@ func TestCloseRelayForUndeliverableEvent_LeavesSuccessorRelayAlone(t *testing.T)
 	// emitter (owner 1) is no longer installed -- its undeliverable close runs
 	// AFTER the supersede, exactly the race the gate exists for.
 	successor := &ChannelRelay{
+		kind:   controlRelayKind,
 		ws:     nil, // no real socket; this relay only needs to survive the gate
 		ctx:    app.ctx,
 		cancel: func() {},
@@ -1560,6 +1563,7 @@ func TestRPCSessionInspectLocalBusyWork(t *testing.T) {
 						TotalCount: 5,
 					},
 				},
+				Computers: []busywork.Computer{{TabID: "screen", Title: "Virtual", Applications: true, Recording: true}},
 				SideChats: []busywork.SideChat{{ChatID: "chat-1", Title: "Why does the retry wait twice?"}},
 			}
 		},
@@ -1596,6 +1600,11 @@ func TestRPCSessionInspectLocalBusyWork(t *testing.T) {
 	assert.Equal(t, int32(51240), busy.GetTerminals()[0].GetProcesses()[1].GetPid())
 	assert.Equal(t, "esbuild", busy.GetTerminals()[0].GetProcesses()[1].GetName())
 
+	require.Len(t, busy.GetComputers(), 1)
+	assert.Equal(t, "screen", busy.GetComputers()[0].GetTabId())
+	assert.Equal(t, "Virtual", busy.GetComputers()[0].GetTitle())
+	assert.True(t, busy.GetComputers()[0].GetApplications())
+	assert.True(t, busy.GetComputers()[0].GetRecording())
 	require.Len(t, busy.GetSideChats(), 1)
 	assert.Equal(t, "chat-1", busy.GetSideChats()[0].GetChatId())
 	assert.Equal(t, "Why does the retry wait twice?", busy.GetSideChats()[0].GetTitle())
@@ -1854,6 +1863,64 @@ func TestRPCSession_OpenUserEventsRelay_ValidatesClientIDAndForwardsLayoutSync(t
 			require.Empty(t, frame.GetResponse().GetError(), "valid client_id must open the relay cleanly")
 			require.Len(t, layoutSyncQueries, 1)
 			assert.Equal(t, []string{tc.layoutSync}, <-layoutSyncQueries)
+		})
+	}
+}
+
+func TestRPCConnectSoloClassifiesAlreadyRunningByErrorType(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		startErr           error
+		wantAlreadyRunning bool
+		wantErrorSubstring string
+	}{
+		{
+			name:               "wrapped ErrDirectoryInUse",
+			startErr:           fmt.Errorf("acquire the solo data directory: %w: /tmp/solo", lifecycle.ErrDirectoryInUse),
+			wantAlreadyRunning: true,
+		},
+		{
+			name:               "wrapped ErrInstanceRunning",
+			startErr:           fmt.Errorf("open runtime: %w", lifecycle.ErrInstanceRunning),
+			wantAlreadyRunning: true,
+		},
+		{
+			name:               "plain string with matching text is not classified as already running",
+			startErr:           errors.New("the data directory is in use by another instance"),
+			wantErrorSubstring: "the data directory is in use by another instance",
+		},
+		{
+			name:               "unrelated startup failure",
+			startErr:           errors.New("permission denied"),
+			wantErrorSubstring: "permission denied",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := NewApp("")
+			t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+			app.startSolo = func(context.Context) (*soloRuntime, error) {
+				return nil, tc.startErr
+			}
+			var out bytes.Buffer
+			session := NewRPCSession(app, bytes.NewReader(nil), &out, nil)
+			session.handleRequest(t.Context(), &desktoppb.Request{
+				Id:     1,
+				Method: &desktoppb.Request_ConnectSolo{ConnectSolo: &desktoppb.ConnectSoloRequest{}},
+			}, nil)
+
+			frame, err := ReadFrame(&out)
+			require.NoError(t, err)
+			resp := frame.GetResponse()
+			require.NotNil(t, resp)
+			if tc.wantAlreadyRunning {
+				require.Empty(t, resp.GetError())
+				already := resp.GetConnectSolo().GetAlreadyRunning()
+				require.NotNil(t, already)
+				assert.Equal(t, "leapmux down", already.GetStopCommand())
+				return
+			}
+			assert.Nil(t, resp.GetConnectSolo())
+			assert.Contains(t, resp.GetError(), tc.wantErrorSubstring)
 		})
 	}
 }

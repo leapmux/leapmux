@@ -6,7 +6,7 @@
 # When ${MACOS_CODESIGN_IDENTITY} is unset, falls back to ad-hoc signing so
 # local-dev builds still produce a runnable bundle without an Apple cert.
 #
-# Usage: sign-macos.sh <app-path>
+# Usage: sign-macos.sh <app-path> [--notarize]
 #
 # Env:
 #   MACOS_CODESIGN_IDENTITY   Full identity, e.g. "Developer ID Application: ... (TEAMID)".
@@ -17,21 +17,28 @@
 
 set -euo pipefail
 
-if [ "$#" -ne 1 ]; then
-  echo "usage: $0 <app-path>" >&2
+if [[ $# -ne 1 && ( $# -ne 2 || "$2" != --notarize ) ]]; then
+  echo "usage: $0 <app-path> [--notarize]" >&2
   exit 2
 fi
 
 APP_PATH="$1"
+shift
 
 if [ ! -d "${APP_PATH}" ]; then
   echo "sign-macos: app bundle not found: ${APP_PATH}" >&2
   exit 1
 fi
 
-# Ad-hoc fallback for local dev: same behavior as the previous Taskfile branch.
+SERVICE_APP="${APP_PATH}/Contents/Helpers/LeapMux Service.app"
+HELPER_COMPUTER_APP="${SERVICE_APP}/Contents/Helpers/LeapMux Computer Use.app"
+
+# Ad-hoc fallback for local dev: sign nested companion app bundle before the outer app.
 if [ -z "${MACOS_CODESIGN_IDENTITY:-}" ]; then
   echo "sign-macos: MACOS_CODESIGN_IDENTITY unset; using ad-hoc signing." >&2
+  if [ -d "${HELPER_COMPUTER_APP}" ]; then
+    codesign --force --deep --sign - "${SERVICE_APP}"
+  fi
   codesign --force --deep --sign - "${APP_PATH}"
   codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
   exit 0
@@ -69,6 +76,7 @@ MACH_O_LIST="$(mktemp -t leapmux-sign-list)"
 trap 'rm -f "${MACH_O_LIST}"' EXIT
 
 while IFS= read -r -d '' f; do
+  [[ "$f" == "$SERVICE_APP/"* ]] && continue
   desc="$(file -b "$f")"
   case "${desc}" in
     *Mach-O*) printf '%s\n' "$f" >> "${MACH_O_LIST}" ;;
@@ -104,10 +112,13 @@ awk -F'/' '{ printf "%05d\t%s\n", NF, $0 }' "${MACH_O_LIST}" \
       fi
     done
 
-# Sign the outer .app bundle last with the main-binary entitlements. Use
-# --deep here so any nested bundles we missed (frameworks etc.) inherit a
-# valid signature. Inner Mach-O are already signed above; --deep won't
-# re-sign them.
+# The CLI download and the desktop package use identical signing steps.
+bash "$(dirname "$0")/sign-service.sh" "$SERVICE_APP" "$@"
+
+# Sign the outer .app bundle last with the main-binary entitlements. This
+# command signs no nested code, so each nested bundle needs its own step
+# above. The verification below fails when a nested bundle has no valid
+# signature.
 codesign --force --options runtime --timestamp \
   --entitlements "${MACOS_ENTITLEMENTS_PATH}" \
   --sign "${MACOS_CODESIGN_IDENTITY}" \

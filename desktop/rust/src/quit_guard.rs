@@ -56,7 +56,17 @@ pub(crate) struct BusySideChatWork {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct BusyComputerWork {
+    pub tab_id: String,
+    pub title: String,
+    pub recording: bool,
+    pub applications: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct LocalBusyWork {
+    pub computers: Vec<BusyComputerWork>,
     pub agents: Vec<BusyAgentWork>,
     pub terminals: Vec<BusyTerminalWork>,
     pub side_chats: Vec<BusySideChatWork>,
@@ -64,7 +74,10 @@ pub(crate) struct LocalBusyWork {
 
 impl LocalBusyWork {
     pub(crate) fn is_empty(&self) -> bool {
-        self.agents.is_empty() && self.terminals.is_empty() && self.side_chats.is_empty()
+        self.agents.is_empty()
+            && self.terminals.is_empty()
+            && self.side_chats.is_empty()
+            && self.computers.is_empty()
     }
 
     pub(crate) fn from_proto(resp: proto::InspectLocalBusyWorkResponse) -> Self {
@@ -94,6 +107,16 @@ impl LocalBusyWork {
                         })
                         .collect(),
                     total_count: t.total_count,
+                })
+                .collect(),
+            computers: resp
+                .computers
+                .into_iter()
+                .map(|c| BusyComputerWork {
+                    tab_id: c.tab_id,
+                    title: c.title,
+                    recording: c.recording,
+                    applications: c.applications,
                 })
                 .collect(),
             side_chats: resp
@@ -589,7 +612,7 @@ pub(crate) fn format_native_quit_message(busy: &LocalBusyWork) -> String {
         }
     }
 
-    let total_tabs = busy.agents.len() + busy.terminals.len();
+    let total_tabs = busy.agents.len() + busy.terminals.len() + busy.computers.len();
     let total_side_chats = busy.side_chats.len();
     let mut totals = Vec::new();
     if total_tabs > 0 || total_side_chats == 0 {
@@ -664,6 +687,22 @@ pub(crate) fn format_native_quit_message(busy: &LocalBusyWork) -> String {
         lines.push(format!(
             "• {title} — {total} {proc_word} running ({summary})"
         ));
+    }
+
+    for computer in &busy.computers {
+        let title = if computer.title.is_empty() {
+            "Computer"
+        } else {
+            &computer.title
+        };
+        let mut losses = Vec::new();
+        if computer.applications {
+            losses.push("Applications on this virtual desktop end and unsaved work is lost.");
+        }
+        if computer.recording {
+            losses.push("The recording stops.");
+        }
+        lines.push(format!("• {title} — {}", losses.join(" ")));
     }
 
     for chat in &busy.side_chats {
@@ -1094,6 +1133,18 @@ mod tests {
         assert_eq!(terminal_only.terminals[0].total_count, 3);
         assert_eq!(terminal_only.terminals[0].processes[0].pid, 51234);
         assert_eq!(terminal_only.terminals[0].processes[0].name, "node");
+
+        let desktop = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
+            computers: vec![proto::BusyComputerWork {
+                tab_id: "screen".into(),
+                title: "Virtual 2".into(),
+                recording: true,
+                applications: true,
+            }],
+            ..Default::default()
+        });
+        assert!(!desktop.is_empty());
+        assert_eq!(format_native_quit_message(&desktop), "Quitting stops work in 1 tab:\n\n• Virtual 2 — Applications on this virtual desktop end and unsaved work is lost. The recording stops.");
 
         let side_chat_only = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
             side_chats: vec![proto::BusySideChatWork {

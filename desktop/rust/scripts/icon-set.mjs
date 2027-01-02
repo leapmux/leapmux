@@ -71,6 +71,12 @@ export const SHARED_ICON_FILES = [
 export const ICO_FILE = 'icon.ico'
 export const ICO_SIZE = 256
 
+// iconutil expects a pair of standard and Retina images for each logical size.
+export const MACOS_ICONSET = [16, 32, 128, 256, 512]
+  .flatMap(size => [`icon_${size}x${size}.png`, `icon_${size}x${size}@2x.png`])
+export const COMPUTER_ICO = 'computer.ico'
+export const COMPUTER_ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+
 // The tray / menu-bar icons.
 //
 // They are NOT bundler icons and must never join the two lists above or

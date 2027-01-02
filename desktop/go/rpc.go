@@ -14,6 +14,7 @@ import (
 
 	"github.com/leapmux/leapmux/channelwire"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
+	"github.com/leapmux/leapmux/lifecycle"
 
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/version"
@@ -498,6 +499,14 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			},
 		})
 
+	case *desktoppb.Request_LauncherPermissions:
+		permissions, err := s.app.launcherPermissions(ctx, m.LauncherPermissions)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_LauncherPermissions{LauncherPermissions: permissions}})
+
 	case *desktoppb.Request_CheckFullDiskAccess:
 		s.writeResponse(&desktoppb.Response{
 			Id:     id,
@@ -509,10 +518,34 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 
 	case *desktoppb.Request_ConnectSolo:
 		if err := s.app.ConnectSolo(ctx); err != nil {
+			if errors.Is(err, lifecycle.ErrDirectoryInUse) || errors.Is(err, lifecycle.ErrInstanceRunning) {
+				s.writeResponse(&desktoppb.Response{
+					Id: id,
+					Result: &desktoppb.Response_ConnectSolo{
+						ConnectSolo: &desktoppb.ConnectSoloResponse{
+							Result: &desktoppb.ConnectSoloResponse_AlreadyRunning{
+								AlreadyRunning: &desktoppb.SoloAlreadyRunning{
+									StopCommand: "leapmux down",
+								},
+							},
+						},
+					},
+				})
+				return
+			}
 			s.writeError(id, err)
 			return
 		}
-		s.writeSidecarInfo(id)
+		s.writeResponse(&desktoppb.Response{
+			Id: id,
+			Result: &desktoppb.Response_ConnectSolo{
+				ConnectSolo: &desktoppb.ConnectSoloResponse{
+					Result: &desktoppb.ConnectSoloResponse_Info{
+						Info: s.app.SidecarInfo(),
+					},
+				},
+			},
+		})
 
 	case *desktoppb.Request_ConnectDistributed:
 		if err := s.app.ConnectDistributed(ctx, m.ConnectDistributed.HubUrl); err != nil {
@@ -547,6 +580,15 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 
 	case *desktoppb.Request_CloseChannelRelay:
 		s.writeErrOrOK(id, s.app.CloseChannelRelay(m.CloseChannelRelay.GetRelayId()))
+
+	case *desktoppb.Request_OpenMediaRelay:
+		s.writeErrOrOK(id, s.app.OpenMediaRelay(ctx, m.OpenMediaRelay.GetRelayId()))
+
+	case *desktoppb.Request_SendMediaMessage:
+		s.writeErrOrOK(id, s.app.SendMediaMessage(ctx, m.SendMediaMessage.GetRelayId(), m.SendMediaMessage.Data))
+
+	case *desktoppb.Request_CloseMediaRelay:
+		s.writeErrOrOK(id, s.app.CloseMediaRelay(m.CloseMediaRelay.GetRelayId()))
 
 	case *desktoppb.Request_OpenUserEventsRelay:
 		req := m.OpenUserEventsRelay
@@ -984,6 +1026,10 @@ func busyWorkToProto(busy busywork.Snapshot) *desktoppb.InspectLocalBusyWorkResp
 			TotalCount: t.TotalCount,
 		}
 	}
+	computers := make([]*desktoppb.BusyComputerWork, len(busy.Computers))
+	for i, c := range busy.Computers {
+		computers[i] = &desktoppb.BusyComputerWork{TabId: c.TabID, Title: c.Title, Recording: c.Recording, Applications: c.Applications}
+	}
 	sideChats := make([]*desktoppb.BusySideChatWork, len(busy.SideChats))
 	for i, c := range busy.SideChats {
 		sideChats[i] = &desktoppb.BusySideChatWork{ChatId: c.ChatID, Title: c.Title}
@@ -992,5 +1038,6 @@ func busyWorkToProto(busy busywork.Snapshot) *desktoppb.InspectLocalBusyWorkResp
 		Agents:    agents,
 		Terminals: terminals,
 		SideChats: sideChats,
+		Computers: computers,
 	}
 }

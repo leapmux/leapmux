@@ -22,6 +22,10 @@ pub(crate) mod leapmux {
         include!(concat!(env!("OUT_DIR"), "/leapmux.v1.rs"));
     }
     pub(crate) mod desktop {
+        #[allow(
+            dead_code,
+            reason = "relay_queue writes RelayReadBatchResponse itself, to copy each frame once"
+        )]
         pub(crate) mod v1 {
             include!(concat!(env!("OUT_DIR"), "/leapmux.desktop.v1.rs"));
         }
@@ -443,6 +447,20 @@ enum SetLocalWorkerEnabledOutcome {
     ElevationRequired {
         elevation_required: bool,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "status")]
+enum ConnectSoloOutcome {
+    #[serde(rename = "connected")]
+    Connected,
+    #[serde(rename = "already_running", rename_all = "camelCase")]
+    AlreadyRunning { stop_command: String },
+}
+
+enum ConnectSoloReply {
+    Info(proto::SidecarInfo),
+    AlreadyRunning { stop_command: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1142,6 +1160,20 @@ pub(crate) fn sidecar_info_from_response(
     }
 }
 
+fn connect_solo_from_response(resp: proto::Response) -> Result<ConnectSoloReply, String> {
+    match resp.result {
+        Some(proto::response::Result::ConnectSolo(proto::ConnectSoloResponse {
+            result: Some(proto::connect_solo_response::Result::Info(info)),
+        })) => Ok(ConnectSoloReply::Info(info)),
+        Some(proto::response::Result::ConnectSolo(proto::ConnectSoloResponse {
+            result: Some(proto::connect_solo_response::Result::AlreadyRunning(already)),
+        })) => Ok(ConnectSoloReply::AlreadyRunning {
+            stop_command: already.stop_command,
+        }),
+        _ => Err("unexpected response for connect_solo".to_string()),
+    }
+}
+
 fn lifecycle_from_response(
     resp: proto::Response,
 ) -> Result<(proto::SidecarInfo, Vec<String>), String> {
@@ -1273,6 +1305,21 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
         }
         proto::event::Payload::ChannelClose(close) => {
             app_handle.state::<RelaySlots>().channel.send_close(
+                relay_id,
+                close.code,
+                close.reason,
+                close.was_clean,
+            );
+        }
+        proto::event::Payload::MediaMessage(msg) => {
+            app_handle.state::<RelaySlots>().channel_media.send_raw(
+                relay_id,
+                &msg.channel_id,
+                msg.data,
+            );
+        }
+        proto::event::Payload::MediaClose(close) => {
+            app_handle.state::<RelaySlots>().channel_media.send_close(
                 relay_id,
                 close.code,
                 close.reason,
@@ -1563,6 +1610,35 @@ fn startup_info_response(
 }
 
 #[tauri::command]
+async fn launcher_permissions(
+    shell: State<'_, Arc<DesktopShell>>,
+    window: WebviewWindow,
+    enabled: Option<bool>,
+    open_pane: Option<String>,
+    connect_after_restart: Option<bool>,
+    verify_screen: Option<bool>,
+) -> Result<proto::LauncherPermissions, String> {
+    if window.label() != MAIN_WINDOW_LABEL {
+        return Err("Only the start screen can set up permissions".into());
+    }
+    let request = proto::LauncherPermissionsRequest {
+        enabled,
+        open_pane: open_pane.unwrap_or_default(),
+        connect_after_restart: connect_after_restart.unwrap_or_default(),
+        verify_screen: verify_screen.unwrap_or_default(),
+    };
+    let resp = check_response(
+        shell
+            .send_request_async(proto::request::Method::LauncherPermissions(request))
+            .await?,
+    )?;
+    match resp.result {
+        Some(proto::response::Result::LauncherPermissions(value)) => Ok(value),
+        _ => Err("unexpected response for launcher_permissions".into()),
+    }
+}
+
+#[tauri::command]
 async fn check_full_disk_access(shell: State<'_, Arc<DesktopShell>>) -> Result<bool, String> {
     let resp = check_response(
         shell
@@ -1590,7 +1666,7 @@ async fn open_full_disk_access_settings(shell: State<'_, Arc<DesktopShell>>) -> 
 }
 
 #[tauri::command]
-async fn connect_solo(shell: State<'_, Arc<DesktopShell>>) -> Result<(), String> {
+async fn connect_solo(shell: State<'_, Arc<DesktopShell>>) -> Result<ConnectSoloOutcome, String> {
     let resp = check_response(
         shell
             .send_request_async(proto::request::Method::ConnectSolo(
@@ -1598,9 +1674,15 @@ async fn connect_solo(shell: State<'_, Arc<DesktopShell>>) -> Result<(), String>
             ))
             .await?,
     )?;
-    let info = sidecar_info_from_response(resp, "connect_solo")?;
-    apply_sidecar_info(&shell.session.state, info);
-    Ok(())
+    match connect_solo_from_response(resp)? {
+        ConnectSoloReply::Info(info) => {
+            apply_sidecar_info(&shell.session.state, info);
+            Ok(ConnectSoloOutcome::Connected)
+        }
+        ConnectSoloReply::AlreadyRunning { stop_command } => {
+            Ok(ConnectSoloOutcome::AlreadyRunning { stop_command })
+        }
+    }
 }
 
 /// Connect to a remote Hub. The window keeps showing the bundled frontend:
@@ -1882,6 +1964,7 @@ async fn open_notice_window(window: WebviewWindow) -> Result<(), String> {
 #[serde(rename_all = "camelCase")]
 struct RelaySeqFloors {
     channel: u64,
+    media: u64,
     user_events: u64,
 }
 
@@ -1889,6 +1972,7 @@ struct RelaySeqFloors {
 fn get_relay_seq_floors(slots: State<'_, RelaySlots>) -> RelaySeqFloors {
     RelaySeqFloors {
         channel: slots.channel.high_water_mark(),
+        media: slots.channel_media.high_water_mark(),
         user_events: slots.user_events.high_water_mark(),
     }
 }
@@ -1931,18 +2015,21 @@ async fn read_channel_relay(
     Ok(raw_response(encoded))
 }
 
-#[tauri::command]
-async fn send_channel_message(
-    shell: State<'_, Arc<DesktopShell>>,
-    registry: State<'_, RawInvokeRegistry>,
-    request: tauri::ipc::Request<'_>,
+/// Forwards one relay frame of the renderer to the sidecar. `to_method` builds the
+/// request of the relay from the relay ID and the frame.
+async fn send_relay_message(
+    shell: &DesktopShell,
+    registry: &RawInvokeRegistry,
+    request: &tauri::ipc::Request<'_>,
+    label: &'static str,
+    to_method: impl FnOnce(u64, Vec<u8>) -> proto::request::Method,
 ) -> Result<(), String> {
     // The frame crosses the Tauri IPC as the raw invoke body, the
     // `file_save_write` pattern -- no base64 round-trip. Relay frames are
     // Noise ciphertext chunks (contracts/wire.json's
     // maxCiphertextForChunkBytes), which limits the size of this copy.
-    let request_id = read_header_str(&request, IPC_HEADER_REQUEST_ID)?.to_string();
-    if let Some(cached) = registry.begin(&request_id, "channel send")? {
+    let request_id = read_header_str(request, IPC_HEADER_REQUEST_ID)?.to_string();
+    if let Some(cached) = registry.begin(&request_id, label)? {
         return match cached {
             RawInvokeResult::Send(result) => result,
             RawInvokeResult::Proxy(_) => {
@@ -1952,8 +2039,8 @@ async fn send_channel_message(
     }
 
     let parsed = (|| {
-        let data = read_raw_invoke_body(&request)?;
-        let relay_id = read_header_str(&request, IPC_HEADER_RELAY_ID)?
+        let data = read_raw_invoke_body(request)?;
+        let relay_id = read_header_str(request, IPC_HEADER_RELAY_ID)?
             .parse::<u64>()
             .map_err(|err| format!("parse relay id: {err}"))?;
         Ok::<_, String>((relay_id, data))
@@ -1966,19 +2053,34 @@ async fn send_channel_message(
         }
     };
 
-    let result = async {
-        check_response(
-            shell
-                .send_request_async(proto::request::Method::SendChannelMessage(
-                    proto::SendChannelMessageRequest { relay_id, data },
-                ))
-                .await?,
-        )?;
-        Ok(())
-    }
-    .await;
+    let result = shell
+        .send_request_async(to_method(relay_id, data))
+        .await
+        .and_then(check_response)
+        .map(|_| ());
     registry.finish(request_id, RawInvokeResult::Send(result.clone()));
     result
+}
+
+#[tauri::command]
+async fn send_channel_message(
+    shell: State<'_, Arc<DesktopShell>>,
+    registry: State<'_, RawInvokeRegistry>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    send_relay_message(
+        &shell,
+        &registry,
+        &request,
+        "channel send",
+        |relay_id, data| {
+            proto::request::Method::SendChannelMessage(proto::SendChannelMessageRequest {
+                relay_id,
+                data,
+            })
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1998,6 +2100,134 @@ async fn close_channel_relay(
             .await?,
     )?;
     Ok(())
+}
+
+#[tauri::command]
+async fn open_media_relay(
+    shell: State<'_, Arc<DesktopShell>>,
+    slots: State<'_, RelaySlots>,
+    relay_id: u64,
+) -> Result<(), String> {
+    if slots.channel_media.is_accepted(relay_id) {
+        return Ok(());
+    }
+    slots
+        .channel_media
+        .open(
+            relay_id,
+            shell.send_request_async(proto::request::Method::OpenMediaRelay(
+                proto::OpenMediaRelayRequest { relay_id },
+            )),
+            shell.send_request_async(proto::request::Method::CloseMediaRelay(
+                proto::CloseMediaRelayRequest { relay_id },
+            )),
+        )
+        .await
+}
+
+#[tauri::command]
+async fn read_media_relay_batch(
+    slots: State<'_, RelaySlots>,
+    relay_id: u64,
+    after_cursor: String,
+) -> Result<tauri::ipc::Response, String> {
+    let cursor = after_cursor
+        .parse::<u64>()
+        .map_err(|error| format!("parse relay cursor: {error}"))?;
+    let encoded = slots
+        .channel_media
+        .read_batch_encoded(
+            relay_id,
+            cursor,
+            relay_queue::MEDIA_BATCH_MAX_ITEMS,
+            relay_queue::MEDIA_BATCH_MAX_BYTES,
+        )
+        .await?;
+    Ok(raw_response(encoded))
+}
+
+#[tauri::command]
+async fn send_media_message(
+    shell: State<'_, Arc<DesktopShell>>,
+    registry: State<'_, RawInvokeRegistry>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    send_relay_message(
+        &shell,
+        &registry,
+        &request,
+        "media send",
+        |relay_id, data| {
+            proto::request::Method::SendMediaMessage(proto::SendMediaMessageRequest {
+                relay_id,
+                data,
+            })
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn close_media_relay(
+    shell: State<'_, Arc<DesktopShell>>,
+    slots: State<'_, RelaySlots>,
+    relay_id: u64,
+) -> Result<(), String> {
+    slots.channel_media.close_if_owner(relay_id);
+    check_response(
+        shell
+            .send_request_async(proto::request::Method::CloseMediaRelay(
+                proto::CloseMediaRelayRequest { relay_id },
+            ))
+            .await?,
+    )?;
+    Ok(())
+}
+
+/// Closes the media relay of the page that a new page replaces. A reload runs no
+/// cleanup in the old page, so its video stream, its screen capture and its Private
+/// Entry would otherwise stay alive on the Worker until the app quits.
+///
+/// The other two relays stay: the sidecar hands the live control relay to the new
+/// page, and each page opens a user-events relay that replaces the old one. A new
+/// page opens a media relay only when it shows a media pane.
+fn close_media_relay_of_replaced_page(app: &AppHandle) {
+    // The first page can load before the setup manages these states.
+    let (Some(slots), Some(shell)) = (
+        app.try_state::<RelaySlots>(),
+        app.try_state::<Arc<DesktopShell>>(),
+    ) else {
+        return;
+    };
+    let shell = shell.inner().clone();
+    let closing = close_replaced_media_relay(&slots, |method| async move {
+        shell.send_request_async(method).await
+    });
+    if let Some(closing) = closing {
+        tauri::async_runtime::spawn(closing);
+    }
+}
+
+/// Retires the media owners of the old page, and returns the close of its media relay
+/// at the sidecar, or `None` when it has no relay. The owners end in this call and not
+/// in the returned future, because the new page can open its own relay before that
+/// future runs.
+fn close_replaced_media_relay<F>(
+    slots: &RelaySlots,
+    send: impl FnOnce(proto::request::Method) -> F,
+) -> Option<impl std::future::Future<Output = ()>>
+where
+    F: std::future::Future<Output = Result<proto::Response, String>>,
+{
+    let relay_id = slots.channel_media.retire_page()?;
+    let closing = send(proto::request::Method::CloseMediaRelay(
+        proto::CloseMediaRelayRequest { relay_id },
+    ));
+    Some(async move {
+        if let Err(error) = closing.await.and_then(check_response) {
+            shell_log!("media relay {relay_id} of the replaced page did not close: {error}");
+        }
+    })
 }
 
 fn user_events_relay_request(
@@ -3506,6 +3736,7 @@ fn main() {
                             {
                                 shell.quit_guard.cancel_webview_prompt();
                             }
+                            close_media_relay_of_replaced_page(window.app_handle());
                         }
                     });
             // Disable WebView2 browser accelerator keys so native history
@@ -3634,6 +3865,9 @@ fn main() {
             // `file_save_open` between `create_new` and `registry.insert`.
             // Single-instance + distinctive suffix make every matching
             // on-disk file at this point definitionally an orphan.
+            // On macOS the first download does this before either save path
+            // creates a file. A startup scan would ask for Downloads access.
+            #[cfg(not(target_os = "macos"))]
             if let Some(downloads) = dirs::download_dir() {
                 save_registry.sweep_orphan_tmps(&downloads);
             }
@@ -3657,6 +3891,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_runtime_state,
             get_startup_info,
+            launcher_permissions,
             check_full_disk_access,
             open_full_disk_access_settings,
             connect_solo,
@@ -3674,6 +3909,10 @@ fn main() {
             read_channel_relay,
             send_channel_message,
             close_channel_relay,
+            open_media_relay,
+            read_media_relay_batch,
+            send_media_message,
+            close_media_relay,
             open_userevents_relay,
             read_userevents_relay,
             close_userevents_relay,
@@ -3838,6 +4077,71 @@ mod tests {
             let request = user_events_relay_request(7, vec![], None, Some(value.clone()));
             assert_eq!(request.layout_sync.as_deref(), Some(value.as_str()));
             assert_eq!(request.relay_id, 7);
+        }
+    }
+
+    async fn open_media_relay_of_page(slots: &RelaySlots, relay_id: u64) {
+        slots
+            .channel_media
+            .open(relay_id, async { Ok(proto::Response::default()) }, async {
+                panic!("a successful open needs no cleanup")
+            })
+            .await
+            .expect("open the media relay");
+    }
+
+    #[tokio::test]
+    async fn a_page_load_closes_only_the_media_relay_of_the_replaced_page() {
+        let slots = RelaySlots::default();
+        let requests = std::cell::RefCell::new(Vec::new());
+        let send = |method| {
+            requests.borrow_mut().push(method);
+            async { Ok(proto::Response::default()) }
+        };
+        assert!(
+            close_replaced_media_relay(&slots, send).is_none(),
+            "the first page replaces nothing"
+        );
+        assert!(requests.borrow().is_empty());
+
+        open_media_relay_of_page(&slots, 3).await;
+        let closing = close_replaced_media_relay(&slots, send).expect("the old page has a relay");
+        // The new page opens its relay before the close of the old one runs.
+        open_media_relay_of_page(&slots, 4).await;
+        closing.await;
+
+        assert_eq!(
+            *requests.borrow(),
+            vec![proto::request::Method::CloseMediaRelay(
+                proto::CloseMediaRelayRequest { relay_id: 3 }
+            )]
+        );
+        assert!(!slots.channel_media.is_accepted(3));
+        assert!(slots.channel_media.is_accepted(4));
+    }
+
+    #[tokio::test]
+    async fn a_failed_close_of_a_replaced_media_relay_still_retires_the_page() {
+        let slots = RelaySlots::default();
+        for (relay_id, answer) in [
+            (3, Err("the sidecar stopped".to_string())),
+            (
+                4,
+                Ok(proto::Response {
+                    error: "the relay did not close".to_string(),
+                    ..Default::default()
+                }),
+            ),
+        ] {
+            open_media_relay_of_page(&slots, relay_id).await;
+            close_replaced_media_relay(&slots, |_| async { answer })
+                .expect("the old page has a relay")
+                .await;
+            assert!(!slots.channel_media.is_accepted(relay_id));
+            assert!(close_replaced_media_relay(&slots, |_| async {
+                panic!("the relay is closed once")
+            })
+            .is_none());
         }
     }
 
@@ -6212,6 +6516,40 @@ mod tests {
         poisoned
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sweep_preserves_a_save_as_through_a_downloads_symlink() {
+        let guard = SweepTestDir::new();
+        let actual = guard.path().join("Incoming");
+        std::fs::create_dir(&actual).unwrap();
+        let downloads = guard.path().join("Downloads");
+        std::os::unix::fs::symlink(&actual, &downloads).unwrap();
+        let file = actual.join("report");
+        let registry = SaveStreamRegistry::new();
+        registry.before_save_as(&file, &downloads);
+        let active = tmp_path_for(&file);
+        std::fs::write(&active, b"contents").unwrap();
+        registry.sweep_orphan_tmps(&downloads);
+        assert!(active.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sweep_only_precedes_the_first_download() {
+        let guard = SweepTestDir::new();
+        let dir = guard.path();
+        let orphan = dir.join(format!("old{SAVE_TMP_SUFFIX}"));
+        let active = dir.join(format!("new{SAVE_TMP_SUFFIX}"));
+        std::fs::write(&orphan, b"old").unwrap();
+        let registry = SaveStreamRegistry::new();
+        registry.sweep_orphan_tmps(dir);
+        assert!(!orphan.exists());
+        // A second download can start between create_new and registry.insert.
+        std::fs::write(&active, b"active").unwrap();
+        registry.sweep_orphan_tmps(dir);
+        assert!(active.exists());
+    }
+
     #[test]
     fn sweep_removes_orphaned_partials() {
         let guard = SweepTestDir::new();
@@ -6375,7 +6713,7 @@ mod tests {
 
     // The defuse invariant must survive the collision loop: even when the
     // defused name itself collides, no "(N)" candidate may end in the
-    // reserved suffix, or the next startup sweep would eat the committed
+    // reserved suffix, or the next sweep would eat the committed
     // final.
     #[test]
     fn open_unique_tmp_defused_collisions_never_end_in_suffix() {
@@ -6449,7 +6787,7 @@ mod tests {
 
     // The defuse marker must not itself end in the reserved partial suffix:
     // if it did, appending it would leave the final still matching
-    // `is_partial_name`, and the next startup sweep would delete the very
+    // `is_partial_name`, and the next sweep would delete the very
     // final the defuse was meant to protect. Pins the invariant the
     // `SAVE_DEFUSE_SUFFIX` doc states.
     #[test]
@@ -6508,7 +6846,7 @@ mod tests {
 
     /// #285 Save-as data-loss regression: a Save-as target whose name ends
     /// in the reserved suffix is defused, so the committed final survives
-    /// the next startup sweep instead of being deleted as an orphan. The
+    /// the next sweep instead of being deleted as an orphan. The
     /// undefused half of the test demonstrates the bug the defuse closes.
     #[test]
     fn defused_save_as_final_survives_the_sweep() {
@@ -6696,6 +7034,12 @@ mod tests {
                 }],
                 total_count: 2,
             }],
+            computers: vec![quit_guard::BusyComputerWork {
+                tab_id: "screen".to_string(),
+                title: "Virtual".to_string(),
+                recording: true,
+                applications: true,
+            }],
             side_chats: vec![quit_guard::BusySideChatWork {
                 chat_id: "chat-1".to_string(),
                 title: "Why does the retry wait twice?".to_string(),
@@ -6717,6 +7061,12 @@ mod tests {
                     "title": "Dev server",
                     "processes": [{ "pid": 51234, "name": "node" }],
                     "totalCount": 2,
+                }],
+                "computers": [{
+                    "tabId": "screen",
+                    "title": "Virtual",
+                    "recording": true,
+                    "applications": true,
                 }],
                 "sideChats": [{
                     "chatId": "chat-1",
@@ -7002,6 +7352,65 @@ mod tests {
         assert!(
             pending.lock().unwrap().is_empty(),
             "dropping a timed-out send_sidecar_request future must remove its pending entry"
+        );
+    }
+
+    #[test]
+    fn connect_solo_from_response_distinguishes_info_and_already_running() {
+        let already = proto::Response {
+            id: 1,
+            error: String::new(),
+            result: Some(proto::response::Result::ConnectSolo(
+                proto::ConnectSoloResponse {
+                    result: Some(proto::connect_solo_response::Result::AlreadyRunning(
+                        proto::SoloAlreadyRunning {
+                            stop_command: "leapmux down".to_string(),
+                        },
+                    )),
+                },
+            )),
+        };
+        match connect_solo_from_response(already).expect("already running must decode") {
+            ConnectSoloReply::AlreadyRunning { stop_command } => {
+                assert_eq!(stop_command, "leapmux down");
+            }
+            ConnectSoloReply::Info(_) => panic!("expected AlreadyRunning"),
+        }
+
+        let connected = proto::Response {
+            id: 2,
+            error: String::new(),
+            result: Some(proto::response::Result::ConnectSolo(
+                proto::ConnectSoloResponse {
+                    result: Some(proto::connect_solo_response::Result::Info(
+                        proto::SidecarInfo {
+                            shell_mode: proto::SidecarShellMode::Solo as i32,
+                            connected: true,
+                            ..Default::default()
+                        },
+                    )),
+                },
+            )),
+        };
+        match connect_solo_from_response(connected).expect("connected must decode") {
+            ConnectSoloReply::Info(info) => assert!(info.connected),
+            ConnectSoloReply::AlreadyRunning { .. } => panic!("expected Info"),
+        }
+
+        let unexpected = proto::Response {
+            id: 3,
+            error: String::new(),
+            result: None,
+        };
+        assert!(connect_solo_from_response(unexpected).is_err());
+
+        let json = serde_json::to_value(ConnectSoloOutcome::AlreadyRunning {
+            stop_command: "leapmux down".to_string(),
+        })
+        .expect("serialize outcome");
+        assert_eq!(
+            json,
+            json!({ "status": "already_running", "stopCommand": "leapmux down" })
         );
     }
 }

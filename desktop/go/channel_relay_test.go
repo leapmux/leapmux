@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/leapmux/leapmux/generated/contracts"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
@@ -97,7 +98,7 @@ func TestChannelRelayPreservesAbnormalCloseDetails(t *testing.T) {
 	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"channel-relay"}})
 	require.NoError(t, err)
 	events := make(chan *desktoppb.Event, 1)
-	relay := &ChannelRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}
+	relay := &ChannelRelay{kind: controlRelayKind, ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}
 	go relay.runReadLoop()
 
 	select {
@@ -143,7 +144,7 @@ func TestChannelRelayReadLoopReadsEachFrameChannel(t *testing.T) {
 	ws, _, err := websocket.Dial(ctx, "ws"+server.URL[len("http"):], &websocket.DialOptions{Subprotocols: []string{"channel-relay"}})
 	require.NoError(t, err)
 	events := make(chan *desktoppb.Event, 3)
-	relay := &ChannelRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}
+	relay := &ChannelRelay{kind: controlRelayKind, ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}
 	go relay.runReadLoop()
 
 	next := func() *desktoppb.ChannelMessageEvent {
@@ -318,13 +319,13 @@ func parkRelayEmit(t *testing.T, relay *wsRelay, subprotocol string) (releaseEmi
 	return releaseEmit, emitEntered, readDone
 }
 
-// The internal closeChannelRelay must DETACH the relay (cancel + force-close) and
+// relayKind.detachFrom must DETACH the relay (cancel + force-close) and
 // return promptly under the lock rather than block for the read loop to drain: the
 // blocking drain moved to the exported CloseChannelRelay, off the lock. Blocking here
 // (the old behavior) froze every lifecycle reader for up to relayDrainTimeout when a
 // read loop was wedged mid-emit.
 func TestCloseChannelRelayDetachIsPromptUnderLock(t *testing.T) {
-	relay := &ChannelRelay{}
+	relay := &ChannelRelay{kind: controlRelayKind}
 	releaseEmit, emitEntered, readDone := parkRelayEmit(t, &relay.wsRelay, "channel-relay")
 	go func() {
 		defer close(readDone)
@@ -336,7 +337,7 @@ func TestCloseChannelRelayDetachIsPromptUnderLock(t *testing.T) {
 	returned := make(chan (<-chan struct{}), 1)
 	go func() {
 		app.lifecycleMu.Lock()
-		drain := app.closeChannelRelay()
+		drain := controlRelayKind.detachFrom(app.connection)
 		app.lifecycleMu.Unlock()
 		returned <- drain
 	}()
@@ -344,7 +345,7 @@ func TestCloseChannelRelayDetachIsPromptUnderLock(t *testing.T) {
 	select {
 	case drain = <-returned:
 	case <-time.After(500 * time.Millisecond):
-		t.Fatal("closeChannelRelay blocked under the lock instead of detaching promptly")
+		t.Fatal("detachFrom blocked under the lock instead of detaching promptly")
 	}
 	require.NotNil(t, drain, "detach must return the relay's done channel to drain off the lock")
 	require.Nil(t, app.connection.relay, "the relay slot must be cleared by detach")
@@ -368,7 +369,7 @@ func TestCloseChannelRelayDetachIsPromptUnderLock(t *testing.T) {
 // drain window when a relay is wedged mid-emit. This is the availability fix: the
 // old code held the write lock across the 5s drain.
 func TestCloseChannelRelayDrainsOffLockWithoutFreezingReaders(t *testing.T) {
-	relay := &ChannelRelay{}
+	relay := &ChannelRelay{kind: controlRelayKind}
 	releaseEmit, emitEntered, readDone := parkRelayEmit(t, &relay.wsRelay, "channel-relay")
 	relay.stampOwner(1)
 	go func() {
@@ -408,7 +409,7 @@ func TestCloseChannelRelayDrainsOffLockWithoutFreezingReaders(t *testing.T) {
 	}
 }
 
-// The internal closeUserEventsRelay mirrors closeChannelRelay: it detaches promptly
+// The internal closeUserEventsRelay mirrors relayKind.detachFrom: it detaches promptly
 // under the lock and hands the drain to the caller.
 func TestCloseUserEventsRelayDetachIsPromptUnderLock(t *testing.T) {
 	relay := &UserEventsRelay{}
@@ -594,7 +595,7 @@ func TestCloseChannelRelayBoundedByDrainTimeout(t *testing.T) {
 	stallRelease := make(chan struct{})
 	t.Cleanup(func() { close(stallRelease) })
 	ws := newStalledEmitRelayWS(t)
-	relay := &ChannelRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(*desktoppb.Event) { <-stallRelease }}
+	relay := &ChannelRelay{kind: controlRelayKind, ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(*desktoppb.Event) { <-stallRelease }}
 	relay.stampOwner(1)
 	go relay.runReadLoop()
 
@@ -667,7 +668,7 @@ func TestSendChannelMessageRequestCancelDoesNotForceCloseRelay(t *testing.T) {
 
 	app := NewApp("")
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
-	relay := &ChannelRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(*desktoppb.Event) {}}
+	relay := &ChannelRelay{kind: controlRelayKind, ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(*desktoppb.Event) {}}
 	relay.stampOwner(1)
 	go relay.runReadLoop()
 	connCtx, connStop := context.WithCancel(app.ctx)
@@ -907,4 +908,177 @@ func TestApp_OpenChannelRelay_ConcurrentOpenDoesNotStealFromSuccessor(t *testing
 	assert.Same(t, relay2, relayAfter, "the loser must not have replaced the successor's relay")
 	assert.Equal(t, uint64(2), relayAfter.ownerNow(), "the loser must not have re-stamped the owner")
 	assert.NoError(t, relayAfter.ctx.Err(), "the surviving relay must still be live")
+}
+
+func TestApp_MediaRelay_IsolatedFromControlRelay(t *testing.T) {
+	t.Parallel()
+	mediaReceived := make(chan []byte, 4)
+	server := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case contracts.WSRouteChannel:
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{contracts.WSSubprotocolChannelRelay}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+			<-r.Context().Done()
+		case contracts.WSRouteChannelMedia:
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{contracts.WSSubprotocolChannelMediaRelay}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+			_, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			mediaReceived <- data
+			// Echo back a length-prefixed ChannelMessage so readLoop emits Event_MediaMessage.
+			_ = conn.Write(r.Context(), websocket.MessageBinary, data)
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+	installTestConnection(app, mustNewProxy(t, server.URL), nil, server.URL)
+
+	events := make(chan *desktoppb.Event, 8)
+	app.SetEventSink(func(ev *desktoppb.Event) { events <- ev })
+
+	require.NoError(t, app.OpenChannelRelay(context.Background(), 1))
+	require.NoError(t, app.OpenMediaRelay(context.Background(), 10))
+
+	// Build a framed ChannelMessage for channel "ch-media".
+	rawMsg, err := proto.Marshal(&leapmuxv1.ChannelMessage{
+		ChannelId:  "ch-media",
+		Ciphertext: []byte("media-cipher"),
+	})
+	require.NoError(t, err)
+	frame := make([]byte, 4+len(rawMsg))
+	binary.BigEndian.PutUint32(frame[:4], uint32(len(rawMsg)))
+	copy(frame[4:], rawMsg)
+
+	// Cancelled requestCtx rejects before write without killing the media relay.
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.Error(t, app.SendMediaMessage(cancelledCtx, 10, frame))
+	require.ErrorContains(t, app.SendMediaMessage(context.Background(), 11, frame), "owner changed")
+
+	require.NoError(t, app.SendMediaMessage(context.Background(), 10, frame))
+	select {
+	case got := <-mediaReceived:
+		assert.Equal(t, frame, got)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for media server to receive frame")
+	}
+
+	select {
+	case ev := <-events:
+		msg := ev.GetMediaMessage()
+		require.NotNil(t, msg, "media relay must emit Event_MediaMessage")
+		assert.Equal(t, uint64(10), ev.GetRelayId())
+		assert.Equal(t, "ch-media", msg.GetChannelId())
+		assert.Equal(t, frame, msg.GetData())
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Event_MediaMessage")
+	}
+
+	// Undeliverable media frame closes ONLY mediaRelay and emits MediaClose; control relay survives.
+	app.CloseRelayForUndeliverableEvent(&desktoppb.Event{
+		RelayId: 10,
+		Payload: &desktoppb.Event_MediaMessage{
+			MediaMessage: &desktoppb.MediaMessageEvent{ChannelId: "ch-media", Data: frame},
+		},
+	})
+	select {
+	case ev := <-events:
+		closeEv := ev.GetMediaClose()
+		require.NotNil(t, closeEv, "undeliverable media frame must emit MediaClose")
+		assert.Equal(t, uint64(10), ev.GetRelayId())
+		assert.Equal(t, uint32(websocket.StatusInternalError), closeEv.GetCode())
+		assert.False(t, closeEv.GetWasClean())
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for MediaClose event")
+	}
+
+	app.lifecycleMu.RLock()
+	ctrlAlive := app.connection.relay != nil && app.connection.relay.ctx.Err() == nil
+	mediaCleared := app.connection.mediaRelay == nil
+	app.lifecycleMu.RUnlock()
+	assert.True(t, ctrlAlive, "control relay must survive media relay undeliverable teardown")
+	assert.True(t, mediaCleared, "media relay slot must be cleared after undeliverable teardown")
+
+	// Stale media close is a no-op; fresh open + explicit close succeeds cleanly.
+	require.NoError(t, app.CloseMediaRelay(10))
+	require.NoError(t, app.OpenMediaRelay(context.Background(), 12))
+	require.NoError(t, app.CloseMediaRelay(12))
+	require.NoError(t, app.CloseChannelRelay(1))
+}
+
+// A webview reload leaves the media relay of the dead page behind, and no page
+// code runs that could close its streams. The Hub ends those streams when their
+// socket closes, so the open of the new page must replace the relay. The control
+// relay adopts instead (TestApp_OpenChannelRelay_ReusesAliveRelay).
+func TestApp_OpenMediaRelay_ReplacesTheRelayOfAnEarlierPage(t *testing.T) {
+	t.Parallel()
+	hubSockets := make(chan (<-chan struct{}), 4)
+	server := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{contracts.WSSubprotocolChannelMediaRelay}})
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		closed := make(chan struct{})
+		defer close(closed)
+		hubSockets <- closed
+		_, _, _ = conn.Read(r.Context())
+	}))
+	t.Cleanup(server.Close)
+	nextHubSocket := func() <-chan struct{} {
+		t.Helper()
+		select {
+		case closed := <-hubSockets:
+			return closed
+		case <-time.After(3 * time.Second):
+			t.Fatal("the open reached no new Hub socket")
+			return nil
+		}
+	}
+
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+	installTestConnection(app, mustNewProxy(t, server.URL), nil, server.URL)
+	events := make(chan *desktoppb.Event, 4)
+	app.SetEventSink(func(event *desktoppb.Event) { events <- event })
+
+	require.NoError(t, app.OpenMediaRelay(context.Background(), 1))
+	firstSocket := nextHubSocket()
+	require.NoError(t, app.OpenMediaRelay(context.Background(), 2))
+	secondSocket := nextHubSocket()
+
+	select {
+	case <-firstSocket:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the Hub socket of the earlier page stayed open")
+	}
+
+	require.ErrorContains(t, app.OpenMediaRelay(context.Background(), 1), "superseded",
+		"a stale open must not replace the relay of a newer page")
+	require.NoError(t, app.CloseMediaRelay(1), "a stale close is satisfied, not an error")
+	app.lifecycleMu.RLock()
+	relay := app.connection.mediaRelay
+	app.lifecycleMu.RUnlock()
+	require.NotNil(t, relay)
+	assert.Equal(t, uint64(2), relay.ownerNow())
+	assert.NoError(t, relay.ctx.Err(), "the relay of the newer page must stay live")
+	select {
+	case <-secondSocket:
+		t.Fatal("the Hub socket of the newer page closed")
+	default:
+	}
+	assert.Empty(t, events, "a replaced relay must not report a close to the newer page")
 }

@@ -1,4 +1,4 @@
-//! Per-owner acknowledged delivery queues for the channel and user-events relays.
+//! Per-owner acknowledged delivery queues for the control, media, and user-events relays.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -10,6 +10,8 @@ use prost::Message;
 use crate::{check_response, proto, recover, shell_log, MAX_FRAME_SIZE_BYTES};
 
 const RELAY_QUEUE_MAX_BYTES: usize = MAX_FRAME_SIZE_BYTES as usize * 2;
+pub(crate) const MEDIA_BATCH_MAX_ITEMS: usize = 32;
+pub(crate) const MEDIA_BATCH_MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 enum RelayReadItem {
@@ -31,57 +33,78 @@ impl RelayReadItem {
         }
     }
 
-    fn encode_response(&self, cursor: u64) -> Vec<u8> {
+    /// The length of the encoded `RelayReadResponse` that `write_response` appends.
+    fn response_len(&self, cursor: u64) -> usize {
         match self {
             Self::Data(data) => {
-                // Encode `RelayReadResponse { cursor: 1, item: Data(2) }`
-                // directly from the shared slice so each frame allocates and
-                // copies once instead of cloning into a `RelayReadResponse`
-                // and copying again during `encode_to_vec`.
-                let len = data.len();
-                let mut buf = Vec::with_capacity(
-                    prost::encoding::uint64::encoded_len(1, &cursor)
-                        + prost::encoding::key_len(2)
-                        + prost::encoding::encoded_len_varint(len as u64)
-                        + len,
-                );
-                if cursor != 0 {
-                    prost::encoding::uint64::encode(1, &cursor, &mut buf);
-                }
-                prost::encoding::encode_key(
-                    2,
-                    prost::encoding::WireType::LengthDelimited,
-                    &mut buf,
-                );
-                prost::encoding::encode_varint(len as u64, &mut buf);
-                buf.extend_from_slice(data);
-                buf
+                prost::encoding::uint64::encoded_len(1, &cursor)
+                    + prost::encoding::key_len(2)
+                    + prost::encoding::encoded_len_varint(data.len() as u64)
+                    + data.len()
             }
-            Self::Close(close) => proto::RelayReadResponse {
-                cursor,
-                item: Some(proto::relay_read_response::Item::Close(close.clone())),
+            Self::Close(close) => close_response(cursor, close).encoded_len(),
+            Self::ChannelOverflow(channel_id) => {
+                overflow_response(cursor, channel_id).encoded_len()
             }
-            .encode_to_vec(),
-            Self::ChannelOverflow(channel_id) => proto::RelayReadResponse {
-                cursor,
-                item: Some(proto::relay_read_response::Item::ChannelOverflow(
-                    channel_id.clone(),
-                )),
-            }
-            .encode_to_vec(),
         }
     }
 
-    #[cfg(test)]
-    fn to_proto(&self) -> proto::relay_read_response::Item {
+    /// Appends the encoded `RelayReadResponse` of this item to `buf`.
+    ///
+    /// A Data item is encoded as `{ cursor: 1, item: Data(2) }` directly from the
+    /// shared slice, so each frame is copied once instead of cloning into a
+    /// `RelayReadResponse` and copying again during its encode.
+    fn write_response(&self, cursor: u64, buf: &mut Vec<u8>) {
         match self {
-            Self::Data(data) => proto::relay_read_response::Item::Data(data.as_ref().clone()),
-            Self::Close(close) => proto::relay_read_response::Item::Close(close.clone()),
+            Self::Data(data) => {
+                prost::encoding::uint64::encode(1, &cursor, buf);
+                prost::encoding::encode_key(2, prost::encoding::WireType::LengthDelimited, buf);
+                prost::encoding::encode_varint(data.len() as u64, buf);
+                buf.extend_from_slice(data);
+            }
+            Self::Close(close) => close_response(cursor, close).encode_raw(buf),
             Self::ChannelOverflow(channel_id) => {
-                proto::relay_read_response::Item::ChannelOverflow(channel_id.clone())
+                overflow_response(cursor, channel_id).encode_raw(buf);
             }
         }
     }
+}
+
+fn close_response(cursor: u64, close: &proto::RelayClose) -> proto::RelayReadResponse {
+    proto::RelayReadResponse {
+        cursor,
+        item: Some(proto::relay_read_response::Item::Close(close.clone())),
+    }
+}
+
+fn overflow_response(cursor: u64, channel_id: &str) -> proto::RelayReadResponse {
+    proto::RelayReadResponse {
+        cursor,
+        item: Some(proto::relay_read_response::Item::ChannelOverflow(
+            channel_id.to_string(),
+        )),
+    }
+}
+
+/// Encodes `RelayReadBatchResponse { items: 1 }` in one buffer of the final size.
+fn encode_batch(items: &[(u64, RelayReadItem)]) -> Vec<u8> {
+    let lengths: Vec<usize> = items
+        .iter()
+        .map(|(cursor, item)| item.response_len(*cursor))
+        .collect();
+    let total = lengths
+        .iter()
+        .map(|len| {
+            prost::encoding::key_len(1) + prost::encoding::encoded_len_varint(*len as u64) + len
+        })
+        .sum();
+    let mut buf = Vec::with_capacity(total);
+    for ((cursor, item), len) in items.iter().zip(lengths) {
+        prost::encoding::encode_key(1, prost::encoding::WireType::LengthDelimited, &mut buf);
+        prost::encoding::encode_varint(len as u64, &mut buf);
+        item.write_response(*cursor, &mut buf);
+    }
+    buf
 }
 
 struct QueuedRelayRead {
@@ -113,6 +136,7 @@ enum RelayOverflow {
 
 #[derive(Default)]
 struct RelayOwnerQueue {
+    /// The cursor of the newest item. The first item has the cursor 1.
     next_cursor: u64,
     queued_bytes: usize,
     /// The queued bytes of frames that belong to no channel. Together with
@@ -188,27 +212,25 @@ impl RelayOwnerQueue {
     }
 
     /// Drops the backlog and closes the owner with 1006 when the renderer
-    /// falls behind. Keeps the front item if a read already returned it, so
-    /// the renderer can repeat that read until it acknowledges the item.
+    /// falls behind. Keeps every item already returned by a single or batched
+    /// read (`cursor <= delivered_through`), so the renderer can repeat that
+    /// read until it acknowledges all delivered items.
     fn close_behind(&mut self) {
-        let keep_front = self
-            .items
-            .front()
-            .is_some_and(|item| item.cursor <= self.delivered_through);
-        self.items.truncate(usize::from(keep_front));
+        let delivered_through = self.delivered_through;
+        self.items.retain(|item| item.cursor <= delivered_through);
         self.channel_bytes.clear();
         self.unchanneled_bytes = 0;
         self.queued_bytes = 0;
-        if let Some(item) = self.items.front() {
+        for item in &self.items {
             let bytes = item.bytes();
             if bytes > 0 {
-                self.queued_bytes = bytes;
+                self.queued_bytes += bytes;
                 match &item.channel_id {
                     Some(id) => {
-                        self.channel_bytes.insert(id.clone(), bytes);
+                        *self.channel_bytes.entry(id.clone()).or_default() += bytes;
                     }
                     None => {
-                        self.unchanneled_bytes = bytes;
+                        self.unchanneled_bytes += bytes;
                     }
                 }
             }
@@ -220,37 +242,30 @@ impl RelayOwnerQueue {
         });
     }
 
-    /// The delivered front item's channel id and byte count, if the front item
-    /// has already been returned by a read and cannot be shed.
-    fn delivered_front_bytes(&self) -> (Option<&str>, usize) {
-        match self.items.front() {
-            Some(front) if front.cursor <= self.delivered_through => {
-                (front.channel_id.as_deref(), front.bytes())
-            }
-            _ => (None, 0),
-        }
-    }
-
     /// Bytes currently queued for `channel_id` that can actually be freed by
-    /// shedding (excluding an already-delivered front item).
+    /// shedding (excluding all already-delivered items with `cursor <= delivered_through`).
     fn sheddable_channel_bytes(&self, channel_id: &str) -> usize {
         let total = self.channel_bytes.get(channel_id).copied().unwrap_or(0);
-        let (front_channel, front_bytes) = self.delivered_front_bytes();
-        if front_channel == Some(channel_id) {
-            total - front_bytes
-        } else {
-            total
-        }
+        let delivered: usize = self
+            .items
+            .iter()
+            .take_while(|item| item.cursor <= self.delivered_through)
+            .filter(|item| item.channel_id.as_deref() == Some(channel_id))
+            .map(QueuedRelayRead::bytes)
+            .sum();
+        total - delivered
     }
 
     /// Bytes currently queued with no channel that are not already delivered.
     fn sheddable_unchanneled_bytes(&self) -> usize {
-        let (front_channel, front_bytes) = self.delivered_front_bytes();
-        if front_channel.is_none() {
-            self.unchanneled_bytes - front_bytes
-        } else {
-            self.unchanneled_bytes
-        }
+        let delivered: usize = self
+            .items
+            .iter()
+            .take_while(|item| item.cursor <= self.delivered_through)
+            .filter(|item| item.channel_id.is_none())
+            .map(QueuedRelayRead::bytes)
+            .sum();
+        self.unchanneled_bytes - delivered
     }
 
     /// Queues a frame of channel_id, or answers the overflow that it causes
@@ -258,13 +273,13 @@ impl RelayOwnerQueue {
     /// must be woken), and false if the frame was silently dropped for an
     /// already-shed channel.
     ///
-    /// The shedding rule: rank channels by sheddable bytes (excluding an
-    /// already-delivered front item), counting the incoming frame toward its
-    /// own channel, and select victims until the frame fits, then compact
-    /// `items` in a single pass. Once the frame's own channel is shed, the
-    /// frame is dropped with it. A frame with no channel id, or a queue whose
-    /// sheddable frames with no channel hold the most, has no channel to blame
-    /// and closes the owner with 1006.
+    /// The shedding rule: rank channels by sheddable bytes (excluding every item
+    /// that a read already returned, `cursor <= delivered_through`), counting the
+    /// incoming frame toward its own channel, and select victims until the frame
+    /// fits, then compact `items` in a single pass. Once the frame's own channel is
+    /// shed, the frame is dropped with it. A frame with no channel id, or a queue
+    /// whose sheddable frames with no channel hold the most, has no channel to
+    /// blame and closes the owner with 1006.
     fn admit(
         &mut self,
         overflow: RelayOverflow,
@@ -312,8 +327,9 @@ impl RelayOwnerQueue {
     }
 
     /// The channel to shed when a frame of incoming, bytes long, does not fit:
-    /// the channel that holds the most sheddable bytes (skipping any delivered
-    /// front item), counting the incoming frame toward its own channel.
+    /// the channel that holds the most sheddable bytes (excluding every item that
+    /// a read already returned, `cursor <= delivered_through`), counting the
+    /// incoming frame toward its own channel.
     ///
     /// The incoming channel wins a tie, because the frame that did not fit is
     /// its own. Between two other channels, a channel wins a tie against the
@@ -521,11 +537,30 @@ impl RelayChannelSlot {
         self.changed.notify_waiters();
     }
 
-    async fn read_item(
+    /// Reads the front item alone. See `read_batch_items`.
+    pub(crate) async fn read_encoded(
         &self,
         relay_id: u64,
         after_cursor: u64,
-    ) -> Result<(u64, RelayReadItem), String> {
+    ) -> Result<Vec<u8>, String> {
+        let items = self.read_batch_items(relay_id, after_cursor, 1, 0).await?;
+        let (cursor, item) = items.first().expect("a batch holds the front item");
+        let mut buf = Vec::with_capacity(item.response_len(*cursor));
+        item.write_response(*cursor, &mut buf);
+        Ok(buf)
+    }
+
+    /// Acknowledges every item through `after_cursor`, waits until the owner has
+    /// an item, and returns the items from the front within the limits. The front
+    /// item comes always, so `max_items` 1 and `max_bytes` 0 return it alone.
+    async fn read_batch_items(
+        &self,
+        relay_id: u64,
+        after_cursor: u64,
+        max_items: usize,
+        max_bytes: usize,
+    ) -> Result<Vec<(u64, RelayReadItem)>, String> {
+        let limit_items = max_items.max(1);
         loop {
             let notified = self.changed.notified();
             {
@@ -535,24 +570,42 @@ impl RelayChannelSlot {
                     .get_mut(&relay_id)
                     .ok_or_else(|| "relay receiver is closed or superseded".to_string())?;
                 owner.acknowledge(after_cursor);
-                if let Some(front) = owner.items.front() {
-                    let cursor = front.cursor;
-                    let item = front.item.clone();
-                    owner.delivered_through = owner.delivered_through.max(cursor);
-                    return Ok((cursor, item));
+                if !owner.items.is_empty() {
+                    let mut batch = Vec::new();
+                    let mut total_bytes = 0usize;
+                    let mut last_cursor = owner.delivered_through;
+                    for queued in &owner.items {
+                        let item_bytes = queued.bytes();
+                        // Always include at least the front item even if its payload
+                        // exceeds `max_bytes`, so a large frame never wedges the queue.
+                        if !batch.is_empty()
+                            && (batch.len() >= limit_items || total_bytes + item_bytes > max_bytes)
+                        {
+                            break;
+                        }
+                        total_bytes += item_bytes;
+                        last_cursor = last_cursor.max(queued.cursor);
+                        batch.push((queued.cursor, queued.item.clone()));
+                    }
+                    owner.delivered_through = owner.delivered_through.max(last_cursor);
+                    return Ok(batch);
                 }
             }
             notified.await;
         }
     }
 
-    pub(crate) async fn read_encoded(
+    pub(crate) async fn read_batch_encoded(
         &self,
         relay_id: u64,
         after_cursor: u64,
+        max_items: usize,
+        max_bytes: usize,
     ) -> Result<Vec<u8>, String> {
-        let (cursor, item) = self.read_item(relay_id, after_cursor).await?;
-        Ok(item.encode_response(cursor))
+        let items = self
+            .read_batch_items(relay_id, after_cursor, max_items, max_bytes)
+            .await?;
+        Ok(encode_batch(&items))
     }
 
     #[cfg(test)]
@@ -561,11 +614,8 @@ impl RelayChannelSlot {
         relay_id: u64,
         after_cursor: u64,
     ) -> Result<proto::RelayReadResponse, String> {
-        let (cursor, item) = self.read_item(relay_id, after_cursor).await?;
-        Ok(proto::RelayReadResponse {
-            cursor,
-            item: Some(item.to_proto()),
-        })
+        let encoded = self.read_encoded(relay_id, after_cursor).await?;
+        Ok(proto::RelayReadResponse::decode(encoded.as_slice()).expect("decode the relay read"))
     }
 
     #[cfg(test)]
@@ -613,11 +663,27 @@ impl RelayChannelSlot {
         self.changed.notify_waiters();
         removed
     }
+
+    /// Retires every owner of a page that is gone, and returns the accepted one,
+    /// whose relay the caller must close at the sidecar. An open that still waits
+    /// for the sidecar finds its owner gone, and closes its own relay.
+    pub(crate) fn retire_page(&self) -> Option<u64> {
+        let mut receivers = recover(&self.receivers);
+        if let Some(newest) = receivers.owners.keys().copied().max() {
+            receivers.closed_through = receivers.closed_through.max(newest);
+        }
+        receivers.owners.clear();
+        let accepted = receivers.accepted.take();
+        drop(receivers);
+        self.changed.notify_waiters();
+        accepted
+    }
 }
 
-/// Both relays' delivery slots: the channel relay and the user-events relay.
+/// All relays' delivery slots: control channel, media channel, and user-events.
 pub(crate) struct RelaySlots {
     pub(crate) channel: RelayChannelSlot,
+    pub(crate) channel_media: RelayChannelSlot,
     pub(crate) user_events: RelayChannelSlot,
 }
 
@@ -625,6 +691,7 @@ impl Default for RelaySlots {
     fn default() -> Self {
         Self {
             channel: RelayChannelSlot::new(RelayOverflow::ShedChannel),
+            channel_media: RelayChannelSlot::new(RelayOverflow::ShedChannel),
             user_events: RelayChannelSlot::new(RelayOverflow::CloseOwner),
         }
     }
@@ -680,7 +747,11 @@ mod tests {
     #[tokio::test]
     async fn relay_routes_frames_to_their_owner_while_a_new_open_is_pending() {
         let slots = RelaySlots::default();
-        for (slot, channel_id) in [(&slots.channel, "ch"), (&slots.user_events, "")] {
+        for (slot, channel_id) in [
+            (&slots.channel, "ch"),
+            (&slots.channel_media, "ch"),
+            (&slots.user_events, ""),
+        ] {
             assert!(slot.register(1));
             assert!(slot.accept(1));
 
@@ -717,7 +788,11 @@ mod tests {
     #[tokio::test]
     async fn relay_repeats_unacknowledged_data_then_delivers_close_in_order() {
         let slots = RelaySlots::default();
-        for (slot, channel_id) in [(&slots.channel, "ch"), (&slots.user_events, "")] {
+        for (slot, channel_id) in [
+            (&slots.channel, "ch"),
+            (&slots.channel_media, "ch"),
+            (&slots.user_events, ""),
+        ] {
             assert!(slot.register(2));
             assert!(slot.accept(2));
 
@@ -916,15 +991,18 @@ mod tests {
         assert_eq!(slot.byte_counts(1), (0, 0));
     }
 
-    // The channel relay carries every channel of the webview, so it sheds one
-    // channel; the user-events relay carries one stream with no channel, so it
-    // closes its owner. Both take the same byte limit.
+    // The channel relay and the media relay each carry several channels of the
+    // webview, so they shed one channel. Otherwise one slow video would end every
+    // video of the window. The user-events relay carries one stream with no
+    // channel, so it closes its owner. All three take the same byte limit.
     #[test]
     fn relay_slots_give_each_relay_its_overflow_rule() {
         let slots = RelaySlots::default();
         assert_eq!(slots.channel.overflow, RelayOverflow::ShedChannel);
+        assert_eq!(slots.channel_media.overflow, RelayOverflow::ShedChannel);
         assert_eq!(slots.user_events.overflow, RelayOverflow::CloseOwner);
         assert_eq!(slots.channel.max_bytes, RELAY_QUEUE_MAX_BYTES);
+        assert_eq!(slots.channel_media.max_bytes, RELAY_QUEUE_MAX_BYTES);
         assert_eq!(slots.user_events.max_bytes, RELAY_QUEUE_MAX_BYTES);
     }
 
@@ -1330,11 +1408,6 @@ mod tests {
 
     #[tokio::test]
     async fn relay_channel_overflow_item_maps_to_the_read_response() {
-        assert_eq!(
-            relay_overflow("ch-1").to_proto(),
-            proto::relay_read_response::Item::ChannelOverflow("ch-1".to_string())
-        );
-
         let slot = shedding_slot(4);
         slot.send_raw(1, "ch-1", vec![1; 3]);
         slot.send_raw(1, "ch-2", vec![2; 2]);
@@ -1406,6 +1479,109 @@ mod tests {
             expected
         );
         assert_eq!(encoded, expected.encode_to_vec());
+    }
+
+    #[tokio::test]
+    async fn relay_batch_encoding_matches_prost_encoding_for_all_item_variants() {
+        // The limit holds the first two channels, and the last frame sheds ch-b.
+        let slot = RelayChannelSlot::with_max_bytes(RelayOverflow::ShedChannel, 1_000);
+        assert!(slot.register(1));
+        assert!(slot.accept(1));
+        slot.send_raw(1, "ch-a", Vec::new());
+        slot.send_raw(1, "ch-a", vec![0xAB; 300]);
+        slot.send_raw(1, "ch-b", vec![1; 600]);
+        slot.send_raw(1, "ch-a", vec![2; 200]);
+        slot.send_close(1, 1008, "forbidden".to_string(), true);
+
+        let encoded = slot
+            .read_batch_encoded(1, 0, MEDIA_BATCH_MAX_ITEMS, MEDIA_BATCH_MAX_BYTES)
+            .await
+            .expect("read the batch");
+
+        let item = |cursor, item| proto::RelayReadResponse {
+            cursor,
+            item: Some(item),
+        };
+        let expected = proto::RelayReadBatchResponse {
+            items: vec![
+                item(1, proto::relay_read_response::Item::Data(Vec::new())),
+                item(2, proto::relay_read_response::Item::Data(vec![0xAB; 300])),
+                item(
+                    4,
+                    proto::relay_read_response::Item::ChannelOverflow("ch-b".to_string()),
+                ),
+                item(5, proto::relay_read_response::Item::Data(vec![2; 200])),
+                item(
+                    6,
+                    proto::relay_read_response::Item::Close(proto::RelayClose {
+                        code: 1008,
+                        reason: "forbidden".to_string(),
+                        was_clean: true,
+                    }),
+                ),
+            ],
+        };
+        assert_eq!(
+            proto::RelayReadBatchResponse::decode(encoded.as_slice()).expect("decode the batch"),
+            expected
+        );
+        assert_eq!(encoded, expected.encode_to_vec());
+        assert_eq!(
+            encoded.capacity(),
+            encoded.len(),
+            "the buffer has the final size, so no growth copies a frame again"
+        );
+    }
+
+    #[tokio::test]
+    async fn retiring_the_page_ends_its_accepted_owner_and_every_read_of_it() {
+        let slots = RelaySlots::default();
+        let slot = &slots.channel_media;
+        assert_eq!(slot.retire_page(), None, "no page opened a relay");
+        assert!(slot.register(3));
+        assert!(slot.accept(3));
+
+        let read = slot.read_batch_encoded(3, 0, 1, 0);
+        tokio::pin!(read);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), &mut read)
+                .await
+                .is_err(),
+            "precondition: the read of the old page waits for a frame"
+        );
+
+        assert_eq!(slot.retire_page(), Some(3));
+
+        read.await.expect_err("the waiting read ends");
+        assert!(!slot.is_accepted(3));
+        assert_eq!(slot.high_water_mark(), 3);
+        assert_eq!(slot.retire_page(), None, "the relay is closed once");
+        assert!(!slot.register(3), "the old page cannot open it again");
+        assert!(slot.register(4), "the new page opens its own relay");
+    }
+
+    #[tokio::test]
+    async fn an_open_that_the_page_change_overtakes_closes_its_own_relay() {
+        let slots = RelaySlots::default();
+        let slot = &slots.channel_media;
+        let closed = AtomicBool::new(false);
+
+        slot.open(
+            5,
+            async {
+                assert_eq!(slot.retire_page(), None, "no owner is accepted yet");
+                Ok(proto::Response::default())
+            },
+            async {
+                closed.store(true, Ordering::Relaxed);
+                Ok(proto::Response::default())
+            },
+        )
+        .await
+        .expect_err("the page of this open is gone");
+
+        assert!(closed.load(Ordering::Relaxed));
+        assert!(!slot.is_accepted(5));
     }
 
     #[tokio::test]
@@ -1527,5 +1703,114 @@ mod tests {
 
         assert!(slot.close_if_owner(10));
         assert_eq!(slot.high_water_mark(), 25);
+    }
+
+    #[tokio::test]
+    async fn read_batch_drains_up_to_limits_and_always_includes_oversized_front() {
+        let slot = RelayChannelSlot::with_max_bytes(RelayOverflow::ShedChannel, 4096);
+        assert!(slot.register(1));
+        assert!(slot.accept(1));
+
+        // Front item larger than max_bytes must still be returned so the queue never wedges.
+        slot.send_raw(1, "m1", vec![0xaa; 600]);
+        slot.send_raw(1, "m1", vec![0xbb; 100]);
+        slot.send_raw(1, "m1", vec![0xcc; 100]);
+        slot.send_raw(1, "m1", vec![0xdd; 100]);
+
+        let raw1 = slot
+            .read_batch_encoded(1, 0, 10, 250)
+            .await
+            .expect("oversized front batch");
+        let batch1 = proto::RelayReadBatchResponse::decode(raw1.as_slice()).expect("decode batch1");
+        assert_eq!(batch1.items.len(), 1);
+        assert_eq!(batch1.items[0].cursor, 1);
+
+        // Next batch honors max_bytes (250) -> takes 2 items of 100 bytes each (cursors 2 and 3).
+        let raw2 = slot
+            .read_batch_encoded(1, 1, 10, 250)
+            .await
+            .expect("second batch");
+        let batch2 = proto::RelayReadBatchResponse::decode(raw2.as_slice()).expect("decode batch2");
+        assert_eq!(batch2.items.len(), 2);
+        assert_eq!(batch2.items[0].cursor, 2);
+        assert_eq!(batch2.items[1].cursor, 3);
+
+        // Repeating the same after_cursor returns the exact same batch.
+        let repeat2 = slot
+            .read_batch_encoded(1, 1, 10, 250)
+            .await
+            .expect("repeat second batch");
+        assert_eq!(raw2, repeat2);
+
+        // Acknowledging cursor 3 delivers cursor 4.
+        let raw3 = slot
+            .read_batch_encoded(1, 3, 10, 250)
+            .await
+            .expect("third batch");
+        let batch3 = proto::RelayReadBatchResponse::decode(raw3.as_slice()).expect("decode batch3");
+        assert_eq!(batch3.items.len(), 1);
+        assert_eq!(batch3.items[0].cursor, 4);
+    }
+
+    #[tokio::test]
+    async fn batched_delivered_items_are_retained_by_close_behind_and_excluded_from_shedding() {
+        // Test 1: close_behind retains ALL items in a delivered multi-item batch and keeps byte counts exact.
+        let slot = RelayChannelSlot::with_max_bytes(RelayOverflow::CloseOwner, 20);
+        assert!(slot.register(1));
+        assert!(slot.accept(1));
+        slot.send_raw(1, "", vec![1; 4]);
+        slot.send_raw(1, "", vec![2; 5]);
+        slot.send_raw(1, "", vec![3; 6]);
+        // Deliver first two items in one batch (cursors 1 and 2, total 9 bytes).
+        let raw = slot
+            .read_batch_encoded(1, 0, 2, 100)
+            .await
+            .expect("batch read");
+        let batch = proto::RelayReadBatchResponse::decode(raw.as_slice()).expect("decode");
+        assert_eq!(batch.items.len(), 2);
+        assert_eq!(batch.items[1].cursor, 2);
+
+        // Overflow triggers close_behind: cursors 1 and 2 MUST stay, cursor 3 is dropped, Close is appended.
+        slot.send_raw(1, "", vec![4; 10]);
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![
+                relay_data(4, 1),
+                relay_data(5, 2),
+                RelayReadItem::Close(proto::RelayClose {
+                    code: 1006,
+                    reason: "the renderer fell behind the native relay".to_string(),
+                    was_clean: false,
+                }),
+            ]
+        );
+        assert_eq!(slot.byte_counts(1), (9, 9));
+
+        // Test 2: ShedChannel excludes ALL delivered items in a multi-item batch from sheddable bytes.
+        let shed = shedding_slot(16);
+        shed.send_raw(1, "a", vec![1; 4]);
+        shed.send_raw(1, "a", vec![1; 4]);
+        shed.send_raw(1, "b", vec![2; 5]);
+        // Deliver both frames of channel "a" (8 bytes delivered, 0 sheddable for "a").
+        let raw_a = shed
+            .read_batch_encoded(1, 0, 2, 100)
+            .await
+            .expect("deliver channel a batch");
+        let batch_a = proto::RelayReadBatchResponse::decode(raw_a.as_slice()).expect("decode a");
+        assert_eq!(batch_a.items.len(), 2);
+
+        // Incoming frame on "c" (4 bytes) overflows 16 (8 + 5 + 4 = 17 > 16).
+        // Channel "a" has 8 total bytes, all delivered (0 sheddable); "b" has 5 sheddable -> must shed "b", keeping both frames of "a"!
+        shed.send_raw(1, "c", vec![3; 4]);
+        assert_eq!(
+            queued_items(&shed, 1),
+            vec![
+                relay_data(4, 1),
+                relay_data(4, 1),
+                relay_overflow("b"),
+                relay_data(4, 3),
+            ]
+        );
+        assert_eq!(shed.byte_counts(1), (12, 12));
     }
 }

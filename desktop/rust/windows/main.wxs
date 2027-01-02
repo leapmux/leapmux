@@ -34,7 +34,12 @@
        tauri.windows.conf.json) because the auto-generated resource
        components use File KeyPaths that violate ICE38 with no hook to
        fix them.
-    5. New CliDir + LeapmuxCliComponent inside the INSTALLDIR
+    5. New LeapmuxComputerComponent inside the INSTALLDIR DirectoryRef
+       ships the Computer Use companion next to LeapMuxDesktop.exe. It
+       uses an HKCU RegistryValue KeyPath, as ICE38 requires. Source is
+       $(env.TAURI_LEAPMUX_COMPUTER_PATH), set in Taskfile.yaml's
+       build-desktop-windows.
+    6. New CliDir + LeapmuxCliComponent inside the INSTALLDIR
        DirectoryRef ships leapmux.exe in a `cli\` subdir and appends
        that subdir to HKCU PATH via <Environment System="no">. The
        component uses an HKCU RegistryValue KeyPath and a RemoveFolder
@@ -44,14 +49,14 @@
        because tauri-bundler's clear_env_for_wix() strips every
        variable except SYSTEMROOT/TMP/TEMP and TAURI*-prefixed ones
        before invoking candle.exe.
-    6. CMP_UninstallShortcut grows a second RemoveFolder for
+    7. CMP_UninstallShortcut grows a second RemoveFolder for
        LeapmuxProgramsFolder so ICE64 is satisfied for the parent
        %LOCALAPPDATA%\Programs\ directory we create.
-    7. LeapmuxSidecarComponent referenced from MainProgram, and
-       LeapmuxCliComponent referenced from the Environment sub-feature
-       so both ship with the main app. The GUIDs are committed (not
-       regenerated) so MajorUpgrade can match each component across
-       releases.
+    8. LeapmuxSidecarComponent and LeapmuxComputerComponent referenced
+       from MainProgram, and LeapmuxCliComponent referenced from the
+       Environment sub-feature, so all three ship with the main app.
+       The GUIDs are committed (not regenerated) so MajorUpgrade can
+       match each component across releases.
 
   When upgrading Tauri, diff this file against upstream main.wxs and
   re-apply the changes above.
@@ -256,6 +261,19 @@
                                Type="integer"
                                KeyPath="yes"/>
             </Component>
+            <Component Id="LeapmuxComputerComponent"
+                       Guid="7C3B1E4A-8D25-4F92-B6E1-3A9F4D2C7E18"
+                       Win64="$(var.Win64)">
+                <File Id="LeapmuxComputerExe"
+                      Source="$(env.TAURI_LEAPMUX_COMPUTER_PATH)"/>
+                <!-- Per ICE38: per-user components need an HKCU registry KeyPath, not a file KeyPath. -->
+                <RegistryValue Root="HKCU"
+                               Key="Software\\{{manufacturer}}\\{{product_name}}"
+                               Name="LeapmuxComputerComponent"
+                               Value="1"
+                               Type="integer"
+                               KeyPath="yes"/>
+            </Component>
             {{#each binaries as |bin| ~}}
             <Component Id="{{ bin.id }}" Guid="{{bin.guid}}" Win64="$(var.Win64)">
                 <File Id="Bin_{{ bin.id }}" Source="{{bin.path}}" KeyPath="yes"/>
@@ -377,6 +395,7 @@
 
             <ComponentRef Id="RegistryEntries"/>
             <ComponentRef Id="LeapmuxSidecarComponent"/>
+            <ComponentRef Id="LeapmuxComputerComponent"/>
 
             {{#each resource_file_ids as |resource_file_id| ~}}
                 <ComponentRef Id="{{ resource_file_id }}"/>

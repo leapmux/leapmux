@@ -1,0 +1,21 @@
+{
+  "fill": {
+    "solid": "extended-srgb:0.05098,0.58039,0.53333,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Mark.svg",
+          "name": "Mark"
+        }
+      ],
+      "specular": false
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
