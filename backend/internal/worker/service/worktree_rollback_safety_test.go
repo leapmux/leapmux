@@ -359,7 +359,13 @@ func TestCreatedWorktreeRollbackKeepsReplacement(t *testing.T) {
 	}
 	dispatch(d, leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, &leapmuxv1.OpenTerminalRequest{WorkingDir: repo, GitSetup: createWorktreeSetup("topic", ""), Shell: testutil.TestShell()}, w)
 	requireNoRejection(t, w)
-	dir := testutil.Receive(t, entered, "created checkout")
+	// Git creates the checkout before the startup, so this waits for real work.
+	var dir string
+	select {
+	case dir = <-entered:
+	case <-testutil.WallClockContext(t).Done():
+		t.Fatal("timed out waiting for the created checkout")
+	}
 	run(t, repo, "git", "worktree", "remove", dir)
 	run(t, repo, "git", "worktree", "add", dir, "topic")
 	_, err := svc.validateGitMode(t.Context(), repo, useWorktreePathSetup(dir))
