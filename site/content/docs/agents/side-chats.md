@@ -10,7 +10,7 @@ A side chat answers a question without a change to the conversation. The agent c
 ## Ask a question
 
 1. Select something that you do not understand: text in a chat, lines of a file or a diff, a part of an artifact, or output in a terminal.
-2. Click **Ask in Side Chat…** in the small toolbar that appears. A card opens above the selected text, or below it when there is not enough room. In a file or a diff, the card opens below the selected lines.
+2. Click **Ask in Side Chat…** in the small toolbar that appears. A card opens above or below the selected text, where it has enough room. In a file or a diff, the card opens below the selected lines.
 3. Write your question, and click **Ask**. Below the answer, you can ask a follow-up.
 
 {{< screenshot src="side-chat-selection" alt="Selected text in the answer of an agent. The label of the last button in the small toolbar above it says Ask in Side Chat and gives the name of the agent." >}}
@@ -43,7 +43,7 @@ Click the arrow beside the buttons for a new tab in the tab bar, and choose **Si
 
 {{< screenshot src="side-chats-tab" alt="The Side Chats tab. The list on the left shows four questions: one about lines of a file, one about a chat message, one about terminal output, and one asked with /btw. The right side shows the conversation about the file, the Show in File button, and the field for a follow-up." >}}
 
-The Worker keeps a side chat for 30 days after its last question, and then deletes it. An open card in a file shows in each view that includes the version of its lines, for example in a diff and in the file on disk. In a view without that version, the bar below the file shows **1 side chat in another version**. Click **Show** there to go to the card. When the lines of a card no longer hold the text that you selected, for example after an edit by the agent, the card stays at its line and shows **Anchor moved**.
+The Worker keeps a side chat for 30 days after its last question, and then deletes it. An open card in a file shows in each view that includes the version of its lines, for example in a diff and in the file on disk. In a view without that version, the bar below the file shows **1 side chat in another version**. Click **Show** there to go to the card. When the lines of a card no longer hold the text that you selected, for example after an edit by the agent, the card stays at its line and shows **Anchor moved** and the selected text.
 
 ## Who answers
 

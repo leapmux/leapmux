@@ -18,6 +18,29 @@ describe('sideChatSpot', () => {
     expect(sideChatSpot({ selection: words(850) }, size, viewport)).toMatchObject({ bottom: 842, maxHeight: SIDE_CHAT_MAX_HEIGHT_PX })
   })
 
+  it('opens above whenever a fully grown card fits there', () => {
+    // The card needs its own height, and a gap at each of its ends.
+    const exact = SIDE_CHAT_MAX_HEIGHT_PX + 16
+    const tall = { ...viewport, bottom: 2000 }
+    expect(sideChatSpot({ selection: words(exact) }, size, tall)).toEqual({ left: 300, bottom: exact - 8, maxHeight: SIDE_CHAT_MAX_HEIGHT_PX })
+    expect(sideChatSpot({ selection: words(exact - 1) }, size, tall)).toEqual({ left: 300, top: exact + 27, maxHeight: SIDE_CHAT_MAX_HEIGHT_PX })
+  })
+
+  it('opens on the side with more room when a fully grown card does not fit above', () => {
+    // The words are 20 px high, so both sides are equal at 440.
+    expect(sideChatSpot({ selection: words(440) }, size, viewport)).toEqual({ left: 300, bottom: 432, maxHeight: 424 })
+    expect(sideChatSpot({ selection: words(441) }, size, viewport)).toEqual({ left: 300, bottom: 433, maxHeight: 425 })
+    expect(sideChatSpot({ selection: words(439) }, size, viewport)).toEqual({ left: 300, top: 467, maxHeight: 425 })
+  })
+
+  it('compares the space above a message with the space down to the composer', () => {
+    // The whole viewport below has more room, and the card would cover the composer there.
+    expect(sideChatSpot({ selection: words(400), content: message(380, 60), bottomLimit: COMPOSER_TOP }, size, viewport))
+      .toEqual({ left: 300, bottom: 372, maxHeight: 364 })
+    expect(sideChatSpot({ selection: words(340), content: message(320, 60), bottomLimit: COMPOSER_TOP }, size, viewport))
+      .toEqual({ left: 300, top: 388, maxHeight: 404 })
+  })
+
   it('opens between the message and the composer without room above', () => {
     expect(sideChatSpot({ selection: words(100), content: message(80, 120), bottomLimit: COMPOSER_TOP }, size, viewport))
       .toEqual({ left: 300, top: 208, maxHeight: 560 })

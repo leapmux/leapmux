@@ -3,7 +3,7 @@ title: "Poser une question dans une discussion parallèle"
 description: "Interrogez un agent de programmation en marge de sa conversation, voyez comment il a trouvé la réponse, choisissez le modèle et retrouvez la question."
 type: docs
 weight: 3
-source_blob: 66195a441c98cafb3a22b5263dbf1823ad27cfe2
+source_blob: a8b4bbf62fb921032de169c82753226e6236572c
 ---
 
 Une discussion parallèle répond à une question sans modifier la conversation. L’agent poursuit son tour, et votre question et la réponse restent en dehors de l’historique de sa discussion et de sa file d’attente des messages.
@@ -11,7 +11,7 @@ Une discussion parallèle répond à une question sans modifier la conversation.
 ## Poser une question {#ask-a-question}
 
 1. Sélectionnez ce que vous ne comprenez pas : du texte dans une discussion, des lignes d’un fichier ou d’un diff, une partie d’un artefact ou la sortie d’un terminal.
-2. Cliquez sur **Ask in Side Chat…** dans la petite barre d’outils qui apparaît. Une carte s’ouvre au-dessus du texte sélectionné, ou en dessous s’il n’y a pas assez de place. Dans un fichier ou un diff, la carte s’ouvre sous les lignes sélectionnées.
+2. Cliquez sur **Ask in Side Chat…** dans la petite barre d’outils qui apparaît. Une carte s’ouvre au-dessus ou en dessous du texte sélectionné, là où il y a assez de place. Dans un fichier ou un diff, la carte s’ouvre sous les lignes sélectionnées.
 3. Écrivez votre question et cliquez sur **Ask**. Sous la réponse, vous pouvez poser une question complémentaire.
 
 {{< screenshot src="side-chat-selection" alt="Du texte sélectionné dans la réponse d’un agent. Le libellé du dernier bouton de la petite barre d’outils située au-dessus indique Ask in Side Chat et le nom de l’agent." >}}
@@ -44,7 +44,7 @@ Dans la barre d’onglets, cliquez sur la flèche à côté des boutons de nouve
 
 {{< screenshot src="side-chats-tab" alt="L’onglet Side Chats. À gauche, la liste affiche quatre questions : une sur des lignes d’un fichier, une sur un message de la discussion, une sur la sortie d’un terminal et une posée avec /btw. À droite figurent la conversation sur le fichier, le bouton Show in File et le champ pour une question complémentaire." >}}
 
-Le Worker conserve une discussion parallèle pendant 30 jours après sa dernière question, puis la supprime. Une carte ouverte dans un fichier s’affiche dans chaque vue qui contient la version de ses lignes, comme un diff et le fichier sur le disque. Dans une vue sans cette version, la barre sous le fichier affiche **1 side chat in another version**. Cliquez sur **Show** dans cette barre pour accéder à la carte. Lorsque les lignes d’une carte ne contiennent plus le texte que vous avez sélectionné, par exemple après une modification par l’agent, la carte reste à la même ligne et affiche **Anchor moved**.
+Le Worker conserve une discussion parallèle pendant 30 jours après sa dernière question, puis la supprime. Une carte ouverte dans un fichier s’affiche dans chaque vue qui contient la version de ses lignes, comme un diff et le fichier sur le disque. Dans une vue sans cette version, la barre sous le fichier affiche **1 side chat in another version**. Cliquez sur **Show** dans cette barre pour accéder à la carte. Lorsque les lignes d’une carte ne contiennent plus le texte que vous avez sélectionné, par exemple après une modification par l’agent, la carte reste à la même ligne et affiche **Anchor moved** et le texte sélectionné.
 
 ## Qui répond {#who-answers}
 

@@ -114,9 +114,18 @@ export function formatTargetRangeLabel(target: SelectionCommentTarget): string {
 /** Says that the lines above a card changed. The user can focus it, because only its tooltip gives the reason. */
 export function AnchorMovedBadge(): JSX.Element {
   return (
-    <Tooltip text="These lines no longer hold the text that you commented on.">
+    <Tooltip text="These lines no longer hold the text that you selected.">
       <span class="badge compact" data-variant="warning" tabIndex={0} data-testid="anchor-moved">Anchor moved</span>
     </Tooltip>
+  )
+}
+
+/** The text that a comment is about, for a place that does not show its lines. */
+export function CommentQuote(props: { text: string }): JSX.Element {
+  return (
+    <Show when={props.text}>
+      <pre class={styles.quoteExcerpt} data-testid="comment-quote">{props.text}</pre>
+    </Show>
   )
 }
 
@@ -315,6 +324,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
       </Show>
 
       <Show when={!collapsed()}>
+        <Show when={props.anchorMoved}><CommentQuote text={props.comment.quotedHunk} /></Show>
         <Show
           when={editing() && edit.form()}
           keyed
@@ -370,6 +380,7 @@ export function InlineNewCommentCard(props: InlineNewCommentCardProps): JSX.Elem
           <Show when={props.anchorMoved}><AnchorMovedBadge /></Show>
         </div>
       </div>
+      <Show when={props.anchorMoved}><CommentQuote text={props.target.quotedHunk} /></Show>
       <DraftCommentEditor
         mode="create"
         comment={props.comment}

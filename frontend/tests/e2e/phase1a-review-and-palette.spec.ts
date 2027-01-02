@@ -104,9 +104,10 @@ test('reviews the commits of an agent against a base branch, and sends two comme
   await expect(movedBadges).toHaveCount(0)
   writeFileSync(login, `// The state of a login.\n${commented}`)
   await expect(movedBadges).toHaveText(['Anchor moved', 'Anchor moved'])
+  await expect(drafts.getByTestId('comment-quote')).toContainText(['export const state = 1', 'export const verifier = 2'])
   await expectBelowLine(2)
   await movedBadges.first().hover()
-  await expect(page.getByRole('tooltip')).toHaveText('These lines no longer hold the text that you commented on.')
+  await expect(page.getByRole('tooltip')).toHaveText('These lines no longer hold the text that you selected.')
   await page.getByTestId('titlebar-drafts-pill').click()
   const draftsDrawer = page.getByTestId('draft-comments-drawer')
   await expect(draftsDrawer.getByTestId('draft-drawer-anchor-moved')).toHaveCount(2)
@@ -117,6 +118,7 @@ test('reviews the commits of an agent against a base branch, and sends two comme
   await modes.getByRole('button', { name: 'Working', exact: true }).click()
   writeFileSync(login, commented)
   await expect(movedBadges).toHaveCount(0)
+  await expect(drafts.getByTestId('comment-quote')).toHaveCount(0)
   await expect(drafts).toHaveCount(2)
 
   // The editor of a new comment shows in the same views as the comment will, and keeps its text.

@@ -3,7 +3,7 @@ title: "Preguntar en un chat paralelo"
 description: "Pregunte a un agente de programación al margen de su conversación, vea cómo encontró la respuesta, elija el modelo y vuelva a encontrar la pregunta."
 type: docs
 weight: 3
-source_blob: 66195a441c98cafb3a22b5263dbf1823ad27cfe2
+source_blob: a8b4bbf62fb921032de169c82753226e6236572c
 ---
 
 Un chat paralelo responde a una pregunta sin modificar la conversación. El agente continúa el turno, y tanto la pregunta como la respuesta quedan fuera del historial y de la cola de entrada del agente.
@@ -11,7 +11,7 @@ Un chat paralelo responde a una pregunta sin modificar la conversación. El agen
 ## Hacer una pregunta {#ask-a-question}
 
 1. Seleccione algo que no entienda: texto de un chat, líneas de un archivo o de un diff, una parte de un artefacto o la salida de una terminal.
-2. Haga clic en **Ask in Side Chat…** en la pequeña barra de herramientas que aparece. Se abre una tarjeta encima del texto seleccionado, o debajo si no hay espacio suficiente. En un archivo o en un diff, la tarjeta se abre debajo de las líneas seleccionadas.
+2. Haga clic en **Ask in Side Chat…** en la pequeña barra de herramientas que aparece. Se abre una tarjeta encima o debajo del texto seleccionado, donde haya espacio suficiente. En un archivo o en un diff, la tarjeta se abre debajo de las líneas seleccionadas.
 3. Escriba su pregunta y haga clic en **Ask**. Debajo de la respuesta, puede hacer una pregunta de seguimiento.
 
 {{< screenshot src="side-chat-selection" alt="Texto seleccionado en la respuesta de un agente. La etiqueta del último botón de la pequeña barra de herramientas que aparece encima dice Ask in Side Chat e indica el nombre del agente." >}}
@@ -44,7 +44,7 @@ En la barra de pestañas, haga clic en la flecha situada junto a los botones par
 
 {{< screenshot src="side-chats-tab" alt="La pestaña Side Chats. La lista de la izquierda muestra cuatro preguntas: una sobre líneas de un archivo, otra sobre un mensaje del chat, otra sobre la salida de una terminal y otra hecha con /btw. La parte derecha muestra la conversación sobre el archivo, el botón Show in File y el campo para una pregunta de seguimiento." >}}
 
-El Worker conserva un chat paralelo durante 30 días después de la última pregunta y luego lo elimina. Una tarjeta abierta en un archivo aparece en cada vista que incluye la versión de las líneas de la tarjeta, como un diff y el archivo en el disco. En una vista sin esa versión, la barra situada debajo del archivo muestra **1 side chat in another version**. Haga clic en **Show** en esa barra para ir a la tarjeta. Cuando las líneas de una tarjeta ya no contienen el texto que usted seleccionó, por ejemplo, después de que el agente edite el archivo, la tarjeta permanece en la misma línea y muestra **Anchor moved**.
+El Worker conserva un chat paralelo durante 30 días después de la última pregunta y luego lo elimina. Una tarjeta abierta en un archivo aparece en cada vista que incluye la versión de las líneas de la tarjeta, como un diff y el archivo en el disco. En una vista sin esa versión, la barra situada debajo del archivo muestra **1 side chat in another version**. Haga clic en **Show** en esa barra para ir a la tarjeta. Cuando las líneas de una tarjeta ya no contienen el texto que usted seleccionó, por ejemplo, después de que el agente edite el archivo, la tarjeta permanece en la misma línea y muestra **Anchor moved** y el texto seleccionado.
 
 ## Quién responde {#who-answers}
 

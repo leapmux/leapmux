@@ -20,11 +20,13 @@ function spotBeside(rect: Rect, left: number, size: Size, viewport: ViewportRect
   const needed = Math.max(size.height, SIDE_CHAT_MIN_SIZE.height)
   const limit = (space: number) => Math.min(space, SIDE_CHAT_MAX_HEIGHT_PX)
   const above = rect.top - viewport.top - 2 * SIDE_CHAT_GAP_PX
-  if (above >= needed)
+  const belowUntil = (end: number) => end - rect.bottom - 2 * SIDE_CHAT_GAP_PX
+  // The card grows with its answer, so its first size does not show whether the space above is large enough.
+  if (above >= needed && (above >= SIDE_CHAT_MAX_HEIGHT_PX || above >= belowUntil(bottomLimit)))
     return { left, bottom: rect.top - SIDE_CHAT_GAP_PX, maxHeight: limit(above) }
   // The space above the composer of a chat comes first. The card covers the composer only when that space is too small.
   for (const end of [bottomLimit, viewport.bottom]) {
-    const below = end - rect.bottom - 2 * SIDE_CHAT_GAP_PX
+    const below = belowUntil(end)
     if (below >= needed)
       return { left, top: rect.bottom + SIDE_CHAT_GAP_PX, maxHeight: limit(below) }
   }
@@ -40,8 +42,9 @@ function spotBeside(rect: Rect, left: number, size: Size, viewport: ViewportRect
 }
 
 /**
- * The first place of a card: above the quoted text, else below it, else at the side with the most space. The card
- * grows with its answer, so the place also limits the height. A card above keeps its bottom edge.
+ * The first place of a card: above the quoted text when a fully grown card fits there, else above or below it, where
+ * more room is, else at the side with the most space. The card grows with its answer, so the place also limits the
+ * height. A card above keeps its bottom edge.
  */
 export function sideChatSpot(anchor: SideChatAnchor | undefined, size: Size, viewport: ViewportRect): SideChatSpot {
   const available = viewport.bottom - viewport.top - 2 * SIDE_CHAT_GAP_PX

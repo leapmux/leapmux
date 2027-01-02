@@ -3,7 +3,7 @@ title: "In einem Nebenchat fragen"
 description: "Stellen Sie einem Coding-Agent neben der Unterhaltung eine Frage, sehen Sie den Weg zur Antwort, wählen Sie das Modell und finden Sie die Frage wieder."
 type: docs
 weight: 3
-source_blob: 66195a441c98cafb3a22b5263dbf1823ad27cfe2
+source_blob: a8b4bbf62fb921032de169c82753226e6236572c
 ---
 
 Ein Nebenchat beantwortet eine Frage, ohne die Unterhaltung zu verändern. Der Agent setzt seinen Durchgang fort, und Ihre Frage und die Antwort gelangen weder in seinen Chatverlauf noch in seine Eingabewarteschlange.
@@ -11,7 +11,7 @@ Ein Nebenchat beantwortet eine Frage, ohne die Unterhaltung zu verändern. Der A
 ## Eine Frage stellen {#ask-a-question}
 
 1. Markieren Sie etwas, das Sie nicht verstehen: Text in einem Chat, Zeilen einer Datei oder eines Diffs, einen Teil eines Artefakts oder die Ausgabe in einem Terminal.
-2. Klicken Sie in der kleinen Symbolleiste, die erscheint, auf **Ask in Side Chat…**. Über dem markierten Text öffnet sich eine Karte, oder darunter, wenn der Platz nicht reicht. In einer Datei oder einem Diff öffnet sich die Karte unter den markierten Zeilen.
+2. Klicken Sie in der kleinen Symbolleiste, die erscheint, auf **Ask in Side Chat…**. Über oder unter dem markierten Text öffnet sich eine Karte, je nachdem, wo genug Platz ist. In einer Datei oder einem Diff öffnet sich die Karte unter den markierten Zeilen.
 3. Schreiben Sie Ihre Frage und klicken Sie auf **Ask**. Unter der Antwort können Sie eine Folgefrage stellen.
 
 {{< screenshot src="side-chat-selection" alt="Markierter Text in der Antwort eines Agents. Die Beschriftung der letzten Schaltfläche in der kleinen Symbolleiste darüber lautet Ask in Side Chat und nennt den Namen des Agents." >}}
@@ -44,7 +44,7 @@ Klicken Sie in der Tab-Leiste auf den Pfeil neben den Schaltflächen für neue T
 
 {{< screenshot src="side-chats-tab" alt="Der Tab Side Chats. Die Liste links zeigt vier Fragen: eine zu Zeilen einer Datei, eine zu einer Chatnachricht, eine zur Ausgabe in einem Terminal und eine mit /btw gestellte. Die rechte Seite zeigt die Unterhaltung zur Datei, die Schaltfläche Show in File und das Feld für eine Folgefrage." >}}
 
-Der Worker bewahrt einen Nebenchat nach dessen letzter Frage 30 Tage lang auf und löscht ihn dann. Eine geöffnete Karte in einer Datei erscheint in jeder Ansicht, die die Version ihrer Zeilen enthält, zum Beispiel in einem Diff und in der Datei auf dem Datenträger. In einer Ansicht ohne diese Version zeigt die Leiste unter der Datei **1 side chat in another version**. Klicken Sie dort auf **Show**, um zur Karte zu gelangen. Wenn die Zeilen einer Karte den Text, den Sie markiert haben, nicht mehr enthalten, zum Beispiel nach einer Änderung durch den Agent, bleibt die Karte an ihrer Zeile und zeigt **Anchor moved**.
+Der Worker bewahrt einen Nebenchat nach dessen letzter Frage 30 Tage lang auf und löscht ihn dann. Eine geöffnete Karte in einer Datei erscheint in jeder Ansicht, die die Version ihrer Zeilen enthält, zum Beispiel in einem Diff und in der Datei auf dem Datenträger. In einer Ansicht ohne diese Version zeigt die Leiste unter der Datei **1 side chat in another version**. Klicken Sie dort auf **Show**, um zur Karte zu gelangen. Wenn die Zeilen einer Karte den Text, den Sie markiert haben, nicht mehr enthalten, zum Beispiel nach einer Änderung durch den Agent, bleibt die Karte an ihrer Zeile und zeigt **Anchor moved** und den markierten Text.
 
 ## Wer antwortet {#who-answers}
 

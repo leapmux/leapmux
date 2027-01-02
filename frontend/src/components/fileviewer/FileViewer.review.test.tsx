@@ -1235,8 +1235,10 @@ describe('the cards between the lines', () => {
       await shown()
       expect(editor()).toBeInTheDocument()
       expect(editor()!.querySelector('[data-testid="anchor-moved"]')).toBeNull()
+      expect(editor()!.querySelector('[data-testid="comment-quote"]')).toBeNull()
       await write('zero\none\ntwo\nthree\n')
       expect(editor()!.querySelector('[data-testid="anchor-moved"]')).toBeInTheDocument()
+      expect(editor()!.querySelector('[data-testid="comment-quote"]')).toHaveTextContent('two')
     })
 
     it('goes to a marked card for a jump', async () => {

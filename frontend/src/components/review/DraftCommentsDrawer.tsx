@@ -35,6 +35,7 @@ import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './DraftCommentsDrawer.css'
 import { draftTargetPickerProps } from './draftTargetAgent'
 import {
+  CommentQuote,
   formatCommentRangeLabel,
   InlineCommentAttachments,
 } from './InlineCommentAnnotation'
@@ -194,9 +195,7 @@ function DraftCard(props: {
         </div>
       </div>
 
-      <Show when={props.entry.comment.quotedHunk && !editing()}>
-        <pre class={styles.quoteExcerpt}>{props.entry.comment.quotedHunk}</pre>
-      </Show>
+      <Show when={!editing()}><CommentQuote text={props.entry.comment.quotedHunk} /></Show>
 
       {/* An open editor shows the error itself. */}
       <Show when={!editing() && edit.form().error()}>

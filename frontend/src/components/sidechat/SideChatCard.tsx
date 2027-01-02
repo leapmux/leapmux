@@ -64,13 +64,14 @@ function useConversation(chatId: () => string) {
   return { store, conversation }
 }
 
-function SourceView(props: { source: SideChatSource, variant: SideChatVariant }): JSX.Element {
+function SourceView(props: { source: SideChatSource, variant: SideChatVariant, anchorMoved: boolean | undefined }): JSX.Element {
   const anchor = () => sideChatAnchor(props.source)
   const isCode = () => ['fileDiff', 'fileLines', 'terminal'].includes(anchor()?.target.case ?? '')
   return (
     <Show when={props.source.subject.case !== 'unanchored' || props.source.subject.value.kind !== SideChatSourceKind.BTW}>
       <Show
-        when={props.variant === 'inline' && anchor()}
+        // The lines above an inline card show the excerpt, until they hold another text.
+        when={props.variant === 'inline' && !props.anchorMoved && anchor()}
         fallback={(
           <div class={css.source} data-testid="side-chat-source">
             <div class={css.sourceLocation}>
@@ -298,6 +299,8 @@ function QuestionEditor(props: {
 export const SideChatView: Component<{
   chatId: string
   variant: SideChatVariant
+  /** Whether the lines above an inline card no longer hold the text that the chat is about. */
+  anchorMoved?: boolean | undefined
   /** Takes the focus from a part that goes away, such as the editor after a question went out. */
   focusHost?: () => void
   /** Whether the editor takes the focus when it mounts. */
@@ -435,7 +438,7 @@ export const SideChatView: Component<{
           >
             <div class={css.scrollContent} ref={element => observer?.observe(element)}>
               <Show when={current().source} fallback={<Show when={!current().failure}><div class={css.note} role="status">Loading the side chat…</div></Show>}>
-                {source => <SourceView source={source()} variant={props.variant} />}
+                {source => <SourceView source={source()} variant={props.variant} anchorMoved={props.anchorMoved} />}
               </Show>
               <For each={current().chat?.turns.map(turn => turn.id) ?? []}>
                 {id => (
@@ -662,7 +665,7 @@ export const SideChatCard: Component<{
           </div>
         </header>
         <Show when={!collapsed() || conversation()?.discard}>
-          <SideChatView chatId={props.chatId} variant={props.variant} focusHost={focusHost} shouldFocus={shouldFocus} />
+          <SideChatView chatId={props.chatId} variant={props.variant} anchorMoved={props.anchorMoved} focusHost={focusHost} shouldFocus={shouldFocus} />
         </Show>
       </div>
     </Show>

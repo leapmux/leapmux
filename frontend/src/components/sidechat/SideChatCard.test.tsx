@@ -156,6 +156,23 @@ describe('SideChatCard', () => {
     expect(screen.queryByTestId('anchor-moved')).not.toBeInTheDocument()
   })
 
+  it('shows the location and the excerpt in a file only while its lines hold another text', () => {
+    const [moved, setMoved] = createSignal(false)
+    mount([openCard()], 'inline', {
+      get anchorMoved() {
+        return moved()
+      },
+    })
+    const source = () => screen.getByTestId('side-chat-source')
+    expect(source()).not.toHaveTextContent('return ceiling')
+    setMoved(true)
+    expect(source()).toHaveTextContent('src/backoff.go, lines 18-19')
+    expect(source()).toHaveTextContent('return ceiling')
+    setMoved(false)
+    expect(source()).toHaveTextContent('Lines 18–19')
+    expect(source()).not.toHaveTextContent('return ceiling')
+  })
+
   it('uses a Markdown editor for the first question and for a follow-up in each place', async () => {
     for (const variant of ['inline', 'floating', 'composer'] as const) {
       const first = openCard()

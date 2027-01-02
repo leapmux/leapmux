@@ -393,11 +393,47 @@ describe('InlineCommentAnnotation', () => {
     expect(badge).toHaveAttribute('data-variant', 'warning')
     // A user without a mouse, or with a touch screen, gets the reason with the focus.
     expect(badge).toHaveProperty('tabIndex', 0)
-    expect(hoverForTooltip(badge)).toHaveTextContent('These lines no longer hold the text that you commented on.')
+    expect(hoverForTooltip(badge)).toHaveTextContent('These lines no longer hold the text that you selected.')
     fireEvent.click(within(card).getByTestId('inline-comment-toggle-collapse'))
     expect(screen.getByTestId('anchor-moved')).toBeInTheDocument()
     setMovedId(undefined)
     expect(screen.queryByTestId('anchor-moved')).not.toBeInTheDocument()
+  })
+
+  it('shows the quote of a card only while its lines hold another text, also in an open editor', () => {
+    const comments = ['c-1', 'c-2'].map(id => create(ReviewDraftCommentSchema, { ...makeDiffComment(), id }))
+    const [movedId, setMovedId] = createSignal<string>()
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <DraftCommentsContext.Provider value={makeFakeStore()}>
+          <InlineCommentSlotGroup workerId="w-1" comments={comments} isMoved={id => id === movedId()} />
+        </DraftCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+    expect(screen.queryByTestId('comment-quote')).not.toBeInTheDocument()
+    setMovedId('c-2')
+    const card = container.querySelector<HTMLElement>('[data-comment-id="c-2"]')!
+    expect(screen.getByTestId('comment-quote').textContent).toBe('-old\n+new')
+    expect(card).toContainElement(screen.getByTestId('comment-quote'))
+    fireEvent.click(within(card).getByTestId('inline-comment-edit'))
+    expect(within(card).getByTestId('draft-comment-editor')).toBeInTheDocument()
+    expect(within(card).getByTestId('comment-quote')).toBeInTheDocument()
+    fireEvent.click(within(card).getByTestId('inline-comment-toggle-collapse'))
+    expect(screen.queryByTestId('comment-quote')).not.toBeInTheDocument()
+    fireEvent.click(within(card).getByTestId('inline-comment-toggle-collapse'))
+    setMovedId(undefined)
+    expect(screen.queryByTestId('comment-quote')).not.toBeInTheDocument()
+  })
+
+  it('shows no empty quote for a moved comment without one', () => {
+    const comment = create(ReviewDraftCommentSchema, { ...makeDiffComment(), quotedHunk: '' })
+    render(() => (
+      <DraftCommentsContext.Provider value={makeFakeStore()}>
+        <InlineCommentSlotGroup workerId="w-1" comments={[comment]} isMoved={() => true} />
+      </DraftCommentsContext.Provider>
+    ))
+    expect(screen.getByTestId('anchor-moved')).toBeInTheDocument()
+    expect(screen.queryByTestId('comment-quote')).not.toBeInTheDocument()
   })
 
   it('builds its children only once inside InlineCommentSlotGroup', () => {

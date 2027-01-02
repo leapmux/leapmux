@@ -158,20 +158,6 @@ export const cardActions = style({
   flexShrink: 0,
 })
 
-export const quoteExcerpt = style({
-  margin: 0,
-  padding: 'var(--space-1) var(--space-2)',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--faint)',
-  color: 'var(--muted-foreground)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  maxHeight: '64px',
-  overflow: 'hidden',
-  whiteSpace: 'pre-wrap',
-  overflowWrap: 'anywhere',
-})
-
 export const cardBody = style({
   fontSize: 'var(--text-7)',
   color: 'var(--foreground)',
