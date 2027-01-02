@@ -34,7 +34,44 @@ function isOnHeader(event: Event): boolean {
   return target?.closest('[data-side-chat-header]') != null && target.closest('button') === null
 }
 
-function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Element {
+/**
+ * Keeps the cards in the top layer in the order of the store. The top layer has no z-index, so the card that enters last
+ * is the highest one.
+ *
+ * `floating` gives the cards of the store, the lowest one first.
+ */
+function createCardStack(floating: () => readonly { id: string }[]) {
+  const enterAgain = new Map<string, () => void>()
+  const displaced = new Set<string>()
+  const restack = () => {
+    const ids = untrack(floating).map(chat => chat.id)
+    const lowest = ids.findIndex(id => displaced.has(id))
+    displaced.clear()
+    if (lowest < 0)
+      return
+    // Each card above a displaced one enters again also, because the displaced one is above it now.
+    for (const id of ids.slice(lowest))
+      enterAgain.get(id)?.()
+  }
+  return {
+    /** Adds a mounted card. `enter` takes it out of the top layer, if it is there, and puts it on top. */
+    add: (id: string, enter: () => void) => {
+      enterAgain.set(id, enter)
+      onCleanup(() => enterAgain.delete(id))
+    },
+    /**
+     * Tells that the place of a card in the top layer can differ from its place in the store. Cards that change together
+     * enter again together, after every effect of the change.
+     */
+    displace: (id: string) => {
+      if (displaced.size === 0)
+        queueMicrotask(restack)
+      displaced.add(id)
+    },
+  }
+}
+
+function FloatingSideChat(props: { chatId: string, phone: boolean, stack: ReturnType<typeof createCardStack> }): JSX.Element {
   const store = useSideChats()
   const drag = useWindowPointerDrag()
   const [element, setElement] = createSignal<HTMLDivElement>()
@@ -152,21 +189,20 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
     phone: props.phone,
   }), undefined, { equals: shallowEqual })
   createEffect(on(layout, place, { defer: true }))
-  const order = createMemo(() => card()?.order)
-  /** Puts the card above the others. The top layer has no z-index, so the card that enters last is the highest one. */
-  const enterTopLayerAgain = () => {
+  const enterTopLayerAgain = () => untrack(() => {
     const el = element()
-    if (el?.isConnected) {
-      setTopLayerPopover(el, false)
-      setTopLayerPopover(el, true)
-    }
-  }
-  createEffect(on(order, enterTopLayerAgain, { defer: true }))
-  // A phone shows only the newest card. The others enter the top layer after it when the wide layout comes back.
-  createEffect(on(() => props.phone, (phone) => {
-    if (!phone)
-      queueMicrotask(enterTopLayerAgain)
-  }, { defer: true }))
+    if (!el?.isConnected)
+      return
+    setTopLayerPopover(el, false)
+    setTopLayerPopover(el, true)
+    place()
+  })
+  const { add, displace } = untrack(() => props.stack)
+  add(untrack(() => props.chatId), enterTopLayerAgain)
+  const order = createMemo(() => card()?.order)
+  // A raise changes the order. The cards that a phone hid enter above the one that it showed. The move to another parent
+  // closes a popover, and the portal moves it in an effect of its own.
+  createEffect(on([order, () => props.phone, dialog], () => displace(props.chatId), { defer: true }))
   createEffect(() => {
     const current = dialog()
     if (!current)
@@ -175,14 +211,6 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
     current.addEventListener('close', onClose)
     onCleanup(() => current.removeEventListener('close', onClose))
   })
-  // The move to another parent closes a popover. The portal moves it in an effect of its own, before the microtask.
-  createEffect(on(dialog, () => queueMicrotask(() => {
-    const el = element()
-    if (el?.isConnected) {
-      setTopLayerPopover(el, true)
-      place()
-    }
-  }), { defer: true }))
 
   const onPointerDown = (event: PointerEvent) => {
     store.raise(props.chatId)
@@ -225,8 +253,8 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
     })
   }
   /**
-   * The sheet of a phone covers the tab, and the dialog of a card makes the tab inert. Both go away, and the tab shows
-   * the unsent text. A card on a desktop leaves most of the tab free, so it stays.
+   * The card covers a part of the tab, or all of it on a phone, and the dialog of a card makes the tab inert. Both go
+   * away, and the tab shows the unsent text.
    */
   const moveToTab = () => {
     const current = dialog()
@@ -268,7 +296,7 @@ function FloatingSideChat(props: { chatId: string, phone: boolean }): JSX.Elemen
         onPointerDown={onPointerDown}
         onKeyDown={onKeyDown}
       >
-        <SideChatCard chatId={props.chatId} variant="floating" onOpenedInTab={props.phone || dialog() ? moveToTab : undefined} />
+        <SideChatCard chatId={props.chatId} variant="floating" onOpenedInTab={moveToTab} />
         <Show when={!props.phone && !card()?.collapsed}>
           <ResizeHandles onStart={onResizeStart} />
         </Show>
@@ -287,5 +315,6 @@ export const SideChatFloatingLayer: Component<{ phone: boolean }> = (props) => {
     const kept = previous.filter(id => wanted.has(id))
     return [...kept, ...[...wanted].filter(id => !kept.includes(id))]
   }, [])
-  return <For each={ids()}>{id => <FloatingSideChat chatId={id} phone={props.phone} />}</For>
+  const stack = createCardStack(store.floating)
+  return <For each={ids()}>{id => <FloatingSideChat chatId={id} phone={props.phone} stack={stack} />}</For>
 }

@@ -25,7 +25,7 @@ This table is about the agents and terminals on the computer in front of you. In
 | You restart the computer | Stop | Let the service or the app start by itself |
 | You update LeapMux | Stop, because LeapMux restarts | Update when no agent works |
 
-LeapMux Desktop asks before it quits while an agent or a command works. The dialog lists the tabs with running work, and **Quit Anyway** stops them.
+LeapMux Desktop asks before it quits while an agent or a command works, or while a [side chat](/docs/agents/side-chats/) still answers. The dialog lists the tabs with running work and the side chats, and **Quit Anyway** stops them.
 
 Agents on [another machine](#agents-on-another-machine) do not stop when you quit, log out, or restart on this computer.
 
@@ -129,6 +129,7 @@ The computer can still sleep in these cases:
 - You close the lid, or put the computer to sleep yourself.
 - An agent waits for your answer. While one subagent waits, the computer can also sleep between the messages of the other subagents.
 - A scheduled message or an automatic retry waits for its time.
+- Only a [side chat](/docs/agents/side-chats/) answers a question.
 - A command in a terminal writes nothing for a minute.
 - The computer runs Linux without systemd, or with the GNOME desktop. GNOME decides about sleep by itself.
 - A Windows laptop runs on battery. Many laptops then sleep soon after the time in the energy settings, although an agent works.

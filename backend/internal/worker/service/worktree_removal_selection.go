@@ -695,7 +695,11 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 			return err
 		}
 		defer func() { _ = common.Close() }()
-		if _, err := selection.verify(ctx); err != nil {
+		lastCheck := func() error {
+			_, err := selection.verify(ctx)
+			return err
+		}
+		if err := svc.stopSideChatsIn(ctx, canonical, lastCheck); err != nil {
 			return err
 		}
 		if _, err := svc.worktreeRemovalSelections.read(request.GetRemovalSelectionId(), caller.UserID, canonical, svc.Clock.Now(), true); err != nil {

@@ -3,7 +3,7 @@ title: "워크트리 닫기와 삭제"
 description: "Git 워크트리의 마지막 탭을 닫을 때 작업을 어떻게 할지 정하고, 커밋을 잃지 않고 워크트리를 삭제하고, 오래된 워크트리를 정리하는 방법을 설명합니다."
 type: docs
 weight: 7
-source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
+source_blob: 81431f5cca5adf4ce63f7e7f82e0adbf4ec0aa90
 ---
 
 이 페이지에서는 [워크트리](/docs/workspace/worktrees-and-branches/)를 닫거나 삭제할 때 잃을 수 있는 것과, 더 이상 필요하지 않은 워크트리를 찾아 삭제하는 방법을 설명합니다.
@@ -48,7 +48,7 @@ source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
 2. 대화 상자에 표시된 커밋하지 않은 변경 사항, 잃을 수 있는 커밋, 닫히는 탭을 확인하세요.
 3. **Delete Worktree**를 클릭하고, 한 번 더 클릭해 확인하세요.
 
-LeapMux가 워크트리의 탭을 닫은 다음, 폴더와 브랜치를 삭제합니다.
+LeapMux가 워크트리의 탭을 닫고 그곳에서 아직 답변 중인 [사이드 채팅](/docs/agents/side-chats/)을 모두 중지한 다음, 폴더와 브랜치를 삭제합니다.
 
 ### 작업을 잃을 수 있는 경우 {#when-you-can-lose-work}
 
@@ -125,7 +125,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 ### 삭제한 뒤에도 워크트리가 남아 있는 경우 {#the-worktree-is-still-there-after-the-deletion}
 
-LeapMux는 탭이 닫힌 뒤에 워크트리를 다시 확인합니다. 그사이에 에이전트가 커밋을 만들었거나 파일을 변경했으면, LeapMux는 워크트리를 유지하고 이유를 표시합니다. [오래된 워크트리 정리하기](#clean-up-old-worktrees)의 단계를 따르세요.
+LeapMux는 탭이 닫힌 뒤에 워크트리를 다시 확인합니다. 그사이에 에이전트가 커밋을 만들었거나 파일을 변경했으면, LeapMux는 워크트리를 유지하고 이유를 표시합니다. 폴더의 사이드 채팅이 10초 안에 중지되지 않을 때도 LeapMux는 워크트리를 유지합니다. [오래된 워크트리 정리하기](#clean-up-old-worktrees)의 단계를 따르세요.
 
 승인을 기다리는 요청이 너무 많으면 Worker가 새 검토 요청을 거부할 수 있습니다. 진행 중인 검토를 마치거나 만료될 때까지 기다리세요. 그런 다음 검토를 다시 요청하세요.
 

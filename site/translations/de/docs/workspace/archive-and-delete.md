@@ -3,7 +3,7 @@ title: "Einen Workspace archivieren oder löschen"
 description: "Einen Workspace archivieren, um Chatverläufe zu behalten, oder löschen: was auf dem Datenträger und im Gedächtnis bleibt und wie Sie ihn zurückholen."
 type: docs
 weight: 7
-source_blob: fc721d0103d23db3701dba6782f382be915b7fe3
+source_blob: 049b2ed21e8db546a38b0854c3cdff8d70a651c0
 ---
 
 Wenn die Arbeit in einem Workspace abgeschlossen ist, archivieren oder löschen Sie ihn. Diese Seite vergleicht beide Möglichkeiten und zeigt, was jeweils erhalten bleibt.
@@ -46,7 +46,7 @@ Das Menü **`⋯`** neben **Archived** enthält zwei weitere Befehle. **Unarchiv
 Beim Löschen fragt der Dialog nach zwei Dingen, sofern der Workspace sie hat:
 
 - **Seine Einträge im gemeinsamen Gedächtnis.** Sie können die Einträge zu einem Repository des Workspaces verschieben oder löschen. Gelöschte Einträge bleiben im Gedächtnis {{< duration account-store-retention >}} lang unter **Deleted**. Die Anweisungen des Workspaces werden mit ihm gelöscht.
-- **Sein [Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project).** Mit einem Kontrollkästchen löschen Sie auch den Ordner. Das löscht jede Datei in dem Ordner, und Sie können es nicht rückgängig machen. Solange der Rechner offline ist, fehlt das Kontrollkästchen.
+- **Sein [Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project).** Mit einem Kontrollkästchen löschen Sie auch den Ordner. Das löscht jede Datei in dem Ordner, und Sie können es nicht rückgängig machen. Das Löschen stoppt auch jeden [Nebenchat](/docs/agents/side-chats/), der in dem Ordner noch antwortet. Solange der Rechner offline ist, fehlt das Kontrollkästchen.
 
 Die Worktrees eines gelöschten Workspaces bleiben auf dem Datenträger. Wie Sie sie entfernen, beschreibt der Abschnitt [Alte Worktrees aufräumen](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees).
 

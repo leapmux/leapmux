@@ -260,26 +260,8 @@ failoverTest('replaces a failed agent in its tile and opens Overview and the fil
   await expect(firstPrompt).toBeVisible()
   await expect(history.locator('code')).toHaveText('retryInvoice()')
   await expect(history.locator('[data-chat-input]')).toHaveCount(0)
-
-  // The earlier attempt has no tab, so a side chat about its message leads back to this dialog.
-  await selectText(page, history.locator('code'), 'retryInvoice()')
-  await page.getByTestId('side-chat-selection-button').click()
-  const chat = floatingSideChat(page)
-  await modelScript.queue({ text: 'It retries one invoice.' })
-  await askSideChat(chat, modelScript.prompt('What does this function do?'))
-  await expectSideChatAnswers(chat, ['It retries one invoice.'])
-  await chat.getByTestId('side-chat-close').click()
   await page.keyboard.press('Escape')
   await expect(history).toHaveCount(0)
-  await chooseInNewTabMenu(page, 'menu-open-side-chats')
-  const sideChats = visibleOnly(page.getByTestId('side-chats-tab'))
-  await sideChats.getByTestId('side-chats-row').click()
-  await sideChats.getByTestId('side-chats-show-source').click()
-  await expect(history.locator('code')).toBeInViewport()
-  await page.keyboard.press('Escape')
-  await expect(history).toHaveCount(0)
-  await expect(composerEditor(page), 'the jump selects the tab of the replacement').toBeVisible()
-  await visibleOnly(page.getByTestId('tab')).filter({ hasText: 'Side Chats' }).getByTestId('tab-close').click()
 
   await waitForAgentIdle(page)
   const otherWorkspaceTitle = 'Developer docs'
@@ -358,4 +340,38 @@ failoverTest('replaces a failed agent in its tile and opens Overview and the fil
   await expect(assistantBubbles(page).filter({ hasText: 'The replacement read the handoff.' })).toHaveCount(1)
   await expect(userBubbles(page).filter({ hasText: queuedPrompt })).toHaveCount(1)
   await expect(assistantBubbles(page).filter({ hasText: 'The replacement checked the staged patch.' })).toHaveCount(1)
+})
+
+failoverTest('leads from a side chat about an earlier attempt back to its message', async ({ page, modelScript, failoverWorkspace, leapmuxServer }) => {
+  expect(await activeWorkspaceId(page)).toBe(failoverWorkspace.workspaceId)
+  const { id: source } = await currentNativeAgent({ page, leapmuxServer })
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Record the first invoice retry decision.', answer: 'Start with `retryInvoice()`.' })
+  // The replacement must not ask the model in this test.
+  await runCLI(cli, ['agent', 'queue', 'pause', source])
+  const replacement = await runCLI(cli, ['agent', 'failover', source, '--provider', 'claude']) as { id: string }
+  await expect(tabById(page, replacement.id)).toBeVisible()
+
+  await page.getByTestId('agent-info-trigger').click()
+  await page.getByTestId('agent-info-popover').getByTestId('previous-agent-attempt').click()
+  const history = page.getByTestId('previous-attempt-dialog')
+  await selectText(page, history.locator('code'), 'retryInvoice()')
+  await page.getByTestId('side-chat-selection-button').click()
+  const chat = floatingSideChat(page)
+  await modelScript.queue({ text: 'It retries one invoice.' })
+  await askSideChat(chat, modelScript.prompt('What does this function do?'))
+  await expectSideChatAnswers(chat, ['It retries one invoice.'])
+  await chat.getByTestId('side-chat-close').click()
+  await page.keyboard.press('Escape')
+  await expect(history).toHaveCount(0)
+
+  // The earlier attempt has no tab, so its side chat leads back to this dialog.
+  await chooseInNewTabMenu(page, 'menu-open-side-chats')
+  const sideChats = visibleOnly(page.getByTestId('side-chats-tab'))
+  await sideChats.getByTestId('side-chats-row').click()
+  await sideChats.getByTestId('side-chats-show-source').click()
+  await expect(history.locator('code')).toBeInViewport()
+  await page.keyboard.press('Escape')
+  await expect(history).toHaveCount(0)
+  await expect(composerEditor(page), 'the jump selects the tab of the replacement').toBeVisible()
 })

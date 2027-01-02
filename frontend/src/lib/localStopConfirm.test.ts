@@ -5,7 +5,6 @@ import { platformBridge } from '~/api/platformBridge'
 import {
   confirmDesktopSwitchMode,
   inspectBusyWorkOfLocalWorker,
-  isLocalBusyWorkEmpty,
   requestDesktopSwitchMode,
   requestStopLocalWorkerConfirm,
   setLocalStopPrompter,
@@ -24,7 +23,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
   }
 })
 
-const emptyWork: LocalBusyWork = { agents: [], terminals: [] }
+const emptyWork: LocalBusyWork = { agents: [], terminals: [], sideChats: [] }
 const busyWork: LocalBusyWork = {
   agents: [
     {
@@ -35,6 +34,7 @@ const busyWork: LocalBusyWork = {
     },
   ],
   terminals: [],
+  sideChats: [],
 }
 
 beforeEach(() => {
@@ -44,26 +44,6 @@ beforeEach(() => {
 afterEach(() => {
   setLocalStopPrompter(null)
   vi.restoreAllMocks()
-})
-
-describe('isLocalBusyWorkEmpty', () => {
-  it('reports empty only when both agents and terminals are empty', () => {
-    expect(isLocalBusyWorkEmpty(emptyWork)).toBe(true)
-    expect(isLocalBusyWorkEmpty(busyWork)).toBe(false)
-    expect(isLocalBusyWorkEmpty({
-      agents: [],
-      terminals: [
-        {
-          tabId: 'term-1',
-          title: 'Dev server',
-          processes: [
-            { pid: 123, name: 'vite' },
-          ],
-          totalCount: 1,
-        },
-      ],
-    })).toBe(false)
-  })
 })
 
 describe('confirmDesktopSwitchMode', () => {

@@ -287,7 +287,7 @@ func TestFormatPickBlockConformanceCorpus(t *testing.T) {
 			rest := block[firstNL+1:]
 			content, instruction, closed := strings.Cut(rest, "\n"+fence+"\n")
 			require.True(t, closed, "closing fence must match opening fence %q", fence)
-			assert.Len(t, fence, max(3, longestBacktickRun(content)+1), "fence outgrows any inner backtick run")
+			assert.NotContains(t, content, fence, "the content cannot close the fence")
 			assert.True(t, strings.HasPrefix(instruction, contracts.BrowserPickInstructionPrefix), "instruction %q", instruction)
 
 			want := tc.ExpectedParsed

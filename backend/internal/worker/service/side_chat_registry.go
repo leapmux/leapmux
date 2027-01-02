@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/grpc/codes"
 
@@ -17,18 +20,33 @@ const maxRunningSideChatTurns = 4
 
 // The causes that end a run before its answer. sideChatOutcomeOf translates each one.
 var (
-	errSideChatStopped      = errors.New("the user stopped the side chat")
-	errSideChatDeleted      = errors.New("the user deleted the side chat")
-	errSideChatOwnerChanged = errors.New("the owner of the Worker changed")
-	errSideChatShutdown     = errors.New("the Worker stops")
+	errSideChatStopped       = errors.New("the user stopped the side chat")
+	errSideChatDeleted       = errors.New("the user deleted the side chat")
+	errSideChatOwnerChanged  = errors.New("the owner of the Worker changed")
+	errSideChatShutdown      = errors.New("the Worker stops")
+	errSideChatFolderDeleted = errors.New("LeapMux deletes the folder of the side chat")
 )
+
+const (
+	// sideChatExitWait limits the wait for the helpers in a folder that LeapMux deletes. A helper has 3 seconds to exit by
+	// itself, and then the Worker ends it by force (see providerkit.Process.Stop).
+	sideChatExitWait = 10 * time.Second
+	sideChatExitTag  = "side chat exit"
+)
+
+// errSideChatStopping refuses the deletion of a folder whose helper did not exit in time.
+var errSideChatStopping = &folderInUseError{"a side chat in this folder is still stopping"}
 
 // sideChatRun is one running turn.
 type sideChatRun struct {
 	chatID string
 	turnID string
+	// dir is the folder that the helper works in.
+	dir    string
 	cancel context.CancelCauseFunc
 	sink   *sideChatSink
+	// exited closes when no helper of this run is left, also when none started. The admission creates it.
+	exited chan struct{}
 	// planned are the options that the helper starts with. started are the ones that it reported, when they differ. Both
 	// hold only what the user can choose.
 	planned OptionMap
@@ -51,11 +69,13 @@ type sideChatWatcher struct {
 	stale bool
 }
 
-// sideChatRegistry holds the running turns and the open watches. The database holds everything else.
+// sideChatRegistry holds the running turns, the helpers, and the open watches. The database holds everything else.
 // The zero value is ready.
 type sideChatRegistry struct {
-	mu       sync.Mutex
-	runs     map[string]*sideChatRun // By chat ID, because a chat has at most one running turn.
+	mu   sync.Mutex
+	runs map[string]*sideChatRun // By chat ID, because a chat has at most one running turn.
+	// helpers are the runs whose helper did not exit yet. A run stays here after the end of its turn.
+	helpers  map[*sideChatRun]struct{}
 	watchers map[string]map[*sideChatWatcher]struct{}
 }
 
@@ -75,8 +95,11 @@ func (r *sideChatRegistry) admit(run *sideChatRun) error {
 	}
 	if r.runs == nil {
 		r.runs = make(map[string]*sideChatRun)
+		r.helpers = make(map[*sideChatRun]struct{})
 	}
 	r.runs[run.chatID] = run
+	run.exited = make(chan struct{})
+	r.helpers[run] = struct{}{}
 	return nil
 }
 
@@ -90,10 +113,43 @@ func (r *sideChatRegistry) release(run *sideChatRun) {
 	}
 }
 
+// helperExited ends the wait for the helper of run.
+func (r *sideChatRegistry) helperExited(run *sideChatRun) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.helpers, run)
+	close(run.exited)
+}
+
+// helpersIn returns the runs whose helper works in folder or below it.
+func (r *sideChatRegistry) helpersIn(folder string) ([]*sideChatRun, error) {
+	r.mu.Lock()
+	runs := slices.Collect(maps.Keys(r.helpers))
+	r.mu.Unlock()
+	// The comparison reads the disk, so it holds no lock.
+	var inside []*sideChatRun
+	for _, run := range runs {
+		switch isInside, err := anyDirInside(folder, []string{run.dir}); {
+		case err != nil:
+			return nil, err
+		case isInside:
+			inside = append(inside, run)
+		}
+	}
+	return inside, nil
+}
+
 func (r *sideChatRegistry) running(chatID string) *sideChatRun {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.runs[chatID]
+}
+
+// answering returns the IDs of the chats with a running turn.
+func (r *sideChatRegistry) answering() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Collect(maps.Keys(r.runs))
 }
 
 func (r *sideChatRegistry) cancelAll(cause error) {
@@ -174,6 +230,39 @@ func (svc *Service) admitSideChat(caller channel.Caller, run *sideChatRun) error
 // releaseSideChat takes back an admission that starts no run.
 func (svc *Service) releaseSideChat(run *sideChatRun) {
 	svc.sideChats.release(run)
+	svc.sideChats.helperExited(run)
 	run.cancel(nil)
 	svc.Cleanup.Done()
+}
+
+// stopSideChatsIn ends each answer whose helper works in folder or below it, and waits for the exit of the helpers. Call it
+// directly before the deletion of folder, because Windows deletes no folder that a program works in.
+//
+// lastCheck is the last check of the caller before the deletion. It runs first, so a refused deletion stops no answer. It
+// runs again after a wait, because the folder can change in that time. A helper that does not exit within sideChatExitWait
+// refuses the deletion with errSideChatStopping, and then nothing is deleted.
+func (svc *Service) stopSideChatsIn(ctx context.Context, folder string, lastCheck func() error) error {
+	if err := lastCheck(); err != nil {
+		return err
+	}
+	runs, err := svc.sideChats.helpersIn(folder)
+	if err != nil || len(runs) == 0 {
+		return err
+	}
+	for _, run := range runs {
+		run.cancel(errSideChatFolderDeleted)
+	}
+	wait, cancel := svc.clockTimeout(ctx, sideChatExitWait, sideChatExitTag)
+	defer cancel()
+	for _, run := range runs {
+		select {
+		case <-run.exited:
+		case <-wait.Done():
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return withStatus(codes.FailedPrecondition, errSideChatStopping)
+		}
+	}
+	return lastCheck()
 }

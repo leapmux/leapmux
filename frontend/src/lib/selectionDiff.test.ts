@@ -173,6 +173,55 @@ describe('diffSelectionRuns', () => {
     ])
   })
 
+  describe('for a selection that leaves out the text between two rows', () => {
+    /** Selects from a character of one row to a character of another one. */
+    const selectFrom = (start: Element, startOffset: number, end: Element, endOffset: number) => {
+      const range = document.createRange()
+      range.setStart(start.firstChild!, startOffset)
+      range.setEnd(end.firstChild!, endOffset)
+      return range
+    }
+
+    it('marks the absent text at the end of the first row and at the start of the next one', () => {
+      const pre = buildSplitDiffDom().querySelector('pre[data-diff]')!
+      const left = pre.querySelectorAll('[data-deletions] [data-line]')
+      const right = pre.querySelectorAll('[data-additions] [data-line]')
+      // It starts in `three` on the left and ends in `two` on the right, which is above it. The left half comes first.
+      expect(diffSelectionRuns(pre, [selectFrom(left[1]!, 2, right[0]!, 1)], true)).toEqual([
+        { text: 't…\n…ree\nfour\nfive', beforeChange: true, lines: { startLine: 2, endLine: 5 }, oldLines: { startLine: 2, endLine: 5 } },
+      ])
+      // Only the one of the two rows that is not whole gets a mark.
+      expect(diffSelectionRuns(pre, [selectFrom(left[1]!, 2, right[0]!, 3)], true)[0]!.text).toBe('two\n…ree\nfour\nfive')
+      expect(diffSelectionRuns(pre, [selectFrom(left[1]!, 0, right[0]!, 1)], true)[0]!.text).toBe('t…\nthree\nfour\nfive')
+    })
+
+    it('puts the marks after the sign of a patch', () => {
+      const root = document.createElement('div')
+      // Line 2 is new, and line 4 is gone.
+      root.innerHTML = '<pre data-diff><code data-deletions>'
+        + '<div data-line="1" data-alt-line="1" data-line-index="0,0">one</div>'
+        + '<div data-line="2" data-alt-line="3" data-line-index="2,2">three</div>'
+        + '<div data-line="3" data-line-index="3,3" data-line-type="change-deletion">four</div></code><code data-additions>'
+        + '<div data-line="1" data-alt-line="1" data-line-index="0,0">one</div>'
+        + '<div data-line="2" data-line-index="1,1" data-line-type="change-addition">two</div>'
+        + '<div data-line="3" data-alt-line="2" data-line-index="2,2">three</div></code></pre>'
+      const pre = root.querySelector('pre')!
+      const left = pre.querySelectorAll('[data-deletions] [data-line]')
+      const right = pre.querySelectorAll('[data-additions] [data-line]')
+      expect(diffSelectionRuns(pre, [selectFrom(left[1]!, 2, right[1]!, 1)], true)).toEqual([
+        { text: ' one\n+t…\n …ree\n-four', patch: true, oldLines: { startLine: 1, endLine: 3 }, newLines: { startLine: 1, endLine: 3 } },
+      ])
+    })
+
+    it('marks nothing at the start and at the end of a selection, or around an empty row', () => {
+      const root = document.createElement('div')
+      root.innerHTML = '<div data-code>'
+        + '<div data-line="1" data-line-index="0,0">one</div><div data-line="2" data-line-index="1,1">\n</div><div data-line="3" data-line-index="2,2">three</div></div>'
+      const rows = root.querySelectorAll('[data-line]')
+      expect(diffSelectionRuns(root.firstElementChild!, [selectFrom(rows[0]!, 1, rows[2]!, 2)], true)[0]!.text).toBe('ne\n\nth')
+    })
+  })
+
   it('handles plain split diffs with data-selection-diff-side for single-column context and cross-column mixed selections', () => {
     const root = document.createElement('div')
     root.innerHTML = `

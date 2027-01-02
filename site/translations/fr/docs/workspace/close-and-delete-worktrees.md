@@ -3,7 +3,7 @@ title: "Fermer et supprimer des worktrees"
 description: "Décidez du sort du travail à la fermeture du dernier onglet d’un worktree Git, supprimez un worktree sans perdre de commits et nettoyez les anciens worktrees."
 type: docs
 weight: 7
-source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
+source_blob: 81431f5cca5adf4ce63f7e7f82e0adbf4ec0aa90
 ---
 
 Cette page montre ce que vous pouvez perdre lorsque vous fermez ou supprimez un [worktree](/docs/workspace/worktrees-and-branches/), et comment trouver et supprimer ceux dont vous n’avez plus besoin.
@@ -48,7 +48,7 @@ La suppression efface aussi les fichiers ignorés par Git, comme `.env`, et Leap
 2. Lisez ce qu’affiche la boîte de dialogue : les modifications non validées, les commits que vous pouvez perdre et les onglets qui se ferment.
 3. Cliquez sur **Delete Worktree**, puis cliquez de nouveau dessus pour confirmer.
 
-LeapMux ferme les onglets du worktree, puis supprime le dossier et sa branche.
+LeapMux ferme les onglets du worktree, arrête toutes les [discussions parallèles](/docs/agents/side-chats/) de ce worktree qui sont encore en train de répondre, puis supprime le dossier et sa branche.
 
 ### Quand vous pouvez perdre du travail {#when-you-can-lose-work}
 
@@ -125,7 +125,7 @@ La boîte de dialogue affiche la raison. Une suppression forcée ne résout pas 
 
 ### Le worktree existe toujours après la suppression {#the-worktree-is-still-there-after-the-deletion}
 
-LeapMux vérifie de nouveau le worktree après la fermeture des onglets. Si un agent a créé un commit ou modifié un fichier entre-temps, LeapMux conserve le worktree et affiche la raison. Suivez la procédure de la section [Nettoyer les anciens worktrees](#clean-up-old-worktrees).
+LeapMux vérifie de nouveau le worktree après la fermeture des onglets. Si un agent a créé un commit ou modifié un fichier entre-temps, LeapMux conserve le worktree et affiche la raison. LeapMux conserve aussi le worktree lorsqu’une discussion parallèle dans le dossier ne s’arrête pas dans un délai de 10 secondes. Suivez la procédure de la section [Nettoyer les anciens worktrees](#clean-up-old-worktrees).
 
 Si trop de demandes d’approbation sont en attente, le Worker peut refuser un nouvel examen. Terminez un examen en cours ou laissez-le expirer. Demandez ensuite un nouvel examen.
 

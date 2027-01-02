@@ -72,7 +72,7 @@ import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { SideChatsContext } from '~/stores/sideChats.store'
 import { useUnsavedComment } from '~/stores/unsavedComments'
 import { DiffModeToolbar } from './DiffModeToolbar'
-import { cardKey, fileCards } from './fileCards'
+import { cardKey, fileCards, isBetweenLines } from './fileCards'
 import { SELECT_LINES_REFUSAL } from './fileCommentTargets'
 import { FileFindBar } from './FileFindBar'
 import * as styles from './FileViewer.css'
@@ -1213,7 +1213,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       matchesFileAnchor({ anchor: sideChatAnchor(source), repoRoot: '', branchName: '' }, path, { checkoutRoot })
     return (sideChats?.forFile(workerIdValue(), matches) ?? []).flatMap(({ id, source }): FileSideChat[] => {
       const anchor = sideChatAnchor(source)
-      return source && anchor ? [{ id, anchor, baseRef: source.baseRef }] : []
+      return source && anchor ? [{ id, anchor, excerpt: source.excerpt, baseRef: source.baseRef }] : []
     })
   }, [], {
     equals: (a, b) => a.length === b.length && a.every((chat, index) => chat.id === b[index]?.id && chat.anchor === b[index]?.anchor),
@@ -1234,7 +1234,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const cards = createMemo(() => fileCards(shownView(), {
     comments: fileDrafts(),
     sideChats: fileSideChats(),
-    newAnchor: newComment().target()?.anchor,
+    newComment: newComment().target(),
   }))
   /** **Show** in the footer goes to the editor of a new comment. The app knows no such card, and its nonces are positive. */
   const [editorJump, setEditorJump] = createSignal<CardJump>()
@@ -1286,6 +1286,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     draftComments: fileDrafts,
     cards,
     reportCards: (view, places) => setCardReports(previous => places ? mapWith(previous, view, places) : mapWithout(previous, view)),
+    isShown: contentVisible,
     shownView,
     fileAnchorMeta,
     newComment,
@@ -1343,7 +1344,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     const place = placeOfCard(jump.target)
     if (!listsTarget(jump.target))
       warnUnlisted(jump.target)
-    else if (place === 'placed')
+    else if (isBetweenLines(place))
       scrollToCard(jump.target)
     else if (place === 'past')
       showWarnToast('The viewer does not read this part of the file.')
@@ -1473,7 +1474,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       if (!viewerReadiness.measurable())
         return
       // The view shows a part of a large file, and the card can be at the start of it.
-      if (isWorkingMode() && fileWindow() && placeOfCard(jump.target) !== 'placed') {
+      if (isWorkingMode() && fileWindow() && !isBetweenLines(placeOfCard(jump.target))) {
         clearFileWindow()
         return
       }

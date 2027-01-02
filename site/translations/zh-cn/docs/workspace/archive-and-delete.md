@@ -3,7 +3,7 @@ title: "归档或删除工作空间"
 description: "归档工作空间以保留其对话记录，或将其删除。了解哪些内容会保留在磁盘上、其共享记忆会如何处理，以及如何恢复工作空间。"
 type: docs
 weight: 7
-source_blob: fc721d0103d23db3701dba6782f382be915b7fe3
+source_blob: 049b2ed21e8db546a38b0854c3cdff8d70a651c0
 ---
 
 工作完成后，可以归档或删除工作空间。本页比较这两种操作，并说明它们各自会保留哪些内容。
@@ -46,7 +46,7 @@ source_blob: fc721d0103d23db3701dba6782f382be915b7fe3
 如果工作空间包含以下内容，删除对话框会询问您如何处理它们：
 
 - **工作空间在共享记忆中的条目：**\ 可以将它们移到该工作空间的某个仓库，也可以将它们删除。已删除的条目会在记忆的 **Deleted** 中保留 {{< duration account-store-retention >}}。工作空间的指令会随工作空间一起删除。
-- **工作空间的 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)：**\ 对话框中有一个复选框，用于同时删除该文件夹。如果选中，该文件夹中的所有文件都会被删除，且无法撤销。如果文件夹所在的机器处于离线状态，则不会显示该复选框。
+- **工作空间的 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)：**\ 对话框中有一个复选框，用于同时删除该文件夹。如果选中，该文件夹中的所有文件都会被删除，且无法撤销。删除文件夹还会停止其中所有仍在回答的[侧边聊天](/docs/agents/side-chats/)。如果文件夹所在的机器处于离线状态，则不会显示该复选框。
 
 删除工作空间后，其 worktree 仍会留在磁盘上。如需移除这些 worktree，请参阅[清理旧的 worktree](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees)。
 

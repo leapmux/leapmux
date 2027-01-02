@@ -92,7 +92,7 @@ func (svc *Service) askSideChat(ctx context.Context, caller channel.Caller, req 
 	runCtx, cancel := context.WithCancelCause(bgCtx())
 	registry := svc.Agents.Registry()
 	run := &sideChatRun{
-		chatID: req.GetChatId(), turnID: req.GetTurnId(), cancel: cancel,
+		chatID: req.GetChatId(), turnID: req.GetTurnId(), dir: agentRow.WorkingDir, cancel: cancel,
 		planned: sideChatChoices(registry, settings.provider, settings.options),
 	}
 	run.sink = newSideChatSink(registry.Plugin(settings.provider), svc.sideChatStepStore(run.turnID, settings.provider),
@@ -107,6 +107,12 @@ func (svc *Service) askSideChat(ctx context.Context, caller channel.Caller, req 
 			svc.releaseSideChat(run)
 		}
 	}()
+	// The agent can close after the check above, and LeapMux can then delete its folder. A deletion first sees that no tab
+	// uses the folder, and then stops the runs that are admitted. So a check after the admission leaves no run that a
+	// deletion misses.
+	if _, err := svc.sideChatAgent(ctx, caller, req.GetAgentId()); err != nil {
+		return err
+	}
 
 	askedAt := svc.Clock.Now()
 	chat, err := svc.storeSideChatTurn(ctx, ask, agentRow, settings.provider, run.planned, askedAt)

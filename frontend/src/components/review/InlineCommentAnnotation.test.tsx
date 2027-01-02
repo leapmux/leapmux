@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, For } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { createCardSlots, FileViewerCommentsContext } from '~/components/fileviewer/fileViewerComments'
 import { PreferencesProvider } from '~/context/PreferencesContext'
@@ -24,6 +24,7 @@ import { serializePierreNodeText } from '~/lib/shadowDomSelection'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { createUnsavedComment } from '~/stores/unsavedComments'
 import { deferred, settle } from '~/test-support/async'
+import { hoverForTooltip } from '~/test-support/clipStub'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeDraftCommentsStore, fileViewerComments } from '~/test-support/fileReview'
 import { pasteEvent } from '~/test-support/pasteEvent'
@@ -370,6 +371,33 @@ describe('InlineCommentAnnotation', () => {
     fireEvent.click(screen.getByTestId('draft-comment-submit'))
     await waitFor(() => expect(newComment.target()).toBeUndefined())
     expect(onSave).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Initial draft'), [])
+  })
+
+  it('says on the cards, and on no other one, that their lines changed', () => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const comments = ['c-1', 'c-2'].map(id => create(ReviewDraftCommentSchema, { ...makeDiffComment(), id }))
+    const [movedId, setMovedId] = createSignal<string>()
+    const { container } = render(() => (
+      <DraftCommentsContext.Provider value={makeFakeStore()}>
+        <InlineCommentSlotGroup workerId="w-1" comments={comments} isMoved={id => id === movedId()} />
+      </DraftCommentsContext.Provider>
+    ))
+    expect(screen.queryByTestId('anchor-moved')).not.toBeInTheDocument()
+    setMovedId('c-2')
+    const card = container.querySelector<HTMLElement>('[data-comment-id="c-2"]')!
+    const badge = screen.getByTestId('anchor-moved')
+    expect(card).toContainElement(badge)
+    expect(badge).toHaveTextContent('Anchor moved')
+    expect(badge).toHaveClass('badge', 'compact')
+    expect(badge).toHaveAttribute('data-variant', 'warning')
+    // A user without a mouse, or with a touch screen, gets the reason with the focus.
+    expect(badge).toHaveProperty('tabIndex', 0)
+    expect(hoverForTooltip(badge)).toHaveTextContent('These lines no longer hold the text that you commented on.')
+    fireEvent.click(within(card).getByTestId('inline-comment-toggle-collapse'))
+    expect(screen.getByTestId('anchor-moved')).toBeInTheDocument()
+    setMovedId(undefined)
+    expect(screen.queryByTestId('anchor-moved')).not.toBeInTheDocument()
   })
 
   it('builds its children only once inside InlineCommentSlotGroup', () => {

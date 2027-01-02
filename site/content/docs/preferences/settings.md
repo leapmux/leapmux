@@ -252,7 +252,7 @@ A Worker is the program that runs your agents and terminals on a machine. In dis
 
 The status beside the switch shows when the Worker is connected. This computer then appears in the **Workers** section of the sidebar.
 
-The local Worker stops when you turn off the switch, log out of LeapMux, switch the mode, or quit LeapMux Desktop. LeapMux asks first when an agent or a terminal still works. **Stop Worker…** in the menu of the Worker also turns off the switch.
+The local Worker stops when you turn off the switch, log out of LeapMux, switch the mode, or quit LeapMux Desktop. LeapMux asks first when an agent or a terminal still works, or when a [side chat](/docs/agents/side-chats/) still answers. **Stop Worker…** in the menu of the Worker also turns off the switch.
 
 While the local Worker runs, the agents and terminals on your other machines can use this computer too. They can read your files here, open terminals, and start agents. To refuse them, turn off **Let agents on your other machines use this computer**. The change applies immediately, and the agents on this computer keep running. You can also change this setting before you turn on the local Worker. [Refuse your other Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) lists what the setting does not prevent.
 

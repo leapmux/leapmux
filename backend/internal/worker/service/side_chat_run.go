@@ -27,6 +27,7 @@ const (
 	sideChatFailedTimeout  = "The answer took too long and was stopped."
 	sideChatFailedOverflow = "The answer is too long. Ask a narrower question."
 	sideChatFailedOwner    = "The Worker has a new owner, so the answer was stopped."
+	sideChatFailedFolder   = "LeapMux started to delete the folder of the agent, so the answer was stopped."
 	sideChatFailedWorker   = "The Worker stopped before the answer was complete."
 	sideChatFailedExit     = "The agent stopped before the answer was complete."
 	sideChatFailedEmpty    = "The agent ended without an answer."
@@ -66,6 +67,8 @@ func sideChatOutcomeOf(cause error) sideChatOutcome {
 		return sideChatFailure(sideChatFailedTimeout)
 	case errors.Is(cause, errSideChatOwnerChanged):
 		return sideChatFailure(sideChatFailedOwner)
+	case errors.Is(cause, errSideChatFolderDeleted):
+		return sideChatFailure(sideChatFailedFolder)
 	case errors.Is(cause, errSideChatShutdown):
 		return sideChatFailure(sideChatFailedWorker)
 	default:
@@ -107,6 +110,7 @@ func (h *sideChatHelper) stop() {
 func (svc *Service) runSideChat(ctx context.Context, req sideChatTurnRequest) {
 	defer svc.Cleanup.Done()
 	defer req.run.cancel(nil)
+	defer svc.sideChats.helperExited(req.run)
 	helper := &sideChatHelper{}
 	defer helper.stop()
 	outcome := sideChatFailure(sideChatFailedInternal)

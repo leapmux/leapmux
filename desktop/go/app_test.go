@@ -1154,6 +1154,7 @@ func TestAppInspectLocalBusyWork_SoloForwardsSnapshotLinksCancelAndReleasesLifec
 					TotalCount: 1,
 				},
 			},
+			SideChats: []busywork.SideChat{{ChatID: "chat-1", Title: "Why does the retry wait twice?"}},
 		}
 
 		entered := make(chan struct{})

@@ -1,13 +1,9 @@
 import type { LocalBusyWork } from '~/api/platformBridge'
-import { getCapabilities, platformBridge } from '~/api/platformBridge'
+import { getCapabilities, isLocalBusyWorkEmpty, platformBridge } from '~/api/platformBridge'
 import { createLogger } from '~/lib/logger'
 import { motion } from '~/styles/tokens'
 
 const log = createLogger('localStopConfirm')
-
-export function isLocalBusyWorkEmpty(busy: LocalBusyWork): boolean {
-  return busy.agents.length === 0 && busy.terminals.length === 0
-}
 
 export type LocalStopPromptIntent = 'switch-mode' | 'stop-worker'
 
@@ -56,9 +52,10 @@ async function runConfirmDesktopSwitchMode(): Promise<number | null> {
 export const confirmDesktopSwitchMode: () => Promise<number | null> = singleFlight(runConfirmDesktopSwitchMode)
 
 /**
- * The active agents and terminal processes of Desktop Distributed's local Worker,
- * which `action` would stop. Null when there are none, when this app runs no local
- * Worker, and when the inspection fails, because a failure must not block the action.
+ * The active agents, terminal processes, and side chats of Desktop Distributed's
+ * local Worker, which `action` would stop. Null when there are none, when this app
+ * runs no local Worker, and when the inspection fails, because a failure must not
+ * block the action.
  */
 export async function inspectBusyWorkOfLocalWorker(action: 'stop-worker' | 'logout'): Promise<LocalBusyWork | null> {
   if (!getCapabilities().localWorker)
@@ -90,8 +87,9 @@ async function runConfirmStopLocalWorker(): Promise<boolean> {
 }
 
 /**
- * Inspects Desktop Distributed's local Worker for active agents or terminal
- * processes and prompts before stopping it. Coalesces concurrent calls.
+ * Inspects Desktop Distributed's local Worker for active agents, terminal
+ * processes, or side chats, and prompts before stopping it. Coalesces concurrent
+ * calls.
  */
 export const requestStopLocalWorkerConfirm: () => Promise<boolean> = singleFlight(runConfirmStopLocalWorker)
 

@@ -113,6 +113,14 @@ interface AcquiredClaim extends PendingSentClaim {
   inputIds: readonly string[]
 }
 
+/** What one mounted view says about the anchors of the comments on its text. */
+interface OverlayAnchorReport {
+  /** Whether each comment is no longer at its place, by its ID. */
+  moved: Record<string, boolean>
+  /** Orders the views by the time when they were on the screen last. It is infinite for a view that is there now. */
+  lastShown: number
+}
+
 /**
  * Unified workspace-scoped Draft Comments store: aggregates universal draft
  * comments across every online Worker participating in the active workspace,
@@ -122,8 +130,10 @@ interface AcquiredClaim extends PendingSentClaim {
 export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   const [draftsByWorker, setDraftsByWorker] = createStore<Record<string, ReviewDraftComment[]>>({})
   const [pendingSent, setPendingSent] = createStore<Record<string, readonly PendingSentClaim[]>>({})
-  /** Per-overlay anchor resolution map: `overlayKey -> commentId -> moved` (`true` = unresolved, `false` = resolved). */
-  const [overlayAnchors, setOverlayAnchors] = createStore<Record<string, Record<string, boolean>>>({})
+  /** What each mounted view says about the anchors of the comments, by the key of the view. */
+  const [overlayAnchors, setOverlayAnchors] = createStore<Record<string, OverlayAnchorReport>>({})
+  /** Grows each time a view leaves the screen. */
+  let lastHidden = 0
   const [selectedTargetAgentId, setSelectedTargetAgentId] = createSignal<string | undefined>(undefined)
   const [sending, setSending] = createSignal(false)
   const unsavedComments = createUnsavedComments()
@@ -167,16 +177,13 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     attachmentCache.set(key, att)
   }
 
-  function reportOverlayAnchors(overlayKey: string, states: ReadonlyMap<string, boolean>): void {
-    if (states.size === 0) {
-      if (overlayKey in overlayAnchors)
-        setOverlayAnchors(overlayKey, undefined!)
-      return
-    }
-    const next: Record<string, boolean> = {}
-    for (const [id, moved] of states)
-      next[id] = moved
-    setOverlayAnchors(overlayKey, reconcile(next))
+  /** `isShown` says whether the view is on the screen. Only a view whose text can change needs to say so. */
+  function reportOverlayAnchors(overlayKey: string, states: ReadonlyMap<string, boolean>, isShown = true): void {
+    const before = untrack(() => overlayAnchors[overlayKey]?.lastShown)
+    const lastShown = isShown
+      ? Number.POSITIVE_INFINITY
+      : before === undefined || before === Number.POSITIVE_INFINITY ? ++lastHidden : before
+    setOverlayAnchors(overlayKey, reconcile({ moved: Object.fromEntries(states), lastShown }))
   }
 
   function clearOverlayAnchors(overlayKey: string): void {
@@ -184,16 +191,22 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
       setOverlayAnchors(overlayKey, undefined!)
   }
 
+  /**
+   * Whether a comment is no longer at its place. The view that was on the screen last has the newest text, because a
+   * hidden one does not read its file again, so that view decides. Of two views on the screen, one that finds the
+   * place is enough.
+   */
   function isAnchorMoved(commentId: string): boolean {
-    let anyMoved = false
-    for (const key of Object.keys(overlayAnchors)) {
-      const state = overlayAnchors[key]?.[commentId]
-      if (state === false)
-        return false
-      if (state === true)
-        anyMoved = true
+    let decidedAt = Number.NEGATIVE_INFINITY
+    let isMoved = false
+    for (const report of Object.values(overlayAnchors)) {
+      const moved = report.moved[commentId]
+      if (moved === undefined || report.lastShown < decidedAt)
+        continue
+      isMoved = moved && (isMoved || report.lastShown > decidedAt)
+      decidedAt = report.lastShown
     }
-    return anyMoved
+    return isMoved
   }
 
   const workspaceTabs = createMemo(() => {

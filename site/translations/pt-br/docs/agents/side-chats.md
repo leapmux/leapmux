@@ -3,7 +3,7 @@ title: "Perguntar em um chat paralelo"
 description: "Pergunte a um agente de programação à margem da conversa, veja como ele encontrou a resposta, escolha o modelo e encontre a pergunta novamente."
 type: docs
 weight: 3
-source_blob: 132a2102659fe54b62fe9965b04a3064af097272
+source_blob: f87835fed1107ab10fd624a81ba7040219ba05c3
 ---
 
 Um chat paralelo responde a uma pergunta sem alterar a conversa. O agente continua o turno, e a sua pergunta e a resposta ficam fora do histórico da conversa e da fila de entrada dele.
@@ -28,7 +28,11 @@ Abaixo de cada resposta, você encontra estes botões:
 
 Enquanto o chat paralelo trabalha, o cartão mostra o que ele faz no momento, como o arquivo que está lendo. Um botão acima da resposta indica o número de etapas, como **3 steps**. Clique nele para ver os raciocínios, as observações e cada arquivo que o chat paralelo leu. Se houver um número muito grande de etapas, o Worker deixa de salvá-las, e o cartão informa isso. As etapas ficam no chat paralelo pelo mesmo tempo que a resposta. Os botões abaixo da resposta usam somente a resposta.
 
-Um clique fora do cartão não fecha o cartão. Recarregar a página fecha todos os cartões, e um novo `/btw` substitui o cartão acima do composer. Você encontra esses chats paralelos novamente na aba **Side Chats**. Para mover um cartão flutuante, arraste o título dele; para redimensioná-lo, arraste uma borda ou um canto. Gire a roda do mouse sobre o título para tornar o cartão transparente, até o mínimo de 20% de opacidade. A resposta continua mesmo que você feche o cartão, mude de aba ou recarregue a página. Quando o LeapMux é encerrado na máquina do agente, a resposta para. Clique em **Retry** para fazer a pergunta novamente.
+Um clique fora do cartão não fecha o cartão. Recarregar a página fecha todos os cartões, e um novo `/btw` substitui o cartão acima do composer. Você encontra esses chats paralelos novamente na aba **Side Chats**. Para abrir nessa aba o chat paralelo de um cartão, clique em **Open in Side Chats** no título do cartão. Com isso, um cartão flutuante se fecha, e a aba mantém o texto que você não enviou.
+
+Para mover um cartão flutuante, arraste o título dele; para redimensioná-lo, arraste uma borda ou um canto. Gire a roda do mouse sobre o título para tornar o cartão transparente, até o mínimo de 20% de opacidade.
+
+A resposta continua mesmo que você feche o cartão, mude de aba ou recarregue a página. Quando o LeapMux é encerrado na máquina do agente ou exclui a pasta do agente, como a worktree dele, a resposta para. Clique em **Retry** para fazer a pergunta novamente. O LeapMux Desktop [pede confirmação antes de ser encerrado](/docs/machines/keep-agents-running/#the-window-the-app-and-the-computer) se um chat paralelo ainda estiver respondendo.
 
 ## Encontrar um chat paralelo novamente {#find-a-side-chat-again}
 
@@ -36,7 +40,7 @@ Na barra de abas, clique na seta ao lado dos botões de nova aba e escolha **Sid
 
 {{< screenshot src="side-chats-tab" alt="Aba Side Chats. A lista à esquerda mostra uma pergunta com o arquivo e as linhas dela. O lado direito mostra a conversa, o botão Show in File e o campo para uma pergunta de acompanhamento." >}}
 
-O Worker mantém um chat paralelo por 30 dias após a última pergunta e depois o exclui. Um cartão aberto em um arquivo aparece em cada visualização que inclui a versão das linhas do cartão, como um diff e o arquivo no disco. Em uma visualização sem essa versão, a barra abaixo do arquivo mostra **1 side chat in another version**. Para ir até o cartão, clique em **Show** nessa barra.
+O Worker mantém um chat paralelo por 30 dias após a última pergunta e depois o exclui. Um cartão aberto em um arquivo aparece em cada visualização que inclui a versão das linhas do cartão, como um diff e o arquivo no disco. Em uma visualização sem essa versão, a barra abaixo do arquivo mostra **1 side chat in another version**. Para ir até o cartão, clique em **Show** nessa barra. Quando as linhas de um cartão não contêm mais o texto que você selecionou, por exemplo, depois que o agente edita o arquivo, o cartão permanece na mesma linha e mostra **Anchor moved**.
 
 ## Quem responde {#who-answers}
 

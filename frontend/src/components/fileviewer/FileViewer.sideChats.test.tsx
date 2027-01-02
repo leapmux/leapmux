@@ -41,7 +41,8 @@ vi.mock('~/context/PreferencesContext', () => ({
 }))
 // The card has its own tests. Here only its place matters.
 vi.mock('~/components/sidechat/SideChatCard', () => ({
-  SideChatCard: (props: { chatId: string, variant: string }) => <div data-testid="card" data-side-chat-id={props.chatId} data-variant={props.variant} />,
+  SideChatCard: (props: { chatId: string, variant: string, anchorMoved?: boolean }) =>
+    <div data-testid="card" data-side-chat-id={props.chatId} data-variant={props.variant} data-moved={props.anchorMoved === true} />,
 }))
 
 const RELEASE = 'refs/heads/release/1.4'
@@ -334,6 +335,47 @@ describe('side chats in a file', () => {
     expect(view.mode()).toBe('working')
     expect(screen.getByTestId('card')).toHaveAttribute('data-side-chat-id', id)
     expect(view.consumed).toHaveBeenCalledExactlyOnceWith(1)
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the working file', 'working'],
+    ['a unified diff', 'unified-diff'],
+    ['a split diff', 'split-diff'],
+  ] as const)('marks the card in %s while its lines hold another text', async (_name, mode) => {
+    const source = mode === 'working' ? linesSource() : diffSource()
+    source.excerpt = 'two'
+    const id = open(source)
+    await mount({ mode, diffBase: 'head-vs-working' })
+    const card = () => screen.getByTestId('card')
+    expect(card()).toHaveAttribute('data-moved', 'false')
+    for (const [text, moved] of [['zero\none\ntwo\n', 'true'], ['one\ntwo\nthree\n', 'false']] as const) {
+      working = text
+      await vi.advanceTimersByTimeAsync(2000)
+      await shown()
+      expect(card()).toHaveAttribute('data-moved', moved)
+    }
+    // The selection of an empty line has no text.
+    f.store.close(id)
+    source.excerpt = ''
+    open(source)
+    expect(card()).toHaveAttribute('data-moved', 'false')
+  })
+
+  it('stays in a part of a large file for a jump to a marked card there', async () => {
+    const scrolled = spyOnCardScroll()
+    working = Array.from({ length: 20_000 }, (_, index) => `line ${index + 1} ${'x'.repeat(60)}`).join('\n')
+    const source = linesSource({ line: 18_001 })
+    source.excerpt = 'another line'
+    const id = open(source)
+    const view = await mount({ searchWindowRequest: { aroundByteOffset: working.indexOf('line 18000'), targetLine: 18_000, nonce: 1 } })
+    await shown()
+    expect(screen.getByTestId('file-large-window-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('card')).toHaveAttribute('data-moved', 'true')
+    view.jumpTo(id)
+    await shown()
+    expect(screen.getByTestId('file-large-window-banner')).toBeInTheDocument()
+    expect(scrolled).toHaveBeenLastCalledWith(id)
     expect(toast.showWarnToast).not.toHaveBeenCalled()
   })
 

@@ -70,6 +70,7 @@ const BUSY_WORK: LocalBusyWork = {
       totalCount: 1,
     },
   ],
+  sideChats: [],
 }
 
 const SurfaceDialog: Component = () => (
@@ -157,7 +158,7 @@ describe('LocalStopConfirmHost', () => {
     emitQuitEvent({ promptId: 14, busyWork: {} })
     emitQuitEvent({
       promptId: 15,
-      busyWork: { agents: [], terminals: [] },
+      busyWork: { agents: [], terminals: [], sideChats: [] },
     })
     await settle()
 
@@ -187,6 +188,7 @@ describe('LocalStopConfirmHost', () => {
             ],
           },
         ],
+        sideChats: [],
       },
     })
 

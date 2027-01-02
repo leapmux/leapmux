@@ -3,7 +3,7 @@ title: "O que para e o que continua em execução"
 description: "O que acontece com agentes, terminais e mensagens na fila ao fechar a janela, encerrar, suspender ou fazer logout, e duas formas de manter os agentes ativos."
 type: docs
 weight: 1
-source_blob: 06934f18ea752f5dca1adeeff76ef5332721fefa
+source_blob: e28a53127dcf0e34725f9bca6a86081b072c9f51
 ---
 
 Esta página mostra quais ações encerram seus agentes e terminais, o que reaparece depois e como mantê-los em execução.
@@ -26,7 +26,7 @@ Esta tabela trata dos agentes e terminais no computador que está à sua frente.
 | Você reinicia o computador | São encerrados | Configure o serviço ou o aplicativo para ser iniciado automaticamente |
 | Você atualiza o LeapMux | São encerrados, porque o LeapMux é reiniciado | Atualize quando nenhum agente estiver trabalhando |
 
-Se um agente estiver trabalhando ou um comando estiver rodando, o LeapMux Desktop pede confirmação antes de ser encerrado. A caixa de diálogo lista as abas com trabalho em andamento, e **Quit Anyway** interrompe esse trabalho.
+Se um agente estiver trabalhando, um comando estiver rodando ou um [chat paralelo](/docs/agents/side-chats/) ainda estiver respondendo, o LeapMux Desktop pede confirmação antes de ser encerrado. A caixa de diálogo lista as abas com trabalho em andamento e os chats paralelos, e **Quit Anyway** encerra esse trabalho e as respostas.
 
 Os agentes em [outra máquina](#agents-on-another-machine) não são encerrados quando você encerra o aplicativo, faz logout ou reinicia este computador.
 
@@ -126,6 +126,7 @@ O computador ainda pode ser suspenso nestes casos:
 - Você fecha a tampa ou suspende o computador manualmente.
 - Um agente aguarda a sua resposta. Enquanto um subagente aguarda, o computador também pode ser suspenso entre as mensagens dos outros subagentes.
 - Uma mensagem agendada ou uma nova tentativa automática aguarda o horário programado.
+- A única atividade em andamento é um [chat paralelo](/docs/agents/side-chats/) que responde a uma pergunta.
 - Um comando em um terminal não exibe nada durante um minuto.
 - O computador roda Linux sem o systemd ou com o ambiente GNOME. O GNOME decide por conta própria sobre a suspensão.
 - Um notebook Windows está funcionando na bateria. Nesse caso, muitos notebooks são suspensos pouco depois do tempo definido nas configurações de energia, mesmo que um agente esteja trabalhando.

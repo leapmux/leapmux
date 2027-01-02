@@ -521,9 +521,9 @@ func (i *Instance) setBusyInspector(fn busywork.Inspector) {
 	i.busyInspector.Store(&fn)
 }
 
-// InspectBusyWork inspects the embedded local Worker for active agent or
-// terminal work. Returns an empty snapshot before the local Worker starts or
-// after it exits.
+// InspectBusyWork inspects the embedded local Worker for active agent,
+// terminal, or side chat work. Returns an empty snapshot before the local
+// Worker starts or after it exits.
 func (i *Instance) InspectBusyWork(ctx context.Context) busywork.Snapshot {
 	if i == nil {
 		return busywork.Snapshot{}

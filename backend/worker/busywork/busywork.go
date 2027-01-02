@@ -9,6 +9,7 @@ import "context"
 type Snapshot struct {
 	Agents    []Agent
 	Terminals []Terminal
+	SideChats []SideChat
 }
 
 // Agent describes one live local agent whose active turn, pending prompt,
@@ -32,6 +33,13 @@ type Terminal struct {
 type TerminalProcess struct {
 	PID  int32
 	Name string
+}
+
+// SideChat describes one side chat whose answer would be stopped. It has no tab
+// of its own. Title is its first question, cut to the length of a tab title.
+type SideChat struct {
+	ChatID string
+	Title  string
 }
 
 // Inspector inspects a live embedded Worker's active work without exposing

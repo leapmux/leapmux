@@ -5,6 +5,9 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +20,8 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
+	"github.com/leapmux/leapmux/util/validate"
+	"github.com/leapmux/leapmux/worker/busywork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -386,4 +391,64 @@ func TestInspectBusyWork_PreservesAllActiveTasksPastDisplayCap(t *testing.T) {
 	cold := svc.InspectBusyWork(context.Background())
 	require.Len(t, cold.Agents, 1)
 	assert.ElementsMatch(t, wantTitles, cold.Agents[0].ActiveBackgroundTasks)
+}
+
+func TestInspectBusyWork_SideChatsThatAnswer(t *testing.T) {
+	t.Parallel()
+	f := newSideChatFixture(t)
+	inspect := func() []busywork.SideChat {
+		got := f.svc.InspectBusyWork(t.Context())
+		assert.Empty(t, got.Agents, "a helper is no agent of the user")
+		assert.Empty(t, got.Terminals)
+		return got.SideChats
+	}
+	require.Empty(t, inspect())
+
+	// A follow-up shows the first question of its chat, because that is the title of the chat in every list.
+	f.mustAsk(firstQuestion("chat-b", "turn-1", "Why does the\n retry wait twice?"))
+	earlier, _ := f.nextHelper()
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
+	earlier.holdStop = hold
+	earlier.answer(t, "answer")
+	f.awaitEnd("turn-1")
+	assert.Empty(t, inspect(), "a helper that still stops after its answer is no work")
+	f.mustAsk(followUp("chat-b", "turn-2", "And the jitter?"))
+	second, _ := f.nextHelper()
+
+	f.mustAsk(firstQuestion("chat-c", "turn-3", strings.Repeat("é", validate.NameByteLimit)))
+	long, _ := f.nextHelper()
+	f.mustAsk(firstQuestion("chat-a", "turn-4", "\u200b"))
+	blank, _ := f.nextHelper()
+	assert.Equal(t, []busywork.SideChat{
+		{ChatID: "chat-a", Title: "Side Chat"},
+		{ChatID: "chat-b", Title: "Why does the retry wait twice?"},
+		{ChatID: "chat-c", Title: strings.Repeat("é", validate.NameByteLimit/2)},
+	}, inspect())
+	assert.False(t, f.svc.anyAgentWorks(t.Context()), "a side chat does not keep the computer awake")
+
+	for turn, helper := range map[string]*sideChatTestHelper{"turn-2": second, "turn-3": long, "turn-4": blank} {
+		helper.answer(t, "answer")
+		f.awaitEnd(turn)
+	}
+	assert.Empty(t, inspect())
+}
+
+// The question before a quit must come also when the Worker cannot read the questions.
+func TestInspectBusyWork_SideChatWithoutAReadableQuestion(t *testing.T) {
+	t.Parallel()
+	fail := &atomic.Bool{}
+	f := newSideChatFixture(t, withQueryRewrite(func(query string) string {
+		if fail.Load() && strings.HasPrefix(query, "-- name: ListSideChatTurnHeads ") {
+			return "SELECT * FROM absent"
+		}
+		return query
+	}))
+	f.mustAsk(firstQuestion("chat", "turn", "question"))
+	helper, _ := f.nextHelper()
+	fail.Store(true)
+	assert.Equal(t, []busywork.SideChat{{ChatID: "chat", Title: "Side Chat"}}, f.svc.InspectBusyWork(t.Context()).SideChats)
+	helper.answer(t, "answer")
+	f.awaitEnd("turn")
 }

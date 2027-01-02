@@ -3,7 +3,7 @@ title: "Qué se detiene y qué sigue en marcha"
 description: "Qué ocurre con agentes, terminales y mensajes en cola al cerrar la ventana, salir, suspender el equipo o cerrar sesión, y dos formas de mantenerlos en marcha."
 type: docs
 weight: 1
-source_blob: 06934f18ea752f5dca1adeeff76ef5332721fefa
+source_blob: e28a53127dcf0e34725f9bca6a86081b072c9f51
 ---
 
 Esta página indica qué acciones detienen sus agentes y terminales, qué se recupera después y cómo mantenerlos en marcha.
@@ -26,7 +26,7 @@ Esta tabla se refiere a los agentes y las terminales del equipo que tiene delant
 | Usted reinicia el equipo | Se detienen | Configure el inicio automático del servicio o de la aplicación |
 | Usted actualiza LeapMux | Se detienen, porque LeapMux se reinicia | Actualice cuando ningún agente esté trabajando |
 
-Si un agente o un comando está trabajando, LeapMux Desktop pregunta antes de cerrarse. El cuadro de diálogo enumera las pestañas con trabajo en curso, y **Quit Anyway** las detiene.
+Si un agente o un comando está trabajando, o si un [chat paralelo](/docs/agents/side-chats/) todavía está respondiendo, LeapMux Desktop pregunta antes de cerrarse. El cuadro de diálogo enumera las pestañas con trabajo en curso y los chats paralelos, y **Quit Anyway** los detiene.
 
 Los agentes de [otra máquina](#agents-on-another-machine) no se detienen cuando usted sale de LeapMux, cierra la sesión de este equipo o lo reinicia.
 
@@ -126,6 +126,7 @@ El equipo puede suspenderse de todos modos en estos casos:
 - Usted cierra la tapa o suspende el equipo.
 - Un agente espera su respuesta. Mientras un subagente espera, el equipo también puede suspenderse entre los mensajes de los demás subagentes.
 - Hay un mensaje programado o un reintento automático pendiente.
+- Lo único activo es un [chat paralelo](/docs/agents/side-chats/) que responde a una pregunta.
 - Un comando en una terminal no escribe nada durante un minuto.
 - El equipo ejecuta Linux sin systemd o con el escritorio GNOME. GNOME decide por sí mismo sobre la suspensión.
 - Un equipo portátil con Windows funciona con batería. En ese caso, muchos equipos portátiles se suspenden poco después del tiempo que indican los ajustes de energía, aunque un agente esté trabajando.

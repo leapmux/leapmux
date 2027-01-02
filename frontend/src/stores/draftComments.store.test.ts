@@ -858,6 +858,50 @@ describe('createDraftCommentsStore', () => {
     }))
   })
 
+  it('believes the view that was on the screen last, and any one of several views on the screen', () => {
+    createRoot((dispose) => {
+      const store = createDraftCommentsStore({
+        workspaceId: () => '',
+        isWorkspaceArchived: () => false,
+        tabs: () => [],
+        activeTab: () => null,
+        visibleAgentIds: () => new Set(),
+        onlineWorkerIds: () => new Set(),
+        acceptsComposerText: () => true,
+        checkoutOf: () => '',
+      })
+      const report = (view: string, moved: boolean, isShown: boolean) => {
+        store.reportOverlayAnchors(view, new Map([['c1', moved]]), isShown)
+        return store.isAnchorMoved('c1')
+      }
+      expect(report('old', false, true)).toBe(false)
+      expect(report('old', false, false)).toBe(false)
+      // Each view on the screen wins over each hidden one, and the one that finds the place wins over the others there.
+      expect(report('new', true, true)).toBe(true)
+      expect(report('beside', false, true)).toBe(false)
+      store.clearOverlayAnchors('beside')
+      expect(store.isAnchorMoved('c1')).toBe(true)
+      // It was there last, so it still wins after it is hidden. A hidden view that reports again gets no newer text.
+      expect(report('new', true, false)).toBe(true)
+      expect(report('old', false, false)).toBe(true)
+      expect(report('old', false, true)).toBe(false)
+      expect(report('old', false, false)).toBe(false)
+      // The order in which the views came does not matter.
+      store.clearOverlayAnchors('old')
+      expect(report('new', true, true)).toBe(true)
+      expect(report('old', false, false)).toBe(true)
+      expect(report('new', false, true)).toBe(false)
+      expect(report('beside', true, true)).toBe(false)
+      store.clearOverlayAnchors('beside')
+      expect(report('new', true, false)).toBe(true)
+      // A view without an answer about a comment decides nothing.
+      store.reportOverlayAnchors('other', new Map([['c2', false]]), true)
+      store.clearOverlayAnchors('old')
+      expect(store.isAnchorMoved('c1')).toBe(true)
+      dispose()
+    })
+  })
+
   it('tracks overlay anchor resolution with multi-overlay precedence and clears state on workspace switch', async () => {
     await createRoot(async (dispose) => {
       try {

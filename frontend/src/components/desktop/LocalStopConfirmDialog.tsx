@@ -1,8 +1,7 @@
 import type { Component } from 'solid-js'
 import type { LocalBusyWork } from '~/api/platformBridge'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
-import { countBusyTabs, LocalBusyWorkList } from '~/components/desktop/LocalBusyWorkList'
-import { pluralize } from '~/lib/plural'
+import { countBusyWork, LocalBusyWorkList } from '~/components/desktop/LocalBusyWorkList'
 
 export type LocalStopIntent = 'quit' | 'switch-mode' | 'stop-worker'
 
@@ -35,7 +34,7 @@ export const LocalStopConfirmDialog: Component<LocalStopConfirmDialogProps> = (p
     }
   }
   const lead = () => {
-    const count = pluralize(countBusyTabs(props.busyWork), 'tab')
+    const count = countBusyWork(props.busyWork)
     switch (props.intent) {
       case 'quit':
         return `Quitting stops work in ${count}:`

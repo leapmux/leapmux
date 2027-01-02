@@ -3,11 +3,19 @@ import type { LocalBusyWork } from '~/api/platformBridge'
 import type { TabBusyAction } from '~/components/shell/TabBusyDetails'
 import type { TabBusyReason } from '~/components/shell/tabBusyProbe'
 import { createMemo, For } from 'solid-js'
-import { TabBusyDetails } from '~/components/shell/TabBusyDetails'
+import { SideChatBusyDetails, TabBusyDetails } from '~/components/shell/TabBusyDetails'
 import { busyGroupList } from '~/components/shell/TabBusyDetails.css'
+import { pluralize } from '~/lib/plural'
 
-export function countBusyTabs(busyWork: LocalBusyWork): number {
-  return busyWork.agents.length + busyWork.terminals.length
+/** The count of each kind of work, such as "2 tabs and 1 side chat". */
+export function countBusyWork(busyWork: LocalBusyWork): string {
+  const tabs = busyWork.agents.length + busyWork.terminals.length
+  const sideChats = busyWork.sideChats.length
+  if (sideChats === 0)
+    return pluralize(tabs, 'tab')
+  return tabs === 0
+    ? pluralize(sideChats, 'side chat')
+    : `${pluralize(tabs, 'tab')} and ${pluralize(sideChats, 'side chat')}`
 }
 
 interface BusyTabEntry {
@@ -15,9 +23,9 @@ interface BusyTabEntry {
   reason: TabBusyReason
 }
 
-/** Each tab whose work `action` stops, with what runs in it. */
+/** Each tab whose work `action` stops, with what runs in it, and then each side chat that still answers. */
 export const LocalBusyWorkList: Component<{ busyWork: LocalBusyWork, action: TabBusyAction }> = (props) => {
-  const items = createMemo<BusyTabEntry[]>(() => [
+  const tabs = createMemo<BusyTabEntry[]>(() => [
     ...props.busyWork.agents.map((agent): BusyTabEntry => ({
       title: agent.title || 'Agent',
       reason: {
@@ -38,11 +46,19 @@ export const LocalBusyWorkList: Component<{ busyWork: LocalBusyWork, action: Tab
 
   return (
     <div class={busyGroupList} data-testid="local-stop-busy-list">
-      <For each={items()}>
-        {item => (
+      <For each={tabs()}>
+        {tab => (
           <div>
-            <strong>{item.title}</strong>
-            <TabBusyDetails reason={item.reason} action={props.action} />
+            <strong>{tab.title}</strong>
+            <TabBusyDetails reason={tab.reason} action={props.action} />
+          </div>
+        )}
+      </For>
+      <For each={props.busyWork.sideChats}>
+        {chat => (
+          <div>
+            <strong>{chat.title || 'Side Chat'}</strong>
+            <SideChatBusyDetails action={props.action} />
           </div>
         )}
       </For>

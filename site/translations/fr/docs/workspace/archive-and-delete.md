@@ -3,7 +3,7 @@ title: "Archiver ou supprimer un espace de travail"
 description: "Archivez un espace de travail pour garder ses discussions, ou supprimez-le. Découvrez ce qui reste sur le disque, le sort de sa mémoire et comment le rétablir."
 type: docs
 weight: 7
-source_blob: fc721d0103d23db3701dba6782f382be915b7fe3
+source_blob: 049b2ed21e8db546a38b0854c3cdff8d70a651c0
 ---
 
 Une fois le travail terminé, archivez ou supprimez son espace de travail. Cette page compare l’archivage et la suppression, et indique ce que chaque option conserve.
@@ -46,7 +46,7 @@ Le menu **`⋯`** à côté de **Archived** contient deux autres commandes. **Un
 Si l’espace de travail contient les éléments suivants, la boîte de dialogue de suppression vous demande quoi en faire :
 
 - **Ses entrées dans la mémoire partagée.** Déplacez-les vers un dépôt de l’espace de travail, ou supprimez-les. Les entrées supprimées restent sous **Deleted** dans la mémoire pendant {{< duration account-store-retention >}}. Les instructions de l’espace de travail disparaissent avec lui.
-- **Son [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project).** Une case à cocher permet de supprimer aussi le dossier. Tous les fichiers du dossier sont alors supprimés, et vous ne pouvez pas annuler cette suppression. La case à cocher n’apparaît pas lorsque la machine est hors ligne.
+- **Son [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project).** Une case à cocher permet de supprimer aussi le dossier. Tous les fichiers du dossier sont alors supprimés, et vous ne pouvez pas annuler cette suppression. La suppression arrête aussi toutes les [discussions parallèles](/docs/agents/side-chats/) de ce dossier qui sont encore en train de répondre. La case à cocher n’apparaît pas lorsque la machine est hors ligne.
 
 Un espace de travail supprimé laisse ses worktrees sur le disque. Pour les supprimer, consultez la section [Nettoyer les anciens worktrees](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees).
 

@@ -1533,14 +1533,17 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 				}
 			}
 			// Recheck the operation marker and attachment before invoking Git.
-			final, err := readVerifiedRemovalWorktree(ctx, wt, journal.TargetIdentity())
-			if err != nil {
-				return nil, err
+			lastCheck := func() error {
+				final, err := readVerifiedRemovalWorktree(ctx, wt, journal.TargetIdentity())
+				if err != nil {
+					return err
+				}
+				if final.BranchName != checkpoint.Branch || final.HeadSHA != checkpoint.Commit {
+					return errSelectedWorktreeChanged
+				}
+				return errors.Join(held.verify(), common.Verify(), originalDestination.verify())
 			}
-			if final.BranchName != checkpoint.Branch || final.HeadSHA != checkpoint.Commit {
-				return nil, errSelectedWorktreeChanged
-			}
-			if err := errors.Join(held.verify(), common.Verify(), originalDestination.verify()); err != nil {
+			if err := svc.stopSideChatsIn(ctx, wt.WorktreePath, lastCheck); err != nil {
 				return nil, err
 			}
 			removeErr = repository.Run(ctx, removeArgs...)

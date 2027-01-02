@@ -15,8 +15,8 @@ import (
 
 const busyWorkTitleBatchSize = 500
 
-// InspectBusyWork inspects all live local agents and terminals for active work
-// without running git status or acquiring database write locks.
+// InspectBusyWork inspects all live local agents, terminals, and side chats for
+// active work without running git status or acquiring database write locks.
 func (svc *Service) InspectBusyWork(ctx context.Context) busywork.Snapshot {
 	if svc == nil {
 		return busywork.Snapshot{}
@@ -124,6 +124,8 @@ func (svc *Service) InspectBusyWork(ctx context.Context) busywork.Snapshot {
 		}
 	}
 
+	wg.Go(func() { snapshot.SideChats = svc.busySideChats(ctx) })
+
 	wg.Wait()
 
 	slices.SortFunc(snapshot.Agents, func(a, b busywork.Agent) int {
@@ -132,7 +134,35 @@ func (svc *Service) InspectBusyWork(ctx context.Context) busywork.Snapshot {
 	slices.SortFunc(snapshot.Terminals, func(a, b busywork.Terminal) int {
 		return compareBusyTab(a.Title, a.TabID, b.Title, b.TabID)
 	})
+	slices.SortFunc(snapshot.SideChats, func(a, b busywork.SideChat) int {
+		return compareBusyTab(a.Title, a.ChatID, b.Title, b.ChatID)
+	})
 	return snapshot
+}
+
+// busySideChats lists the side chats that answer now. A helper that still stops
+// after its answer is no work.
+func (svc *Service) busySideChats(ctx context.Context) []busywork.SideChat {
+	ids := svc.sideChats.answering()
+	if len(ids) == 0 {
+		return nil
+	}
+	firstQuestions := make(map[string]string, len(ids))
+	heads, err := svc.Queries.ListSideChatTurnHeads(ctx, ids)
+	if err != nil {
+		slog.Warn("inspect busy side chat questions failed", "count", len(ids), "error", err)
+	}
+	for _, head := range heads {
+		// The rows of a chat are in the order of its questions.
+		if _, known := firstQuestions[head.ChatID]; !known {
+			firstQuestions[head.ChatID] = validate.CleanName(head.Question)
+		}
+	}
+	chats := make([]busywork.SideChat, len(ids))
+	for i, id := range ids {
+		chats[i] = busywork.SideChat{ChatID: id, Title: cmp.Or(firstQuestions[id], "Side Chat")}
+	}
+	return chats
 }
 
 func (svc *Service) busyAgentTitles(ctx context.Context, agentIDs []string) map[string]string {

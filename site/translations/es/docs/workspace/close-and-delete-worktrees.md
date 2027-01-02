@@ -3,7 +3,7 @@ title: "Cerrar y eliminar worktrees"
 description: "Decida qué ocurre con el trabajo al cerrar la última pestaña de un worktree de Git, elimine un worktree sin perder commits y limpie los worktrees antiguos."
 type: docs
 weight: 7
-source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
+source_blob: 81431f5cca5adf4ce63f7e7f82e0adbf4ec0aa90
 ---
 
 Esta página muestra qué puede perder al cerrar o eliminar un [worktree](/docs/workspace/worktrees-and-branches/), y cómo encontrar y eliminar los que ya no necesita.
@@ -48,7 +48,7 @@ Al eliminar un worktree, también se eliminan los archivos que Git ignora, como 
 2. Lea lo que muestra el cuadro de diálogo: los cambios sin confirmar, los commits que puede perder y las pestañas que se cierran.
 3. Haga clic en **Delete Worktree** y vuelva a hacer clic en el botón para confirmar.
 
-LeapMux cierra las pestañas del worktree y, a continuación, elimina la carpeta y su rama.
+LeapMux cierra las pestañas del worktree, detiene todos los [chats paralelos](/docs/agents/side-chats/) que todavía están respondiendo allí y, a continuación, elimina la carpeta y su rama.
 
 ### Cuándo puede perder trabajo {#when-you-can-lose-work}
 
@@ -125,7 +125,7 @@ El cuadro de diálogo muestra el motivo. Una eliminación forzada no resuelve es
 
 ### El worktree sigue ahí después de la eliminación {#the-worktree-is-still-there-after-the-deletion}
 
-LeapMux vuelve a comprobar el worktree después de que se cierran las pestañas. Si, entretanto, un agente creó un commit o modificó un archivo, LeapMux conserva el worktree y muestra el motivo. Siga los pasos de [Limpiar los worktrees antiguos](#clean-up-old-worktrees).
+LeapMux vuelve a comprobar el worktree después de que se cierran las pestañas. Si, entretanto, un agente creó un commit o modificó un archivo, LeapMux conserva el worktree y muestra el motivo. LeapMux también conserva el worktree cuando un chat paralelo de la carpeta no se detiene en un plazo de 10 segundos. Siga los pasos de [Limpiar los worktrees antiguos](#clean-up-old-worktrees).
 
 Si hay demasiadas aprobaciones pendientes, el Worker puede rechazar una nueva solicitud de revisión. Termine una revisión en curso o deje que caduque. A continuación, solicite una nueva revisión.
 

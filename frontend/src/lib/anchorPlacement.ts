@@ -29,8 +29,16 @@ export interface AnchorPlacement {
   side: 'deletions' | 'additions'
   /** The line above the card. It is 0 for a damaged anchor without a line. */
   lineNumber: number
-  /** The lines that the anchor marks. */
+  /** The lines that the anchor marks. An anchor on both sides of a diff has the old lines first. */
   ranges: (LineRange & { side: 'deletions' | 'additions' })[]
+}
+
+/** The text that a view has of the versions that it shows. */
+export interface ShownText {
+  /** The text of a line. Undefined for a line that the view does not have, or has only in part. */
+  lineAt: (side: 'deletions' | 'additions', line: number) => string | undefined
+  /** Whether the view can lack lines of its versions. */
+  isCut: boolean
 }
 
 function isRefView(name: string): name is RefView {
@@ -113,6 +121,54 @@ export function anchorPlacement(anchor: ReviewCommentAnchor | undefined, baseRef
   }
   const last = ranges.at(-1)
   return last && { side: last.side, lineNumber: last.end, ranges }
+}
+
+/** The lines of one version in a patch. `mark` starts a line that only this version has. */
+function patchSide(patch: string, mark: '-' | '+'): string {
+  // An empty line without its leading space is an unchanged line whose trailing white space got lost.
+  return patch.split(/\r?\n/).filter(line => [' ', mark].includes(line[0] ?? ' ')).map(line => line.slice(1)).join('\n')
+}
+
+/**
+ * Removes the differences between two copies of the same lines: the line ends, trailing white space, and the number of
+ * replacement characters for bytes that are no UTF-8. The app writes one for each broken part, and the command line
+ * writes one for the whole run.
+ */
+function comparableText(text: string): string {
+  return text.split('\n').map(line => line.trimEnd()).join('\n').replace(/\uFFFD+/g, '\uFFFD')
+}
+
+/**
+ * Whether the lines that an anchor marks still hold the text that the user selected. True also while the view cannot
+ * tell, and for an empty quote.
+ *
+ * A quote on one version can be a part of its lines, and a quote that the app cut at a size limit is the start of them. A
+ * quote on both sides of a diff is a patch, and each side holds its own lines.
+ */
+export function holdsQuote(quote: string, { ranges }: AnchorPlacement, shown: ShownText): boolean {
+  const quotes = ranges.length > 1 ? [patchSide(quote, '-'), patchSide(quote, '+')] : [quote]
+  return ranges.every(({ side, start, end }, index) => {
+    // The command line quotes the byte order mark of a file, which `trim` removes also.
+    const wanted = comparableText(quotes[index] ?? '').trim()
+    if (!wanted)
+      return true
+    const lines: string[] = []
+    for (let line = Math.max(start, 1); line <= end; line++) {
+      const text = shown.lineAt(side, line)
+      if (text === undefined)
+        return shown.isCut
+      lines.push(text)
+    }
+    const text = comparableText(lines.join('\n'))
+    // An ellipsis in a quote can stand for text that the selection or the display left out.
+    let from = 0
+    return wanted.split('…').every((piece) => {
+      const part = piece.trimEnd()
+      const at = text.indexOf(part, from)
+      from = at + part.length
+      return at >= 0
+    })
+  })
 }
 
 /** The view that shows the version of a card alone. Undefined for the reviewed version, which only a diff shows. */

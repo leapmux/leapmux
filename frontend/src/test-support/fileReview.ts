@@ -60,7 +60,7 @@ export function fileViewerComments(view: FileView, init: {
   return {
     workerId: () => 'w-1',
     draftComments: comments,
-    cards: () => fileCards(shownView(), { comments: comments(), sideChats: sideChats?.(), newAnchor: newComment?.target()?.anchor }),
+    cards: () => fileCards(shownView(), { comments: comments(), sideChats: sideChats?.(), newComment: newComment?.target() }),
     shownView,
     onSaveNewComment: async () => true,
     ...(newComment ? { newComment: () => newComment } : {}),

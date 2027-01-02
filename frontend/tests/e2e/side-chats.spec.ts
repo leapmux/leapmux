@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import type { ServerInfo } from './fixtures'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { capturePhase2, captureSideChatInlineMedia, captureSideChatsTabMedia } from '../../scripts/site-media/phase2'
@@ -112,6 +113,21 @@ test('keeps one conversation between the lines of a diff, in the tab, and after 
   await modes.getByRole('button', { name: 'Working', exact: true }).click()
   await expectSideChatAnswers(card(page), twoAnswers)
   await expect(visibleOnly(page.getByTestId('review-hidden-side-chats'))).toHaveCount(0)
+  // Somebody adds a line above the quoted ones. The card stays and says that the text is not there, in both views.
+  const file = join(repo, 'src/backoff.go')
+  const quoted = readFileSync(file, 'utf8')
+  const movedBadge = card(page).getByTestId('anchor-moved')
+  await expect(movedBadge).toHaveCount(0)
+  writeFileSync(file, quoted.replace('func delay', '// delay gives the time before the next attempt.\nfunc delay'))
+  await expect(movedBadge).toHaveText('Anchor moved')
+  await movedBadge.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('These lines no longer hold the text that you commented on.')
+  await modes.getByTestId('diff-mode-unified').click()
+  await expect(movedBadge).toHaveText('Anchor moved')
+  await modes.getByRole('button', { name: 'Working', exact: true }).click()
+  writeFileSync(file, quoted)
+  await expect(movedBadge).toHaveCount(0)
+  await expectSideChatAnswers(card(page), twoAnswers)
   await modes.getByRole('button', { name: 'HEAD', exact: true }).click()
   await expect(card(page)).toHaveCount(0)
   const hidden = visibleOnly(page.getByTestId('review-hidden-side-chats'))
@@ -294,6 +310,29 @@ test('asks about a chat selection, an artifact, and a terminal, and sends a comm
   await tabById(page, agentId).click()
   await expect(assistantBubbles(page).filter({ hasText: 'The test uses a fixed source now.' })).toBeVisible()
   await expect(visibleOnly(page.locator('[data-chat-row-id]')).filter({ hasText: 'BACKOFF_FAILED_31' })).not.toHaveCount(0)
+})
+
+test('moves a floating card into the tab with its unsent text', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+  const { dataDir } = leapmuxServer
+  const { workspaceId } = authenticatedEmptyWorkspace
+  const agentId = await openAgentTab(page, leapmuxServer, workspaceId, createGitRepo(dataDir, 'side-chat-to-tab'), 'Retry jitter')
+  await sendScriptedTurn(page, modelScript, { prompt: 'Name the retry policy.', answer: 'The retry policy is full jitter.' })
+  await selectText(page, assistantBubbles(page).filter({ hasText: 'full jitter' }).first(), 'full jitter')
+  await page.getByTestId('side-chat-selection-button').click()
+  const chat = floatingSideChat(page)
+  await modelScript.queue({ text: 'It spreads the load of the clients.' })
+  await askSideChat(chat, modelScript.prompt('Why full jitter?'))
+  await expectSideChatAnswers(chat, ['It spreads the load of the clients.'])
+  await sideChatField(chat).fill('And with two clients?')
+  await chat.getByTestId('side-chat-open-tab').click()
+  const detail = visibleOnly(page.getByTestId('side-chats-tab')).getByTestId('side-chats-detail')
+  await expect(chat).toHaveCount(0)
+  await expectSideChatAnswers(detail, ['It spreads the load of the clients.'])
+  await expect(sideChatField(detail)).toHaveText('And with two clients?')
+  // The card does not come back with the tab of the agent.
+  await tabById(page, agentId).click()
+  await expect(assistantBubbles(page).filter({ hasText: 'full jitter' }).first()).toBeVisible()
+  await expect(chat).toHaveCount(0)
 })
 
 test('asks from the message menu, a picked Browser element, and the Quake terminal', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript, testPages }) => {

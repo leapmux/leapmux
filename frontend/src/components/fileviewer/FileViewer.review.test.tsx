@@ -10,8 +10,8 @@ import type { FileDiffBase, FileViewMode } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createSignal, untrack, useContext } from 'solid-js'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createRoot, createSignal, untrack, useContext } from 'solid-js'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
 import { SelectionCommentContext } from '~/components/common/selectionComment'
 import { commentCardHighlighted } from '~/components/review/InlineCommentAnnotation.css'
@@ -19,7 +19,7 @@ import { GitFileStatusCode, GitFileStatusEntrySchema } from '~/generated/proto/l
 import { ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GetGitFileMetadataResponseSchema, GitFileRef, ReadGitFileResponseSchema, ReviewCommentAnchorSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { ChannelError } from '~/lib/channelError'
-import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { createDraftCommentsStore, DraftCommentsContext } from '~/stores/draftComments.store'
 import { deferred } from '~/test-support/async'
 import { hoverForTooltip } from '~/test-support/clipStub'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
@@ -1142,6 +1142,121 @@ describe('the cards between the lines', () => {
     worker.versions[GitFileRef.HEAD] = Array.from({ length: 300 }, () => 'x'.repeat(4000)).join('\n')
     await renderViewer({ mode: 'head', draftsStore: storeOf(makeComment(onLines(290, { diffBase: 'head' })), makeComment(onLines(400, { diffBase: 'head' }), 'c-2')) })
     expect(hidden('comment')).toHaveTextContent('2 comments past the shown part')
+  })
+
+  describe('when the file changes below a card', () => {
+    const badgeOf = (id: string) => document.querySelector(`[data-comment-id="${id}"] [data-testid="anchor-moved"]`)
+    const quoting = (quotedHunk: string, anchor: ReviewCommentAnchor) => reviewDraft({ id: 'c-1', body: 'Comment c-1', anchor, quotedHunk })
+    let changes = 0
+    const write = async (text: string) => {
+      worker.working = text
+      worker.modTime = `2026-01-02T00:00:0${++changes}Z`
+      await shown(2000)
+    }
+
+    it.each([
+      ['the working file', 'working', onLines(2)],
+      ['a unified diff', 'unified-diff', onDiff(2)],
+      ['a split diff', 'split-diff', onDiff(2)],
+    ] as const)('marks the card in %s, and takes the mark away when the text comes back', async (_name, mode, anchor) => {
+      const draftsStore = storeOf(quoting('two', anchor))
+      const moved = () => vi.mocked(draftsStore.store.reportOverlayAnchors).mock.lastCall![1].get('c-1')
+      await renderViewer({ mode, diffBase: 'head-vs-working', draftsStore })
+      expect(document.querySelector('[data-comment-id="c-1"]')).toBeInTheDocument()
+      expect(badgeOf('c-1')).toBeNull()
+      expect(moved()).toBe(false)
+
+      await write('zero\none\ntwo\nthree\n')
+      expect(badgeOf('c-1')).toBeInTheDocument()
+      expect(moved()).toBe(true)
+      expect(hidden('comment')).toBeNull()
+
+      await write('one\ntwo\nthree\n')
+      expect(badgeOf('c-1')).toBeNull()
+      expect(moved()).toBe(false)
+    })
+
+    describe('in two tabs with the same file', () => {
+      /** Mounts both tabs over one store that decides as the one of the app. Each tab reads the file before it hides. */
+      async function mountTabs(init: { filePath?: string, displayMode?: string }, comment: ReviewDraftComment) {
+        const draftsStore = storeOf(comment)
+        const store = createRoot((dispose) => {
+          onTestFinished(dispose)
+          return createDraftCommentsStore({
+            workspaceId: () => 'ws-1',
+            isWorkspaceArchived: () => false,
+            tabs: () => [],
+            activeTab: () => null,
+            visibleAgentIds: () => new Set(),
+            onlineWorkerIds: () => new Set(),
+            acceptsComposerText: () => false,
+            checkoutOf: () => '',
+          })
+        })
+        draftsStore.store.reportOverlayAnchors = store.reportOverlayAnchors
+        draftsStore.store.clearOverlayAnchors = store.clearOverlayAnchors
+        const [onScreen, setOnScreen] = createSignal<'first' | 'second' | undefined>('first')
+        await renderViewer({ ...init, draftsStore, visible: () => onScreen() === 'first' })
+        setOnScreen('second')
+        await renderViewer({ ...init, draftsStore, visible: () => onScreen() === 'second' })
+        const show = async (tab: 'first' | 'second' | undefined) => {
+          setOnScreen(tab)
+          await shown(2000)
+        }
+        return { show, movedInDrafts: () => store.isAnchorMoved('c-1') }
+      }
+
+      it.each([
+        ['lines', {}, () => quoting('two', onLines(2)), 'zero\none\ntwo\nthree\n', 'one\ntwo\nthree\n'],
+        ['a quote of the rendered file', { filePath: '/repo/notes.md', displayMode: 'render' }, () => quoting('two', onQuote()), 'one\n\nthree\n', 'one\n\ntwo\n'],
+      ])('lets the tab that was on the screen last decide in the drafts about %s', async (_name, init, makeComment, changed, original) => {
+        worker.working = original
+        const tabs = await mountTabs(init, makeComment())
+        expect(tabs.movedInDrafts()).toBe(false)
+        // The hidden tab does not read the file again, and still has the old text.
+        await write(changed)
+        expect(tabs.movedInDrafts()).toBe(true)
+        // The user opens the drafts beside another tab.
+        await tabs.show(undefined)
+        expect(tabs.movedInDrafts()).toBe(true)
+        await tabs.show('first')
+        expect(tabs.movedInDrafts()).toBe(true)
+        // Now the other tab is the one with an old text.
+        await write(original)
+        expect(tabs.movedInDrafts()).toBe(false)
+        await tabs.show(undefined)
+        expect(tabs.movedInDrafts()).toBe(false)
+      })
+    })
+
+    it('marks the editor of a new comment', async () => {
+      await renderViewer({ draftsStore: storeOf() })
+      selection()?.start(targetOf(onLines(2)))
+      await shown()
+      expect(editor()).toBeInTheDocument()
+      expect(editor()!.querySelector('[data-testid="anchor-moved"]')).toBeNull()
+      await write('zero\none\ntwo\nthree\n')
+      expect(editor()!.querySelector('[data-testid="anchor-moved"]')).toBeInTheDocument()
+    })
+
+    it('goes to a marked card for a jump', async () => {
+      const comment = quoting('gone', onLines(2))
+      const consumed = vi.fn()
+      await renderViewer({ draftsStore: storeOf(comment), reviewJump: () => commentJump(comment, 1), onReviewJumpConsumed: consumed })
+      expect(badgeOf('c-1')).toBeInTheDocument()
+      expect(scrolledTo).toEqual(['c-1'])
+      expect(consumed).toHaveBeenCalledExactlyOnceWith(1)
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+    })
+
+    it('marks the comment on a reviewed version that the diff of the branch shows in its place', async () => {
+      const anchor = create(ReviewCommentAnchorSchema, {
+        target: { case: 'fileDiff', value: { ...FILE, diffBase: 'reviewed-vs-working', side: ReviewCommentSide.OLD, oldStartLine: 2, oldEndLine: 2 } },
+      })
+      const draftsStore = storeOf(quoting('reviewed', anchor))
+      await renderViewer({ mode: 'unified-diff', diffBase: 'merge-base-vs-working', fake: fakeFileReview({ state: 'viewed' }), draftsStore })
+      expect(badgeOf('c-1')).toBeInTheDocument()
+    })
   })
 
   it('shows the editor of a new comment in each view of its version, with its text', async () => {

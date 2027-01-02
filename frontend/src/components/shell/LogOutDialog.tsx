@@ -2,8 +2,7 @@ import type { Component } from 'solid-js'
 import type { LogOutAnswer, LogOutQuestion } from '~/lib/logOutPrompt'
 import { createSignal, createUniqueId, Show } from 'solid-js'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
-import { countBusyTabs, LocalBusyWorkList } from '~/components/desktop/LocalBusyWorkList'
-import { pluralize } from '~/lib/plural'
+import { countBusyWork, LocalBusyWorkList } from '~/components/desktop/LocalBusyWorkList'
 import { isDesktopApp } from '~/lib/systemInfo'
 import * as styles from './LogOutDialog.css'
 
@@ -70,7 +69,7 @@ export const LogOutDialog: Component<LogOutDialogProps> = (props) => {
         <Show when={props.question.busyWork}>
           {busyWork => (
             <div>
-              <p>{`Logging out stops work in ${pluralize(countBusyTabs(busyWork()), 'tab')}:`}</p>
+              <p>{`Logging out stops work in ${countBusyWork(busyWork())}:`}</p>
               <LocalBusyWorkList busyWork={busyWork()} action="logout" />
             </div>
           )}

@@ -1,4 +1,5 @@
 import type { SelectionCommentTarget } from '~/components/common/selectionComment'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import { create } from '@bufbuild/protobuf'
 import { render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -70,6 +71,88 @@ describe('TextFileView anchor-moved reporting', () => {
 
     view.unmount()
     expect(clearOverlayAnchors).toHaveBeenCalledOnce()
+  })
+})
+
+describe('a comment on lines whose text changed', () => {
+  const onLines = (startLine: number, endLine: number, quotedHunk: string) => create(ReviewDraftCommentSchema, {
+    id: 'c-1',
+    workspaceId: 'ws-1',
+    body: 'A note',
+    quotedHunk,
+    anchor: { target: { case: 'fileLines', value: { filePath: 'a.txt', workingDir: '/repo', diffBase: 'working', startLine, endLine } } },
+  })
+  /** Mounts the view, and gives what it reports for the comment: to the drafts, and to the viewer. */
+  function mount(comment: ReviewDraftComment, text: string, init: { isTruncated?: boolean } = {}) {
+    const reportOverlayAnchors = vi.fn()
+    const reportCards = vi.fn()
+    const [content, setContent] = createSignal(new TextEncoder().encode(text))
+    const { container } = render(() => (
+      <DraftCommentsContext.Provider value={fakeDraftCommentsStore({ reportOverlayAnchors })}>
+        <FileViewerCommentsContext.Provider value={{ ...fileViewerComments('working', { comments: () => [comment] }), reportCards }}>
+          <TextFileView content={content()} filePath="/repo/a.txt" totalSize={content().length} isTruncated={init.isTruncated} />
+        </FileViewerCommentsContext.Provider>
+      </DraftCommentsContext.Provider>
+    ))
+    return {
+      card: () => container.querySelector<HTMLElement>('[data-comment-id="c-1"]'),
+      badge: () => container.querySelector('[data-testid="anchor-moved"]'),
+      place: () => reportCards.mock.lastCall![1].get('comment:c-1') as string | undefined,
+      movedInDrafts: () => reportOverlayAnchors.mock.lastCall![1].get('c-1') as boolean | undefined,
+      setText: (next: string) => setContent(new TextEncoder().encode(next)),
+    }
+  }
+
+  it('keeps the card at its line with a badge, and follows the file while it is open', () => {
+    const view = mount(onLines(2, 2, 'two'), 'one\ntwo\nthree\n')
+    expect(view.card()).toBeInTheDocument()
+    expect(view.badge()).toBeNull()
+    expect(view.movedInDrafts()).toBe(false)
+
+    // Somebody adds a line above. The card stays below line 2, which is `one` now.
+    view.setText('zero\none\ntwo\n')
+    expect(view.place()).toBe('moved')
+    expect(view.movedInDrafts()).toBe(true)
+    expect(view.card()).toContainElement(view.badge() as HTMLElement)
+    expect(view.badge()).toHaveTextContent('Anchor moved')
+
+    view.setText('one\ntwo\nthree\n')
+    expect(view.place()).toBe('placed')
+    expect(view.movedInDrafts()).toBe(false)
+    expect(view.badge()).toBeNull()
+  })
+
+  it('shows no badge for the last line of a cut read, which can lack its end', () => {
+    const view = mount(onLines(3, 3, 'three'), 'one\ntwo\nthr', { isTruncated: true })
+    expect(view.card()).toBeInTheDocument()
+    expect(view.place()).toBe('placed')
+    // Every line before it is complete.
+    const moved = mount(onLines(2, 2, 'three'), 'one\ntwo\nthr', { isTruncated: true })
+    expect(moved.place()).toBe('moved')
+  })
+
+  it('compares the whole text of a line that the display cuts in its middle', () => {
+    const line = `${'a'.repeat(4000)}middle${'z'.repeat(4000)}`
+    expect(mount(onLines(1, 1, line), `${line}\n`).place()).toBe('placed')
+    // The user selected the line on the screen.
+    expect(mount(onLines(1, 1, `${'a'.repeat(3000)}…${'z'.repeat(1000)}`), `${line}\n`).place()).toBe('placed')
+    expect(mount(onLines(1, 1, `${'a'.repeat(3000)}…${'y'.repeat(1000)}`), `${line}\n`).place()).toBe('moved')
+  })
+
+  it('shows no badge in a part of the file without the first line of the comment', () => {
+    const report = vi.fn()
+    render(() => (
+      <FileViewerCommentsContext.Provider value={{ ...fileViewerComments('working', { comments: () => [onLines(99, 101, 'x\na\nb')] }), reportCards: report }}>
+        <TextFileView
+          content={new Uint8Array()}
+          lines={[{ num: 100, text: 'other' }, { num: 101, text: 'text' }, { num: 102, text: 'last' }]}
+          filePath="/repo/a.txt"
+          totalSize={5_000_000}
+          isTruncated={true}
+        />
+      </FileViewerCommentsContext.Provider>
+    ))
+    expect(report.mock.lastCall![1].get('comment:c-1')).toBe('placed')
   })
 })
 

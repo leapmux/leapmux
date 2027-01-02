@@ -3,7 +3,7 @@ title: "關閉與刪除 worktree"
 description: "決定關閉 Git worktree 的最後一個分頁時如何處理工作成果、在不遺失提交的情況下刪除 worktree，以及清理舊的 worktree。"
 type: docs
 weight: 7
-source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
+source_blob: 81431f5cca5adf4ce63f7e7f82e0adbf4ec0aa90
 ---
 
 本頁說明關閉或刪除 [worktree](/docs/workspace/worktrees-and-branches/) 時可能遺失的內容，以及如何尋找並刪除不再需要的 worktree。
@@ -48,7 +48,7 @@ source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
 2. 閱讀對話方塊顯示的內容：未提交的變更、可能遺失的提交，以及將會關閉的分頁。
 3. 按一下 **Delete Worktree**，然後再按一下以確認。
 
-LeapMux 會先關閉 worktree 的分頁，再刪除資料夾及其分支。
+LeapMux 會先關閉 worktree 的分頁，並停止其中所有仍在回答的[側邊聊天](/docs/agents/side-chats/)，再刪除資料夾及其分支。
 
 ### 可能遺失工作成果的情況 {#when-you-can-lose-work}
 
@@ -125,7 +125,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 ### 刪除後 worktree 仍然存在 {#the-worktree-is-still-there-after-the-deletion}
 
-分頁關閉後，LeapMux 會再次檢查 worktree。如果代理程式在此期間建立了提交或變更了檔案，LeapMux 會保留該 worktree 並顯示原因。請依照[清理舊的 worktree](#clean-up-old-worktrees) 中的步驟操作。
+分頁關閉後，LeapMux 會再次檢查 worktree。如果代理程式在此期間建立了提交或變更了檔案，LeapMux 會保留該 worktree 並顯示原因。如果資料夾中的側邊聊天未在 10 秒內停止，LeapMux 也會保留該 worktree。請依照[清理舊的 worktree](#clean-up-old-worktrees) 中的步驟操作。
 
 如果待核准的要求過多，Worker 可能會拒絕新的審查要求。完成進行中的審查或等候審查逾期，再重新要求審查。
 

@@ -3,7 +3,7 @@ title: "Preguntar en un chat paralelo"
 description: "Pregunte a un agente de programación al margen de su conversación, vea cómo encontró la respuesta, elija el modelo y vuelva a encontrar la pregunta."
 type: docs
 weight: 3
-source_blob: 132a2102659fe54b62fe9965b04a3064af097272
+source_blob: f87835fed1107ab10fd624a81ba7040219ba05c3
 ---
 
 Un chat paralelo responde a una pregunta sin modificar la conversación. El agente continúa el turno, y tanto la pregunta como la respuesta quedan fuera del historial y de la cola de entrada del agente.
@@ -28,7 +28,11 @@ Debajo de cada respuesta encontrará estos botones:
 
 Mientras el chat paralelo trabaja, la tarjeta muestra lo que hace en ese momento, como el archivo que lee. Un botón encima de la respuesta indica el número de pasos, como **3 steps**. Haga clic en él para ver los razonamientos, las observaciones y cada archivo que leyó el chat paralelo. Si hay una cantidad muy grande de pasos, el Worker deja de guardarlos, y la tarjeta se lo indica. Los pasos se conservan en el chat paralelo tanto tiempo como la respuesta. Los botones debajo de la respuesta usan solo la respuesta.
 
-Un clic fuera de la tarjeta no la cierra. Al recargar la página, se cierran todas las tarjetas, y un nuevo `/btw` sustituye la tarjeta que está encima del composer. Puede volver a encontrar estos chats paralelos en la pestaña **Side Chats**. Para mover una tarjeta flotante, arrástrela por el título; para cambiar su tamaño, arrastre un borde o una esquina. Gire la rueda de desplazamiento sobre el título para hacer la tarjeta transparente, hasta un mínimo del 20 % de opacidad. La respuesta continúa aunque usted cierre la tarjeta, cambie de pestaña o recargue la página. La respuesta se detiene cuando LeapMux se detiene en la máquina del agente. Haga clic en **Retry** para volver a hacer la pregunta.
+Un clic fuera de la tarjeta no la cierra. Al recargar la página, se cierran todas las tarjetas, y un nuevo `/btw` sustituye la tarjeta que está encima del composer. Puede volver a encontrar estos chats paralelos en la pestaña **Side Chats**. Para abrir allí el chat paralelo de una tarjeta, haga clic en **Open in Side Chats** en el título de la tarjeta. Al hacerlo, una tarjeta flotante se cierra, y la pestaña conserva el texto que usted no envió.
+
+Para mover una tarjeta flotante, arrástrela por el título; para cambiar su tamaño, arrastre un borde o una esquina. Gire la rueda de desplazamiento sobre el título para hacer la tarjeta transparente, hasta un mínimo del 20 % de opacidad.
+
+La respuesta continúa aunque usted cierre la tarjeta, cambie de pestaña o recargue la página. La respuesta se detiene cuando LeapMux se detiene en la máquina del agente o cuando LeapMux elimina la carpeta del agente, como su worktree. Haga clic en **Retry** para volver a hacer la pregunta. Mientras un chat paralelo todavía está respondiendo, LeapMux Desktop [pregunta antes de cerrarse](/docs/machines/keep-agents-running/#the-window-the-app-and-the-computer).
 
 ## Volver a encontrar un chat paralelo {#find-a-side-chat-again}
 
@@ -36,7 +40,7 @@ En la barra de pestañas, haga clic en la flecha situada junto a los botones par
 
 {{< screenshot src="side-chats-tab" alt="La pestaña Side Chats. La lista de la izquierda muestra una pregunta con su archivo y sus líneas. La parte derecha muestra la conversación, el botón Show in File y el campo para una pregunta de seguimiento." >}}
 
-El Worker conserva un chat paralelo durante 30 días después de la última pregunta y luego lo elimina. Una tarjeta abierta en un archivo aparece en cada vista que incluye la versión de las líneas de la tarjeta, como un diff y el archivo en el disco. En una vista sin esa versión, la barra situada debajo del archivo muestra **1 side chat in another version**. Haga clic en **Show** en esa barra para ir a la tarjeta.
+El Worker conserva un chat paralelo durante 30 días después de la última pregunta y luego lo elimina. Una tarjeta abierta en un archivo aparece en cada vista que incluye la versión de las líneas de la tarjeta, como un diff y el archivo en el disco. En una vista sin esa versión, la barra situada debajo del archivo muestra **1 side chat in another version**. Haga clic en **Show** en esa barra para ir a la tarjeta. Cuando las líneas de una tarjeta ya no contienen el texto que usted seleccionó, por ejemplo, después de que el agente edite el archivo, la tarjeta permanece en la misma línea y muestra **Anchor moved**.
 
 ## Quién responde {#who-answers}
 

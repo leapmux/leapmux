@@ -84,6 +84,20 @@ describe('SideChatFloatingLayer', () => {
     }
     return calls
   }
+  /** The cards that entered the top layer, the lowest one first. A card that enters again is above the others. */
+  const entered = (calls: readonly string[]) =>
+    [...new Set(calls.filter(call => call.startsWith('showPopover ')).map(call => call.slice('showPopover '.length)).reverse())].reverse()
+  /** A browser closes a popover that leaves the document, also when it only moves. The test DOM leaves it open. */
+  const closeRemovedPopovers = () => {
+    const original = Node.prototype.removeChild
+    vi.spyOn(Node.prototype, 'removeChild').mockImplementation(function (this: Node, child) {
+      if (child instanceof Element) {
+        for (const popover of child.querySelectorAll('[data-popover-open]'))
+          popover.removeAttribute('data-popover-open')
+      }
+      return original.call(this, child)
+    })
+  }
   const drag = (target: Element, from: [number, number], to: [number, number]) => {
     fireEvent.pointerDown(target, { button: 0, clientX: from[0], clientY: from[1] })
     fireEvent.pointerMove(document, { clientX: to[0], clientY: to[1] })
@@ -320,17 +334,20 @@ describe('SideChatFloatingLayer', () => {
     })
     const grow = (text: string) => f.openWatches()[0]!.handlers.onEvent(sideChatDelta('t', text))
 
-    it('puts a card on top only when the user raises it', () => {
+    it('puts a card on top only when the user raises it', async () => {
       f.store.raise(running)
       f.store.raise(other)
+      await flush()
       const calls = recordTopLayer()
       grow('more')
       grow(' text')
       f.store.setQuestion(other, 'typed')
       f.store.move(other, { left: 40, top: 50 })
       f.store.setOpacity(other, 0.5)
+      await flush()
       expect(calls).toEqual([])
       f.store.raise(running)
+      await flush()
       expect(calls).toEqual([`hidePopover ${running}`, `showPopover ${running}`])
     })
 
@@ -383,8 +400,11 @@ describe('SideChatFloatingLayer', () => {
       f.store.setQuestion('saved', 'typed')
     }
 
-    it('takes away the sheet of a phone, which covers the tab, and keeps the unsent text', async () => {
-      setPhone(true)
+    it.each([
+      ['the sheet of a phone', true],
+      ['the card of a desktop', false],
+    ])('takes away %s, which covers the tab, and keeps the unsent text', async (_name, isPhone) => {
+      setPhone(isPhone)
       mount()
       openSaved()
       await openInTab(false)
@@ -410,11 +430,14 @@ describe('SideChatFloatingLayer', () => {
       expect(opener).not.toHaveFocus()
     })
 
-    it('leaves the card of a desktop beside the tab', async () => {
+    it('leaves the card of another chat where it is', async () => {
       mount()
       openSaved()
-      await openInTab(true)
-      expect(screen.getByTestId('side-chat-floating')).toBeInTheDocument()
+      const other = open()
+      host.openInTab.mockResolvedValue(true)
+      fireEvent.click(screen.getAllByTestId('side-chat-open-tab')[0]!)
+      await flush()
+      expect(screen.getAllByTestId('side-chat-card').map(card => card.dataset.sideChatId)).toEqual([other])
     })
   })
 
@@ -452,6 +475,17 @@ describe('SideChatFloatingLayer', () => {
     await flush()
     expect(f.store.floating().map(chat => chat.id)).toEqual([low, middle, newest])
     expect(calls).toEqual([`showPopover ${low}`, `showPopover ${middle}`, `hidePopover ${newest}`, `showPopover ${newest}`])
+  })
+
+  it('puts a card that opens together with a raise above the raised one', async () => {
+    mount()
+    const [first, second] = [open(), open()]
+    const calls = recordTopLayer()
+    f.store.raise(first)
+    const third = open()
+    await flush()
+    expect(f.store.floating().map(chat => chat.id)).toEqual([second, first, third])
+    expect(entered(calls)).toEqual([first, third])
   })
 
   it('hides the card in another workspace and keeps its place', () => {
@@ -621,6 +655,21 @@ describe('SideChatFloatingLayer', () => {
       fireEvent.click(within(card).getByTestId('draft-comment-cancel'))
       fireEvent.click(within(card).getByTestId('draft-comment-discard'))
       await waitFor(() => expect(within(card).getByTestId('side-chat-editor')).toHaveTextContent('And then?'))
+    })
+
+    it('keeps the order of the cards when the dialog closes, also after a press raised the older one', async () => {
+      const dialog = await mountDialog()
+      const openInDialog = () => f.store.open({ source: codeSource, placement: { kind: 'floating', anchor: undefined, dialog } })
+      const [older, newer] = [openInDialog(), openInDialog()]
+      f.store.raise(older)
+      await flush()
+      closeRemovedPopovers()
+      const calls = recordTopLayer()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+      await waitFor(() => expect(dialog).not.toBeInTheDocument())
+      await flush()
+      expect(f.store.floating().map(chat => chat.id)).toEqual([newer, older])
+      expect(entered(calls)).toEqual([newer, older])
     })
 
     it('closes the dialog and takes the card away when the chat opens in the tab, which the dialog makes inert', async () => {

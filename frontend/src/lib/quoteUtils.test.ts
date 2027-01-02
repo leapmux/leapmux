@@ -371,6 +371,25 @@ describe('extractSelectionExcerpt', () => {
     )).toBe('From @file.ts:\n\n```diff\n start\n-old()\n+new()\n end\n```')
   })
 
+  it('says in each text of a split selection that the text between two rows is absent', () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<pre data-diff data-file-path="file.ts"><code data-deletions>'
+      + '<div data-line="5" data-line-index="0,0">first</div>'
+      + '<div data-line="6" data-line-index="1,1">second</div></code><code data-additions>'
+      + '<div data-line="5" data-line-index="0,0">first</div>'
+      + '<div data-line="6" data-line-index="1,1">second</div></code></pre>'
+    document.body.append(root)
+    const rows = root.querySelectorAll('[data-line]')
+    const range = document.createRange()
+    range.setStart(rows[1]!.firstChild!, 3)
+    range.setEnd(rows[2]!.firstChild!, 2)
+    const excerpt = extractSelectionExcerpt(window.getSelection()!, root, [range])
+    // A comment and a side chat store this text.
+    expect(excerpt.map(part => part.source?.rawText)).toEqual(['fi…\n…ond'])
+    // The composer and the clipboard get this one.
+    expect(formatSelectionExcerpt(excerpt, false)).toBe('From @file.ts (Line 5-6):\n\n```\nfi…\n…ond\n```')
+  })
+
   it('keeps a plain split selection on the side that contains both endpoints', () => {
     expect(excerptFromRows(
       '<div data-plain-diff-type="split" data-file-path="file.ts">'

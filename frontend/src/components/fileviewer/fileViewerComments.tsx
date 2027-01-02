@@ -14,7 +14,7 @@ import { InlineCommentSlotGroup, InlineNewCommentCard } from '~/components/revie
 import { SideChatCard } from '~/components/sidechat/SideChatCard'
 import { createStableContext } from '~/lib/createStableContext'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
-import { cardKey } from './fileCards'
+import { cardKey, isBetweenLines, NEW_COMMENT_CARD } from './fileCards'
 
 /** Reactive draft-comment state provided once by `FileViewer` and consumed by leaf views. */
 export interface FileViewerComments {
@@ -24,6 +24,8 @@ export interface FileViewerComments {
   readonly cards?: Accessor<readonly FileCard[]>
   /** A mounted view tells what it did with each card, by `cardKey`. An undefined map withdraws the answer. */
   readonly reportCards?: ((view: string, places: ReadonlyMap<string, CardPlace> | undefined) => void) | undefined
+  /** Whether the viewer is on the screen. A hidden one does not read its file again. */
+  readonly isShown?: Accessor<boolean>
   /** What the viewer shows now. It decides where each card stands. */
   readonly shownView: Accessor<ShownFileView>
   readonly fileAnchorMeta?: Accessor<FileCommentAnchorMeta>
@@ -68,14 +70,16 @@ export function createCardSlots<Annotation extends LineAnnotation | DiffLineAnno
     const moved = new Map<string, boolean>()
     for (const card of versionCards()) {
       const place = places().get(cardKey(card))
-      if (card.kind === 'comment' && (place === 'placed' || place === 'missing'))
-        moved.set(card.id, place === 'missing')
+      if (card.kind === 'comment' && (place === 'missing' || isBetweenLines(place)))
+        moved.set(card.id, place !== 'placed')
     }
-    draftCommentsStore?.reportOverlayAnchors(view, moved)
+    draftCommentsStore?.reportOverlayAnchors(view, moved, comments?.isShown?.())
   })
 
   /** The cards that stand between the lines of this view. */
-  const placed = createMemo(() => versionCards().filter(card => places().get(cardKey(card)) === 'placed'))
+  const placed = createMemo(() => versionCards().filter(card => isBetweenLines(places().get(cardKey(card)))))
+  /** Whether the lines of a card hold other text now. */
+  const isMoved = (card: Pick<FileCard, 'kind' | 'id'>) => places().get(cardKey(card)) === 'moved'
   const slots = createMemo(() => {
     const cardsBySlot = new Map<string, PlacedCard[]>()
     const annotations: Annotation[] = []
@@ -109,10 +113,11 @@ export function createCardSlots<Annotation extends LineAnnotation | DiffLineAnno
         workerId={comments?.workerId() ?? ''}
         comments={cards().flatMap(card => card.kind === 'comment' ? [card.comment] : [])}
         highlightedCommentId={comments?.highlightedCommentId?.()}
+        isMoved={id => isMoved({ kind: 'comment', id })}
         disabled={comments?.disabled?.()}
       >
         <For each={cards().flatMap(card => card.kind === 'sideChat' ? [card.id] : [])}>
-          {id => <SideChatCard chatId={id} variant="inline" />}
+          {id => <SideChatCard chatId={id} variant="inline" anchorMoved={isMoved({ kind: 'sideChat', id })} />}
         </For>
         <Show when={cards().some(card => card.kind === 'newComment') && comments?.newComment?.()} keyed>
           {comment => (
@@ -121,6 +126,7 @@ export function createCardSlots<Annotation extends LineAnnotation | DiffLineAnno
                 <InlineNewCommentCard
                   workerId={comments?.workerId()}
                   target={target()}
+                  anchorMoved={isMoved(NEW_COMMENT_CARD)}
                   comment={comment}
                   onSave={(body, attachments) => comments?.onSaveNewComment?.(body, attachments) ?? Promise.resolve(false)}
                 />
@@ -165,6 +171,7 @@ export function FileQuoteOverlay(props: FileQuoteOverlayProps): JSX.Element {
         comments={quoteDrafts}
         contentVersion={props.contentVersion}
         contentReady={props.contentReady}
+        isShown={comments?.isShown}
         pendingTarget={quoteTarget}
         onSavePending={comments?.onSaveNewComment}
         pendingDraft={comments?.newComment?.()}

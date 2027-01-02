@@ -354,7 +354,7 @@ describe('installDesktopTunnelBackend', () => {
   it('reports no busy work and full disk access', async () => {
     const { invoke } = install('w-local')
 
-    await expect(invoke('inspect_local_busy_work')).resolves.toEqual({ agents: [], terminals: [] })
+    await expect(invoke('inspect_local_busy_work')).resolves.toEqual({ agents: [], terminals: [], sideChats: [] })
     await expect(invoke('check_full_disk_access')).resolves.toBe(true)
   })
 

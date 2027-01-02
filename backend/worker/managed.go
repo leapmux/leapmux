@@ -123,7 +123,7 @@ func (m *ManagedInstance) SetRefuseWorkerCalls(refuse bool) {
 	}
 }
 
-// InspectBusyWork returns active agent and terminal work on this Worker.
+// InspectBusyWork returns active agent, terminal, and side chat work on this Worker.
 func (m *ManagedInstance) InspectBusyWork(ctx context.Context) busywork.Snapshot {
 	if m == nil {
 		return busywork.Snapshot{}

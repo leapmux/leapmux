@@ -3,7 +3,7 @@ title: "Poser une question dans une discussion parallèle"
 description: "Interrogez un agent de programmation en marge de sa conversation, voyez comment il a trouvé la réponse, choisissez le modèle et retrouvez la question."
 type: docs
 weight: 3
-source_blob: 132a2102659fe54b62fe9965b04a3064af097272
+source_blob: f87835fed1107ab10fd624a81ba7040219ba05c3
 ---
 
 Une discussion parallèle répond à une question sans modifier la conversation. L’agent poursuit son tour, et votre question et la réponse restent en dehors de l’historique de sa discussion et de sa file d’attente des messages.
@@ -28,7 +28,11 @@ Sous chaque réponse, vous trouvez ces boutons :
 
 Pendant que la discussion parallèle travaille, la carte montre ce qu’elle est en train de faire, par exemple le fichier qu’elle lit. Un bouton au-dessus de la réponse indique le nombre d’étapes, par exemple **3 steps**. Cliquez dessus pour voir les réflexions, les remarques et chaque fichier que la discussion parallèle a lu. S’il y a un très grand nombre d’étapes, le Worker cesse de les enregistrer, et la carte vous l’indique. Ces étapes restent dans la discussion parallèle aussi longtemps que la réponse. Les boutons sous la réponse n’utilisent que la réponse.
 
-Un clic en dehors de la carte ne la ferme pas. Recharger la page ferme toutes les cartes, et un nouveau `/btw` remplace la carte au-dessus du composer. Vous retrouvez ces discussions parallèles dans l’onglet **Side Chats**. Pour déplacer une carte flottante, faites glisser son titre ; pour la redimensionner, faites glisser un bord ou un coin. Tournez la molette de la souris sur le titre pour rendre la carte transparente, jusqu’à une opacité minimale de 20 %. La réponse continue même si vous fermez la carte, changez d’onglet ou rechargez la page. La réponse s’arrête lorsque LeapMux s’arrête sur la machine de l’agent. Cliquez sur **Retry** pour poser de nouveau la question.
+Un clic en dehors de la carte ne la ferme pas. Recharger la page ferme toutes les cartes, et un nouveau `/btw` remplace la carte au-dessus du composer. Vous retrouvez ces discussions parallèles dans l’onglet **Side Chats**. Pour y ouvrir la discussion parallèle d’une carte, cliquez sur **Open in Side Chats** dans le titre de la carte. Une carte flottante se ferme alors, et l’onglet conserve le texte que vous n’avez pas envoyé.
+
+Pour déplacer une carte flottante, faites glisser son titre ; pour la redimensionner, faites glisser un bord ou un coin. Tournez la molette de la souris sur le titre pour rendre la carte transparente, jusqu’à une opacité minimale de 20 %.
+
+La réponse continue même si vous fermez la carte, changez d’onglet ou rechargez la page. La réponse s’arrête lorsque LeapMux s’arrête sur la machine de l’agent ou lorsque LeapMux supprime le dossier de l’agent, par exemple son worktree. Cliquez sur **Retry** pour poser de nouveau la question. LeapMux Desktop [demande confirmation avant de se fermer](/docs/machines/keep-agents-running/#the-window-the-app-and-the-computer) lorsqu’une discussion parallèle est encore en train de répondre.
 
 ## Retrouver une discussion parallèle {#find-a-side-chat-again}
 
@@ -36,7 +40,7 @@ Dans la barre d’onglets, cliquez sur la flèche à côté des boutons de nouve
 
 {{< screenshot src="side-chats-tab" alt="L’onglet Side Chats. À gauche, la liste affiche une question avec son fichier et ses lignes. À droite figurent la conversation, le bouton Show in File et le champ pour une question complémentaire." >}}
 
-Le Worker conserve une discussion parallèle pendant 30 jours après sa dernière question, puis la supprime. Une carte ouverte dans un fichier s’affiche dans chaque vue qui contient la version de ses lignes, comme un diff et le fichier sur le disque. Dans une vue sans cette version, la barre sous le fichier affiche **1 side chat in another version**. Cliquez sur **Show** dans cette barre pour accéder à la carte.
+Le Worker conserve une discussion parallèle pendant 30 jours après sa dernière question, puis la supprime. Une carte ouverte dans un fichier s’affiche dans chaque vue qui contient la version de ses lignes, comme un diff et le fichier sur le disque. Dans une vue sans cette version, la barre sous le fichier affiche **1 side chat in another version**. Cliquez sur **Show** dans cette barre pour accéder à la carte. Lorsque les lignes d’une carte ne contiennent plus le texte que vous avez sélectionné, par exemple après une modification par l’agent, la carte reste à la même ligne et affiche **Anchor moved**.
 
 ## Qui répond {#who-answers}
 

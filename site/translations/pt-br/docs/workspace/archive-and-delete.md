@@ -3,7 +3,7 @@ title: "Arquivar ou excluir um workspace"
 description: "Arquive um workspace para manter os históricos das conversas ou exclua-o. Veja o que fica no disco, o que acontece com a memória e como trazê-lo de volta."
 type: docs
 weight: 7
-source_blob: fc721d0103d23db3701dba6782f382be915b7fe3
+source_blob: 049b2ed21e8db546a38b0854c3cdff8d70a651c0
 ---
 
 Quando o trabalho de um workspace estiver concluído, arquive-o ou exclua-o. Esta página compara o arquivamento com a exclusão e mostra o que é mantido em cada caso.
@@ -46,7 +46,7 @@ O menu **`⋯`** ao lado de **Archived** tem mais dois comandos. **Unarchive All
 A caixa de diálogo de exclusão pergunta sobre duas coisas, quando o workspace as tem:
 
 - **As entradas dele na memória compartilhada.** Mova-as para um repositório do workspace ou exclua-as. As entradas excluídas permanecem em **Deleted**, na memória, por {{< duration account-store-retention >}}. As instruções do workspace deixam de existir junto com ele.
-- **A [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project) dele.** Uma caixa de seleção exclui também a pasta. Essa opção exclui todos os arquivos da pasta, e não é possível desfazer a exclusão. A caixa de seleção não aparece enquanto a máquina está offline.
+- **A [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project) dele.** Uma caixa de seleção exclui também a pasta. Essa opção exclui todos os arquivos da pasta, e não é possível desfazer a exclusão. A exclusão também encerra todos os [chats paralelos](/docs/agents/side-chats/) que ainda estão respondendo na pasta. A caixa de seleção não aparece enquanto a máquina está offline.
 
 Um workspace excluído deixa as worktrees dele no disco. Para removê-las, consulte [Limpar worktrees antigas](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees).
 

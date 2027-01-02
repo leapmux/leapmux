@@ -6652,7 +6652,7 @@ mod tests {
                         active_background_tasks: vec!["Run tests".to_string()],
                         active_child_agents: vec![],
                     }],
-                    terminals: vec![],
+                    ..Default::default()
                 },
             )),
         }));
@@ -6696,6 +6696,10 @@ mod tests {
                 }],
                 total_count: 2,
             }],
+            side_chats: vec![quit_guard::BusySideChatWork {
+                chat_id: "chat-1".to_string(),
+                title: "Why does the retry wait twice?".to_string(),
+            }],
         };
 
         let busy_json = serde_json::to_value(&busy).expect("serialize LocalBusyWork");
@@ -6713,6 +6717,10 @@ mod tests {
                     "title": "Dev server",
                     "processes": [{ "pid": 51234, "name": "node" }],
                     "totalCount": 2,
+                }],
+                "sideChats": [{
+                    "chatId": "chat-1",
+                    "title": "Why does the retry wait twice?",
                 }],
             })
         );
@@ -6753,7 +6761,7 @@ mod tests {
                 active_background_tasks: vec![],
                 active_child_agents: vec![],
             }],
-            terminals: vec![],
+            ..Default::default()
         }
     }
 

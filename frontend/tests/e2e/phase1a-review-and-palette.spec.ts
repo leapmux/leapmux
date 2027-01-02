@@ -97,6 +97,28 @@ test('reviews the commits of an agent against a base branch, and sends two comme
   await expectBelowLine(2)
   await expect(page.locator('[data-testid="review-hidden-comments"]:visible')).toHaveCount(0)
 
+  // Somebody adds a line above the commented ones. Each card stays at its line, and says that the text is not there.
+  const login = join(repo, 'src/login.ts')
+  const commented = readFileSync(login, 'utf8')
+  const movedBadges = drafts.getByTestId('anchor-moved')
+  await expect(movedBadges).toHaveCount(0)
+  writeFileSync(login, `// The state of a login.\n${commented}`)
+  await expect(movedBadges).toHaveText(['Anchor moved', 'Anchor moved'])
+  await expectBelowLine(2)
+  await movedBadges.first().hover()
+  await expect(page.getByRole('tooltip')).toHaveText('These lines no longer hold the text that you commented on.')
+  await page.getByTestId('titlebar-drafts-pill').click()
+  const draftsDrawer = page.getByTestId('draft-comments-drawer')
+  await expect(draftsDrawer.getByTestId('draft-drawer-anchor-moved')).toHaveCount(2)
+  await draftsDrawer.getByTestId('draft-drawer-close').click()
+  await expect(draftsDrawer).toHaveCount(0)
+  await modes.getByTestId('diff-mode-unified').click()
+  await expect(movedBadges).toHaveCount(2)
+  await modes.getByRole('button', { name: 'Working', exact: true }).click()
+  writeFileSync(login, commented)
+  await expect(movedBadges).toHaveCount(0)
+  await expect(drafts).toHaveCount(2)
+
   // The editor of a new comment shows in the same views as the comment will, and keeps its text.
   await selectLines(page, 1, 1)
   await page.getByTestId('comment-selection-button').click()
@@ -191,8 +213,11 @@ test('shows the review of another device and of the command line at once, and de
     await commentOnLines(other, 1, 2, question)
     await expect(drafts(page)).toHaveText([/Why do we need both values/])
     await review('comment', 'create', 'src/login.ts:2', 'Name this constant.')
-    for (const client of [page, other])
+    for (const client of [page, other]) {
       await expect(drafts(client)).toHaveCount(2)
+      // The command line and the other device quote the lines that this device shows.
+      await expect(drafts(client).getByTestId('anchor-moved')).toHaveCount(0)
+    }
 
     // Both users click at the same moment. The agent gets one message.
     await modelScript.queue({ text: 'I answer both comments.' })

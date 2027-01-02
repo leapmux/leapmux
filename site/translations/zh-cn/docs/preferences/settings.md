@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
+source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -225,7 +225,7 @@ Worker 是在机器上运行智能体和终端的程序。在 Distributed 模式
 
 开关旁边的状态会显示 Worker 是否已连接。连接后，这台电脑会显示在侧边栏的 **Workers** 分区中。
 
-当您关闭该开关、退出登录、切换模式或退出 LeapMux Desktop 时，本地 Worker 会停止。如果有智能体或终端仍在工作，LeapMux 会先询问您。Worker 菜单中的 **Stop Worker…** 也会关闭该开关。
+当您关闭该开关、退出登录、切换模式或退出 LeapMux Desktop 时，本地 Worker 会停止。如果有智能体或终端仍在工作，或有[侧边聊天](/docs/agents/side-chats/)仍在回答，LeapMux 会先询问您。Worker 菜单中的 **Stop Worker…** 也会关闭该开关。
 
 本地 Worker 运行时，您其他机器上的智能体和终端也可以使用这台电脑。它们可以读取您在这台电脑上的文件、打开终端和启动智能体。如需拒绝它们，请关闭 **Let agents on your other machines use this computer**。更改会立即生效，这台电脑上的智能体会继续运行。在开启本地 Worker 之前，也可以更改此设置。[拒绝您的其他 Worker 发来的命令](/docs/self-hosting/managing-workers/#refuse-your-other-workers)列出了此设置不会阻止的情况。
 

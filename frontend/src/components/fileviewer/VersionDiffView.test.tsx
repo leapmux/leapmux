@@ -397,6 +397,87 @@ describe('VersionDiffView', () => {
     expect(clearOverlayAnchors).toHaveBeenCalledOnce()
   })
 
+  describe('a comment on lines whose text changed', () => {
+    const on = (side: ReviewCommentSide, quotedHunk: string, lines: { old?: [number, number], new?: [number, number] }) => create(ReviewDraftCommentSchema, {
+      id: 'c-1',
+      workspaceId: 'ws-1',
+      body: 'A note',
+      quotedHunk,
+      anchor: { target: { case: 'fileDiff', value: {
+        filePath: 'a.ts',
+        workingDir: '/repo',
+        diffBase: 'head-vs-working',
+        side,
+        ...(lines.old ? { oldStartLine: lines.old[0], oldEndLine: lines.old[1] } : {}),
+        ...(lines.new ? { newStartLine: lines.new[0], newEndLine: lines.new[1] } : {}),
+      } } },
+    })
+    // Line 1 and line 3 are equal. Line 2 is `old` on the left and `new` on the right.
+    const shownLines = (first: string, old: string, added: string): ShownVersionDiff => ({
+      diff: computedPatchDiff({ kind: 'hunks', hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [` ${first}`, `-${old}`, `+${added}`, ' end'] }] }),
+      originalFile: `${first}\n${old}\nend\n`,
+      stopsAtCut: false,
+    })
+    function mount(comment: ReviewDraftComment, initial: ShownVersionDiff) {
+      const reportOverlayAnchors = vi.fn()
+      const reportCards = vi.fn()
+      const [shown, setShown] = createSignal(initial)
+      vi.stubGlobal('Worker', undefined)
+      const { container } = render(() => (
+        <DraftCommentsContext.Provider value={fakeDraftCommentsStore({ reportOverlayAnchors })}>
+          <FileViewerCommentsContext.Provider value={{ ...fileViewerComments('head-vs-working', { comments: () => [comment] }), reportCards }}>
+            <VersionDiffView shown={shown()} view="unified" filePath="a.ts" readLimit={1024} readiness={createRenderReadinessScope()} />
+          </FileViewerCommentsContext.Provider>
+        </DraftCommentsContext.Provider>
+      ))
+      return {
+        setShown,
+        card: () => container.querySelector('[data-comment-id="c-1"]'),
+        badge: () => container.querySelector('[data-testid="anchor-moved"]'),
+        place: () => reportCards.mock.lastCall![1].get('comment:c-1') as string | undefined,
+        movedInDrafts: () => reportOverlayAnchors.mock.lastCall![1].get('c-1') as boolean | undefined,
+      }
+    }
+
+    it.each([
+      ['the left side', on(ReviewCommentSide.OLD, 'first\nold', { old: [1, 2] }), shownLines('first', 'other', 'new')],
+      ['the right side', on(ReviewCommentSide.NEW, 'new', { new: [2, 2] }), shownLines('first', 'old', 'other')],
+      ['the left side of a patch', on(ReviewCommentSide.BOTH, ' first\n-old\n+new', { old: [1, 2], new: [1, 2] }), shownLines('first', 'other', 'new')],
+      ['the right side of a patch', on(ReviewCommentSide.BOTH, ' first\n-old\n+new', { old: [1, 2], new: [1, 2] }), shownLines('first', 'old', 'other')],
+    ])('keeps the card with a badge after a change of %s', (_name, comment, changed) => {
+      const view = mount(comment, shownLines('first', 'old', 'new'))
+      expect(view.card()).toBeInTheDocument()
+      expect(view.badge()).toBeNull()
+      expect(view.movedInDrafts()).toBe(false)
+      view.setShown(changed)
+      expect(view.place()).toBe('moved')
+      expect(view.movedInDrafts()).toBe(true)
+      expect(view.card()).toContainElement(view.badge() as HTMLElement)
+      view.setShown(shownLines('first', 'old', 'new'))
+      expect(view.badge()).toBeNull()
+    })
+
+    it('leaves the card alone when only the other side changes', () => {
+      const left = mount(on(ReviewCommentSide.OLD, 'old', { old: [2, 2] }), shownLines('first', 'old', 'new'))
+      left.setShown(shownLines('first', 'old', 'other'))
+      expect(left.place()).toBe('placed')
+    })
+
+    it('shows a badge when the left version of a patch lost its lines, unless the read of it is cut', () => {
+      // The right version still has line 2, where the card stands. The left one has three lines.
+      const view = mount(on(ReviewCommentSide.BOTH, '-gone\n+new', { old: [40, 40], new: [2, 2] }), shownLines('first', 'old', 'new'))
+      expect(view.place()).toBe('moved')
+      view.setShown({ ...shownLines('first', 'old', 'new'), stopsAtCut: true })
+      expect(view.place()).toBe('placed')
+    })
+
+    it('shows no badge for the last line of a cut read, which can lack its end', () => {
+      const cut = { ...shownLines('first', 'old', 'new'), stopsAtCut: true }
+      expect(mount(on(ReviewCommentSide.NEW, 'end of the line', { new: [3, 3] }), cut).place()).toBe('placed')
+      expect(mount(on(ReviewCommentSide.NEW, 'newer', { new: [2, 2] }), cut).place()).toBe('moved')
+    })
+  })
+
   describe.each(['unified', 'split'] as const)('the draft comments in the %s view', (view) => {
     const range = (side: ReviewCommentSide, line: number) => side === ReviewCommentSide.OLD
       ? { side, oldStartLine: line, oldEndLine: line }
@@ -472,6 +553,7 @@ describe('VersionDiffView', () => {
       target: { case: 'fileDiff', value: { filePath: 'example.ts', workingDir: '/repo', diffBase: 'head-vs-working', side: ReviewCommentSide.NEW, newStartLine: line, newEndLine: line } },
     })
     const comment = (id: string) => create(ReviewDraftCommentSchema, { id, workspaceId: 'ws-1', body: id, anchor: diffAnchor(99) })
+    const sideChat = (id: string, line: number): FileSideChat => ({ id, excerpt: '', baseRef: '', anchor: diffAnchor(line) })
     const originalFile = `${Array.from({ length: 100 }, (_, index) => `line ${index + 1}`).join('\n')}\n`
     const shownAt = (line: number): ShownVersionDiff => ({
       diff: computedPatchDiff({
@@ -501,7 +583,7 @@ describe('VersionDiffView', () => {
 
     it.each([
       ['no side chat', []],
-      ['a side chat in a gap', [{ id: 'chat', baseRef: '', anchor: diffAnchor(20) }]],
+      ['a side chat in a gap', [sideChat('chat', 20)]],
     ])('keeps the rows when a comment or a side chat arrives, with %s', (_name, chats) => {
       const { row, setDrafts, setSideChats } = mountPlain()
       setSideChats(chats)
@@ -510,9 +592,9 @@ describe('VersionDiffView', () => {
       setDrafts(drafts => [...drafts, comment('c-2')])
       expect(row(99)).toBe(first)
       // This chat is about a line that shows already, with the same line twice.
-      setSideChats([...chats, { id: 'chat-2', baseRef: '', anchor: diffAnchor(99) }])
+      setSideChats([...chats, sideChat('chat-2', 99)])
       const second = row(99)
-      setSideChats([...chats, { id: 'chat-2', baseRef: '', anchor: diffAnchor(99) }])
+      setSideChats([...chats, sideChat('chat-2', 99)])
       expect(row(99)).toBe(second)
       expect(row(99)).toBeInTheDocument()
     })
@@ -529,7 +611,7 @@ describe('VersionDiffView', () => {
     it('shows the line of a side chat also after the diff changes', () => {
       const { row, setSideChats, setShown } = mountPlain()
       expect(row(20)).toBeNull()
-      setSideChats([{ id: 'chat', baseRef: '', anchor: diffAnchor(20) }])
+      setSideChats([sideChat('chat', 20)])
       expect(row(20)).toBeInTheDocument()
       setShown(shownAt(50))
       expect(row(50)).toBeInTheDocument()

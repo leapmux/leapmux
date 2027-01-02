@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/markdownfence"
 )
 
 // exportVersion is the form of the file. ParseExport refuses a higher one.
@@ -180,15 +181,9 @@ func commentLine(comment exportComment) string {
 	return "<!-- " + text + " -->\n"
 }
 
-var backtickRow = regexp.MustCompile("`+")
-
 // textBlock writes a text that nothing inside it can end.
 func textBlock(text string) string {
-	longest := 2
-	for _, row := range backtickRow.FindAllString(text, -1) {
-		longest = max(longest, len(row))
-	}
-	fence := strings.Repeat("`", longest+1)
+	fence := markdownfence.For(text)
 	return fence + "text\n" + text + "\n" + fence + "\n"
 }
 
@@ -335,6 +330,8 @@ func (item *ExportItem) decode(comment exportComment) bool {
 	*item = ExportItem{Heading: item.Heading}
 	return false
 }
+
+var backtickRow = regexp.MustCompile("`+")
 
 // readBlock reads the text of a block that starts at a line. Without an end, the next line is
 // the one after the start, so the items after a damaged one stay usable.

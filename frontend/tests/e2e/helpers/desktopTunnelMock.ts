@@ -198,7 +198,7 @@ export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions
         }
         return Promise.resolve({ resetEpoch: localWorkerEpoch })
       case 'inspect_local_busy_work':
-        return Promise.resolve({ agents: [], terminals: [] })
+        return Promise.resolve({ agents: [], terminals: [], sideChats: [] })
       case 'check_full_disk_access':
         return Promise.resolve(true)
       case 'get_runtime_state':

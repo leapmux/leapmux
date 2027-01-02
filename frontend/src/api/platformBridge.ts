@@ -480,9 +480,24 @@ export interface BusyTerminalWork {
   totalCount: number
 }
 
+/** A side chat that still answers. Its title is the first question of the chat. */
+export interface BusySideChatWork {
+  chatId: string
+  title: string
+}
+
 export interface LocalBusyWork {
   agents: BusyAgentWork[]
   terminals: BusyTerminalWork[]
+  sideChats: BusySideChatWork[]
+}
+
+function noBusyWork(): LocalBusyWork {
+  return { agents: [], terminals: [], sideChats: [] }
+}
+
+export function isLocalBusyWorkEmpty(busy: LocalBusyWork): boolean {
+  return busy.agents.length === 0 && busy.terminals.length === 0 && busy.sideChats.length === 0
 }
 
 export interface QuitConfirmEvent {
@@ -528,7 +543,7 @@ function normalizeStringArray(value: unknown): string[] {
 function normalizeLocalBusyWork(raw: unknown): LocalBusyWork {
   const record = asRecord(raw)
   if (!record)
-    return { agents: [], terminals: [] }
+    return noBusyWork()
   const agents: BusyAgentWork[] = Array.isArray(record.agents)
     ? record.agents.flatMap((entry) => {
         const agent = asRecord(entry)
@@ -573,7 +588,20 @@ function normalizeLocalBusyWork(raw: unknown): LocalBusyWork {
         ]
       })
     : []
-  return { agents, terminals }
+  const sideChats: BusySideChatWork[] = Array.isArray(record.sideChats)
+    ? record.sideChats.flatMap((entry) => {
+        const chat = asRecord(entry)
+        if (!chat)
+          return []
+        return [
+          {
+            chatId: asString(chat.chatId),
+            title: asString(chat.title),
+          },
+        ]
+      })
+    : []
+  return { agents, terminals, sideChats }
 }
 
 /**
@@ -591,10 +619,10 @@ export function parseQuitConfirmEvent(raw: unknown): QuitConfirmEvent | null {
   const rawBusy = asRecord(record.busyWork)
   if (!rawBusy)
     return null
-  if (!Array.isArray(rawBusy.agents) || !Array.isArray(rawBusy.terminals))
+  if (!Array.isArray(rawBusy.agents) || !Array.isArray(rawBusy.terminals) || !Array.isArray(rawBusy.sideChats))
     return null
   const busyWork = normalizeLocalBusyWork(rawBusy)
-  if (busyWork.agents.length === 0 && busyWork.terminals.length === 0)
+  if (isLocalBusyWorkEmpty(busyWork))
     return null
   return {
     promptId,
@@ -2557,14 +2585,14 @@ export const platformBridge = {
   },
   async inspectLocalBusyWork(): Promise<LocalBusyWork> {
     if (!isTauriApp())
-      return { agents: [], terminals: [] }
+      return noBusyWork()
     try {
       const raw = await tauriInvoke<unknown>('inspect_local_busy_work')
       return normalizeLocalBusyWork(raw)
     }
     catch (err) {
       log.warn('inspect_local_busy_work failed', err)
-      return { agents: [], terminals: [] }
+      return noBusyWork()
     }
   },
   async listExternalApps(refresh = false): Promise<ExternalApp[]> {

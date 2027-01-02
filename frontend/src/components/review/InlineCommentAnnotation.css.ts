@@ -56,6 +56,8 @@ export const cardHeader = style({
 
 export const headerMeta = style({
   display: 'flex',
+  // One half of a split diff has no room for two badges beside the buttons.
+  flexWrap: 'wrap',
   alignItems: 'center',
   gap: 'var(--space-2)',
   minWidth: 0,
@@ -69,7 +71,8 @@ export const collapsedPreview = style({
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
   minWidth: 0,
-  flex: '1 1 auto',
+  // The text takes the rest of the line. With its own width, it would wrap to a second one.
+  flex: '1 1 0',
 })
 
 export const cardActions = style({

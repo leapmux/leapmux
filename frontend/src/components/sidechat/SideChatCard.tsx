@@ -30,7 +30,7 @@ import { showInfoToast } from '~/components/common/Toast'
 import { focusWithoutTooltip, Tooltip } from '~/components/common/Tooltip'
 import { DraftCommentEditor } from '~/components/review/DraftCommentEditor'
 import { discardBar } from '~/components/review/DraftCommentEditor.css'
-import { formatAnchorRangeLabel } from '~/components/review/InlineCommentAnnotation'
+import { AnchorMovedBadge, formatAnchorRangeLabel } from '~/components/review/InlineCommentAnnotation'
 import { TargetAgentPicker } from '~/components/review/TargetAgentPicker'
 import { NO_SIDE_CHAT_AGENT } from '~/components/shell/sideChatTarget'
 import { SIDE_CHAT_EXCERPT_MAX_BYTES } from '~/generated/contracts/side-chat'
@@ -536,7 +536,9 @@ export const SideChatView: Component<{
 export const SideChatCard: Component<{
   chatId: string
   variant: Exclude<SideChatVariant, 'tab'>
-  /** Takes the card away after the tab opened. Absent for a card that covers nothing of the tab. */
+  /** Whether the lines above an inline card no longer hold the text that the chat is about. */
+  anchorMoved?: boolean | undefined
+  /** Takes the card away after the tab opened. Absent for a card inside another tab, which covers nothing of the new one. */
   onOpenedInTab?: (() => void) | undefined
 }> = (props) => {
   const host = useContext(SideChatHostContext)
@@ -634,6 +636,7 @@ export const SideChatCard: Component<{
             Side Chat
           </strong>
           <span class="badge compact" data-variant="secondary">Read-only</span>
+          <Show when={props.anchorMoved}><AnchorMovedBadge /></Show>
           <Show when={collapsed()}>
             <ClippedText class={css.collapsedQuestion} text={firstQuestion()} />
           </Show>

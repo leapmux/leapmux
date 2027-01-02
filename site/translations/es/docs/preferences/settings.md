@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
+source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -225,7 +225,7 @@ Un Worker es el programa que ejecuta sus agentes y terminales en una máquina. E
 
 El estado situado junto al interruptor muestra cuándo está conectado el Worker. En ese momento, este equipo aparece en la sección **Workers** de la barra lateral.
 
-El Worker local se detiene cuando usted desactiva el interruptor, cierra la sesión de LeapMux, cambia de modo o sale de LeapMux Desktop. Cuando un agente o una terminal siguen trabajando, LeapMux pregunta antes. **Stop Worker…**, en el menú del Worker, también desactiva el interruptor.
+El Worker local se detiene cuando usted desactiva el interruptor, cierra la sesión de LeapMux, cambia de modo o sale de LeapMux Desktop. Cuando un agente o una terminal siguen trabajando, o cuando un [chat paralelo](/docs/agents/side-chats/) todavía está respondiendo, LeapMux pregunta antes. **Stop Worker…**, en el menú del Worker, también desactiva el interruptor.
 
 Mientras el Worker local está en ejecución, los agentes y las terminales de sus otras máquinas también pueden usar este equipo. Pueden leer los archivos que usted tiene en él, abrir terminales e iniciar agentes. Para rechazar este acceso, desactive **Let agents on your other machines use this computer**. El cambio se aplica de inmediato, y los agentes de este equipo siguen en ejecución. También puede cambiar este ajuste antes de activar el Worker local. La sección [Rechazar el acceso desde sus otros Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) enumera lo que el ajuste no impide.
 

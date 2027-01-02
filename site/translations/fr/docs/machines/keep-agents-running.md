@@ -3,7 +3,7 @@ title: "Ce qui s’arrête et ce qui continue"
 description: "Fenêtre, application ou session fermée, mise en veille : ce que deviennent agents, terminaux et messages en attente, et deux façons de garder les agents actifs."
 type: docs
 weight: 1
-source_blob: 06934f18ea752f5dca1adeeff76ef5332721fefa
+source_blob: e28a53127dcf0e34725f9bca6a86081b072c9f51
 ---
 
 Cette page indique quelles actions arrêtent vos agents et vos terminaux, ce que vous retrouvez ensuite et comment les garder actifs.
@@ -26,7 +26,7 @@ Ce tableau concerne les agents et les terminaux de l’ordinateur que vous avez 
 | Vous redémarrez l’ordinateur | S’arrêtent | Laissez le service ou l’application démarrer automatiquement |
 | Vous mettez à jour LeapMux | S’arrêtent, car LeapMux redémarre | Effectuez la mise à jour lorsqu’aucun agent ne travaille |
 
-LeapMux Desktop demande confirmation avant de se fermer lorsqu’un agent travaille ou qu’une commande s’exécute. La boîte de dialogue répertorie les onglets dont le travail est en cours, et **Quit Anyway** met fin à ce travail.
+LeapMux Desktop demande confirmation avant de se fermer lorsqu’un agent travaille, qu’une commande s’exécute ou qu’une [discussion parallèle](/docs/agents/side-chats/) est encore en train de répondre. La boîte de dialogue répertorie les onglets dont le travail est en cours et les discussions parallèles, et **Quit Anyway** met fin à ce travail et aux réponses.
 
 Les agents d’[une autre machine](#agents-on-another-machine) ne s’arrêtent pas lorsque, sur cet ordinateur, vous quittez LeapMux, fermez la session ou redémarrez.
 
@@ -126,6 +126,7 @@ L’ordinateur peut tout de même se mettre en veille dans ces cas :
 - Vous rabattez l’écran, ou vous mettez vous-même l’ordinateur en veille.
 - Un agent attend votre réponse. Pendant qu’un sous-agent attend, l’ordinateur peut aussi se mettre en veille entre les messages des autres sous-agents.
 - Un message planifié ou une nouvelle tentative automatique attend le moment prévu.
+- La seule activité en cours est une [discussion parallèle](/docs/agents/side-chats/) qui répond à une question.
 - Une commande dans un terminal n’écrit rien pendant une minute.
 - L’ordinateur fonctionne sous Linux sans systemd, ou avec le bureau GNOME. GNOME décide lui-même de la mise en veille.
 - Un ordinateur portable Windows fonctionne sur batterie. De nombreux ordinateurs portables se mettent alors en veille peu après le délai défini dans les paramètres d’alimentation, même si un agent travaille.

@@ -1,8 +1,9 @@
-import type { FileView, ShownFileView } from './anchorPlacement'
+import type { AnchorPlacement, FileView, ShownFileView } from './anchorPlacement'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { ReviewCommentAnchorSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
-import { anchorPlacement, fileModesOf, needsMergeBase, plainViewOf, writtenView } from './anchorPlacement'
+import { anchorPlacement, fileModesOf, holdsQuote, needsMergeBase, plainViewOf, writtenView } from './anchorPlacement'
+import { cutToUtf8Bytes } from './quoteUtils'
 
 const VIEWS = [
   'working',
@@ -111,6 +112,102 @@ describe('anchorPlacement', () => {
   it('gives the line 0 to a damaged anchor', () => {
     const damaged = create(ReviewCommentAnchorSchema, { target: { case: 'fileLines', value: { diffBase: 'head' } } })
     expect(anchorPlacement(damaged, undefined, shown('head'))?.lineNumber).toBe(0)
+  })
+})
+
+describe('holdsQuote', () => {
+  /** A card on lines of the right side, from `start` on. */
+  const onRight = (start: number, end: number): AnchorPlacement => ({ side: 'additions', lineNumber: end, ranges: [{ side: 'additions', start, end }] })
+  /** A card on lines of both sides. */
+  const onBoth = (old: [number, number], added: [number, number]): AnchorPlacement => ({
+    side: 'additions',
+    lineNumber: added[1],
+    ranges: [{ side: 'deletions', start: old[0], end: old[1] }, { side: 'additions', start: added[0], end: added[1] }],
+  })
+  const textOf = (right: string, left = '', isCut = false) => {
+    const lines = { additions: right.split('\n'), deletions: left.split('\n') }
+    return { lineAt: (side: 'additions' | 'deletions', line: number) => lines[side][line - 1], isCut }
+  }
+  const FILE = 'package retry\n\nfunc delay() {\n\treturn base\n}'
+
+  it.each([
+    ['the whole line', 'func delay() {', onRight(3, 3)],
+    ['a part of a line', 'delay()', onRight(3, 3)],
+    ['parts of two lines', '() {\n\treturn', onRight(3, 4)],
+    ['fewer lines than the range', '\treturn base', onRight(3, 5)],
+    ['no text', '', onRight(3, 3)],
+    ['only white space', ' \n\t', onRight(3, 3)],
+    ['two parts of a line around a gap', 'func…() {', onRight(3, 3)],
+    ['two parts of two lines around a gap', 'func…\n…base', onRight(3, 4)],
+    ['a line end at the end', '\treturn base\n', onRight(4, 4)],
+    ['other line ends', 'func delay() {\r\n\treturn base\r\n', onRight(3, 4)],
+    ['trailing white space', 'func delay() {  \n\treturn base\t', onRight(3, 4)],
+    // The app decodes the file without the mark, and the command line quotes it.
+    ['a byte order mark', '\uFEFFpackage retry', onRight(1, 1)],
+    ['the line 0 of a damaged anchor', 'package retry', onRight(0, 1)],
+  ])('is true for %s', (_name, quote, placement) => {
+    expect(holdsQuote(quote, placement, textOf(FILE))).toBe(true)
+  })
+
+  it.each([
+    ['another line', 'func delay() {', onRight(4, 4)],
+    ['a change inside the lines', 'func delay() {\n\treturn\n}', onRight(3, 5)],
+    ['a line that came in between', 'func delay() {\n}', onRight(3, 5)],
+    ['two parts in the other order', '() {…func', onRight(3, 3)],
+    ['a part that the line has only once', '() {…() {', onRight(3, 3)],
+    ['lines after the end of the file', '}\n}', onRight(5, 6)],
+  ])('is false for %s', (_name, quote, placement) => {
+    expect(holdsQuote(quote, placement, textOf(FILE))).toBe(false)
+  })
+
+  it('ignores trailing white space and line ends in the file also', () => {
+    expect(holdsQuote('func delay() {\n\treturn base', onRight(1, 2), textOf('func delay() {\r\n\treturn base  \r'))).toBe(true)
+  })
+
+  it('accepts a gap that starts inside the trailing white space of a line', () => {
+    expect(holdsQuote('old …\nnext', onRight(1, 2), textOf('old  \nnext'))).toBe(true)
+  })
+
+  it('accepts the other number of replacement characters that the command line writes', () => {
+    expect(holdsQuote('caf\uFFFD!', onRight(1, 1), textOf('caf\uFFFD\uFFFD\uFFFD!'))).toBe(true)
+  })
+
+  it('cannot tell for a line that the view does not have, when the version can have it', () => {
+    expect(holdsQuote('other', onRight(5, 6), textOf(FILE, '', true))).toBe(true)
+    // Each line is there, so the view can tell.
+    expect(holdsQuote('other', onRight(4, 5), textOf(FILE, '', true))).toBe(false)
+  })
+
+  describe('with a patch over both sides', () => {
+    const LEFT = 'a\nold\n\nend'
+    const RIGHT = 'a\nnew\n\nend'
+    const PATCH = ' a\n-old\n+new\n \n end'
+    const placement = onBoth([1, 4], [1, 4])
+
+    it('compares each side with its own lines', () => {
+      expect(holdsQuote(PATCH, placement, textOf(RIGHT, LEFT))).toBe(true)
+      expect(holdsQuote(PATCH, placement, textOf(RIGHT, RIGHT))).toBe(false)
+      expect(holdsQuote(PATCH, placement, textOf(LEFT, LEFT))).toBe(false)
+      expect(holdsQuote(PATCH, placement, textOf(LEFT, RIGHT))).toBe(false)
+    })
+
+    it('accepts an empty line that lost the space before it, and other line ends', () => {
+      const trimmed = PATCH.replace('\n \n', '\n\n')
+      for (const patch of [trimmed, PATCH.replaceAll('\n', '\r\n'), trimmed.replaceAll('\n', '\r\n')])
+        expect(holdsQuote(patch, placement, textOf(RIGHT, LEFT))).toBe(true)
+    })
+
+    it('ignores a side without text', () => {
+      expect(holdsQuote('+new', onBoth([40, 40], [2, 2]), textOf(RIGHT, LEFT))).toBe(true)
+      expect(holdsQuote('-old\n+new', onBoth([40, 40], [2, 2]), textOf(RIGHT, LEFT))).toBe(false)
+    })
+
+    it('needs only the stored part of a quote that the size limit cut, wherever the cut is', () => {
+      for (const [quote, where, text] of [[PATCH, placement, textOf(RIGHT, LEFT)], [FILE, onRight(1, 5), textOf(FILE)]] as const) {
+        for (let limit = 0; limit <= quote.length; limit++)
+          expect(holdsQuote(cutToUtf8Bytes(quote, limit).text, where, text), `cut at ${limit}`).toBe(true)
+      }
+    })
   })
 })
 

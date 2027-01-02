@@ -15,6 +15,7 @@ import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { showWarnToast } from '~/components/common/Toast'
+import { Tooltip } from '~/components/common/Tooltip'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { extractFileAnchor } from '~/lib/draftCommentFileAnchor'
 import { formatBytes } from '~/lib/formatBytes'
@@ -108,6 +109,15 @@ export function formatTargetRangeLabel(target: SelectionCommentTarget): string {
   if (kind === 'terminal')
     return `Terminal ${value.terminalTitle}, ${formatAnchorRangeLabel(target.anchor)}`
   return formatAnchorRangeLabel(target.anchor)
+}
+
+/** Says that the lines above a card changed. The user can focus it, because only its tooltip gives the reason. */
+export function AnchorMovedBadge(): JSX.Element {
+  return (
+    <Tooltip text="These lines no longer hold the text that you commented on.">
+      <span class="badge compact" data-variant="warning" tabIndex={0} data-testid="anchor-moved">Anchor moved</span>
+    </Tooltip>
+  )
 }
 
 export function InlineCommentAttachments(props: {
@@ -209,6 +219,8 @@ export interface InlineCommentCardProps {
   workerId: string
   comment: ReviewDraftComment
   highlighted?: boolean | undefined
+  /** Whether the lines above the card no longer hold the quote of the comment. */
+  anchorMoved?: boolean | undefined
   disabled?: boolean | undefined
   /** When rendered inside a floating popover, replaces the Collapse action with a single Close action. */
   onClose?: (() => void) | undefined
@@ -239,6 +251,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
           <span class="badge compact" data-variant="secondary" data-testid="inline-comment-range">
             {formatCommentRangeLabel(props.comment)}
           </span>
+          <Show when={props.anchorMoved}><AnchorMovedBadge /></Show>
           <Show when={collapsed()}>
             <span class={styles.collapsedPreview}>
               {props.comment.body.replace(/\s+/g, ' ').trim()}
@@ -340,6 +353,8 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
 export interface InlineNewCommentCardProps {
   workerId: string | undefined
   target: SelectionCommentTarget
+  /** Whether the lines above the editor no longer hold the quote of the target. */
+  anchorMoved?: boolean | undefined
   comment: UnsavedCommentForm
   onSave: (body: string, attachments: readonly FileAttachment[]) => Promise<unknown>
 }
@@ -352,6 +367,7 @@ export function InlineNewCommentCard(props: InlineNewCommentCardProps): JSX.Elem
           <span class="badge compact" data-variant="secondary" data-testid="inline-comment-composer-range">
             {formatTargetRangeLabel(props.target)}
           </span>
+          <Show when={props.anchorMoved}><AnchorMovedBadge /></Show>
         </div>
       </div>
       <DraftCommentEditor
@@ -369,6 +385,8 @@ export interface InlineCommentSlotGroupProps {
   workerId: string
   comments: readonly ReviewDraftComment[]
   highlightedCommentId?: string | undefined
+  /** Whether the lines above the card of a comment no longer hold its quote. */
+  isMoved?: ((commentId: string) => boolean) | undefined
   disabled?: boolean | undefined
   /** The cards below the comments. */
   children?: JSX.Element | undefined
@@ -384,6 +402,7 @@ export function InlineCommentSlotGroup(props: InlineCommentSlotGroupProps): JSX.
             workerId={props.workerId}
             comment={comment}
             highlighted={props.highlightedCommentId === comment.id}
+            anchorMoved={props.isMoved?.(comment.id)}
             disabled={props.disabled}
           />
         )}

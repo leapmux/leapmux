@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/reviewmessage"
+	"github.com/leapmux/leapmux/internal/util/markdownfence"
 	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -122,7 +123,7 @@ func (b *promptBuilder) section(title, content string, notes ...string) {
 	if content == "" {
 		return
 	}
-	fence := strings.Repeat("`", max(3, longestRun(content, '`')+1))
+	fence := markdownfence.For(content)
 	b.text("\n## " + title)
 	for _, note := range notes {
 		b.text(note)
@@ -130,19 +131,6 @@ func (b *promptBuilder) section(title, content string, notes ...string) {
 	b.text(fence)
 	b.text(content)
 	b.text(fence)
-}
-
-func longestRun(text string, char byte) int {
-	longest, run := 0, 0
-	for i := range len(text) {
-		if text[i] != char {
-			run = 0
-			continue
-		}
-		run++
-		longest = max(longest, run)
-	}
-	return longest
 }
 
 // sideChatFromWeb reports whether the source can hold the text of a web page. The origin of an artifact

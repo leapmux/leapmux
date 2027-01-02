@@ -2,7 +2,7 @@ import type { SelectionSource } from '~/components/common/selectionDestination'
 import type { SideChatsFixture, TestSideChatTurn } from '~/test-support/sideChats'
 import { clone, create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
-import { For } from 'solid-js'
+import { createSignal, For } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { PreferencesProvider } from '~/context/PreferencesContext'
@@ -87,7 +87,7 @@ describe('SideChatCard', () => {
     setFindFilesRpcForTests()
   })
 
-  function mount(ids: string[], variant: 'inline' | 'floating' | 'composer' = 'inline') {
+  function mount(ids: string[], variant: 'inline' | 'floating' | 'composer' = 'inline', over: { anchorMoved?: boolean } = {}) {
     return render(() => (
       <PreferencesProvider>
         <AvailableProvidersContext.Provider value={sideChatProviders(f.offered())}>
@@ -95,7 +95,7 @@ describe('SideChatCard', () => {
             <ContextSelectionComposer.Provider value={resolveDestination}>
               <SideChatHostContext.Provider value={host}>
                 <SideChatsContext.Provider value={f.store}>
-                  <For each={ids}>{id => <SideChatCard chatId={id} variant={variant} />}</For>
+                  <For each={ids}>{id => <SideChatCard chatId={id} variant={variant} anchorMoved={over.anchorMoved} />}</For>
                 </SideChatsContext.Provider>
               </SideChatHostContext.Provider>
             </ContextSelectionComposer.Provider>
@@ -134,6 +134,26 @@ describe('SideChatCard', () => {
     expect(screen.getByTestId('side-chat-ask')).toBeDisabled()
     expect(screen.getByTestId('side-chat-open-tab')).toBeDisabled()
     expect(screen.getByTestId('side-chat-cancel')).toBeInTheDocument()
+  })
+
+  it('says in its header that its lines changed, also while it is collapsed', () => {
+    const [moved, setMoved] = createSignal(false)
+    const id = openCard()
+    mount([id], 'inline', {
+      get anchorMoved() {
+        return moved()
+      },
+    })
+    expect(screen.queryByTestId('anchor-moved')).not.toBeInTheDocument()
+    setMoved(true)
+    const readOnly = screen.getByText('Read-only')
+    const badge = screen.getByTestId('anchor-moved')
+    expect(badge).toHaveTextContent('Anchor moved')
+    expect(readOnly.compareDocumentPosition(badge)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    f.store.collapse(id, true)
+    expect(screen.getByTestId('anchor-moved')).toBeInTheDocument()
+    setMoved(false)
+    expect(screen.queryByTestId('anchor-moved')).not.toBeInTheDocument()
   })
 
   it('uses a Markdown editor for the first question and for a follow-up in each place', async () => {

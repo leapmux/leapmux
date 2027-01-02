@@ -3,7 +3,7 @@ title: "Worktrees schließen und löschen"
 description: "Entscheiden Sie, was mit der Arbeit geschieht, wenn Sie den letzten Tab eines Git-Worktrees schließen, und löschen Sie Worktrees, ohne Commits zu verlieren."
 type: docs
 weight: 7
-source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
+source_blob: 81431f5cca5adf4ce63f7e7f82e0adbf4ec0aa90
 ---
 
 Diese Seite zeigt, was Sie verlieren können, wenn Sie einen [Worktree](/docs/workspace/worktrees-and-branches/) schließen oder löschen, und wie Sie die Worktrees finden und löschen, die Sie nicht mehr benötigen.
@@ -48,7 +48,7 @@ Das Löschen entfernt auch die Dateien, die Git ignoriert, zum Beispiel `.env`. 
 2. Lesen Sie, was der Dialog zeigt: die nicht committeten Änderungen, die Commits, die Sie verlieren können, und die Tabs, die geschlossen werden.
 3. Klicken Sie auf **Delete Worktree** und klicken Sie zur Bestätigung noch einmal darauf.
 
-LeapMux schließt die Tabs des Worktrees und löscht dann den Ordner und dessen Branch.
+LeapMux schließt die Tabs des Worktrees, stoppt jeden [Nebenchat](/docs/agents/side-chats/), der dort noch antwortet, und löscht dann den Ordner und dessen Branch.
 
 ### Wann Sie Arbeit verlieren können {#when-you-can-lose-work}
 
@@ -125,7 +125,7 @@ Der Dialog zeigt den Grund. In diesen Fällen hilft auch erzwungenes Löschen ni
 
 ### Der Worktree ist nach dem Löschen noch vorhanden {#the-worktree-is-still-there-after-the-deletion}
 
-LeapMux prüft den Worktree noch einmal, nachdem die Tabs geschlossen sind. Wenn ein Agent in der Zwischenzeit einen Commit erstellt oder eine Datei geändert hat, behält LeapMux den Worktree und zeigt den Grund. Folgen Sie den Schritten unter [Alte Worktrees aufräumen](#clean-up-old-worktrees).
+LeapMux prüft den Worktree noch einmal, nachdem die Tabs geschlossen sind. Wenn ein Agent in der Zwischenzeit einen Commit erstellt oder eine Datei geändert hat, behält LeapMux den Worktree und zeigt den Grund. LeapMux behält den Worktree auch, wenn ein Nebenchat im Ordner nicht innerhalb von 10 Sekunden stoppt. Folgen Sie den Schritten unter [Alte Worktrees aufräumen](#clean-up-old-worktrees).
 
 Wenn zu viele Genehmigungen ausstehen, kann der Worker eine neue Prüfung ablehnen. Schließen Sie eine laufende Prüfung ab oder lassen Sie sie ablaufen. Fordern Sie dann eine neue Prüfung an.
 

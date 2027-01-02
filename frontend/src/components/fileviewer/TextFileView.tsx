@@ -13,6 +13,7 @@ import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
+import { holdsQuote } from '~/lib/anchorPlacement'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
@@ -255,21 +256,26 @@ export function TextFileView(props: {
     props.onNavigationConsumed?.(target.nonce)
   })
 
-  /** The line numbers of this view, and whether the version has more lines. */
+  /** The lines of this view by their numbers, and whether the version has more lines. */
   const shownLines = createMemo(() => {
-    const { lines: displayedLines, limited } = limitTextLinesForDisplay(lines())
-    const numbers = new Set<number>()
-    for (const line of displayedLines) {
-      if (line.num !== null)
-        numbers.add(line.num)
+    const isTruncated = props.isTruncated === true
+    const allLines = lines()
+    const { lines: displayedLines, limited } = limitTextLinesForDisplay(allLines)
+    /** The display can cut a long line, so each text is the one of the file. */
+    const texts = new Map<number, string | undefined>()
+    for (const [index, { num }] of displayedLines.entries()) {
+      // The end of the read can split the last line.
+      if (num !== null)
+        texts.set(num, isTruncated && index === allLines.length - 1 ? undefined : allLines[index]?.text)
     }
-    return { numbers, isCut: limited || props.isTruncated === true }
+    return { texts, isCut: limited || isTruncated }
   })
   const cards = createCardSlots({
-    placeOf: ({ placement: { lineNumber } }) => {
-      const { numbers, isCut } = shownLines()
-      if (numbers.has(lineNumber))
-        return 'placed'
+    placeOf: ({ quote, placement }) => {
+      const { texts, isCut } = shownLines()
+      const { lineNumber } = placement
+      if (texts.has(lineNumber))
+        return holdsQuote(quote, placement, { lineAt: (_side, line) => texts.get(line), isCut }) ? 'placed' : 'moved'
       // A damaged anchor has line 0, which no version has.
       return isCut && lineNumber >= 1 ? 'past' : 'missing'
     },

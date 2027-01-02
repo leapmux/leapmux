@@ -11,7 +11,7 @@ import { createEffect, createMemo, createSignal, on, Show, useContext } from 'so
 import { DiffView } from '~/components/chat/diff'
 import { diffTruncationNotice } from '~/components/chat/diff/diffStyles.css'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
-import { writtenView } from '~/lib/anchorPlacement'
+import { holdsQuote, writtenView } from '~/lib/anchorPlacement'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { diffGutterCell, isCodeGutterEventPath } from './codeGutter'
@@ -82,32 +82,42 @@ export function VersionDiffView(props: {
       onClear: () => setSelectedLines(null),
     }
   })
+  /** The text of each line on both sides, and the last line of each side. */
   const shownLines = createMemo(() => {
-    const lines = { deletions: new Set<number>(), additions: new Set<number>() }
+    const lines = { deletions: new Map<number, string>(), additions: new Map<number, string>() }
     for (const row of rows()) {
       if (row.oldLine !== undefined)
-        lines.deletions.add(row.oldLine)
+        lines.deletions.set(row.oldLine, row.text)
       if (row.newLine !== undefined)
-        lines.additions.add(row.newLine)
+        lines.additions.set(row.newLine, row.text)
     }
-    const last = (numbers: Set<number>) => {
+    const last = (texts: Map<number, string>) => {
       let max = 0
-      for (const line of numbers)
+      for (const line of texts.keys())
         max = Math.max(max, line)
       return max
     }
     return { ...lines, last: { deletions: last(lines.deletions), additions: last(lines.additions) } }
   })
   const cards = createCardSlots({
-    placeOf: ({ anchor, placement: { side, lineNumber } }) => {
+    placeOf: ({ anchor, quote, placement }) => {
       const shown = shownLines()
+      const isCut = props.shown.stopsAtCut
+      const { side, lineNumber } = placement
       if (!shown[side].has(lineNumber))
-        return props.shown.stopsAtCut && lineNumber > shown.last[side] ? 'past' : 'missing'
-      if (props.shown.diff.hunks.length > 0)
-        return 'placed'
+        return isCut && lineNumber > shown.last[side] ? 'past' : 'missing'
+      if (props.shown.diff.hunks.length > 0) {
+        return holdsQuote(quote, placement, {
+          // The end of the read can split the last line, when the version has no other line.
+          lineAt: (lineSide, line) => isCut && line === shown.last[lineSide] ? undefined : shown[lineSide].get(line),
+          isCut,
+        })
+          ? 'placed'
+          : 'moved'
+      }
       // Two equal versions draw no line. The change that the user wrote about in this view is gone. A card of another
       // view says nothing about a change here.
-      return !props.shown.stopsAtCut && writtenView(anchor) === comments?.shownView().view ? 'missing' : undefined
+      return !isCut && writtenView(anchor) === comments?.shownView().view ? 'missing' : undefined
     },
     annotationOf: ({ side, lineNumber }): DiffLineAnnotation => ({ side, lineNumber }),
     lineKeyOf: (side, line) => `${side}:${line}`,

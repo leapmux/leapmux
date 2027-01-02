@@ -60,6 +60,11 @@ const AgentBusyDetails: Component<{
   )
 }
 
+/** What `action` stops in a side chat. A side chat has no tab, so it is no reason of a tab. */
+export const SideChatBusyDetails: Component<{ action: TabBusyAction }> = props => (
+  <p>{`This side chat is still answering. ${actionPhraseFor(props.action)} stops the answer.`}</p>
+)
+
 /**
  * One busy tab's reason and the work it would interrupt.
  *

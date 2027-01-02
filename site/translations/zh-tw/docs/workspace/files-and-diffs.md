@@ -3,7 +3,7 @@ title: "檔案與差異"
 description: "查看代理程式變更的內容、比較檔案的各個版本、將特定行連同評論傳回給代理程式，以及預覽 Markdown、圖片與 HTML。"
 type: docs
 weight: 8
-source_blob: 199284fd38d884086c6c454eb5b2191037345b6e
+source_blob: 7cfb90476d9a14e2b5e0c4b73f909c200ce697eb
 ---
 
 右側邊欄的 **Files** 區段會顯示目前分頁的資料夾，該資料夾位於執行該分頁的機器上。您可以在此區段查看代理程式變更的內容、閱讀檔案，並將特定行連同評論傳回給代理程式。
@@ -47,7 +47,7 @@ source_blob: 199284fd38d884086c6c454eb5b2191037345b6e
 
 - 差異上方的 **Mark Viewed** 可用來標記您已讀過的檔案。此標記只對檔案目前的內容有效。檔案再次變更後，其分頁會顯示 **Changed since last review**，而 **Since Last Review** 只會顯示這項變更。
 - **Branch** 與 **Changes** 預設都會以 **Tree View** 開啟，並共用 **Tree View** / **Flat List** 切換狀態。在 **Branch** 中，**Sort By → Review Risk** 會依適合審查的順序排列檔案：先是資料庫 schema 與 API 定義，接著是建置檔案與套件鎖定檔，然後是原始碼、測試與文件。
-- 選取內容後，工具列中的 **Comment** 可撰寫含 Markdown 與選用附件的評論草稿，適用於差異（可同時選取刪除的行與新增的行）、原始碼檔案、轉譯後的 Markdown、HTML 預覽、artifact、聊天訊息或終端機輸出。程式碼與差異的評論會行內顯示在受評論的行下方；轉譯後文字、artifact 與聊天訊息的評論則會以醒目提示與圖釘顯示。針對終端機輸出的評論只會顯示在 **Drafts** 中。在標題列或檔案下方開啟 **Drafts**，即可篩選草稿、跳至對應位置、編輯內容，或將草稿傳送給所選的代理程式。針對程式碼行的評論會顯示在包含這些行所屬版本的每個檢視中。例如，在與磁碟上的檔案比較的差異中，針對新增行的評論也會顯示在 **Working** 中。未儲存評論的編輯器遵循相同的規則，並會保留其中的文字。當檢視無法顯示某則評論時，檔案下方的列會說明原因：**1 comment in another version**、**1 comment on a line not shown here** 或 **1 comment past the shown part**。未儲存的評論在該處顯示為 **1 unsaved comment**。按一下該處的 **Show**，即可前往該評論。
+- 選取內容後，工具列中的 **Comment** 可撰寫含 Markdown 與選用附件的評論草稿，適用於差異（可同時選取刪除的行與新增的行）、原始碼檔案、轉譯後的 Markdown、HTML 預覽、artifact、聊天訊息或終端機輸出。程式碼與差異的評論會行內顯示在受評論的行下方；轉譯後文字、artifact 與聊天訊息的評論則會以醒目提示與圖釘顯示。針對終端機輸出的評論只會顯示在 **Drafts** 中。在標題列或檔案下方開啟 **Drafts**，即可篩選草稿、跳至對應位置、編輯內容，或將草稿傳送給所選的代理程式。針對程式碼行的評論會顯示在包含這些行所屬版本的每個檢視中。例如，在與磁碟上的檔案比較的差異中，針對新增行的評論也會顯示在 **Working** 中。未儲存評論的編輯器遵循相同的規則，並會保留其中的文字。如果評論對應的行不再包含您所評論的文字（例如代理程式編輯檔案之後），評論會留在原本的行，並顯示 **Anchor moved**。檔案開啟期間，**Drafts** 也會顯示相同的徽章。當檢視無法顯示某則評論時，檔案下方的列會說明原因：**1 comment in another version**、**1 comment on a line not shown here** 或 **1 comment past the shown part**。未儲存的評論在該處顯示為 **1 unsaved comment**。按一下該處的 **Show**，即可前往該評論。
 
 您的已檢視標記屬於分支，而評論草稿則跨工作空間的每個分頁保留，包括 Git 以外的資料夾與處於 detached HEAD 狀態的 checkout。您可以在每部裝置上看到這些標記與草稿，`leapmux git review` 使用的也是相同的分支評論與標記。在其他裝置上或命令列中所做的變更會立即顯示。將檔案標記為已檢視仍需要已簽出的分支，因此處於 detached HEAD 狀態時會停用 **Mark Viewed**。
 

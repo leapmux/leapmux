@@ -27,7 +27,11 @@ Below each answer, you find these buttons:
 
 While the side chat works, the card shows what it does now, such as the file that it reads. A button above the answer gives the number of steps, such as **3 steps**. Click it to see the thoughts, the remarks, and each file that the side chat read. After very many steps, the Worker saves no more of them, and the card tells you so. The steps stay with the side chat for as long as the answer. The buttons below the answer use only the answer.
 
-A click outside the card does not close it. A reload of the page closes every card, and a new `/btw` replaces the card above the composer. You find these side chats again in the **Side Chats** tab. Drag the title of a floating card to move it, or an edge or a corner to resize it. Scroll with the mouse wheel on the title to make the card transparent, down to 20% opacity. The answer continues when you close the card, switch tabs, or reload the page. The answer stops when LeapMux stops on the machine of the agent. Click **Retry** to ask the question again.
+A click outside the card does not close it. A reload of the page closes every card, and a new `/btw` replaces the card above the composer. You find these side chats again in the **Side Chats** tab. To open the side chat of a card there, click **Open in Side Chats** in the title of the card. A floating card then closes, and the tab keeps the text that you did not send.
+
+Drag the title of a floating card to move it, or an edge or a corner to resize it. Scroll with the mouse wheel on the title to make the card transparent, down to 20% opacity.
+
+The answer continues when you close the card, switch tabs, or reload the page. The answer stops when LeapMux stops on the machine of the agent, or when LeapMux deletes the folder of the agent, such as its worktree. Click **Retry** to ask the question again. LeapMux Desktop [asks before it quits](/docs/machines/keep-agents-running/#the-window-the-app-and-the-computer) while a side chat still answers.
 
 ## Find a side chat again
 
@@ -35,7 +39,7 @@ Click the arrow beside the buttons for a new tab in the tab bar, and choose **Si
 
 {{< screenshot src="side-chats-tab" alt="The Side Chats tab. The list on the left shows one question with its file and lines. The right side shows the conversation, the Show in File button, and the field for a follow-up." >}}
 
-The Worker keeps a side chat for 30 days after its last question, and then deletes it. An open card in a file shows in each view that includes the version of its lines, for example in a diff and in the file on disk. In a view without that version, the bar below the file shows **1 side chat in another version**. Click **Show** there to go to the card.
+The Worker keeps a side chat for 30 days after its last question, and then deletes it. An open card in a file shows in each view that includes the version of its lines, for example in a diff and in the file on disk. In a view without that version, the bar below the file shows **1 side chat in another version**. Click **Show** there to go to the card. When the lines of a card no longer hold the text that you selected, for example after an edit by the agent, the card stays at its line and shows **Anchor moved**.
 
 ## Who answers
 

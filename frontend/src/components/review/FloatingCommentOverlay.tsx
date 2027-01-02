@@ -120,6 +120,8 @@ export interface FloatingCommentOverlayProps {
   contentVersion?: Accessor<number> | undefined
   /** Whether the host surface's async content has finished rendering and is ready for anchor resolution. */
   contentReady?: Accessor<boolean> | undefined
+  /** Whether the host surface is on the screen, when a hidden one can hold an old text. */
+  isShown?: Accessor<boolean> | undefined
   /** Active selection target for creating a new comment in a floating popover. */
   pendingTarget?: Accessor<SelectionCommentTarget | undefined> | undefined
   /** Where the selection is, for a surface whose text the overlay cannot find, such as a terminal. */
@@ -313,7 +315,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
       if (pin.hasQuoteAnchor)
         states.set(pin.comment.id, pin.resolved === null)
     }
-    draftComments.reportOverlayAnchors?.(overlayKey, states)
+    draftComments.reportOverlayAnchors?.(overlayKey, states, props.isShown?.())
   })
 
   // Open & scroll to a comment when jumping from the Review Drawer.

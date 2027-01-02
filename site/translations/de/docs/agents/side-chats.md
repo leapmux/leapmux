@@ -3,7 +3,7 @@ title: "In einem Nebenchat fragen"
 description: "Stellen Sie einem Coding-Agent neben der Unterhaltung eine Frage, sehen Sie den Weg zur Antwort, wählen Sie das Modell und finden Sie die Frage wieder."
 type: docs
 weight: 3
-source_blob: 132a2102659fe54b62fe9965b04a3064af097272
+source_blob: f87835fed1107ab10fd624a81ba7040219ba05c3
 ---
 
 Ein Nebenchat beantwortet eine Frage, ohne die Unterhaltung zu verändern. Der Agent setzt seinen Durchgang fort, und Ihre Frage und die Antwort gelangen weder in seinen Chatverlauf noch in seine Eingabewarteschlange.
@@ -28,7 +28,11 @@ Unter jeder Antwort finden Sie diese Schaltflächen:
 
 Während der Nebenchat arbeitet, zeigt die Karte, was er gerade tut, zum Beispiel die Datei, die er liest. Eine Schaltfläche über der Antwort nennt die Anzahl der Schritte, zum Beispiel **3 steps**. Klicken Sie darauf, um den Denkprozess, die Anmerkungen und jede Datei zu sehen, die der Nebenchat gelesen hat. Bei sehr vielen Schritten speichert der Worker keine weiteren mehr, und die Karte weist Sie darauf hin. Die Schritte bleiben so lange im Nebenchat wie die Antwort. Die Schaltflächen unter der Antwort verwenden nur die Antwort.
 
-Ein Klick außerhalb der Karte schließt die Karte nicht. Wenn Sie die Seite neu laden, schließen sich alle Karten, und ein neues `/btw` ersetzt die Karte über dem Composer. Sie finden diese Nebenchats im Tab **Side Chats** wieder. Um eine schwebende Karte zu verschieben, ziehen Sie sie an ihrem Titel. Um ihre Größe zu ändern, ziehen Sie an einer Kante oder Ecke. Um die Karte transparent zu machen, drehen Sie das Mausrad über dem Titel. Die Deckkraft lässt sich bis auf 20 % verringern. Die Antwort läuft auch dann weiter, wenn Sie die Karte schließen, den Tab wechseln oder die Seite neu laden. Die Antwort stoppt, wenn LeapMux auf dem Rechner des Agents stoppt. Klicken Sie auf **Retry**, um die Frage erneut zu stellen.
+Ein Klick außerhalb der Karte schließt die Karte nicht. Wenn Sie die Seite neu laden, schließen sich alle Karten, und ein neues `/btw` ersetzt die Karte über dem Composer. Sie finden diese Nebenchats im Tab **Side Chats** wieder. Um den Nebenchat einer Karte dort zu öffnen, klicken Sie im Titel der Karte auf **Open in Side Chats**. Eine schwebende Karte schließt sich dann, und der Tab behält den Text, den Sie nicht gesendet haben.
+
+Um eine schwebende Karte zu verschieben, ziehen Sie sie an ihrem Titel. Um ihre Größe zu ändern, ziehen Sie an einer Kante oder Ecke. Um die Karte transparent zu machen, drehen Sie das Mausrad über dem Titel. Die Deckkraft lässt sich bis auf 20 % verringern.
+
+Die Antwort läuft auch dann weiter, wenn Sie die Karte schließen, den Tab wechseln oder die Seite neu laden. Die Antwort stoppt, wenn LeapMux auf dem Rechner des Agents stoppt oder wenn LeapMux den Ordner des Agents löscht, zum Beispiel seinen Worktree. Klicken Sie auf **Retry**, um die Frage erneut zu stellen. Wenn ein Nebenchat noch antwortet, [fragt LeapMux Desktop nach, bevor es sich beendet](/docs/machines/keep-agents-running/#the-window-the-app-and-the-computer).
 
 ## Einen Nebenchat wiederfinden {#find-a-side-chat-again}
 
@@ -36,7 +40,7 @@ Klicken Sie in der Tab-Leiste auf den Pfeil neben den Schaltflächen für neue T
 
 {{< screenshot src="side-chats-tab" alt="Der Tab Side Chats. Die Liste links zeigt eine Frage mit ihrer Datei und ihren Zeilen. Die rechte Seite zeigt die Unterhaltung, die Schaltfläche Show in File und das Feld für eine Folgefrage." >}}
 
-Der Worker bewahrt einen Nebenchat nach dessen letzter Frage 30 Tage lang auf und löscht ihn dann. Eine geöffnete Karte in einer Datei erscheint in jeder Ansicht, die die Version ihrer Zeilen enthält, zum Beispiel in einem Diff und in der Datei auf dem Datenträger. In einer Ansicht ohne diese Version zeigt die Leiste unter der Datei **1 side chat in another version**. Klicken Sie dort auf **Show**, um zur Karte zu gelangen.
+Der Worker bewahrt einen Nebenchat nach dessen letzter Frage 30 Tage lang auf und löscht ihn dann. Eine geöffnete Karte in einer Datei erscheint in jeder Ansicht, die die Version ihrer Zeilen enthält, zum Beispiel in einem Diff und in der Datei auf dem Datenträger. In einer Ansicht ohne diese Version zeigt die Leiste unter der Datei **1 side chat in another version**. Klicken Sie dort auf **Show**, um zur Karte zu gelangen. Wenn die Zeilen einer Karte den Text, den Sie markiert haben, nicht mehr enthalten, zum Beispiel nach einer Änderung durch den Agent, bleibt die Karte an ihrer Zeile und zeigt **Anchor moved**.
 
 ## Wer antwortet {#who-answers}
 
