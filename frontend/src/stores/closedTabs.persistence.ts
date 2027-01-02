@@ -14,7 +14,11 @@ import {
   isValidAgentProvider,
 } from './tab.types'
 
-const PERSIST_DEBOUNCE_MS = 300
+/**
+ * No delay. The browser can drop a write that starts while the page goes away, so a reload right after a close would
+ * lose the tab. Tabs that close together still need only one write, because the timer runs after all of them.
+ */
+const PERSIST_DEBOUNCE_MS = 0
 const POSITIVE_INT_RE = /^[1-9]\d*$/
 
 export type PersistedClosedTabItem
