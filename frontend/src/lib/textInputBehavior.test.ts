@@ -333,6 +333,12 @@ describe('hasOpenMenuPopover', () => {
     expect(isEscapeBlockedByFocus(new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(true)
   })
 
+  it('sees a menu that is open over a floating side chat', () => {
+    openPopover('manual', { 'data-side-chat-card': '' })
+    openPopover('auto', { role: 'menu' })
+    expect(hasOpenMenuPopover()).toBe(true)
+  })
+
   it.each([
     [
       'a tooltip',
@@ -345,6 +351,14 @@ describe('hasOpenMenuPopover', () => {
     [
       'the toolbar of a selection',
       { 'data-selection-toolbar': '' },
+    ],
+    [
+      'a floating side chat',
+      { 'data-side-chat-card': '' },
+    ],
+    [
+      'the editor of a comment',
+      { 'data-inline-comment-overlay': '' },
     ],
   ])('ignores %s, which takes no key', (_name, attrs) => {
     openPopover('manual', attrs)

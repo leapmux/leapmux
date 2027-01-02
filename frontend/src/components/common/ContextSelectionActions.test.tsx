@@ -1,8 +1,10 @@
+import type { SideChatSelection } from './selectionSideChat'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { hoverForTooltip, unhoverTooltip } from '~/test-support/clipStub'
+import { reasonOf } from '~/test-support/tooltipReason'
 import { ContextSelectionActions, ContextSelectionComposer } from './ContextSelectionActions'
 import { DropdownMenu } from './DropdownMenu'
 
@@ -91,5 +93,50 @@ describe('ContextSelectionActions', () => {
     expect(screen.getByRole('menuitem', { name: 'Quote branch reference' })).toBeDisabled()
     expect(screen.getByRole('menuitem', { name: /^Paste branch reference$/ })).toBeDisabled()
     expect(screen.getByRole('menuitem', { name: 'Copy branch reference' })).toBeEnabled()
+  })
+
+  it('asks about the text in a side chat, or says why nobody can', () => {
+    const start = vi.fn(() => true)
+    const [reason, setReason] = createSignal<string>()
+    render(() => (
+      <ContextSelectionComposer.Provider value={() => undefined}>
+        <div role="menu">
+          <ContextSelectionActions
+            subject="goal"
+            testIdPrefix="goal"
+            text={() => 'Every test passes'}
+            sideChat={{ agentTitle: () => 'Planner', disabledReason: reason, start }}
+          />
+        </div>
+      </ContextSelectionComposer.Provider>
+    ))
+    const item = screen.getByRole('menuitem', { name: 'Ask in Side Chat…' })
+    // The reference actions need a composer, and a side chat does not.
+    expect(screen.getByTestId('goal-paste')).toBeDisabled()
+    expect(screen.getAllByRole('menuitem').at(-1)).toBe(item)
+    fireEvent.click(item)
+    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ excerpt: 'Every test passes', element: expect.any(Element) }))
+    setReason('No agent on this Worker can answer side chats.')
+    expect(item).toBeDisabled()
+    expect(reasonOf(item)).toBe('No agent on this Worker can answer side chats.')
+  })
+
+  it('leaves the subject of the menu visible, and not the menu that closes', () => {
+    const start = vi.fn((_selection: SideChatSelection) => true)
+    render(() => (
+      <ContextSelectionComposer.Provider value={() => undefined}>
+        <div data-side-chat-subject="" data-testid="card">
+          <ContextSelectionActions
+            subject="goal"
+            testIdPrefix="goal"
+            text={() => 'Every test passes'}
+            sideChat={{ agentTitle: () => 'Planner', disabledReason: () => undefined, start }}
+          />
+        </div>
+      </ContextSelectionComposer.Provider>
+    ))
+    vi.spyOn(screen.getByTestId('card'), 'getBoundingClientRect').mockReturnValue(new DOMRect(900, 300, 300, 120))
+    fireEvent.click(screen.getByTestId('goal-side-chat'))
+    expect(start.mock.calls[0]![0].rect).toMatchObject({ left: 900, top: 300, width: 300, height: 120 })
   })
 })

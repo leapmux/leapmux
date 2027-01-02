@@ -1,10 +1,11 @@
 import type { ComparedVersions, VersionRead } from './versionDiff'
 import type { FilePreviewState } from '~/components/artifacts/ArtifactHtmlPreview'
 import type { ReadFileResponse } from '~/generated/proto/leapmux/v1/file_pb'
+import type { FileView } from '~/lib/anchorPlacement'
 import type { FileViewMode } from '~/lib/fileType'
 import type { SelectedGitBlob } from '~/lib/readGitBlob'
 import type { FileDiffBase } from '~/stores/tab.types'
-import { Code } from '@connectrpc/connect'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { createSignal } from 'solid-js'
 import { workerFile, workerGit } from '~/api/workerRpc'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
@@ -12,11 +13,12 @@ import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
 import { uint8ArrayToBase64 } from '~/lib/base64'
 import { ChannelError } from '~/lib/channelError'
+import { formatErrorMessage } from '~/lib/errors'
 import { detectFileViewModeFromExt, isBinaryContent, isHtmlExt, isImageExt, isLikelyBinaryExt } from '~/lib/fileType'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { extname } from '~/lib/paths'
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
-import { readWorkerFile } from '~/lib/readWorkerFile'
+import { FileChangedError, readWorkerFile } from '~/lib/readWorkerFile'
 import { ABSENT_VERSION, compareVersions } from './versionDiff'
 
 type RefMode = 'head' | 'staged' | 'merge-base'
@@ -64,6 +66,11 @@ export function isRefMode(mode: DiffSourceMode): mode is RefMode {
 
 export function isDiffSourceMode(mode: DiffSourceMode): mode is DiffMode {
   return mode in SIDES_OF_DIFF
+}
+
+/** What a mode shows, by the name that an anchor stores. */
+export function viewOfMode(mode: DiffSourceMode): FileView {
+  return isDiffSourceMode(mode) ? mode.slice('diff:'.length) as FileView : mode
 }
 
 /** The version on the left of a diff, or the one version of a ref mode. */
@@ -119,11 +126,18 @@ interface GitStamp {
   totalSize: bigint
 }
 
+/** Why the viewer cannot read a version. */
+export interface ReadFailure {
+  message: string
+  /** Whether the same read can succeed later: it got no answer of the Worker, or the file changed under it. */
+  transient: boolean
+}
+
 export type GitModeContent
   = | { kind: 'ref', version: GitVersionRead | null }
     | { kind: 'diff', versions: ComparedVersions }
     | { kind: 'binary' }
-    | { kind: 'failed', message: string }
+    | { kind: 'failed' } & ReadFailure
 
 export interface GitModeLoad {
   content: GitModeContent
@@ -148,6 +162,26 @@ function limitedVersion(resp: { content: Uint8Array, totalSize: bigint }): Versi
   }
 }
 
+/** Whether a failed read got no answer of the Worker, or the file changed under it. */
+function isTransientFailure(error: unknown): boolean {
+  // The Hub fails the call that opens a channel to the Worker. These two codes are its verdict about the Worker.
+  if (error instanceof ConnectError)
+    return error.code !== Code.NotFound && error.code !== Code.PermissionDenied
+  // The Worker answers with `Aborted` when the file changed during the read.
+  if (error instanceof ChannelError)
+    return error.source !== 'rpc' || error.code === Code.Aborted
+  return error instanceof FileChangedError
+}
+
+/** Describes a failed read. */
+export function readFailure(error: unknown, fallback: string): ReadFailure {
+  return {
+    message: formatErrorMessage(error, fallback),
+    transient: isTransientFailure(error),
+  }
+}
+
+/** Whether the Worker refused a read for a reason that also retires what an earlier read answered. */
 export function authoritative(error: unknown) {
   return error instanceof ChannelError && error.source === 'rpc'
     && [
@@ -264,10 +298,10 @@ export async function readWorkingSnapshot(source: ViewerSource, signal: AbortSig
       digestOf(response.previewSha256)
       response = await readWhole(MAX_FILE_IMAGE_BYTES)
       if (response.totalSize > BigInt(MAX_FILE_IMAGE_BYTES))
-        throw new Error('The file changed while it was read.')
+        throw new FileChangedError()
       detected = detectFileViewModeFromExt(ext, response.content)
       if (detected !== 'image')
-        throw new Error('The file changed while it was read.')
+        throw new FileChangedError()
     }
     coverage = 'whole'
   }

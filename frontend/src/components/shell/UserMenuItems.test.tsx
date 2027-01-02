@@ -57,6 +57,7 @@ const BUSY_WORK: LocalBusyWork = {
     },
   ],
   terminals: [],
+  sideChats: [],
 }
 
 vi.mock('~/context/AuthContext', () => ({

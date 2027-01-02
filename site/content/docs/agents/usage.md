@@ -2,7 +2,7 @@
 title: "Usage and Limits"
 description: "See how much of your agent subscriptions is left, how many tokens your agents used, and what they cost at API prices, on all of your machines in one view."
 type: docs
-weight: 7
+weight: 8
 ---
 
 The **Usage** view answers two questions: how much of your subscription limits is left, and how many tokens your agents used. It covers every agent on every machine that is connected to LeapMux.

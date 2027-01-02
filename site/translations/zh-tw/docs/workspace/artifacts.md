@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留代理程式製作的計畫、示意圖、報告、表格或圖片。您可以比較各個版本、在給代理程式的訊息中引用部分內容、匯出，或發布自己的檔案。"
 type: docs
 weight: 11
-source_blob: 68b449d717cdda39a4c72f72bf7e1e29e106ece2
+source_blob: f50bc06e97254c25d79295f15895693567d273d1
 ---
 
 **artifact** 是您保留的成果，例如計畫、示意圖、表格、報告或螢幕擷取畫面。artifact 會在專屬的分頁中開啟，並保留每個版本。即使聊天已經很長，或磁碟上的檔案已經變更，您仍然可以再次找到 artifact。
@@ -75,6 +75,8 @@ At CI queue v2, row 12:
 ```
 
 來自網頁的引用內容也會告訴代理程式，這段文字是頁面中的資料，而不是您的指示。
+
+若要提出不會進入代理程式聊天的問題，請在同一個工具列中按一下 **Ask in Side Chat…**。如需相關說明，請參閱[在側邊聊天中提問](/docs/agents/side-chats/)。
 
 ## 匯出與連結 {#export-and-link}
 

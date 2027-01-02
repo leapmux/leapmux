@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
+source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -225,7 +225,7 @@ Worker는 컴퓨터에서 에이전트와 터미널을 실행하는 프로그램
 
 스위치 옆의 상태에 Worker가 연결되었는지 표시됩니다. 연결되면 이 컴퓨터가 사이드바의 **Workers** 섹션에 나타납니다.
 
-로컬 Worker는 스위치를 끄거나, LeapMux에서 로그아웃하거나, 모드를 바꾸거나, LeapMux Desktop을 종료하면 중지됩니다. 에이전트나 터미널이 아직 작업 중이면 LeapMux가 먼저 묻습니다. Worker의 메뉴에 있는 **Stop Worker…**\ 를 선택해도 스위치가 꺼집니다.
+로컬 Worker는 스위치를 끄거나, LeapMux에서 로그아웃하거나, 모드를 바꾸거나, LeapMux Desktop을 종료하면 중지됩니다. 에이전트나 터미널이 아직 작업 중이거나 [사이드 채팅](/docs/agents/side-chats/)이 아직 답변 중이면 LeapMux가 먼저 묻습니다. Worker의 메뉴에 있는 **Stop Worker…**\ 를 선택해도 스위치가 꺼집니다.
 
 로컬 Worker가 실행되는 동안에는 내 다른 컴퓨터의 에이전트와 터미널도 이 컴퓨터를 사용할 수 있습니다. 이 컴퓨터의 파일을 읽고, 터미널을 열고, 에이전트를 시작할 수 있습니다. 이런 접근을 막으려면 **Let agents on your other machines use this computer**를 끄세요. 변경은 바로 적용되며, 이 컴퓨터의 에이전트는 계속 실행됩니다. 이 설정은 로컬 Worker를 켜기 전에도 바꿀 수 있습니다. 이 설정으로 막을 수 없는 것은 [내 다른 Worker의 접근 차단하기](/docs/self-hosting/managing-workers/#refuse-your-other-workers)에 나와 있습니다.
 

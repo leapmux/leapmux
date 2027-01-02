@@ -31,6 +31,8 @@ export interface ResolvePaletteSkillTargetsDeps {
   defaultProvider: (workerId: string) => AgentProvider | undefined
   focusedCheckout: () => { workerId: string, workingDir: string } | undefined
   hasPendingControlRequests?: (agentId: string) => boolean
+  /** Whether a side chat can be about the agent. */
+  acceptsSideChat: (agent: AgentTab) => boolean
   getEditorRef: (agentId: string) => EditorRef | undefined
 }
 
@@ -71,7 +73,7 @@ export function resolvePaletteSkillTargetsWith(deps: ResolvePaletteSkillTargetsD
       workspaceId: tab.workspaceId,
       provider: tab.agentProvider,
       idle: activity === AgentActivityState.IDLE,
-      supportsSideQuestion: tab.supportsSideQuestion,
+      supportsSideQuestion: deps.acceptsSideChat(tab),
       allowClientBuiltins: !control && (editor?.composerMode?.() ?? 'message') === 'message',
       workerOnline,
       workerName: deps.workerName(tab.workerId),
@@ -253,7 +255,8 @@ export interface RunPaletteSkillDeps {
   hasPendingControlRequests: (agentId: string) => boolean
   getAgentTab: (agentId: string) => AgentTab | undefined
   revealTab: (tab: Tab) => void
-  openAgentSideQuestion: (agentId: string, question?: string) => boolean
+  /** Opens an empty side chat above the composer of the agent. */
+  openSideChat: (agentId: string) => void
   sendAgentInput: (req: { agentId: string, workerId: string, message: string, mode: 'queue' }) => Promise<unknown>
   showInfoToast: (message: string) => void
   showWarnToast: (message: string, err?: unknown) => void
@@ -272,15 +275,16 @@ export function runPaletteSkillWith(
       deps.hasPendingControlRequests(target.agentId)
       || (editorRef?.composerMode && editorRef.composerMode() !== 'message')
     ) {
-      deps.showInfoToast('Side questions are available while composing a normal message.')
+      deps.showInfoToast('Side chats are available while composing a normal message.')
       return
     }
-    deps.openAgentSideQuestion(target.agentId, '')
+    // The card belongs to the workspace that is active when it opens.
     if (target.kind === 'mru-agent') {
       const live = deps.getAgentTab(target.agentId)
       if (live)
         deps.revealTab(live)
     }
+    deps.openSideChat(target.agentId)
     return
   }
   const text = (skill.command.leadingText || `/${skill.command.name}`).trim()

@@ -1,5 +1,5 @@
 import type { AgentActivityStore } from './agentActivity.store'
-import type { AgentTab, ArtifactGroupTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab, UsageTab } from './tab.types'
+import type { AgentTab, ArtifactGroupTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, SideChatsTab, Tab, TerminalTab, UsageTab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
 import type { TabAttentionSurfacePolicy } from '~/lib/attentionPolicy'
@@ -603,6 +603,12 @@ export function createTabView(opts: CreateTabViewOpts) {
           type: TabType.USAGE,
           gitToplevel: undefined,
         } satisfies Complete<UsageTab>
+      case TabType.SIDE_CHATS:
+        return {
+          ...base,
+          type: TabType.SIDE_CHATS,
+          gitToplevel: undefined,
+        } satisfies Complete<SideChatsTab>
       case TabType.FILE: {
         const activeWorkspace = opts.isWorkspaceMutatable?.(r.workspaceId) !== false
         const syncedDisplayMode = decodeDisplayMode(r.displayMode)
@@ -908,6 +914,12 @@ export function createTabView(opts: CreateTabViewOpts) {
     getUsageTab(id: string): UsageTab | undefined {
       const t = byKey().get(tabKey({ type: TabType.USAGE, id }))
       return t?.type === TabType.USAGE
+        ? t
+        : undefined
+    },
+    getSideChatsTab(id: string): SideChatsTab | undefined {
+      const t = byKey().get(tabKey({ type: TabType.SIDE_CHATS, id }))
+      return t?.type === TabType.SIDE_CHATS
         ? t
         : undefined
     },

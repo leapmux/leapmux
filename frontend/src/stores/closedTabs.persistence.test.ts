@@ -451,6 +451,32 @@ describe('closedTabs.persistence', () => {
     dispose()
   })
 
+  it('writes a closed tab at once, because a reload can drop a write that starts with it', async () => {
+    vi.spyOn(storage, 'localStorageLoad').mockResolvedValue(undefined as never)
+    const storeSpy = vi.spyOn(storage, 'localStorageStore')
+    const store = createClosedTabStore()
+    const dispose = createRoot((d) => {
+      createClosedTabsPersistence(store, { onAccountEnd: () => () => {} })
+      return d
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    const close = (id: string) => store.push({
+      id,
+      workspaceId: 'ws-1',
+      label: id,
+      items: [{ kind: 'terminal', originalTabId: id, label: id, workerId: 'w1', workingDir: '/a', shell: '', shellStartDir: '', title: id }],
+    })
+    close('first')
+    close('second')
+    await vi.advanceTimersByTimeAsync(1)
+    // Tabs that close together need one write.
+    expect(storeSpy).toHaveBeenCalledOnce()
+    expect(storeSpy).toHaveBeenCalledWith(storage.KEY_CLOSED_TABS, {
+      byWorkspace: { 'ws-1': [expect.objectContaining({ id: 'first' }), expect.objectContaining({ id: 'second' })] },
+    })
+    dispose()
+  })
+
   it('ignores stale Account A loads, cancels pending debounces on account switch, and flushes on pagehide and sign-out', async () => {
     const loadA = deferred<unknown>()
     const loadB = deferred<unknown>()
@@ -471,6 +497,7 @@ describe('closedTabs.persistence', () => {
           endAccount = fn
           return () => {}
         },
+        debounceMs: 300,
       })
     })
 
@@ -561,6 +588,7 @@ describe('closedTabs.persistence', () => {
       dispose = d
       createClosedTabsPersistence(store, {
         onAccountEnd: () => () => {},
+        debounceMs: 300,
       })
     })
 

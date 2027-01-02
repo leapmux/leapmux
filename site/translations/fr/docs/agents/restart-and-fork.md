@@ -2,8 +2,8 @@
 title: "Redémarrage, reprise et fork"
 description: "Redémarrez un agent après une mise à jour ou une nouvelle authentification, reprenez une session, créez un fork et dépannez un agent qui ne démarre pas."
 type: docs
-weight: 5
-source_blob: 49b2011dcbf6fe3fe497a4fab4b873a2675caba3
+weight: 6
+source_blob: d8bc7e1893ae86e1eeeebf101f5ee9de721a2c99
 ---
 
 Cette page explique comment charger une nouvelle version d’un agent, comment poursuivre une ancienne conversation et comment explorer une seconde piste à partir de la même conversation.

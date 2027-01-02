@@ -14,7 +14,11 @@ import {
   isValidAgentProvider,
 } from './tab.types'
 
-const PERSIST_DEBOUNCE_MS = 300
+/**
+ * No delay. The browser can drop a write that starts while the page goes away, so a reload right after a close would
+ * lose the tab. Tabs that close together still need only one write, because the timer runs after all of them.
+ */
+const PERSIST_DEBOUNCE_MS = 0
 const POSITIVE_INT_RE = /^[1-9]\d*$/
 
 export type PersistedClosedTabItem
@@ -429,15 +433,16 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
           : {}),
       }
     }
-    case 'usage': {
+    case 'usage':
+    case 'sideChats': {
       const originalTabId = optionalNonEmptyString(raw.originalTabId)
       const workerId = optionalNonEmptyString(raw.workerId)
       if (!originalTabId || !workerId)
         return undefined
-      const label = optionalNonEmptyString(raw.label) ?? 'Usage'
+      const label = optionalNonEmptyString(raw.label) ?? (raw.kind === 'usage' ? 'Usage' : 'Side Chats')
       const tileId = optionalNonEmptyString(raw.tileId)
       return {
-        kind: 'usage',
+        kind: raw.kind,
         originalTabId,
         label,
         workerId,

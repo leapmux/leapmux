@@ -2,8 +2,8 @@
 title: "Hermes 게이트웨이 다시 시작하기"
 description: "LeapMux에서 Hermes 탭을 실행하는 백그라운드 서비스를 다시 시작하는 방법을 설명합니다. 다시 시작하면 중지되는 것, 앱에서의 절차, 각 결과의 의미를 다룹니다."
 type: docs
-weight: 8
-source_blob: 8e9442eddfccd8b07054671cafc1754e910d9081
+weight: 9
+source_blob: 052da26d8787bb48f47e811cb766f64cf6ef3c4e
 ---
 
 이 페이지에서는 바뀐 설정이나 Hermes의 새 버전을 불러올 때 등 LeapMux에서 Hermes 게이트웨이를 다시 시작하는 방법을 설명합니다. LeapMux가 게이트웨이를 스스로 다시 시작하는 일은 없습니다.

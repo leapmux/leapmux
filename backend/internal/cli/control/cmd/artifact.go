@@ -612,6 +612,7 @@ func publishBrowserCaptureOrInline(
 	if err != nil {
 		return browserArtifactPublishResult{}, err
 	}
+	suggestArtifactGroup(inv, &result)
 	revision := result.GetRevision()
 	ref := revision.GetRef()
 
@@ -755,7 +756,24 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 	}, &result); err != nil {
 		return nil, artifactHintError(inv, err)
 	}
-	return artifactCLIReceiptFromView(&result)
+	receipt, err := artifactCLIReceiptFromView(&result)
+	if err != nil {
+		return nil, err
+	}
+	suggestArtifactGroup(inv, &result)
+	return receipt, nil
+}
+
+// suggestArtifactGroup prints one command that groups the artifacts that this tab published one by
+// one. It writes to stderr, so a script still reads only the receipt on stdout.
+func suggestArtifactGroup(inv *cli.Invocation, view *leapmuxv1.ArtifactRevisionView) {
+	others := view.GetUngroupedArtifactIds()
+	if len(others) == 0 {
+		return
+	}
+	ids := append(slices.Clone(others), view.GetRevision().GetRef().GetArtifactId())
+	_ = inv.Printer.Notice(`hint: the %d newest artifacts that this tab published outside a group are still separate. When they belong together, move them into one artifact group: leapmux artifact group publish --title "<title>" --artifact %s`,
+		len(ids), strings.Join(ids, " --artifact "))
 }
 
 type artifactCLIReceipt struct {
@@ -920,7 +938,7 @@ shows its content. --flat lists every artifact instead, and no group.`,
 			{Command: "leapmux artifact list --kind markdown,svg --query design --json"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.StringSlice("kind", nil, "filter by artifact kind (repeatable or comma-separated)")
+			fs.StringSlice("kind", nil, "filter by artifact kind; comma-separated kinds also work")
 			cli.SetEnum(fs, "kind", artifactKindTokens()...)
 			fs.String("query", "", "keep only the artifacts whose title, summary, file name, or path holds this text, in any letter case")
 			fs.Uint32("limit", 50, "maximum number of artifacts to return (1-100)")
@@ -1183,7 +1201,7 @@ func newArtifactSearchCommand() *cobra.Command {
 			{Command: `leapmux artifact search "latency" --versions all --kind chart,markdown`},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.StringSlice("kind", nil, "filter by artifact kind (repeatable or comma-separated)")
+			fs.StringSlice("kind", nil, "filter by artifact kind; comma-separated kinds also work")
 			cli.SetEnum(fs, "kind", artifactKindTokens()...)
 			fs.String("versions", "latest", "which revisions to search")
 			cli.SetEnum(fs, "versions", "latest", "all")

@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -23,6 +23,7 @@ Las pestañas están en tiles. Un tile es un área rectangular de la ventana con
 | Grupo de artefactos (Artifact Group) | [Una carpeta de artefactos relacionados](/docs/workspace/artifact-groups/) |
 | Biblioteca de artefactos (Artifacts Library) | [Todos sus artefactos](/docs/workspace/artifacts/) |
 | Uso (Usage) | [Tokens, costos y límites](/docs/agents/usage/). Un espacio de trabajo tiene como máximo una pestaña de este tipo. |
+| Chats paralelos (Side Chats) | [Sus preguntas al margen de las conversaciones con sus agentes](/docs/agents/side-chats/#find-a-side-chat-again). Un espacio de trabajo tiene como máximo una pestaña de este tipo. |
 
 ## Cambiar de una pestaña a otra {#switch-between-tabs}
 
@@ -69,7 +70,7 @@ También puede abrir la [paleta de comandos](/docs/preferences/keyboard-shortcut
 ### Qué restaura el historial {#what-history-restores}
 
 - **Espacios de trabajo, pestañas y borradores:** Retroceder o avanzar cambia de espacio de trabajo, abre borradores y lleva el foco a la pestaña que visitó. Cuando la pestaña de destino ya está visible en otro tile dividido, LeapMux lleva el foco a ese tile y muestra brevemente un contorno resaltado alrededor.
-- **Ubicaciones dentro de las pestañas:** El historial restaura su posición dentro de una pestaña, incluidas la posición de desplazamiento y los saltos en un chat, las ubicaciones en archivos (rutas, líneas seleccionadas, diffs y posiciones de desplazamiento), los archivos de un grupo de artefactos y las vistas de uso. Para volver solo al lugar donde empezó a saltar dentro del chat actual, use **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
+- **Ubicaciones dentro de las pestañas:** El historial restaura su posición dentro de una pestaña, incluidas la posición de desplazamiento y los saltos en un chat, las ubicaciones en archivos (rutas, líneas seleccionadas, diffs y posiciones de desplazamiento), los archivos de un grupo de artefactos, las vistas de uso y el chat paralelo seleccionado. Para volver solo al lugar donde empezó a saltar dentro del chat actual, use **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
 - **Pestañas de navegador:** Mientras una [pestaña de navegador](/docs/workspace/browser/) tiene el foco, retroceder o avanzar recorre primero el historial propio de esa página web. Cuando la página llega al principio o al final de su historial, el paso siguiente continúa por su historial de LeapMux.
 
 ### Local en cada ventana {#local-to-each-window}

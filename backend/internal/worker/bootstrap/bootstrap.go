@@ -773,15 +773,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	})
 	// Hard-delete agents and terminals closed longer than retention, and
 	// inputs removed from a queue longer than the queue's own retention.
-	loops.start("the retention cleanup", func(ctx context.Context) <-chan struct{} {
-		var onSearchDeleted func()
-		var onCodeRootsPruned func(context.Context)
-		if svc.Search != nil {
-			onSearchDeleted = svc.Search.RequestPhysicalScrub
-			onCodeRootsPruned = svc.Search.PruneMissingCodeRoots
-		}
-		return service.StartCleanupLoopWithSearch(ctx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeArtifactCaches, onSearchDeleted, onCodeRootsPruned)
-	})
+	loops.start("the retention cleanup", svc.StartCleanupLoop)
 	if svc.Search != nil {
 		loops.start("the search index", svc.Search.StartBackgroundLoop)
 	}
@@ -1026,6 +1018,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 		leapmuxv1.TabType_TAB_TYPE_BROWSER,
 		leapmuxv1.TabType_TAB_TYPE_USAGE,
+		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS,
 		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 	} {
 		var ids []string
@@ -1040,7 +1033,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 			}
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			ids, err = queries.ListAllOpenTerminalIDs(ctx)
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 			// Worker publication supplies the canonical worker_id for payload tabs.
 			// The validator requires it on live tabs, so layout_tabs includes
 			// them and ListOwnedByWorker returns them across tab types. Omitting this

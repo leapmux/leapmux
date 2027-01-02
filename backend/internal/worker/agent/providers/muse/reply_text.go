@@ -1,6 +1,7 @@
 package muse
 
 import (
+	"cmp"
 	"encoding/json"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -56,4 +57,15 @@ func isMuseViewProjectionUnavailable(params map[string]json.RawMessage, suppleme
 	return agent.TrimJavaScriptSpace(sessionID) != "" &&
 		providerkit.ObjectString(params, "sessionId") == sessionID &&
 		agent.TrimJavaScriptSpace(providerkit.ObjectString(failure, "reason")) != ""
+}
+
+// TurnEndText reads the error of a failed turn. Muse can give only its reason.
+func (museProvider) TurnEndText(message agent.MessageContent) string {
+	frame := providerkit.RawFields(message.Original)
+	params := providerkit.RawFields(frame["params"])
+	if providerkit.ObjectString(frame, "method") != contracts.MuseMethodTurnCompleted ||
+		providerkit.ObjectString(params, "terminal") != contracts.MuseTurnOutcomeFailed {
+		return ""
+	}
+	return cmp.Or(providerkit.ObjectString(providerkit.RawFields(params["error"]), "message"), providerkit.ObjectString(params, "reason"))
 }

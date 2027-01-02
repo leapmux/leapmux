@@ -2,8 +2,8 @@
 title: "Poner en cola y programar mensajes, y reorientar al agente"
 description: "Envíe mensajes mientras un agente trabaja: envíelos al turno en curso o póngalos en la cola, prográmelos, pause la cola y corrija un mensaje que falló."
 type: docs
-weight: 3
-source_blob: df81487d0cbe7e1a113f1f6b3ecaf81161eb99f1
+weight: 4
+source_blob: bed94fbad8663cf38277a3f72bdc54e476c7af6a
 ---
 
 Puede enviar mensajes a un agente mientras trabaja. Esta página explica cuándo los lee el agente y cómo cambiarlo.
@@ -33,7 +33,16 @@ La *cola de entrada* es la lista de los mensajes en espera. El primer mensaje in
 
 LeapMux guarda la cola en la máquina del agente. Los mensajes se conservan cuando recarga la página, abre LeapMux en otro dispositivo o reinicia LeapMux.
 
-En la línea de comandos, `leapmux agent send` pone un mensaje en cola. Añada `--steer` para enviarlo al turno en curso, o `--at +10m` para programarlo. `--preempt` interrumpe el turno en curso y envía el mensaje a continuación. Funciona con todos los agentes, y el trabajo que quede sin terminar en ese turno se pierde. Si el mensaje queda en espera, la salida indica el motivo y el comando con el que el mensaje llega antes al agente.
+En la línea de comandos, `leapmux agent send` envía el mensaje al turno en curso, como hace `⌘Enter` / `Ctrl+Enter` de forma predeterminada en la aplicación. Si el agente no puede aceptar el mensaje en ese momento, el mensaje espera en la cola. En ese caso, la salida indica el motivo y el comando con el que el mensaje llega antes al agente.
+
+Estas opciones cambian la entrega:
+
+- `--queue` pone el mensaje en cola, de modo que el agente lo lee después del turno en curso.
+- `--at +10m` programa el mensaje.
+- `--steer` falla si el turno en curso no puede aceptar el mensaje. En ese caso, el mensaje espera en la cola.
+- `--preempt` interrumpe el turno en curso y envía el mensaje a continuación. Funciona con todos los agentes, y el trabajo que quede sin terminar en ese turno se pierde.
+
+Con `--wait`, el comando espera la respuesta a su mensaje. Ese mensaje se pone en cola, a menos que añada `--steer` o `--preempt`.
 
 ## Cambiar los mensajes en espera {#change-the-messages-that-wait}
 

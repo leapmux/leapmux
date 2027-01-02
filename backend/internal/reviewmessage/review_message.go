@@ -33,7 +33,7 @@ type Part struct {
 var WorstCasePart = Part{Index: 9999, Count: 9999}
 
 // anchorSortGroup groups comments stably by anchor family:
-// files (0) -> artifacts (1) -> chat messages (2) -> unknown (3).
+// files (0) -> artifacts (1) -> chat messages (2) -> terminals (3) -> unknown (4).
 func anchorSortGroup(c *leapmuxv1.ReviewDraftComment) int {
 	switch c.GetAnchor().GetTarget().(type) {
 	case *leapmuxv1.ReviewCommentAnchor_FileDiff,
@@ -44,8 +44,10 @@ func anchorSortGroup(c *leapmuxv1.ReviewDraftComment) int {
 		return 1
 	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
 		return 2
-	default:
+	case *leapmuxv1.ReviewCommentAnchor_Terminal:
 		return 3
+	default:
+		return 4
 	}
 }
 
@@ -104,6 +106,12 @@ func CompareComments(a, b *leapmuxv1.ReviewDraftComment) int {
 			cmp.Compare(a.GetCreatedAtMs(), b.GetCreatedAtMs()),
 			strings.Compare(a.GetId(), b.GetId()),
 		)
+	case 3:
+		return cmp.Or(
+			strings.Compare(a.GetAnchor().GetTerminal().GetTerminalTitle(), b.GetAnchor().GetTerminal().GetTerminalTitle()),
+			cmp.Compare(a.GetCreatedAtMs(), b.GetCreatedAtMs()),
+			strings.Compare(a.GetId(), b.GetId()),
+		)
 	default:
 		return cmp.Or(
 			cmp.Compare(a.GetCreatedAtMs(), b.GetCreatedAtMs()),
@@ -131,6 +139,13 @@ func formatLineSpec(start, end int32) string {
 	return fmt.Sprintf("lines %d-%d", start, end)
 }
 
+func formatLineCount(count int32) string {
+	if count == 1 {
+		return "1 line"
+	}
+	return fmt.Sprintf("%d lines", count)
+}
+
 func sharedBranch(comments []*leapmuxv1.ReviewDraftComment) (string, bool) {
 	if len(comments) == 0 {
 		return "", false
@@ -148,8 +163,9 @@ func sharedBranch(comments []*leapmuxv1.ReviewDraftComment) (string, bool) {
 	return branchName, true
 }
 
-func locationLine(comment *leapmuxv1.ReviewDraftComment) string {
-	switch target := comment.GetAnchor().GetTarget().(type) {
+// AnchorLocation returns the line that tells a reader where the anchor points.
+func AnchorLocation(anchor *leapmuxv1.ReviewCommentAnchor) string {
+	switch target := anchor.GetTarget().(type) {
 	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
 		a := target.FileDiff
 		switch a.GetSide() {
@@ -187,6 +203,9 @@ func locationLine(comment *leapmuxv1.ReviewDraftComment) string {
 	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
 		a := target.ChatMessage
 		return fmt.Sprintf("From %s (message #%d)", a.GetAgentTitle(), a.GetMessageSeq())
+	case *leapmuxv1.ReviewCommentAnchor_Terminal:
+		a := target.Terminal
+		return fmt.Sprintf("From terminal %s (%s)", a.GetTerminalTitle(), formatLineCount(a.GetLineCount()))
 	default:
 		return ""
 	}
@@ -220,7 +239,7 @@ func formatQuoteBlock(comment *leapmuxv1.ReviewDraftComment) string {
 
 func formatCommentBlock(comment *leapmuxv1.ReviewDraftComment) string {
 	var sections []string
-	if loc := locationLine(comment); loc != "" {
+	if loc := AnchorLocation(comment.GetAnchor()); loc != "" {
 		sections = append(sections, loc)
 	}
 	if quote := formatQuoteBlock(comment); quote != "" {

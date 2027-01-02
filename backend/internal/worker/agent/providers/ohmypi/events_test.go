@@ -31,6 +31,22 @@ func TestAPromptThatFailsAfterItsAcknowledgementReleasesTheTurn(t *testing.T) {
 	assert.Contains(t, last[contracts.NotificationFieldError], "already processing")
 }
 
+// The clear releases the next input, and it ends the wait of a side chat. So the cause must come before it.
+func TestAPromptFailurePrecedesTheClear(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	sink := agenttest.NewNoticeOrderSink(r.agent.sink, r.sink)
+	r.agent.sink = sink
+	require.NoError(t, agenttest.SendInput(r.agent, "hello", nil))
+	id := r.commandsOfType(CommandPrompt)[0].ID
+
+	r.emit(mustJSON(t, map[string]any{"type": "response", "id": id, "command": "prompt", "success": false, "error": "no credits"}))
+
+	active, _ := r.sink.LastTurnActive()
+	assert.False(t, active)
+	assert.Equal(t, 1, sink.NoticesAtClear())
+}
+
 func TestAPromptFailureWithNoMessageStatesAReason(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)

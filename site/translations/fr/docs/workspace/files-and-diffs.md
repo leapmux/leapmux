@@ -3,7 +3,7 @@ title: "Fichiers et diffs"
 description: "Voyez ce qu’un agent a modifié, comparez les versions d’un fichier, renvoyez des lignes à l’agent avec un commentaire et prévisualisez Markdown, images et HTML."
 type: docs
 weight: 8
-source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
+source_blob: f13d0de58103e759800523c9cee9936c7da5a5c7
 ---
 
 La section **Files** de la barre latérale droite affiche le dossier de l’onglet actif, sur la machine où cet onglet s’exécute. Utilisez-la pour voir ce qu’un agent a modifié, pour lire un fichier et pour renvoyer des lignes à l’agent avec un commentaire.
@@ -47,7 +47,7 @@ Choisissez **Branch** lorsqu’un agent valide son travail dans des commits. Le 
 
 - **Mark Viewed**, au-dessus d’un diff, marque un fichier que vous avez lu. Ce marquage vaut pour le contenu actuel du fichier. Après la modification suivante, l’onglet du fichier indique **Changed since last review**, et **Since Last Review** n’affiche que cette modification.
 - **Branch** et **Changes** s’ouvrent tous deux en **Tree View** et partagent le sélecteur **Tree View** / **Flat List**. Dans **Branch**, **Sort By → Review Risk** trie les fichiers pour une relecture : d’abord les schémas de base de données et les définitions d’API, puis les fichiers de build et les fichiers de verrouillage (lock files), puis le code source, les tests et la documentation.
-- **Comment**, dans la barre d’outils d’une sélection, permet d’écrire un brouillon de commentaire en Markdown avec des pièces jointes facultatives sur les diffs (y compris sur des lignes supprimées et ajoutées ensemble), les fichiers source, le Markdown mis en forme, les aperçus HTML, les artefacts ou les messages de discussion. Les commentaires sur le code et les diffs s’affichent directement sous les lignes commentées ; les commentaires sur le texte mis en forme, les artefacts et les messages de discussion apparaissent en surbrillance avec une épingle. Ouvrez **Drafts** dans la barre de titre ou sous un fichier pour filtrer vos brouillons, y accéder directement, les modifier ou les envoyer à l’agent de votre choix.
+- **Comment**, dans la barre d’outils d’une sélection, permet d’écrire un brouillon de commentaire en Markdown avec des pièces jointes facultatives sur les diffs (y compris sur des lignes supprimées et ajoutées ensemble), les fichiers source, le Markdown mis en forme, les aperçus HTML, les artefacts, les messages de discussion ou la sortie des terminaux. Les commentaires sur le code et les diffs s’affichent directement sous les lignes commentées ; les commentaires sur le texte mis en forme, les artefacts et les messages de discussion apparaissent en surbrillance avec une épingle. Un commentaire sur la sortie d’un terminal n’apparaît que dans **Drafts**. Ouvrez **Drafts** dans la barre de titre ou sous un fichier pour filtrer vos brouillons, y accéder directement, les modifier ou les envoyer à l’agent de votre choix. Un commentaire sur des lignes s’affiche dans chaque vue qui contient la version de ces lignes. Par exemple, un commentaire sur une ligne ajoutée d’un diff avec le fichier sur le disque s’affiche aussi dans **Working**. L’éditeur d’un commentaire que vous n’avez pas enregistré suit la même règle et conserve son texte. Lorsque les lignes d’un commentaire ne contiennent plus le texte que vous avez commenté, par exemple après une modification par l’agent, le commentaire reste à la même ligne et affiche **Anchor moved** et le texte que vous avez commenté. Tant que le fichier est ouvert, **Drafts** affiche le même badge. Lorsqu’une vue ne peut pas afficher un commentaire, la barre sous le fichier en indique la raison : **1 comment in another version**, **1 comment on a line not shown here** ou **1 comment past the shown part**. Un commentaire non enregistré y apparaît sous la forme **1 unsaved comment**. Cliquez-y sur **Show** pour accéder au commentaire.
 
 Vos marquages de fichiers vus appartiennent à la branche, et vos brouillons de commentaires restent liés à l’espace de travail dans tous les onglets — y compris dans les dossiers hors Git et les checkouts ayant une HEAD détachée. Vous les voyez sur tous vos appareils, et `leapmux git review` utilise les mêmes commentaires de branche et marquages. Une modification faite sur un autre appareil ou en ligne de commande s’affiche immédiatement. Marquer un fichier comme vu exige toujours une branche extraite : **Mark Viewed** reste donc désactivé lorsque la HEAD est détachée.
 
@@ -62,6 +62,10 @@ Vos marquages de fichiers vus appartiennent à la branche, et vos brouillons de 
 LeapMux choisit un agent affiché à l’écran qui travaille dans le même checkout, c’est-à-dire dans la même copie du dépôt. À défaut, il choisit l’agent que vous avez utilisé en dernier.
 
 **Paste into Chat**, dans la même barre d’outils, insère le même texte sans marques de citation. **Copy** le place dans votre presse-papiers.
+
+Pour poser une question sur les lignes sans envoyer de message à l’agent, cliquez sur **Ask in Side Chat…**. La [discussion parallèle](/docs/agents/side-chats/) s’ouvre sous les lignes.
+
+{{< screenshot src="side-chat-inline" alt="Un diff d’un fichier Go avec une discussion parallèle sous deux lignes ajoutées. Elle affiche deux questions avec leurs réponses et le champ pour une question complémentaire." >}}
 
 Pour faire référence à un fichier entier, ouvrez son menu **`⋯`** et choisissez **Mention in Chat**. Cette commande ajoute le chemin à votre message, par exemple `@src/app.ts`.
 

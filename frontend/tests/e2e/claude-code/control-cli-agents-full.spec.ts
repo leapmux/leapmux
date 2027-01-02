@@ -679,6 +679,7 @@ claudeTest.describe('control CLI agents full coverage', () => {
         'send',
         agentId,
         modelScript.prompt('Steer into lead.'),
+        '--queue',
       ]) as {
         input_id: string
       }
@@ -718,12 +719,14 @@ claudeTest.describe('control CLI agents full coverage', () => {
         'send',
         agentId,
         modelScript.prompt('Wait for the lead turn.'),
+        '--queue',
       ])
       const preemptItem = await runCLI(cli, [
         'agent',
         'send',
         agentId,
         modelScript.prompt('Preempt lead turn.'),
+        '--queue',
       ]) as {
         input_id: string
       }
@@ -770,6 +773,7 @@ claudeTest.describe('control CLI agents full coverage', () => {
           'send',
           agentId,
           modelScript.prompt(earlier),
+          '--queue',
         ])
         await runCLI(cli, [
           'agent',

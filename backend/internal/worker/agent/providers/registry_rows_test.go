@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -341,6 +342,9 @@ func TestRegisteredSideQuestionOptions(t *testing.T) {
 			}
 			assert.True(t, registry.SupportsSideQuestion(provider))
 			assert.Equal(t, want, options)
+			// The effort of a side chat reaches the helper only under an option that the read-only launch keeps.
+			effortID := registry.EffortOptionID(provider)
+			assert.Equal(t, "low", registry.SideQuestionOptions(provider, map[string]string{effortID: "low"})[effortID], "effort option %q", effortID)
 			options[agent.OptionIDModel] = "different-model"
 			assert.Equal(t, "model-id", source[agent.OptionIDModel])
 			assert.NotContains(t, registry.SideQuestionOptions(provider, nil), agent.OptionIDModel)
@@ -348,4 +352,49 @@ func TestRegisteredSideQuestionOptions(t *testing.T) {
 	}
 	assert.False(t, registry.SupportsSideQuestion(leapmuxv1.AgentProvider(99)))
 	assert.Nil(t, registry.SideQuestionOptions(leapmuxv1.AgentProvider(99), source))
+}
+
+// A side chat shows the text of a failed turn end as the cause of the failure. The app reads the same field for the
+// divider of the turn (extractors/resultDivider.ts of each provider).
+func TestTurnEndTextReadsTheErrorOfAFailedTurn(t *testing.T) {
+	t.Parallel()
+	registry := Registry()
+	const object, list, text = `{"message":"boom"}`, `["boom"]`, `"boom"`
+	for _, tc := range []struct {
+		name     string
+		provider leapmuxv1.AgentProvider
+		// frame holds cause in the place of %s.
+		frame, cause string
+	}{
+		{"Claude Code", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":%s}`, list},
+		{"Qoder", leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER, `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":%s}`, list},
+		{"Codex", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, `{"threadId":"thread","turn":{"id":"turn","status":"failed","error":%s}}`, object},
+		{"Command Code", leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE, `{"method":"turn/completed","params":{"turnId":"turn","stopReason":"run_error","error":%s}}`, object},
+		{"DeepSeek Harness", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS, `{"type":"turn/end","seq":2,"data":{"turn":1,"reason":{"kind":"error","error":%s}}}`, object},
+		{"Muse", leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, `{"method":"turn/completed","params":{"turnId":"turn","terminal":"failed","error":%s}}`, object},
+		{"Oh My Pi", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":%s},{"role":"toolResult"}]}`, text},
+		{"Pi", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":%s},{"role":"toolResult"}]}`, text},
+		{"ZCode", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, `{"type":"turn.failed","turnId":"turn","payload":{"error":%s}}`, object},
+		{"OpenCode", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"session.execution.failed","data":{"sessionID":"ses_1","error":%s}}`, object},
+		// The recovery of the event stream stores the record of the turn in the place of the event.
+		{"a recovered turn of OpenCode", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"idle","outcome":"failed","error":%s}`, object},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			read := func(raw string) string {
+				return registry.Plugin(tc.provider).TurnEndText(agent.MessageContent{Original: []byte(raw)})
+			}
+			assert.Equal(t, "boom", read(fmt.Sprintf(tc.frame, tc.cause)))
+			assert.Empty(t, read(fmt.Sprintf(tc.frame, "null")))
+			for _, other := range []string{"", "null", "[]", `{"type":"other","method":"other","params":{"error":{"message":"boom"}}}`} {
+				assert.Empty(t, read(other), other)
+			}
+		})
+	}
+	// Muse can give only a reason. A turn that did not fail has one too, and that reason is no answer.
+	muse := registry.Plugin(leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE)
+	for outcome, want := range map[string]string{"failed": "the model is overloaded", "completed": ""} {
+		raw := `{"method":"turn/completed","params":{"terminal":"` + outcome + `","reason":"the model is overloaded"}}`
+		assert.Equal(t, want, muse.TurnEndText(agent.MessageContent{Original: []byte(raw)}), outcome)
+	}
 }

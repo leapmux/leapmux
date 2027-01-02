@@ -2,8 +2,8 @@
 title: "Eine Stelle in einem langen Chat finden"
 description: "Ihre Prompts, die Fehler und die erste neue Nachricht in einem langen Chat finden: mit der Kopfzeile, der Gliederung, der Scroll-Leiste und Tastenkürzeln."
 type: docs
-weight: 6
-source_blob: 67830f5eed1132d9766cb66a1cff778487a7629e
+weight: 7
+source_blob: 4bfc12d18c7a51a4a74ed76be7343c95b973a64f
 ---
 
 Diese Seite zeigt, wie Sie in einem langen Chat eine Stelle finden: einen Ihrer Prompts, einen Fehler oder die erste Nachricht, die für Sie neu ist. Das alles funktioniert für den ganzen Chat, auch für alte Nachrichten, die der Browser noch nicht geladen hat.

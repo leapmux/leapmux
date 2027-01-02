@@ -3,7 +3,7 @@ title: "Glossaire"
 description: "La signification des termes de LeapMux et de sa documentation, d’agent à worktree. Chaque entrée contient une courte définition et un lien vers la page dédiée."
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 Cette page définit les termes employés dans LeapMux et dans sa documentation. Chaque entrée renvoie à la page qui donne les détails.
@@ -264,6 +264,10 @@ Pour votre compte, une session correspond à l’authentification d’un navigat
 
 Les faits et les instructions que tous vos agents lisent, quel que soit leur fournisseur. Chaque fait est une entrée. Chacune de vos machines contient la totalité de la mémoire. Consultez la page [Mémoire partagée et rôles](/docs/workspace/shared-memory/).
 
+### Side chat (discussion parallèle) {#side-chat}
+
+Une question posée à un agent en dehors de sa conversation, avec la réponse et les questions complémentaires. Consultez la section [Poser une question dans une discussion parallèle](/docs/agents/side-chats/).
+
 ### Snapshot (instantané) {#snapshot}
 
 Un état enregistré à un moment donné. Pour les worktrees, il s’agit du résultat combiné de plusieurs branches que vous souhaitez tester : consultez la page [Vérifier le travail mené en parallèle avant de fusionner](/docs/guides/verify-parallel-work/). Pour un onglet de navigateur, il s’agit de la description textuelle de la page que lit un agent : consultez la page [Laisser un agent utiliser le navigateur](/docs/cli/agent-browser/).
@@ -296,7 +300,7 @@ Un assistant qu’un agent démarre de lui-même pour une partie de son travail.
 
 ### Tab (onglet) {#tab}
 
-Un élément d’une tuile, qui appartient à l’un des neuf types suivants : Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library ou Usage. Consultez la page [Onglets](/docs/workspace/tabs/).
+Un élément d’une tuile, qui appartient à l’un des dix types suivants : Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, Usage ou Side Chats. Consultez la page [Onglets](/docs/workspace/tabs/).
 
 ### Tile (tuile) {#tile}
 

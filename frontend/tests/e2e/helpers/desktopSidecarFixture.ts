@@ -1045,7 +1045,7 @@ export async function startDesktopSidecarFixture(
       case 'list_external_apps':
         return []
       case 'inspect_local_busy_work':
-        return { agents: [], terminals: [] }
+        return { agents: [], terminals: [], sideChats: [] }
       default:
         throw new Error(`unhandled desktop sidecar Tauri invoke: ${cmd}`)
     }

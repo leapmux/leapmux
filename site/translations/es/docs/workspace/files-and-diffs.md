@@ -3,7 +3,7 @@ title: "Archivos y diffs"
 description: "Vea qué cambió un agente, compare versiones de un archivo, envíe líneas al agente con un comentario y obtenga una vista previa de Markdown, imágenes y HTML."
 type: docs
 weight: 8
-source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
+source_blob: f13d0de58103e759800523c9cee9936c7da5a5c7
 ---
 
 La sección **Files** de la barra lateral derecha muestra la carpeta de la pestaña activa, en la máquina donde se ejecuta esa pestaña. Úsela para ver qué cambió un agente, leer un archivo y enviar líneas al agente con un comentario.
@@ -47,7 +47,7 @@ Seleccione **Branch** cuando un agente confirma sus cambios con commits. El text
 
 - **Mark Viewed**, encima de un diff, marca un archivo que usted ha leído. La marca es válida para el contenido que el archivo tiene en ese momento. Después del siguiente cambio, la pestaña del archivo muestra **Changed since last review**, y **Since Last Review** muestra solo ese cambio.
 - Tanto **Branch** como **Changes** comienzan en **Tree View** y comparten el selector **Tree View** / **Flat List**. En **Branch**, **Sort By → Review Risk** ordena los archivos para la revisión: primero los esquemas de bases de datos y las definiciones de API; después, los archivos de compilación y los lockfiles, y por último, el código fuente, las pruebas y los documentos.
-- **Comment**, en la barra de herramientas de una selección, crea un borrador de comentario en Markdown con archivos adjuntos opcionales sobre diffs (incluidas líneas eliminadas y añadidas juntas), archivos de código fuente, Markdown renderizado, vistas previas de HTML, artefactos o mensajes del chat. Los comentarios en código y diffs aparecen integrados debajo de las líneas comentadas; los comentarios en texto renderizado, artefactos y mensajes del chat aparecen resaltados con un marcador. Abra **Drafts** en la barra de título o debajo de un archivo para filtrar sus borradores, ir directamente a su ubicación, editarlos o enviarlos al agente que elija.
+- **Comment**, en la barra de herramientas de una selección, crea un borrador de comentario en Markdown con archivos adjuntos opcionales sobre diffs (incluidas líneas eliminadas y añadidas juntas), archivos de código fuente, Markdown renderizado, vistas previas de HTML, artefactos, mensajes del chat o la salida de una terminal. Los comentarios en código y diffs aparecen integrados debajo de las líneas comentadas; los comentarios en texto renderizado, artefactos y mensajes del chat aparecen resaltados con un marcador. Un comentario sobre la salida de una terminal aparece solo en **Drafts**. Abra **Drafts** en la barra de título o debajo de un archivo para filtrar sus borradores, ir directamente a su ubicación, editarlos o enviarlos al agente que elija. Un comentario sobre líneas aparece en cada vista que incluye la versión de esas líneas. Por ejemplo, un comentario sobre una línea añadida de un diff con el archivo en el disco también aparece en **Working**. El editor de un comentario que usted no ha guardado sigue la misma regla y conserva su texto. Cuando las líneas de un comentario ya no contienen el texto que usted comentó, por ejemplo, después de que el agente edite el archivo, el comentario permanece en la misma línea y muestra **Anchor moved** y el texto que usted comentó. Mientras el archivo está abierto, **Drafts** muestra el mismo distintivo. Cuando una vista no puede mostrar un comentario, la barra debajo del archivo indica el motivo: **1 comment in another version**, **1 comment on a line not shown here** o **1 comment past the shown part**. Un comentario sin guardar aparece allí como **1 unsaved comment**. Haga clic allí en **Show** para ir al comentario.
 
 Las marcas de archivo visto pertenecen a la rama, mientras que sus borradores de comentarios pertenecen al espacio de trabajo en todas las pestañas — incluidas las carpetas fuera de Git y los checkouts en detached HEAD. Los ve en todos sus dispositivos, y `leapmux git review` usa los mismos comentarios de rama y marcas. Los cambios hechos en otro dispositivo o en la línea de comandos aparecen de inmediato. Marcar un archivo como visto sigue necesitando una rama activa, por lo que **Mark Viewed** está desactivado en detached HEAD.
 
@@ -62,6 +62,10 @@ Las marcas de archivo visto pertenecen a la rama, mientras que sus borradores de
 LeapMux elige un agente que está en su pantalla y trabaja en el mismo checkout, es decir, en la misma copia del repositorio. Si no hay ninguno, elige el último agente que usted usó.
 
 **Paste into Chat**, en la misma barra de herramientas, inserta el mismo texto sin marcas de cita. **Copy** lo copia en su portapapeles.
+
+Para preguntar sobre las líneas sin enviar un mensaje al agente, haga clic en **Ask in Side Chat…**. El [chat paralelo](/docs/agents/side-chats/) se abre debajo de las líneas.
+
+{{< screenshot src="side-chat-inline" alt="Un diff de un archivo de Go con un chat paralelo debajo de dos líneas añadidas. Muestra dos preguntas con sus respuestas y el campo para una pregunta de seguimiento." >}}
 
 Para hacer referencia a un archivo completo, abra su menú **`⋯`** y seleccione **Mention in Chat**. Esto añade la ruta a su mensaje, como `@src/app.ts`.
 

@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
+source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -225,7 +225,7 @@ Un Worker est le programme qui exécute vos agents et vos terminaux sur une mach
 
 L’état à côté de l’interrupteur indique si le Worker est connecté. Une fois le Worker connecté, cet ordinateur apparaît dans la section **Workers** de la barre latérale.
 
-Le Worker local s’arrête lorsque vous désactivez l’interrupteur, que vous vous déconnectez de votre compte, que vous changez de mode ou que vous quittez LeapMux Desktop. LeapMux vous demande d’abord confirmation lorsqu’un agent ou un terminal travaille encore. **Stop Worker…**, dans le menu du Worker, désactive aussi l’interrupteur.
+Le Worker local s’arrête lorsque vous désactivez l’interrupteur, que vous vous déconnectez de votre compte, que vous changez de mode ou que vous quittez LeapMux Desktop. LeapMux vous demande d’abord confirmation lorsqu’un agent ou un terminal travaille encore, ou lorsqu’une [discussion parallèle](/docs/agents/side-chats/) est encore en train de répondre. **Stop Worker…**, dans le menu du Worker, désactive aussi l’interrupteur.
 
 Pendant que le Worker local s’exécute, les agents et les terminaux de vos autres machines peuvent aussi utiliser cet ordinateur. Ils peuvent y lire vos fichiers, y ouvrir des terminaux et y démarrer des agents. Pour leur refuser cet accès, désactivez **Let agents on your other machines use this computer**. La modification s’applique immédiatement, et les agents de cet ordinateur restent actifs. Vous pouvez aussi modifier ce paramètre avant d’activer le Worker local. La section [Refuser les commandes de vos autres Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) répertorie ce que ce paramètre n’empêche pas.
 

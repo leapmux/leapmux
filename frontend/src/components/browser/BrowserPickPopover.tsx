@@ -4,14 +4,18 @@ import type { PaneRect, Size } from './browserGeometry'
 import type { BrowserPick, BrowserSourceLocation } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { AgentInputDeliveryMode } from '~/lib/sendAgentInput'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
+import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
 import SendHorizontal from 'lucide-solid/icons/send-horizontal'
 import X from 'lucide-solid/icons/x'
 import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
-import { formatPickElementLabel } from '~/components/chat/model/browserPickBlock'
+import { formatPickElementLabel, sanitizePickUrlForDisplay } from '~/components/chat/model/browserPickBlock'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
+import { selectionActionTitle } from '~/components/common/selectionDestination'
 import { Spinner } from '~/components/common/Spinner'
 import { Tooltip } from '~/components/common/Tooltip'
+import { useSideChatStarter } from '~/components/sidechat/sideChatStarter'
+import { SideChatSourceKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { clamp } from '~/lib/clamp'
 import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
@@ -72,6 +76,10 @@ export function pickPopoverPlace(box: PaneRect | null, popover: Size, area: Size
 
 export interface BrowserPickPopoverProps {
   pick: BrowserPick
+  /** The Worker that runs the browser. */
+  workerId: string
+  /** The working directory of the Browser tab on that Worker. It finds an agent for a side chat while no agent is bound. */
+  workingDir?: string | undefined
   /** The element's box in the page area's CSS px; null while no frame is drawn. */
   anchor: () => PaneRect | null
   /** The agent bound to the tab; `''` for none. The popover sends there until the user chooses another. */
@@ -146,6 +154,35 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
     onCleanup(() => URL.revokeObjectURL(url))
     return url
   })
+
+  const sideChat = useSideChatStarter({
+    workerId: () => props.workerId,
+    label: () => {
+      const address = sanitizePickUrlForDisplay(props.pick.url)
+      return `${pickElementLine(props.pick)} on ${address ? `${address.host}${address.path}` : 'the page'}`
+    },
+    kind: SideChatSourceKind.BROWSER_ELEMENT,
+    origin: () => ({ agentId: props.boundAgentId || undefined, workingDir: props.workingDir || undefined }),
+  })
+  /** The picked element in the viewport. An element without a box leaves the place of the popover. */
+  const pickedRect = () => {
+    const box = props.anchor()
+    const area = popover.parentElement?.getBoundingClientRect()
+    return box && area
+      ? new DOMRect(area.left + box.x, area.top + box.y, box.width, box.height)
+      : popover.getBoundingClientRect()
+  }
+  /** The side chat takes the note along. It gets no image, because a side chat has no attachments. */
+  const askInSideChat = () => {
+    const started = sideChat()?.start({
+      excerpt: props.pick.block,
+      question: noteText(),
+      rect: pickedRect(),
+      element: popover,
+    })
+    if (started)
+      props.onDismiss()
+  }
 
   const reposition = () => {
     const area = popover.parentElement?.getBoundingClientRect()
@@ -259,6 +296,19 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
                     .catch(() => {})
                     .finally(() => setSavingCrop(false))
                 }}
+              />
+            )}
+          </Show>
+          <Show when={sideChat()}>
+            {chat => (
+              <IconButton
+                icon={MessageCircleQuestionMark}
+                size="sm"
+                title={chat().disabledReason() ?? selectionActionTitle('Ask in Side Chat', chat().agentTitle())}
+                aria-label="Ask in Side Chat…"
+                state={chat().disabledReason() === undefined ? IconButtonState.Enabled : IconButtonState.Disabled}
+                data-testid="browser-pick-side-chat"
+                onClick={askInSideChat}
               />
             )}
           </Show>

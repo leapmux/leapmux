@@ -28,7 +28,6 @@ import {
 } from '~/lib/layout'
 import { closedTabItemFromTab, orderClosedTabsForRestore } from '~/stores/closedTabs.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
-import { isArtifactViewerTabType } from '~/stores/tab.types'
 import { deletedBranchCommit, warnKeptBranch } from './closeResultToast'
 import { NO_WORKTREE_CHOICE } from './closeTabOnWorker'
 import { showDeletionToast } from './deletionToast'
@@ -237,14 +236,27 @@ export function buildWorktreeTabReview(
 
 /**
  * Whether a tab type participates in Git worktree/checkout inspection and
- * live-process busy confirmation on close. Viewer-only tabs (`ARTIFACT`,
- * `ARTIFACT_GROUP`, `ARTIFACTS`, `IMAGE`, `USAGE`) never own a worktree or running process.
+ * live-process busy confirmation on close. A viewer-only tab never owns a
+ * worktree or a running process. The type checker refuses a new tab type
+ * without an entry.
  */
+const TAKES_PART_IN_CHECKOUT_CLOSE: Record<TabType, boolean> = {
+  [TabType.UNSPECIFIED]: true,
+  [TabType.AGENT]: true,
+  [TabType.TERMINAL]: true,
+  [TabType.FILE]: true,
+  [TabType.BROWSER]: true,
+  [TabType.IMAGE]: false,
+  [TabType.ARTIFACT]: false,
+  [TabType.ARTIFACT_GROUP]: false,
+  [TabType.ARTIFACTS]: false,
+  [TabType.USAGE]: false,
+  [TabType.SIDE_CHATS]: false,
+}
+
+/** A type that this app does not know, from a newer Hub, takes part. */
 export function tabParticipatesInCheckoutClose(type: TabType): boolean {
-  return !isArtifactViewerTabType(type)
-    && type !== TabType.ARTIFACTS
-    && type !== TabType.IMAGE
-    && type !== TabType.USAGE
+  return TAKES_PART_IN_CHECKOUT_CLOSE[type] ?? true
 }
 
 /**

@@ -1,8 +1,8 @@
 import type { GroupOverviewView } from './ArtifactGroupOverview'
 import type { ArtifactGroupSelection } from './ArtifactGroupTree'
 import { createSignal } from 'solid-js'
+import { createAccountScopedCache } from '~/lib/accountScopedCache'
 import { lruGet, lruSet } from '~/lib/mapLru'
-import { createAccountScopedCache } from './accountScopedCache'
 import { DEFAULT_GROUP_OVERVIEW_VIEW } from './ArtifactGroupOverview'
 
 /** The overview of the group itself, which a tab shows first. */

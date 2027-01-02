@@ -966,6 +966,8 @@ func reviewCommentPath(comment *leapmuxv1.ReviewDraftComment) string {
 		return fmt.Sprintf("%s v%d", target.Artifact.GetArtifactTitle(), target.Artifact.GetArtifactOrdinal())
 	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
 		return fmt.Sprintf("%s #%d", target.ChatMessage.GetAgentTitle(), target.ChatMessage.GetMessageSeq())
+	case *leapmuxv1.ReviewCommentAnchor_Terminal:
+		return target.Terminal.GetTerminalTitle()
 	default:
 		return ""
 	}

@@ -120,6 +120,9 @@ func checkFlags(t TestingT, leaf *cobra.Command, rules TreeRules) {
 		}
 		assert.Falsef(t, startsWithCapitalizedWord(f.Usage), "the help of %s --%s must start with a lowercase letter: %q", leaf.CommandPath(), f.Name, f.Usage)
 		assert.Falsef(t, strings.HasSuffix(f.Usage, "."), "the help of %s --%s ends without a period: %q", leaf.CommandPath(), f.Name, f.Usage)
+		if (cli.FlagInfo{Type: f.Value.Type()}).Repeatable() {
+			assert.NotContainsf(t, f.Usage, "repeatable", "the help of %s --%s must not say \"repeatable\", because cli.FlagInfo.Text adds it", leaf.CommandPath(), f.Name)
+		}
 		// Guard against hand-written "one of: ..." in flag help when cli.SetEnum
 		// was forgotten (SetEnum populates the enum annotation and drives shell
 		// completion and `leapmux commands --json`).

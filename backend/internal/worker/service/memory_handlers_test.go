@@ -1241,14 +1241,14 @@ func TestDeleteMemoryRole_InBatches(t *testing.T) {
 		}
 		other.Refresh(t.Context())
 		commits := 0
-		f.calls.Before = func(name string, req proto.Message) error {
+		f.calls.SetBefore(func(name string, req proto.Message) error {
 			if name == "CommitAccountChange" {
 				if commits++; commits == 2 {
 					writeObjects(t, other, "rename", &leapmuxv1.StoredObject{ObjectId: "memory/oncall", ChangedBy: changedByUser(), Body: &leapmuxv1.StoredObject_MemoryRole{MemoryRole: &leapmuxv1.MemoryRole{Name: "Pager"}}})
 				}
 			}
 			return nil
-		}
+		})
 		refusal := f.callAs(t, direct(), leapmuxv1connect.WorkerMemoryServiceDeleteMemoryRoleProcedure, &leapmuxv1.DeleteMemoryRoleRequest{RoleId: "oncall", ExpectedChangeId: role.GetChangeId(), ChangeId: "gone"}, &leapmuxv1.DeleteMemoryRoleResponse{})
 		assert.Equal(t, codeAborted, refusal.code)
 		left := roles(f)
@@ -1332,7 +1332,7 @@ func TestDeletedWorkspaces(t *testing.T) {
 
 	// This machine stops after the first batch.
 	commits := 0
-	f.calls.Before = func(name string, _ proto.Message) error {
+	f.calls.SetBefore(func(name string, _ proto.Message) error {
 		if name == "CommitAccountChange" {
 			if commits++; commits == 2 {
 				f.offline.Store(true)
@@ -1340,7 +1340,7 @@ func TestDeletedWorkspaces(t *testing.T) {
 			}
 		}
 		return nil
-	}
+	})
 	f.hub.DeleteWorkspace("ws1")
 	f.hub.DeleteWorkspace("ws3")
 	f.svc.AccountStore.Trigger()

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -101,6 +102,12 @@ func joinArtifactGroupPath(parent, name string) string {
 	return parent + "/" + name
 }
 
+// artifactGroupSegment is the name of an artifact directly inside a group when the caller
+// states none: its file name, or its title when it has no file name.
+func artifactGroupSegment(fileName, title string) string {
+	return artifact.GroupSegmentFromName(cmp.Or(fileName, title))
+}
+
 // checkArtifactGroupPathFree refuses a path that a subgroup or an artifact of the
 // tree already uses. A group and an artifact share one set of paths, because an
 // archive cannot hold a file and a directory with the same name.
@@ -146,11 +153,7 @@ func (svc *Service) placeArtifactInGroup(
 	}
 	name := prepared.groupRelativePath
 	if name == "" {
-		name = prepared.envelope.FileName
-		if name == "" {
-			name = prepared.envelope.Title
-		}
-		name = artifact.GroupSegmentFromName(name)
+		name = artifactGroupSegment(prepared.envelope.FileName, prepared.envelope.Title)
 	}
 	path := joinArtifactGroupPath(parent.RelativePath, name)
 	if err := artifact.ValidateGroupPath(path); err != nil {

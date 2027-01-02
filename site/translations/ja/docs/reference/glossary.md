@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -264,6 +264,10 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 
 プロバイダーを問わず、自分のすべてのエージェントが読み取る情報と指示です。1件の情報を、エントリーといいます。共有メモリ全体が、自分の各マシンに保存されます。「[共有メモリとロール](/docs/workspace/shared-memory/)」を参照してください。
 
+### Side chat（サイドチャット） {#side-chat}
+
+会話に残さずにエージェントにする質問と、その回答、追加の質問です。「[サイドチャットで質問する](/docs/agents/side-chats/)」を参照してください。
+
 ### Snapshot（スナップショット） {#snapshot}
 
 ある時点の状態を保存したものです。worktreeの場合は、テストの対象となる、複数のブランチを統合した結果を指します。「[マージ前に並列作業を検証する](/docs/guides/verify-parallel-work/)」を参照してください。ブラウザータブの場合は、エージェントが読み取る、ページの内容を表すテキストを指します。「[エージェントにブラウザーを使わせる](/docs/cli/agent-browser/)」を参照してください。
@@ -296,7 +300,7 @@ LeapMux Desktopの最初の画面です。ここで**Solo**または**Distribute
 
 ### Tab（タブ） {#tab}
 
-タイルの中の1つの項目です。Agent、Terminal、Browser、File、Image、Artifact、Artifact Group、Artifacts Library、Usageの9種類があります。「[タブ](/docs/workspace/tabs/)」を参照してください。
+タイルの中の1つの項目です。Agent、Terminal、Browser、File、Image、Artifact、Artifact Group、Artifacts Library、Usage、Side Chatsの10種類があります。「[タブ](/docs/workspace/tabs/)」を参照してください。
 
 ### Tile（タイル） {#tile}
 

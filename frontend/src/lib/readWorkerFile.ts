@@ -18,6 +18,15 @@ import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
  */
 const PAGE_BYTES = FILE_READ_LIMIT_BYTES
 
+/** The file changed between two requests of one read. The next read of the file can succeed. */
+export class FileChangedError extends Error {
+  override readonly name = 'FileChangedError'
+
+  constructor() {
+    super('The file changed while it was read')
+  }
+}
+
 /**
  * How many page requests run at the same time.
  * A worker whose operator configured a small message size splits one preview into
@@ -148,7 +157,7 @@ export async function readWorkerFile(options: {
   }
   const validateContent = (content: Uint8Array) => {
     if (verifyPreview && (response.previewSha256.length !== 32 || !sha256(content).every((byte, index) => byte === response.previewSha256[index])))
-      throw new Error('The file changed while it was read')
+      throw new FileChangedError()
   }
   if (BigInt(response.content.length) === response.totalSize) {
     validateContent(response.content)
@@ -191,7 +200,7 @@ export async function readWorkerFile(options: {
       }, { signal: pages.signal })
       signal?.throwIfAborted()
       if (page.totalSize !== response.totalSize || (page.modTime && response.modTime && page.modTime !== response.modTime))
-        throw new Error('The file changed while it was read')
+        throw new FileChangedError()
       if (page.content.length === 0 || offset + page.content.length > range.end)
         throw new Error('The file could not be read completely')
       complete.set(page.content, offset)
@@ -343,7 +352,7 @@ export async function readWorkerFileWindow(options: {
         }, { signal: pages.signal })
         signal?.throwIfAborted()
         if (page.totalSize !== firstPage.totalSize || (page.modTime && firstPage.modTime && page.modTime !== firstPage.modTime)) {
-          throw new Error('The file changed while it was read')
+          throw new FileChangedError()
         }
         if (page.content.length === 0) {
           shortEofOffset = Math.min(shortEofOffset, localOffset)

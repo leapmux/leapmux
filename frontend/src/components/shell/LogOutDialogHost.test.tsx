@@ -36,6 +36,7 @@ const BUSY_WORK: LocalBusyWork = {
       totalCount: 1,
     },
   ],
+  sideChats: [],
 }
 
 let live = new AbortController()
@@ -124,6 +125,17 @@ describe('LogOutDialogHost', () => {
     expect(confirm).toHaveAccessibleName('Confirm?')
     fireEvent.click(confirm)
     await expect(answer).resolves.toEqual({ deleteData: true, remember: false })
+  })
+
+  it('asks when only a side chat still answers', async () => {
+    mocks.busyWork = { agents: [], terminals: [], sideChats: [
+      { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
+    ] }
+    const { dialog } = await open('keep')
+    expect(dialog.getByText('Logging out stops work in 1 side chat:')).toBeInTheDocument()
+    expect(dialog.getByText('Why does the retry wait twice?')).toBeInTheDocument()
+    expect(dialog.getByText('This side chat is still answering. Logging out stops the answer.')).toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: 'Log Out Anyway' })).toBeInTheDocument()
   })
 
   it('asks only about the work when a choice is stored', async () => {

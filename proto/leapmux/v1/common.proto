@@ -21,6 +21,8 @@ enum TabType {
   TAB_TYPE_USAGE = 8;
   // Hierarchical artifact group master-detail viewer tab.
   TAB_TYPE_ARTIFACT_GROUP = 9;
+  // The saved side chats of each online Worker.
+  TAB_TYPE_SIDE_CHATS = 10;
 }
 
 // WorkspaceArchiveState identifies whether a workspace accepts mutations and

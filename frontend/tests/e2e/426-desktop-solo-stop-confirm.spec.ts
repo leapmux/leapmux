@@ -70,11 +70,13 @@ const SAMPLE_BUSY_WORK: LocalBusyWork = {
       totalCount: 2,
     },
   ],
+  sideChats: [],
 }
 
 const EMPTY_BUSY_WORK: LocalBusyWork = {
   agents: [],
   terminals: [],
+  sideChats: [],
 }
 
 const DEFAULT_SSH_AUTH_DIAGNOSTICS: SshAuthDiagnostics = {
@@ -204,8 +206,8 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
         case 'inspect_local_busy_work':
           return Promise.resolve(harness.busyWork)
         case 'begin_switch_mode': {
-          const isEmpty = harness.busyWork.agents.length === 0 && harness.busyWork.terminals.length === 0
-          if (isEmpty)
+          const { agents, terminals, sideChats } = harness.busyWork
+          if (agents.length + terminals.length + sideChats.length === 0)
             return Promise.resolve({ kind: 'proceed', switchId: 1 })
           return Promise.resolve({
             kind: 'confirm',
@@ -442,6 +444,34 @@ test.describe('desktop Solo stop confirmation', () => {
     await confirmBtn.click()
     await expect(dialog).not.toBeVisible()
     await expect.poll(async () => (await readHarnessState(page)).switchModeCalls).toBe(1)
+  })
+
+  test('asks before a quit and before Switch Mode when only a side chat still answers', async ({ page }) => {
+    const sideChatWork: LocalBusyWork = {
+      ...EMPTY_BUSY_WORK,
+      sideChats: [
+        { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
+      ],
+    }
+    await emitQuitConfirm(page, 103, sideChatWork)
+    const dialog = page.getByTestId('local-stop-confirm-dialog')
+    await expect(dialog.getByRole('heading', { name: 'Quit LeapMux' })).toBeVisible()
+    await expect(dialog).toContainText('Quitting stops work in 1 side chat:')
+    await expect(dialog).toContainText('Why does the retry wait twice?')
+    await expect(dialog).toContainText('This side chat is still answering. Quitting stops the answer.')
+    await dialog.getByTestId('local-stop-confirm-cancel').click()
+    await expect(dialog).not.toBeVisible()
+
+    await page.evaluate((work) => {
+      const h = (window as unknown as { __soloStopHarness: SoloStopHarness }).__soloStopHarness
+      h.setBusyWork(work)
+    }, sideChatWork)
+    await page.getByTestId('app-menu-trigger').click()
+    await page.getByRole('menuitem', { name: 'Switch Mode…' }).click()
+    await expect(dialog).toContainText('Switching mode stops work in 1 side chat:')
+    await dialog.getByTestId('local-stop-confirm-cancel').click()
+    await expect(dialog).not.toBeVisible()
+    expect((await readHarnessState(page)).switchModeCalls).toBe(0)
   })
 
   test('calls switch_mode directly without a dialog when solo work is idle', async ({ page }) => {

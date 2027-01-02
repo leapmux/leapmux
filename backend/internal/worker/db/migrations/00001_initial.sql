@@ -963,7 +963,8 @@ CREATE TABLE worker_tab_payloads (
     user_id      TEXT NOT NULL CHECK (user_id <> ''),
     tab_id       TEXT NOT NULL,
     -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE,
-    -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER, 8 = USAGE, 9 = ARTIFACT_GROUP.
+    -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER, 8 = USAGE, 9 = ARTIFACT_GROUP,
+    -- 10 = SIDE_CHATS.
     -- TestWorkerTabPayloadTypesMatchThePayloadKinds pins the set to the kinds
     -- of TabPayload's oneof. Stored rather than derived from the payload so
     -- tab_locations can project it without decoding a blob, and so a row whose
@@ -976,7 +977,7 @@ CREATE TABLE worker_tab_payloads (
     -- newOwnedTabKey and bootstrap's payload-tab filter -- have no default
     -- case, so an out-of-range row would be keyed against nothing in the hub's
     -- tab list and reaped as an orphan.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 9),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 10),
     -- The serialized leapmux.v1.TabPayload. Opaque here on purpose: the shared
     -- columns beside it are exactly what shared code reads, and the kind-
     -- specific half belongs to the kind. Adding a payload kind is a proto
@@ -1232,6 +1233,7 @@ CREATE TABLE artifact_discovery_identities (
     revision_id TEXT NOT NULL REFERENCES artifact_revisions(id) ON DELETE CASCADE,
     PRIMARY KEY (original_message_id, block_locator)
 );
+CREATE INDEX idx_artifact_discovery_identities_revision ON artifact_discovery_identities(revision_id);
 
 CREATE TABLE artifact_tab_refs (
     user_id TEXT NOT NULL,
@@ -1409,9 +1411,9 @@ CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_
 -- HARD DELETED on close, so its presence IS its openness.
 --
 -- The projection covers Git-participating payload-backed kinds only (FILE = 3
--- and BROWSER = 7); IMAGE (4), ARTIFACT (5), ARTIFACTS (6),
--- USAGE (8), and ARTIFACT_GROUP (9) never
--- participate in worktrees or quake reference counts.
+-- and BROWSER = 7); IMAGE (4), ARTIFACT (5), ARTIFACTS (6), USAGE (8),
+-- ARTIFACT_GROUP (9), and SIDE_CHATS (10) never participate in worktrees or
+-- quake reference counts.
 -- TestTabLocationsPayloadFilterMatchesProtoOrdinals pins the literals below.
 --
 -- workspace_archived rides along so the QUAKE REFERENCE COUNT can read this
@@ -1434,7 +1436,7 @@ CREATE TABLE tab_creations (
     worker_id TEXT NOT NULL CHECK (worker_id <> ''),
     tab_id TEXT NOT NULL,
     -- TabType ordinal. TestTabCreationEnumColumnsMatchProto pins the range.
-    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 9),
+    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 10),
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
     request_payload BLOB NOT NULL,
     publication_payload BLOB NOT NULL,
@@ -1673,8 +1675,8 @@ CREATE TABLE review_draft_comments (
     workspace_id           TEXT NOT NULL DEFAULT '',
     repo_root              TEXT NOT NULL DEFAULT '',
     branch_name            TEXT NOT NULL DEFAULT '',
-    -- ReviewCommentAnchorKind ordinal (1..5); pinned in enum_column_numbering_test.go.
-    anchor_kind            INTEGER NOT NULL CHECK (typeof(anchor_kind) = 'integer') CHECK (anchor_kind BETWEEN 1 AND 5),
+    -- ReviewCommentAnchorKind ordinal (1..6); pinned in enum_column_numbering_test.go.
+    anchor_kind            INTEGER NOT NULL CHECK (typeof(anchor_kind) = 'integer') CHECK (anchor_kind BETWEEN 1 AND 6),
     file_path              TEXT NOT NULL DEFAULT '',
     working_dir            TEXT NOT NULL DEFAULT '',
     diff_base              TEXT NOT NULL DEFAULT '',
@@ -1697,6 +1699,9 @@ CREATE TABLE review_draft_comments (
     chat_agent_title       TEXT NOT NULL DEFAULT '',
     chat_message_seq       INTEGER NOT NULL DEFAULT 0 CHECK (typeof(chat_message_seq) = 'integer' AND chat_message_seq >= 0),
     chat_message_id        TEXT NOT NULL DEFAULT '',
+    terminal_id            TEXT NOT NULL DEFAULT '',
+    terminal_title         TEXT NOT NULL DEFAULT '',
+    terminal_line_count    INTEGER NOT NULL DEFAULT 0 CHECK (typeof(terminal_line_count) = 'integer' AND terminal_line_count >= 0),
     quoted_hunk            TEXT NOT NULL DEFAULT '',
     body                   TEXT NOT NULL CHECK (body <> ''),
     revision               INTEGER NOT NULL DEFAULT 1 CHECK (typeof(revision) = 'integer' AND revision >= 1),
@@ -1717,6 +1722,59 @@ CREATE TABLE review_draft_comment_attachments (
     size_bytes  INTEGER NOT NULL CHECK (typeof(size_bytes) = 'integer' AND size_bytes >= 0)
 );
 CREATE INDEX idx_review_draft_comment_attachments_comment ON review_draft_comment_attachments(comment_id, ordinal);
+
+-- Side chats: questions that the user asks beside an agent. They are never part of a transcript.
+-- No foreign key to agents, because a side chat outlives the agent that answered it.
+CREATE TABLE side_chats (
+    id             TEXT PRIMARY KEY CHECK (id <> ''),
+    user_id        TEXT NOT NULL CHECK (user_id <> ''),
+    workspace_id   TEXT NOT NULL CHECK (workspace_id <> ''),
+    -- SideChatSource.
+    source         BLOB NOT NULL CHECK (typeof(source) = 'blob'),
+    created_at     DATETIME NOT NULL,
+    last_asked_at  DATETIME NOT NULL
+);
+CREATE INDEX idx_side_chats_user ON side_chats(user_id, last_asked_at, id);
+CREATE INDEX idx_side_chats_workspace ON side_chats(user_id, workspace_id, last_asked_at, id);
+CREATE INDEX idx_side_chats_last_asked ON side_chats(last_asked_at);
+
+CREATE TABLE side_chat_turns (
+    id             TEXT PRIMARY KEY CHECK (id <> ''),
+    chat_id        TEXT NOT NULL REFERENCES side_chats(id) ON DELETE CASCADE,
+    ordinal        INTEGER NOT NULL CHECK (typeof(ordinal) = 'integer' AND ordinal >= 1),
+    agent_id       TEXT NOT NULL CHECK (agent_id <> ''),
+    agent_title    TEXT NOT NULL DEFAULT '',
+    -- TestAgentProviderColumnChecksMatchProto checks the agent_provider list.
+    agent_provider INTEGER NOT NULL
+        CHECK (typeof(agent_provider) = 'integer') CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
+    -- The directory of the agent. The turn keeps it, because it outlives the agent.
+    working_dir    TEXT NOT NULL DEFAULT '',
+    -- The model and effort options that the helper started with.
+    options        TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(options) AND json_type(options) = 'object'),
+    -- The options of the request. A repeated request with other options is another question.
+    requested_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(requested_options) AND json_type(requested_options) = 'object'),
+    question       TEXT NOT NULL CHECK (question <> ''),
+    answer         TEXT NOT NULL DEFAULT '',
+    -- SideChatTurnState ordinal (1..4); pinned in enum_column_numbering_test.go.
+    state          INTEGER NOT NULL CHECK (typeof(state) = 'integer') CHECK (state BETWEEN 1 AND 4),
+    failure        TEXT NOT NULL DEFAULT '',
+    asked_at       DATETIME NOT NULL,
+    duration_ms    INTEGER NOT NULL DEFAULT 0 CHECK (typeof(duration_ms) = 'integer' AND duration_ms >= 0),
+    steps_truncated INTEGER NOT NULL DEFAULT 0 CHECK (typeof(steps_truncated) = 'integer' AND steps_truncated IN (0, 1)),
+    UNIQUE (chat_id, ordinal)
+);
+CREATE UNIQUE INDEX idx_side_chat_turns_running ON side_chat_turns(chat_id) WHERE state = 1;
+
+-- The messages of the helper behind one answer, in their provider form, for the Steps row.
+CREATE TABLE side_chat_steps (
+    turn_id             TEXT NOT NULL REFERENCES side_chat_turns(id) ON DELETE CASCADE,
+    ordinal             INTEGER NOT NULL CHECK (typeof(ordinal) = 'integer' AND ordinal >= 1),
+    -- The tool call of the message. Its request and its result have one span. Empty for other messages.
+    span_id             TEXT NOT NULL DEFAULT '',
+    -- AgentChatMessage, as ListAgentMessages returns it. Its seq is the ordinal.
+    message             BLOB NOT NULL CHECK (typeof(message) = 'blob'),
+    PRIMARY KEY (turn_id, ordinal)
+) WITHOUT ROWID;
 
 -- The Automations that this worker stores and runs. A registration for another user keeps
 -- the rows, so every reader filters by owner_user_id and hub_url.
@@ -2406,6 +2464,9 @@ DROP TABLE IF EXISTS automation_snoozes;
 DROP TABLE IF EXISTS automation_replaced_specs;
 DROP TABLE IF EXISTS automation_settings;
 DROP TABLE IF EXISTS automations;
+DROP TABLE IF EXISTS side_chat_steps;
+DROP TABLE IF EXISTS side_chat_turns;
+DROP TABLE IF EXISTS side_chats;
 DROP TABLE IF EXISTS review_draft_comment_attachments;
 DROP TABLE IF EXISTS review_draft_comments;
 DROP TABLE IF EXISTS review_marks;

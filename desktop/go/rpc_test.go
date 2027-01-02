@@ -1560,6 +1560,7 @@ func TestRPCSessionInspectLocalBusyWork(t *testing.T) {
 						TotalCount: 5,
 					},
 				},
+				SideChats: []busywork.SideChat{{ChatID: "chat-1", Title: "Why does the retry wait twice?"}},
 			}
 		},
 	}, "")
@@ -1594,6 +1595,10 @@ func TestRPCSessionInspectLocalBusyWork(t *testing.T) {
 	assert.Equal(t, "node", busy.GetTerminals()[0].GetProcesses()[0].GetName())
 	assert.Equal(t, int32(51240), busy.GetTerminals()[0].GetProcesses()[1].GetPid())
 	assert.Equal(t, "esbuild", busy.GetTerminals()[0].GetProcesses()[1].GetName())
+
+	require.Len(t, busy.GetSideChats(), 1)
+	assert.Equal(t, "chat-1", busy.GetSideChats()[0].GetChatId())
+	assert.Equal(t, "Why does the retry wait twice?", busy.GetSideChats()[0].GetTitle())
 }
 
 func TestRPCSessionInspectLocalBusyWorkReturnsShutdownError(t *testing.T) {

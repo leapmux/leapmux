@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
+source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -225,7 +225,7 @@ Worker 是在機器上執行代理程式與終端機的程式。在 Distributed 
 
 開關旁的狀態會顯示 Worker 是否已連線。這台電腦隨後會出現在側邊欄的 **Workers** 區段中。
 
-當您停用此開關、登出 LeapMux、切換模式或結束 LeapMux Desktop 時，本機 Worker 就會停止。如果代理程式或終端機仍在工作，LeapMux 會先詢問您。Worker 選單中的 **Stop Worker…** 也會停用此開關。
+當您停用此開關、登出 LeapMux、切換模式或結束 LeapMux Desktop 時，本機 Worker 就會停止。如果代理程式或終端機仍在工作，或[側邊聊天](/docs/agents/side-chats/)仍在回答，LeapMux 會先詢問您。Worker 選單中的 **Stop Worker…** 也會停用此開關。
 
 本機 Worker 執行期間，您其他機器上的代理程式與終端機也可以使用這台電腦，並在這台電腦上讀取您的檔案、開啟終端機與啟動代理程式。若要拒絕，請停用 **Let agents on your other machines use this computer**。變更會立即生效，而這台電腦上的代理程式會繼續執行。您也可以在啟用本機 Worker 之前變更此設定。若要了解此設定不會阻止哪些情況，請參閱[拒絕來自您其他 Worker 的存取](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。
 

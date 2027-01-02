@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -264,6 +264,10 @@ Bei Ihrem Konto ist eine Sitzung die Anmeldung eines Browsers oder von LeapMux D
 
 Die Fakten und Anweisungen, die alle Ihre Agents lesen, unabhängig von deren Anbieter. Ein einzelner Fakt ist ein Eintrag. Jeder Ihrer Rechner speichert das vollständige Gedächtnis. Siehe [Gemeinsames Gedächtnis und Rollen](/docs/workspace/shared-memory/).
 
+### Side chat (Nebenchat) {#side-chat}
+
+Eine Frage an einen Agent, die nicht in seine Unterhaltung gelangt, mit der Antwort und den Folgefragen. Siehe [In einem Nebenchat fragen](/docs/agents/side-chats/).
+
 ### Snapshot {#snapshot}
 
 Ein gespeicherter Zustand zu einem bestimmten Zeitpunkt. Bei Worktrees ist es das kombinierte Ergebnis mehrerer Branches, das Sie testen möchten: siehe [Parallele Arbeit vor dem Merge prüfen](/docs/guides/verify-parallel-work/). Bei einem Browser-Tab ist es die Textbeschreibung der Seite, die ein Agent liest: siehe [Den Browser einem Agent überlassen](/docs/cli/agent-browser/).
@@ -296,7 +300,7 @@ Ein Helfer, den ein Agent selbst für einen Teil seiner Arbeit startet. Er läuf
 
 ### Tab {#tab}
 
-Ein Element in einer Kachel mit einem von neun Typen: Agent, Terminal, Browser, File (Datei), Image (Bild), Artifact (Artefakt), Artifact Group (Artefakt-Gruppe), Artifacts Library (Artefakt-Bibliothek) oder Usage (Nutzung). Siehe [Tabs](/docs/workspace/tabs/).
+Ein Element in einer Kachel mit einem von zehn Typen: Agent, Terminal, Browser, File (Datei), Image (Bild), Artifact (Artefakt), Artifact Group (Artefakt-Gruppe), Artifacts Library (Artefakt-Bibliothek), Usage (Nutzung) oder Side Chats (Nebenchats). Siehe [Tabs](/docs/workspace/tabs/).
 
 ### Tile (Kachel) {#tile}
 

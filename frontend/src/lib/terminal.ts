@@ -31,6 +31,7 @@ import { correctReflow } from './terminalReflow'
 import { createTerminalResizer } from './terminalResizer'
 import { DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from './themeStore'
 import { activateUntrustedLink, STRICT_UNTRUSTED_LINK_POLICY } from './untrustedLinks'
+import { reportRepeatedSelections } from './xtermInternals'
 
 const log = createLogger('terminal')
 // A token distinguishes successive loads even when the user returns to an earlier family.
@@ -672,6 +673,7 @@ export function createTerminalInstance(
   })
 
   correctReflow(terminal)
+  reportRepeatedSelections(terminal)
 
   const fitAddon = new FitAddon()
   terminal.loadAddon(fitAddon)
@@ -704,10 +706,9 @@ export function createTerminalInstance(
     const selection = terminal.getSelection()
     if (selection.length === 0)
       return
-    // Silent on failure, unlike every other copy in the app: this fires on each
-    // change of the selection, so one drag across the screen would raise a
-    // toast per update. The user pressed no Copy button here, and the buttons
-    // that they do press still report what went wrong.
+    // Silent on failure, unlike every other copy in the app. xterm fires this at
+    // the end of a drag, and not for each step of it. The user pressed no Copy
+    // button here, and the buttons that they do press still report what went wrong.
     void copyTextToClipboard(selection, { announceFailure: false })
   })
 

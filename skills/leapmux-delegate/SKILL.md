@@ -75,8 +75,8 @@ Report:
 <Insert the participant instructions from the tab status guide. Use Editing or Testing as the example.>
 
 ## Reaching the Coordinator
-- When a question blocks you, send it with `leapmux agent send parent "..." --steer`, and end your turn. The answer arrives as your next message.
-- When the coordinator must know a fact before you finish, send it the same way, and continue. Without `--steer`, the coordinator reads it only after its own turn ends.
+- When a question blocks you, send it with `leapmux agent send parent "..."`, and end your turn. The answer arrives as your next message.
+- When the coordinator must know a fact before you finish, send it the same way, and continue. Do not pass `--queue`, because the coordinator then reads it only after its own turn ends.
 - When a permission prompt pauses you, wait. The coordinator sees it.
 ```
 
@@ -130,7 +130,7 @@ Look at `reason` in each row with `reached: true`:
 
 Repeat with the other agents. Meanwhile:
 
-- **An agent leaves its scope, or asks a question in a message:** answer with `leapmux agent send "$A1" "..." --steer`.
+- **An agent leaves its scope, or asks a question in a message:** answer with `leapmux agent send "$A1" "..."`.
 - **The wait ends without a result (exit code `6`):** look before you send anything again: `leapmux agent tree`, `leapmux agent requests children`, and the last messages.
 - **An agent does not start:** close its tab. Do not replace a stated provider silently — tell the user which one is left out, and open a new tab on another provider with `--child` (or `--parent id:<coordinator>`) only for a place that the user did not state.
 - **A long task:** follow the edits of both checkouts, and stop when your supervision ends:

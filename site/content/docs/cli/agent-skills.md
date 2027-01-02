@@ -104,7 +104,7 @@ You can edit the installed files. LeapMux does not replace a file that you chang
 
 | Skill | More pages of the skill |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Choosing agents](/skills/leapmux/references/choose-agents.md), [Tab status](/skills/leapmux/references/tab-status.md), [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [shared memory](/skills/leapmux/references/memory.md), [command details](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Choosing agents](/skills/leapmux/references/choose-agents.md), [Tab status](/skills/leapmux/references/tab-status.md), [Supervising agents](/skills/leapmux/references/supervise-agents.md), [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [shared memory](/skills/leapmux/references/memory.md), [command details](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formats and limits](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-automations`](/skills/leapmux-automations/SKILL.md) | [Check commands and complete files](/skills/leapmux-automations/references/checks.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |

@@ -73,6 +73,7 @@ const OTHER_KEY = quakeKeyId(OTHER_REPO_KEY)
 function setup(closeDelayMs = 0, mutatable = true) {
   const metadata = createTabMetadataStore()
   const focusComposer = vi.fn()
+  const onTerminalReleased = vi.fn()
   // A box rather than a constant, so a test can archive the workspace while a
   // panel is open -- which is the case the open/close asymmetry exists for.
   const workspace = { mutatable }
@@ -90,12 +91,14 @@ function setup(closeDelayMs = 0, mutatable = true) {
       focusComposer,
       closeDelayMs: () => closeDelayMs,
       isWorkspaceMutatable: () => workspace.mutatable,
+      onTerminalReleased,
     })
   })
   return {
     store,
     metadata,
     focusComposer,
+    onTerminalReleased,
     workspace,
     tabs,
     dispose,
@@ -369,6 +372,87 @@ describe('createQuakeTerminalStore', () => {
     dispose()
   })
 
+  describe('findTabOfTerminal', () => {
+    it('answers for a panel that this client opened without a call', async () => {
+      const { store, dispose } = setup()
+      await store.open(AGENT)
+      vi.clearAllMocks()
+
+      expect((await store.findTabOfTerminal('quake-1', REPO_KEY))?.id).toBe('a1')
+      expect(listTerminals).not.toHaveBeenCalled()
+      dispose()
+    })
+
+    // After a reload, or on a second device, the shell runs and this client
+    // holds no entry for it.
+    it('finds a running shell whose panel this client never opened', async () => {
+      const { store, dispose } = setup()
+      listTerminals.mockResolvedValue({ terminals: [{ terminalId: 'quake-9', quake: true, cols: 80, rows: 25, screen: new Uint8Array() }], verdicts: [] })
+
+      const tab = await store.findTabOfTerminal('quake-9', REPO_KEY)
+
+      expect(tab?.id).toBe('a1')
+      expect(listTerminals).toHaveBeenCalledExactlyOnceWith('w1', { tabIds: [], quakeWorkingDirs: ['/repo'] })
+      expect(openTerminal).not.toHaveBeenCalled()
+      // The panel then adopts that shell, and starts no other one.
+      await store.open(tab!)
+      expect(store.entryFor(KEY)?.terminalId).toBe('quake-9')
+      expect(openTerminal).not.toHaveBeenCalled()
+      dispose()
+    })
+
+    it.each([
+      ['no shell', []],
+      ['another shell, which replaced the one that exited', [{ terminalId: 'quake-10', quake: true }]],
+      ['a terminal with this ID that is no quake terminal', [{ terminalId: 'quake-9', quake: false }]],
+    ])('finds nothing when the directory has %s', async (_name, terminals) => {
+      const { store, dispose } = setup()
+      listTerminals.mockResolvedValue({ terminals, verdicts: [] })
+
+      expect(await store.findTabOfTerminal('quake-9', REPO_KEY)).toBeUndefined()
+      dispose()
+    })
+
+    it('finds nothing without a tab in the directory, before and during the call', async () => {
+      const { store, tabs, dispose } = setup()
+      listTerminals.mockImplementation(async () => {
+        tabs.live = []
+        return { terminals: [{ terminalId: 'quake-9', quake: true }], verdicts: [] }
+      })
+
+      expect(await store.findTabOfTerminal('quake-9', REPO_KEY)).toBeUndefined()
+      expect(listTerminals).toHaveBeenCalledOnce()
+      expect(await store.findTabOfTerminal('quake-9', REPO_KEY)).toBeUndefined()
+      expect(listTerminals).toHaveBeenCalledOnce()
+      dispose()
+    })
+
+    it('finds no shell that this client would have to open in an archived workspace', async () => {
+      const { store, dispose } = setup(0, false)
+      listTerminals.mockResolvedValue({ terminals: [{ terminalId: 'quake-9', quake: true }], verdicts: [] })
+
+      expect(await store.findTabOfTerminal('quake-9', REPO_KEY)).toBeUndefined()
+      dispose()
+    })
+
+    it('finds a panel that was open before its workspace was archived', async () => {
+      const { store, workspace, dispose } = setup()
+      await store.open(AGENT)
+      workspace.mutatable = false
+
+      expect((await store.findTabOfTerminal('quake-1', REPO_KEY))?.id).toBe('a1')
+      dispose()
+    })
+
+    it('does not report a shell as closed when the worker does not answer', async () => {
+      const { store, dispose } = setup()
+      listTerminals.mockRejectedValue(new Error('offline'))
+
+      await expect(store.findTabOfTerminal('quake-9', REPO_KEY)).rejects.toThrow('offline')
+      dispose()
+    })
+  })
+
   /**
    * An archived workspace opens no terminal, and the panel must not be the one
    * surface that does.
@@ -429,17 +513,19 @@ describe('createQuakeTerminalStore', () => {
   describe('the shell exiting', () => {
     it('retracts the panel, then releases it once the slide is over', async () => {
       vi.useFakeTimers()
-      const { store, metadata, dispose } = setup(300)
+      const { store, metadata, onTerminalReleased, dispose } = setup(300)
       await store.open(AGENT)
 
       store.handleShellExit('quake-1')
       expect(store.entryFor(KEY)?.open, 'the user watches it leave').toBe(false)
       expect(store.entryFor(KEY)).toBeDefined()
+      expect(onTerminalReleased).not.toHaveBeenCalled()
 
       vi.advanceTimersByTime(300)
       expect(store.entryFor(KEY)).toBeUndefined()
       expect(disposeInstance).toHaveBeenCalledWith('quake-1', { captureScreen: false })
       expect(metadata.get('quake-1')).toBeUndefined()
+      expect(onTerminalReleased).toHaveBeenCalledExactlyOnceWith('quake-1')
       dispose()
     })
 
@@ -577,7 +663,7 @@ describe('createQuakeTerminalStore', () => {
 
   describe('the last tab in a directory closing', () => {
     it('releases the shell that directory held', async () => {
-      const { store, metadata, tabs, dispose } = setup()
+      const { store, metadata, tabs, onTerminalReleased, dispose } = setup()
       await store.open(AGENT)
 
       tabs.live = [FILE_TAB]
@@ -586,6 +672,7 @@ describe('createQuakeTerminalStore', () => {
       expect(store.entryFor(KEY)).toBeUndefined()
       expect(disposeInstance).toHaveBeenCalledWith('quake-1', { captureScreen: false })
       expect(metadata.get('quake-1')).toBeUndefined()
+      expect(onTerminalReleased).toHaveBeenCalledExactlyOnceWith('quake-1')
       dispose()
     })
 

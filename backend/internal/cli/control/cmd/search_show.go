@@ -524,20 +524,16 @@ func showReviewLocator(s *session, loc, rest string, workers []string) (any, err
 		filePath  string
 		wantLine  int32
 	)
+	source, after, hasColon := strings.Cut(rest, ":")
 	switch {
-	case strings.HasPrefix(rest, "artifact:"):
+	case hasColon && (source == "artifact" || source == "chat" || source == "terminal"):
 		// review:artifact:<artifact_id>:<comment_id>
-		after := strings.TrimPrefix(rest, "artifact:")
-		if idx := strings.LastIndexByte(after, ':'); idx > 0 {
-			commentID = after[idx+1:]
-		}
-	case strings.HasPrefix(rest, "chat:"):
 		// review:chat:<agent_id>:<seq>:<comment_id>
-		after := strings.TrimPrefix(rest, "chat:")
+		// review:terminal:<terminal_id>:<comment_id>
 		if idx := strings.LastIndexByte(after, ':'); idx > 0 {
 			commentID = after[idx+1:]
 		}
-	case strings.Contains(rest, ":"):
+	case hasColon:
 		// review:<repo_root>:<file_path>[:<line>]
 		rem := rest
 		if last := strings.LastIndexByte(rem, ':'); last > 0 {

@@ -4,7 +4,7 @@ description: "LeapMuxのPreferencesダイアログにあるすべての設定に
 type: docs
 weight: 1
 llms_full: false
-source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
+source_blob: 95130ccbc6664b3a35063d8bd40f8ceb21bf4292
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -225,7 +225,7 @@ Workerは、マシンでエージェントとターミナルを実行するプ�
 
 Workerが接続されたかどうかは、スイッチの横の状態表示でわかります。接続されると、このコンピューターが、サイドバーの**Workers**セクションに表示されます。
 
-ローカルのWorkerは、スイッチをオフにしたとき、サインアウトしたとき、モードを切り替えたとき、またはLeapMux Desktopを終了したときに停止します。エージェントまたはターミナルがまだ動作している場合は、LeapMuxが先に確認を求めます。Workerのメニューにある**Stop Worker…**\ を選択すると、Workerが停止し、スイッチもオフになります。
+ローカルのWorkerは、スイッチをオフにしたとき、サインアウトしたとき、モードを切り替えたとき、またはLeapMux Desktopを終了したときに停止します。エージェントまたはターミナルがまだ動作している場合や、[サイドチャット](/docs/agents/side-chats/)がまだ回答している場合は、LeapMuxが先に確認を求めます。Workerのメニューにある**Stop Worker…**\ を選択すると、Workerが停止し、スイッチもオフになります。
 
 ローカルのWorkerが動作している間は、同じアカウントのほかのマシンにあるエージェントとターミナルも、このコンピューターを使用できます。このコンピューターのファイルを読み取ったり、ターミナルを開いたり、エージェントを起動したりできます。こうした使用を拒否するには、**Let agents on your other machines use this computer**をオフにしてください。変更はすぐに適用され、このコンピューターのエージェントは動作し続けます。この設定は、ローカルのWorkerをオンにする前にも変更できます。この設定で防げないことについては、「[ほかのWorkerからのコマンドを拒否する](/docs/self-hosting/managing-workers/#refuse-your-other-workers)」を参照してください。
 

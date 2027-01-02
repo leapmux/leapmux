@@ -64,6 +64,7 @@ export type ScreenshotGroup
     | 'attention'
     | 'automations'
     | 'usage'
+    | 'side-chats'
     | 'phase2'
     | 'phase3'
     | 'navigation-history'
@@ -191,8 +192,16 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'usage-sessions',
     'usage-quick-popover',
   ],
+  'side-chats': [
+    'side-chat',
+    'side-chat-selection',
+    'side-chat-steps',
+    'side-chat-models',
+    'side-chat-inline',
+    'side-chats-tab',
+    'terminal-selection',
+  ],
   'phase2': [
-    'side-question',
     'agent-failover',
     'workspace-overview',
   ],
@@ -234,6 +243,7 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'attention': false,
   'automations': false,
   'usage': true,
+  'side-chats': false,
   'phase2': false,
   'phase3': false,
   'navigation-history': false,

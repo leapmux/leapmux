@@ -71,6 +71,16 @@ Select text in a terminal to copy it. You do not need to press a key.
 - **Rename the tab:** Double-click its name. When a program sets a window title, only the tooltip of the tab shows it.
 - **Font and colors:** Set the size of the text and the background in **Preferences → Terminal**, and the color theme in **Preferences → Appearance**.
 
+When you select text with a mouse, a small toolbar opens beside the selection:
+
+- **Quote** and **Paste into Chat** add the text to your draft message for an agent, as a code block.
+- **Comment** writes a [draft comment](/docs/guides/review-a-change/) on the text. Send it together with your other comments.
+- **Ask in Side Chat…** asks a question about the text in a [side chat](/docs/agents/side-chats/).
+
+{{< screenshot src="terminal-selection" alt="A terminal tab with the output of a failed test. One line is selected, and the small toolbar beside it has five buttons. The last one is Ask in Side Chat." >}}
+
+The toolbar needs a mouse, because a terminal does not accept a selection with a finger. Some programs, such as `vim`, can read the mouse themselves. On Windows and Linux, hold `Shift` to select text in such a program. On macOS, you cannot select text while the program reads the mouse.
+
 {{< screenshot src="terminal-pane" alt="Terminal tab with the output of git status and of go test in color" caption="A terminal tab beside the diff of a file." >}}
 
 A dot on a terminal tab tells you that something happened while you looked at another tab:

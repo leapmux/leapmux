@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -264,6 +264,10 @@ LeapMux 建立的新資料夾，供您在儲存庫之外進行實驗。關閉分
 
 您的所有代理程式都會讀取的事實與指示，不論代理程式來自哪家廠商。一個條目就是一項事實。您的每台機器都會保存完整的共享記憶。請參閱[共享記憶與角色](/docs/workspace/shared-memory/)。
 
+### Side chat（側邊聊天） {#side-chat}
+
+向代理程式提出、但不會進入其對話的問題，以及相關的回答與追問。請參閱[在側邊聊天中提問](/docs/agents/side-chats/)。
+
 ### Snapshot（快照） {#snapshot}
 
 在某一時刻儲存下來的狀態。對 worktree 而言，快照是您要測試的多個分支的合併結果。請參閱[合併前驗證平行工作](/docs/guides/verify-parallel-work/)。對瀏覽器分頁而言，快照是供代理程式讀取的頁面文字描述。請參閱[讓代理程式使用瀏覽器](/docs/cli/agent-browser/)。
@@ -296,7 +300,7 @@ LeapMux Desktop 的第一個畫面，您可以在其中選取 **Solo** 或 **Dis
 
 ### Tab（分頁） {#tab}
 
-位於 tile 中的一個項目，分為 9 種類型：Agent（代理程式）、Terminal（終端機）、Browser（瀏覽器）、File（檔案）、Image（圖片）、Artifact、Artifact Group（artifact 群組）、Artifacts Library（artifact 庫）與 Usage（用量）。請參閱[分頁](/docs/workspace/tabs/)。
+位於 tile 中的一個項目，分為 10 種類型：Agent（代理程式）、Terminal（終端機）、Browser（瀏覽器）、File（檔案）、Image（圖片）、Artifact、Artifact Group（artifact 群組）、Artifacts Library（artifact 庫）、Usage（用量）與 Side Chats（側邊聊天）。請參閱[分頁](/docs/workspace/tabs/)。
 
 ### Tile {#tile}
 

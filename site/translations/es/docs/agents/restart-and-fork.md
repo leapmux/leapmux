@@ -2,8 +2,8 @@
 title: "Reiniciar, reanudar y bifurcar"
 description: "Reinicie un agente tras una actualización o un nuevo inicio de sesión, reanude una sesión, bifurque una conversación y repare un agente que no se inicia."
 type: docs
-weight: 5
-source_blob: 49b2011dcbf6fe3fe497a4fab4b873a2675caba3
+weight: 6
+source_blob: d8bc7e1893ae86e1eeeebf101f5ee9de721a2c99
 ---
 
 Esta página explica cómo cargar una versión nueva de un agente, cómo continuar una conversación anterior y cómo probar un segundo enfoque a partir de la misma conversación.

@@ -819,7 +819,8 @@ func (svc *Service) removeUnusedScratchWith(ctx context.Context, folder storedSc
 	// either finishes first and the check sees it, or it finds no folder.
 	unlock := svc.worktreeLifecycle.remove(folder.path)
 	defer unlock()
-	if err := svc.checkScratchUnused(ctx, folder.path); err != nil {
+	lastCheck := func() error { return svc.checkScratchUnused(ctx, folder.path) }
+	if err := svc.stopSideChatsIn(ctx, folder.path, lastCheck); err != nil {
 		return withStatus(codes.FailedPrecondition, err)
 	}
 	if err := remove(folder); err != nil {

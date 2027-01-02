@@ -57,9 +57,14 @@ export function browserPaneIds(page: Page): Promise<string[]> {
 
 /** Open the tab bar's new-tab menu and click the New Browser item after the active tab context is ready. */
 export async function openNewBrowserTabMenu(page: Page): Promise<void> {
+  await chooseInNewTabMenu(page, 'menu-new-browser')
+}
+
+/** Choose the item `testId` of the new-tab menu of the tab bar, in the desktop and in the phone layout. */
+export async function chooseInNewTabMenu(page: Page, testId: string): Promise<void> {
   await waitForActiveTabContext(page)
   await page.locator(NEW_TAB_MENU_TRIGGERS).first().click()
-  await page.locator('menu[popover]:visible [data-testid="menu-new-browser"]').click()
+  await page.locator(`menu[popover]:visible [data-testid="${testId}"]`).click()
 }
 
 /** Wait until a mounted Browser pane appears whose tab ID is not in `before`, and return that tab ID. */

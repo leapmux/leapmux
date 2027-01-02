@@ -6,26 +6,23 @@ import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
-import { getLineAnnotationName } from '@pierre/diffs'
-import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, useContext } from 'solid-js'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
-import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { holdsQuote } from '~/lib/anchorPlacement'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
 import { splitNumberedLines } from '~/lib/readWorkerFile'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
-import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { isCodeGutterEventPath } from './codeGutter'
 import { createFileLinesCommentTargetResolver } from './fileCommentTargets'
 import * as styles from './FileViewer.css'
-import { FileViewerCommentsContext, renderInlineAnnotationSlot } from './fileViewerComments'
+import { createCardSlots, FileViewerCommentsContext } from './fileViewerComments'
 
 export type TextSelectionOrigin = 'navigation' | 'gutter' | null
 
@@ -99,9 +96,6 @@ export function TextFileView(props: {
   onPostRender?: (() => void) | undefined
 }): JSX.Element {
   const comments = useContext(FileViewerCommentsContext)
-  const draftCommentsStore = useContext(DraftCommentsContext)
-  const overlayKey = `text-file:${createUniqueId()}`
-  onCleanup(() => draftCommentsStore?.clearOverlayAnchors(overlayKey))
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
   const readContext: MarkdownRenderContext = { textSelectionActive }
   const decodedLines = createMemo((): NumberedFileLine[] => {
@@ -262,106 +256,31 @@ export function TextFileView(props: {
     props.onNavigationConsumed?.(target.nonce)
   })
 
-  const lineDraftsBySlot = createMemo(() => {
-    const map = new Map<string, ReviewDraftComment[]>()
-    const commented = new Set<number>()
-    const annotations: LineAnnotation[] = []
-    const seenSlots = new Set<string>()
-
-    const registerSlot = (lineNumber: number): string => {
-      const slotName = getLineAnnotationName({ lineNumber })
-      if (!seenSlots.has(slotName)) {
-        seenSlots.add(slotName)
-        annotations.push({ lineNumber })
-      }
-      return slotName
-    }
-
-    for (const comment of comments?.draftComments() ?? []) {
-      const target = comment.anchor?.target
-      let startLine: number
-      let endLine: number
-      if (target?.case === 'fileLines') {
-        startLine = target.value.startLine
-        endLine = target.value.endLine
-      }
-      else if (target?.case === 'fileDiff') {
-        const a = target.value
-        if (a.side === ReviewCommentSide.OLD) {
-          startLine = a.oldStartLine
-          endLine = a.oldEndLine
-        }
-        else {
-          startLine = a.newStartLine || a.oldStartLine
-          endLine = a.newEndLine || a.newStartLine || a.oldEndLine || a.oldStartLine
-        }
-      }
-      else {
-        continue
-      }
-      const anchorLine = endLine || startLine
-      if (anchorLine < 1)
-        continue
-      const slotName = registerSlot(anchorLine)
-      const list = map.get(slotName) ?? []
-      list.push(comment)
-      map.set(slotName, list)
-      if (startLine >= 1) {
-        for (let l = startLine; l <= Math.max(startLine, endLine); l++)
-          commented.add(l)
-      }
-    }
-
-    let composerSlot: string | undefined
-    const composer = comments?.activeLinesComposer?.()
-    if (composer) {
-      const a = composer.target.anchor.target.value
-      const lineNum = a.endLine || a.startLine
-      if (lineNum >= 1)
-        composerSlot = registerSlot(lineNum)
-    }
-
-    return { map, commented, annotations, composerSlot }
-  })
-
-  createEffect(() => {
-    if (!draftCommentsStore)
-      return
-    const normalizeRefBase = (base: string) =>
-      (!base || base === 'working' ? 'working' : base === 'base' ? 'merge-base' : base)
-    const activeBase = comments?.activeDiffBase?.()
-    const normalizedActive = activeBase ? normalizeRefBase(activeBase) : undefined
+  /** The lines of this view by their numbers, and whether the version has more lines. */
+  const shownLines = createMemo(() => {
+    const isTruncated = props.isTruncated === true
     const allLines = lines()
-    const { lines: displayedLines, limited: displayLimited } = limitTextLinesForDisplay(allLines)
-
-    const states = new Map<string, boolean>()
-    for (const comment of comments?.draftComments() ?? []) {
-      const target = comment.anchor?.target
-      if (target?.case !== 'fileLines')
-        continue
-      const a = target.value
-      if (normalizedActive && normalizeRefBase(a.diffBase) !== normalizedActive)
-        continue
-      const anchorLine = a.endLine || a.startLine
-      if (anchorLine < 1) {
-        states.set(comment.id, true)
-        continue
-      }
-      if ((props.isTruncated || displayLimited) && anchorLine > displayedLines.length)
-        continue
-      states.set(comment.id, anchorLine > allLines.length)
+    const { lines: displayedLines, limited } = limitTextLinesForDisplay(allLines)
+    /** The display can cut a long line, so each text is the one of the file. */
+    const texts = new Map<number, string | undefined>()
+    for (const [index, { num }] of displayedLines.entries()) {
+      // The end of the read can split the last line.
+      if (num !== null)
+        texts.set(num, isTruncated && index === allLines.length - 1 ? undefined : allLines[index]?.text)
     }
-    draftCommentsStore.reportOverlayAnchors(overlayKey, states)
+    return { texts, isCut: limited || isTruncated }
   })
-
-  const renderAnnotationSlot = (slotName: string): JSX.Element => renderInlineAnnotationSlot({
-    slotName,
-    workerId: () => comments?.workerId(),
-    comments: () => lineDraftsBySlot().map.get(slotName) ?? [],
-    highlightedCommentId: () => comments?.highlightedCommentId?.(),
-    disabled: () => comments?.disabled?.(),
-    activeComposer: () => comments?.activeLinesComposer?.(),
-    composerSlot: () => lineDraftsBySlot().composerSlot,
+  const cards = createCardSlots({
+    placeOf: ({ quote, placement }) => {
+      const { texts, isCut } = shownLines()
+      const { lineNumber } = placement
+      if (texts.has(lineNumber))
+        return holdsQuote(quote, placement, { lineAt: (_side, line) => texts.get(line), isCut }) ? 'placed' : 'moved'
+      // A damaged anchor has line 0, which no version has.
+      return isCut && lineNumber >= 1 ? 'past' : 'missing'
+    },
+    annotationOf: ({ lineNumber }): LineAnnotation => ({ lineNumber }),
+    lineKeyOf: (_side, line) => line,
   })
 
   const resolveLineCommentTarget = createFileLinesCommentTargetResolver(() =>
@@ -393,9 +312,9 @@ export function TextFileView(props: {
           selectedLines={effectiveSelectedLines()}
           selectableLines={true}
           onUserSelectLines={handleUserSelectLines}
-          lineAnnotations={lineDraftsBySlot().annotations}
-          renderAnnotationSlot={lineDraftsBySlot().annotations.length > 0 ? renderAnnotationSlot : undefined}
-          commentedLines={lineDraftsBySlot().commented}
+          lineAnnotations={cards.annotations()}
+          renderAnnotationSlot={cards.renderAnnotationSlot()}
+          commentedLines={cards.markedLines()}
           scrollToLine={effectiveScrollToLine()}
           onProgrammaticScroll={props.onProgrammaticScroll}
           onPostRender={props.onPostRender}

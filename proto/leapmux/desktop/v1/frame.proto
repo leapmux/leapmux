@@ -325,9 +325,18 @@ message BusyTerminalWork {
   int32 total_count = 4;
 }
 
+// BusySideChatWork describes one side chat of the local Worker that still
+// answers. It has no tab of its own.
+message BusySideChatWork {
+  string chat_id = 1;
+  // The first question of the chat, cut to the length of a tab title.
+  string title = 2;
+}
+
 message InspectLocalBusyWorkResponse {
   repeated BusyAgentWork agents = 1;
   repeated BusyTerminalWork terminals = 2;
+  repeated BusySideChatWork side_chats = 3;
 }
 
 message StartBrowserAuthResponse {

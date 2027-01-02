@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -264,6 +264,10 @@ En su cuenta, una sesión es el inicio de sesión de un navegador, o el de LeapM
 
 Los datos y las instrucciones que leen todos sus agentes, sea cual sea su proveedor. Cada dato es una entrada. Cada una de sus máquinas contiene la memoria completa. Consulte [Memoria compartida y roles](/docs/workspace/shared-memory/).
 
+### Side chat (chat paralelo) {#side-chat}
+
+Una pregunta a un agente que queda fuera de la conversación de ese agente, con la respuesta y las preguntas de seguimiento. Consulte [Preguntar en un chat paralelo](/docs/agents/side-chats/).
+
 ### Snapshot (instantánea) {#snapshot}
 
 Un estado guardado de un momento concreto. En los worktrees, es el resultado combinado de varias ramas que usted quiere probar: consulte [Verificar el trabajo en paralelo antes de fusionarlo](/docs/guides/verify-parallel-work/). En una pestaña de navegador, es la descripción en texto de la página que lee un agente: consulte [Dejar que un agente use el navegador](/docs/cli/agent-browser/).
@@ -296,7 +300,7 @@ Un agente auxiliar que otro agente inicia por su cuenta para una parte de su tra
 
 ### Tab (pestaña) {#tab}
 
-Un elemento de un tile, de uno de estos nueve tipos: Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library o Usage. Consulte [Pestañas](/docs/workspace/tabs/).
+Un elemento de un tile, de uno de estos diez tipos: Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, Usage o Side Chats. Consulte [Pestañas](/docs/workspace/tabs/).
 
 ### Tile {#tile}
 

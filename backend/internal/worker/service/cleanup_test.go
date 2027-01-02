@@ -23,6 +23,11 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 )
 
+// runCleanup is one pass without the callbacks of the search and the side chats.
+func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted func()) {
+	runCleanupWithSearch(ctx, database, inputs, now, onSnapshotsDeleted, nil, nil, nil)
+}
+
 // setupTestDB creates an in-memory SQLite database with migrations applied
 // and returns the raw *sql.DB and a *gendb.Queries handle.
 func setupTestDB(t *testing.T) (*sql.DB, *gendb.Queries) {
@@ -776,7 +781,7 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 		scrubCalls++
 	}, func(context.Context) {
 		pruneCalls++
-	})
+	}, nil)
 	assert.Equal(t, 1, scrubCalls, "deleting an expired closed agent must trigger search physical scrub")
 	assert.Equal(t, 1, pruneCalls, "cleanup must prune missing indexed code roots")
 
@@ -797,7 +802,7 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 
 	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, func() {
 		scrubCalls++
-	}, nil)
+	}, nil, nil)
 	assert.Equal(t, 2, scrubCalls, "deleting an expired artifact family must trigger search physical scrub")
 	_, err = svc.Queries.GetArtifactFamilyOwner(ctx, gendb.GetArtifactFamilyOwnerParams{OwnerUserID: owner, ID: "fam-cleanup-exp"})
 	assert.ErrorIs(t, err, sql.ErrNoRows)
@@ -811,7 +816,7 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 
 	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, func() {
 		scrubCalls++
-	}, nil)
+	}, nil, nil)
 	assert.Equal(t, 3, scrubCalls, "deleting an expired artifact group must trigger search physical scrub")
 	var grpCount int
 	require.NoError(t, svc.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM artifact_groups WHERE id = 'grp-cleanup-exp'`).Scan(&grpCount))
@@ -823,6 +828,47 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 		VALUES ('grp-cleanup-nil', ?, 'grp-cleanup-nil', 0, '', 'Expired Nil Callback Group', 'summary', 0, ?, ?)`,
 		owner, expiredStr, expiredStr)
 	require.NoError(t, err)
-	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil)
-	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil)
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil, nil)
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil, nil)
+}
+
+func TestCleanup_DeletesSideChats30DaysAfterTheirLastQuestion(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	sqlDB, queries := svc.DB, svc.Queries
+	ctx := t.Context()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	for id, age := range map[string]time.Duration{
+		"older": sideChatRetention + time.Second, "exact": sideChatRetention, "younger": sideChatRetention - time.Second,
+	} {
+		asked := sqltime.NewSQLiteTime(now.Add(-age))
+		// The retention starts at the last question, so the age of the chat does not count.
+		require.NoError(t, queries.CreateSideChat(ctx, gendb.CreateSideChatParams{
+			ID: id, UserID: "user", WorkspaceID: "ws", Source: []byte{1}, CreatedAt: sqltime.NewSQLiteTime(now.Add(-90 * 24 * time.Hour)), LastAskedAt: asked,
+		}))
+		require.NoError(t, queries.CreateSideChatTurn(ctx, gendb.CreateSideChatTurnParams{
+			ID: id, ChatID: id, Ordinal: 1, AgentID: "agent", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Options: "{}", RequestedOptions: "{}", Question: "q", State: leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_ANSWERED, AskedAt: asked,
+		}))
+	}
+	for _, id := range []string{"older", "exact", "younger"} {
+		_, err := sqlDB.ExecContext(ctx, "INSERT INTO side_chat_steps(turn_id, ordinal, message) VALUES (?, 1, X'01')", id)
+		require.NoError(t, err)
+	}
+	var reported []gendb.DeleteSideChatsBeforeRow
+	runCleanupWithSearch(ctx, sqlDB, svc.InputQueue, now, nil, nil, nil, func(row gendb.DeleteSideChatsBeforeRow) { reported = append(reported, row) })
+	assert.Equal(t, []gendb.DeleteSideChatsBeforeRow{{ID: "older", UserID: "user", WorkspaceID: "ws"}}, reported)
+	for table, column := range map[string]string{"side_chats": "id", "side_chat_turns": "id", "side_chat_steps": "turn_id"} {
+		rows, err := sqlDB.QueryContext(ctx, "SELECT "+column+" FROM "+table+" ORDER BY 1")
+		require.NoError(t, err)
+		var ids []string
+		for rows.Next() {
+			var id string
+			require.NoError(t, rows.Scan(&id))
+			ids = append(ids, id)
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+		assert.Equal(t, []string{"exact", "younger"}, ids, table)
+	}
 }

@@ -47,6 +47,7 @@ func Registration() agent.Registration {
 		// The reasoning effort is a server-driven config option whose menu belongs
 		// to the model, so it is known before the session reports it.
 		AdditionalOptionIDs: []string{contracts.GrokConfigReasoningEffort},
+		EffortOptionID:      contracts.GrokConfigReasoningEffort,
 		// The approval mode starts at the safe default for every agent. A stored
 		// value that matches no mode falls back to the same default at the start.
 		ProviderOptionDefaults: map[string]string{contracts.GrokOptionApprovalMode: grokApprovalModes[0].id},

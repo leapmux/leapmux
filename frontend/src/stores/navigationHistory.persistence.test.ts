@@ -67,6 +67,29 @@ describe('navigationHistory.persistence', () => {
     expect(loadNavigationHistory('tab-browser-2')).toBeNull()
   })
 
+  it('keeps the selected side chat, and drops an incomplete one', () => {
+    setStorageAccountForTests('user-a')
+    const entry = (visitId: string, chat: unknown) => ({
+      visitId,
+      target: { kind: 'tab', tabType: TabType.SIDE_CHATS, tabId: 'chats-1', workspaceHintId: 'ws-1' },
+      subLocation: { kind: 'side-chats', chat },
+      recordedAt: 1,
+    })
+    const sanitized = sanitizePersistedNavigationHistory({
+      version: 1,
+      browserTabId: 'bt-1',
+      committedIndex: 1,
+      entries: [
+        entry('v-1', { workerId: 'w-1', chatId: 'chat-1', question: 'secret' }),
+        entry('v-2', { workerId: 'w-1' }),
+      ],
+    }, 'bt-1')
+    expect(sanitized!.entries.map(item => item.subLocation)).toEqual([
+      { kind: 'side-chats', chat: { workerId: 'w-1', chatId: 'chat-1' } },
+      { kind: 'side-chats' },
+    ])
+  })
+
   it('strips unknown secret fields and rejects corrupt payloads', () => {
     setStorageAccountForTests('user-a')
     const sanitized = sanitizePersistedNavigationHistory({

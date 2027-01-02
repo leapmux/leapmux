@@ -115,7 +115,8 @@ func (s *eventStream) privateStreamFilter() streamevents.PrivateStreamFilter {
 				leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
 				leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 				leapmuxv1.TabType_TAB_TYPE_BROWSER,
-				leapmuxv1.TabType_TAB_TYPE_USAGE:
+				leapmuxv1.TabType_TAB_TYPE_USAGE,
+				leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 			}
 		}
 	}
@@ -211,7 +212,8 @@ func (s *eventStream) syncFeeds() error {
 			leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
 			leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 			leapmuxv1.TabType_TAB_TYPE_BROWSER,
-			leapmuxv1.TabType_TAB_TYPE_USAGE:
+			leapmuxv1.TabType_TAB_TYPE_USAGE,
+			leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 		}
 	}
 	hostIDs := slices.Sorted(maps.Keys(hosted))
@@ -607,6 +609,7 @@ func (s *eventStream) applyStateUpdate(fs *feedState, u *leapmuxv1.WorkerStateUp
 		*leapmuxv1.WorkerStateUpdate_TabAttention,
 		*leapmuxv1.WorkerStateUpdate_GitRepo,
 		*leapmuxv1.WorkerStateUpdate_ReviewChanged,
+		*leapmuxv1.WorkerStateUpdate_SideChatChanged,
 		*leapmuxv1.WorkerStateUpdate_TabTunnelsChanged,
 		*leapmuxv1.WorkerStateUpdate_SshHostsChanged,
 		*leapmuxv1.WorkerStateUpdate_TabCloseFinished,

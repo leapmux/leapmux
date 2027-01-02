@@ -5,6 +5,7 @@ import (
 
 	"golang.org/x/net/html"
 
+	"github.com/leapmux/leapmux/internal/util/markdownfence"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
@@ -154,17 +155,6 @@ func choiceMarkupCodeText(root *html.Node) string {
 // close: the fence is one backtick longer than the longest run of backticks
 // in text, and three backticks at least.
 func literalCodeBlock(text string) string {
-	longest, run := 0, 0
-	for i := 0; i < len(text); i++ {
-		if text[i] == '`' {
-			run++
-			if run > longest {
-				longest = run
-			}
-		} else {
-			run = 0
-		}
-	}
-	fence := strings.Repeat("`", max(3, longest+1))
+	fence := markdownfence.For(text)
 	return fence + "\n" + text + "\n" + fence
 }

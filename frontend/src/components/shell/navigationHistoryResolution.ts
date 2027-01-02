@@ -67,6 +67,9 @@ export function formatHistorySubLocationDetail(sub: TabSubLocation | undefined):
         return 'Limits'
       return 'Sessions'
     }
+    // The question is private text of the Worker, and the history holds only IDs.
+    case 'side-chats':
+      return undefined
   }
 }
 

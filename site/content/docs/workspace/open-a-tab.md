@@ -23,7 +23,7 @@ In the manual order, a new tab follows the tab you opened it from when both are 
 
 A narrow tile and a phone have one **+** button in place of the three buttons. Click it, and choose **Agent**, **Terminal**, or **Browser** in the launcher.
 
-{{< screenshot src="tab-bar-more-menu" alt="Narrow tile with one + button and an open menu that lists agents, terminals with three shells, Browser, Reopen Closed Tab, and two Advanced options" caption="A narrow tile with the + button and the open arrow menu." >}}
+{{< screenshot src="tab-bar-more-menu" alt="Narrow tile with one + button and an open menu that lists agents, terminals with three shells, Browser, Side Chats, Reopen Closed Tab, and two Advanced options" caption="A narrow tile with the + button and the open arrow menu." >}}
 
 The arrow beside the buttons opens a menu. Choose an agent or a shell there to start it at once, in the folder of the current tab.
 

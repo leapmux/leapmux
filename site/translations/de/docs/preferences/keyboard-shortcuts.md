@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
+source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -117,6 +117,7 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 | New Scratch Agent | Unbound | Unbound | Öffnet den Launcher mit einem [Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project). |
 | New Scratch Terminal | Unbound | Unbound | Bewirkt dasselbe für ein Terminal. |
 | New Automation… | Unbound | Unbound | Öffnet das Formular zum Erstellen einer neuen [Automatisierung](/docs/automations/). |
+| Open Side Chats | Unbound | Unbound | Öffnet die Liste Ihrer [Nebenchats](/docs/agents/side-chats/#find-a-side-chat-again). |
 | Open Memory | Unbound | Unbound | Öffnet das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/). |
 | Ein Menü, eine Suche oder einen Dialog schließen | `Esc` | `Esc` | Schließt immer nur eines davon. Diese Taste können Sie nicht ändern. |
 

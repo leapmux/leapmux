@@ -14,6 +14,7 @@ const TAB_NOUNS: Record<TabType, readonly [singular: string, plural?: string]> =
   [TabType.ARTIFACTS]: ['artifact library', 'artifact libraries'],
   [TabType.BROWSER]: ['browser'],
   [TabType.USAGE]: ['usage tab'],
+  [TabType.SIDE_CHATS]: ['side chats tab'],
 }
 
 /** The tabs of a workspace in words, such as "2 agents, 1 terminal". The Hub knows nothing else about a tab. */

@@ -40,6 +40,10 @@
     "TAB_TYPE_ARTIFACT_GROUP": {
       "wireToken": "artifact-group",
       "parseAliases": []
+    },
+    "TAB_TYPE_SIDE_CHATS": {
+      "wireToken": "side-chats",
+      "parseAliases": []
     }
   }
 }

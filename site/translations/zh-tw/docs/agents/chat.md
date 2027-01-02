@@ -3,7 +3,7 @@ title: "與代理程式聊天"
 description: "向程式開發代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
 type: docs
 weight: 2
-source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
+source_blob: 3ba8aa22dbb115de320b4da818ae74dd27107353
 ---
 
 本頁說明如何向代理程式傳送訊息與檔案、如何停止代理程式、如何檢視其工作內容，以及如何變更其設定。
@@ -26,15 +26,7 @@ composer 是聊天下方的訊息輸入框。輸入訊息，然後按 `⌘Enter`
 
 您也可以在代理程式工作時傳送訊息。如需代理程式何時讀取該訊息的說明，請參閱[訊息排隊、排程傳送與引導代理程式](/docs/agents/input-queue/)。
 
-## 透過唯讀工作階段提問 {#ask-a-side-question}
-
-在 composer 中輸入 `/btw <question>` 並傳送，也可以按一下 composer 下方的 **/btw**。如果代理程式正在工作，目前的回合會繼續。回答會在 composer 上方的面板中逐步顯示。按一下 **Copy** 可以複製回答，按一下 **Insert into Draft** 可以將回答加入目前的草稿，按一下 **Dismiss** 可以關閉面板。
-
-Worker 會另外啟動一個唯讀輔助工作階段，問題與回答都不會進入對話記錄或輸入佇列。每個支援的代理程式都會以可用的最嚴格唯讀、Plan、Ask 或非持續性設定執行，且 Worker 會拒絕輔助工作階段發出的所有核准要求。除了 Hermes 以外，所有支援的代理程式（包括使用 OAuth 或 API 金鑰的 Claude Code）皆支援此功能。Hermes 不支援此功能，因為 Hermes 連線至共用的 daemon 閘道，而非隔離的輔助工作階段。
-
-{{< screenshot src="side-question" alt="composer 上方的提問面板，顯示逐步傳回的回答，以及 Copy、Insert into Draft 與 Dismiss 按鈕。" >}}
-
-Worker 的擁有者也可以執行 `leapmux agent btw <agent> "<question>"`。
+若要在不改變對話的情況下提問，請使用[側邊聊天](/docs/agents/side-chats/)。
 
 ## 附加檔案 {#attach-files}
 

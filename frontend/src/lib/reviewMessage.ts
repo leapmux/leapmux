@@ -6,6 +6,7 @@ import {
   MAX_AGENT_INPUT_ITEM_BYTES,
 } from '~/generated/contracts/agent-input'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { pluralize } from './plural'
 import { formatChatQuote, formatFileMention } from './quoteUtils'
 import { utf8ByteLength } from './validate'
 
@@ -59,8 +60,9 @@ function fileLinesVersionSuffix(diffBase: string): string {
  * - `line 218` / `lines 3-4 (old version)` / `diff (old 10-12, new 10-14)`
  * - `v2, Section 3` for artifacts
  * - `message #12` for chat messages
+ * - `1 line` / `3 lines` for terminal selections
  */
-export function reviewCommentLines(comment: ReviewDraftComment): string {
+export function reviewCommentLines(comment: Pick<ReviewDraftComment, 'anchor'>): string {
   const target = comment.anchor?.target
   switch (target?.case) {
     case 'fileDiff': {
@@ -93,6 +95,8 @@ export function reviewCommentLines(comment: ReviewDraftComment): string {
     }
     case 'chatMessage':
       return `message #${target.value.messageSeq}`
+    case 'terminal':
+      return pluralize(target.value.lineCount, 'line')
     default:
       return ''
   }
@@ -117,6 +121,8 @@ function reviewCommentLocation(comment: ReviewDraftComment): string {
     }
     case 'chatMessage':
       return `From ${target.value.agentTitle} (message #${target.value.messageSeq})`
+    case 'terminal':
+      return `From terminal ${target.value.terminalTitle} (${pluralize(target.value.lineCount, 'line')})`
     default:
       return ''
   }
@@ -153,8 +159,10 @@ function anchorSortGroup(comment: ReviewDraftComment): number {
       return 1
     case 'chatMessage':
       return 2
-    default:
+    case 'terminal':
       return 3
+    default:
+      return 4
   }
 }
 
@@ -206,6 +214,13 @@ export function compareReviewComments(a: ReviewDraftComment, b: ReviewDraftComme
       const chatB = b.anchor?.target.case === 'chatMessage' ? b.anchor.target.value : undefined
       return compareText(chatA?.agentTitle ?? '', chatB?.agentTitle ?? '')
         || compareBigInt(chatA?.messageSeq ?? 0n, chatB?.messageSeq ?? 0n)
+        || compareBigInt(a.createdAtMs, b.createdAtMs)
+        || compareText(a.id, b.id)
+    }
+    case 3: {
+      const terminalA = a.anchor?.target.case === 'terminal' ? a.anchor.target.value : undefined
+      const terminalB = b.anchor?.target.case === 'terminal' ? b.anchor.target.value : undefined
+      return compareText(terminalA?.terminalTitle ?? '', terminalB?.terminalTitle ?? '')
         || compareBigInt(a.createdAtMs, b.createdAtMs)
         || compareText(a.id, b.id)
     }

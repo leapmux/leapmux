@@ -7,9 +7,8 @@ export interface CopyTextOptions {
    * Tell the user when the write does not land. Defaults to `true`.
    *
    * Set it to `false` only for a copy that the user did not ask for by name.
-   * The terminal's copy-on-select is the one such caller: it writes on every
-   * selection change, so a single drag would raise a toast for each update of
-   * the highlight.
+   * The terminal's copy-on-select is the one such caller: it writes at the end
+   * of each drag, so each selection would raise a toast.
    */
   announceFailure?: boolean
 }

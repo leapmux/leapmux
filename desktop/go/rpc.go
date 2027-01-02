@@ -984,8 +984,13 @@ func busyWorkToProto(busy busywork.Snapshot) *desktoppb.InspectLocalBusyWorkResp
 			TotalCount: t.TotalCount,
 		}
 	}
+	sideChats := make([]*desktoppb.BusySideChatWork, len(busy.SideChats))
+	for i, c := range busy.SideChats {
+		sideChats[i] = &desktoppb.BusySideChatWork{ChatId: c.ChatID, Title: c.Title}
+	}
 	return &desktoppb.InspectLocalBusyWorkResponse{
 		Agents:    agents,
 		Terminals: terminals,
+		SideChats: sideChats,
 	}
 }

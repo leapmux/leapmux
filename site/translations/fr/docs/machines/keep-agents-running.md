@@ -3,7 +3,7 @@ title: "Ce qui s’arrête et ce qui continue"
 description: "Fenêtre, application ou session fermée, mise en veille : ce que deviennent agents, terminaux et messages en attente, et deux façons de garder les agents actifs."
 type: docs
 weight: 1
-source_blob: 504c227db7a932e3d93e84b06606bddc8314f3b2
+source_blob: e28a53127dcf0e34725f9bca6a86081b072c9f51
 ---
 
 Cette page indique quelles actions arrêtent vos agents et vos terminaux, ce que vous retrouvez ensuite et comment les garder actifs.
@@ -26,7 +26,7 @@ Ce tableau concerne les agents et les terminaux de l’ordinateur que vous avez 
 | Vous redémarrez l’ordinateur | S’arrêtent | Laissez le service ou l’application démarrer automatiquement |
 | Vous mettez à jour LeapMux | S’arrêtent, car LeapMux redémarre | Effectuez la mise à jour lorsqu’aucun agent ne travaille |
 
-LeapMux Desktop demande confirmation avant de se fermer lorsqu’un agent travaille ou qu’une commande s’exécute. La boîte de dialogue répertorie les onglets dont le travail est en cours, et **Quit Anyway** met fin à ce travail.
+LeapMux Desktop demande confirmation avant de se fermer lorsqu’un agent travaille, qu’une commande s’exécute ou qu’une [discussion parallèle](/docs/agents/side-chats/) est encore en train de répondre. La boîte de dialogue répertorie les onglets dont le travail est en cours et les discussions parallèles, et **Quit Anyway** met fin à ce travail et aux réponses.
 
 Les agents d’[une autre machine](#agents-on-another-machine) ne s’arrêtent pas lorsque, sur cet ordinateur, vous quittez LeapMux, fermez la session ou redémarrez.
 
@@ -40,7 +40,7 @@ Les agents d’[une autre machine](#agents-on-another-machine) ne s’arrêtent 
 | Fermer un onglet d’agent | L’agent | Choisissez **Reopen Closed Tab** dans le menu d’un onglet |
 | Fermer un onglet de terminal | Le shell et ses commandes | Un onglet rouvert démarre un nouveau shell |
 | Archiver un espace de travail | Tous les agents et tous les terminaux qu’il contient | Désarchivez-le, et ses agents redémarrent |
-| Supprimer un espace de travail | Tout ce qu’il contient, définitivement. Les fichiers restent sur le disque. | Vous ne pouvez pas annuler cette action |
+| Supprimer un espace de travail | Tous les agents et tous les terminaux qu’il contient, définitivement. Les fichiers restent sur le disque. | Vous ne pouvez pas annuler cette action |
 | **Restart Worker…** | Tout ce qui s’exécute sur cette machine | Les agents redémarrent d’eux-mêmes |
 | **Stop Worker…** | Tout ce qui s’exécute sur cette machine | [Démarrez de nouveau le Worker](/docs/machines/workers/#stop-or-restart-a-machine) |
 
@@ -126,6 +126,7 @@ L’ordinateur peut tout de même se mettre en veille dans ces cas :
 - Vous rabattez l’écran, ou vous mettez vous-même l’ordinateur en veille.
 - Un agent attend votre réponse. Pendant qu’un sous-agent attend, l’ordinateur peut aussi se mettre en veille entre les messages des autres sous-agents.
 - Un message planifié ou une nouvelle tentative automatique attend le moment prévu.
+- La seule activité en cours est une [discussion parallèle](/docs/agents/side-chats/) qui répond à une question.
 - Une commande dans un terminal n’écrit rien pendant une minute.
 - L’ordinateur fonctionne sous Linux sans systemd, ou avec le bureau GNOME. GNOME décide lui-même de la mise en veille.
 - Un ordinateur portable Windows fonctionne sur batterie. De nombreux ordinateurs portables se mettent alors en veille peu après le délai défini dans les paramètres d’alimentation, même si un agent travaille.

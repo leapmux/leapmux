@@ -2,7 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AccountStoreLevel } from '~/generated/proto/leapmux/v1/account_store_pb'
 import type { Automation } from '~/generated/proto/leapmux/v1/automation_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import type { AgentCommandsRevisionLevel, AgentControlsState, AgentInputQueueRevisionLevel, AgentInputReplyEvent, AgentStateLevel, AgentStateRemoved, AgentTurnEndEvent, GitRepoStateLevel, ReviewChanged, TabAttentionState, TerminalSignalEvent, TerminalStateLevel, TerminalStateRemoved, WorkerBootstrapComplete, WorkerIdentityState } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { AgentCommandsRevisionLevel, AgentControlsState, AgentInputQueueRevisionLevel, AgentInputReplyEvent, AgentStateLevel, AgentStateRemoved, AgentTurnEndEvent, GitRepoStateLevel, ReviewChanged, SideChatChanged, TabAttentionState, TerminalSignalEvent, TerminalStateLevel, TerminalStateRemoved, WorkerBootstrapComplete, WorkerIdentityState } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
@@ -94,6 +94,7 @@ interface OpenedStream {
   onTabAttention: (evt: TabAttentionState, meta?: WorkerPrivateEventMeta) => void
   onGitRepo: (evt: GitRepoStateLevel, meta?: WorkerPrivateEventMeta) => void
   onReviewChanged: (evt: Pick<ReviewChanged, 'repoRoot' | 'branch'>, meta?: WorkerPrivateEventMeta) => void
+  onSideChatChanged: (evt: Pick<SideChatChanged, 'chatId' | 'workspaceId'>, meta?: WorkerPrivateEventMeta) => void
   onAgentInputQueueRevision: (evt: AgentInputQueueRevisionLevel, meta?: WorkerPrivateEventMeta) => void
   onAgentCommandsRevision: (evt: AgentCommandsRevisionLevel, meta?: WorkerPrivateEventMeta) => void
   onAgentTurnEnd: (evt: AgentTurnEndEvent, meta?: WorkerPrivateEventMeta) => void
@@ -159,6 +160,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onTabAttention: wrapMeta<TabAttentionState>(o.onTabAttention),
     onGitRepo: wrapMeta<GitRepoStateLevel>(o.onGitRepo),
     onReviewChanged: wrapMeta<Pick<ReviewChanged, 'repoRoot' | 'branch'>>(o.onReviewChanged),
+    onSideChatChanged: wrapMeta<Pick<SideChatChanged, 'chatId' | 'workspaceId'>>(o.onSideChatChanged),
     onAgentInputQueueRevision: wrapMeta<AgentInputQueueRevisionLevel>(o.onAgentInputQueueRevision),
     onAgentCommandsRevision: wrapMeta<AgentCommandsRevisionLevel>(o.onAgentCommandsRevision),
     onAgentTurnEnd: wrapMeta<AgentTurnEndEvent>(o.onAgentTurnEnd),
@@ -240,17 +242,20 @@ describe('useWorkerPrivateStreams', () => {
     const quakeStore = createTestQuakeStore(stores.view)
     const revealTab = vi.fn<(tab: Tab) => void>()
     const reviewMarks = { refresh: vi.fn() }
+    const onSideChatsChanged = vi.fn()
     return {
       harness,
       ...stores,
       quakeStore,
       revealTab,
       reviewMarks,
+      onSideChatsChanged,
       run: (pins?: NonNullable<Parameters<typeof useWorkerPrivateStreams>[0]['pins']>) => useWorkerPrivateStreams({
         ...(pins
           ? { pins }
           : {}),
         reviewMarks,
+        onSideChatsChanged,
         state: () => getLayoutBridge()?.speculativeState() ?? null,
         view: stores.view,
         metadata: stores.metadata,
@@ -412,6 +417,26 @@ describe('useWorkerPrivateStreams', () => {
         stream!.onAutomation(level('a', failed('r3')))
         expect(onAutomationRunFailed).toHaveBeenLastCalledWith('agent of r3')
       })
+    })
+  })
+
+  it('reports changed side chats after each signal and after each bootstrap', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mount()
+        const { onSideChatsChanged } = s
+        s.run({ workerIds: () => new Set(['w1']), reconnectWorker: vi.fn(), disconnectWorker: vi.fn() })
+        await flush()
+        const stream = firstOpened()
+        stream.onSubscribed()
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
+        expect(onSideChatsChanged.mock.calls).toEqual([['w1']])
+        stream.onSideChatChanged({ chatId: 'chat-1', workspaceId: 'ws-1' })
+        expect(onSideChatsChanged.mock.calls).toEqual([['w1'], ['w1', 'ws-1']])
+      }
+      finally {
+        dispose()
+      }
     })
   })
 

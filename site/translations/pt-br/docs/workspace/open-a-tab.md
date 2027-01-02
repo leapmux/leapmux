@@ -3,7 +3,7 @@ title: "Abrir uma aba"
 description: "Abra um agente, um terminal ou uma página da web em uma nova aba: use o launcher, escolha a pasta, coloque uma aba abaixo da aba pai e recupere um rascunho."
 type: docs
 weight: 2
-source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
+source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
 ---
 
 Um novo agente, um novo terminal ou uma nova página da web abre em uma aba própria. Esta página mostra como abrir uma aba, em qual pasta ela é iniciada e como manter uma aba auxiliar abaixo da aba pai.
@@ -20,7 +20,7 @@ Na ordem manual, uma nova aba fica logo depois da aba a partir da qual você a a
 
 Em um tile estreito ou no celular, um único botão **+** substitui os três botões. Clique nele e escolha **Agent**, **Terminal** ou **Browser** no launcher.
 
-{{< screenshot src="tab-bar-more-menu" alt="Tile estreito com um único botão + e um menu aberto que lista agentes, terminais com três shells, Browser, Reopen Closed Tab e duas opções em Advanced" caption="Um tile estreito mostra o botão + e o menu da seta aberto." >}}
+{{< screenshot src="tab-bar-more-menu" alt="Tile estreito com um único botão + e um menu aberto que lista agentes, terminais com três shells, Browser, Side Chats, Reopen Closed Tab e duas opções em Advanced" caption="Um tile estreito mostra o botão + e o menu da seta aberto." >}}
 
 A seta ao lado dos botões abre um menu. Escolha nele um agente ou um shell para iniciá-lo imediatamente, na pasta da aba atual.
 

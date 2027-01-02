@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/leapmux/leapmux/internal/util/markdownfence"
 )
 
 // The context of a form as Markdown.
@@ -441,6 +443,6 @@ func askMarkdownTable(rows [][]askStyledText, headerRows int) string {
 // plain text when the language is "". Its fence is longer than any run of
 // backticks in the source, so no line of the source ends the block.
 func askCodeBlock(language, source string) string {
-	fence := strings.Repeat("`", max(3, askLongestRun(source, '`')+1))
+	fence := markdownfence.For(source)
 	return fence + language + "\n" + source + "\n" + fence
 }

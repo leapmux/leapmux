@@ -1,4 +1,4 @@
-import type { LocalWorkerStatus, RelayReceiver, TunnelConfig } from './platformBridge'
+import type { LocalBusyWork, LocalWorkerStatus, RelayReceiver, TunnelConfig } from './platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { SetDevtoolsRequest } from '~/generated/proto/leapmux/v1/setup_pb'
 import { readFileSync } from 'node:fs'
@@ -32,7 +32,7 @@ import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setElevationPrompter } from '~/lib/elevationPrompt'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
-import { DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, GO_BACK_MENU_ID, GO_FORWARD_MENU_ID, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, setMenuItemEnabled, windowExitFullscreen, windowSetTitle } from './platformBridge'
+import { DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, GO_BACK_MENU_ID, GO_FORWARD_MENU_ID, isLocalBusyWorkEmpty, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, setMenuItemEnabled, windowExitFullscreen, windowSetTitle } from './platformBridge'
 import { decodeProxyResponse as decodeProxyResponseEnvelope } from './proxyResponse'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
@@ -2315,6 +2315,7 @@ describe('platformBridge beginSwitchMode and switch-mode coordination', () => {
               totalCount: 2,
             },
           ],
+          sideChats: [],
         },
       },
       { kind: 'blocked' },
@@ -2322,7 +2323,7 @@ describe('platformBridge beginSwitchMode and switch-mode coordination', () => {
       {
         kind: 'confirm',
         promptId: 10,
-        busyWork: { agents: [], terminals: [] },
+        busyWork: { agents: [], terminals: [], sideChats: [] },
       },
       null,
       'invalid',
@@ -2356,6 +2357,7 @@ describe('platformBridge beginSwitchMode and switch-mode coordination', () => {
             totalCount: 2,
           },
         ],
+        sideChats: [],
       },
     })
     await expect(platformBridge.beginSwitchMode()).resolves.toEqual({ kind: 'blocked' })
@@ -2545,7 +2547,51 @@ describe('platformBridge resolveQuitConfirmation', () => {
   })
 })
 
+describe('isLocalBusyWorkEmpty', () => {
+  const none: LocalBusyWork = { agents: [], terminals: [], sideChats: [] }
+
+  it.each<[string, Partial<LocalBusyWork>, boolean]>([
+    ['nothing', {}, true],
+    ['an agent', { agents: [
+      { tabId: 'agent-1', title: 'Refactor auth', activeBackgroundTasks: [], activeChildAgents: [] },
+    ] }, false],
+    ['a terminal', { terminals: [
+      { tabId: 'term-1', title: 'Dev server', processes: [], totalCount: 1 },
+    ] }, false],
+    ['a side chat', { sideChats: [
+      { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
+    ] }, false],
+  ])('reports whether %s is no work', (_name, work, empty) => {
+    expect(isLocalBusyWorkEmpty({ ...none, ...work })).toBe(empty)
+  })
+})
+
 describe('parseQuitConfirmEvent', () => {
+  it('asks about a side chat without any tab, and normalizes it', () => {
+    expect(parseQuitConfirmEvent({
+      promptId: 9,
+      busyWork: {
+        agents: [],
+        terminals: [],
+        sideChats: [
+          null,
+          { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
+          { chatId: 7 },
+        ],
+      },
+    })).toEqual({
+      promptId: 9,
+      busyWork: {
+        agents: [],
+        terminals: [],
+        sideChats: [
+          { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
+          { chatId: '', title: '' },
+        ],
+      },
+    })
+  })
+
   it('normalizes valid and partial entries and rejects empty or malformed payloads', () => {
     expect(parseQuitConfirmEvent(null)).toBeNull()
     expect(parseQuitConfirmEvent([])).toBeNull()
@@ -2556,6 +2602,7 @@ describe('parseQuitConfirmEvent', () => {
           { tabId: 'a1' },
         ],
         terminals: [],
+        sideChats: [],
       },
     })).toBeNull()
     expect(parseQuitConfirmEvent({
@@ -2565,6 +2612,7 @@ describe('parseQuitConfirmEvent', () => {
           { tabId: 'a1' },
         ],
         terminals: [],
+        sideChats: [],
       },
     })).toBeNull()
     expect(parseQuitConfirmEvent({
@@ -2574,19 +2622,30 @@ describe('parseQuitConfirmEvent', () => {
           { tabId: 'a1' },
         ],
         terminals: [],
+        sideChats: [],
       },
     })).toBeNull()
     expect(parseQuitConfirmEvent({ promptId: 1, busyWork: null })).toBeNull()
     expect(parseQuitConfirmEvent({ promptId: 1, busyWork: {} })).toBeNull()
     expect(parseQuitConfirmEvent({
       promptId: 1,
-      busyWork: { agents: [], terminals: [] },
+      busyWork: {
+        agents: [
+          { tabId: 'a1' },
+        ],
+        terminals: [],
+      },
+    })).toBeNull()
+    expect(parseQuitConfirmEvent({
+      promptId: 1,
+      busyWork: { agents: [], terminals: [], sideChats: [] },
     })).toBeNull()
     expect(parseQuitConfirmEvent({
       promptId: 1,
       busyWork: {
         agents: [null, 'bad'],
         terminals: [null],
+        sideChats: [],
       },
     })).toBeNull()
 
@@ -2615,6 +2674,7 @@ describe('parseQuitConfirmEvent', () => {
             totalCount: 'bad',
           },
         ],
+        sideChats: [],
       },
     })).toEqual({
       promptId: 9,
@@ -2638,6 +2698,7 @@ describe('parseQuitConfirmEvent', () => {
             totalCount: 2,
           },
         ],
+        sideChats: [],
       },
     })
   })
@@ -3140,6 +3201,7 @@ describe('desktop local worker', () => {
               totalCount: 1,
             },
           ],
+          sideChats: [],
         }
       }
       return undefined
@@ -3205,6 +3267,7 @@ describe('desktop local worker', () => {
             totalCount: 1,
           },
         ],
+        sideChats: [],
       })
 
       await platformBridge.resetLocalWorker(scope)

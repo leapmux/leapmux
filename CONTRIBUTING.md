@@ -568,7 +568,7 @@ A new service or method of the Hub:
 | `backend/internal/hub/auth/delegation_procedures_test.go` | The reason when a tab of a Worker may call the method |
 | `backend/internal/hub/captcha/protected_procedures_test.go` | The reason when a public method needs no captcha |
 | `backend/internal/audit/identity.go` | For a call of a Worker: how the handler checks its owner |
-| `backend/internal/rpcaccess/rpcaccess.go` | `MetadataOnlyLogging`, when a request or an answer can hold private text. A test finds a missing entry only for the calls of the shared memory and of the workspace titles. |
+| `backend/internal/rpcaccess/rpcaccess.go` | `MetadataOnlyLogging`, when a request or an answer can hold private text. A test finds a missing entry for a new call only in these features: the side chats, the shared memory, the Automations, the notification channels, and the search. |
 | `frontend/src/api/clients.ts` | The client, when the app calls the service |
 
 A new scope:
@@ -690,7 +690,7 @@ Control requests follow the same split: the Worker translates each provider requ
 - `no-provider-markup` bans JSX under `providers/` outside tests and the two `testUtils.tsx` helpers.
 - `src/test-support/chatLayerStructure.test.ts` and `src/test-support/lintRulesCoverTheirTrees.test.ts` guard the directory structure and the lint configuration.
 
-**Frontend owns message extraction:** Extracting previews, summaries, or plaintext is layer 1's responsibility in the browser, never the Go backend's. Two stated exceptions exist in Go, both pinned to layer 1 by cross-language conformance fixtures: `Provider.ReplyText` (needed by `leapmux agent send --wait`, where no browser runs; pinned by `testdata/reply_text_conformance.json` and `replyTextConformance.test.ts`) and `Provider.SearchText` (needed by Worker-local full-text indexing across transcripts; pinned by `testdata/search_text_conformance.json` and `searchTextConformance.test.ts`).
+**Frontend owns message extraction:** Extracting previews, summaries, or plaintext is layer 1's responsibility in the browser, never the Go backend's. Two stated exceptions exist in Go, both pinned to layer 1 by cross-language conformance fixtures: `Provider.ReplyText` (needed by `leapmux agent send --wait`, where no browser runs; pinned by `testdata/reply_text_conformance.json` and `replyTextConformance.test.ts`) and `Provider.SearchText` (needed by Worker-local full-text indexing across transcripts, and by side chats to leave out a step without text and to read the error of a notice; pinned by `testdata/search_text_conformance.json` and `searchTextConformance.test.ts`). A third exception has no fixture: `Provider.TurnEndText` reads the final text or the error of a turn end for a side chat. Keep it equal to the `resultDivider.ts` of the provider. `TestTurnEndTextReadsTheErrorOfAFailedTurn` covers a failed frame of each implementation.
 
 ### Design Language (Warm Precision)
 

@@ -3,6 +3,7 @@ import type { FileAttachment } from '~/components/chat/attachments'
 import type { EditorFocusRequest } from '~/components/chat/markdownEditor/MarkdownEditor'
 import type { ReviewDraftAttachment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { CompletionConfig, CompletionTargetContext } from '~/lib/completion/types'
+import type { UnsavedCommentForm } from '~/stores/unsavedComments'
 import FileIcon from 'lucide-solid/icons/file'
 import FileImageIcon from 'lucide-solid/icons/file-image'
 import Paperclip from 'lucide-solid/icons/paperclip'
@@ -16,12 +17,14 @@ import {
   isImageMimeType,
 } from '~/components/chat/attachments'
 import { AttachmentStrip } from '~/components/chat/AttachmentStrip'
+import { createEditorBinding } from '~/components/chat/markdownEditor/editorBinding'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Icon } from '~/components/common/Icon'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { randomUUID } from '~/lib/idGenerator'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { utf8ByteLength } from '~/lib/validate'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
@@ -36,23 +39,17 @@ export interface DraftCommentSubmitPayload {
 
 export interface DraftCommentEditorProps {
   mode: 'create' | 'edit'
+  /** The text, the files, and the save. The editor keeps the first one that it gets, so a host mounts a new editor for another comment. */
+  comment: UnsavedCommentForm
+  /** The saved text of an edit. The editor asks before it discards another text. */
   initialMarkdown?: string | undefined
+  /** The saved files of an edit. */
   existingAttachments?: readonly ReviewDraftAttachment[] | undefined
-  /** Controlled text value (optional; keeps inline state in parent Solid signals across overlay updates). */
-  value?: string | undefined
-  onValueChange?: ((markdown: string) => void) | undefined
-  /** Controlled newly-attached files (optional). */
-  attachments?: FileAttachment[] | undefined
-  onAttachmentsChange?: ((next: FileAttachment[]) => void) | undefined
-  /** Controlled kept existing attachment IDs in edit mode (optional). */
-  keptAttachmentIds?: string[] | undefined
-  onKeptAttachmentIdsChange?: ((next: string[]) => void) | undefined
   onPreviewExistingAttachment?: ((attachment: ReviewDraftAttachment) => void | Promise<void>) | undefined
-  onSubmit: (payload: DraftCommentSubmitPayload) => boolean | void | Promise<boolean | void>
+  /** Sends the comment to the Worker. The editor runs it through `comment`, and shows its failure. False means that nothing was sent. */
+  onSubmit: (payload: DraftCommentSubmitPayload) => Promise<unknown>
   onCancel: () => void
   disabled?: boolean | undefined
-  submitting?: boolean | undefined
-  error?: string | undefined
   submitLabel?: string | undefined
   minHeight?: number | undefined
   maxHeight?: number | undefined
@@ -65,14 +62,11 @@ export interface DraftCommentEditorProps {
 export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) => {
   const draftComments = useContext(DraftCommentsContext)
   const readKey = `draft-comment:${randomUUID()}`
-  const initialText = untrack(() => props.value ?? props.initialMarkdown ?? '')
-  const initialExistingIds = untrack(() => (props.existingAttachments ?? []).map(a => a.id))
-
-  const [internalText, setInternalText] = createSignal(initialText)
-  const [internalAttachments, setInternalAttachments] = createSignal<FileAttachment[]>([])
-  const [internalKeptIds, setInternalKeptIds] = createSignal<string[]>(initialExistingIds)
+  // The editor reports its text again while it unmounts. Solid must not read a prop then: the prop depends on the
+  // part that goes away, and Solid would start to clean that part a second time.
+  const comment = untrack(() => props.comment)
+  const initialText = untrack(comment.body)
   const [confirmDiscard, setConfirmDiscard] = createSignal(false)
-  const [localSubmitting, setLocalSubmitting] = createSignal(false)
 
   let fileInputRef: HTMLInputElement | undefined
   let readEditorMarkdown: (() => string) | undefined
@@ -84,29 +78,8 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
     clearAttachments(readKey)
   })
 
-  const currentText = () => props.value !== undefined ? props.value : internalText()
-  const setText = (next: string) => {
-    if (props.value === undefined)
-      setInternalText(next)
-    props.onValueChange?.(next)
-  }
-
-  const currentAttachments = () => props.attachments !== undefined ? props.attachments : internalAttachments()
-  const setAttachments = (next: FileAttachment[]) => {
-    if (props.attachments === undefined)
-      setInternalAttachments(next)
-    props.onAttachmentsChange?.(next)
-  }
-
-  const currentKeptIds = () => props.keptAttachmentIds !== undefined ? props.keptAttachmentIds : internalKeptIds()
-  const setKeptIds = (next: string[]) => {
-    if (props.keptAttachmentIds === undefined)
-      setInternalKeptIds(next)
-    props.onKeptAttachmentIdsChange?.(next)
-  }
-
   const keptExistingAttachments = createMemo(() => {
-    const kept = new Set(currentKeptIds())
+    const kept = new Set(comment.keptAttachmentIds())
     return (props.existingAttachments ?? []).filter(att => kept.has(att.id))
   })
 
@@ -120,29 +93,32 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
       size: Number(att.sizeBytes),
     }))
 
-  const liveMarkdown = () => readEditorMarkdown?.() ?? currentText()
+  const binding = createEditorBinding({
+    value: comment.body,
+    onChange: comment.setBody,
+  })
 
-  const isBusy = () => Boolean(props.submitting || localSubmitting())
+  const liveMarkdown = () => readEditorMarkdown?.() ?? comment.body()
 
   const ingestion = createAttachmentIngestion({
     capture: () => ({ key: readKey }),
-    owns: () => alive && !props.disabled && !isBusy(),
-    attachments: () => currentAttachments(),
+    owns: () => alive && !props.disabled && !comment.submitting(),
+    attachments: comment.attachments,
     siblingAttachments: () => existingAsSyntheticSiblings(),
-    write: next => setAttachments(next),
+    write: next => comment.setAttachments(next),
     capabilities: () => ANY_FILE_ATTACHMENT_CAPABILITIES,
     providerLabel: () => 'This comment',
     textBytes: () => utf8ByteLength(liveMarkdown()),
   })
 
   const canSubmit = createMemo(() => {
-    if (props.disabled || isBusy())
+    if (props.disabled || comment.submitting())
       return false
-    return currentText().trim().length > 0
+    return comment.body().trim().length > 0
   })
 
   const handleSubmit = async (overrideMarkdown?: string): Promise<boolean> => {
-    if (props.disabled || isBusy())
+    if (props.disabled || comment.submitting())
       return false
     if (hasPendingAttachmentReads(readKey)) {
       showWarnToast(ATTACHMENT_READ_PENDING_WARNING)
@@ -152,34 +128,23 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
     if (!body)
       return false
     setConfirmDiscard(false)
-    setLocalSubmitting(true)
-    try {
-      const result = await props.onSubmit({
-        body,
-        newAttachments: [...currentAttachments()],
-        keepAttachmentIds: [...currentKeptIds()],
-      })
-      return result !== false
-    }
-    catch {
-      return false
-    }
-    finally {
-      if (alive)
-        setLocalSubmitting(false)
-    }
+    return comment.run(() => props.onSubmit({
+      body,
+      newAttachments: [...comment.attachments()],
+      keepAttachmentIds: [...comment.keptAttachmentIds()],
+    }), 'Failed to save comment.')
   }
 
   const requestCancel = () => {
-    if (isBusy())
+    if (comment.submitting())
       return
     const live = liveMarkdown()
-    if (live !== currentText())
-      setText(live)
+    if (live !== comment.body())
+      comment.setBody(live)
     const baselineText = props.initialMarkdown ?? ''
     const dirtyNow = live !== baselineText
-      || currentAttachments().length > 0
-      || currentKeptIds().length !== (props.existingAttachments ?? []).length
+      || comment.attachments().length > 0
+      || comment.keptAttachmentIds().length !== (props.existingAttachments ?? []).length
     if (!dirtyNow) {
       props.onCancel()
       return
@@ -188,7 +153,7 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
   }
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || hasOpenMenuPopover())
+    if (e.key !== 'Escape' || e.defaultPrevented || isImeKeyEvent(e) || hasOpenMenuPopover())
       return
     e.preventDefault()
     e.stopPropagation()
@@ -241,15 +206,11 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
         initialMarkdown={initialText}
         minHeight={props.minHeight ?? 72}
         maxHeight={props.maxHeight ?? 260}
-        disabled={props.disabled || isBusy()}
+        disabled={props.disabled || comment.submitting()}
         {...(props.autoFocus === false ? { suppressAutoFocus: () => true } : {})}
         ariaLabel={props.ariaLabel ?? (props.mode === 'edit' ? 'Edit draft comment' : 'Write draft comment')}
-        onMarkdownChange={setText}
-        onDocChange={() => {
-          const live = readEditorMarkdown?.()
-          if (live !== undefined)
-            setText(live)
-        }}
+        onMarkdownChange={binding.onMarkdownChange}
+        onDocChange={binding.onDocChange}
         onSend={markdown => handleSubmit(markdown)}
         attachments={{
           onPaste: (files) => {
@@ -261,7 +222,11 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
           },
         }}
         imperative={{
-          readRef: (read) => { readEditorMarkdown = read },
+          contentRef: binding.contentRef,
+          readRef: (read) => {
+            readEditorMarkdown = read
+            binding.readRef(read)
+          },
           focusRef: (focus) => { focusEditor = focus },
         }}
       />
@@ -288,8 +253,8 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
                   <button
                     type="button"
                     class={styles.removeButton}
-                    disabled={props.disabled || isBusy()}
-                    onClick={() => setKeptIds(currentKeptIds().filter(id => id !== att.id))}
+                    disabled={props.disabled || comment.submitting()}
+                    onClick={() => comment.setKeptAttachmentIds(kept => kept.filter(id => id !== att.id))}
                     data-testid="draft-comment-existing-attachment-remove"
                   >
                     <Icon icon={X} size="xs" />
@@ -302,11 +267,11 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
       </Show>
 
       <AttachmentStrip
-        attachments={currentAttachments}
-        onRemove={id => setAttachments(currentAttachments().filter(att => att.id !== id))}
+        attachments={comment.attachments}
+        onRemove={id => comment.setAttachments(files => files.filter(att => att.id !== id))}
       />
 
-      <Show when={props.error}>
+      <Show when={comment.error()}>
         {message => (
           <div class={styles.errorBanner} role="alert" data-testid="draft-comment-error">
             {message()}
@@ -315,8 +280,8 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
       </Show>
 
       <Show when={confirmDiscard()}>
-        <div class={styles.discardBar} role="alertdialog" aria-label="Discard unsaved changes" data-testid="draft-comment-discard-confirm">
-          <span>Discard unsaved changes?</span>
+        <div class={styles.discardBar} role="group" aria-label="Discard unsaved changes" data-testid="draft-comment-discard-confirm">
+          <span role="alert">Discard unsaved changes?</span>
           <div class={actionsFooter}>
             <button
               type="button"
@@ -358,7 +323,7 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
           <button
             type="button"
             class="outline small"
-            disabled={props.disabled || isBusy()}
+            disabled={props.disabled || comment.submitting()}
             onClick={() => fileInputRef?.click()}
             data-testid="draft-comment-attach"
           >
@@ -371,7 +336,7 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
           <button
             type="button"
             class="outline small"
-            disabled={isBusy()}
+            disabled={comment.submitting()}
             onClick={requestCancel}
             data-testid="draft-comment-cancel"
           >

@@ -155,6 +155,25 @@ describe('buildMessageActions', () => {
   })
 })
 
+describe('the Ask in Side Chat action', () => {
+  const caller = { onCopyMarkdown: () => {}, onCopyContent: () => {}, onReply: () => {}, onPaste: () => {}, onAskSideChat: vi.fn(), sideChatAgentTitle: 'Planner' }
+  const actions = () => buildMessageActions(caller, { onCopyJson: () => {} })
+
+  it('stands before Paste, so the reversed menu shows it after Paste', () => {
+    expect(actions().map(a => a.id)).toEqual(['copy-json', 'copy-markdown', 'copy-content', 'side-chat', 'paste', 'quote'])
+    expect(leadingActions(actions(), false).map(a => a.id)).toEqual(['copy-json', 'copy-markdown', 'copy-content', 'side-chat', 'paste', 'quote'])
+    expect(leadingActions(actions(), true).map(a => a.id)).toEqual(['quote', 'paste', 'side-chat', 'copy-json', 'copy-markdown', 'copy-content'])
+  })
+
+  it('tells which agent answers, and is absent without one', () => {
+    const action = actions().find(a => a.id === 'side-chat')!
+    expect(action).toMatchObject({ label: 'Ask in Side Chat…', tooltip: 'Ask in Side Chat → Planner' })
+    action.run()
+    expect(caller.onAskSideChat).toHaveBeenCalledOnce()
+    expect(ids({ onReply: () => {} })).toEqual(['quote'])
+  })
+})
+
 describe('leadingActions', () => {
   const all = () => buildMessageActions(
     {

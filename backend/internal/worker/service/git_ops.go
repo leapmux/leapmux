@@ -545,15 +545,22 @@ func (svc *Service) removeLinkedWorktree(ctx context.Context, r worktreeRemoval)
 		if _, err := svc.verifyFinalWorktreeContainment(ctx, paths.Path, ownedTabKey{}); err != nil {
 			return withStatus(codes.FailedPrecondition, err)
 		}
+		readUnchanged := func() (*gitPathInfo, error) {
+			now, err := queryGitPathInfo(ctx, paths.Path)
+			if err != nil {
+				return nil, err
+			}
+			nowPaths, err := verifiedWorktreePaths(now)
+			if err != nil || nowPaths != paths || now.BranchName != liveInfo.BranchName || now.HeadSHA != liveInfo.HeadSHA {
+				return nil, withStatus(codes.FailedPrecondition, errSelectedWorktreeChanged)
+			}
+			return now, nil
+		}
 		// The inventory can wait on external processes. Recheck the attachment
 		// and tip before deciding which commits this operation could remove.
-		finalInfo, probeErr := queryGitPathInfo(ctx, paths.Path)
-		if probeErr != nil {
-			return probeErr
-		}
-		finalPaths, err := verifiedWorktreePaths(finalInfo)
-		if err != nil || finalPaths != paths || finalInfo.BranchName != liveInfo.BranchName || finalInfo.HeadSHA != liveInfo.HeadSHA {
-			return withStatus(codes.FailedPrecondition, errSelectedWorktreeChanged)
+		finalInfo, err := readUnchanged()
+		if err != nil {
+			return err
 		}
 		repository := gitutil.Repository{GitDir: finalInfo.CommonDir}
 		if !r.force && !r.keepsCommits(finalInfo) {
@@ -566,11 +573,21 @@ func (svc *Service) removeLinkedWorktree(ctx context.Context, r worktreeRemoval)
 			}
 		}
 
-		if err := checkTarget(finalInfo); err != nil {
-			return err
+		lastCheck := func() error {
+			info, err := readUnchanged()
+			if err != nil {
+				return err
+			}
+			if err := checkTarget(info); err != nil {
+				return err
+			}
+			if err := errors.Join(common.Verify(), guards.verify()); err != nil {
+				return withStatus(codes.FailedPrecondition, err)
+			}
+			return nil
 		}
-		if err := errors.Join(common.Verify(), guards.verify()); err != nil {
-			return withStatus(codes.FailedPrecondition, err)
+		if err := svc.stopSideChatsIn(ctx, paths.Path, lastCheck); err != nil {
+			return err
 		}
 		if r.trash != "" {
 			if err := moveWorktreeAway(ctx, finalInfo.TopLevel, r); err != nil {

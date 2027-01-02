@@ -132,6 +132,7 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | New Scratch Agent | Unbound | Unbound | Opens the launcher with a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). |
 | New Scratch Terminal | Unbound | Unbound | Does the same for a terminal. |
 | New Automation… | Unbound | Unbound | Opens the form to create a new [Automation](/docs/automations/). |
+| Open Side Chats | Unbound | Unbound | Opens the list of your [side chats](/docs/agents/side-chats/#find-a-side-chat-again). |
 | Open Memory | Unbound | Unbound | Opens the [shared memory](/docs/workspace/shared-memory/). |
 | Close a menu, a search, or a dialog | `Esc` | `Esc` | Closes one of them at a time. You cannot change this key. |
 

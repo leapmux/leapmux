@@ -1,6 +1,8 @@
 import type { JSX } from 'solid-js'
+import type { SelectionSideChat } from './selectionSideChat'
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste'
 import Copy from 'lucide-solid/icons/copy'
+import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
 import MessageSquarePlus from 'lucide-solid/icons/message-square-plus'
 import Quote from 'lucide-solid/icons/quote'
 import { For, Show } from 'solid-js'
@@ -26,6 +28,9 @@ export function SelectionActions(props: {
     disabledReason: string | undefined
     onStart: (event: MouseEvent) => void
   } | undefined
+  /** Adds the **Ask in Side Chat…** action. */
+  sideChat?: SelectionSideChat | undefined
+  onSideChat?: ((event: MouseEvent) => void) | undefined
 }): JSX.Element {
   return (
     <div class={styles.actions} role="group" aria-label={props.subject}>
@@ -64,6 +69,21 @@ export function SelectionActions(props: {
               : IconButtonState.Disabled}
             data-testid="comment-selection-button"
             onClick={event => comment().onStart(event)}
+          />
+        )}
+      </Show>
+      <Show when={props.sideChat}>
+        {sideChat => (
+          <IconButton
+            class={styles.actionButton}
+            icon={MessageCircleQuestionMark}
+            title={sideChat().disabledReason() ?? selectionActionTitle('Ask in Side Chat', sideChat().agentTitle())}
+            aria-label="Ask in Side Chat…"
+            state={sideChat().disabledReason() === undefined
+              ? IconButtonState.Enabled
+              : IconButtonState.Disabled}
+            data-testid="side-chat-selection-button"
+            onClick={event => props.onSideChat?.(event)}
           />
         )}
       </Show>

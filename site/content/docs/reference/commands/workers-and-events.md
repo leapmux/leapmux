@@ -1076,7 +1076,7 @@ leapmux notification channel create [flags]
 |---|---|
 | `--bot-token string` | bot token ("-" reads from standard input; required) |
 | `--app-token string` | the Slack app-level token xapp-... ("-" reads from standard input; required for Slack) |
-| `--allowed-user string` | external user ID allowed to answer prompts (repeatable or comma-separated) (repeatable) |
+| `--allowed-user string` | external user ID allowed to answer prompts; comma-separated IDs also work (repeatable) |
 
 **Routing**
 
@@ -1122,7 +1122,7 @@ leapmux notification channel update <channel> [flags]
 |---|---|
 | `--bot-token string` | new bot token ("-" reads from standard input; omit to keep existing) |
 | `--app-token string` | new Slack app-level token ("-" reads from standard input; omit to keep existing) |
-| `--allowed-user string` | replace allowed external user IDs (repeatable or comma-separated) (repeatable) |
+| `--allowed-user string` | replace allowed external user IDs; comma-separated IDs also work (repeatable) |
 | `--clear-allowed-users` | remove all allowed external user IDs (disables action buttons) |
 
 **Routing**

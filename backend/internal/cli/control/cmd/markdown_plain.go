@@ -11,6 +11,8 @@ import (
 	"github.com/yuin/goldmark/v2/parser"
 	"github.com/yuin/goldmark/v2/text"
 	"github.com/yuin/goldmark/v2/util"
+
+	"github.com/leapmux/leapmux/internal/util/markdownfence"
 )
 
 // markdownMIMEType is the media type that the JSON form states for a field
@@ -252,16 +254,7 @@ func (r markdownPlainRenderer) inline(parent ast.Node) string {
 // markdownFence is the source of a code block between fences of backticks
 // that outgrow every run of backticks in it, with its language.
 func markdownFence(language, source string) string {
-	longest, run := 0, 0
-	for _, character := range source {
-		if character == '`' {
-			run++
-			longest = max(longest, run)
-		} else {
-			run = 0
-		}
-	}
-	fence := strings.Repeat("`", max(3, longest+1))
+	fence := markdownfence.For(source)
 	return fence + language + "\n" + strings.TrimRight(source, "\n") + "\n" + fence
 }
 

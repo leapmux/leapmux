@@ -2,8 +2,8 @@
 title: "File d’attente, envois planifiés et réorientation"
 description: "Envoyez des messages pendant qu’un agent travaille : dans le tour en cours, en file d’attente ou à une heure planifiée. Gérez aussi les pauses et les échecs."
 type: docs
-weight: 3
-source_blob: df81487d0cbe7e1a113f1f6b3ecaf81161eb99f1
+weight: 4
+source_blob: bed94fbad8663cf38277a3f72bdc54e476c7af6a
 ---
 
 Vous pouvez envoyer des messages à un agent pendant qu’il travaille. Cette page explique à quel moment l’agent les lit, et comment modifier ce comportement.
@@ -33,7 +33,16 @@ Dans le menu **+** du composer, **Send and Steer** permute les deux combinaisons
 
 LeapMux conserve la file d’attente sur la machine de l’agent. Les messages restent en place lorsque vous rechargez la page, que vous ouvrez LeapMux sur un autre appareil ou que vous redémarrez LeapMux.
 
-Depuis la ligne de commande, `leapmux agent send` place un message dans la file d’attente. Ajoutez `--steer` pour l’insérer dans le tour en cours, ou `--at +10m` pour le planifier. `--preempt` interrompt le tour en cours, puis envoie ce message avant tous les autres. Cette option fonctionne avec tous les agents, et le travail que le tour n’a pas terminé est perdu. Lorsque le message doit attendre, la sortie en indique la raison et donne la commande qui permet à l’agent de le recevoir plus tôt.
+Depuis la ligne de commande, `leapmux agent send` insère le message dans le tour en cours, comme le fait `⌘Enter` / `Ctrl+Enter` par défaut dans l’application. Si l’agent ne peut pas recevoir le message à ce moment-là, le message attend dans la file d’attente. La sortie en indique alors la raison et donne la commande qui permet à l’agent de le recevoir plus tôt.
+
+Ces options modifient la remise du message :
+
+- `--queue` place le message dans la file d’attente : l’agent le lit après le tour en cours.
+- `--at +10m` planifie le message.
+- `--steer` échoue si le tour en cours ne peut pas recevoir le message. Le message attend alors dans la file d’attente.
+- `--preempt` interrompt le tour en cours, puis envoie ce message avant tous les autres. Cette option fonctionne avec tous les agents, et le travail que le tour n’a pas terminé est perdu.
+
+Avec `--wait`, la commande attend la réponse à votre message. Ce message est placé dans la file d’attente, sauf si vous ajoutez `--steer` ou `--preempt`.
 
 ## Modifier les messages en attente {#change-the-messages-that-wait}
 

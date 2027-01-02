@@ -2,7 +2,7 @@ import type { HistoryEntry, HistoryTarget } from './navigationHistory.types'
 import { createComputed, createMemo, createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { createNavigationHistoryStore, isSameHistoryLocation, isSameHistoryTarget } from './navigationHistory.store'
+import { createNavigationHistoryStore, isSameHistoryLocation, isSameHistoryTarget, isSameSubLocation } from './navigationHistory.store'
 import { MAX_HISTORY_ENTRIES } from './navigationHistory.types'
 
 function tabTarget(id: string, tabType: TabType = TabType.AGENT, workspaceHintId = 'ws-1'): HistoryTarget {
@@ -356,6 +356,32 @@ describe('createNavigationHistoryStore', () => {
       filePath: 'a.ts',
       lineRange: { startLine: 10, endLine: 10 },
     })
+  })
+
+  it('tells two side chats apart by their Worker and their ID', () => {
+    const chat = (workerId: string, chatId: string) => ({ kind: 'side-chats' as const, chat: { workerId, chatId } })
+    expect(isSameSubLocation(chat('w-1', 'c-1'), chat('w-1', 'c-1'))).toBe(true)
+    expect(isSameSubLocation(chat('w-1', 'c-1'), chat('w-2', 'c-1'))).toBe(false)
+    expect(isSameSubLocation(chat('w-1', 'c-1'), chat('w-1', 'c-2'))).toBe(false)
+    expect(isSameSubLocation({ kind: 'side-chats' }, chat('w-1', 'c-1'))).toBe(false)
+    expect(isSameSubLocation({ kind: 'side-chats' }, { kind: 'side-chats' })).toBe(true)
+  })
+
+  it('goes back and forward between two side chats of one tab', () => {
+    const store = createNavigationHistoryStore()
+    const sideChats = tabTarget('side-chats', TabType.SIDE_CHATS)
+    const chat = (chatId: string) => ({ kind: 'side-chats' as const, chat: { workerId: 'w-1', chatId } })
+    store.arrive({ target: tabTarget('agent'), cause: 'visit' })
+    store.arrive({ target: sideChats, subLocation: chat('a'), cause: 'visit' })
+    store.arrive({ target: sideChats, subLocation: chat('b'), cause: 'visit' })
+
+    const back = store.beginStep({ direction: -1 }, alwaysReachable)!
+    expect(back.entry).toMatchObject({ target: sideChats, subLocation: chat('a') })
+    store.commitStep(back.epoch)
+    expect(store.currentEntry()?.subLocation).toEqual(chat('a'))
+
+    const forward = store.beginStep({ direction: 1 }, alwaysReachable)!
+    expect(forward.entry).toMatchObject({ target: sideChats, subLocation: chat('b') })
   })
 
   it('tracks requested and committed cursors separately and ignores stale traversal epochs', () => {

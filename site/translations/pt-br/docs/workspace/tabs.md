@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -23,6 +23,7 @@ As abas ficam em tiles. Um tile é uma área retangular da janela com a própria
 | Artifact Group (grupo de artefatos) | [Uma pasta de artefatos relacionados](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [Todos os seus artefatos](/docs/workspace/artifacts/) |
 | Uso (Usage) | [Tokens, custos e limites](/docs/agents/usage/). Um workspace tem no máximo uma dessas abas. |
+| Chats paralelos (Side Chats) | [Suas perguntas à parte das conversas com seus agentes](/docs/agents/side-chats/#find-a-side-chat-again). Um workspace tem no máximo uma dessas abas. |
 
 ## Alternar entre abas {#switch-between-tabs}
 
@@ -69,7 +70,7 @@ Você também pode abrir a [paleta de comandos](/docs/preferences/keyboard-short
 ### O que o histórico restaura {#what-history-restores}
 
 - **Workspaces, abas e rascunhos:** Voltar ou avançar alterna entre workspaces, abre rascunhos e coloca em foco a aba que você visitou. Quando a aba de destino já está visível em outro tile dividido, o LeapMux coloca esse tile em foco e mostra um breve contorno de destaque ao redor dele.
-- **Locais dentro das abas:** O histórico restaura o ponto em que você estava dentro de uma aba, incluindo posições de rolagem e saltos em chats, locais em arquivos (caminhos, linhas selecionadas, diffs e posições de rolagem), arquivos de grupos de artefatos e visualizações de uso. Para voltar apenas ao ponto em que você começou a saltar no chat atual, use **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
+- **Locais dentro das abas:** O histórico restaura o ponto em que você estava dentro de uma aba, incluindo posições de rolagem e saltos em chats, locais em arquivos (caminhos, linhas selecionadas, diffs e posições de rolagem), arquivos de grupos de artefatos, visualizações de uso e o chat paralelo selecionado. Para voltar apenas ao ponto em que você começou a saltar no chat atual, use **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
 - **Abas de navegador:** Enquanto uma [aba de navegador](/docs/workspace/browser/) está em foco, voltar ou avançar percorre primeiro o histórico da própria página da web. Quando a página chega ao início ou ao fim desse histórico, o próximo passo continua pelo seu histórico do LeapMux.
 
 ### Local em cada janela {#local-to-each-window}

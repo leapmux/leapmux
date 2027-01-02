@@ -19,8 +19,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -276,6 +279,45 @@ func TestCloseTab_ValidatesTheHeadPin(t *testing.T) {
 			row, err := fx.svc.Queries.GetAgentByID(t.Context(), fx.tabID)
 			require.NoError(t, err)
 			assert.False(t, row.ClosedAt.Valid, "a refused close leaves the tab open")
+		})
+	}
+}
+
+// A tab without a Git working directory refuses the removal of a worktree, both when it is open and while the
+// Worker still creates it.
+func TestCloseTab_RefusesAWorktreeRemovalWithoutAWorktree(t *testing.T) {
+	t.Parallel()
+	for value := range leapmuxv1.TabType_name {
+		tabType := leapmuxv1.TabType(value)
+		if tabType == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED || tabcreation.TabTypeParticipatesInGit(tabType) {
+			continue
+		}
+		t.Run(tabType.String(), func(t *testing.T) {
+			t.Parallel()
+			svc, d, _ := setupTestService(t)
+			refused := func(tabID, message string) {
+				t.Helper()
+				w := newTestWriter()
+				dispatchWithCaller(d, artifactTestCaller(t, svc), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+					Tab: &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+				}, w)
+				require.Len(t, w.rejections(), 1)
+				assert.Equal(t, codeInvalidArgument, w.rejections()[0].code)
+				assert.Contains(t, w.rejections()[0].message, message)
+			}
+
+			putBrokenPayload(t, svc.Queries, "open", tabType, []byte{})
+			refused("open", "close does not remove a worktree")
+			_, err := svc.Queries.GetWorkerTabPayload(t.Context(), db.GetWorkerTabPayloadParams{UserID: "user-1", TabID: "open"})
+			require.NoError(t, err, "a refused close leaves the tab open")
+
+			key := seedPendingCreation(t, svc, "user-1", "pending")
+			_, err = svc.DB.ExecContext(t.Context(), "UPDATE tab_creations SET tab_type = ? WHERE tab_id = 'pending'", value)
+			require.NoError(t, err)
+			refused("pending", contracts.TabTypeWireToken[tabType]+" tab cancellation does not remove a worktree")
+			row, err := svc.Queries.GetTabCreation(t.Context(), key)
+			require.NoError(t, err)
+			assert.Equal(t, creationPending, row.State, "a refused cancellation leaves the creation alone")
 		})
 	}
 }
@@ -1959,6 +2001,25 @@ func TestCloseTab_RefusesAMalformedTab(t *testing.T) {
 			assert.False(t, row.ClosedAt.Valid, "a refused close must not stamp closed_at")
 		})
 	}
+}
+
+// The refusal lists the tab types by hand, and the compiler does not report a
+// type that the list omits.
+func TestCloseTab_TheTypeRefusalListsEveryClosableType(t *testing.T) {
+	t.Parallel()
+	_, d, w := setupTestService(t)
+	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: "agent-1"}}, w)
+	message := requireRefused(t, w, codes.InvalidArgument)
+
+	var closable []string
+	for number, name := range leapmuxv1.TabType_name {
+		if authscope.TabCloseScope(leapmuxv1.TabType(number)) != leapmuxv1.Scope_SCOPE_NEVER {
+			closable = append(closable, strings.TrimPrefix(name, "TAB_TYPE_"))
+		}
+	}
+	_, list, found := strings.Cut(message, "must be ")
+	require.True(t, found, "message: %s", message)
+	assert.ElementsMatch(t, closable, strings.Split(strings.ReplaceAll(list, " or ", ", "), ", "))
 }
 
 // A confirmed retirement drops the exact IMAGE link even after the payload row is gone.

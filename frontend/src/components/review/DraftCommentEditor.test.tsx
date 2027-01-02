@@ -1,7 +1,9 @@
+import type { DraftCommentEditorProps, DraftCommentSubmitPayload } from './DraftCommentEditor'
 import type { ReviewDraftAttachment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { UnsavedCommentForm } from '~/stores/unsavedComments'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal, Show } from 'solid-js'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal, Show, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ATTACHMENT_COUNT_WARNING,
@@ -23,6 +25,9 @@ import { ReviewDraftAttachmentSchema } from '~/generated/proto/leapmux/v1/git_pb
 import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
 import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
+import { OPEN_DIALOG_SELECTOR } from '~/lib/textInputBehavior'
+import { createUnsavedComment } from '~/stores/unsavedComments'
+import { deferred, settle } from '~/test-support/async'
 import { DraftCommentEditor } from './DraftCommentEditor'
 
 vi.mock('~/components/common/Toast', async (importActual) => {
@@ -34,6 +39,15 @@ vi.mock('~/components/common/Toast', async (importActual) => {
 })
 
 const warnToast = vi.mocked(showWarnToast)
+
+async function submitNothing(): Promise<void> {}
+
+/** An editor whose host holds the unsaved comment, which starts with the saved text and the saved files. */
+function HostedEditor(props: Omit<DraftCommentEditorProps, 'comment'> & { comment?: UnsavedCommentForm }) {
+  const own = createUnsavedComment<true>()
+  untrack(() => own.open(true, { body: props.initialMarkdown ?? '', keptAttachmentIds: (props.existingAttachments ?? []).map(({ id }) => id) }))
+  return <DraftCommentEditor {...props} comment={props.comment ?? own} />
+}
 
 function selectFiles(input: HTMLInputElement, files: File[]): void {
   Object.defineProperty(input, 'files', { value: files, configurable: true })
@@ -83,7 +97,7 @@ describe('DraftCommentEditor', () => {
     const { getByTestId, unmount } = render(() => (
       <PreferencesProvider>
         <div onKeyDown={e => e.key === 'Escape' && parentEscape()}>
-          <DraftCommentEditor
+          <HostedEditor
             mode="create"
             onSubmit={onSubmit}
             onCancel={onCancel}
@@ -106,6 +120,11 @@ describe('DraftCommentEditor', () => {
     fireEvent.keyDown(pm, { key: 'Enter', metaKey: true })
     expect(onSubmit).not.toHaveBeenCalled()
 
+    // The Escape of an input method only ends its composition.
+    fireEvent.keyDown(getByTestId('draft-comment-editor-form'), { key: 'Escape', isComposing: true })
+    expect(onCancel).not.toHaveBeenCalled()
+    parentEscape.mockClear()
+
     // Clean Escape cancels immediately without bubbling to parent.
     fireEvent.keyDown(getByTestId('draft-comment-editor-form'), { key: 'Escape' })
     expect(onCancel).toHaveBeenCalledTimes(1)
@@ -116,7 +135,7 @@ describe('DraftCommentEditor', () => {
     const onWhitespaceSubmit = vi.fn()
     const { getByTestId: getWs } = render(() => (
       <PreferencesProvider>
-        <DraftCommentEditor
+        <HostedEditor
           mode="create"
           initialMarkdown="   "
           onSubmit={onWhitespaceSubmit}
@@ -135,11 +154,12 @@ describe('DraftCommentEditor', () => {
   })
 
   it('types Markdown, attaches PNG and PDF files, inserts a newline on Enter, and submits on Cmd+Enter and Ctrl+Enter', async () => {
-    const onSubmit = vi.fn()
+    // The editor stays open, because nothing was sent.
+    const onSubmit = vi.fn(async (_payload: DraftCommentSubmitPayload) => false)
 
     const { getByTestId, getAllByTestId } = render(() => (
       <PreferencesProvider>
-        <DraftCommentEditor
+        <HostedEditor
           mode="create"
           onSubmit={onSubmit}
           onCancel={() => {}}
@@ -214,7 +234,7 @@ describe('DraftCommentEditor', () => {
       <PreferencesProvider>
         <Show when={active()} keyed>
           {comment => (
-            <DraftCommentEditor
+            <HostedEditor
               mode="edit"
               initialMarkdown={comment.body}
               existingAttachments={comment.attachments}
@@ -275,7 +295,7 @@ describe('DraftCommentEditor', () => {
     try {
       const { getByTestId } = render(() => (
         <PreferencesProvider>
-          <DraftCommentEditor
+          <HostedEditor
             mode="create"
             initialMarkdown="Pending read test"
             onSubmit={onSubmit}
@@ -317,11 +337,11 @@ describe('DraftCommentEditor', () => {
 
     const { getByTestId, queryAllByTestId, unmount } = render(() => (
       <PreferencesProvider>
-        <DraftCommentEditor
+        <HostedEditor
           mode="edit"
           initialMarkdown="Limit checks"
           existingAttachments={existing99}
-          onSubmit={() => {}}
+          onSubmit={submitNothing}
           onCancel={() => {}}
         />
       </PreferencesProvider>
@@ -343,10 +363,10 @@ describe('DraftCommentEditor', () => {
     warnToast.mockClear()
     const { getByTestId: getSizeId, queryAllByTestId: querySizeAll } = render(() => (
       <PreferencesProvider>
-        <DraftCommentEditor
+        <HostedEditor
           mode="create"
           initialMarkdown="Size check"
-          onSubmit={() => {}}
+          onSubmit={submitNothing}
           onCancel={() => {}}
         />
       </PreferencesProvider>
@@ -370,11 +390,11 @@ describe('DraftCommentEditor', () => {
     const { getByTestId: getClean, queryByTestId: queryClean, unmount: unmountClean } = render(() => (
       <PreferencesProvider>
         <div onKeyDown={e => e.key === 'Escape' && parentEscape()}>
-          <DraftCommentEditor
+          <HostedEditor
             mode="edit"
             initialMarkdown="Original note"
             existingAttachments={existing}
-            onSubmit={() => {}}
+            onSubmit={submitNothing}
             onCancel={onCancelClean}
           />
         </div>
@@ -393,11 +413,11 @@ describe('DraftCommentEditor', () => {
     const { getByTestId: getRemoved, queryByTestId: queryRemoved, unmount: unmountRemoved } = render(() => (
       <PreferencesProvider>
         <div onKeyDown={e => e.key === 'Escape' && parentEscape()}>
-          <DraftCommentEditor
+          <HostedEditor
             mode="edit"
             initialMarkdown="Original note"
             existingAttachments={existing}
-            onSubmit={() => {}}
+            onSubmit={submitNothing}
             onCancel={onCancelRemoved}
           />
         </div>
@@ -410,6 +430,9 @@ describe('DraftCommentEditor', () => {
     expect(onCancelRemoved).not.toHaveBeenCalled()
     expect(parentEscape).not.toHaveBeenCalled()
     expect(getRemoved('draft-comment-discard-confirm')).toHaveTextContent('Discard unsaved changes?')
+    // The question is part of the editor. A dialog would stop Back and the keys of a viewer.
+    expect(within(getRemoved('draft-comment-discard-confirm')).getByRole('alert')).toHaveTextContent('Discard unsaved changes?')
+    expect(document.querySelector(OPEN_DIALOG_SELECTOR)).toBeNull()
 
     // Second Escape dismisses the confirmation bar and stays in edit mode.
     fireEvent.keyDown(getRemoved('draft-comment-editor-form'), { key: 'Escape' })
@@ -430,11 +453,11 @@ describe('DraftCommentEditor', () => {
     const onCancelAdded = vi.fn()
     const { getByTestId: getAdded, unmount: unmountAdded } = render(() => (
       <PreferencesProvider>
-        <DraftCommentEditor
+        <HostedEditor
           mode="edit"
           initialMarkdown="Original note"
           existingAttachments={existing}
-          onSubmit={() => {}}
+          onSubmit={submitNothing}
           onCancel={onCancelAdded}
         />
       </PreferencesProvider>
@@ -452,15 +475,16 @@ describe('DraftCommentEditor', () => {
 
     // 4. Modifying text in edit mode marks it dirty and shows inline discard confirmation on Escape.
     const onCancelTextDirty = vi.fn()
-    const onValueChange = vi.fn()
+    const comment = createUnsavedComment<true>()
+    comment.open(true, { body: 'Original note', keptAttachmentIds: ['att-1'] })
     const { getByTestId: getTextDirty } = render(() => (
       <PreferencesProvider>
-        <DraftCommentEditor
+        <HostedEditor
           mode="edit"
           initialMarkdown="Original note"
           existingAttachments={existing}
-          onValueChange={onValueChange}
-          onSubmit={() => {}}
+          comment={comment}
+          onSubmit={submitNothing}
           onCancel={onCancelTextDirty}
         />
       </PreferencesProvider>
@@ -468,7 +492,7 @@ describe('DraftCommentEditor', () => {
     const textDirtyHost = await waitFor(() => getTextDirty('draft-comment-editor'))
     await waitFor(() => expect(textDirtyHost.querySelector('.ProseMirror')).toHaveTextContent('Original note'))
     pasteTextIntoEditor(textDirtyHost, ' edited')
-    await waitFor(() => expect(onValueChange).toHaveBeenCalledWith(expect.stringContaining('edited')))
+    await waitFor(() => expect(comment.body()).toContain('edited'))
 
     fireEvent.keyDown(getTextDirty('draft-comment-editor-form'), { key: 'Escape' })
     expect(onCancelTextDirty).not.toHaveBeenCalled()
@@ -485,7 +509,7 @@ describe('DraftCommentEditor', () => {
 
     const { getByTestId, getAllByTestId } = render(() => (
       <PreferencesProvider>
-        <DraftCommentEditor
+        <HostedEditor
           mode="edit"
           initialMarkdown="Original note"
           existingAttachments={existing}
@@ -530,7 +554,7 @@ describe('DraftCommentEditor', () => {
     const onSubmitFalse = vi.fn(async () => false)
     const { getByTestId, unmount } = render(() => (
       <PreferencesProvider>
-        <DraftCommentEditor
+        <HostedEditor
           mode="create"
           onSubmit={onSubmitFalse}
           onCancel={() => {}}
@@ -555,7 +579,7 @@ describe('DraftCommentEditor', () => {
     })
     const second = render(() => (
       <PreferencesProvider>
-        <DraftCommentEditor
+        <HostedEditor
           mode="create"
           onSubmit={onSubmitReject}
           onCancel={() => {}}
@@ -573,6 +597,38 @@ describe('DraftCommentEditor', () => {
     fireEvent.keyDown(prose2, { key: 'Enter', metaKey: true })
     await waitFor(() => expect(onSubmitReject).toHaveBeenCalledOnce())
     expect(prose2).toHaveTextContent('Keep me on reject')
+  })
+
+  it('takes no file and asks nothing at Escape while a save runs, and does both after the save failed', async () => {
+    const save = deferred<boolean>()
+    const comment = createUnsavedComment<true>()
+    comment.open(true, { body: 'Name this limit.' })
+    const onCancel = vi.fn()
+    const { getByTestId, queryByTestId } = render(() => (
+      <PreferencesProvider>
+        <HostedEditor mode="create" comment={comment} onSubmit={() => save.promise} onCancel={onCancel} />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getByTestId('draft-comment-editor').querySelector('[contenteditable="true"]')).toBeTruthy())
+    const addFile = () => selectFiles(getByTestId('draft-comment-file-input') as HTMLInputElement, [new File(['hello'], 'note.txt', { type: 'text/plain' })])
+    const escape = () => fireEvent.keyDown(getByTestId('draft-comment-editor-form'), { key: 'Escape' })
+    fireEvent.click(getByTestId('draft-comment-submit'))
+    expect(comment.submitting()).toBe(true)
+    addFile()
+    escape()
+    // The read of a file ends in a later task.
+    await settle()
+    await settle()
+    expect(comment.attachments()).toEqual([])
+    expect(queryByTestId('draft-comment-discard-confirm')).toBeNull()
+
+    save.reject(new Error('The Worker is offline.'))
+    await waitFor(() => expect(comment.submitting()).toBe(false))
+    addFile()
+    await waitFor(() => expect(comment.attachments().map(file => file.filename)).toEqual(['note.txt']))
+    escape()
+    expect(getByTestId('draft-comment-discard-confirm')).toBeInTheDocument()
+    expect(onCancel).not.toHaveBeenCalled()
   })
 
   it('supports @, @skill:, :, and & completion without leading /, and closes completion on Escape before cancelling', async () => {
@@ -601,7 +657,7 @@ describe('DraftCommentEditor', () => {
     const onCancel = vi.fn()
     const { getByTestId, queryByTestId } = render(() => (
       <PreferencesProvider>
-        <DraftCommentEditor
+        <HostedEditor
           mode="create"
           completionTarget={() => ({ workerId: 'w-1', agentId: 'a-1', workingDir: '/repo' })}
           onSubmit={vi.fn()}

@@ -474,13 +474,13 @@ func TestMemoryOrigin_AMoveBeforeTheEdit(t *testing.T) {
 		f.apply(direct(), addEntry("e", onUser(), "x"))
 		second.sync()
 		moved := false
-		f.calls.Before = func(name string, _ proto.Message) error {
+		f.calls.SetBefore(func(name string, _ proto.Message) error {
 			if name == accountstoretest.Commit && !moved {
 				moved = true
 				second.apply(direct(), moveEntry("e", onRepository(testRepositoryKey)))
 			}
 			return nil
-		}
+		})
 		f.applyIn(tabCaller("terminal-of-user"), f.repo, appendText("e", "y"))
 		require.True(t, moved)
 		assert.Equal(t, "x\ny", f.get("e").GetEntry().GetText())
@@ -1462,18 +1462,18 @@ func TestMemoryBranch_AWriteThatFailsComesBack(t *testing.T) {
 	f.run()
 	f.squash("feat")
 	f.sync()
-	f.calls.Before = func(name string, _ proto.Message) error {
+	f.calls.SetBefore(func(name string, _ proto.Message) error {
 		if name == accountstoretest.Commit {
 			return context.DeadlineExceeded
 		}
 		return nil
-	}
+	})
 	assert.False(t, f.look.run(t.Context()), "the next look must come soon")
 	tips, err := f.svc.Queries.ListMemoryBranchTips(t.Context(), "user-1")
 	require.NoError(t, err)
 	require.Len(t, tips, 1)
 	assert.Empty(t, tips[0].MissedBase, "the clone still has the branch")
-	f.calls.Before = nil
+	f.calls.SetBefore(nil)
 	f.run()
 	assert.Equal(t, branchMerged, f.state("e"))
 }

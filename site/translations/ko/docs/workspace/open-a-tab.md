@@ -3,7 +3,7 @@ title: "탭 열기"
 description: "새 탭에서 에이전트, 터미널, 웹 페이지를 여는 방법을 설명합니다. 런처를 사용하고, 폴더를 선택하고, 탭을 상위 탭 아래로 묶고, 초안을 다시 찾습니다."
 type: docs
 weight: 2
-source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
+source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
 ---
 
 새 에이전트, 터미널, 웹 페이지는 각각 별도의 탭에서 시작됩니다. 이 페이지에서는 탭을 여는 방법, 탭이 시작되는 폴더, 보조 탭을 상위 탭 아래에 두는 방법을 설명합니다.
@@ -20,7 +20,7 @@ source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
 
 좁은 타일과 휴대폰에는 버튼 세 개 대신 **+** 버튼 하나가 있습니다. 이 버튼을 클릭하고 런처에서 **Agent**, **Terminal**, **Browser** 중 하나를 선택하세요.
 
-{{< screenshot src="tab-bar-more-menu" alt="+ 버튼 하나가 있는 좁은 타일. 열려 있는 메뉴에 에이전트 목록, 셸 세 개가 있는 터미널 목록, Browser, Reopen Closed Tab, Advanced 옵션 두 개가 있습니다." caption="+ 버튼이 있는 좁은 타일과, 열려 있는 화살표 메뉴." >}}
+{{< screenshot src="tab-bar-more-menu" alt="+ 버튼 하나가 있는 좁은 타일. 열려 있는 메뉴에 에이전트 목록, 셸 세 개가 있는 터미널 목록, Browser, Side Chats, Reopen Closed Tab, Advanced 옵션 두 개가 있습니다." caption="+ 버튼이 있는 좁은 타일과, 열려 있는 화살표 메뉴." >}}
 
 버튼 옆의 화살표를 클릭하면 메뉴가 열립니다. 여기에서 에이전트나 셸을 선택하면 현재 탭의 폴더에서 바로 시작됩니다.
 

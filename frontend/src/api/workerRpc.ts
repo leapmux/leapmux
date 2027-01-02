@@ -8,6 +8,7 @@
 
 import type { DescMessage, DescMethod, DescMethodUnary, DescService, Message, MessageInitShape, MessageShape } from '@bufbuild/protobuf'
 import type { WorkerTrustScope } from '~/context/AuthContext'
+import type { SideChatEvent } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import type { WatchEventsRequestSchema, WatchEventsResponse } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { WorkerKeyPinRecord } from '~/lib/browserStorage'
@@ -557,5 +558,49 @@ export async function watchEventsViaChannel(
     onError: buffered.onError,
     update: req => streamHandle.send(req),
     close: () => { streamHandle.cancel() },
+  }
+}
+
+/** An open WatchSideChat stream. */
+export interface SideChatWatch {
+  /** Ends the watch. It never stops an answer. */
+  close: () => void
+}
+
+export interface SideChatWatchHandlers {
+  onEvent: (event: SideChatEvent) => void
+  /** The stream ended. `error` is absent when the Worker ended it without one. */
+  onEnd: (error?: Error) => void
+}
+
+/** Watches one side chat. No handler runs after `close`. */
+export function watchSideChat(workerId: string, chatId: string, handlers: SideChatWatchHandlers): SideChatWatch {
+  let closed = false
+  let cancel: (() => void) | undefined
+  const end = (error?: Error) => {
+    if (closed)
+      return
+    closed = true
+    cancel?.()
+    handlers.onEnd(error)
+  }
+  void channelManager.getOrOpenChannel(workerId).then((channelId) => {
+    if (closed)
+      return
+    const stream = channelManager.stream(channelId, WorkerAgentService.method.watchSideChat, { chatId })
+    cancel = () => stream.cancel()
+    const buffered = bufferStreamHandle(stream)
+    buffered.onEnd(() => end())
+    buffered.onError(end)
+    buffered.onEvent((event) => {
+      if (!closed)
+        handlers.onEvent(event)
+    })
+  }).catch((error: unknown) => end(error instanceof Error ? error : new Error(String(error))))
+  return {
+    close: () => {
+      closed = true
+      cancel?.()
+    },
   }
 }

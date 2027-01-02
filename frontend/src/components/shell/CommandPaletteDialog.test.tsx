@@ -752,7 +752,7 @@ describe('skills, prefix modes, and execution policy', () => {
   it('omits /btw on drafts and prepares on Enter vs runs on Mod+Enter/Run for live agents', () => {
     const btwCommand = create(AgentCommandSchema, {
       name: 'btw',
-      description: 'Ask a read-only side question without interrupting the current turn',
+      description: 'Ask in a read-only side chat without interrupting the current turn',
       argumentHint: '[question]',
       kind: AgentCommandKind.COMMAND,
       source: AgentCommandSource.LEAPMUX,
@@ -930,7 +930,7 @@ describe('palette skill execution policy and target resolution', () => {
   const [btwSkill] = agentCommandsToPaletteSkills([
     create(AgentCommandSchema, {
       name: 'btw',
-      description: 'Ask a read-only side question',
+      description: 'Ask in a read-only side chat',
       argumentHint: '[question]',
       kind: AgentCommandKind.COMMAND,
       source: AgentCommandSource.LEAPMUX,
@@ -992,6 +992,7 @@ describe('palette skill execution policy and target resolution', () => {
       agentActivity: () => AgentActivityState.WAITING_FOR_USER,
       isWorkerOnline: () => true,
       workerName: () => 'local',
+      acceptsSideChat: tab => tab.supportsSideQuestion === true,
       firstOnlineWorkerId: () => 'w1',
       defaultProvider: () => AgentProvider.CODEX,
       focusedCheckout: () => undefined,
@@ -1013,6 +1014,7 @@ describe('palette skill execution policy and target resolution', () => {
       agentActivity: () => undefined,
       isWorkerOnline: () => true,
       workerName: () => 'remote',
+      acceptsSideChat: tab => tab.supportsSideQuestion === true,
       firstOnlineWorkerId: () => 'w1',
       defaultProvider: workerId => workerId === 'w2' ? AgentProvider.CODEX : AgentProvider.CLAUDE_CODE,
       focusedCheckout: () => ({ workerId: 'w2', workingDir: '/shared' }),
@@ -1046,6 +1048,7 @@ describe('palette skill execution policy and target resolution', () => {
       agentActivity: () => AgentActivityState.IDLE,
       isWorkerOnline: () => true,
       workerName: () => 'local',
+      acceptsSideChat: tab => tab.supportsSideQuestion === true,
       firstOnlineWorkerId: () => 'w1',
       defaultProvider: () => AgentProvider.CLAUDE_CODE,
       focusedCheckout: () => ({ workerId: 'w1', workingDir: '/repo' }),
@@ -1121,8 +1124,34 @@ describe('palette skill execution policy and target resolution', () => {
     expect(showInfoToast).toHaveBeenCalledOnce()
   })
 
-  it('opens side question for /btw without calling sendAgentInput and catches sendAgentInput rejections with a warning toast', async () => {
-    const openSideQuestion = vi.fn(() => true)
+  it.each([
+    ['an active agent with a control request', 'active-agent', true, 'message'],
+    ['an agent whose tab has no composer yet, with a control request', 'mru-agent', true, undefined],
+    ['a composer that holds an answer', 'active-agent', false, 'control'],
+    ['a composer that holds a queued message', 'mru-agent', false, 'queue-edit'],
+  ] as const)('refuses /btw for %s, and says why', (_name, kind, hasRequest, mode) => {
+    const openSideChat = vi.fn()
+    const revealTab = vi.fn()
+    const sendAgentInput = vi.fn(async () => {})
+    const showInfoToast = vi.fn()
+    runPaletteSkillWith(btwSkill!, { ...activeTarget, kind }, {
+      getEditorRef: () => mode && { get: () => '', set: vi.fn(), focus: vi.fn(), insert: vi.fn(), composerMode: () => mode, writable: () => true },
+      hasPendingControlRequests: () => hasRequest,
+      getAgentTab: () => agent('a1', 'Primary'),
+      revealTab,
+      openSideChat,
+      sendAgentInput,
+      showInfoToast,
+      showWarnToast: vi.fn(),
+    })
+    expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Side chats are available while composing a normal message.')
+    expect(openSideChat).not.toHaveBeenCalled()
+    expect(revealTab).not.toHaveBeenCalled()
+    expect(sendAgentInput).not.toHaveBeenCalled()
+  })
+
+  it('opens a side chat for /btw without calling sendAgentInput and catches sendAgentInput rejections with a warning toast', async () => {
+    const openSideChat = vi.fn()
     const sendAgentInput = vi.fn(async () => {})
     const showWarnToast = vi.fn()
     const showInfoToast = vi.fn()
@@ -1132,12 +1161,12 @@ describe('palette skill execution policy and target resolution', () => {
       hasPendingControlRequests: () => false,
       getAgentTab: () => agent('a1', 'Primary'),
       revealTab: vi.fn(),
-      openAgentSideQuestion: openSideQuestion,
+      openSideChat,
       sendAgentInput,
       showInfoToast,
       showWarnToast,
     })
-    expect(openSideQuestion).toHaveBeenCalledExactlyOnceWith('a1', '')
+    expect(openSideChat).toHaveBeenCalledExactlyOnceWith('a1')
     expect(sendAgentInput).not.toHaveBeenCalled()
 
     const boom = new Error('worker offline')
@@ -1147,7 +1176,7 @@ describe('palette skill execution policy and target resolution', () => {
       hasPendingControlRequests: () => false,
       getAgentTab: () => agent('a1', 'Primary'),
       revealTab: vi.fn(),
-      openAgentSideQuestion: openSideQuestion,
+      openSideChat,
       sendAgentInput,
       showInfoToast,
       showWarnToast,

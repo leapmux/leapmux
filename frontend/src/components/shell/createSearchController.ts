@@ -24,6 +24,8 @@ import {
 export interface SearchPreviousAttemptTarget {
   readonly agentId: string
   readonly workerId: string
+  /** The title of the agent that the user sees now. An attempt has no title of its own. */
+  readonly agentTitle?: string | undefined
   readonly workingDir?: string | undefined
   readonly targetSeq: bigint
   readonly targetMessageId?: string | undefined
@@ -182,6 +184,19 @@ export function createSearchController(deps: SearchControllerDeps) {
       : fn()
   )
 
+  /** Shows a message of an earlier attempt in its dialog, over the tab that the agent has now. */
+  const showAttemptMessage = (
+    liveTab: Tab | undefined,
+    target: Omit<SearchPreviousAttemptTarget, 'agentTitle' | 'workingDir'>,
+    cause: 'visit' | 'cycle' = 'visit',
+  ): void => {
+    if (liveTab) {
+      deps.navigationHistory?.captureDeparting()
+      runWithNavigationCause(cause, () => deps.revealTab(liveTab))
+    }
+    setPreviousAttempt({ ...target, agentTitle: liveTab?.title, workingDir: liveTab?.workingDir })
+  }
+
   const handleOpenHit = (hit: SearchHit, options?: { cause?: 'visit' | 'cycle' }): void => {
     deps.closeOverview()
     const cause = options?.cause ?? 'visit'
@@ -191,30 +206,24 @@ export function createSearchController(deps: SearchControllerDeps) {
     switch (hit.target.case) {
       case 'chat': {
         const chatTarget = hit.target.value
+        const attemptTarget = {
+          agentId: chatTarget.agentId,
+          workerId: hit.workerId,
+          targetSeq: chatTarget.seq,
+          targetMessageId: chatTarget.messageId,
+          targetPartId: hit.locator?.partId || undefined,
+          targetPartField: chatTarget.partField || undefined,
+          highlightQuery,
+        }
         if (chatTarget.isHistoricalAttempt) {
           if (hit.isClosed && !chatTarget.liveAgentId)
             return
           deps.navigationHistory?.captureDeparting()
           void (async () => {
-            let workingDir: string | undefined
-            if (chatTarget.liveAgentId) {
-              const liveTab = await resolveTabForSearch(chatTarget.liveAgentId)
-              if (liveTab) {
-                deps.navigationHistory?.captureDeparting()
-                runWithNavigationCause(cause, () => deps.revealTab(liveTab))
-                workingDir = liveTab.workingDir
-              }
-            }
-            setPreviousAttempt({
-              agentId: chatTarget.agentId,
-              workerId: hit.workerId,
-              workingDir,
-              targetSeq: chatTarget.seq,
-              targetMessageId: chatTarget.messageId,
-              targetPartId: hit.locator?.partId || undefined,
-              targetPartField: chatTarget.partField || undefined,
-              highlightQuery,
-            })
+            const liveTab = chatTarget.liveAgentId
+              ? await resolveTabForSearch(chatTarget.liveAgentId)
+              : undefined
+            showAttemptMessage(liveTab, attemptTarget, cause)
           })()
           return
         }
@@ -224,18 +233,7 @@ export function createSearchController(deps: SearchControllerDeps) {
         void (async () => {
           const resolved = await resolveTabForSearch(chatTarget.agentId)
           if (resolved && resolved.id !== chatTarget.agentId) {
-            deps.navigationHistory?.captureDeparting()
-            runWithNavigationCause(cause, () => deps.revealTab(resolved))
-            setPreviousAttempt({
-              agentId: chatTarget.agentId,
-              workerId: hit.workerId,
-              workingDir: resolved.workingDir,
-              targetSeq: chatTarget.seq,
-              targetMessageId: chatTarget.messageId,
-              targetPartId: hit.locator?.partId || undefined,
-              targetPartField: chatTarget.partField || undefined,
-              highlightQuery,
-            })
+            showAttemptMessage(resolved, attemptTarget, cause)
             return
           }
           await deps.revealChatTarget({
@@ -410,6 +408,7 @@ export function createSearchController(deps: SearchControllerDeps) {
     workerOptions,
     readSearchContext,
     resolveTabForSearch,
+    showAttemptMessage,
     handleOpenHit,
     openGlobalSearch,
     stepNextResult,

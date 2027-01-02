@@ -1182,3 +1182,11 @@ func TestGitReview_QuietOutput(t *testing.T) {
 	inputID := strings.TrimSpace(stdout("send", reviewAgent))
 	assert.Contains(t, w.accepted, inputID, "the ID of the message, for leapmux agent queue")
 }
+
+func TestReviewCommentPath_ShowsTheTitleOfATerminal(t *testing.T) {
+	t.Parallel()
+	comment := &leapmuxv1.ReviewDraftComment{Anchor: &leapmuxv1.ReviewCommentAnchor{Target: &leapmuxv1.ReviewCommentAnchor_Terminal{
+		Terminal: &leapmuxv1.TerminalAnchor{TerminalId: "term-1", TerminalTitle: "Build", LineCount: 2},
+	}}}
+	assert.Equal(t, "Build", reviewCommentPath(comment))
+}

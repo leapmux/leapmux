@@ -3,7 +3,7 @@ import type { ClassifiedEntry } from './chatEntryCache'
 import type { ChatFindLiveMessage } from './ChatFindBar'
 import type { ChatRowItem } from './chatRowItem'
 import type { SeekOutcome } from './chatSeek'
-import type { MessageBubbleHost } from './MessageBubble'
+import type { MessageBubbleHost, MessageSideChat } from './MessageBubble'
 import type { MessageContextResolver } from './messageContextResolver'
 import type { MessageUiKey } from './messageUiKeys'
 import type { ChatRow } from './model/row'
@@ -30,26 +30,30 @@ import type { GoalSurface } from '~/stores/chatGoal'
 import type { LandingRefillPages, ViewportHistoryIntent } from '~/stores/chatTypes'
 import type { ChatHistoryPosition } from '~/stores/navigationHistory.types'
 import type { AgentRestartAction, ArtifactViewMode, StartupCloseAction } from '~/stores/tab.types'
+import { create } from '@bufbuild/protobuf'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
 import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
 import { resolveArtifactQuoteContext } from '~/components/artifacts/artifactQuoteContext'
 import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { Icon } from '~/components/common/Icon'
-import { SelectionCommentContext } from '~/components/common/selectionComment'
+import { SelectionActionsProvider } from '~/components/common/SelectionActionsProvider'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { Spinner } from '~/components/common/Spinner'
 import { StableFor } from '~/components/common/StableFor'
 import { Tooltip } from '~/components/common/Tooltip'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
+import { useSideChatStarter } from '~/components/sidechat/sideChatStarter'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ReviewCommentAnchorSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { messageSpanIdentity } from '~/lib/messageSpan'
 import { SEARCH_PART_FIELD } from '~/lib/search/chatPartFields'
 import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { searchStore } from '~/stores/search.store'
+import { useUnsavedComment } from '~/stores/unsavedComments'
 import { motion } from '~/styles/tokens'
 import { AgentStartupBanner } from './AgentStartupBanner'
 import { createChatCommentTargetResolver } from './chatCommentTarget'
@@ -266,6 +270,8 @@ interface ChatViewProps {
   artifactWorkspaceId?: string | undefined
   artifactWorkspaceArchived?: boolean | undefined
   artifactWorkerId?: string | undefined
+  /** The Worker that holds this transcript, for side chats. A view without `artifactWorkerId` can have it too. */
+  sourceWorkerId?: string | undefined
   onOpenArtifact?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
   onOpenArtifactAsChild?: ((address: ArtifactAddress, title?: string, mode?: ArtifactViewMode) => void) | undefined
   onOpenArtifactGroup?: ((address: ArtifactGroupAddress, initialSelection?: ArtifactGroupLeafSelection) => void) | undefined
@@ -367,16 +373,62 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   const prefs = usePreferences()
   const chatInstanceID = createUniqueId()
   const draftComments = useContext(DraftCommentsContext)
-  const [pendingChatComment, setPendingChatComment] = createSignal<
-    SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'> | undefined
-  >(undefined)
+  const unsavedComment = useUnsavedComment<SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>>(
+    draftComments?.unsavedComments,
+    () => props.agentId ? { kind: 'new', tabId: props.agentId } : undefined,
+  )
+  const pendingChatComment = () => unsavedComment().target()
+  // The scroll container (also handed to scroll.attachListRef below). Read
+  // non-reactively by isRowNearViewport at worker-dispatch time.
+  let listEl: HTMLElement | undefined
   let messageListContentEl: HTMLDivElement | undefined
+  const agentTitle = () => (props.agentId ? props.tabTitle?.(props.agentId) : undefined) || props.agentLifecycle?.providerLabel || 'Agent'
   const resolveChatCommentTarget = createChatCommentTargetResolver({
     agentId: () => props.agentId ?? '',
-    agentTitle: () => (props.agentId ? props.tabTitle?.(props.agentId) : undefined) || props.agentLifecycle?.providerLabel || 'Agent',
+    agentTitle,
   })
+  const selectionSideChat = useSideChatStarter({
+    workerId: () => props.agentId ? props.sourceWorkerId : undefined,
+    label: agentTitle,
+    origin: () => ({ agentId: props.agentId, workingDir: props.workingDir }),
+    surroundings: (anchor) => {
+      const view = listEl?.getBoundingClientRect()
+      const message = anchor?.target.case === 'chatMessage'
+        ? messageListContentEl?.querySelector(`[data-message-id="${CSS.escape(anchor.target.value.messageId)}"]`)?.getBoundingClientRect()
+        : undefined
+      if (!view || !message)
+        return { bottomLimit: view?.bottom }
+      // Only the part of the message in the view can stay visible.
+      const top = Math.max(message.top, view.top)
+      return {
+        content: new DOMRect(message.left, top, message.width, Math.max(0, Math.min(message.bottom, view.bottom) - top)),
+        bottomLimit: view.bottom,
+      }
+    },
+  })
+  const messageSideChat = (message: AgentChatMessage): MessageSideChat | undefined => {
+    const sideChat = selectionSideChat()
+    // A message without a sequence has no place that the Worker can find.
+    if (!sideChat || sideChat.disabledReason() !== undefined || message.seq < 1n)
+      return undefined
+    return {
+      agentTitle: sideChat.agentTitle(),
+      ask: (text, element) => sideChat.start({
+        anchor: create(ReviewCommentAnchorSchema, {
+          target: {
+            case: 'chatMessage',
+            value: { agentId: props.agentId ?? '', agentTitle: agentTitle(), messageSeq: message.seq, messageId: message.id },
+          },
+        }),
+        excerpt: text,
+        rect: element.getBoundingClientRect(),
+        element,
+      }),
+    }
+  }
   const chatSelectionComment = createMemo((): SelectionComment | undefined => {
-    if (!draftComments || !props.agentId)
+    // Without a Worker, a comment has no place to go.
+    if (!draftComments || !props.artifactWorkerId || !props.agentId)
       return undefined
     return {
       disabledReason: () => props.artifactWorkspaceArchived ? 'Unarchive this workspace to add comments.' : undefined,
@@ -384,7 +436,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         const anchorCase = target.anchor.target.case
         if (anchorCase !== 'chatMessage' && anchorCase !== 'artifact')
           return false
-        setPendingChatComment(target as SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>)
+        unsavedComment().open(target as SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>)
         return true
       },
     }
@@ -406,12 +458,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     return bySeq
   })
 
-  const savePendingChatOrArtifactComment = async (
-    target: SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>,
-    body: string,
-    attachments: readonly FileAttachment[],
-  ): Promise<boolean> => {
-    if (!draftComments || !props.artifactWorkerId || !props.agentId)
+  const savePendingComment = async (body: string, attachments: readonly FileAttachment[]): Promise<boolean> => {
+    const target = pendingChatComment()
+    if (!target || !draftComments || !props.artifactWorkerId || !props.agentId)
       return false
     await draftComments.addComment(props.artifactWorkerId, {
       comment: {
@@ -548,9 +597,6 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   onCleanup(onSyntaxThemeChange(() => renderCacheStore.clear()))
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
 
-  // The scroll container (also handed to scroll.attachListRef below). Read
-  // non-reactively by isRowNearViewport at worker-dispatch time.
-  let listEl: HTMLElement | undefined
   // Reactive handle on the same element for the scroll rail (which attaches its own
   // passive listener + ResizeObserver in a createEffect keyed on it).
   const [scrollEl, setScrollEl] = createSignal<HTMLDivElement | undefined>()
@@ -1454,6 +1500,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         workingDir={props.workingDir}
         homeDir={props.homeDir}
         selectionDestination={props.selectionDestination}
+        sideChat={premeasureMode ? undefined : messageSideChat(entry.message)}
         premeasureMode={premeasureMode}
         pending={entry.pending}
         readiness={readiness}
@@ -2109,7 +2156,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               )}
             >
               <div class={styles.messageListSpacer} />
-              <SelectionCommentContext.Provider value={chatSelectionComment}>
+              <SelectionActionsProvider comment={chatSelectionComment} sideChat={selectionSideChat}>
                 <SelectionQuotePopover
                   class={styles.messageListSelectionRoot}
                   destination={props.selectionDestination}
@@ -2365,13 +2412,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                                               contentVersion={() => props.messageContext?.contentVersion(rowId) ?? 0}
                                               contentReady={() => readiness.measurable()}
                                               pendingTarget={rowPendingTarget}
-                                              onSavePending={(body, attachments) => {
-                                                const target = rowPendingTarget()
-                                                return target
-                                                  ? savePendingChatOrArtifactComment(target, body, attachments)
-                                                  : Promise.resolve(false)
-                                              }}
-                                              onCancelPending={() => setPendingChatComment(undefined)}
+                                              onSavePending={savePendingComment}
+                                              pendingDraft={unsavedComment()}
                                               focusedCommentId={() => props.focusedDraftCommentId}
                                               onFocusedCommentHandled={props.onFocusedDraftCommentHandled}
                                               disabled={props.artifactWorkspaceArchived}
@@ -2394,13 +2436,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                         workerId={() => props.artifactWorkerId ?? ''}
                         comments={() => []}
                         pendingTarget={pendingInlineArtifactTarget}
-                        onSavePending={(body, attachments) => {
-                          const target = pendingInlineArtifactTarget()
-                          return target
-                            ? savePendingChatOrArtifactComment(target, body, attachments)
-                            : Promise.resolve(false)
-                        }}
-                        onCancelPending={() => setPendingChatComment(undefined)}
+                        onSavePending={savePendingComment}
+                        pendingDraft={unsavedComment()}
                         disabled={props.artifactWorkspaceArchived}
                       />
                     </Show>
@@ -2467,7 +2504,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                     </div>
                   </div>
                 </SelectionQuotePopover>
-              </SelectionCommentContext.Provider>
+              </SelectionActionsProvider>
             </Show>
           </div>
           {/*

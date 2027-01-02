@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
+source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -117,6 +117,7 @@ As ações listadas em **Preferences → Keyboard Shortcuts** aparecem com o mes
 | New Scratch Agent | Unbound | Unbound | Abre o launcher com uma [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project). |
 | New Scratch Terminal | Unbound | Unbound | Faz o mesmo para um terminal. |
 | New Automation… | Unbound | Unbound | Abre o formulário para criar uma nova [automação](/docs/automations/). |
+| Open Side Chats | Unbound | Unbound | Abre a lista dos seus [chats paralelos](/docs/agents/side-chats/#find-a-side-chat-again). |
 | Open Memory | Unbound | Unbound | Abre a [memória compartilhada](/docs/workspace/shared-memory/). |
 | Fechar um menu, uma pesquisa ou uma caixa de diálogo | `Esc` | `Esc` | Fecha um deles por vez. Você não pode mudar esta tecla. |
 

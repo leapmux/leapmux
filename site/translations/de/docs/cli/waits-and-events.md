@@ -3,7 +3,7 @@ title: "Auf Agents, Terminals und Ereignisse warten"
 description: "Setzen Sie ein Skript fort, wenn ein Agent antwortet, etwas fragt oder fertig ist, ein Terminalbefehl endet oder ein Ereignis in Ihren Workspaces eintritt."
 type: docs
 weight: 3
-source_blob: 8622f0938ff66466b64e8bdd07483af1af3f67f7
+source_blob: 3166896104ddb330e24fae17bc949c17e8e27cb9
 ---
 
 Ein Skript muss oft warten: auf die Antwort eines Agents, auf das Ende eines Builds oder auf eine Frage. Die Befehle auf dieser Seite warten ohne eine Schleife mit `sleep`, weil LeapMux dem Befehl mitteilt, wenn etwas geschieht.
@@ -32,7 +32,7 @@ Die Beispiele laufen in einem Tab in LeapMux. In Ihrem eigenen Terminal [legen S
    leapmux agent send "$A" "Run npm test. Which tests fail, and why?" --wait --timeout 10m
    ```
 
-Der Befehl gibt die letzte Antwort des Agents aus. Mit `--all` gibt er jede Antwort aus. Geben Sie immer ein `--timeout` an, denn sonst wartet der Befehl ohne Zeitlimit.
+Wenn der Agent beim Senden der Nachricht bereits arbeitet, wartet die Nachricht in der Warteschlange, bis der laufende Durchgang endet. Der Befehl gibt die letzte Antwort des Agents aus. Mit `--all` gibt er jede Antwort aus. Geben Sie immer ein `--timeout` an, denn sonst wartet der Befehl ohne Zeitlimit.
 
 Der Exit-Code teilt dem Skript mit, was geschehen ist:
 

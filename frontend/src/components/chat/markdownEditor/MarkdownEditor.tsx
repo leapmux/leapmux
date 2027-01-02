@@ -56,7 +56,7 @@ export { clearDraft }
  * two props can change the id and forget the marker, and the symptom is Cmd+J
  * inside a dialog sending a chat message.
  */
-export type MarkdownEditorSurface = 'automation' | 'chat' | 'comment' | 'goal' | 'launcher' | 'memory' | 'side-question'
+export type MarkdownEditorSurface = 'automation' | 'chat' | 'comment' | 'goal' | 'launcher' | 'memory' | 'side-chat'
 
 /**
  * Every surface's markers.
@@ -89,7 +89,7 @@ const SURFACE_MARKERS: Record<MarkdownEditorSurface, {
   'goal': { testIdPrefix: 'goal', chatInput: false, enter: 'preference', leavesEscape: true },
   'launcher': { testIdPrefix: 'launcher', chatInput: false, enter: 'preference', leavesEscape: false },
   'memory': { testIdPrefix: 'memory-text', chatInput: false, enter: 'new-line', leavesEscape: true },
-  'side-question': { testIdPrefix: 'side-question', chatInput: false, enter: 'preference', leavesEscape: true },
+  'side-chat': { testIdPrefix: 'side-chat', chatInput: false, enter: 'preference', leavesEscape: true },
 }
 
 /**

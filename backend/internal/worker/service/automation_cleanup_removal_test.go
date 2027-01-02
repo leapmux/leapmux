@@ -500,6 +500,38 @@ func TestAutomationCleanup_AMountInAScratchFolder(t *testing.T) {
 	assert.True(t, f.byID(t, run.ID).CleanedAt.Valid)
 }
 
+// A side chat continues after the tab of its agent closed. Windows moves no folder that a program works in.
+func TestAutomationCleanup_ASideChatInTheWorktree(t *testing.T) {
+	t.Parallel()
+	f, run := oldRunInWorktree(t, pathutil.Canonicalize(initRepo(t)), nil)
+	worktree := run.Folders[0].Worktree
+	var causes []error
+	answering := &sideChatRun{chatID: "chat", turnID: "turn", dir: worktree, cancel: func(cause error) { causes = append(causes, cause) }}
+	require.NoError(t, f.svc.sideChats.admit(answering))
+
+	trap := f.clock.Trap().AfterFunc(sideChatExitTag)
+	defer trap.Close()
+	done := make(chan struct{})
+	go func() { defer close(done); f.engine().cleanUp(t.Context()) }()
+	ctx := testutil.WallClockContext(t)
+	trap.MustWait(ctx).MustRelease(ctx)
+	trap.Close()
+	f.clock.advanceInSteps(t, sideChatExitWait)
+	awaitDeletion(t, done, "the cleanup waits for ever")
+	after := f.byID(t, run.ID)
+	require.Len(t, after.Folders, 1)
+	assert.Equal(t, "a side chat in this folder is still stopping", after.Folders[0].Kept)
+	assert.False(t, after.Folders[0].StaysForGood || after.Folders[0].DeletionFailed, "the next cleanup tries again")
+	assert.DirExists(t, worktree)
+	assert.NoDirExists(t, trashOf(run.Folders[0]))
+
+	f.svc.sideChats.helperExited(answering)
+	f.cleansUp(t)
+	assert.NoDirExists(t, worktree)
+	assert.True(t, f.byID(t, run.ID).CleanedAt.Valid)
+	assert.Equal(t, []error{errSideChatFolderDeleted}, causes)
+}
+
 // Git left a lock file of the branch behind when it crashed. The worktree is gone, and the list says why the branch is not.
 func TestAutomationCleanup_ALockOfTheBranchThatStays(t *testing.T) {
 	t.Parallel()

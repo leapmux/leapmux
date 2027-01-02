@@ -147,7 +147,8 @@ func (f *engineFixture) answer(t *testing.T, agentID string) {
 func (f *engineFixture) quiet(t *testing.T) {
 	t.Helper()
 	e := f.engine()
-	var open string
+	// The check can still run when the message of a timeout reads this text.
+	var open atomic.Value
 	testutil.RequireEventually(t, func() bool {
 		e.notes.mu.Lock()
 		reading, agents := e.notes.reading, slices.Collect(maps.Keys(e.notes.agents))
@@ -160,9 +161,9 @@ func (f *engineFixture) quiet(t *testing.T) {
 				finishing++
 			}
 		}
-		open = fmt.Sprintf("reads notes: %v %v, finishes: %d, rounds: %d, openings: %d", reading, agents, finishing, len(e.rounds), len(e.openings))
+		open.Store(fmt.Sprintf("reads notes: %v %v, finishes: %d, rounds: %d, openings: %d", reading, agents, finishing, len(e.rounds), len(e.openings)))
 		return !reading && finishing+len(e.rounds)+len(e.openings) == 0
-	}, "the engine did everything, but %s", description(func() string { return open }))
+	}, "the engine did everything, but %s", description(func() string { return fmt.Sprint(open.Load()) }))
 }
 
 // pass moves the clock, and lets the loop of the engine handle what is due then. The loop looks at each open run once a

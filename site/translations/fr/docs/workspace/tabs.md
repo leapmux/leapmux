@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -23,6 +23,7 @@ Les onglets se trouvent dans des tuiles. Une tuile est une zone rectangulaire de
 | Artifact Group (groupe d’artefacts) | [Un dossier d’artefacts liés](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [Tous vos artefacts](/docs/workspace/artifacts/) |
 | Utilisation (Usage) | [Les tokens, les coûts et les limites](/docs/agents/usage/). Un espace de travail en contient un au maximum. |
+| Side Chats (discussions parallèles) | [Vos questions en marge des conversations de vos agents](/docs/agents/side-chats/#find-a-side-chat-again). Un espace de travail en contient un au maximum. |
 
 ## Changer d’onglet {#switch-between-tabs}
 
@@ -69,7 +70,7 @@ Vous pouvez aussi ouvrir la [palette de commandes](/docs/preferences/keyboard-sh
 ### Ce que l’historique restaure {#what-history-restores}
 
 - **Espaces de travail, onglets et brouillons :** reculer ou avancer change d’espace de travail, ouvre les brouillons et donne le focus à l’onglet consulté. Lorsque l’onglet cible est déjà visible dans une autre tuile de la fenêtre divisée, LeapMux donne le focus à cette tuile et affiche brièvement un contour en surbrillance autour d’elle.
-- **Emplacements à l’intérieur des onglets :** l’historique restaure votre position dans un onglet, notamment la position de défilement et les déplacements dans une discussion, les emplacements de fichiers (chemins, lignes sélectionnées, diffs et positions de défilement), les fichiers d’un groupe d’artefacts et les vues d’utilisation. Pour revenir uniquement à l’endroit où vous étiez avant de commencer à vous déplacer dans la discussion actuelle, utilisez **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
+- **Emplacements à l’intérieur des onglets :** l’historique restaure votre position dans un onglet, notamment la position de défilement et les déplacements dans une discussion, les emplacements de fichiers (chemins, lignes sélectionnées, diffs et positions de défilement), les fichiers d’un groupe d’artefacts, les vues d’utilisation et la discussion parallèle sélectionnée. Pour revenir uniquement à l’endroit où vous étiez avant de commencer à vous déplacer dans la discussion actuelle, utilisez **Go Back in Chat** (`⌥⌘B` / `Ctrl+Alt+B`).
 - **Onglets de navigateur :** lorsqu’un [onglet de navigateur](/docs/workspace/browser/) a le focus, reculer ou avancer parcourt d’abord l’historique propre à cette page web. Une fois que la page atteint le début ou la fin de son historique, le déplacement suivant passe à votre historique LeapMux.
 
 ### Propre à chaque fenêtre {#local-to-each-window}

@@ -1,4 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { ParentComponent } from 'solid-js'
 import type { Launcher } from './useLauncher'
 import type { StructuralClose } from './useTabOperations'
 import type { FileDropMode } from '~/components/chat/ChatDropZone'
@@ -21,11 +22,14 @@ import { DragDropProvider } from '@thisbeyond/solid-dnd'
 import { batch, createEffect, createRoot, createSignal, For, mergeProps, Show, untrack } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
+import { workerAgent } from '~/api/workerRpc'
 import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
-import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, ControlResponseState, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { reportSideChatsChanged } from '~/components/sidechat/sideChatCatalog'
+import { SideChatHostContext } from '~/components/sidechat/sideChatHost'
+import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, ControlResponseState, LandmarkKind, ListSideChatsResponseSchema, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactKind, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode, GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetGitFileStatusResponseSchema, ListGitBranchChangesResponseSchema, ListReviewDraftCommentsResponseSchema, ListReviewMarksResponseSchema, ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
@@ -55,6 +59,7 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { resetReviewBases, reviewBaseOf, reviewBases, setReviewBase } from '~/stores/reviewBases'
 import { createReviewMarksStore } from '~/stores/reviewMarks.store'
+import { SideChatsContext } from '~/stores/sideChats.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { commitMoveTab, commitTabParent, emitSetTabPinned } from '~/stores/tabOps'
 import { buildCloseTileCommand } from '~/stores/tileOps'
@@ -65,10 +70,12 @@ import { fakeArtifactGroupWorker, fakeGroupId } from '~/test-support/artifactGro
 import { deferred, settle } from '~/test-support/async'
 import { reportChatViewportSize } from '~/test-support/chatViewRows'
 import { testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
+import { commentJump } from '~/test-support/fileReview'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { makeMessage, rawContent, wrapContent } from '~/test-support/messageFactory'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
+import { sideChatHost, sideChatsFixture } from '~/test-support/sideChats'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
@@ -502,15 +509,18 @@ interface RenderRendererOptions {
   openInSystemBrowser?: NonNullable<Parameters<typeof createTileRenderer>[0]['openInSystemBrowser']>
   onDirectInput?: NonNullable<Parameters<typeof createTileRenderer>[0]['onDirectInput']>
   storageAccount?: () => StorageAccount | null
-  draftCommentJump?: Parameters<typeof createTileRenderer>[0]['draftCommentJump']
+  reviewJump?: Parameters<typeof createTileRenderer>[0]['reviewJump']
   navigationHistory?: Parameters<typeof createTileRenderer>[0]['navigationHistory']
   fileSearchWindow?: Parameters<typeof createTileRenderer>[0]['fileSearchWindow']
   artifactSearchQuery?: Parameters<typeof createTileRenderer>[0]['artifactSearchQuery']
   onOpenMobileSearch?: Parameters<typeof createTileRenderer>[0]['onOpenMobileSearch']
+  /** What the shell puts around the tiles. */
+  shell?: ParentComponent
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
   const forceScrollToBottomRef = options.forceScrollToBottomRef ?? createImperativeRef<() => void>()
+  const Shell: ParentComponent = options.shell ?? (props => <>{props.children}</>)
   return render(() => {
     const repoGitStore = options.repoGitStore ?? createRepoGitStore()
     const queues = options.agentInputQueueStore ?? createAgentInputQueueStore()
@@ -665,8 +675,8 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         isMobileLayout: options.isMobileLayout ?? (() => false),
         mobileOverlay: options.mobileOverlay ?? createMobileOverlayState(),
       },
-      ...(options.draftCommentJump
-        ? { draftCommentJump: options.draftCommentJump }
+      ...(options.reviewJump
+        ? { reviewJump: options.reviewJump }
         : {}),
       ...(options.fileSearchWindow
         ? { fileSearchWindow: options.fileSearchWindow }
@@ -721,7 +731,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
     wrapper: props => (
       <DragDropProvider>
         <div hidden={options.liveLayout && options.activeWorkspace && options.activeWorkspace()?.id !== s.workspaceId}>
-          <DraftLauncherLayer>{props.children}</DraftLauncherLayer>
+          <DraftLauncherLayer><Shell>{props.children}</Shell></DraftLauncherLayer>
         </div>
       </DragDropProvider>
     ),
@@ -3315,6 +3325,75 @@ describe('TileRenderer history jumps', () => {
       expect.any(Function),
     )
     expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith(5n, 'original-message', { recordHistory: false })
+  })
+
+  /** The shell of side chats with one Worker, and the calls that ask it for its chats. */
+  function sideChatShell() {
+    const sideChats = sideChatsFixture()
+    onTestFinished(sideChats.dispose)
+    const host = sideChatHost({ workers: () => [{ workerId: 'worker-1', name: 'imac', online: true }] })
+    const list = vi.spyOn(workerAgent, 'listSideChats').mockResolvedValue(create(ListSideChatsResponseSchema, {}))
+    onTestFinished(() => list.mockRestore())
+    const shell: ParentComponent = props => (
+      <SideChatHostContext.Provider value={host}>
+        <SideChatsContext.Provider value={sideChats.store}>{props.children}</SideChatsContext.Provider>
+      </SideChatHostContext.Provider>
+    )
+    return { shell, list }
+  }
+
+  it('reads the changes of a hidden Side Chats tab when the tab shows again', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    addTestTab({ type: TabType.SIDE_CHATS, id: 'side-chats-tab', tileId, position: 'a', workerId: 'worker-1' })
+    addTestTab({ type: TabType.AGENT, id: 'agent', tileId, position: 'b', workerId: 'worker-1' })
+    s.selection.setActiveById(TabType.SIDE_CHATS, 'side-chats-tab')
+    const { shell, list } = sideChatShell()
+    renderRenderer(s, tileId, { shell })
+    await settle()
+    s.selection.setActiveById(TabType.AGENT, 'agent')
+    list.mockClear()
+    reportSideChatsChanged('worker-1')
+    await settle()
+    expect(list).not.toHaveBeenCalled()
+    s.selection.setActiveById(TabType.SIDE_CHATS, 'side-chats-tab')
+    await settle()
+    expect(list).toHaveBeenCalledOnce()
+  })
+
+  it('reports each selection of the Side Chats tab to the history, and goes back to the earlier chat', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    addTestTab({ type: TabType.SIDE_CHATS, id: 'side-chats-tab', tileId, position: 'a', workerId: 'worker-1' })
+    s.selection.setActiveById(TabType.SIDE_CHATS, 'side-chats-tab')
+    const tab = s.view.getSideChatsTab('side-chats-tab')!
+    const location = (chatId: string) => ({ kind: 'side-chats' as const, chat: { workerId: 'worker-1', chatId } })
+    let renderer!: ReturnType<typeof createTileRenderer>
+    const departures: unknown[] = []
+    const onSubLocationChange = vi.fn((departing: Tab) => {
+      departures.push(renderer.captureSurfaceSubLocation(departing))
+    })
+    renderRenderer(s, tileId, {
+      onRenderer: (r) => {
+        renderer = r
+      },
+      navigationHistory: { onSubLocationChange },
+      shell: sideChatShell().shell,
+    })
+
+    // The first target adds no visit: the history entry of the tab captures the chat when the user leaves.
+    s.metadata.patch(tab.id, { sideChatTarget: { workerId: 'worker-1', chatId: 'a', nonce: 1 } })
+    expect(onSubLocationChange).not.toHaveBeenCalled()
+    expect(renderer.captureSurfaceSubLocation(tab)).toEqual(location('a'))
+    s.metadata.patch(tab.id, { sideChatTarget: { workerId: 'worker-1', chatId: 'b', nonce: 2 } })
+    expect(onSubLocationChange.mock.calls).toEqual([
+      [expect.objectContaining({ id: tab.id, type: TabType.SIDE_CHATS }), location('b'), 'visit'],
+    ])
+    expect(departures).toEqual([location('a')])
+
+    await renderer.restoreSurfaceSubLocation(tab, location('a'), new AbortController().signal)
+    expect(renderer.captureSurfaceSubLocation(tab)).toEqual(location('a'))
+    expect(onSubLocationChange).toHaveBeenCalledOnce()
   })
 
   it('preserves a newer surface handle when an older mount unregisters and resolves undefined after disposal', async () => {
@@ -6734,7 +6813,7 @@ describe('TileRenderer warm workspace isolation', () => {
 })
 
 describe('TileRenderer draft comment jump routing', () => {
-  it('routes file, artifact, and chat draftCommentJump intents only to matching panes and consumes them', async () => {
+  it('routes file, artifact, and chat reviewJump intents only to matching panes and consumes them', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
     s.addFile('file-a', tileId)
@@ -6754,7 +6833,7 @@ describe('TileRenderer draft comment jump routing', () => {
       hydrated: true,
     })
 
-    type ActiveJump = ReturnType<NonNullable<Parameters<typeof createTileRenderer>[0]['draftCommentJump']>['active']>
+    type ActiveJump = ReturnType<NonNullable<Parameters<typeof createTileRenderer>[0]['reviewJump']>['active']>
     const [activeJump, setActiveJump] = createSignal<ActiveJump>(undefined)
     const onConsumed = vi.fn((nonce: number) => {
       setActiveJump(prev => (prev?.nonce === nonce ? undefined : prev))
@@ -6772,14 +6851,14 @@ describe('TileRenderer draft comment jump routing', () => {
 
     let renderer!: ReturnType<typeof createTileRenderer>
     renderRenderer(s, tileId, {
-      draftCommentJump: { active: activeJump, onConsumed },
+      reviewJump: { active: activeJump, onConsumed, onShowComment: vi.fn() },
       onRenderer: (r) => { renderer = r },
     })
 
     // 1. File anchors (fileDiff, fileLines, fileQuote) route only when workerId and resolvedFilePath match.
     s.selection.setActiveById(TabType.FILE, 'file-a')
     await screen.findByTestId('file-viewer')
-    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    expect(fileViewerState.props?.reviewJump).toBeUndefined()
 
     const fileDiffComment = create(ReviewDraftCommentSchema, {
       id: 'c-file-diff',
@@ -6802,17 +6881,17 @@ describe('TileRenderer draft comment jump routing', () => {
       },
     })
     // Mismatched workerId is ignored.
-    setActiveJump({ workerId: 'other-worker', resolvedFilePath: '/repo/file-a.ts', comment: fileDiffComment, nonce: 1 })
-    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    setActiveJump({ workerId: 'other-worker', resolvedFilePath: '/repo/file-a.ts', ...commentJump(fileDiffComment, 1) })
+    expect(fileViewerState.props?.reviewJump).toBeUndefined()
     // Mismatched file path is ignored.
-    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/other.ts', comment: fileDiffComment, nonce: 2 })
-    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/other.ts', ...commentJump(fileDiffComment, 2) })
+    expect(fileViewerState.props?.reviewJump).toBeUndefined()
     // Matching fileDiff routes and consumes.
-    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', comment: fileDiffComment, nonce: 3 })
-    expect(fileViewerState.props?.draftCommentJump).toEqual({ comment: fileDiffComment, nonce: 3 })
-    fileViewerState.props!.onDraftCommentJumpConsumed!(3)
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', ...commentJump(fileDiffComment, 3) })
+    expect(fileViewerState.props?.reviewJump).toEqual(commentJump(fileDiffComment, 3))
+    fileViewerState.props!.onReviewJumpConsumed!(3)
     expect(onConsumed).toHaveBeenCalledWith(3)
-    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    expect(fileViewerState.props?.reviewJump).toBeUndefined()
 
     // fileLines and fileQuote also route to FileViewer.
     const fileLinesComment = create(ReviewDraftCommentSchema, {
@@ -6826,8 +6905,8 @@ describe('TileRenderer draft comment jump routing', () => {
         },
       },
     })
-    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', comment: fileLinesComment, nonce: 4 })
-    expect(fileViewerState.props?.draftCommentJump).toEqual({ comment: fileLinesComment, nonce: 4 })
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', ...commentJump(fileLinesComment, 4) })
+    expect(fileViewerState.props?.reviewJump).toEqual(commentJump(fileLinesComment, 4))
 
     const fileQuoteComment = create(ReviewDraftCommentSchema, {
       id: 'c-file-quote',
@@ -6840,15 +6919,15 @@ describe('TileRenderer draft comment jump routing', () => {
         },
       },
     })
-    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', comment: fileQuoteComment, nonce: 5 })
-    expect(fileViewerState.props?.draftCommentJump).toEqual({ comment: fileQuoteComment, nonce: 5 })
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', ...commentJump(fileQuoteComment, 5) })
+    expect(fileViewerState.props?.reviewJump).toEqual(commentJump(fileQuoteComment, 5))
 
     // 2. Artifact anchor routes only when workerId, artifactId, and revisionId match.
     s.selection.setActiveById(TabType.ARTIFACT, 'art-tab-1')
     await screen.findByTestId('artifact-reader')
     expect(artifactViewState.props?.focusedDraftCommentId).toBeUndefined()
     // File anchor does not route into ArtifactTabView.
-    expect(fileViewerState.props?.draftCommentJump?.nonce).toBe(5)
+    expect(fileViewerState.props?.reviewJump?.nonce).toBe(5)
 
     const artifactComment = create(ReviewDraftCommentSchema, {
       id: 'c-art',
@@ -6870,7 +6949,7 @@ describe('TileRenderer draft comment jump routing', () => {
     // Mismatched revision is ignored.
     setActiveJump({
       workerId: 'worker-1',
-      comment: create(ReviewDraftCommentSchema, {
+      ...commentJump(create(ReviewDraftCommentSchema, {
         id: 'c-art-rev2',
         workspaceId: s.workspaceId,
         body: 'Check table row',
@@ -6886,18 +6965,17 @@ describe('TileRenderer draft comment jump routing', () => {
             },
           },
         },
-      }),
-      nonce: 6,
+      }), 6),
     })
     expect(artifactViewState.props?.focusedDraftCommentId).toBeUndefined()
-    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    expect(fileViewerState.props?.reviewJump).toBeUndefined()
 
     // Mismatched worker is ignored.
-    setActiveJump({ workerId: 'other-worker', comment: artifactComment, nonce: 7 })
+    setActiveJump({ workerId: 'other-worker', ...commentJump(artifactComment, 7) })
     expect(artifactViewState.props?.focusedDraftCommentId).toBeUndefined()
 
     // Matching artifact routes and consumes.
-    setActiveJump({ workerId: 'worker-1', comment: artifactComment, nonce: 8 })
+    setActiveJump({ workerId: 'worker-1', ...commentJump(artifactComment, 8) })
     expect(artifactViewState.props?.focusedDraftCommentId).toBe('c-art')
     artifactViewState.props!.onFocusedDraftCommentHandled!()
     expect(onConsumed).toHaveBeenCalledWith(8)
@@ -6919,7 +6997,7 @@ describe('TileRenderer draft comment jump routing', () => {
         },
       },
     })
-    setActiveJump({ workerId: 'worker-1', comment: otherChatComment, nonce: 9 })
+    setActiveJump({ workerId: 'worker-1', ...commentJump(otherChatComment, 9) })
     expect(chatViewState.props?.focusedDraftCommentId).toBeUndefined()
 
     const chatComment = create(ReviewDraftCommentSchema, {
@@ -6933,7 +7011,7 @@ describe('TileRenderer draft comment jump routing', () => {
         },
       },
     })
-    setActiveJump({ workerId: 'worker-1', comment: chatComment, nonce: 10 })
+    setActiveJump({ workerId: 'worker-1', ...commentJump(chatComment, 10) })
     expect(chatViewState.props?.focusedDraftCommentId).toBe('c-chat-a')
     chatViewState.props!.onFocusedDraftCommentHandled!()
     expect(onConsumed).toHaveBeenCalledWith(10)

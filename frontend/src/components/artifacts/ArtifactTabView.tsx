@@ -35,7 +35,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PaneFindBar } from '~/components/common/PaneFindBar'
 import { PillGroup } from '~/components/common/PillGroup'
-import { SelectionCommentContext } from '~/components/common/selectionComment'
+import { SelectionActionsProvider } from '~/components/common/SelectionActionsProvider'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -43,8 +43,10 @@ import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
+import { useSideChatStarter } from '~/components/sidechat/sideChatStarter'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
+import { useViewerWidth } from '~/hooks/useViewerWidth'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
@@ -59,6 +61,7 @@ import {
 } from '~/lib/search/documentHighlights'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { useUnsavedComment } from '~/stores/unsavedComments'
 import { breakpoints } from '~/styles/tokens'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, isValidUtf8TextArtifact, readArtifactDocument } from './ArtifactDocument'
@@ -88,7 +91,6 @@ import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 import { createBackToMessage } from './createBackToMessage'
 import { useArtifactBody } from './useArtifactBody'
 import { useArtifactRevisions } from './useArtifactRevisions'
-import { useViewerWidth } from './useViewerWidth'
 
 export interface ArtifactRevisionMeta {
   title: string
@@ -121,6 +123,8 @@ interface ArtifactTabViewProps extends ArtifactViewerHandlers {
   workerId: string
   workspaceId: string
   workspaceArchived?: boolean | undefined
+  /** The tab of the view. It keeps an unsaved comment when the layout builds the view again. */
+  tabId?: string | undefined
   address: ArtifactAddress
   visible: boolean
   focused?: boolean
@@ -843,7 +847,12 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     </Show>
   )
   const draftComments = useContext(DraftCommentsContext)
-  const [pendingCommentTarget, setPendingCommentTarget] = createSignal<SelectionCommentTargetOf<'artifact'> | undefined>(undefined)
+  // A group tab shows one artifact after the other, and each one keeps its own comment. Another version is the same artifact.
+  const unsavedComment = useUnsavedComment<SelectionCommentTargetOf<'artifact'>>(
+    draftComments?.unsavedComments,
+    () => props.tabId ? { kind: 'new', tabId: props.tabId, subject: props.address.ref?.artifactId } : undefined,
+  )
+  const pendingCommentTarget = () => unsavedComment().target()
   const overlayReadiness = createArtifactOverlayReadiness({
     loaded: displayedBody,
     documentKind: () => document()?.kind,
@@ -862,6 +871,11 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     if (props.focusedDraftCommentId && view() !== 'preview')
       setView('preview')
   })
+  const selectionSideChat = useSideChatStarter({
+    workerId: () => props.workerId,
+    label: title,
+    origin: () => ({ agentId: origin()?.agentId || undefined, workingDir: revision()?.workingDir || undefined }),
+  })
   const selectionComment = createMemo((): SelectionComment | undefined => {
     if (!draftComments)
       return undefined
@@ -870,7 +884,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       start: (target) => {
         if (target.anchor.target.case !== 'artifact')
           return false
-        setPendingCommentTarget(target as SelectionCommentTargetOf<'artifact'>)
+        unsavedComment().open(target as SelectionCommentTargetOf<'artifact'>)
         return true
       },
     }
@@ -891,7 +905,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   }
 
   return (
-    <SelectionCommentContext.Provider value={selectionComment}>
+    <SelectionActionsProvider comment={selectionComment} sideChat={selectionSideChat}>
       <SelectionQuotePopover
         class={artifactReader}
         destination={quoteDestination()}
@@ -1183,7 +1197,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                   contentReady={() => contentReadiness.measurable() && overlayReadiness.contentReady()}
                   pendingTarget={pendingCommentTarget}
                   onSavePending={handleSaveArtifactComment}
-                  onCancelPending={() => setPendingCommentTarget(undefined)}
+                  pendingDraft={unsavedComment()}
                   focusedCommentId={() => props.focusedDraftCommentId}
                   onFocusedCommentHandled={props.onFocusedDraftCommentHandled}
                   disabled={props.workspaceArchived}
@@ -1206,7 +1220,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
           </div>
         </section>
       </SelectionQuotePopover>
-    </SelectionCommentContext.Provider>
+    </SelectionActionsProvider>
   )
 }
 

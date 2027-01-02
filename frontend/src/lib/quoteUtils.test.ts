@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
 import { renderPlainOrSource } from './markdownProcessor'
 import {
+  cutToUtf8Bytes,
   extractQuoteContextFromRanges,
   extractSelectionExcerpt,
   formatArtifactQuote,
@@ -11,6 +12,26 @@ import {
   nodeToMarkdown,
 } from './quoteUtils'
 import { resolveSelectionInContainer } from './shadowDomSelection'
+
+describe('cutToUtf8Bytes', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).length
+
+  it('keeps a text at the limit, and cuts one byte more', () => {
+    expect(cutToUtf8Bytes('x'.repeat(65536), 65536)).toEqual({ text: 'x'.repeat(65536), cut: false })
+    expect(cutToUtf8Bytes('x'.repeat(65537), 65536)).toEqual({ text: 'x'.repeat(65536), cut: true })
+    expect(cutToUtf8Bytes('', 65536)).toEqual({ text: '', cut: false })
+  })
+
+  it.each(['é', '가', '😀'])('never splits %s at the limit', (character) => {
+    for (let before = 65536 - 4; before <= 65536; before++) {
+      const { text, cut } = cutToUtf8Bytes('x'.repeat(before) + character.repeat(40_000), 65536)
+      expect(cut).toBe(true)
+      expect(bytes(text)).toBeLessThanOrEqual(65536)
+      expect(bytes(text)).toBeGreaterThan(65536 - bytes(character))
+      expect(text).not.toContain('\uFFFD')
+    }
+  })
+})
 
 describe('formatArtifactQuote', () => {
   it('escapes context and preserves multiline quote structure', () => {
@@ -348,6 +369,25 @@ describe('extractSelectionExcerpt', () => {
       0,
       5,
     )).toBe('From @file.ts:\n\n```diff\n start\n-old()\n+new()\n end\n```')
+  })
+
+  it('says in each text of a split selection that the text between two rows is absent', () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<pre data-diff data-file-path="file.ts"><code data-deletions>'
+      + '<div data-line="5" data-line-index="0,0">first</div>'
+      + '<div data-line="6" data-line-index="1,1">second</div></code><code data-additions>'
+      + '<div data-line="5" data-line-index="0,0">first</div>'
+      + '<div data-line="6" data-line-index="1,1">second</div></code></pre>'
+    document.body.append(root)
+    const rows = root.querySelectorAll('[data-line]')
+    const range = document.createRange()
+    range.setStart(rows[1]!.firstChild!, 3)
+    range.setEnd(rows[2]!.firstChild!, 2)
+    const excerpt = extractSelectionExcerpt(window.getSelection()!, root, [range])
+    // A comment and a side chat store this text.
+    expect(excerpt.map(part => part.source?.rawText)).toEqual(['fi…\n…ond'])
+    // The composer and the clipboard get this one.
+    expect(formatSelectionExcerpt(excerpt, false)).toBe('From @file.ts (Line 5-6):\n\n```\nfi…\n…ond\n```')
   })
 
   it('keeps a plain split selection on the side that contains both endpoints', () => {

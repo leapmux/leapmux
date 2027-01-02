@@ -3,7 +3,7 @@ title: "開啟分頁"
 description: "在新分頁中開啟代理程式、終端機或網頁：使用啟動器、選擇資料夾、將分頁歸入其父分頁之下，以及找回草稿。"
 type: docs
 weight: 2
-source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
+source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
 ---
 
 新的代理程式、終端機或網頁會在專屬的分頁中啟動。本頁說明如何開啟分頁、分頁會在哪個資料夾中啟動，以及如何將輔助分頁保留在其父分頁之下。
@@ -20,7 +20,7 @@ source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
 
 較窄的 tile 與手機則以一個 **+** 按鈕取代這 3 個按鈕。按一下該按鈕，然後在啟動器中選擇 **Agent**、**Terminal** 或 **Browser**。
 
-{{< screenshot src="tab-bar-more-menu" alt="較窄的 tile，有一個 + 按鈕與已開啟的選單，其中列出代理程式、3 種 shell 的終端機、Browser、Reopen Closed Tab，以及兩個 Advanced 選項" caption="較窄的 tile，顯示 + 按鈕與已開啟的箭頭選單" >}}
+{{< screenshot src="tab-bar-more-menu" alt="較窄的 tile，有一個 + 按鈕與已開啟的選單，其中列出代理程式、3 種 shell 的終端機、Browser、Side Chats、Reopen Closed Tab，以及兩個 Advanced 選項" caption="較窄的 tile，顯示 + 按鈕與已開啟的箭頭選單" >}}
 
 按鈕旁的箭頭會開啟選單。在選單中選擇代理程式或 shell，即可立即在目前分頁的資料夾中啟動。
 

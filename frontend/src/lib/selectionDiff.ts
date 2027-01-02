@@ -12,13 +12,25 @@ export interface DiffSelectionRun {
   newLines?: { startLine: number, endLine: number }
 }
 
+/** Stands for text of a row that lies between two selected parts and is not selected itself. */
+const OMISSION = '…'
+
+/** One selected part of a row. */
+interface RowFragment {
+  /** Where the part starts in the text of the row. */
+  start: number
+  text: string
+  /** Whether the part reaches the end of the row. */
+  reachesEnd: boolean
+}
+
 interface SelectedDiffRow {
   order: number | undefined
   pane: DiffSide | undefined
   marker: ChangeMarker
   beforeLine: number | undefined
   afterLine: number | undefined
-  fragments: { start: number, text: string }[]
+  fragments: RowFragment[]
 }
 
 const DIFF_ROW_SELECTOR = '[data-line], [data-plain-line][data-line-num]'
@@ -75,7 +87,7 @@ function* diffRowsInRange(container: Element, range: Range): Generator<Element> 
   }
 }
 
-function rowFragment(row: Element, range: Range): { start: number, text: string } | undefined {
+function rowFragment(row: Element, range: Range): RowFragment | undefined {
   const rowRange = row.ownerDocument.createRange()
   rowRange.selectNodeContents(row)
   const clipped = range.cloneRange()
@@ -89,10 +101,15 @@ function rowFragment(row: Element, range: Range): { start: number, text: string 
   // start and offset zero in its first token. Empty rows carry a newline.
   if (text === '')
     return undefined
+  const rest = row.ownerDocument.createRange()
+  rest.selectNodeContents(row)
+  rest.setStart(clipped.endContainer, clipped.endOffset)
   rowRange.setEnd(clipped.startContainer, clipped.startOffset)
   return {
     start: serializePierreNodeText(rowRange.cloneContents()).length,
     text: text.replace(/\n$/, ''),
+    // The line feed of a row is no text that somebody can miss.
+    reachesEnd: serializePierreNodeText(rest.cloneContents()).replace(/\n$/, '') === '',
   }
 }
 
@@ -170,7 +187,7 @@ function rowText(row: SelectedDiffRow): string {
   let text = ''
   for (const fragment of row.fragments.sort((left, right) => left.start - right.start)) {
     if (text && fragment.start > end)
-      text += '…'
+      text += OMISSION
     text += fragment.text.slice(Math.max(0, end - fragment.start))
     end = Math.max(end, fragment.start + fragment.text.length)
   }
@@ -252,7 +269,12 @@ export function diffSelectionRuns(container: Element, ranges: readonly Range[], 
         firstNew = row.afterLine
       lastNew = row.afterLine
     }
-    text.push((patch ? row.marker : '') + rowText(row))
+    // A selection from the left half of a split diff to a higher row in the right half leaves text out between two rows.
+    const isFirst = text.length === 0
+    if (!isFirst && previous && !previous.fragments.some(fragment => fragment.reachesEnd))
+      text.push(text.pop() + OMISSION)
+    const startsLate = !isFirst && row.fragments.every(fragment => fragment.start > 0)
+    text.push((patch ? row.marker : '') + (startsLate ? OMISSION : '') + rowText(row))
     previous = row
   }
   flush()

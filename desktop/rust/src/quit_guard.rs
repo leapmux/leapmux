@@ -45,16 +45,26 @@ pub(crate) struct BusyTerminalWork {
     pub total_count: i32,
 }
 
+/// One side chat that still answers. Its title is the first question of the
+/// chat.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BusySideChatWork {
+    pub chat_id: String,
+    pub title: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LocalBusyWork {
     pub agents: Vec<BusyAgentWork>,
     pub terminals: Vec<BusyTerminalWork>,
+    pub side_chats: Vec<BusySideChatWork>,
 }
 
 impl LocalBusyWork {
     pub(crate) fn is_empty(&self) -> bool {
-        self.agents.is_empty() && self.terminals.is_empty()
+        self.agents.is_empty() && self.terminals.is_empty() && self.side_chats.is_empty()
     }
 
     pub(crate) fn from_proto(resp: proto::InspectLocalBusyWorkResponse) -> Self {
@@ -84,6 +94,14 @@ impl LocalBusyWork {
                         })
                         .collect(),
                     total_count: t.total_count,
+                })
+                .collect(),
+            side_chats: resp
+                .side_chats
+                .into_iter()
+                .map(|c| BusySideChatWork {
+                    chat_id: c.chat_id,
+                    title: c.title,
                 })
                 .collect(),
         }
@@ -572,8 +590,18 @@ pub(crate) fn format_native_quit_message(busy: &LocalBusyWork) -> String {
     }
 
     let total_tabs = busy.agents.len() + busy.terminals.len();
-    let tab_word = pluralize(total_tabs, "tab", "tabs");
-    let mut lines = Vec::with_capacity(total_tabs);
+    let total_side_chats = busy.side_chats.len();
+    let mut totals = Vec::new();
+    if total_tabs > 0 || total_side_chats == 0 {
+        let word = pluralize(total_tabs, "tab", "tabs");
+        totals.push(format!("{total_tabs} {word}"));
+    }
+    if total_side_chats > 0 {
+        let word = pluralize(total_side_chats, "side chat", "side chats");
+        totals.push(format!("{total_side_chats} {word}"));
+    }
+    let heading = format!("Quitting stops work in {}:", totals.join(" and "));
+    let mut lines = Vec::with_capacity(total_tabs + total_side_chats);
 
     for agent in &busy.agents {
         let title = if agent.title.is_empty() {
@@ -638,13 +666,19 @@ pub(crate) fn format_native_quit_message(busy: &LocalBusyWork) -> String {
         ));
     }
 
-    if lines.is_empty() {
-        return format!("Quitting stops work in {total_tabs} {tab_word}:");
+    for chat in &busy.side_chats {
+        let title = if chat.title.is_empty() {
+            "Side Chat"
+        } else {
+            chat.title.as_str()
+        };
+        lines.push(format!("• {title} — side chat still answering"));
     }
-    format!(
-        "Quitting stops work in {total_tabs} {tab_word}:\n\n{}",
-        lines.join("\n")
-    )
+
+    if lines.is_empty() {
+        return heading;
+    }
+    format!("{heading}\n\n{}", lines.join("\n"))
 }
 
 /// Reveals the main window and emits `app:confirm-quit` to the webview, falling
@@ -880,7 +914,7 @@ mod tests {
                 active_background_tasks: vec![],
                 active_child_agents: vec![],
             }],
-            terminals: vec![],
+            ..Default::default()
         };
 
         // 1. Non-Solo immediate proceed + token validation + finish_switch reset.
@@ -1026,7 +1060,7 @@ mod tests {
                 active_background_tasks: vec!["Run unit tests".to_string()],
                 active_child_agents: vec!["Codebase reviewer".to_string()],
             }],
-            terminals: vec![],
+            ..Default::default()
         });
         assert!(!agent_only.is_empty());
         assert_eq!(agent_only.agents.len(), 1);
@@ -1042,7 +1076,6 @@ mod tests {
         );
 
         let terminal_only = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
-            agents: vec![],
             terminals: vec![proto::BusyTerminalWork {
                 tab_id: "term-1".to_string(),
                 title: "Dev server".to_string(),
@@ -1052,6 +1085,7 @@ mod tests {
                 }],
                 total_count: 3,
             }],
+            ..Default::default()
         });
         assert!(!terminal_only.is_empty());
         assert_eq!(terminal_only.terminals.len(), 1);
@@ -1060,6 +1094,22 @@ mod tests {
         assert_eq!(terminal_only.terminals[0].total_count, 3);
         assert_eq!(terminal_only.terminals[0].processes[0].pid, 51234);
         assert_eq!(terminal_only.terminals[0].processes[0].name, "node");
+
+        let side_chat_only = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
+            side_chats: vec![proto::BusySideChatWork {
+                chat_id: "chat-1".to_string(),
+                title: "Why does the retry wait twice?".to_string(),
+            }],
+            ..Default::default()
+        });
+        assert!(!side_chat_only.is_empty());
+        assert_eq!(
+            side_chat_only.side_chats,
+            vec![BusySideChatWork {
+                chat_id: "chat-1".to_string(),
+                title: "Why does the retry wait twice?".to_string(),
+            }]
+        );
 
         let mixed = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
             agents: vec![proto::BusyAgentWork {
@@ -1077,6 +1127,7 @@ mod tests {
                 }],
                 total_count: 1,
             }],
+            ..Default::default()
         });
         assert!(!mixed.is_empty());
         assert_eq!(mixed.agents.len(), 1);
@@ -1094,7 +1145,7 @@ mod tests {
                 active_background_tasks: vec![],
                 active_child_agents: vec![],
             }],
-            terminals: vec![],
+            ..Default::default()
         };
         assert_eq!(
             format_native_quit_message(&single_agent),
@@ -1151,6 +1202,7 @@ mod tests {
                     total_count: 10,
                 },
             ],
+            ..Default::default()
         };
         assert_eq!(
             format_native_quit_message(&mixed),
@@ -1160,6 +1212,41 @@ mod tests {
                 "• Single proc — 1 process running (vite)\n",
                 "• Unnamed proc — 1 process running (unnamed process)\n",
                 "• Build farm — 10 processes running (cc, ld, rustc, and 7 more)",
+            )
+        );
+    }
+
+    #[test]
+    fn format_native_quit_message_counts_side_chats_as_their_own_kind() {
+        let question = |title: &str| BusySideChatWork {
+            chat_id: "c".to_string(),
+            title: title.to_string(),
+        };
+        let mut busy = LocalBusyWork {
+            side_chats: vec![question("Why does the retry wait twice?")],
+            ..Default::default()
+        };
+        assert_eq!(
+            format_native_quit_message(&busy),
+            concat!(
+                "Quitting stops work in 1 side chat:\n\n",
+                "• Why does the retry wait twice? — side chat still answering",
+            )
+        );
+
+        busy.side_chats.push(question(""));
+        busy.agents.push(BusyAgentWork {
+            tab_id: "a1".to_string(),
+            title: "Solo agent".to_string(),
+            ..Default::default()
+        });
+        assert_eq!(
+            format_native_quit_message(&busy),
+            concat!(
+                "Quitting stops work in 1 tab and 2 side chats:\n\n",
+                "• Solo agent — agent still working\n",
+                "• Why does the retry wait twice? — side chat still answering\n",
+                "• Side Chat — side chat still answering",
             )
         );
     }

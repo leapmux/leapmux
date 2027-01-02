@@ -16,6 +16,7 @@ import {
   useHighlightsWasm,
 } from '~/lib/highlightsEngine'
 import { guessLanguage } from '~/lib/languageMap'
+import { pluralize } from '~/lib/plural'
 import { getLoadedSyntaxTheme, loadSyntaxPair } from '~/lib/syntaxThemes'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { mergeLineTokens, toCachedTokens } from '~/lib/tokenLines'
@@ -172,6 +173,10 @@ function reviewAnchorSummary(hit: SearchHit): string | null {
     case 'chatMessage': {
       const a = anchor.value
       return [a.agentTitle, a.messageSeq > 0n ? `#${a.messageSeq.toString()}` : '', a.quoteExact ? `“${a.quoteExact}”` : ''].filter(Boolean).join(' · ')
+    }
+    case 'terminal': {
+      const a = anchor.value
+      return [`Terminal ${a.terminalTitle}`, pluralize(a.lineCount, 'line')].join(' · ')
     }
     default:
       return null

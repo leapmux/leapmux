@@ -10,8 +10,10 @@ import (
 // computer must stay awake for an agent that writes nothing at this moment.
 //
 // It reads the same derivation as the thinking indicator and InspectBusyWork,
-// with one difference: an agent that waits for the user counts as no work. That
-// covers these cases:
+// with two differences. A side chat that answers counts as no work, although
+// InspectBusyWork lists it: an answer takes five minutes at most, and the user
+// can ask again. An agent that waits for the user counts as no work either. The
+// rule for the agents covers these cases:
 //
 //   - A turn, a subagent, or a background task runs: work.
 //   - The process died, or a new process took over: no work.

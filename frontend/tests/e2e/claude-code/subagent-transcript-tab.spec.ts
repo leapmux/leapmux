@@ -13,7 +13,8 @@ import { spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { backgroundTasksSection, expectNoRegistryRows, expectRowBecomesFinal, expectSectionPersists, openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
 import { tabIdSelector } from '../helpers/tabSelectors'
-import { ASSISTANT_BUBBLE_SELECTOR, expectAgentTabCount, loginViaToken, openWorkspace, sendMessage, tabById, waitForAgentIdle } from '../helpers/ui'
+import { selectText } from '../helpers/textSelection'
+import { ASSISTANT_BUBBLE_SELECTOR, assistantBubbles, expectAgentTabCount, loginViaToken, openWorkspace, sendMessage, tabById, visibleOnly, waitForAgentIdle } from '../helpers/ui'
 
 /**
  * Spawn one subagent through the script, wait until its row is final, and open
@@ -223,6 +224,43 @@ claudeTest.describe('subagent background tasks for Claude', () => {
         await expect(tabById(client, childTabId)).toHaveAttribute('aria-selected', 'false')
       }
     })
+  })
+
+  // Only the tab of a subagent comes back with the same ID. Every other tab gets a new one, and cannot show old text.
+  claudeTest('a transcript tab that closed comes back without its unsaved comment and its side chat', async ({ authenticatedWorkspace, page, leapmuxServer, modelScript }) => {
+    void authenticatedWorkspace
+    const { parentTabId, childTabId } = await openScriptedTranscript({ page, modelScript, leapmuxServer }, 'draft')
+    const answer = assistantBubbles(page).filter({ hasText: 'The subagent wrote about the draft' }).first()
+    const openSideChat = visibleOnly(page.getByTestId('composer-btw'))
+    const sideChat = visibleOnly(page.getByTestId('side-chat-card'))
+    const question = sideChat.getByTestId('side-chat-editor').locator('[contenteditable="true"]')
+    const comment = visibleOnly(page.getByTestId('floating-comment-popover'))
+    const commentText = comment.locator('[contenteditable="true"]')
+
+    await openSideChat.click()
+    await question.click()
+    await question.fill('Is this correct?')
+    await selectText(page, answer, 'wrote about')
+    await page.getByTestId('comment-selection-button').click()
+    await commentText.locator(':scope > :first-child').click()
+    await commentText.fill('Not saved yet.')
+
+    // A tab that stays open keeps both, so the end of the tab is what ends them.
+    await tabById(page, parentTabId).click()
+    await expect(sideChat).toHaveCount(0)
+    await tabById(page, childTabId).click()
+    await expect(question).toHaveText('Is this correct?')
+    await expect(commentText).toHaveText('Not saved yet.')
+
+    await tabById(page, childTabId).getByTestId('tab-close').click()
+    await expect(tabById(page, childTabId)).toHaveCount(0)
+    await page.locator('[data-testid="tab-more-menu"]:visible').first().click()
+    await page.locator('menu[popover]:visible').getByTestId('menu-reopen-closed-tab').click()
+    await expect(tabById(page, childTabId)).toHaveAttribute('aria-selected', 'true')
+    await expect(answer).toBeVisible()
+    await expect(openSideChat).toBeEnabled()
+    await expect(comment).toHaveCount(0)
+    await expect(sideChat).toHaveCount(0)
   })
 
   claudeTest('closing a native transcript alone in a floating window removes the window', async ({ authenticatedWorkspace, page, leapmuxServer, modelScript }) => {

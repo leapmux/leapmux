@@ -80,6 +80,9 @@ function makeMockTerminalViewInstance(lines: string[]): TerminalInstance {
     onData: vi.fn(() => ({ dispose: () => {} })),
     onUserInput: vi.fn(() => ({ dispose: () => {} })),
     onTitleChange: vi.fn(),
+    onSelectionChange: vi.fn(() => ({ dispose: () => {} })),
+    onRender: vi.fn(() => ({ dispose: () => {} })),
+    onResize: vi.fn(() => ({ dispose: () => {} })),
     onBell: vi.fn(),
     open: vi.fn((parent: HTMLElement) => {
       ;(terminal as { element?: HTMLElement }).element = element

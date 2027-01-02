@@ -123,6 +123,18 @@ func (r *Registry) ModelEffortKnown(groups []*leapmuxv1.AvailableOptionGroup, pr
 		optionids.GroupByID(groups, OptionIDEffort) != nil
 }
 
+// EffortOffered reports whether groups can judge effort for model, and whether the model offers it. Without a per-model
+// list in any model option, a provider whose tiers do not depend on the model (see ManagesEffort) has one list for all
+// of them. An effort with known false is for the running session to validate.
+func (r *Registry) EffortOffered(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider, model, effort string) (known, offered bool) {
+	if r.ManagesEffort(provider) || hasPerModelEffortSubGroups(groups) {
+		known = r.ModelEffortKnown(groups, provider, model)
+		return known, known && r.EffortSupportedByModel(groups, provider, model, effort)
+	}
+	levels := optionids.GroupByID(groups, OptionIDEffort)
+	return len(levels.GetOptions()) > 0, effortListed(levels, effort)
+}
+
 // effortListed reports whether eg offers an option with the given effort id.
 func effortListed(eg *leapmuxv1.AvailableOptionGroup, effort string) bool {
 	if eg == nil {
@@ -183,15 +195,7 @@ func (r *Registry) ResolveLaunchDefaultModelAndEffort(
 		selectedModel := cmp.Or(options[OptionIDModel], model, roleOptions[OptionIDModel])
 		preLaunch := r.PreLaunchOptionGroups(provider, cached, selectedModel)
 		effectiveModel := cmp.Or(selectedModel, r.ResolvePreLaunchModel(preLaunch, provider, ""), r.DefaultModel(provider))
-		if r.ManagesEffort(provider) || hasPerModelEffortSubGroups(preLaunch) {
-			if !r.ModelEffortKnown(preLaunch, provider, effectiveModel) || r.EffortSupportedByModel(preLaunch, provider, effectiveModel, defEffort) {
-				effort = defEffort
-			}
-		} else if effGroup := optionids.GroupByID(preLaunch, OptionIDEffort); len(effGroup.GetOptions()) > 0 {
-			if effortListed(effGroup, defEffort) {
-				effort = defEffort
-			}
-		} else {
+		if known, offered := r.EffortOffered(preLaunch, provider, effectiveModel, defEffort); !known || offered {
 			effort = defEffort
 		}
 	}

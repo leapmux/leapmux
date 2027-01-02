@@ -228,7 +228,7 @@ func TestGetAgentMessages_ClosedAgentIncludeClosed(t *testing.T) {
 		Title:         "Closed Chat",
 		Options:       "{}",
 	}))
-	seedSideQuestionCreation(t, svc, "closed-ag-1", svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+	seedSideChatAgentCreation(t, svc, "closed-ag-1", svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	_, err := svc.DB.ExecContext(ctx, `
 		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
 		VALUES ('m-closed-1', 'closed-ag-1', 1, 'sess-1', 2, ?, 1, '2026-01-01T12:00:00.000Z')`,

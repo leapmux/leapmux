@@ -151,6 +151,30 @@ describe('createSearchController (DESIGN-16)', () => {
     }
   })
 
+  it('shows a message of an earlier attempt over the tab that the Hub finds for it', async () => {
+    const live = makeTab('ag-now', 'w-on', '/repo/now')
+    const { controller, mocks, dispose } = setupController({
+      allTabs: () => [live],
+      locateTabOnHub: async id => (id === 'ag-before' ? 'ag-now' : undefined),
+    })
+    try {
+      const tab = await controller.resolveTabForSearch('ag-before')
+      controller.showAttemptMessage(tab, { agentId: 'ag-before', workerId: 'w-on', targetSeq: 7n, targetMessageId: 'm7' })
+      expect(mocks.revealTab).toHaveBeenCalledExactlyOnceWith(live)
+      expect(controller.previousAttempt()).toEqual({
+        agentId: 'ag-before',
+        workerId: 'w-on',
+        targetSeq: 7n,
+        targetMessageId: 'm7',
+        agentTitle: 'ag-now',
+        workingDir: '/repo/now',
+      })
+    }
+    finally {
+      dispose()
+    }
+  })
+
   it('opens live chat, historical failover attempt, and ignores closed chat without successor', async () => {
     const tabs: Tab[] = [
       makeTab('ag-live', 'w-on', '/repo/live'),

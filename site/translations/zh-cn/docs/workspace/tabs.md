@@ -3,7 +3,7 @@ title: "标签页"
 description: "切换、重命名、关闭、重新打开和移动工作空间中的标签页，并找回消失的标签页。"
 type: docs
 weight: 3
-source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
+source_blob: 05fe7c178871a2baed3d5807ff1c54a8116667db
 ---
 
 一个标签页包含一个智能体、一个终端、一个网页或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
@@ -23,6 +23,7 @@ source_blob: 8c09b99214d428c6df59ac4758a30d651e12e781
 | Artifact Group（artifact 分组） | [相关 artifact 的文件夹](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
 | 用量 | [token、费用和限额](/docs/agents/usage/)。一个工作空间最多有一个。 |
+| Side Chats（侧边聊天） | [您在智能体对话之外提出的问题](/docs/agents/side-chats/#find-a-side-chat-again)。一个工作空间最多有一个。 |
 
 ## 在标签页之间切换 {#switch-between-tabs}
 
@@ -69,7 +70,7 @@ LeapMux 会记录您跨工作空间、标签页和标签页内视图访问过的
 ### 历史记录恢复的内容 {#what-history-restores}
 
 - **工作空间、标签页和草稿：**\ 后退或前进会切换工作空间、打开草稿，并将焦点移到您访问过的标签页。如果目标标签页已在另一个拆分 tile 中可见，LeapMux 会将焦点移到该 tile，并在其周围短暂显示高亮边框。
-- **标签页内的位置：**\ 历史记录会恢复您在标签页内的位置，包括聊天的滚动位置和跳转位置，文件的路径、选中行、差异和滚动位置，artifact 分组中的文件，以及用量视图。如果只想返回当前聊天中开始跳转之前的位置，请使用 **Go Back in Chat**（`⌥⌘B` / `Ctrl+Alt+B`）。
+- **标签页内的位置：**\ 历史记录会恢复您在标签页内的位置，包括聊天的滚动位置和跳转位置，文件的路径、选中行、差异和滚动位置，artifact 分组中的文件，用量视图，以及所选的侧边聊天。如果只想返回当前聊天中开始跳转之前的位置，请使用 **Go Back in Chat**（`⌥⌘B` / `Ctrl+Alt+B`）。
 - **浏览器标签页：**\ 当[浏览器标签页](/docs/workspace/browser/)获得焦点时，后退或前进会先在该网页自身的历史记录中移动。当网页到达历史记录的起点或终点后，下一次操作会继续在 LeapMux 的历史记录中移动。
 
 ### 仅限每个窗口本地 {#local-to-each-window}

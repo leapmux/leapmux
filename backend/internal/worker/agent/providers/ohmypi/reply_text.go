@@ -28,3 +28,15 @@ func (ompProvider) ReplyText(message agent.MessageContent) (string, bool) {
 	}
 	return providerkit.JoinParagraphs(providerkit.ReadAnthropicContent(frame.Message.Content).Texts), true
 }
+
+// TurnEndText reads the error of the last assistant message of a run.
+func (ompProvider) TurnEndText(message agent.MessageContent) string {
+	var end agentEndEnvelope
+	if json.Unmarshal(message.Original, &end) != nil {
+		return ""
+	}
+	if last := end.lastAssistant(); last != nil {
+		return last.ErrorMessage
+	}
+	return ""
+}

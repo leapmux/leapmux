@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
+source_blob: 3ba8aa22dbb115de320b4da818ae74dd27107353
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -26,15 +26,7 @@ composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter`
 
 智能体工作时，也可以发送消息。[消息排队、定时发送与引导智能体](/docs/agents/input-queue/)说明了智能体何时会读取这类消息。
 
-## 通过只读会话提问 {#ask-a-side-question}
-
-在 composer 中输入 `/btw <question>` 并发送，也可以点击 composer 下方的 **/btw**。如果智能体正在工作，当前轮次会继续。回答会在 composer 上方的面板中逐步显示。点击 **Copy** 可以复制回答，点击 **Insert into Draft** 可以将回答添加到当前草稿，点击 **Dismiss** 可以关闭面板。
-
-Worker 会启动一个单独的只读辅助会话，问题和回答都不会进入对话记录或输入队列。每个受支持的智能体都会以可用的最严格只读、Plan、Ask 或非持久化设置运行，Worker 会拒绝辅助会话发出的所有审批请求。除 Hermes 外，所有受支持的智能体（包括使用 OAuth 或 API 密钥的 Claude Code）都支持此功能。Hermes 不支持此功能，因为 Hermes 连接到共享的守护进程网关，而不是隔离的辅助会话。
-
-{{< screenshot src="side-question" alt="composer 上方的提问面板，显示逐步传回的回答，以及 Copy、Insert into Draft 和 Dismiss 按钮。" >}}
-
-Worker 的所有者也可以运行 `leapmux agent btw <agent> "<question>"`。
+如果要在不改变对话的情况下提问，请使用[侧边聊天](/docs/agents/side-chats/)。
 
 ## 附加文件 {#attach-files}
 

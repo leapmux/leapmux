@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -67,7 +68,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 	tabType := r.GetTab().GetTabType()
 	closeScope := authscope.TabCloseScope(tabType)
 	if closeScope == leapmuxv1.Scope_SCOPE_NEVER {
-		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, USAGE or BROWSER")
+		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, USAGE, SIDE_CHATS or BROWSER")
 		return
 	}
 	// A BROWSER close removes directories named by the tab id, and the id
@@ -189,18 +190,9 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 			sendFailedPrecondition(sender, "the tab type does not match its stored payload")
 			return
 		}
-		if tabType == leapmuxv1.TabType_TAB_TYPE_IMAGE || tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS || tabType == leapmuxv1.TabType_TAB_TYPE_USAGE {
-			if action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED && action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP {
-				switch tabType {
-				case leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
-					sendInvalidArgument(sender, "artifacts tab close does not remove a worktree")
-				case leapmuxv1.TabType_TAB_TYPE_USAGE:
-					sendInvalidArgument(sender, "usage tab close does not remove a worktree")
-				default:
-					sendInvalidArgument(sender, "image tab close does not remove a worktree")
-				}
-				return
-			}
+		if !tabcreation.TabTypeParticipatesInGit(tabType) && action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED && action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP {
+			sendInvalidArgument(sender, contracts.TabTypeWireToken[tabType]+" tab close does not remove a worktree")
+			return
 		}
 	case tabType == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 		// The scope check rejects an unspecified tab type.
@@ -954,6 +946,8 @@ func dbCloseFailureMessage(tabType leapmuxv1.TabType) string {
 		return "Failed to close browser tab"
 	case leapmuxv1.TabType_TAB_TYPE_USAGE:
 		return "Failed to close usage tab"
+	case leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
+		return "Failed to close side chats tab"
 	default:
 		return "Failed to close tab"
 	}

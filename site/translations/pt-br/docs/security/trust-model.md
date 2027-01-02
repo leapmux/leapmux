@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
+source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -60,7 +60,7 @@ Essa criptografia protege os títulos e a memória compartilhada contra um Hub q
 - **Um Hub que age contra você pode se passar por você,** portanto pode ler, alterar e excluir tudo isso. Algumas formas de ataque não deixam rastros: um horário falso, uma lista falsa de workspaces excluídos, um texto antigo que volta e uma cópia incompleta.
 - **Ele pode fornecer às suas máquinas uma chave falsa** de uma máquina que elas nunca viram antes e, em seguida, ler o que elas enviam a essa máquina. Ele também pode registrar em seu nome uma máquina própria, que passa a receber tudo. O aplicativo não consegue avisar você de que uma chave é falsa. Para verificar uma nova máquina, compare a linha `Key SHA-256` que `leapmux daemon worker status` mostra nela com a saída de `leapmux daemon worker cross-worker-pins list` em outra máquina.
 - **Uma máquina que você removeu** mantém a cópia que tem. Ela não recebe nenhuma alteração posterior.
-- **Todas as máquinas contêm tudo.** O LeapMux armazena um chat somente na máquina do agente dele, mas armazena os títulos e a memória em todas as suas máquinas. A opção que [recusa os seus outros Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) não muda isso.
+- **Todas as máquinas contêm tudo.** O LeapMux armazena um chat somente na máquina do agente dele, e um [chat paralelo](/docs/agents/side-chats/#find-a-side-chat-again), com o texto que você selecionou, somente na máquina do agente que respondeu à primeira pergunta desse chat paralelo. No entanto, ele armazena os títulos e a memória em todas as suas máquinas. A opção que [recusa os seus outros Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) não muda isso.
 
 ### Índices de pesquisa locais em um Worker {#local-search-indexes-on-a-worker}
 

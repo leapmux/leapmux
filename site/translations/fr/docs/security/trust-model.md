@@ -3,7 +3,7 @@ title: "Modèle de confiance"
 description: "Ce qu’un Hub LeapMux peut voir ou non, pourquoi le chiffrement ne protège pas d’un Hub compromis, et à quoi un agent, un onglet et une machine SSH ont accès."
 type: docs
 weight: 1
-source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
+source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
 ---
 
 Cette page indique ce que le Hub peut voir, ce contre quoi le chiffrement ne vous protège pas et ce à quoi un agent peut accéder. Le Hub est le serveur situé entre votre application et vos machines. La page d’accueil de LeapMux l’appelle le serveur relais.
@@ -60,7 +60,7 @@ Ce chiffrement protège les titres et la mémoire partagée contre un Hub qui se
 - **Un Hub qui agit contre vous peut se faire passer pour vous,** et donc lire, modifier et supprimer toutes ces données. Certaines méthodes ne laissent aucune trace : une fausse heure, une fausse liste d’espaces de travail supprimés, un ancien texte qui réapparaît et une copie incomplète.
 - **Il peut donner à vos machines une fausse clé** pour une machine qu’elles n’ont encore jamais vue, puis lire ce qu’elles envoient à cette machine. Il peut aussi enregistrer en votre nom une machine qui lui appartient et qui reçoit alors toutes les données. L’application ne peut pas vous signaler qu’une clé est fausse. Pour vérifier une nouvelle machine, comparez sa ligne `Key SHA-256` dans `leapmux daemon worker status` avec la sortie de `leapmux daemon worker cross-worker-pins list` sur une autre machine.
 - **Une machine que vous avez supprimée** conserve la copie qu’elle possède. Elle ne reçoit aucune modification ultérieure.
-- **Chaque machine contient tout.** LeapMux conserve une discussion uniquement sur la machine de son agent, mais il conserve les titres et la mémoire partagée sur toutes vos machines. L’option qui [refuse les commandes de vos autres Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) n’y change rien.
+- **Chaque machine contient tout.** LeapMux conserve une discussion uniquement sur la machine de son agent, et une [discussion parallèle](/docs/agents/side-chats/#find-a-side-chat-again), avec le texte que vous avez sélectionné, uniquement sur la machine de l’agent qui a répondu à la première question de cette discussion parallèle. En revanche, il conserve les titres et la mémoire partagée sur toutes vos machines. L’option qui [refuse les commandes de vos autres Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) n’y change rien.
 
 ### Index de recherche locaux sur un Worker {#local-search-indexes-on-a-worker}
 

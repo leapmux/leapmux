@@ -2,8 +2,8 @@
 title: "Uso y límites"
 description: "Consulte cuánto queda de sus suscripciones de agentes, cuántos tokens usaron sus agentes y cuánto costaron a precios de API, en todas sus máquinas a la vez."
 type: docs
-weight: 7
-source_blob: 6575dc92f3fd604f66ed8dc3b2ea122a49005fbc
+weight: 8
+source_blob: 0ebd1f9eaff96a76db5cebee570707664badf3ce
 ---
 
 La vista **Usage** responde a dos preguntas: cuánto queda de los límites de su suscripción y cuántos tokens usaron sus agentes. Abarca todos los agentes de todas las máquinas conectadas a LeapMux.

@@ -435,7 +435,7 @@ describe('useClosedTabReopen', () => {
     h.dispose()
   })
 
-  it('reopens subagent, browser, file, image, artifact, artifact group, and artifacts tabs and deduplicates open viewers', async () => {
+  it('reopens subagent, browser, file, image, artifact, and artifact group tabs and deduplicates open viewers', async () => {
     const existingFile: FileTab = {
       type: TabType.FILE,
       id: 'file-open',
@@ -711,42 +711,38 @@ describe('useClosedTabReopen', () => {
     expect(await h.reopener.reopenLast()).toBe(true)
     expect(h.registerPayload).toHaveBeenCalledTimes(registrations)
     expect(h.setActive).toHaveBeenCalledWith(existingGroup)
-
-    // Artifacts Library opens then deduplicates.
-    h.reopener.recordClosedItems('ws-1', [
-      {
-        kind: 'artifacts',
-        originalTabId: 'lib-old',
-        label: 'Artifacts Library',
-        workerId: 'w-1',
-        workingDir: '/repo',
-      },
-    ], { showUndoToast: false })
-    expect(await h.reopener.reopenLast()).toBe(true)
-    expect(h.registerPayload.mock.calls.at(-1)![0].request.payload?.kind?.case).toBe('artifactLibrary')
-
-    const existingLib: Tab = {
-      type: TabType.ARTIFACTS,
-      id: 'lib-open',
-      workspaceId: 'ws-1',
-      workerId: 'w-1',
-      tileId: 'tile-1',
-    }
-    h.wsTabs.push(existingLib)
-    h.reopener.recordClosedItems('ws-1', [
-      {
-        kind: 'artifacts',
-        originalTabId: 'lib-old-2',
-        label: 'Artifacts Library',
-        workerId: 'w-1',
-        workingDir: '/repo',
-      },
-    ], { showUndoToast: false })
-    const countBeforeLibDup = h.registerPayload.mock.calls.length
-    expect(await h.reopener.reopenLast()).toBe(true)
-    expect(h.registerPayload).toHaveBeenCalledTimes(countBeforeLibDup)
-    expect(h.setActive).toHaveBeenCalledWith(existingLib)
     h.dispose()
+  })
+
+  describe.each([
+    ['artifacts', TabType.ARTIFACTS, 'artifactLibrary'],
+    ['usage', TabType.USAGE, 'usage'],
+    ['sideChats', TabType.SIDE_CHATS, 'sideChats'],
+  ] as const)('the tab %s, which exists once in a workspace', (kind, type, payloadCase) => {
+    const closed = { kind, originalTabId: 'old', label: 'Old', workerId: 'w-1', workingDir: '/repo' }
+
+    it('opens again without a parent', async () => {
+      const h = createHarness()
+      h.registerPayload.mockResolvedValue(true)
+      h.reopener.recordClosedItems('ws-1', [closed], { showUndoToast: false })
+      expect(await h.reopener.reopenLast()).toBe(true)
+      expect(h.registerPayload).toHaveBeenCalledOnce()
+      const input = h.registerPayload.mock.calls[0]![0]
+      expect(input.request.payload?.kind?.case).toBe(payloadCase)
+      expect(input.request.payload?.workingDir).toBe('/repo')
+      expect(input).not.toHaveProperty('parentTabId')
+      h.dispose()
+    })
+
+    it('shows the open tab instead', async () => {
+      const open = { type, id: 'open', workspaceId: 'ws-1', workerId: 'w-1', tileId: 'tile-1' } as Tab
+      const h = createHarness({ initialTabs: [open] })
+      h.reopener.recordClosedItems('ws-1', [closed], { showUndoToast: false })
+      expect(await h.reopener.reopenLast()).toBe(true)
+      expect(h.registerPayload).not.toHaveBeenCalled()
+      expect(h.setActive).toHaveBeenCalledWith(open)
+      h.dispose()
+    })
   })
 
   it('remaps parent IDs across subtree restores, selects only the first succeeded tab, and omits invalid parents', async () => {

@@ -1,3 +1,4 @@
+import type { LocalStopIntent } from './LocalStopConfirmDialog'
 import type { LocalBusyWork } from '~/api/platformBridge'
 import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -25,6 +26,7 @@ const sampleBusyWork: LocalBusyWork = {
       totalCount: 2,
     },
   ],
+  sideChats: [],
 }
 
 describe('LocalStopConfirmDialog', () => {
@@ -74,6 +76,7 @@ describe('LocalStopConfirmDialog', () => {
               totalCount: 1,
             },
           ],
+          sideChats: [],
         }}
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
@@ -100,6 +103,7 @@ describe('LocalStopConfirmDialog', () => {
         },
       ],
       terminals: [],
+      sideChats: [],
     }
 
     render(() => (
@@ -114,6 +118,55 @@ describe('LocalStopConfirmDialog', () => {
     expect(screen.getByText('Stopping the local Worker stops work in 1 tab:')).toBeInTheDocument()
     expect(screen.getByText('This agent is still working. Stopping the local Worker stops it.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Stop Local Worker Anyway' })).toBeInTheDocument()
+  })
+
+  it.each<[LocalStopIntent, string, string]>([
+    ['quit', 'Quitting stops work in 1 side chat:', 'Quitting stops the answer.'],
+    ['switch-mode', 'Switching mode stops work in 1 side chat:', 'Switching mode stops the answer.'],
+    ['stop-worker', 'Stopping the local Worker stops work in 1 side chat:', 'Stopping the local Worker stops the answer.'],
+  ])('lists a side chat as its own kind for %s', (intent, lead, consequence) => {
+    render(() => (
+      <LocalStopConfirmDialog
+        intent={intent}
+        busyWork={{
+          agents: [],
+          terminals: [],
+          sideChats: [
+            { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
+          ],
+        }}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    ))
+    expect(screen.getByText(lead)).toBeInTheDocument()
+    expect(screen.getByText('Why does the retry wait twice?')).toBeInTheDocument()
+    expect(screen.getByText(`This side chat is still answering. ${consequence}`)).toBeInTheDocument()
+  })
+
+  it('counts the tabs and the side chats separately, and lists the side chats last', () => {
+    render(() => (
+      <LocalStopConfirmDialog
+        intent="quit"
+        busyWork={{
+          ...sampleBusyWork,
+          sideChats: [
+            { chatId: 'chat-1', title: 'Why does the retry wait twice?' },
+            { chatId: 'chat-2', title: '' },
+          ],
+        }}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    ))
+    expect(screen.getByText('Quitting stops work in 2 tabs and 2 side chats:')).toBeInTheDocument()
+    const titles = screen.getByTestId('local-stop-busy-list').querySelectorAll('strong')
+    expect([...titles].map(title => title.textContent)).toEqual([
+      'Refactor auth',
+      'Dev server',
+      'Why does the retry wait twice?',
+      'Side Chat',
+    ])
   })
 
   it('requires two clicks to confirm and calls onCancel on cancel', () => {

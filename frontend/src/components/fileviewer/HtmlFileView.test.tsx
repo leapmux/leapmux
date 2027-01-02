@@ -11,6 +11,7 @@ import { SelectionCommentContext } from '~/components/common/selectionComment'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { fileViewerComments } from '~/test-support/fileReview'
 import { FileViewerCommentsContext } from './fileViewerComments'
 
 const showWarnToastMock = vi.fn()
@@ -577,8 +578,7 @@ describe('HtmlFileView', () => {
           <SelectionCommentContext.Provider value={selectionComment}>
             <FileViewerCommentsContext.Provider
               value={{
-                workerId: () => 'w-1',
-                draftComments: () => [quoteDraft, missingDraft],
+                ...fileViewerComments('working', { comments: () => [quoteDraft, missingDraft] }),
                 highlightedCommentId: highlightedId,
                 onHighlightedCommentHandled: onHighlightedHandled,
               }}

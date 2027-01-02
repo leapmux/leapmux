@@ -34,6 +34,19 @@ export interface SelectionCommentTargetOf<K extends ReviewCommentAnchorCase> {
   readonly quotedHunk: string
 }
 
+/** Why an anchor cannot describe a selection, in a sentence for somebody who wants to comment on it. */
+export interface SelectionCommentRefusal {
+  readonly refusal: string
+}
+
+/** What a resolver says about a selection. Undefined means that the surface has nothing to say about it. */
+export type SelectionCommentResult<T extends SelectionCommentTarget = SelectionCommentTarget> = T | SelectionCommentRefusal | undefined
+
+/** The target of a resolver result, or undefined for a refusal. */
+export function resolvedCommentTarget<T extends SelectionCommentTarget>(result: SelectionCommentResult<T>): T | undefined {
+  return result !== undefined && 'anchor' in result ? result : undefined
+}
+
 /** Starts a draft comment on the selected lines, prose quote, artifact, or chat message. */
 export interface SelectionComment {
   /** Why no comment can start now. It is the tooltip of the disabled action. */

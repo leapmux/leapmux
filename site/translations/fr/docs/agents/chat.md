@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
+source_blob: 3ba8aa22dbb115de320b4da818ae74dd27107353
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -26,15 +26,7 @@ Le composer est la zone de saisie des messages, située sous la discussion. Sais
 
 Vous pouvez aussi envoyer un message pendant que l’agent travaille. La page [File d’attente, envois planifiés et réorientation](/docs/agents/input-queue/) explique à quel moment l’agent le lit.
 
-## Poser une question en parallèle {#ask-a-side-question}
-
-Saisissez `/btw <question>` dans le composer et envoyez la question, ou cliquez sur **/btw** sous le composer. La réponse s’affiche au fur et à mesure dans un panneau au-dessus du composer, pendant que l’agent poursuit son tour. Cliquez sur **Copy** pour copier la réponse, sur **Insert into Draft** pour l’ajouter au brouillon en cours ou sur **Dismiss** pour fermer le panneau.
-
-Le Worker démarre une session auxiliaire distincte en lecture seule. La question et la réponse restent en dehors de l’historique de la discussion et de la file d’attente des messages. Chaque agent pris en charge s’exécute avec ses paramètres les plus stricts disponibles en lecture seule, en mode Plan, en mode Ask ou sans persistance, et le Worker refuse toute demande d’approbation émanant de la session auxiliaire. Les questions en parallèle fonctionnent avec tous les agents pris en charge — y compris Claude Code avec OAuth ou des clés API — à l’exception de Hermes. Hermes est exclu parce qu’il se connecte à une passerelle daemon partagée plutôt qu’à une session auxiliaire isolée.
-
-{{< screenshot src="side-question" alt="Panneau de question en parallèle au-dessus du composer, avec une réponse affichée au fur et à mesure et les boutons Copy, Insert into Draft et Dismiss." >}}
-
-Le propriétaire du Worker peut aussi exécuter `leapmux agent btw <agent> "<question>"`.
+Pour poser une question sans modifier la conversation, utilisez une [discussion parallèle](/docs/agents/side-chats/).
 
 ## Joindre des fichiers {#attach-files}
 

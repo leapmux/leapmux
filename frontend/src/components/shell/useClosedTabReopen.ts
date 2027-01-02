@@ -26,7 +26,7 @@ import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
-import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, browserTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
+import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, browserTabPayload, fileTabPayload, imageTabPayload, sideChatsTabPayload, usageTabPayload } from '~/lib/tabPayload'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { draftTabLabel } from '~/stores/draftTabs.store'
 import { canParentTab } from '~/stores/tab.types'
@@ -38,6 +38,17 @@ import { normalizedFilePath, patchCommittedArtifactGroupMetadata, patchCommitted
 import { isDefinitiveTabCreationError } from './useTabCreation'
 
 const UNDO_TOAST_MS = 5000
+
+/** The tabs that exist once in a workspace. */
+const WORKSPACE_TABS = {
+  artifacts: { type: TabType.ARTIFACTS, payload: artifactLibraryTabPayload },
+  usage: { type: TabType.USAGE, payload: usageTabPayload },
+  sideChats: { type: TabType.SIDE_CHATS, payload: sideChatsTabPayload },
+} as const
+
+function isWorkspaceTab<Item extends { kind: string }>(item: Item): item is Extract<Item, { kind: keyof typeof WORKSPACE_TABS }> {
+  return item.kind in WORKSPACE_TABS
+}
 
 export interface ClosedTabReopenLauncher {
   open: (
@@ -401,19 +412,9 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
       focusExistingTab(existing, select)
       return true
     }
-    if (item.kind === 'artifacts') {
-      const existing = opts.view.forWorkspace(workspaceId).find(
-        tab => tab.type === TabType.ARTIFACTS,
-      )
-      if (!existing)
-        return false
-      focusExistingTab(existing, select)
-      return true
-    }
-    if (item.kind === 'usage') {
-      const existing = opts.view.forWorkspace(workspaceId).find(
-        tab => tab.type === TabType.USAGE,
-      )
+    if (isWorkspaceTab(item)) {
+      const { type } = WORKSPACE_TABS[item.kind]
+      const existing = opts.view.forWorkspace(workspaceId).find(tab => tab.type === type)
       if (!existing)
         return false
       focusExistingTab(existing, select)
@@ -439,7 +440,7 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
       ...(resolvedTileId
         ? { tileId: resolvedTileId }
         : {}),
-      ...(item.kind !== 'artifacts' && item.kind !== 'usage' && parentTabId
+      ...(parentTabId
         ? { parentTabId }
         : {}),
       select,
@@ -626,20 +627,13 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
         })
         break
       }
-      case 'artifacts': {
+      case 'artifacts':
+      case 'usage':
+      case 'sideChats': {
         ok = await opts.creation.registerPayload({
           ...baseOrigin,
           request: {
-            payload: artifactLibraryTabPayload(item.workingDir),
-          },
-        })
-        break
-      }
-      case 'usage': {
-        ok = await opts.creation.registerPayload({
-          ...baseOrigin,
-          request: {
-            payload: usageTabPayload(item.workingDir),
+            payload: WORKSPACE_TABS[item.kind].payload(item.workingDir),
           },
         })
         break

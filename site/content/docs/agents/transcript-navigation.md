@@ -2,7 +2,7 @@
 title: "Find a Place in a Long Chat"
 description: "Find your prompts, the errors, and the first new message in a long agent chat with the header, the outline, the scroll rail, and keyboard shortcuts."
 type: docs
-weight: 6
+weight: 7
 ---
 
 This page shows how to find a place in a long chat: one of your prompts, an error, or the first message that is new to you. All of it works for the whole chat, also for old messages that the browser did not load yet.

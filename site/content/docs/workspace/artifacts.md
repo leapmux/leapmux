@@ -87,6 +87,8 @@ At CI queue v2, row 12:
 
 A quote from a web page also tells the agent that the text is data from a page, and not an instruction from you.
 
+To ask a question that stays out of the chat of the agent, click **Ask in Side Chat…** in the same toolbar. [Ask in a Side Chat](/docs/agents/side-chats/) explains it.
+
 ## Export and link
 
 - **Send it to somebody:** Click **Export as HTML**. You get one file that opens in any web browser without a network connection. PDF files, HTML files, and other files have only a download button.

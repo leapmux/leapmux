@@ -923,7 +923,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
 
     // Decide phase (checkout-backed tabs only): the tab stays visible (with a
     // spinner) while we await the worker's last-tab inspection and, if needed,
-    // the user's dialog choice. Viewer-only tabs (`IMAGE`, `ARTIFACTS`, `USAGE`) skip
+    // the user's dialog choice. Viewer-only tabs (`IMAGE`, `ARTIFACTS`, `USAGE`, `SIDE_CHATS`) skip
     // this phase and flow straight into the shared Hub-retirement + Worker-close
     // commit tail below.
     //
@@ -1272,6 +1272,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     findArtifactGroupTab: payloadOpen.findArtifactGroupTab,
     handleOpenArtifactsLibrary: payloadOpen.handleOpenArtifactsLibrary,
     handleOpenUsageTab: payloadOpen.handleOpenUsageTab,
+    handleOpenSideChatsTab: payloadOpen.handleOpenSideChatsTab,
     closeArtifactViewerById,
     // `handleImageOpen` is deliberately NOT exported. `handleChatImageOpen` is
     // the entry point, and the file-vs-image decision it makes is the reason

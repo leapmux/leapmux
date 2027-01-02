@@ -352,7 +352,7 @@ type Service struct {
 	// Native tool changes can require a replacement before queued input runs.
 	// The lifecycle mutex makes restart and cleanup admission atomic with shutdown.
 	lifecycleMu          sync.Mutex
-	sideQuestions        map[string]context.CancelCauseFunc
+	sideChats            sideChatRegistry
 	failoverProcessExits sync.Map // agent ID to unexpected exit sequence
 	// shutdownDone closes when the one cleanup owner returns. lifecycleMu
 	// protects publication, and every later shutdown caller joins this signal.
@@ -1543,6 +1543,9 @@ func (svc *Service) RestoreState() {
 	} else if endedCount > 0 {
 		slog.Info("marked background tasks interrupted on boot", "count", endedCount)
 	}
+	if err := failAbandonedSideChatTurns(ctx, svc.Queries, ""); err != nil {
+		slog.Warn("end the side chat turns of the previous process failed", "error", err)
+	}
 	svc.recordAutomaticAnswersAfterRestart(ctx)
 	// A deadline that passed while the Worker was off is due at once.
 	svc.armTabSnooze(0)
@@ -1701,9 +1704,7 @@ func (svc *Service) Shutdown() {
 	// join completion rather than inferring completion from the latch.
 	svc.shuttingDown.Store(true)
 	svc.checkoutRoots.cancel()
-	for _, cancelSideQuestion := range svc.sideQuestions {
-		cancelSideQuestion(context.Canceled)
-	}
+	svc.sideChats.cancelAll(errSideChatShutdown)
 	svc.lifecycleMu.Unlock()
 	svc.workerLifecycle.invalidate()
 	svc.gatewayRestart.shutdown()
@@ -2290,11 +2291,7 @@ func (svc *Service) SetRegisteredBy(userID userid.UserID) {
 func (svc *Service) publishOwner(next *workerOwner, changed bool) {
 	if changed {
 		svc.workerLifecycle.invalidate()
-		svc.lifecycleMu.Lock()
-		for _, cancelSideQuestion := range svc.sideQuestions {
-			cancelSideQuestion(context.Canceled)
-		}
-		svc.lifecycleMu.Unlock()
+		svc.sideChats.cancelAll(errSideChatOwnerChanged)
 	}
 	svc.scratchMu.Lock()
 	defer svc.scratchMu.Unlock()

@@ -2,8 +2,8 @@
 title: "Das Hermes-Gateway neu starten"
 description: "Den Hintergrunddienst neu starten, der Ihre Hermes-Tabs in LeapMux bedient: was ein Neustart stoppt, die Schritte in der App und was jedes Ergebnis bedeutet."
 type: docs
-weight: 8
-source_blob: 8e9442eddfccd8b07054671cafc1754e910d9081
+weight: 9
+source_blob: 052da26d8787bb48f47e811cb766f64cf6ef3c4e
 ---
 
 Diese Seite zeigt, wie Sie das Hermes-Gateway aus LeapMux heraus neu starten, zum Beispiel um eine geänderte Konfiguration oder eine neue Version von Hermes zu laden. LeapMux startet das Gateway nie von selbst neu.

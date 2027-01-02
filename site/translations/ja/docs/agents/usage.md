@@ -2,8 +2,8 @@
 title: "使用量と上限"
 description: "エージェントのサブスクリプションの残り、エージェントが使用したトークン数、API料金に基づくコストを、すべてのマシンについて1つのビューで確認する方法を説明します。"
 type: docs
-weight: 7
-source_blob: 6575dc92f3fd604f66ed8dc3b2ea122a49005fbc
+weight: 8
+source_blob: 0ebd1f9eaff96a76db5cebee570707664badf3ce
 ---
 
 **Usage**ビューでは、サブスクリプションの上限までの残りと、エージェントが使用したトークン数の2つがわかります。LeapMuxに接続しているすべてのマシンの、すべてのエージェントが対象です。

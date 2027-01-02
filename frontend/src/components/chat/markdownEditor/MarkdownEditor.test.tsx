@@ -9,6 +9,7 @@ import { MentionActivationProvider } from '~/components/chat/markdownMentionChip
 import { showWarnToast } from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { accountStorageKey, flushStorageWrites, localStorageLoad, localStorageStore, onAsyncKeyInvalidated, PREFIX_COMPOSER_SCHEDULE_DRAFT, PREFIX_EDITOR_DRAFT, setStorageAccountForTests } from '~/lib/browserStorage'
+import { loadCharacterDataset, loadEmojiDataset } from '~/lib/completion/unicodeLoader'
 import * as documentMarkdown from '~/lib/editor/documentMarkdown'
 import { clearDraft, invalidateDraftCache, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { deferred, flush } from '~/test-support/async'
@@ -131,6 +132,8 @@ afterEach(() => {
  */
 describe('MarkdownEditor send', () => {
   it.each(['chat', 'launcher'] as const)('inserts an emoji and a Unicode character at the selection and caret in the %s editor', async (surface) => {
+    // The picker loads its data at the first use. That can take longer than `findByRole` waits on a busy machine.
+    await Promise.all([loadEmojiDataset(), loadCharacterDataset()])
     let open!: (mode: PickerMode) => void
     const [disabled, setDisabled] = createSignal(false)
     const ready = deferred<void>()

@@ -3,7 +3,7 @@ title: "Dateien und Diffs"
 description: "Sehen Sie Änderungen eines Agents, vergleichen Sie Dateiversionen, senden Sie ihm Zeilen mit Kommentar und öffnen Sie Markdown, Bilder und HTML als Vorschau."
 type: docs
 weight: 8
-source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
+source_blob: f13d0de58103e759800523c9cee9936c7da5a5c7
 ---
 
 Der Abschnitt **Files** der rechten Seitenleiste zeigt den Ordner des aktiven Tabs auf dem Rechner, auf dem dieser Tab läuft. Verwenden Sie ihn, um zu sehen, was ein Agent geändert hat, um eine Datei zu lesen und um dem Agent Zeilen mit einem Kommentar zurückzusenden.
@@ -47,7 +47,7 @@ Wählen Sie **Branch**, wenn ein Agent seine Arbeit committet. Der Text über de
 
 - **Mark Viewed** (als angesehen markieren) über einem Diff markiert eine Datei, die Sie gelesen haben. Die Markierung gilt für den Inhalt, den die Datei jetzt hat. Nach der nächsten Änderung zeigt der Tab der Datei **Changed since last review**, und **Since Last Review** zeigt nur diese Änderung.
 - Sowohl **Branch** als auch **Changes** starten in **Tree View** und teilen sich den Umschalter zwischen **Tree View** und **Flat List**. In **Branch** sortiert **Sort By → Review Risk** Dateien für eine Prüfung: zuerst Datenbankschemas und API-Definitionen, dann Build- und Lock-Dateien, danach Quellcode, Tests und Dokumente.
-- Mit **Comment** in der Symbolleiste einer Auswahl schreiben Sie einen Kommentarentwurf in Markdown mit optionalen Dateianhängen für Diffs (auch über gelöschte und hinzugefügte Zeilen zusammen), Quelldateien, gerendertes Markdown, HTML-Vorschauen, Artefakte oder Chat-Nachrichten. Kommentare in Code und Diffs erscheinen inline unter den kommentierten Zeilen; Kommentare in gerendertem Text, Artefakten und Chat-Nachrichten erscheinen als Hervorhebung mit einer Markierung. Öffnen Sie **Drafts** in der Titelleiste oder unter einer Datei, um Ihre Entwürfe zu filtern, anzuspringen, zu bearbeiten oder an einen ausgewählten Agent zu senden.
+- Mit **Comment** in der Symbolleiste einer Auswahl schreiben Sie einen Kommentarentwurf in Markdown mit optionalen Dateianhängen für Diffs (auch über gelöschte und hinzugefügte Zeilen zusammen), Quelldateien, gerendertes Markdown, HTML-Vorschauen, Artefakte, Chat-Nachrichten oder Terminalausgaben. Kommentare in Code und Diffs erscheinen inline unter den kommentierten Zeilen; Kommentare in gerendertem Text, Artefakten und Chat-Nachrichten erscheinen als Hervorhebung mit einer Markierung. Ein Kommentar zu einer Terminalausgabe erscheint nur in **Drafts**. Öffnen Sie **Drafts** in der Titelleiste oder unter einer Datei, um Ihre Entwürfe zu filtern, anzuspringen, zu bearbeiten oder an einen ausgewählten Agent zu senden. Ein Kommentar zu Zeilen erscheint in jeder Ansicht, die die Version dieser Zeilen enthält. Ein Kommentar zu einer hinzugefügten Zeile in einem Diff mit der Datei auf dem Datenträger erscheint zum Beispiel auch in **Working**. Der Editor eines Kommentars, den Sie nicht gespeichert haben, folgt derselben Regel und behält seinen Text. Wenn die Zeilen eines Kommentars den Text, den Sie kommentiert haben, nicht mehr enthalten, zum Beispiel nach einer Änderung durch den Agent, bleibt der Kommentar an seiner Zeile und zeigt **Anchor moved** und den kommentierten Text. Solange die Datei geöffnet ist, zeigt **Drafts** dasselbe Badge. Wenn eine Ansicht einen Kommentar nicht zeigen kann, nennt die Leiste unter der Datei den Grund: **1 comment in another version**, **1 comment on a line not shown here** oder **1 comment past the shown part**. Ein nicht gespeicherter Kommentar erscheint dort als **1 unsaved comment**. Klicken Sie dort auf **Show**, um zum Kommentar zu gelangen.
 
 Ihre Markierungen als angesehen gehören zum Branch, während Ihre Kommentarentwürfe im gesamten Workspace tabübergreifend erhalten bleiben – auch für Ordner außerhalb von Git und Checkouts ohne Branch (detached HEAD). Sie sehen beides auf jedem Gerät, und `leapmux git review` verwendet dieselben Branch-Kommentare und Markierungen. Eine Änderung auf einem anderen Gerät oder auf der Befehlszeile erscheint sofort. Das Markieren einer Datei als angesehen setzt weiterhin einen ausgecheckten Branch voraus, sodass **Mark Viewed** bei einem detached HEAD deaktiviert ist.
 
@@ -62,6 +62,10 @@ Ihre Markierungen als angesehen gehören zum Branch, während Ihre Kommentarentw
 LeapMux wählt einen Agent, der auf Ihrem Bildschirm zu sehen ist und im selben Checkout arbeitet, also in derselben Kopie des Repositorys. Gibt es keinen solchen Agent, wählt es den Agent, den Sie zuletzt verwendet haben.
 
 **Paste into Chat** in derselben Symbolleiste fügt denselben Text ohne Zitatzeichen ein. **Copy** kopiert ihn in Ihre Zwischenablage.
+
+Um eine Frage zu den Zeilen zu stellen, ohne dem Agent eine Nachricht zu senden, klicken Sie auf **Ask in Side Chat…**. Der [Nebenchat](/docs/agents/side-chats/) öffnet sich unter den Zeilen.
+
+{{< screenshot src="side-chat-inline" alt="Ein Diff einer Go-Datei mit einem Nebenchat unter zwei hinzugefügten Zeilen. Er zeigt zwei Fragen mit ihren Antworten und das Feld für eine Folgefrage." >}}
 
 Um auf eine ganze Datei zu verweisen, öffnen Sie ihr Menü **`⋯`** und wählen Sie **Mention in Chat**. Dadurch wird der Pfad in Ihre Nachricht eingefügt, zum Beispiel `@src/app.ts`.
 

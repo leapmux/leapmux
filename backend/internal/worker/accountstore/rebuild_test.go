@@ -400,13 +400,13 @@ func TestRebuild_NeverLosesAChangeOfAMachineThatCannotOpenALaterOne(t *testing.T
 		laptop.restart()
 		laptop.mustPass()
 		// The two machines write at the same moment, and the desktop is first.
-		laptop.calls.Before = func(name string, _ proto.Message) error {
+		laptop.calls.SetBefore(func(name string, _ proto.Message) error {
 			if name == accountstoretest.Commit {
-				laptop.calls.Before = nil
+				laptop.calls.SetBefore(nil)
 				desktop.mustWrite(text(noteB, "saved"))
 			}
 			return nil
-		}
+		})
 		laptop.failsAt("commit-answer", 1)
 		_, err := laptop.writeNow("later", text(noteC, "later"))
 		require.ErrorIs(t, err, ErrUnknownResult)
@@ -478,16 +478,16 @@ func TestRebuild_StopsBetweenTwoAnswers(t *testing.T) {
 	}
 	c.mustWrite(text(noteA, "written on the old Hub"))
 	syncs := 0
-	a.calls.Before = func(name string, _ proto.Message) error {
+	a.calls.SetBefore(func(name string, _ proto.Message) error {
 		if name == accountstoretest.Sync {
 			if syncs++; syncs == 2 {
 				return errLost
 			}
 		}
 		return nil
-	}
+	})
 	require.ErrorIs(t, a.pass(context.Background()), errLost)
-	a.calls.Before = nil
+	a.calls.SetBefore(nil)
 	assert.True(t, a.st().needsCopy)
 	l.restoreHub(rightHub)
 	l.passAll()
@@ -646,11 +646,11 @@ func TestRebuild_WaitsWhileAMachineWithoutTrustedKeysCanHaveAChange(t *testing.T
 				each.restart()
 				each.mustPass()
 			}
-			laptop.calls.Before = func(name string, _ proto.Message) error {
+			laptop.calls.SetBefore(func(name string, _ proto.Message) error {
 				if name != accountstoretest.Commit {
 					return nil
 				}
-				laptop.calls.Before = nil
+				laptop.calls.SetBefore(nil)
 				if readsBackFirst {
 					desktop.mustWrite(text(noteB, "saved"))
 					return nil
@@ -659,7 +659,7 @@ func TestRebuild_WaitsWhileAMachineWithoutTrustedKeysCanHaveAChange(t *testing.T
 				_, err := desktop.writeNow("of-the-desktop", text(noteB, "saved"))
 				require.ErrorIs(t, err, ErrUnknownResult)
 				return nil
-			}
+			})
 			laptop.failsAt("commit-answer", 1)
 			_, err := laptop.writeNow("of-the-laptop", text(noteC, "later"))
 			require.ErrorIs(t, err, ErrUnknownResult)

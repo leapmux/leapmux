@@ -3,9 +3,9 @@ import type { BrowserAgentDirectory } from './BrowserBindMenu'
 import type { BrowserPickPopoverProps, PickSend } from './BrowserPickPopover'
 import type { AgentTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   AgentCommandAvailability,
   AgentCommandKind,
@@ -14,6 +14,7 @@ import {
   AgentCommandSource,
   AgentProvider,
   ListAgentCommandsResponseSchema,
+  SideChatSourceKind,
 } from '~/generated/proto/leapmux/v1/agent_pb'
 import { BrowserPickSchema, BrowserSourceLocationSchema } from '~/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -21,8 +22,10 @@ import { FindFilesResponseSchema, FoundFileEntrySchema } from '~/generated/proto
 import { setCompletionMentionsProviderForTests, setFindFilesRpcForTests } from '~/lib/completion/sources/mentionSource'
 import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
+import { SideChatsContext } from '~/stores/sideChats.store'
 import { deferred, flush } from '~/test-support/async'
 import { renderWithPreferences } from '~/test-support/preferencesProvider'
+import { sideChatsFixture } from '~/test-support/sideChats'
 import { BrowserPickPopover, pickElementLine, pickPopoverPlace, pickSourceLine } from './BrowserPickPopover'
 
 function agent(id: string, title: string): AgentTab {
@@ -103,6 +106,7 @@ afterEach(() => {
 function renderPopover(overrides: Partial<BrowserPickPopoverProps> = {}) {
   const props: BrowserPickPopoverProps = {
     pick: pick(),
+    workerId: 'worker',
     anchor: () => ({ x: 10, y: 20, width: 96, height: 32 }),
     boundAgentId: 'a1',
     directory: directory(),
@@ -115,6 +119,72 @@ function renderPopover(overrides: Partial<BrowserPickPopoverProps> = {}) {
   const result = renderWithPreferences(() => <BrowserPickPopover {...props} />)
   return { props, result }
 }
+
+describe('the Ask in Side Chat action', () => {
+  function renderInShell(overrides: Partial<BrowserPickPopoverProps> = {}) {
+    const f = sideChatsFixture()
+    onTestFinished(f.dispose)
+    onTestFinished(cleanup)
+    const onDismiss = vi.fn()
+    renderWithPreferences(() => (
+      <SideChatsContext.Provider value={f.store}>
+        <BrowserPickPopover
+          workerId="worker"
+          pick={pick({ url: 'https://user:secret@app.example/settings?token=abc#frag' })}
+          anchor={() => null}
+          boundAgentId="a1"
+          directory={directory()}
+          suggestions={[]}
+          onBindMenuOpen={vi.fn()}
+          onSend={vi.fn(async () => {})}
+          onDismiss={onDismiss}
+          {...overrides}
+        />
+      </SideChatsContext.Provider>
+    ))
+    return { f, onDismiss }
+  }
+
+  it('asks about the element without the secrets of its address, takes the note along, and closes', () => {
+    const { f, onDismiss } = renderInShell()
+    fireEvent.input(screen.getByTestId('browser-pick-note'), { target: { value: 'Why is it disabled?' } })
+    fireEvent.click(screen.getByTestId('browser-pick-side-chat'))
+    const [card] = f.store.floating()
+    expect(f.store.get(card!.id)).toMatchObject({
+      question: 'Why is it disabled?',
+      source: {
+        workerId: 'worker',
+        excerpt: '```leapmux-browser-pick\n```',
+        subject: { case: 'unanchored', value: { kind: SideChatSourceKind.BROWSER_ELEMENT, label: 'button "Save changes" on app.example/settings' } },
+      },
+    })
+    expect(f.ask).not.toHaveBeenCalled()
+    expect(onDismiss).toHaveBeenCalledOnce()
+  })
+
+  it('leaves the picked element visible, and not the popover that closes', () => {
+    const { f } = renderInShell({ anchor: () => ({ x: 30, y: 40, width: 50, height: 20 }) })
+    const area = screen.getByTestId('browser-pick-side-chat').closest('body > div') as HTMLElement
+    vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 100, 800, 600))
+    fireEvent.click(screen.getByTestId('browser-pick-side-chat'))
+    expect(f.store.floating()[0]?.card?.placement).toMatchObject({ anchor: { selection: { left: 230, top: 140, width: 50, height: 20 } } })
+  })
+
+  it('is absent without a store, and disabled without an agent', () => {
+    renderPopover()
+    expect(screen.queryByTestId('browser-pick-side-chat')).not.toBeInTheDocument()
+    cleanup()
+    const f = sideChatsFixture()
+    onTestFinished(f.dispose)
+    f.resolve.mockReturnValue(undefined)
+    renderWithPreferences(() => (
+      <SideChatsContext.Provider value={f.store}>
+        <BrowserPickPopover workerId="worker" pick={pick()} anchor={() => null} boundAgentId="" directory={directory()} suggestions={[]} onBindMenuOpen={vi.fn()} onSend={vi.fn(async () => {})} onDismiss={vi.fn()} />
+      </SideChatsContext.Provider>
+    ))
+    expect(screen.getByTestId('browser-pick-side-chat')).toBeDisabled()
+  })
+})
 
 describe('pickElementLine', () => {
   it('states the role and the quoted name', () => {
@@ -266,6 +336,7 @@ describe('BrowserPickPopover', () => {
     const [current, setCurrent] = createSignal(pick())
     renderWithPreferences(() => (
       <BrowserPickPopover
+        workerId="worker"
         pick={current()}
         anchor={() => null}
         boundAgentId="a1"
@@ -460,6 +531,7 @@ describe('BrowserPickPopover', () => {
     const [bound, setBound] = createSignal('a1')
     renderWithPreferences(() => (
       <BrowserPickPopover
+        workerId="worker"
         pick={pick()}
         anchor={() => null}
         boundAgentId={bound()}
@@ -633,6 +705,7 @@ describe('BrowserPickPopover', () => {
     const [agents, setAgents] = createSignal([FIX_AUTH, API])
     renderWithPreferences(() => (
       <BrowserPickPopover
+        workerId="worker"
         pick={pick()}
         anchor={() => null}
         boundAgentId="a1"

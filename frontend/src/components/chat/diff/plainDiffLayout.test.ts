@@ -3,6 +3,7 @@ import type { StructuredPatchHunk } from './diffTypes'
 import type { StructuredHunksToFileDiffParams } from './pierreDiffMetadata'
 import type {
   PlainDiffLayout,
+  PlainDiffLayoutOptions,
   PlainDiffLineKind,
   PlainDiffSeparatorItem,
   PlainDiffSlot,
@@ -129,6 +130,7 @@ function expandPierreColumn(
 async function projectViaPierreDiffLayout(
   meta: ReturnType<typeof structuredHunksToFileDiffMetadata>,
   view: 'unified' | 'split',
+  expandedHunks: Map<number, { fromStart: number, fromEnd: number }> = new Map(),
 ): Promise<PlainDiffLayout> {
   const model = DiffModel.fromDiff(meta)
   let rows: RowSource
@@ -208,7 +210,7 @@ async function projectViaPierreDiffLayout(
     model,
     rows,
     renderRange: DEFAULT_RENDER_RANGE,
-    expandedHunks: new Map(),
+    expandedHunks,
     deletionAnnotations: {},
     additionAnnotations: {},
     annotationSlotName: () => '',
@@ -1315,6 +1317,41 @@ describe('buildPlainDiffLayout', () => {
         expect(buildPlainDiffLayout(meta, view), `${fixture.name} (${view})`).toEqual(expected)
         if (fixture.mutateMeta === undefined)
           expect(buildPlainDiffLayoutFromHunks(fixture.params, view), `${fixture.name} fromHunks (${view})`).toEqual(expected)
+      }
+    }
+  })
+
+  it('opens the gaps that hold a revealed line, with the rows and the separators of Pierre', async () => {
+    const params: StructuredHunksToFileDiffParams = {
+      hunks: [
+        { oldStart: 100, oldLines: 1, newStart: 100, newLines: 2, lines: ['-line 100', '+LINE 100', '+added'] },
+        { oldStart: 200, oldLines: 1, newStart: 201, newLines: 1, lines: ['-line 200', '+LINE 200'] },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\n'),
+    }
+    const meta = structuredHunksToFileDiffMetadata(params)
+    const cases: [string, PlainDiffLayoutOptions['revealLines'], [number, { fromStart: number, fromEnd: number }][]][] = [
+      ['no line', [], []],
+      ['lines outside the gaps', [{ side: 'deletions', lineNumber: 0 }, { side: 'deletions', lineNumber: 100 }, { side: 'additions', lineNumber: 302 }], []],
+      // Line 20 is 20 lines from the start, and 10 more lines show after it.
+      ['a line near the start', [{ side: 'additions', lineNumber: 20 }], [[0, { fromStart: 30, fromEnd: 0 }]]],
+      ['a line near the end', [{ side: 'deletions', lineNumber: 90 }], [[0, { fromStart: 0, fromEnd: 20 }]]],
+      ['a line that an earlier one shows', [{ side: 'additions', lineNumber: 20 }, { side: 'additions', lineNumber: 25 }], [[0, { fromStart: 30, fromEnd: 0 }]]],
+      // Line 50 is in the middle, so the gap opens from its start.
+      ['a line in the middle', [{ side: 'additions', lineNumber: 50 }], [[0, { fromStart: 60, fromEnd: 0 }]]],
+      ['a whole gap', [{ side: 'additions', lineNumber: 50 }, { side: 'additions', lineNumber: 75 }, { side: 'additions', lineNumber: 90 }], [[0, { fromStart: 99, fromEnd: 0 }]]],
+      // An old line and a new line have the same number here, and are different lines.
+      ['both versions after an added line', [{ side: 'deletions', lineNumber: 101 }, { side: 'additions', lineNumber: 200 }], [[1, { fromStart: 11, fromEnd: 11 }]]],
+      ['the gap at the end of the file', [{ side: 'deletions', lineNumber: 280 }], [[2, { fromStart: 90, fromEnd: 0 }]]],
+      ['the last line', [{ side: 'additions', lineNumber: 301 }], [[2, { fromStart: 100, fromEnd: 0 }]]],
+    ]
+    for (const [name, revealLines, expanded] of cases) {
+      for (const view of ['unified', 'split'] as const) {
+        const expected = await projectViaPierreDiffLayout(meta, view, new Map(expanded))
+        expect(buildPlainDiffLayout(meta, view, { revealLines }), `${name} (${view})`).toEqual(expected)
+        expect(buildPlainDiffLayoutFromHunks(params, view, { revealLines }), `${name} fromHunks (${view})`).toEqual(expected)
       }
     }
   })

@@ -138,7 +138,7 @@ export type ClosedTabItem
     tileId?: string | undefined
   }
   | {
-    kind: 'usage'
+    kind: 'usage' | 'sideChats'
     originalTabId: string
     label: string
     workerId: string
@@ -444,6 +444,20 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
         return undefined
       return {
         kind: 'usage',
+        originalTabId: tab.id,
+        label,
+        workerId: tab.workerId,
+        workingDir: tab.workingDir ?? '',
+        ...(tileId
+          ? { tileId }
+          : {}),
+      }
+    }
+    case TabType.SIDE_CHATS: {
+      if (!tab.workerId)
+        return undefined
+      return {
+        kind: 'sideChats',
         originalTabId: tab.id,
         label,
         workerId: tab.workerId,

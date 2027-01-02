@@ -3,7 +3,7 @@ title: "Ouvrir un onglet"
 description: "Ouvrez un agent, un terminal ou une page web dans un nouvel onglet : lanceur, choix du dossier, onglets enfants et brouillons."
 type: docs
 weight: 2
-source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
+source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
 ---
 
 Un nouvel agent, un nouveau terminal ou une nouvelle page web démarre dans son propre onglet. Cette page explique comment en ouvrir un, dans quel dossier il démarre et comment placer un onglet auxiliaire sous son parent.
@@ -20,7 +20,7 @@ Dans l’ordre manuel, un nouvel onglet suit l’onglet depuis lequel vous l’a
 
 Une tuile étroite et un téléphone n’ont qu’un bouton **+** à la place des trois boutons. Cliquez dessus, puis choisissez **Agent**, **Terminal** ou **Browser** dans le lanceur.
 
-{{< screenshot src="tab-bar-more-menu" alt="Tuile étroite avec un seul bouton + et un menu ouvert qui répertorie des agents, des terminaux avec trois shells, Browser, Reopen Closed Tab et deux options Advanced" caption="Une tuile étroite avec le bouton + et le menu de la flèche ouvert." >}}
+{{< screenshot src="tab-bar-more-menu" alt="Tuile étroite avec un seul bouton + et un menu ouvert qui répertorie des agents, des terminaux avec trois shells, Browser, Side Chats, Reopen Closed Tab et deux options Advanced" caption="Une tuile étroite avec le bouton + et le menu de la flèche ouvert." >}}
 
 La flèche à côté des boutons ouvre un menu. Choisissez-y un agent ou un shell pour le démarrer immédiatement, dans le dossier de l’onglet actuel.
 

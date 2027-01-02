@@ -37,6 +37,7 @@ func TestTabTypeName_AllValues(t *testing.T) {
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP: "artifact-group",
 		leapmuxv1.TabType_TAB_TYPE_BROWSER:        "browser",
 		leapmuxv1.TabType_TAB_TYPE_USAGE:          "usage",
+		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:     "side-chats",
 		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:    "",
 	}
 	for in, want := range cases {

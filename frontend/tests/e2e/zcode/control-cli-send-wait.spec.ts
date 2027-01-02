@@ -46,6 +46,7 @@ zcodeTest('returns the reply after the native turn consumes a queued steer', asy
     'send',
     agentId,
     modelScript.prompt(steerPrompt),
+    '--queue',
     '--request-id',
     'zcode-cli-steer',
   ]

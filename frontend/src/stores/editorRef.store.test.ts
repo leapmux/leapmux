@@ -1,7 +1,7 @@
 import type { EditorRef } from './editorRef.store'
 import { createMemo, createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { computeSeparator, getEditorRef, insertIntoAgentEditor, openAgentSideQuestion, prependToAgentEditor, registerEditorRef, unregisterEditorRef } from './editorRef.store'
+import { computeSeparator, getEditorRef, insertIntoAgentEditor, prependToAgentEditor, registerEditorRef, unregisterEditorRef } from './editorRef.store'
 
 /** An EditorRef with the parts a test does not care about filled in. */
 function makeRef(over: Partial<EditorRef> = {}): EditorRef {
@@ -339,7 +339,7 @@ describe('writable is re-read on every write', () => {
   })
 })
 
-describe('inline caret insert, prepend, composerMode, and side-question helpers', () => {
+describe('inline caret insert, prepend, and composerMode helpers', () => {
   it('calls ref.insert on mounted inline insert and ref.prepend on mounted prepend', () => {
     const insert = vi.fn()
     const prepend = vi.fn()
@@ -401,21 +401,6 @@ describe('inline caret insert, prepend, composerMode, and side-question helpers'
     const release = registerEditorRef('ag-unmounted', ref)
     try {
       expect(draft).toBe('/review check auth.ts')
-    }
-    finally {
-      release()
-    }
-  })
-
-  it('opens side-question immediately when mounted and flushes queued side-question on mount', () => {
-    const openSideQuestion = vi.fn()
-    expect(openAgentSideQuestion('ag-sq', 'why?')).toBe(true)
-    const release = registerEditorRef('ag-sq', writableRef({ openSideQuestion }))
-    try {
-      expect(openSideQuestion).toHaveBeenCalledExactlyOnceWith('why?')
-      expect(openAgentSideQuestion('ag-sq', 'second')).toBe(true)
-      expect(openSideQuestion).toHaveBeenCalledTimes(2)
-      expect(openSideQuestion).toHaveBeenLastCalledWith('second')
     }
     finally {
       release()

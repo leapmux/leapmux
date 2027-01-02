@@ -51,14 +51,20 @@ func collectGroupInput(inv *cli.Invocation, paths []string) (*groupInput, error)
 		return nil, cli.Usagef("specify either paths or --manifest, not both")
 	case inv.Changed("manifest") && inv.Changed("exclude"):
 		return nil, cli.Usagef("--exclude applies to paths, not to --manifest")
+	case inv.Changed("manifest") && inv.Changed("artifact"):
+		return nil, cli.Usagef("specify either --artifact or --manifest, which has \"existingArtifactId\" for the same purpose")
 	case inv.Changed("manifest"):
 		if err := input.readManifest(inv.Stdin, stringFlag(inv, "manifest")); err != nil {
 			return nil, err
 		}
-	case len(paths) == 0:
-		return nil, cli.Usagef("specify the paths to publish or --manifest")
+	case len(paths) == 0 && !inv.Changed("artifact"):
+		return nil, cli.Usagef("specify the paths to publish, --manifest, or --artifact")
 	default:
 		if err := input.readPaths(paths, excludes); err != nil {
+			return nil, err
+		}
+		existing, _ := inv.Command.Flags().GetStringArray("artifact")
+		if err := input.addExistingArtifacts(existing); err != nil {
 			return nil, err
 		}
 	}
@@ -104,6 +110,22 @@ func (g *groupInput) readPaths(paths, excludes []string) error {
 	return nil
 }
 
+// addExistingArtifacts adds the artifacts of --artifact. An artifact without a path gets one from
+// the Worker, which knows its file name and the names that the group already holds.
+func (g *groupInput) addExistingArtifacts(values []string) error {
+	for _, value := range values {
+		id, groupPath, hasPath := strings.Cut(value, "=")
+		id = strings.TrimSpace(id)
+		if id == "" || (hasPath && groupPath == "") {
+			return cli.Usagef("--artifact %q needs an artifact ID, or <id>=<path in the group>", value)
+		}
+		if err := g.addItem(&leapmuxv1.ArtifactGroupItemInput{RelativePath: groupPath, ExistingArtifactId: id}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // addFile reads one file into an item. It leaves the kind to the Worker, which also
 // checks that the content fits the extension.
 func (g *groupInput) addFile(groupPath, file string) error {
@@ -123,8 +145,10 @@ func absolutePath(file string) string {
 }
 
 func (g *groupInput) addItem(item *leapmuxv1.ArtifactGroupItemInput) error {
-	if err := artifact.ValidateGroupPath(item.GetRelativePath()); err != nil {
-		return cli.Usagef("%v", err)
+	if item.GetRelativePath() != "" || item.GetExistingArtifactId() == "" {
+		if err := artifact.ValidateGroupPath(item.GetRelativePath()); err != nil {
+			return cli.Usagef("%v", err)
+		}
 	}
 	g.items = append(g.items, item)
 	if len(g.items) > contracts.MaxArtifactGroupItems {

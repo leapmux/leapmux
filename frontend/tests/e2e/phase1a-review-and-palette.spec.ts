@@ -16,23 +16,14 @@ import { bashToolCall, editToolCall, readToolCall, writeToolCall } from './helpe
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { focusActiveTerminal } from './helpers/terminal'
+import { selectLines, selectText } from './helpers/textSelection'
 import { assistantBubbles, chatScrollContainer, chatScrollTop, clickBranchMenuItem, clickContextMenuItem, clickWorkspaceMenuItem, composerEditor, focusComposer, loginViaToken, messageBubbles, openAppAs, openSettingsAt, openWorkspace, openWorkspaceRowMenu, pickMenuOption, platformModifier, reopenWorkspace, selectedTabRow, sendMessage, sidebarSectionHeader, tabById, treeRow, visibleOnly, waitForAgentIdle, waitForControlBanner, workspaceMenuItem, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo, git } from './helpers/worktree'
 
 /** Select lines of the file on screen by a drag down the line numbers, and write a review comment on them. */
 async function commentOnLines(page: Page, from: number, to: number, text: string, files?: Array<{ name: string, mimeType: string, buffer: Buffer }>): Promise<void> {
-  const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
-  const box = async (line: number) => {
-    const number = viewer.locator(`[data-column-number="${line}"]`).filter({ visible: true }).first()
-    await expect(number).toBeVisible()
-    return (await number.boundingBox())!
-  }
-  const [start, end] = [await box(from), await box(to)]
-  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 10 })
-  await page.mouse.up()
+  await selectLines(page, from, to)
   await page.getByTestId('comment-selection-button').click()
   const form = page.locator('[data-testid="inline-comment-composer"]:visible [data-testid="draft-comment-editor-form"]')
   await expect(form).toBeVisible()
@@ -92,6 +83,74 @@ test('reviews the commits of an agent against a base branch, and sends two comme
   const drafts = page.locator('[data-testid="inline-comment-card"]:visible')
   await expect(drafts).toHaveCount(2)
   await expect(page.locator('[data-testid="review-open-drafts"]:visible')).toContainText('Drafts (2)')
+  // The working file is the right side of the diff, so the comments stand below the same line there.
+  const modes = page.locator('[data-testid="diff-mode-toolbar"]:visible')
+  const expectBelowLine = (line: number) => expect.poll(async () => {
+    const number = await page.locator(`[data-testid="file-viewer-content"]:visible [data-column-number="${line}"]`).filter({ visible: true }).last().boundingBox()
+    const first = await drafts.first().boundingBox()
+    const gap = number && first ? first.y - (number.y + number.height) : Number.NaN
+    return gap >= 0 && gap < number!.height
+  }, `the comments stand below line ${line}`).toBe(true)
+  await expectBelowLine(2)
+  await modes.getByRole('button', { name: 'Working', exact: true }).click()
+  await expect(drafts).toHaveCount(2)
+  await expectBelowLine(2)
+  await expect(page.locator('[data-testid="review-hidden-comments"]:visible')).toHaveCount(0)
+
+  // Somebody adds a line above the commented ones. Each card stays at its line, and says that the text is not there.
+  const login = join(repo, 'src/login.ts')
+  const commented = readFileSync(login, 'utf8')
+  const movedBadges = drafts.getByTestId('anchor-moved')
+  await expect(movedBadges).toHaveCount(0)
+  writeFileSync(login, `// The state of a login.\n${commented}`)
+  await expect(movedBadges).toHaveText(['Anchor moved', 'Anchor moved'])
+  await expect(drafts.getByTestId('comment-quote')).toContainText(['export const state = 1', 'export const verifier = 2'])
+  await expectBelowLine(2)
+  await movedBadges.first().hover()
+  await expect(page.getByRole('tooltip')).toHaveText('These lines no longer hold the text that you selected.')
+  await page.getByTestId('titlebar-drafts-pill').click()
+  const draftsDrawer = page.getByTestId('draft-comments-drawer')
+  await expect(draftsDrawer.getByTestId('draft-drawer-anchor-moved')).toHaveCount(2)
+  await draftsDrawer.getByTestId('draft-drawer-close').click()
+  await expect(draftsDrawer).toHaveCount(0)
+  await modes.getByTestId('diff-mode-unified').click()
+  await expect(movedBadges).toHaveCount(2)
+  await modes.getByRole('button', { name: 'Working', exact: true }).click()
+  writeFileSync(login, commented)
+  await expect(movedBadges).toHaveCount(0)
+  await expect(drafts.getByTestId('comment-quote')).toHaveCount(0)
+  await expect(drafts).toHaveCount(2)
+
+  // The editor of a new comment shows in the same views as the comment will, and keeps its text.
+  await selectLines(page, 1, 1)
+  await page.getByTestId('comment-selection-button').click()
+  const newComment = page.locator('[data-testid="inline-comment-composer"]:visible')
+  const newText = newComment.locator('[contenteditable="true"]')
+  await newText.locator(':scope > :first-child').click()
+  await newText.fill('Not saved yet.')
+  await modes.getByTestId('diff-mode-unified').click()
+  await expect(newText).toHaveText('Not saved yet.')
+  await modes.getByRole('button', { name: 'HEAD', exact: true }).click()
+  await expect(newComment).toHaveCount(0)
+  const hiddenEditor = page.locator('[data-testid="review-hidden-unsaved-comments"]:visible')
+  await expect(hiddenEditor).toContainText('1 unsaved comment in another version')
+  await hiddenEditor.getByRole('button', { name: 'Show Unsaved Comment' }).click()
+  await expect(newText).toHaveText('Not saved yet.')
+  await expect(newComment).toBeInViewport()
+  await expect(hiddenEditor).toHaveCount(0)
+  await newComment.getByTestId('draft-comment-cancel').click()
+  await newComment.getByTestId('draft-comment-discard').click()
+  await expect(newComment).toHaveCount(0)
+
+  // HEAD is another version, where the same number can mean another line.
+  await modes.getByRole('button', { name: 'HEAD', exact: true }).click()
+  await expect(drafts).toHaveCount(0)
+  const hidden = page.locator('[data-testid="review-hidden-comments"]:visible')
+  await expect(hidden).toContainText('2 comments in another version')
+  await hidden.getByRole('button', { name: 'Show Comment' }).click()
+  await expect(drafts).toHaveCount(2)
+  await expect(hidden).toHaveCount(0)
+  await expectBelowLine(2)
   await modelScript.queue({ text: 'I answer both comments.' })
   await page.getByRole('button', { name: 'Send 2 Comments' }).click()
   await modelScript.waitForSteps()
@@ -156,8 +215,11 @@ test('shows the review of another device and of the command line at once, and de
     await commentOnLines(other, 1, 2, question)
     await expect(drafts(page)).toHaveText([/Why do we need both values/])
     await review('comment', 'create', 'src/login.ts:2', 'Name this constant.')
-    for (const client of [page, other])
+    for (const client of [page, other]) {
       await expect(drafts(client)).toHaveCount(2)
+      // The command line and the other device quote the lines that this device shows.
+      await expect(drafts(client).getByTestId('anchor-moved')).toHaveCount(0)
+    }
 
     // Both users click at the same moment. The agent gets one message.
     await modelScript.queue({ text: 'I answer both comments.' })
@@ -190,7 +252,8 @@ test('keeps the first line of a reviewed file below the toolbar, in a narrow til
   /** The space between the bar and the code. A negative one means that the bar covers the code. */
   const gap = async () => {
     const [above, line] = await Promise.all([bar.boundingBox(), firstLine.boundingBox()])
-    return Math.round(line!.y - above!.y - above!.height)
+    // The highlighted view replaces the plain rows, and between the two there is no line. The poll then reads again.
+    return above && line ? Math.round(line.y - above.y - above.height) : Number.NaN
   }
   const height = async () => Math.round((await bar.boundingBox())!.height)
   await expect.poll(gap).toBeGreaterThanOrEqual(0)
@@ -1029,28 +1092,7 @@ test('draws the same border on each side of an alert, a toast, and the active ta
 
 /** Select `text` inside `container` and save a draft comment through the floating comment popover. */
 async function selectTextAndComment(page: Page, container: Locator, text: string, body: string): Promise<void> {
-  await expect(container).toBeVisible()
-  await settleFrames(page)
-  const box = (await container.boundingBox())!
-  await page.mouse.up()
-  await container.evaluate((el, target) => {
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    let node = walker.nextNode()
-    while (node) {
-      const idx = (node.textContent ?? '').indexOf(target)
-      if (idx >= 0) {
-        const range = document.createRange()
-        range.setStart(node, idx)
-        range.setEnd(node, idx + target.length)
-        const sel = window.getSelection()!
-        sel.removeAllRanges()
-        sel.addRange(range)
-        break
-      }
-      node = walker.nextNode()
-    }
-  }, text)
-  await container.dispatchEvent('mouseup', { clientX: box.x + Math.min(20, box.width / 2), clientY: box.y + box.height / 2 })
+  await selectText(page, container, text)
   await page.getByTestId('comment-selection-button').click()
   const form = page.locator('[data-testid="floating-comment-popover"] [data-testid="draft-comment-editor-form"]')
   await expect(form).toBeVisible()
@@ -1172,6 +1214,18 @@ test('manages universal draft comments with attachments across diff, artifact, a
   const editEditor = editForm.locator('[contenteditable="true"]')
   await editEditor.locator(':scope > :first-child').click()
   await editEditor.fill('Document the backoff ceiling and jitter.')
+  // The unsaved edit belongs to the comment, so it stays when the drawer closes and when the layout changes.
+  await drawer.getByTestId('draft-drawer-close').click()
+  await expect(drawer).toHaveCount(0)
+  const desktopSize = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByTestId('mobile-drafts-trigger-pill').click()
+  await expect(editEditor).toHaveText('Document the backoff ceiling and jitter.')
+  await drawer.getByTestId('draft-drawer-close').click()
+  await expect(drawer).toHaveCount(0)
+  await page.setViewportSize(desktopSize)
+  await titlebarPill.click()
+  await expect(editEditor).toHaveText('Document the backoff ceiling and jitter.')
   await editForm.getByTestId('draft-comment-submit').click()
   await expect(drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Document the backoff ceiling and jitter.' })).toHaveCount(1)
   await expect(drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Document the backoff ceiling.' })).toHaveCount(0)

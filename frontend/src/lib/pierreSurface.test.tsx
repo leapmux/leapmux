@@ -1,7 +1,8 @@
-import type { PierreDiffMetadata, PierreFileContents } from './pierreSurface'
-import { DIFFS_TAG_NAME } from '@pierre/diffs'
-import { createRoot, createSignal } from 'solid-js'
+import type { PierreDiffLine, PierreDiffMetadata, PierreFileContents } from './pierreSurface'
+import { DIFFS_TAG_NAME, FileDiff } from '@pierre/diffs'
+import { createEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { structuredHunksToFileDiffMetadata } from '~/components/chat/diff/pierreDiffMetadata'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
 import {
   holdWorkerReplies,
@@ -314,6 +315,86 @@ describe('pierreSurface', () => {
     expect(cleanUpSpy).toHaveBeenCalledOnce()
     expect(onPostRender).toHaveBeenCalledTimes(callsBeforeDispose)
     expect(onPostRender.mock.calls.some(([, , phase]) => phase === 'unmount')).toBe(false)
+  })
+
+  it('reports a paint only after each line that must show is drawn', async () => {
+    const host = createHost()
+    const lines = Array.from({ length: 60 }, (_, index) => `const l${index + 1} = ${index + 1}\n`)
+    const diff = structuredHunksToFileDiffMetadata({
+      hunks: [{ oldStart: 60, oldLines: 1, newStart: 60, newLines: 1, lines: ['-const l60 = 60', '+const l60 = 0'] }],
+      truncated: false,
+      filePath: 'example.ts',
+      originalFile: lines.join(''),
+      resolvedLang: 'typescript',
+    })
+    const isDrawn = (line: number) => queryComposed(host, `[data-column-number="${line}"]`) !== null
+    let revealLines: PierreDiffLine[] = []
+    const [paints, setPaints] = createSignal(0)
+    const drawnAtPaint: boolean[] = []
+    let handle!: ReturnType<typeof createPierreDiffSurface>
+    const dispose = createRoot((d) => {
+      handle = createPierreDiffSurface({
+        container: () => host,
+        fileDiff: () => diff,
+        options: () => ({ disableFileHeader: true, diffStyle: 'unified', hunkSeparators: 'line-info', expansionLineCount: 10 }),
+        revealLines: () => revealLines,
+        onPostRender: () => setPaints(count => count + 1),
+      })
+      createEffect(() => {
+        if (paints() > 0)
+          drawnAtPaint.push(isDrawn(5))
+      })
+      return d
+    })
+    await settleWorkerReplies()
+    expect(isDrawn(5)).toBe(false)
+
+    // Pierre renders outside an effect also, such as after a change of the theme.
+    drawnAtPaint.length = 0
+    revealLines = [{ side: 'additions', lineNumber: 5 }]
+    handle.instance()!.onThemeChange()
+    expect(isDrawn(5)).toBe(true)
+    expect(isDrawn(40)).toBe(false)
+    expect(drawnAtPaint).toEqual([true])
+    dispose()
+  })
+
+  it('opens all collapsed gaps with one more render', () => {
+    const host = createHost()
+    const lines = Array.from({ length: 400 }, (_, index) => `const l${index + 1} = ${index + 1}`)
+    const changed = [100, 200, 300]
+    const diff = structuredHunksToFileDiffMetadata({
+      hunks: changed.map(line => ({ oldStart: line, oldLines: 1, newStart: line, newLines: 1, lines: [`-${lines[line - 1]}`, `+const l${line} = 0`] })),
+      truncated: false,
+      filePath: 'example.ts',
+      originalFile: `${lines.join('\n')}\n`,
+      resolvedLang: 'typescript',
+    })
+    const shown = [50, 150, 250, 350]
+    const renders = vi.spyOn(FileDiff.prototype, 'render')
+    const [revealLines, setRevealLines] = createSignal<PierreDiffLine[]>(shown.slice(0, 3).map(lineNumber => ({ side: 'additions', lineNumber })))
+    const isDrawn = (line: number) => queryComposed(host, `[data-column-number="${line}"]`) !== null
+    const dispose = createRoot((d) => {
+      createPierreDiffSurface({
+        container: () => host,
+        fileDiff: () => diff,
+        options: () => ({ disableFileHeader: true, diffStyle: 'unified', hunkSeparators: 'line-info', expansionLineCount: 10 }),
+        revealLines,
+      })
+      return d
+    })
+    expect(shown.map(isDrawn)).toEqual([true, true, true, false])
+    expect(renders).toHaveBeenCalledTimes(2)
+
+    // Lines that show already need no render, and a new one needs one.
+    renders.mockClear()
+    setRevealLines(lines => [...lines])
+    expect(renders).not.toHaveBeenCalled()
+    setRevealLines(lines => [...lines, { side: 'deletions', lineNumber: 350 }])
+    expect(renders).toHaveBeenCalledOnce()
+    expect(isDrawn(350)).toBe(true)
+    renders.mockRestore()
+    dispose()
   })
 
   it('ignores onPostRender unmount callbacks during container swaps and callbacks after disposal', async () => {

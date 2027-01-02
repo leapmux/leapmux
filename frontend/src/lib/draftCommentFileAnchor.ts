@@ -1,6 +1,9 @@
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import { basename, cleanPath, detectFlavor, isAbsolute, join, pathEq, relativeUnder, toPosixSeparators } from './paths'
 
+/** Something with a place in a file: a draft comment, or a side chat, which records no repository and no branch. */
+export type FileAnchored = Pick<ReviewDraftComment, 'anchor' | 'repoRoot' | 'branchName'>
+
 export interface ExtractedFileAnchor {
   filePath: string
   workingDir: string
@@ -23,7 +26,7 @@ export type ResolvedFileAnchorJump
     | { ok: false, reason: string }
 
 /** Extracts `{ filePath, workingDir }` from any file-anchored draft comment (`fileDiff`, `fileLines`, `fileQuote`). */
-export function extractFileAnchor(comment: ReviewDraftComment): ExtractedFileAnchor | undefined {
+export function extractFileAnchor(comment: Pick<FileAnchored, 'anchor'>): ExtractedFileAnchor | undefined {
   const target = comment.anchor?.target
   switch (target?.case) {
     case 'fileDiff':
@@ -51,7 +54,7 @@ export function sameResolvedFilePath(a: string, b: string): boolean {
  * with empty `workingDir`.
  */
 export function matchesFileAnchor(
-  comment: ReviewDraftComment,
+  comment: FileAnchored,
   absoluteFilePath: string,
   ctx: FileAnchorMatchContext = {},
 ): boolean {
@@ -185,7 +188,7 @@ function assembleAbsolutePath(workingDir: string, rawFilePath: string): string {
  * refuses silently opening a checkout confirmed on a different branch, and normalizes paths.
  */
 export function resolveFileAnchorJump(
-  comment: ReviewDraftComment,
+  comment: FileAnchored,
   openCheckouts: readonly OpenCheckoutCandidate[],
 ): ResolvedFileAnchorJump {
   const fileAnchor = extractFileAnchor(comment)

@@ -105,6 +105,7 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 			       artifact_id, artifact_revision_id, artifact_ordinal, artifact_title,
 			       artifact_element_id, artifact_element_label,
 			       chat_agent_id, chat_agent_title, chat_message_seq, chat_message_id,
+			       terminal_id, terminal_title, terminal_line_count,
 			       quoted_hunk, body, revision, created_at
 			FROM review_draft_comments WHERE user_id = ? ORDER BY created_at DESC`, owner)
 		if qErr != nil {
@@ -130,6 +131,7 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 				&row.ArtifactID, &row.ArtifactRevisionID, &row.ArtifactOrdinal, &row.ArtifactTitle,
 				&row.ArtifactElementID, &row.ArtifactElementLabel,
 				&row.ChatAgentID, &row.ChatAgentTitle, &row.ChatMessageSeq, &row.ChatMessageID,
+				&row.TerminalID, &row.TerminalTitle, &row.TerminalLineCount,
 				&row.QuotedHunk, &row.Body, &row.Revision, &createdAtStr,
 			) != nil {
 				continue
@@ -149,6 +151,7 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 				row.ArtifactTitle,
 				row.ArtifactElementLabel,
 				row.ChatAgentTitle,
+				row.TerminalTitle,
 			} {
 				if field != "" {
 					searchParts = append(searchParts, field)
@@ -294,6 +297,9 @@ func formatReviewHitDisplay(row db.ReviewDraftComment) (title, subtitle string, 
 		} else {
 			subtitle = "Chat comment"
 		}
+	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_TERMINAL:
+		title = row.TerminalTitle
+		subtitle = "Terminal selection"
 	default:
 		title = row.FilePath
 		if title == "" {
@@ -315,6 +321,7 @@ func selectReviewSnippetSource(row db.ReviewDraftComment, attNames []string, pla
 		row.ArtifactElementLabel,
 		row.ArtifactTitle,
 		row.ChatAgentTitle,
+		row.TerminalTitle,
 		row.FilePath,
 	}
 	for _, cand := range candidates {

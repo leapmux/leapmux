@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -264,6 +264,10 @@ LeapMux 新建的文件夹，用于在仓库之外进行试验。关闭标签页
 
 您的所有智能体都会读取的事实和指令，无论智能体来自哪个厂商。一个事实就是一个条目。您的每台机器都保存完整的共享记忆。请参阅[共享记忆与角色](/docs/workspace/shared-memory/)。
 
+### Side chat（侧边聊天） {#side-chat}
+
+向智能体提出的、不会进入其对话的问题，以及相应的回答和追问。请参阅[在侧边聊天中提问](/docs/agents/side-chats/)。
+
 ### Snapshot（快照） {#snapshot}
 
 某一时刻保存的状态。对于 worktree，它是您要测试的多个分支合并后的结果，请参阅[合并前验证并行工作](/docs/guides/verify-parallel-work/)。对于浏览器标签页，它是智能体读取的页面文字描述，请参阅[让智能体使用浏览器](/docs/cli/agent-browser/)。
@@ -296,7 +300,7 @@ LeapMux Desktop 的第一个界面，用于选择 **Solo** 或 **Distributed**�
 
 ### Tab（标签页） {#tab}
 
-tile 中的一项内容，共有九种类型：Agent、Terminal、Browser、File、Image、Artifact、Artifact Group、Artifacts Library 和 Usage。请参阅[标签页](/docs/workspace/tabs/)。
+tile 中的一项内容，共有十种类型：Agent、Terminal、Browser、File、Image、Artifact、Artifact Group、Artifacts Library、Usage 和 Side Chats。请参阅[标签页](/docs/workspace/tabs/)。
 
 ### Tile {#tile}
 

@@ -169,6 +169,7 @@ vi.mock('~/api/workerRpc', () => ({
         artifactLibrary: TabType.ARTIFACTS,
         browser: TabType.BROWSER,
         usage: TabType.USAGE,
+        sideChats: TabType.SIDE_CHATS,
       } as const
       const kind = request.payload?.kind.case
       const type = kind === undefined
@@ -6269,6 +6270,45 @@ describe('useTabOperations artifacts library tab', () => {
           }
         })()
       })
+    })
+  })
+
+  it('opens one Side Chats tab, passes each target to it, and closes it without git inspection', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { ops, view, metadata } = setup()
+        mockRegisterTabPayload.mockClear()
+        mockCloseTab.mockClear()
+        mockInspectLastTabClose.mockClear()
+
+        await expect(ops.handleOpenSideChatsTab({ workerId: 'w-2', chatId: 'chat-1' })).resolves.toBe(true)
+        await settle()
+        const sideChats = () => view.forWorkspace('ws-test').filter(t => t.type === TabType.SIDE_CHATS)
+        expect(sideChats()).toHaveLength(1)
+        const tab = sideChats()[0]!
+        const target = () => metadata.get(tab.id)?.sideChatTarget
+        expect(target()).toMatchObject({ workerId: 'w-2', chatId: 'chat-1' })
+        const firstNonce = target()!.nonce
+
+        // The same target again is a new request, so the tab applies it again.
+        await ops.handleOpenSideChatsTab({ workerId: 'w-2', chatId: 'chat-1' })
+        await settle()
+        expect(target()!.nonce).toBeGreaterThan(firstNonce)
+        metadata.patch(tab.id, { sideChatTarget: null })
+        await ops.handleOpenSideChatsTab()
+        await settle()
+        expect(target()).toBeNull()
+        expect(sideChats()).toHaveLength(1)
+        expect(mockRegisterTabPayload).toHaveBeenCalledOnce()
+
+        await ops.handleTabClose(tab)
+        await settle()
+        expect(mockInspectLastTabClose).not.toHaveBeenCalled()
+        expect(mockCloseTab).toHaveBeenCalledOnce()
+      }
+      finally {
+        dispose()
+      }
     })
   })
 

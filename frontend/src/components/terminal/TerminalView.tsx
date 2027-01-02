@@ -1,6 +1,7 @@
-import type { ITheme } from '@xterm/xterm'
+import type { ITheme, Terminal } from '@xterm/xterm'
 import type { Component } from 'solid-js'
 import type { TerminalBufferMatch } from './terminalSearch'
+import type { TerminalSelectionSource } from './TerminalSelectionToolbar'
 import type { TerminalInstance } from '~/lib/terminal'
 import type { SentSize } from '~/lib/terminalResizer'
 import type { StartupCloseAction, TerminalTab } from '~/stores/tab.types'
@@ -24,10 +25,11 @@ import { isInteractiveTerminalWrapper, TERMINAL_HOST_SELECTOR, terminalKeyBarSto
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
 import { contentYieldsFocus } from '~/stores/focusRequest.store'
-import { terminalDisplayStatus } from '~/stores/tab.helpers'
+import { tabDisplayLabel, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { RestartTerminalButton } from './RestartTerminalButton'
 import { highlightTerminalMatch, searchTerminalBuffer } from './terminalSearch'
+import { TerminalSelectionToolbar } from './TerminalSelectionToolbar'
 import { forgetTerminalInput, installTerminalTestHooks, recordTerminalInput } from './terminalTestHooks'
 import * as styles from './TerminalView.css'
 import '@xterm/xterm/css/xterm.css'
@@ -79,6 +81,8 @@ interface TerminalViewProps {
    * after being live. Defaults to 0 when omitted.
    */
   presenceEpoch?: number
+  /** Whether nobody can comment or ask here, because the workspace is archived. */
+  workspaceArchived?: boolean | undefined
 }
 
 const instances = new Map<string, TerminalInstance>()
@@ -382,11 +386,15 @@ interface TerminalContainerProps {
   onContentReady: (id: string) => void
   presenceActive: boolean
   presenceEpoch: number
+  /** What a selection is about. Absent while the Worker of the terminal is unknown. */
+  selectionSource: TerminalSelectionSource | undefined
+  workspaceArchived: boolean
 }
 
 const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const confirmLink = useUntrustedLinkConfirm()
   let ref: HTMLDivElement | undefined
+  const [mounted, setMounted] = createSignal<{ terminal: Terminal, host: HTMLElement }>()
   let fontRevision = 0
   let lastFitCache: {
     width: number
@@ -590,6 +598,8 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
         log.error('IME layer failed to attach; composed input is disabled', { id, err })
       }
     }
+
+    setMounted({ terminal: instance.terminal, host: ref })
 
     // Write screen snapshot if available (restore on refresh). Seed the
     // resume cursor from lastOffset (from the backend, carried through
@@ -927,6 +937,21 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
           }}
         />
       </Show>
+      <Show when={mounted()} keyed>
+        {({ terminal, host }) => (
+          <Show when={props.selectionSource}>
+            {source => (
+              <TerminalSelectionToolbar
+                terminal={terminal}
+                host={host}
+                source={source()}
+                enabled={onScreen() && !findOpen()}
+                workspaceArchived={props.workspaceArchived}
+              />
+            )}
+          </Show>
+        )}
+      </Show>
       <Show when={!props.contentReady}>
         <div class={styles.startupOverlay} data-testid="terminal-startup-overlay">
           <StartupSpinner label={props.startupMessage || 'Starting terminal…'} />
@@ -1053,6 +1078,12 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
             // recomputes (tabView compares with `shallowEqual`), so the memo
             // settles on `===` and the propagation stops here.
             const terminal = createMemo(() => terminalById().get(id))
+            const selectionSource = createMemo((): TerminalSelectionSource | undefined => {
+              const tab = terminal()
+              return tab?.workerId
+                ? { workerId: tab.workerId, terminalId: id, title: tabDisplayLabel(tab), workingDir: tab.workingDir ?? '' }
+                : undefined
+            })
             const displayStatus = createMemo(() => {
               const tab = terminal()
               return tab && terminalDisplayStatus(tab, props.isWorkerStreamOnline)
@@ -1102,6 +1133,8 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
                     onContentReady={props.onContentReady}
                     presenceActive={props.presenceActive ?? true}
                     presenceEpoch={props.presenceEpoch ?? 0}
+                    selectionSource={selectionSource()}
+                    workspaceArchived={props.workspaceArchived === true}
                   />
                 )}
               >

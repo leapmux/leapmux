@@ -107,6 +107,7 @@ copilotTest('returns the exact reply to an input read as a native steer', async 
     'send',
     agentId,
     modelScript.prompt(steerPrompt),
+    '--queue',
     '--request-id',
     'copilot-cli-steer',
   ]

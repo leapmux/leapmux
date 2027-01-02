@@ -19,6 +19,7 @@ const busyWork: LocalBusyWork = {
     },
   ],
   terminals: [],
+  sideChats: [],
 }
 
 const DELETE_ONCE: LogOutAnswer = { deleteData: true, remember: false }

@@ -20,6 +20,9 @@ import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, initGitRepo } from './helpers/worktree'
 
+/** The chips of the mentioned files in a composer. */
+const fileMentions = (editor: Locator) => editor.locator('[data-leapmux-mention="file"]')
+
 test.describe('Quote and Mention', () => {
   // The mention tests reach files of the frontend directory through the file tree.
   test.use({ agentWorkingDir: frontendRoot })
@@ -238,8 +241,8 @@ test.describe('Quote and Mention', () => {
     // unmounts an already-open menu.
     await clickTreeContextItem(row, 'tree-mention-button')
 
-    // Verify the editor contains @package.json (the path is relative to cwd)
-    await expect(editor).toContainText('@package.json')
+    // A mention is a chip with the path relative to the working directory.
+    await expect(fileMentions(editor)).toHaveText('package.json')
   })
 
   test('keeps Mention and path copying in file and directory menus', async ({ page, authenticatedWorkspace }) => {
@@ -346,14 +349,14 @@ test.describe('Quote and Mention', () => {
       await expect(page.getByRole('tooltip').filter({ hasText: 'Mention in Chat → Matching checkout' })).toBeVisible()
       await mention.click()
       await expect(editor).toBeFocused()
-      await expect(editor.locator(':scope > p')).toHaveText('Review this file @example.ts')
+      await expect(editor.locator(':scope > p')).toHaveText('Review this file example.ts')
 
       await tabById(page, recent).click()
       await expect(editor.locator(':scope > p')).toHaveText('Draft on the other checkout')
       await fileTab.click()
       await clickTreeContextItem(treeRow(page, 'example.ts'), 'tree-mention-button')
       await expect(editor).toBeFocused()
-      await expect(editor.locator(':scope > p')).toHaveText('Review this file @example.ts @example.ts')
+      await expect(editor.locator(':scope > p')).toHaveText('Review this file example.ts example.ts')
 
       await tabById(page, recent).click()
       await expect(editor.locator(':scope > p')).toHaveText('Draft on the other checkout')
@@ -495,8 +498,8 @@ test.describe('Quote and Mention', () => {
     // Wait for the agent tab to become active (tab switch + component mount)
     await expect(selectedAgentTab(page)).toBeVisible()
 
-    // Verify the editor contains @package.json
-    await expect(editor).toContainText('@package.json')
+    // The draft holds a chip for the file.
+    await expect(fileMentions(editor)).toHaveText('package.json')
   })
 
   test('file view mention preserves existing editor draft', async ({ page, authenticatedWorkspace }) => {
@@ -535,7 +538,7 @@ test.describe('Quote and Mention', () => {
 
     // Verify the editor still contains the draft text AND the mention
     await expect(editor).toContainText('my draft text')
-    await expect(editor).toContainText('@package.json')
+    await expect(fileMentions(editor)).toHaveText('package.json')
   })
 
   test('multiple tree mentions are space-separated', async ({ page, authenticatedWorkspace }) => {
@@ -550,7 +553,7 @@ test.describe('Quote and Mention', () => {
 
     // First mention: open the context menu and click mention for package.json
     await clickTreeContextItem(row1, 'tree-mention-button')
-    await expect(editor).toContainText('@package.json')
+    await expect(fileMentions(editor)).toHaveText('package.json')
 
     // Wait for the first context menu to fully close before interacting with the next node
     await expect(page.locator('[data-testid="tree-mention-button"]:visible')).toHaveCount(0)
@@ -559,7 +562,8 @@ test.describe('Quote and Mention', () => {
     await clickTreeContextItem(treeRow(page, 'tsconfig.json'), 'tree-mention-button')
 
     // Both mentions should be present and space-separated (not double-newline separated)
-    await expect(editor).toContainText('@package.json @tsconfig.json')
+    await expect(fileMentions(editor)).toHaveText(['package.json', 'tsconfig.json'])
+    await expect(editor).toContainText('package.json tsconfig.json')
   })
 
   test('text selection quote in file view inserts with file path and line numbers', async ({ page, authenticatedWorkspace }) => {

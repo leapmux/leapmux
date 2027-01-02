@@ -20,3 +20,12 @@ func (commandcodeProvider) ReplyText(message agent.MessageContent) (string, bool
 	}
 	return nativeText(event["content"]), true
 }
+
+// TurnEndText reads the error of a failed turn.
+func (commandcodeProvider) TurnEndText(message agent.MessageContent) string {
+	frame := providerkit.RawFields(message.Original)
+	if providerkit.ObjectString(frame, "method") != contracts.CommandCodeMethodTurnCompleted {
+		return ""
+	}
+	return nativeErrorText(providerkit.RawFields(frame["params"])["error"])
+}

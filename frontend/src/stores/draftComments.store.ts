@@ -20,13 +20,11 @@ import {
   isAttachmentSupported,
 } from '~/components/chat/attachments'
 import { providerFor } from '~/components/chat/providers/registry'
-import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import {
   MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM,
   MAX_AGENT_INPUT_ITEM_BYTES,
 } from '~/generated/contracts/agent-input'
 import { MAX_CHECKOUT_ROOT_PATHS } from '~/generated/contracts/wire'
-import { AgentActivityState as AgentActivityStateEnum } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onAccountDataDeleted } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
@@ -43,8 +41,10 @@ import {
 import { isRefusedInput, sendAgentInput } from '~/lib/sendAgentInput'
 import { sleep } from '~/lib/sleep'
 import { utf8ByteLength } from '~/lib/validate'
+import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { getEditorRef } from '~/stores/editorRef.store'
-import { isSteerableAgentTab } from '~/stores/tab.helpers'
+import { agentTabTitle, isSteerableAgentTab } from '~/stores/tab.helpers'
+import { createUnsavedComments } from '~/stores/unsavedComments'
 
 const log = createLogger('draftComments.store')
 
@@ -113,6 +113,14 @@ interface AcquiredClaim extends PendingSentClaim {
   inputIds: readonly string[]
 }
 
+/** What one mounted view says about the anchors of the comments on its text. */
+interface OverlayAnchorReport {
+  /** Whether each comment is no longer at its place, by its ID. */
+  moved: Record<string, boolean>
+  /** Orders the views by the time when they were on the screen last. It is infinite for a view that is there now. */
+  lastShown: number
+}
+
 /**
  * Unified workspace-scoped Draft Comments store: aggregates universal draft
  * comments across every online Worker participating in the active workspace,
@@ -122,10 +130,13 @@ interface AcquiredClaim extends PendingSentClaim {
 export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   const [draftsByWorker, setDraftsByWorker] = createStore<Record<string, ReviewDraftComment[]>>({})
   const [pendingSent, setPendingSent] = createStore<Record<string, readonly PendingSentClaim[]>>({})
-  /** Per-overlay anchor resolution map: `overlayKey -> commentId -> moved` (`true` = unresolved, `false` = resolved). */
-  const [overlayAnchors, setOverlayAnchors] = createStore<Record<string, Record<string, boolean>>>({})
+  /** What each mounted view says about the anchors of the comments, by the key of the view. */
+  const [overlayAnchors, setOverlayAnchors] = createStore<Record<string, OverlayAnchorReport>>({})
+  /** Grows each time a view leaves the screen. */
+  let lastHidden = 0
   const [selectedTargetAgentId, setSelectedTargetAgentId] = createSignal<string | undefined>(undefined)
   const [sending, setSending] = createSignal(false)
+  const unsavedComments = createUnsavedComments()
 
   /** Incremented on every workspace switch and account clear to discard stale RPC replies. */
   let workspaceGeneration = 0
@@ -166,16 +177,13 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     attachmentCache.set(key, att)
   }
 
-  function reportOverlayAnchors(overlayKey: string, states: ReadonlyMap<string, boolean>): void {
-    if (states.size === 0) {
-      if (overlayKey in overlayAnchors)
-        setOverlayAnchors(overlayKey, undefined!)
-      return
-    }
-    const next: Record<string, boolean> = {}
-    for (const [id, moved] of states)
-      next[id] = moved
-    setOverlayAnchors(overlayKey, reconcile(next))
+  /** `isShown` says whether the view is on the screen. Only a view whose text can change needs to say so. */
+  function reportOverlayAnchors(overlayKey: string, states: ReadonlyMap<string, boolean>, isShown = true): void {
+    const before = untrack(() => overlayAnchors[overlayKey]?.lastShown)
+    const lastShown = isShown
+      ? Number.POSITIVE_INFINITY
+      : before === undefined || before === Number.POSITIVE_INFINITY ? ++lastHidden : before
+    setOverlayAnchors(overlayKey, reconcile({ moved: Object.fromEntries(states), lastShown }))
   }
 
   function clearOverlayAnchors(overlayKey: string): void {
@@ -183,16 +191,22 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
       setOverlayAnchors(overlayKey, undefined!)
   }
 
+  /**
+   * Whether a comment is no longer at its place. The view that was on the screen last has the newest text, because a
+   * hidden one does not read its file again, so that view decides. Of two views on the screen, one that finds the
+   * place is enough.
+   */
   function isAnchorMoved(commentId: string): boolean {
-    let anyMoved = false
-    for (const key of Object.keys(overlayAnchors)) {
-      const state = overlayAnchors[key]?.[commentId]
-      if (state === false)
-        return false
-      if (state === true)
-        anyMoved = true
+    let decidedAt = Number.NEGATIVE_INFINITY
+    let isMoved = false
+    for (const report of Object.values(overlayAnchors)) {
+      const moved = report.moved[commentId]
+      if (moved === undefined || report.lastShown < decidedAt)
+        continue
+      isMoved = moved && (isMoved || report.lastShown > decidedAt)
+      decidedAt = report.lastShown
     }
-    return anyMoved
+    return isMoved
   }
 
   const workspaceTabs = createMemo(() => {
@@ -276,6 +290,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
 
   function clearAll(): void {
     resetWorkspaceState('', { clearPendingSent: true })
+    unsavedComments.clear()
   }
 
   onCleanup(onAccountDataDeleted(clearAll))
@@ -443,7 +458,10 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     if (!resp.comment)
       throw new Error(req.isUpdate ? 'The Worker returned no updated comment.' : 'The Worker returned no saved comment.')
     const saved = resp.comment
-    if (isCurrentGeneration(gen)) {
+    // A side chat saves its comment in the workspace of the chat, which is not always the active one. A comment
+    // without a workspace belongs to its branch, and each workspace with a tab in the checkout shows it.
+    const isShownHere = saved.workspaceId === '' || saved.workspaceId === untrack(deps.workspaceId)
+    if (isShownHere && isCurrentGeneration(gen)) {
       if (req.isUpdate)
         clearAttachmentCache(saved.id)
       markLocalChange(workerId)
@@ -516,6 +534,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   async function deleteComment(workerId: string, id: string): Promise<void> {
     const gen = workspaceGeneration
     await workerGit.deleteReviewDraftComments(workerId, { ids: [id] })
+    unsavedComments.dropEdits(workerId, [id])
     if (isCurrentGeneration(gen)) {
       clearAttachmentCache(id)
       markLocalChange(workerId)
@@ -556,21 +575,18 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
       const workerId = tab.workerId!
       const provider = tab.agentProvider
       const workingDir = tab.workingDir ?? ''
-      const title = tab.title?.trim() || agentProviderLabel(provider)
       const activity = deps.activityState?.(tab.id)
-      const isBusy = activity === AgentActivityStateEnum.WORKING
-        || activity === AgentActivityStateEnum.WAITING_FOR_USER
       const branchLabel = deps.branchOf?.(workerId, workingDir) ?? ''
       out.push({
         agentId: tab.id,
         workerId,
-        title,
+        title: agentTabTitle(tab),
         agentProvider: provider ?? 0,
         branchLabel,
         workingDir,
         gitToplevel: tab.gitToplevel,
         activityState: activity,
-        isBusy,
+        isBusy: activity !== undefined && activityInterruptsWork(activity),
         capabilities: provider !== undefined ? providerFor(provider)?.configuration?.attachments : undefined,
       })
     }
@@ -676,6 +692,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
             ...(Object.keys(expectedRevisions).length > 0 ? { expectedRevisions: { ...expectedRevisions } } : {}),
           })
           succeededClaimIds.add(claimId)
+          unsavedComments.dropEdits(workerId, ids)
           for (const id of ids)
             clearAttachmentCache(id)
           if (isCurrentGeneration(gen)) {
@@ -942,6 +959,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   }
 
   return {
+    unsavedComments,
     allDrafts,
     draftCount,
     draftsForFile,

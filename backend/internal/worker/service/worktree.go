@@ -1533,14 +1533,17 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 				}
 			}
 			// Recheck the operation marker and attachment before invoking Git.
-			final, err := readVerifiedRemovalWorktree(ctx, wt, journal.TargetIdentity())
-			if err != nil {
-				return nil, err
+			lastCheck := func() error {
+				final, err := readVerifiedRemovalWorktree(ctx, wt, journal.TargetIdentity())
+				if err != nil {
+					return err
+				}
+				if final.BranchName != checkpoint.Branch || final.HeadSHA != checkpoint.Commit {
+					return errSelectedWorktreeChanged
+				}
+				return errors.Join(held.verify(), common.Verify(), originalDestination.verify())
 			}
-			if final.BranchName != checkpoint.Branch || final.HeadSHA != checkpoint.Commit {
-				return nil, errSelectedWorktreeChanged
-			}
-			if err := errors.Join(held.verify(), common.Verify(), originalDestination.verify()); err != nil {
+			if err := svc.stopSideChatsIn(ctx, wt.WorktreePath, lastCheck); err != nil {
 				return nil, err
 			}
 			removeErr = repository.Run(ctx, removeArgs...)
@@ -1915,7 +1918,7 @@ func (svc *Service) rollbackCreatedBranch(r rollbackBranch) {
 // WORKTREE_ACTION_REMOVE degrades to KEEP with nothing reported.
 func worktreeTabUserID(tabType leapmuxv1.TabType, userID string) string {
 	switch tabType {
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 		return userID
 	case leapmuxv1.TabType_TAB_TYPE_AGENT,
 		leapmuxv1.TabType_TAB_TYPE_TERMINAL,

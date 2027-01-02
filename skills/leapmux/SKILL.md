@@ -29,21 +29,23 @@ leapmux agent providers --json
 
 ## 2. Common operations
 
-For status and milestones, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`). Report progress only for your own tab.
+For status and milestones of your own tab, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`).
 
 | Goal | Command |
 |---|---|
 | Show progress on this tab | `leapmux tab status set self --key task --progress 40 -- "Testing 2/5"` |
 | Open an agent and keep its ID | `A=$(leapmux agent open --child --provider codex --title parser-fix --file brief.md -q)` |
 | Send work, and wait for the reply | `leapmux agent send "$A" "Run the tests" --wait --timeout 15m` |
-| Send a correction into the running turn | `leapmux agent send "$A" "Use /v2/users" --steer` |
+| Send a correction into the running turn | `leapmux agent send "$A" "Use /v2/users"` |
 | Wait for the first of several agents | `leapmux agent wait "$A" "$B" --any --timeout 20m --json` |
 | Read and answer what an agent asks | `leapmux agent requests "$A"`, then `leapmux agent approve "$A" <request>` |
 | Read the last replies | `leapmux agent messages "$A" --limit 3 --markdown` |
-| Ask a read-only side question as owner | `leapmux agent btw <agent> "<question>"` |
+| Ask in a read-only side chat as owner | `leapmux agent btw <agent> "<question>"` |
 | Replace another agent’s provider with owner authorization | `leapmux agent failover <agent> --provider <provider>` |
 | Summarize recent work | `leapmux digest --since 24h` |
 | Run a command in a terminal | `leapmux terminal run "$T" 'npm test; echo DONE' --wait --regex '^DONE$' --timeout 10m` |
+| Publish one file (read **leapmux-artifacts** first) | `leapmux artifact publish plan.md --json` |
+| Publish related files, such as a plan and its mockups | `leapmux artifact group publish <path>... --title "<title>" --json` |
 | Use a web page | `leapmux browser open <url>`, then `leapmux browser snapshot -i` |
 | Close an agent, and keep its checkout | `leapmux agent close "$A" --worktree keep` |
 
@@ -58,7 +60,7 @@ For status and milestones, follow [Tab status](references/tab-status.md) (`leapm
 - `parent`: on `agent` and `tab` commands, the agent that opened your tab.
 - `children`: on `agent wait`, `agent requests`, `agent interrupt`, `agent restart`, and `agent close`, your subagents and the agents that your tab opened or forked.
 
-Keep IDs because titles can change. Artifact and group searches cover all online Workers unless you specify `--worker` or `--ssh`. To share an exact version, give the other agent both `artifactId` and `revisionId`. Use **leapmux-artifacts** to read or publish artifacts and groups. If the skill is missing, run `leapmux skill show leapmux-artifacts`.
+Keep IDs because titles can change. Artifact and group searches cover all online Workers unless you specify `--worker` or `--ssh`. To share an exact version, give the other agent both `artifactId` and `revisionId`. If **leapmux-artifacts** is missing, run `leapmux skill show leapmux-artifacts`.
 
 `git`, `worktree`, and `terminal quake` commands use the directory of your tab. For another Worker, pass both `--worker` and `--dir`. Write an absolute path of that Worker, or quote a path that starts with `~`, such as `--dir '~/src/app'`. Without the quotes, your shell expands it to your own home directory.
 
@@ -83,12 +85,12 @@ Closing a parent closes every tab below it. Detach a tab first when it must stay
 
 ## 5. Send messages
 
-`leapmux agent send` puts a message in the input queue of the agent. Choose the delivery by the time at which the agent needs it:
+Choose the delivery by the time at which the agent needs the message:
 
-- **`--steer`:** The agent needs it during its current turn: an answer that it waits for, a correction, or a fact that changes its work. The agent reads it at its next step. An agent that waits for one long command, such as `leapmux agent wait`, reads it when that command returns.
-- **No flag:** New work. The agent reads it after its current turn ends, which can take many minutes.
+- **No option:** Now: an answer that it waits for, a correction, or a fact that changes its work. A working agent reads it at its next step. An agent that waits for one long command, such as `leapmux agent wait`, reads it when that command returns.
+- **`--queue`:** New work. The agent reads it after its current turn and its background tasks, which can take many minutes. `--wait` alone also queues.
 
-An idle agent reads the message at once, with or without `--steer`, unless its queue is paused. When a running turn cannot take the message, `--steer` fails with `conflict`. When the hint says that the message stays in the queue, do not send it again.
+An idle agent reads the message at once, unless its queue is paused. When the agent cannot take the message now, the command succeeds, and `delivery` says why the message waits in the queue. Do not send it again. `--steer` fails with `conflict` instead.
 
 To stop a turn that follows a wrong path, send the new message with `--preempt`:
 
@@ -98,7 +100,7 @@ leapmux agent send "$A" "Stop the refactoring. Fix only the failing test." --pre
 
 The turn ends without its unfinished work, and the agent reads the message next. While the agent compacts its context, the message waits for the end of the compaction. `leapmux agent interrupt "$A"` stops a turn without a message. It pauses the queue until `leapmux agent queue resume "$A"`.
 
-**Messages to your supervisor.** Never pass `--wait` when you message an agent that supervises you, such as `parent`. `--wait` returns when the turn of that agent ends, and that turn does not end while it waits for you. Both agents then wait until a timeout. Send the message with `--steer`, and end your turn. The answer arrives as your next message.
+**Messages to your supervisor.** Never pass `--wait` when you message an agent that supervises you, such as `parent`. `--wait` returns when the turn of that agent ends, and that turn does not end while it waits for you. Both agents then wait until a timeout. Send the message without an option, and end your turn. The answer arrives as your next message.
 
 ## 6. Wait without polling
 
@@ -111,6 +113,8 @@ Never check progress in a `sleep` loop. The commands of section 2 with `wait` or
 
 Repeat the wait with the other agents until each one is `idle`.
 
+For long work or several assignments, read [Supervise agents](references/supervise-agents.md) (`leapmux guide supervise-agents`).
+
 In a terminal:
 
 - **A marker such as `DONE`:** `terminal run --wait` skips older text, so you can use it again. `terminal wait` alone also finds older text.
@@ -118,7 +122,7 @@ In a terminal:
 
 ### Watch for requests while you do other work
 
-When you supervise agents and work on something else at the same time, start one watcher in your agent tab before you open the agents:
+To work on something else meanwhile, start one watcher in your agent tab before you open the agents:
 
 ```sh
 mkdir -p "${LEAPMUX_DIR:?}/tmp"
@@ -129,7 +133,7 @@ watcher_log=$(mktemp "$LEAPMUX_DIR/tmp/watch-requests.log-$(date -u +%Y%m%d-%H%M
   }
 ```
 
-The watcher sends you one message for each request of the tabs that you open or fork, on other Workers also. It continues after each message. A second start reports the watcher that runs, and exits. Start a new one when your own agent restarts. You do not need a watcher while you block in `agent wait`.
+The watcher sends you each request of the tabs that you open or fork, also from other Workers. Start a new one when your own agent restarts. You do not need it while you block in `agent wait`.
 
 ## 7. Files, JSON replies, and safe retries
 

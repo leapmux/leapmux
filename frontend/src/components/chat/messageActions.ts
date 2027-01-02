@@ -7,6 +7,7 @@ import Check from 'lucide-solid/icons/check'
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste'
 import Columns2 from 'lucide-solid/icons/columns-2'
 import Copy from 'lucide-solid/icons/copy'
+import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
 import Quote from 'lucide-solid/icons/quote'
 import Rows2 from 'lucide-solid/icons/rows-2'
 import { selectionActionTitle } from '~/components/common/selectionDestination'
@@ -24,6 +25,9 @@ export interface ToolHeaderActionsCallerProps {
   copyContentLabel?: string
   onReply?: () => void
   onPaste?: () => void
+  onAskSideChat?: () => void
+  /** The agent that answers in the side chat. */
+  sideChatAgentTitle?: string | undefined
   destinationTitle?: string | undefined
   onCopyMarkdown?: () => void
   markdownCopied?: boolean
@@ -57,6 +61,7 @@ export type MessageActionId
     | 'copy-markdown'
     | 'copy-content'
     | 'quote'
+    | 'side-chat'
     | 'paste'
     | 'diff-view'
     | 'expand'
@@ -93,7 +98,7 @@ export interface MessageAction {
  * to close.
  *
  * The order is broadest copy to narrowest (whole envelope, rendered markdown, tool
- * content), then Paste and Quote, then the view toggles. The toolbar reorders it for a
+ * content), then Ask in Side Chat, Paste, and Quote, then the view toggles. The toolbar reorders it for a
  * mirrored row; see the grid note there.
  *
  * Provider-specific extraction stays where it belongs, and `MessageBubble` resolves
@@ -142,6 +147,17 @@ export function buildMessageActions(
         : (caller.copyContentLabel || 'Copy'),
       icon: caller.contentCopied ? Check : Copy,
       run: caller.onCopyContent,
+    })
+  }
+
+  if (caller?.onAskSideChat) {
+    actions.push({
+      id: 'side-chat',
+      label: 'Ask in Side Chat…',
+      tooltip: selectionActionTitle('Ask in Side Chat', caller.sideChatAgentTitle),
+      icon: MessageCircleQuestionMark,
+      testId: 'message-side-chat',
+      run: caller.onAskSideChat,
     })
   }
 
@@ -208,12 +224,14 @@ const SCREEN_ORDER: Record<'mirrored' | 'normal', MessageActionId[]> = {
     'copy-json',
     'copy-markdown',
     'copy-content',
+    'side-chat',
     'paste',
     'quote',
   ],
   mirrored: [
     'quote',
     'paste',
+    'side-chat',
     'copy-json',
     'copy-markdown',
     'copy-content',

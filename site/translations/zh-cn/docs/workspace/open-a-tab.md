@@ -3,7 +3,7 @@ title: "打开标签页"
 description: "在新标签页中打开智能体、终端或网页：使用启动器、选择文件夹、将标签页归入其父标签页，以及找回草稿。"
 type: docs
 weight: 2
-source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
+source_blob: aa1eef36107bdac069d92dc2ed5425fdab5e78c7
 ---
 
 新的智能体、终端或网页都在单独的标签页中启动。本页介绍如何打开标签页、标签页会在哪个文件夹中启动，以及如何将辅助标签页归入其父标签页。
@@ -20,7 +20,7 @@ source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
 
 在较窄的 tile 中和手机上，这三个按钮由一个 **+** 按钮代替。点击该按钮，然后在启动器中选择 **Agent**、**Terminal** 或 **Browser**。
 
-{{< screenshot src="tab-bar-more-menu" alt="较窄的 tile，带有一个 + 按钮和一个已打开的菜单，其中列出智能体、三种 shell 的终端、Browser、Reopen Closed Tab，以及两个 Advanced 选项" caption="带有 + 按钮的窄 tile，箭头菜单已打开。" >}}
+{{< screenshot src="tab-bar-more-menu" alt="较窄的 tile，带有一个 + 按钮和一个已打开的菜单，其中列出智能体、三种 shell 的终端、Browser、Side Chats、Reopen Closed Tab，以及两个 Advanced 选项" caption="带有 + 按钮的窄 tile，箭头菜单已打开。" >}}
 
 点击按钮旁的箭头可以打开菜单。在其中选择智能体或 shell，即可在当前标签页的文件夹中立即启动。
 

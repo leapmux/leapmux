@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -148,13 +149,16 @@ func (h *Hub) Remember(changeID string, message []byte) {
 	h.texts[changeID] = change.GetObjects()
 }
 
+// BeforeCall can answer a call in place of the Hub. name is the name of the call.
+type BeforeCall func(name string, req proto.Message) error
+
 // Calls makes the five calls of one Worker, as the service of the Hub answers them.
 type Calls struct {
 	Hub      *Hub
 	WorkerID string
 
-	// Before can answer a call in place of the Hub. name is the name of the call.
-	Before func(name string, req proto.Message) error
+	// before answers a call in place of the Hub. A test changes it while the Worker makes calls in the background.
+	before atomic.Pointer[BeforeCall]
 	// TamperSync and TamperPage change an answer of the Hub.
 	TamperSync func(*leapmuxv1.SyncAccountStoreResponse)
 	TamperPage func(*leapmuxv1.GetAccountCopyPageResponse)
@@ -163,7 +167,7 @@ type Calls struct {
 	Requests []proto.Message
 }
 
-// The names of the calls for Calls.Before.
+// The names of the calls for Calls.SetBefore.
 const (
 	Sync    = "SyncAccountStore"
 	Commit  = "CommitAccountChange"
@@ -171,6 +175,15 @@ const (
 	GetPage = "GetAccountCopyPage"
 	Rebuild = "RebuildAccountStore"
 )
+
+// SetBefore lets before answer the next calls in place of the Hub. Nil gives all calls to the Hub again.
+func (c *Calls) SetBefore(before BeforeCall) {
+	if before == nil {
+		c.before.Store(nil)
+		return
+	}
+	c.before.Store(&before)
+}
 
 func (c *Calls) caller() store.AccountStoreCaller {
 	return store.AccountStoreCaller{UserID: c.Hub.Owner, WorkerID: c.WorkerID, Now: sqltime.FloorMillis(c.Hub.Now)}
@@ -181,8 +194,8 @@ func answer[Resp any](c *Calls, name string, req proto.Message, fn func(store.St
 	if c.Keep {
 		c.Requests = append(c.Requests, proto.CloneOf(req))
 	}
-	if c.Before != nil {
-		if err := c.Before(name, req); err != nil {
+	if before := c.before.Load(); before != nil {
+		if err := (*before)(name, req); err != nil {
 			return resp, err
 		}
 	}

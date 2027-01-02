@@ -3,7 +3,7 @@ title: "Conversar com um agente"
 description: "Envie mensagens e arquivos a um agente, interrompa o turno, leia diffs e chamadas de ferramentas, acompanhe objetivos e subagentes e mude o modelo."
 type: docs
 weight: 2
-source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
+source_blob: 3ba8aa22dbb115de320b4da818ae74dd27107353
 ---
 
 Esta página mostra como enviar mensagens e arquivos a um agente, como interrompê-lo, como ler o trabalho dele e como mudar as configurações dele.
@@ -26,15 +26,7 @@ O composer é a caixa de mensagem abaixo do chat. Digite a sua mensagem e pressi
 
 Você também pode enviar uma mensagem enquanto o agente trabalha. A página [Enfileirar, agendar e enviar mensagens durante o turno](/docs/agents/input-queue/) explica quando o agente a lê.
 
-## Fazer uma pergunta paralela {#ask-a-side-question}
-
-Digite `/btw <question>` no composer e envie a pergunta, ou clique em **/btw** abaixo do composer. A resposta aparece aos poucos em um painel acima do composer enquanto o agente continua o turno. Clique em **Copy** para copiar a resposta, em **Insert into Draft** para adicioná-la ao rascunho atual ou em **Dismiss** para fechar o painel.
-
-O Worker inicia uma sessão auxiliar separada, somente para leitura. O Worker mantém a pergunta e a resposta fora do histórico do chat e da fila de entrada. Cada agente compatível roda com as configurações mais restritivas disponíveis de somente leitura, modo Plan, modo Ask ou sessão não persistente, e o Worker recusa qualquer solicitação de aprovação da sessão auxiliar. As perguntas paralelas funcionam com todos os agentes compatíveis — incluindo o Claude Code com OAuth ou chaves de API — exceto o Hermes. O Hermes fica de fora porque se conecta a um gateway de daemon compartilhado em vez de uma sessão auxiliar isolada.
-
-{{< screenshot src="side-question" alt="Painel de pergunta paralela acima do composer, com uma resposta que aparece aos poucos e os botões Copy, Insert into Draft e Dismiss." >}}
-
-O proprietário do Worker também pode rodar `leapmux agent btw <agent> "<question>"`.
+Para perguntar algo sem mudar a conversa, use um [chat paralelo](/docs/agents/side-chats/).
 
 ## Anexar arquivos {#attach-files}
 

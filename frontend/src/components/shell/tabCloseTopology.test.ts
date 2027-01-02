@@ -31,17 +31,24 @@ vi.mock('~/components/common/Toast', () => ({
 
 describe('tabParticipatesInCheckoutClose', () => {
   it('excludes non-Git viewer tabs that own no checkout while keeping all other tab types', () => {
-    expect(tabParticipatesInCheckoutClose(TabType.ARTIFACT)).toBe(false)
-    expect(tabParticipatesInCheckoutClose(TabType.ARTIFACTS)).toBe(false)
-    expect(tabParticipatesInCheckoutClose(TabType.IMAGE)).toBe(false)
+    for (const type of [
+      TabType.ARTIFACT,
+      TabType.ARTIFACT_GROUP,
+      TabType.ARTIFACTS,
+      TabType.IMAGE,
+      TabType.USAGE,
+      TabType.SIDE_CHATS,
+    ])
+      expect(tabParticipatesInCheckoutClose(type), TabType[type]).toBe(false)
     for (const type of [
       TabType.UNSPECIFIED,
       TabType.AGENT,
       TabType.TERMINAL,
       TabType.BROWSER,
       TabType.FILE,
+      99 as TabType,
     ])
-      expect(tabParticipatesInCheckoutClose(type)).toBe(true)
+      expect(tabParticipatesInCheckoutClose(type), TabType[type]).toBe(true)
   })
 })
 

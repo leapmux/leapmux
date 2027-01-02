@@ -3,7 +3,7 @@ title: "Fechar e excluir worktrees"
 description: "Decida o que acontece com o trabalho ao fechar a última aba de uma worktree do Git, exclua uma worktree sem perder commits e limpe worktrees antigas."
 type: docs
 weight: 7
-source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
+source_blob: 81431f5cca5adf4ce63f7e7f82e0adbf4ec0aa90
 ---
 
 Esta página mostra o que você pode perder ao fechar ou excluir uma [worktree](/docs/workspace/worktrees-and-branches/) e como encontrar e excluir as worktrees de que você não precisa mais.
@@ -48,7 +48,7 @@ A exclusão também remove os arquivos que o Git ignora, como `.env`, e o LeapMu
 2. Leia o que a caixa de diálogo mostra: as alterações sem commit, os commits que você pode perder e as abas que serão fechadas.
 3. Clique em **Delete Worktree** e clique novamente para confirmar.
 
-O LeapMux fecha as abas da worktree e depois exclui a pasta e o branch dela.
+O LeapMux fecha as abas da worktree, encerra todos os [chats paralelos](/docs/agents/side-chats/) que ainda estão respondendo nela e depois exclui a pasta e o branch dela.
 
 ### Quando você pode perder trabalho {#when-you-can-lose-work}
 
@@ -125,7 +125,7 @@ A caixa de diálogo mostra o motivo. Uma exclusão forçada não ajuda nestes ca
 
 ### A worktree ainda existe depois da exclusão {#the-worktree-is-still-there-after-the-deletion}
 
-O LeapMux verifica a worktree novamente depois que as abas são fechadas. Se, nesse meio-tempo, um agente fez um commit ou alterou um arquivo, o LeapMux mantém a worktree e mostra o motivo. Siga as instruções de [Limpar worktrees antigas](#clean-up-old-worktrees).
+O LeapMux verifica a worktree novamente depois que as abas são fechadas. Se, nesse meio-tempo, um agente fez um commit ou alterou um arquivo, o LeapMux mantém a worktree e mostra o motivo. O LeapMux também mantém a worktree quando um chat paralelo na pasta não para em até 10 segundos. Siga as instruções de [Limpar worktrees antigas](#clean-up-old-worktrees).
 
 Se houver aprovações demais em aberto, o Worker poderá recusar uma nova revisão. Conclua uma revisão em andamento ou deixe que ela expire. Em seguida, solicite uma nova revisão.
 

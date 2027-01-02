@@ -317,6 +317,8 @@ func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey,
 			domain:    leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS,
 			entityKey: "review:" + v.ReviewChanged.GetRepoRoot() + "\x00" + v.ReviewChanged.GetBranch() + "\x00" + v.ReviewChanged.GetWorkspaceId(),
 		}, true
+	case *leapmuxv1.WorkerStateUpdate_SideChatChanged:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, entityKey: "side-chat:" + v.SideChatChanged.GetChatId()}, true
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRegistered:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, entityKey: v.TabPayloadRegistered.GetTabId()}, true
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRevoked:
@@ -417,7 +419,8 @@ func tabIdentEntityIDs(tabType leapmuxv1.TabType, tabID string) (agentID, termin
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 		leapmuxv1.TabType_TAB_TYPE_BROWSER,
-		leapmuxv1.TabType_TAB_TYPE_USAGE:
+		leapmuxv1.TabType_TAB_TYPE_USAGE,
+		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 	}
 	return "", ""
 }
@@ -432,6 +435,7 @@ func isRemovalOrOneShotStateUpdate(u *leapmuxv1.WorkerStateUpdate) bool {
 		*leapmuxv1.WorkerStateUpdate_TabPayloadRevoked,
 		*leapmuxv1.WorkerStateUpdate_UserNotificationCleared,
 		*leapmuxv1.WorkerStateUpdate_ReviewChanged,
+		*leapmuxv1.WorkerStateUpdate_SideChatChanged,
 		*leapmuxv1.WorkerStateUpdate_TabCloseFinished,
 		*leapmuxv1.WorkerStateUpdate_AutomationRemoved,
 		*leapmuxv1.WorkerStateUpdate_AutomationRunsChanged:
@@ -813,6 +817,15 @@ func (b *PrivateEventsBus) PublishReviewChanged(owner userid.UserID, repoRoot, b
 	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
 			ReviewChanged: &leapmuxv1.ReviewChanged{RepoRoot: repoRoot, Branch: branch, WorkspaceId: workspaceID},
+		},
+	})
+}
+
+// PublishSideChatChanged tells the apps of the owner that a side chat changed or went away.
+func (b *PrivateEventsBus) PublishSideChatChanged(owner userid.UserID, chatID, workspaceID string) {
+	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_SideChatChanged{
+			SideChatChanged: &leapmuxv1.SideChatChanged{ChatId: chatID, WorkspaceId: workspaceID},
 		},
 	})
 }

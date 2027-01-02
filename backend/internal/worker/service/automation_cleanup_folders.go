@@ -505,6 +505,9 @@ func (e *AutomationEngine) fateOfRefusal(ctx context.Context, path string, err e
 	if stays, ok := errors.AsType[*folderStaysError](err); ok {
 		return stays.fate
 	}
+	if errors.Is(err, errSideChatStopping) {
+		return folderFate{reason: errSideChatStopping.message}
+	}
 	if _, inUse := errors.AsType[*folderInUseError](err); inUse {
 		return folderFate{reason: keptInUse}
 	}

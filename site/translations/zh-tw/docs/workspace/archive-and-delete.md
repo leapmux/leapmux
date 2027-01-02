@@ -3,7 +3,7 @@ title: "封存或刪除工作空間"
 description: "封存工作空間以保留對話記錄，或刪除工作空間。了解哪些內容會留在磁碟上、共享記憶的條目如何處理，以及如何恢復工作空間。"
 type: docs
 weight: 7
-source_blob: 4818789b18e61a9bed3f001e1a6a4efd5393f13c
+source_blob: 049b2ed21e8db546a38b0854c3cdff8d70a651c0
 ---
 
 工作完成後，請將工作空間封存或刪除。本頁比較這兩種方式，並說明各會保留哪些內容。
@@ -16,6 +16,7 @@ source_blob: 4818789b18e61a9bed3f001e1a6a4efd5393f13c
 | --- | --- | --- |
 | 執行中的代理程式與終端機 | 停止 | 停止 |
 | 分頁、對話記錄與版面配置 | 保留（唯讀） | 刪除 |
+| [側邊聊天](/docs/agents/side-chats/#find-a-side-chat-again) | 保留 | 在最後一次提問後保留 30 天。若要提前刪除，請在 **Side Chats** 分頁的 **All** 中刪除。 |
 | [共享記憶](/docs/workspace/shared-memory/)中的條目 | 保留，但不會提供給任何代理程式 | 由您選擇 |
 | 檔案、分支與 worktree | 留在磁碟上 | 留在磁碟上，但您選擇刪除的 Scratch 資料夾除外 |
 | 恢復方式 | **Unarchive** | 無 |
@@ -45,7 +46,7 @@ source_blob: 4818789b18e61a9bed3f001e1a6a4efd5393f13c
 刪除工作空間時，如果該工作空間有下列內容，對話方塊會詢問您如何處理：
 
 - **共享記憶中的條目：**\ 將條目移至工作空間中的某個儲存庫，或刪除條目。已刪除的條目會在共享記憶的 **Deleted** 下保留 {{< duration account-store-retention >}}。工作空間的指示則會隨著工作空間一起刪除。
-- **[Scratch 資料夾](/docs/agents/start-an-agent/#work-without-a-project)：**\ 勾選核取方塊，即可一併刪除該資料夾。這會刪除資料夾中的所有檔案，且無法復原。機器離線時，不會顯示此核取方塊。
+- **[Scratch 資料夾](/docs/agents/start-an-agent/#work-without-a-project)：**\ 勾選核取方塊，即可一併刪除該資料夾。這會刪除資料夾中的所有檔案，且無法復原。刪除資料夾也會停止其中所有仍在回答的[側邊聊天](/docs/agents/side-chats/)。機器離線時，不會顯示此核取方塊。
 
 刪除工作空間後，其 worktree 會留在磁碟上。若要移除這些 worktree，請參閱[清理舊的 worktree](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees)。
 

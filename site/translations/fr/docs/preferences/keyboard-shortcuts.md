@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
+source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -117,6 +117,7 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | New Scratch Agent | Unbound | Unbound | Ouvre le lanceur avec un [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project). |
 | New Scratch Terminal | Unbound | Unbound | Fait de même pour un terminal. |
 | New Automation… | Unbound | Unbound | Ouvre le formulaire permettant de créer une nouvelle [automatisation](/docs/automations/). |
+| Open Side Chats | Unbound | Unbound | Ouvre la liste de vos [discussions parallèles](/docs/agents/side-chats/#find-a-side-chat-again). |
 | Open Memory | Unbound | Unbound | Ouvre la [mémoire partagée](/docs/workspace/shared-memory/). |
 | Fermer un menu, une recherche ou une boîte de dialogue | `Esc` | `Esc` | Ferme un seul de ces éléments à la fois. Vous ne pouvez pas modifier cette touche. |
 

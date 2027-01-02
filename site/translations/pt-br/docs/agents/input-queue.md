@@ -2,8 +2,8 @@
 title: "Enfileirar, agendar e enviar mensagens durante o turno"
 description: "Envie mensagens enquanto um agente trabalha: para o turno em andamento, para a fila ou em um horário agendado. Pause a fila e corrija uma mensagem com falha."
 type: docs
-weight: 3
-source_blob: df81487d0cbe7e1a113f1f6b3ecaf81161eb99f1
+weight: 4
+source_blob: bed94fbad8663cf38277a3f72bdc54e476c7af6a
 ---
 
 Você pode enviar mensagens a um agente enquanto ele trabalha. Esta página explica quando o agente as lê e como mudar isso.
@@ -33,7 +33,16 @@ A *fila de entrada* é a lista de mensagens em espera. A primeira mensagem inici
 
 O LeapMux mantém a fila na máquina do agente. As mensagens permanecem quando você recarrega a página, abre o LeapMux em outro dispositivo ou reinicia o LeapMux.
 
-Na linha de comando, `leapmux agent send` coloca uma mensagem na fila. Adicione `--steer` para enviá-la para o turno em andamento ou `--at +10m` para agendá-la. `--preempt` interrompe o turno em andamento e envia a mensagem em seguida. Essa opção funciona com todos os agentes, e o trabalho não concluído nesse turno é perdido. Quando a mensagem precisa esperar, a saída informa o motivo e indica qual comando faz a mensagem chegar mais cedo ao agente.
+Na linha de comando, `leapmux agent send` envia a mensagem para o turno em andamento, como `⌘Enter` / `Ctrl+Enter` faz por padrão no aplicativo. Se o agente não puder receber a mensagem nesse momento, ela espera na fila. Nesse caso, a saída informa o motivo e indica qual comando faz a mensagem chegar mais cedo ao agente.
+
+Estas opções mudam a entrega:
+
+- `--queue` coloca a mensagem na fila, e o agente a lê depois do turno em andamento.
+- `--at +10m` agenda a mensagem.
+- `--steer` falha se o turno em andamento não puder receber a mensagem. Nesse caso, a mensagem espera na fila.
+- `--preempt` interrompe o turno em andamento e envia a mensagem em seguida. Essa opção funciona com todos os agentes, e o trabalho não concluído nesse turno é perdido.
+
+Com `--wait`, o comando aguarda a resposta à sua mensagem. Essa mensagem entra na fila, a menos que você adicione `--steer` ou `--preempt`.
 
 ## Alterar as mensagens em espera {#change-the-messages-that-wait}
 

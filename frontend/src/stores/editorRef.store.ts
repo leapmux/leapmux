@@ -16,8 +16,6 @@ export interface EditorRef {
   /** Current composer mode so callers never mutate an active control prompt or queue edit. */
   composerMode?: () => EditorComposerMode
   openCharacterPicker?: (mode: PickerMode) => void
-  /** Open the read-only side-question popover for this agent when eligible. */
-  openSideQuestion?: (question?: string) => void
   /**
    * Whether this composer accepts input at all. A thunk, not a boolean: a
    * subagent tab starts out on its provider plugin's guess and flips once the
@@ -38,13 +36,10 @@ const registry = new Map<string, EditorRef>()
 const [registryVersions, setRegistryVersions] = createStore<Record<string, number>>({})
 /** Pending inserts to flush when an editor ref is registered. */
 const pendingInserts = new Map<string, PendingInsert[]>()
-/** Pending side-question opens to flush when an editor ref is registered. */
-const pendingSideQuestions = new Map<string, string>()
 
 // The text belongs to an editor of the account.
 onAccountDataDeleted(() => {
   pendingInserts.clear()
-  pendingSideQuestions.clear()
   setRegistryVersions(reconcile({}))
 })
 
@@ -94,7 +89,6 @@ function guarded(ref: EditorRef): EditorRef {
           },
         }
       : {}),
-    ...(ref.openSideQuestion ? { openSideQuestion: ref.openSideQuestion } : {}),
   }
 }
 
@@ -153,11 +147,6 @@ export function registerEditorRef(agentId: string, ref: EditorRef): () => void {
           options.onDropped?.('unavailable')
       }
     }
-  }
-  const pendingSideQuestion = pendingSideQuestions.get(agentId)
-  if (pendingSideQuestion !== undefined && editor.openSideQuestion) {
-    pendingSideQuestions.delete(agentId)
-    editor.openSideQuestion(pendingSideQuestion)
   }
   return release
 }
@@ -239,22 +228,6 @@ export function prependToAgentEditor(
     ...options,
     canInsert: () => (getEditorRef(agentId)?.composerMode?.() ?? 'message') === 'message' && options.canInsert?.() !== false,
   })
-}
-
-/**
- * Open the read-only side-question popover for `agentId`, queueing the request
- * until the target editor mounts when the tab is currently unmounted.
- */
-export function openAgentSideQuestion(agentId: string, question = ''): boolean {
-  const ref = registry.get(agentId)
-  if (ref !== undefined) {
-    if (!ref.openSideQuestion)
-      return false
-    ref.openSideQuestion(question)
-    return true
-  }
-  pendingSideQuestions.set(agentId, question)
-  return true
 }
 
 function applyPendingToDraft(ref: EditorRef, inserts: readonly Pick<PendingInsert, 'text' | 'mode'>[]): boolean {

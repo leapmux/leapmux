@@ -291,6 +291,40 @@
                           }
                         }
                       }
+                    },
+                    {
+                      "additionalProperties": false,
+                      "required": [
+                        "terminal"
+                      ],
+                      "properties": {
+                        "terminal": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "terminal_id",
+                            "terminal_title",
+                            "line_count"
+                          ],
+                          "properties": {
+                            "terminal_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "terminal_title": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "working_dir": {
+                              "type": "string"
+                            },
+                            "line_count": {
+                              "type": "integer",
+                              "minimum": 1
+                            }
+                          }
+                        }
+                      }
                     }
                   ]
                 },

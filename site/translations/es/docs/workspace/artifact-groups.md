@@ -3,7 +3,7 @@ title: "Grupos de artefactos"
 description: "Reúna capturas de pantalla, informes y tablas relacionados de un agente en un grupo. Recorra la galería, descárguelo como archivo ZIP y publique una carpeta."
 type: docs
 weight: 12
-source_blob: 746bdeb6b7be52530ecd413f2475172ad96e201e
+source_blob: 99d975eff6b2a136fa9cd80ab0607f4a832ca4f3
 ---
 
 Un **grupo de artefactos** es una carpeta de [artefactos](/docs/workspace/artifacts/) relacionados, como las capturas de pantalla y el informe de una ejecución de pruebas. Puede contener subgrupos, y cada artefacto en su interior conserva sus propias versiones.
@@ -69,6 +69,7 @@ Un agente usa estos comandos durante su turno, y usted puede usarlos en una pest
 Estas opciones resultan útiles en un script:
 
 - **Omitir archivos:** Pase `--exclude "*.log"`. LeapMux siempre omite `.git`.
+- **Reunir artefactos publicados uno por uno:** Pase `--artifact <artifact>` para cada artefacto, con o sin una carpeta. Cada uno pasa al grupo con todas sus versiones. Cada artefacto conserva su nombre de archivo o usa su título cuando no tiene nombre de archivo. Cuando el grupo ya contiene ese nombre, LeapMux añade un número, como en `screenshot-2.png`.
 - **Archivos eliminados:** Un artefacto permanece en el grupo cuando su archivo ya no está en la carpeta. Pase `--prune` para quitarlo del grupo.
 - **Un solo archivo:** `leapmux artifact publish <file> --group <group>` añade un artefacto al grupo.
 - **Sin tarjeta en el chat:** Pase `--no-card`.

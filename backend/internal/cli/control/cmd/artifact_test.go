@@ -71,6 +71,35 @@ func TestArtifactCLIPublishPreservesFilesAndStdin(t *testing.T) {
 	}
 }
 
+func TestArtifactCLIPublishSuggestsAGroup(t *testing.T) {
+	view := func(others ...string) *leapmuxv1.ArtifactRevisionView {
+		return &leapmuxv1.ArtifactRevisionView{UngroupedArtifactIds: others, Revision: &leapmuxv1.ArtifactRevision{
+			Ref: &leapmuxv1.ArtifactRef{ArtifactId: "a3", RevisionId: "r1"}, Ordinal: 1, Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+		}}
+	}
+	for name, tc := range map[string]struct {
+		others []string
+		hint   string
+	}{
+		"the first artifact": {nil, ""},
+		"a third artifact":   {[]string{"a1", "a2"}, `hint: the 3 newest artifacts that this tab published outside a group are still separate. When they belong together, move them into one artifact group: leapmux artifact group publish --title "<title>" --artifact a1 --artifact a2 --artifact a3`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			startRPCIPC(t, &rpcHub{}, &rpcDispatcher{answer: view(tc.others...)})
+			for _, format := range []string{"json", "text"} {
+				result := runControlIn(t, "# Plan", "artifact", "publish", "--kind", "markdown", "--input", "-", "--format", format)
+				require.Zero(t, result.Code, result.Stderr)
+				assert.NotContains(t, result.Stdout, "hint:", "stdout holds only the receipt")
+				if tc.hint == "" {
+					assert.Empty(t, result.Stderr)
+				} else {
+					assert.Contains(t, result.Stderr, tc.hint)
+				}
+			}
+		})
+	}
+}
+
 func TestArtifactCLIPublishRefusesOversizedStdinBeforeRPC(t *testing.T) {
 	worker := &rpcDispatcher{}
 	startRPCIPC(t, &rpcHub{}, worker)

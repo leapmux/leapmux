@@ -14,6 +14,7 @@ import { createWorkspaceTabOrder } from '~/components/workspace/workspaceTabOrde
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/shortcuts/context'
+import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { isCommandAvailable } from '~/lib/shortcuts/keybindings'
 import { isMac } from '~/lib/shortcuts/platform'
 import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
@@ -111,6 +112,8 @@ function makeTab(type: Tab['type'], fields: Omit<BaseTab, 'workspaceId'> & { wor
       return { ...base, type: TabType.ARTIFACTS }
     case TabType.USAGE:
       return { ...base, type: TabType.USAGE }
+    case TabType.SIDE_CHATS:
+      return { ...base, type: TabType.SIDE_CHATS }
     case TabType.BROWSER:
       return {
         ...base,
@@ -1660,6 +1663,15 @@ describe('useShortcuts', () => {
     finally {
       viewport.remove()
     }
+  })
+
+  it('registers app.openSideChats under App without a default shortcut', () => {
+    const onOpenSideChatsTab = vi.fn()
+    renderShortcuts({ ...makeProps(), onOpenSideChatsTab })
+    expect(getCommand('app.openSideChats')).toMatchObject({ title: 'Open Side Chats', category: 'App' })
+    expect([...CORE_KEYBINDINGS, ...WORKSPACE_KEYBINDINGS].some(binding => binding.command === 'app.openSideChats')).toBe(false)
+    executeCommand('app.openSideChats')
+    expect(onOpenSideChatsTab).toHaveBeenCalledOnce()
   })
 
   describe('app.openUsage', () => {

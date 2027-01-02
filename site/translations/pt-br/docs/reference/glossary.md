@@ -3,7 +3,7 @@ title: "Glossário"
 description: "O significado dos termos do LeapMux e da documentação, de agent a worktree. Cada verbete tem uma definição curta e um link para a página que o explica."
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 Esta página define os termos usados no LeapMux e na documentação. Cada verbete contém um link para a página com os detalhes.
@@ -264,6 +264,10 @@ No caso da sua conta, uma sessão é o login de um navegador ou do LeapMux Deskt
 
 Os fatos e as instruções que todos os seus agentes leem, qualquer que seja o fornecedor deles. Cada fato é uma entrada. Cada uma das suas máquinas contém a memória completa. Consulte [Memória compartilhada e funções](/docs/workspace/shared-memory/).
 
+### Side chat (chat paralelo) {#side-chat}
+
+Uma pergunta a um agente que fica fora da conversa dele, com a resposta e as perguntas de acompanhamento. Consulte [Perguntar em um chat paralelo](/docs/agents/side-chats/).
+
 ### Snapshot {#snapshot}
 
 Um estado salvo em um determinado momento. No caso das worktrees, é o resultado combinado de vários branches que você quer testar: consulte [Verificar o trabalho paralelo antes do merge](/docs/guides/verify-parallel-work/). No caso de uma aba de navegador, é a descrição em texto da página que um agente lê: consulte [Permitir que um agente use o navegador](/docs/cli/agent-browser/).
@@ -296,7 +300,7 @@ Um auxiliar que um agente inicia por conta própria para uma parte do trabalho d
 
 ### Tab (aba) {#tab}
 
-Um item em um tile, de um destes nove tipos: agente, terminal, navegador, arquivo, imagem, artefato, grupo de artefatos, Artifacts Library (biblioteca de artefatos) ou Usage (uso). Consulte [Abas](/docs/workspace/tabs/).
+Um item em um tile, de um destes dez tipos: agente, terminal, navegador, arquivo, imagem, artefato, grupo de artefatos, Artifacts Library (biblioteca de artefatos), Usage (uso) ou Side Chats (chats paralelos). Consulte [Abas](/docs/workspace/tabs/).
 
 ### Tile {#tile}
 

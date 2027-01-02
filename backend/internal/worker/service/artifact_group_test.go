@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -1012,6 +1014,95 @@ func TestArtifactPublicationSuppressCardAndAttachToGroup(t *testing.T) {
 	refuse("a full group", f.direct, full, "one-more.md", codes.InvalidArgument)
 }
 
+// The reply of a publication lists what the same tab published one by one a short time ago, so that the
+// CLI can suggest one group.
+func TestPublicationListsTheUngroupedArtifactsOfTheTab(t *testing.T) {
+	t.Parallel()
+	clock := quartz.NewMock(t)
+	f := newGroupFixture(t, withClock(clock))
+	publish := func(caller channel.Caller, request *leapmuxv1.PublishArtifactRequest) (string, []string) {
+		t.Helper()
+		f.requests++
+		if request.RequestId == "" {
+			request.RequestId = fmt.Sprintf("single-%d", f.requests)
+		}
+		request.Title, request.Source = "Notes", []byte("# "+request.RequestId)
+		if request.Base == nil {
+			request.Kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN
+		}
+		var view leapmuxv1.ArtifactRevisionView
+		callArtifactRPC(t, f.dispatcher, caller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &view)
+		return view.GetRevision().GetRef().GetArtifactId(), view.GetUngroupedArtifactIds()
+	}
+	plain := func(caller channel.Caller) (string, []string) {
+		t.Helper()
+		return publish(caller, &leapmuxv1.PublishArtifactRequest{})
+	}
+
+	// The mock clock cannot pass the timer of another part of the service in one step.
+	advance := func(rest time.Duration) {
+		t.Helper()
+		for rest > 0 {
+			step := rest
+			if next, exists := clock.Peek(); exists {
+				step = min(step, next)
+			}
+			clock.Advance(step).MustWait(t.Context())
+			rest -= step
+		}
+	}
+
+	first, others := plain(f.tabA)
+	assert.Empty(t, others, "the first artifact of a tab")
+	advance(time.Minute)
+	_, others = plain(f.tabB)
+	assert.Empty(t, others, "another terminal")
+	_, others = plain(f.agent)
+	assert.Empty(t, others, "an agent after a terminal")
+	_, others = plain(f.direct)
+	assert.Empty(t, others, "the owner has no tab")
+	second, others := plain(f.tabA)
+	assert.Equal(t, []string{first}, others)
+	advance(time.Minute)
+	_, others = publish(f.agent, &leapmuxv1.PublishArtifactRequest{SuppressCard: true})
+	assert.Len(t, others, 1, "an agent with its earlier artifact")
+
+	var head leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, f.dispatcher, f.tabA, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "third", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Notes", Source: []byte("# third"),
+	}, &head)
+	third := head.GetRevision().GetRef().GetArtifactId()
+	assert.Equal(t, []string{first, second}, head.GetUngroupedArtifactIds(), "the oldest comes first")
+	_, others = publish(f.tabA, &leapmuxv1.PublishArtifactRequest{Base: testArtifactAddress(&head)})
+	assert.Empty(t, others, "a new version in place")
+
+	group := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{Title: "Group", Items: []*leapmuxv1.ArtifactGroupItemInput{
+		{RelativePath: "first.md", ExistingArtifactId: first},
+	}}).GetGroup().GetGroupId()
+	_, others = publish(f.tabA, &leapmuxv1.PublishArtifactRequest{ParentGroupId: group, GroupRelativePath: "inside.md"})
+	assert.Empty(t, others, "an artifact inside a group")
+	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure, &leapmuxv1.HideArtifactRequest{ArtifactId: second}, &leapmuxv1.HideArtifactResponse{})
+	f.exec(t, "INSERT INTO artifact_discovery_identities (original_message_id, block_locator, revision_id) SELECT 'm', 'b', latest_revision_id FROM artifact_families WHERE id = ?", third)
+	fourth, others := plain(f.tabA)
+	assert.Empty(t, others, "a grouped, a hidden, and a discovered artifact do not count")
+
+	advance(ungroupedArtifactWindow)
+	fifth, others := plain(f.tabA)
+	assert.Equal(t, []string{fourth}, others, "the start of the window counts")
+	advance(ungroupedArtifactWindow + time.Millisecond)
+	_, others = plain(f.tabA)
+	assert.NotContains(t, others, fifth, "an artifact before the window")
+
+	var published []string
+	for range maxUngroupedArtifacts + 2 {
+		advance(time.Millisecond)
+		id, earlier := plain(f.tabB)
+		published, others = append(published, id), earlier
+	}
+	before := published[:len(published)-1]
+	assert.Equal(t, before[len(before)-maxUngroupedArtifacts:], others, "the limit keeps the newest artifacts, and the oldest of them comes first")
+}
+
 func TestArtifactInAGroupTakesItsNameFromTheFileOrTheTitle(t *testing.T) {
 	t.Parallel()
 	f := newGroupFixture(t)
@@ -1031,6 +1122,88 @@ func TestArtifactInAGroupTakesItsNameFromTheFileOrTheTitle(t *testing.T) {
 		assert.Equal(t, tc.want, f.familyRow(t, view.GetRevision().GetRef().GetArtifactId()).GroupRelativePath, tc.id)
 	}
 	f.refuse(t, f.tabA, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request("again", "report.md", "Other"), codes.InvalidArgument, "a second artifact with the same name")
+}
+
+// Each screenshot of a browser has the file name screenshot.png, so an existing artifact without a path takes
+// a free one.
+func TestExistingArtifactWithoutAPathTakesAFreeOne(t *testing.T) {
+	t.Parallel()
+	f := newGroupFixture(t)
+	standalone := func(fileName, title string) *leapmuxv1.ArtifactGroupItemInput {
+		t.Helper()
+		f.requests++
+		request := &leapmuxv1.PublishArtifactRequest{
+			RequestId: fmt.Sprintf("single-%d", f.requests), Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+			FileName: fileName, Title: title, Source: []byte("# " + title),
+		}
+		if path.Ext(fileName) == ".png" {
+			request.Kind, request.Source = leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, testPNGBytes(t, 8, 8)
+		}
+		var view leapmuxv1.ArtifactRevisionView
+		callArtifactRPC(t, f.dispatcher, f.tabA, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &view)
+		return &leapmuxv1.ArtifactGroupItemInput{ExistingArtifactId: view.GetRevision().GetRef().GetArtifactId()}
+	}
+	screenshot := func() *leapmuxv1.ArtifactGroupItemInput { return standalone("screenshot.png", "Login") }
+	paths := func(response *leapmuxv1.PublishArtifactGroupResponse) []string {
+		found := []string{}
+		for _, item := range response.GetItems() {
+			found = append(found, item.GetRelativePath())
+		}
+		return found
+	}
+
+	created := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{Title: "Login", Items: []*leapmuxv1.ArtifactGroupItemInput{
+		screenshot(), screenshot(), standalone("", "Plan 1.5 / draft"), standalone("", "Plan 1.5 / draft"),
+		standalone("Makefile", "Build"), standalone("Makefile", "Build"),
+	}})
+	assert.Equal(t, []string{
+		"screenshot.png", "screenshot-2.png", "Plan 1.5 - draft", "Plan 1.5 - draft-2", "Makefile", "Makefile-2",
+	}, paths(created), "a number stands before the extension of a file name, and at the end of a title")
+	group := created.GetGroup().GetGroupId()
+
+	revised := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{TargetGroupId: group, Items: []*leapmuxv1.ArtifactGroupItemInput{screenshot()}})
+	assert.Equal(t, []string{"screenshot-3.png"}, paths(revised), "the names of the group are taken")
+
+	// An item without a path comes first here, and still leaves the paths that the batch states to their items.
+	named := screenshot()
+	named.RelativePath = "screenshot-4.png"
+	mixed := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		TargetGroupId: group, Subgroups: []*leapmuxv1.ArtifactGroupSubgroupInput{{RelativePath: "screenshot-5.png"}},
+		Items: []*leapmuxv1.ArtifactGroupItemInput{screenshot(), named, groupImage(t, "screenshot-6.png")},
+	})
+	assert.Equal(t, []string{"screenshot-7.png", "screenshot-4.png", "screenshot-6.png"}, paths(mixed))
+
+	nested := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{Title: "Nested", ParentGroupId: group, SubgroupPath: "nested", Items: []*leapmuxv1.ArtifactGroupItemInput{
+		groupImage(t, "screenshot.png"), screenshot(),
+	}})
+	assert.Equal(t, []string{"screenshot.png", "screenshot-2.png"}, paths(nested), "a name is free in another group")
+
+	replaced := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		TargetGroupId: nested.GetGroup().GetGroupId(), PruneMissing: true, Items: []*leapmuxv1.ArtifactGroupItemInput{screenshot()},
+	})
+	assert.Equal(t, []string{"screenshot.png"}, paths(replaced), "a removed artifact leaves its name free")
+	assert.EqualValues(t, 1, replaced.GetGroup().GetItemCount())
+
+	taken := screenshot()
+	taken.RelativePath = "screenshot.png"
+	twice := screenshot()
+	withTitle := screenshot()
+	withTitle.Title = "Another title"
+	absent := &leapmuxv1.ArtifactGroupItemInput{ExistingArtifactId: "absent"}
+	for name, tc := range map[string]struct {
+		items   []*leapmuxv1.ArtifactGroupItemInput
+		code    codes.Code
+		message string
+	}{
+		"a stated path that is taken":   {[]*leapmuxv1.ArtifactGroupItemInput{taken}, codes.InvalidArgument, `already has an entry at "screenshot.png"`},
+		"one artifact twice":            {[]*leapmuxv1.ArtifactGroupItemInput{twice, twice}, codes.InvalidArgument, "the batch adds the existing artifact " + twice.GetExistingArtifactId() + " twice"},
+		"a new title without a path":    {[]*leapmuxv1.ArtifactGroupItemInput{withTitle}, codes.InvalidArgument, "artifact " + withTitle.GetExistingArtifactId() + ": an existing artifact keeps its own title"},
+		"an absent artifact":            {[]*leapmuxv1.ArtifactGroupItemInput{absent}, codes.NotFound, "artifact"},
+		"a new artifact without a path": {[]*leapmuxv1.ArtifactGroupItemInput{groupItem("", "# A")}, codes.InvalidArgument, "a group path must not be empty"},
+	} {
+		message := f.refuseBatch(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{TargetGroupId: group, Items: tc.items}, tc.code, name)
+		assert.Contains(t, message, tc.message, name)
+	}
 }
 
 func TestLinkArtifactAcceptsEverySourceOfTheBase(t *testing.T) {

@@ -48,7 +48,7 @@ A clear also restarts an agent whose start failed.
 A subagent refuses a clear.`,
 		Examples: []cli.Example{
 			{Command: "leapmux agent clear 87a19d5f"},
-			{Comment: "Clear the context, then give the agent its next task.", Command: `leapmux agent clear 87a19d5f && leapmux agent send 87a19d5f "Review the diff of the last commit"`},
+			{Comment: "Clear the context, then give the agent its next task.", Command: `leapmux agent clear 87a19d5f && leapmux agent send 87a19d5f "Review the diff of the last commit" --queue`},
 		},
 		Flags:    addTargetWorkspaceFlag,
 		Complete: completeTargets,

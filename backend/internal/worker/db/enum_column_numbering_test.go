@@ -115,8 +115,10 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		{"worker_settings.color", "UPDATE worker_settings SET color = ?", "SELECT typeof(color), color FROM worker_settings", 1, int64(leapmuxv1.WorkerColor_WORKER_COLOR_ROSE), nil, true},
 		{"tab_attention.tab_type", "UPDATE tab_attention SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_attention", 1, 2, []int64{1, 2}, false},
 		{"tab_attention.attention_kind", "UPDATE tab_attention SET attention_kind = ?1, attention_seq = CASE WHEN ?1 IS NULL THEN 0 ELSE 1 END, ack_seq = 0, occurred_at = CASE WHEN ?1 IS NULL THEN NULL ELSE '2026-01-01T00:00:00.000Z' END", "SELECT typeof(attention_kind), attention_kind FROM tab_attention", 1, 5, nil, true},
+		{"side_chat_turns.agent_provider", "UPDATE side_chat_turns SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM side_chat_turns", 1, slices.Max(providers), providers, false},
+		{"side_chat_turns.state", "UPDATE side_chat_turns SET state = ?", "SELECT typeof(state), state FROM side_chat_turns", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.SideChatTurnState_name)), nil, false},
 		{"review_draft_comments.side", "UPDATE review_draft_comments SET side = ?1, anchor_kind = CASE WHEN ?1 IS NULL THEN 2 ELSE 1 END", "SELECT typeof(side), side FROM review_draft_comments", 1, int64(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_BOTH), nil, true},
-		{"review_draft_comments.anchor_kind", "UPDATE review_draft_comments SET anchor_kind = ?1, side = CASE WHEN ?1 = 1 THEN 1 ELSE NULL END", "SELECT typeof(anchor_kind), anchor_kind FROM review_draft_comments", 1, int64(leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_CHAT_MESSAGE), nil, false},
+		{"review_draft_comments.anchor_kind", "UPDATE review_draft_comments SET anchor_kind = ?1, side = CASE WHEN ?1 = 1 THEN 1 ELSE NULL END", "SELECT typeof(anchor_kind), anchor_kind FROM review_draft_comments", 1, int64(leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_TERMINAL), nil, false},
 		{"usage_accounts.agent_provider", "UPDATE usage_accounts SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_accounts", 1, slices.Max(providers), providers, false},
 		{"usage_events.agent_provider", "UPDATE usage_events SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_events", 1, slices.Max(providers), providers, false},
 		{"usage_events.source_origin", "UPDATE usage_events SET source_origin = ?", "SELECT typeof(source_origin), source_origin FROM usage_events", 1, 2, nil, false},
@@ -177,6 +179,8 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO tab_attention (tab_id, tab_type, attention_seq, ack_seq, attention_kind, occurred_at) VALUES ('enum-attn', 1, 1, 0, 1, '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO agent_memory_objects (agent_id, object_id, start_change_id) VALUES ('enum-owner', 'memory/enum', 'start')",
 		"INSERT INTO review_draft_comments (id, user_id, repo_root, branch_name, anchor_kind, file_path, side, new_start_line, new_end_line, body, created_at) VALUES ('enum-draft', 'enum-user', '/repo', 'main', 1, 'a.go', 2, 1, 1, 'body', '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO side_chats (id, user_id, workspace_id, source, created_at, last_asked_at) VALUES ('enum-chat', 'enum-user', 'enum-ws', X'01', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO side_chat_turns (id, chat_id, ordinal, agent_id, agent_provider, question, state, asked_at) VALUES ('enum-turn', 'enum-chat', 1, 'enum-owner', 1, 'question', 1, '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO usage_accounts (id, agent_provider, identity_key) VALUES ('enum-usage-acct', 1, 'claude:enum')",
 		"INSERT INTO usage_events (id, agent_provider, dedup_key, source_origin, occurred_at, cost_source) VALUES ('enum-usage-evt', 1, 'enum-dedup', 1, '2026-01-01T00:00:00.000Z', 5)",
 		"INSERT INTO usage_hourly_rollups (utc_hour_bucket, agent_provider, source_origin, cost_source) VALUES ('2026-01-01T00:00:00Z', 1, 1, 5)",
@@ -698,9 +702,15 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 		},
 		{
 			column:       "review_draft_comments.anchor_kind",
-			check:        "CHECK (anchor_kind BETWEEN 1 AND 5)",
-			lastAccepted: int32(leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_CHAT_MESSAGE),
+			check:        "CHECK (anchor_kind BETWEEN 1 AND 6)",
+			lastAccepted: int32(leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_TERMINAL),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ReviewCommentAnchorKind_name),
+		},
+		{
+			column:       "side_chat_turns.state",
+			check:        "CHECK (state BETWEEN 1 AND 4)",
+			lastAccepted: int32(leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_STOPPED),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.SideChatTurnState_name),
 		},
 		{
 			column:       "usage_events.source_origin",
@@ -812,7 +822,8 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 				require.True(t, found)
 				assert.Equal(t, 1, strings.Count(snapshot, c.check))
 				declarations = before + after
-			} else if strings.HasPrefix(c.column, "usage_") || strings.HasPrefix(c.column, "automation") || c.column == "agent_todos.status" {
+			} else if strings.HasPrefix(c.column, "usage_") || strings.HasPrefix(c.column, "automation") ||
+				strings.HasPrefix(c.column, "side_chat_turns.") || c.column == "control_deliveries.state" || c.column == "agent_todos.status" {
 				table, _, found := strings.Cut(c.column, ".")
 				require.True(t, found)
 				_, after, found := strings.Cut(sql, "CREATE TABLE "+table+" (")
@@ -864,6 +875,7 @@ func TestAgentProviderColumnChecksMatchProto(t *testing.T) {
 		"agents":                    "agent_provider",
 		"agent_input_queue_items":   "sender_provider",
 		"provider_option_catalogs":  "agent_provider",
+		"side_chat_turns":           "agent_provider",
 		"usage_accounts":            "agent_provider",
 		"usage_events":              "agent_provider",
 		"usage_hourly_rollups":      "agent_provider",
@@ -1037,8 +1049,8 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	require.True(t, found)
 	assert.Contains(t, declaration, "CHECK (state BETWEEN 1 AND 6)")
 	assert.Equal(t, int32(6), lastDeclaredOrdinal(t, leapmuxv1.TabCreationState_name))
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 9)")
-	assert.Equal(t, int32(9), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 10)")
+	assert.Equal(t, int32(10), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
 	assert.Contains(t, declaration, "CHECK (cancel_action BETWEEN 1 AND 2)")
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
 	assert.Contains(t, declaration, "CHECK (cancel_mode BETWEEN 1 AND 4)")
@@ -1134,6 +1146,7 @@ func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
 		int64(leapmuxv1.TabType_TAB_TYPE_BROWSER),
 		int64(leapmuxv1.TabType_TAB_TYPE_USAGE),
 		int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP),
+		int64(leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS),
 	}, kinds)
 
 	data, err := os.ReadFile(workerMigration)
@@ -1142,7 +1155,7 @@ func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
 	require.True(t, found)
 	declaration, _, found := strings.Cut(suffix, "\n);")
 	require.True(t, found)
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 3 AND 9)")
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 3 AND 10)")
 
 	store := integerEnumStore(t)
 	var admitted []int64
@@ -1301,10 +1314,14 @@ func TestTabLocationsPayloadFilterMatchesProtoOrdinals(t *testing.T) {
 		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'group-tab', ?, '/repo', X'')",
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP)
 	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(),
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'side-chats-tab', ?, '/repo', X'')",
+		leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS)
+	require.NoError(t, err)
 
 	var nonGitCount int
 	require.NoError(t, store.QueryRowContext(t.Context(),
-		"SELECT COUNT(*) FROM tab_locations WHERE tab_id IN ('img-tab', 'art-tab', 'lib-tab', 'usage-tab', 'group-tab')").Scan(&nonGitCount))
+		"SELECT COUNT(*) FROM tab_locations WHERE tab_id IN ('img-tab', 'art-tab', 'lib-tab', 'usage-tab', 'group-tab', 'side-chats-tab')").Scan(&nonGitCount))
 	assert.Equal(t, 0, nonGitCount)
 
 	var browserCount int
@@ -1415,4 +1432,12 @@ func TestOpenAgentFailoverIndexOrdinals(t *testing.T) {
 		require.True(t, found, name)
 		assert.Contains(t, query, wantRange, name)
 	}
+}
+
+// The partial index that keeps one running turn for each side chat holds the ordinal of RUNNING.
+func TestSideChatRunningIndexMatchesItsEnum(t *testing.T) {
+	t.Parallel()
+	want := fmt.Sprintf("CREATE UNIQUE INDEX idx_side_chat_turns_running ON side_chat_turns(chat_id) WHERE state = %d;",
+		leapmuxv1.SideChatTurnState_SIDE_CHAT_TURN_STATE_RUNNING)
+	assert.Contains(t, statementsOfMigration(t), want)
 }

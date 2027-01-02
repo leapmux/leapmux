@@ -1005,6 +1005,36 @@ export function checkFileRead(v, wire) {
 }
 
 // ---------------------------------------------------------------------------
+// side-chat: the limit of the text that a side chat quotes
+// ---------------------------------------------------------------------------
+
+export function checkSideChat(v) {
+  mustBe(Number.isSafeInteger(v.excerptMaxBytes) && v.excerptMaxBytes > 0, 'side-chat.json', 'excerptMaxBytes must be a positive safe integer')
+  mustBe(v.excerptMaxBytes % 1024 === 0, 'side-chat.json', 'excerptMaxBytes must be a whole number of KiB, because the card of a side chat states it in KiB')
+  return {}
+}
+
+export function emitGoSideChat(v) {
+  return `${GO_HEADER('side-chat.json')}package contracts
+
+// SideChatExcerptMaxBytes is the most bytes of the selected text that a
+// question in a side chat holds. The browser cuts a longer selection, and the
+// Worker refuses it.
+const SideChatExcerptMaxBytes = ${v.excerptMaxBytes}
+`
+}
+
+export function emitTsSideChat(v) {
+  return `${TS_HEADER('side-chat.json')}
+/**
+ * The most UTF-8 bytes of the selected text that a question in a side chat
+ * holds. The browser cuts a longer selection, and the Worker refuses it.
+ */
+export const SIDE_CHAT_EXCERPT_MAX_BYTES = ${v.excerptMaxBytes} as const
+`
+}
+
+// ---------------------------------------------------------------------------
 // browser-files: the limits of the files that the user gives a page
 // ---------------------------------------------------------------------------
 
@@ -8372,6 +8402,15 @@ const DOMAINS = [
       checkFileRead(v, read('wire'))
       out['backend/generated/contracts/file-read.go'] = emitGoFileRead(v)
       out['frontend/src/generated/contracts/file-read.ts'] = emitTsFileRead(v)
+    },
+  },
+  {
+    name: 'side-chat',
+    emit(out, read) {
+      const v = read('side-chat')
+      checkSideChat(v)
+      out['backend/generated/contracts/side-chat.go'] = emitGoSideChat(v)
+      out['frontend/src/generated/contracts/side-chat.ts'] = emitTsSideChat(v)
     },
   },
   {

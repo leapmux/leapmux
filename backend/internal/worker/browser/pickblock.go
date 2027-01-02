@@ -7,6 +7,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/markdownfence"
 )
 
 const (
@@ -68,7 +69,7 @@ func formatPickBlock(tabID string, pick *leapmuxv1.BrowserPick) string {
 		add("html: %s", html)
 	}
 	content := strings.Join(lines, "\n")
-	fence := strings.Repeat("`", max(3, longestBacktickRun(content)+1))
+	fence := markdownfence.For(content)
 	target := "--tab " + tab
 	if page != "" {
 		target += " --page " + page
@@ -103,18 +104,4 @@ func sourceLine(source *leapmuxv1.BrowserSourceLocation) string {
 // oneLine replaces each CR and LF with a space, so a field stays on its line.
 func oneLine(s string) string {
 	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(s)
-}
-
-// longestBacktickRun is the length of the longest run of backticks in s.
-func longestBacktickRun(s string) int {
-	longest, run := 0, 0
-	for _, r := range s {
-		if r == '`' {
-			run++
-			longest = max(longest, run)
-			continue
-		}
-		run = 0
-	}
-	return longest
 }

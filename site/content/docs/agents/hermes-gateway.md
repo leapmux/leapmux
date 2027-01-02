@@ -2,7 +2,7 @@
 title: "Restart the Hermes Gateway"
 description: "Restart the background service that runs your Hermes tabs in LeapMux: what a restart stops, the steps in the app, and what each result means."
 type: docs
-weight: 8
+weight: 9
 ---
 
 This page shows how to restart the Hermes gateway from LeapMux, for example to load a changed configuration or a new version of Hermes. LeapMux never restarts the gateway by itself.

@@ -788,6 +788,9 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 		"git_repo": {Update: &leapmuxv1.WorkerStateUpdate_GitRepo{
 			GitRepo: &leapmuxv1.GitRepoStateLevel{Toplevel: "/repo"},
 		}},
+		"side_chat_changed": {Update: &leapmuxv1.WorkerStateUpdate_SideChatChanged{
+			SideChatChanged: &leapmuxv1.SideChatChanged{ChatId: "chat-1", WorkspaceId: "ws-1"},
+		}},
 		"review_changed": {Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
 			ReviewChanged: &leapmuxv1.ReviewChanged{RepoRoot: "/repo", Branch: "feat"},
 		}},

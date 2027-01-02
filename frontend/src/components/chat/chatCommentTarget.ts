@@ -1,7 +1,6 @@
-import type { SelectionCommentInput, SelectionCommentTargetOf } from '~/components/common/selectionComment'
+import type { SelectionCommentInput, SelectionCommentResult, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import { create } from '@bufbuild/protobuf'
 import { resolveArtifactCommentTarget } from '~/components/artifacts/artifactQuoteContext'
-import { showWarnToast } from '~/components/common/Toast'
 import { ReviewCommentAnchorSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { extractQuoteContextFromRanges } from '~/lib/quoteUtils'
 
@@ -56,7 +55,7 @@ export function createChatCommentTargetResolver(opts: {
 }) {
   return (
     input: SelectionCommentInput,
-  ): SelectionCommentTargetOf<'artifact'> | SelectionCommentTargetOf<'chatMessage'> | undefined => {
+  ): SelectionCommentResult<SelectionCommentTargetOf<'artifact'> | SelectionCommentTargetOf<'chatMessage'>> => {
     const artifactTarget = resolveArtifactCommentTarget(input)
     if (artifactTarget)
       return artifactTarget
@@ -66,8 +65,7 @@ export function createChatCommentTargetResolver(opts: {
     if (!chatCtx)
       return undefined
     if (!('messageSeq' in chatCtx)) {
-      showWarnToast('Wait for this message to finish before commenting on it.')
-      return undefined
+      return { refusal: 'Wait for this message to finish before commenting on it.' }
     }
     const snippet = extractQuoteContextFromRanges(input.ranges, chatCtx.rowEl)
     const quotedHunk = snippet.exact || input.excerpt.map(p => p.markdown).join('\n\n')

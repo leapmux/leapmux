@@ -27,6 +27,7 @@ import type {
   ProviderPresets,
   QuakePanelAction,
   ReviewChanged,
+  SideChatChanged,
   TabAttentionState,
   TabTunnelInfo,
   TerminalSignalEvent,
@@ -139,6 +140,7 @@ export interface OpenWorkerPrivateEventStreamOpts {
   onGitRepo?: (evt: GitRepoStateLevel, meta: WorkerPrivateEventMeta) => void
   /** A review mark or a draft comment of a branch changed. No bootstrap replays it. */
   onReviewChanged?: (evt: ReviewChanged, meta: WorkerPrivateEventMeta) => void
+  onSideChatChanged?: (evt: SideChatChanged, meta: WorkerPrivateEventMeta) => void
   /** Authoritative input queue revision for one agent. */
   onAgentInputQueueRevision?: (evt: AgentInputQueueRevisionLevel, meta: WorkerPrivateEventMeta) => void
   /** Authoritative command catalog invalidation pulse for one agent (or worker-wide when `agentId === ''`). */
@@ -505,6 +507,9 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                 break
               case 'reviewChanged':
                 opts.onReviewChanged?.(u.value, meta)
+                break
+              case 'sideChatChanged':
+                opts.onSideChatChanged?.(u.value, meta)
                 break
               case 'tabPayloadRegistered': {
                 const r = u.value

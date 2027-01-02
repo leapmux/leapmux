@@ -3,7 +3,7 @@ title: "審查變更並傳送評論"
 description: "查看代理程式在分支上的變更、對個別程式碼行加上評論、以一則訊息傳送所有評論，然後提交、推送並建立 pull request。"
 type: docs
 weight: 2
-source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
+source_blob: c805d661adefe9922498cbc3f0e661739bff4dc6
 ---
 
 本指南說明如何像審查同事的工作一樣審查代理程式的工作：查看差異、對程式碼行加上評論、檢查修正內容，並推送結果。
@@ -25,7 +25,9 @@ source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   此評論是草稿，代理程式還不會收到。您也可以在轉譯後的 Markdown、HTML 預覽、artifact 或聊天訊息中選取文字，在該處新增評論草稿。
+   此評論是草稿，代理程式還不會收到。您也可以在轉譯後的 Markdown、HTML 預覽、artifact、聊天訊息或終端機中選取文字，在該處新增評論草稿。
+
+   如果不了解這些行的內容，請按一下 **Ask in Side Chat…**，而不是 **Comment**。回答下方的 **Add as Comment** 會建立一則評論，並填入回答的文字。請參閱[在側邊聊天中提問](/docs/agents/side-chats/)。
 5. 讀完整個檔案之後，啟用差異上方的 **Mark Viewed**。清單隨即會顯示您已檢視的檔案數量。
 6. 對其他檔案重複步驟 3 到步驟 5。
 7. 在標題列或檔案下方開啟 **Drafts**，即可從任何分頁檢視、編輯或跳至草稿；在 **Target Agent** 選單中選擇接收者，再按一下傳送按鈕（例如 **Send 3 Comments**）。代理程式會收到一則包含所有評論的訊息，每則評論都附有位置、引用片段與附件。較大的批次會自動依序拆分為多個部分傳送。

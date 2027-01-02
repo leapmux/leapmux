@@ -97,8 +97,13 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		func(ctx context.Context, caller channel.Caller, req *leapmuxv1.FailoverAgentRequest, sender channel.ResponseWriter) {
 			svc.handleFailoverAgent(ctx, caller, req, failoverRule, sender)
 		})
-	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, dispatchTracked,
-		"only the connected Worker owner can start a side question", svc.handleAskSideQuestion)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceAskSideChatProcedure, dispatchTracked, sideChatOwnerRefusal, svc.handleAskSideChat)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure, dispatchTracked, sideChatOwnerRefusal, svc.handleStopSideChat)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceDeleteSideChatProcedure, dispatchTracked, sideChatOwnerRefusal, svc.handleDeleteSideChat)
+	// These only read, and Shutdown must not wait for an open watch.
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceWatchSideChatProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleWatchSideChat)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleListSideChats)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceListSideChatStepsProcedure, dispatchPlain, sideChatOwnerRefusal, svc.handleListSideChatSteps)
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceReconcileAgentMessagesProcedure, svc.reconcileAgentMessages)
 	registerAgentInputQueueHandlers(d, svc)
 	registerAgentSearchHandlers(d, svc)
@@ -3454,14 +3459,13 @@ func clearEffortUnsupportedByModel(registry *agent.Registry, provider leapmuxv1.
 		return
 	}
 	switched := registry.NormalizeModelID(provider, newOptions[agent.OptionIDModel]) != registry.NormalizeModelID(provider, oldModel)
-	// An effort can only be judged against a model whose effort set is known (ModelEffortKnown).
+	// An effort can only be judged against a model whose effort set is known (EffortOffered).
 	// A model ABSENT from the catalog -- e.g. a tier valid in the running provider's live catalog
 	// but missing from a stopped agent's static seed -- is left for the running session to
 	// validate, so a CLI `agent set --model <new> --effort xhigh` on a stopped agent doesn't
 	// silently clear a valid effort. Mirrors ValidateLaunchOptions's deliberate non-validation of
 	// model/effort against the seed.
-	known := registry.ModelEffortKnown(catalog, provider, newModel)
-	offered := known && registry.EffortSupportedByModel(catalog, provider, newModel, merged)
+	known, offered := registry.EffortOffered(catalog, provider, newModel, merged)
 	unsupported := known && !offered
 	switchedWithoutEffort := switched && explicitEffort == ""
 	if unsupported || (switchedWithoutEffort && !offered) {
@@ -5648,7 +5652,7 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 // tabTypeReadScope returns the scope that governs the facts a tab of this kind
 // carries, and whether a scope applies.
 //
-// Every real TabType has an explicit scope: AGENT and IMAGE use agent:read,
+// Every real TabType has an explicit scope: AGENT, IMAGE, USAGE, and SIDE_CHATS use agent:read,
 // ARTIFACT, ARTIFACT_GROUP, and ARTIFACTS use artifact:read, TERMINAL uses terminal:read,
 // BROWSER uses browser:read, and FILE uses file:read. TAB_TYPE_UNSPECIFIED
 // returns (_, false) and callerReadsTabType fails closed on it.
@@ -5658,7 +5662,7 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 // silently let the next payload-backed kind slip past per-kind access checks.
 func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 	switch tabType {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_USAGE:
+	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_USAGE, leapmuxv1.TabType_TAB_TYPE_SIDE_CHATS:
 		return leapmuxv1.Scope_SCOPE_AGENT_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		return leapmuxv1.Scope_SCOPE_ARTIFACT_READ, true

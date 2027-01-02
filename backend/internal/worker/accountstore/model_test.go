@@ -410,7 +410,8 @@ func (h *history) work(m *labMachine) {
 		h.fail("read a machine: %v", err)
 		return
 	}
-	m.hook, m.calls.Before = h.faults(m, .12), h.beforeCall(m)
+	m.hook = h.faults(m, .12)
+	m.calls.SetBefore(h.beforeCall(m))
 	defer func() {
 		m.hook, m.sealer.BreakCopy = nil, false
 		h.observe(m)

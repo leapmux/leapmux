@@ -2,8 +2,8 @@
 title: "Nachrichten einreihen, planen und zum Nachsteuern nutzen"
 description: "So senden Sie Nachrichten, während ein Agent arbeitet: sofort, eingereiht oder geplant. Sie können die Warteschlange auch anhalten und Sendefehler beheben."
 type: docs
-weight: 3
-source_blob: df81487d0cbe7e1a113f1f6b3ecaf81161eb99f1
+weight: 4
+source_blob: bed94fbad8663cf38277a3f72bdc54e476c7af6a
 ---
 
 Sie können einem Agent Nachrichten senden, während er arbeitet. Diese Seite erklärt, wann der Agent sie liest und wie Sie das ändern.
@@ -33,7 +33,16 @@ Die *Eingabewarteschlange* ist die Liste der wartenden Nachrichten. Die erste Na
 
 LeapMux speichert die Warteschlange auf dem Rechner, auf dem der Agent läuft. Die Nachrichten bleiben erhalten, wenn Sie die Seite neu laden, LeapMux auf einem anderen Gerät öffnen oder LeapMux neu starten.
 
-Auf der Befehlszeile reiht `leapmux agent send` eine Nachricht ein. Fügen Sie `--steer` hinzu, um die Nachricht in den laufenden Durchgang zu senden, oder `--at +10m`, um sie zu planen. `--preempt` unterbricht den laufenden Durchgang und sendet die Nachricht als Nächstes. Das funktioniert bei jedem Agent, und die Arbeit, die der Durchgang nicht abgeschlossen hat, geht verloren. Wenn die Nachricht warten muss, zeigt die Ausgabe den Grund und den Befehl, mit dem die Nachricht den Agent früher erreicht.
+Auf der Befehlszeile sendet `leapmux agent send` die Nachricht in den laufenden Durchgang, so wie `⌘Enter` / `Ctrl+Enter` standardmäßig in der App. Wenn der Agent die Nachricht jetzt nicht annehmen kann, wartet sie in der Warteschlange. Die Ausgabe zeigt dann den Grund und den Befehl, mit dem die Nachricht den Agent früher erreicht.
+
+Diese Optionen ändern die Zustellung:
+
+- `--queue` reiht die Nachricht ein, sodass der Agent sie nach dem laufenden Durchgang liest.
+- `--at +10m` plant die Nachricht.
+- `--steer` schlägt fehl, wenn der laufende Durchgang die Nachricht nicht annehmen kann. Die Nachricht wartet dann in der Warteschlange.
+- `--preempt` unterbricht den laufenden Durchgang und sendet die Nachricht als Nächstes. Das funktioniert bei jedem Agent, und die Arbeit, die der Durchgang nicht abgeschlossen hat, geht verloren.
+
+Mit `--wait` wartet der Befehl auf die Antwort auf Ihre Nachricht. Eine solche Nachricht kommt in die Warteschlange, es sei denn, Sie fügen `--steer` oder `--preempt` hinzu.
 
 ## Die wartenden Nachrichten ändern {#change-the-messages-that-wait}
 

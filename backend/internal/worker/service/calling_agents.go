@@ -121,7 +121,13 @@ func everyRequest(proto.Message) bool { return true }
 // the agent what it can do instead. registerUserOnly applies it, and registrar.register panics
 // when a procedure uses one of the two without the other.
 var userOnlyProcedures = map[string]string{
-	leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure: "only the Worker owner can start a side question",
+	// A side chat holds the private questions of the user.
+	leapmuxv1connect.WorkerAgentServiceAskSideChatProcedure:       msgSideChatByAgent,
+	leapmuxv1connect.WorkerAgentServiceWatchSideChatProcedure:     msgSideChatByAgent,
+	leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure:     msgSideChatByAgent,
+	leapmuxv1connect.WorkerAgentServiceListSideChatStepsProcedure: msgSideChatByAgent,
+	leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure:      msgSideChatByAgent,
+	leapmuxv1connect.WorkerAgentServiceDeleteSideChatProcedure:    msgSideChatByAgent,
 	// The queue records no writer of an edit, so the recipient and the transcript take
 	// the edited text for the words of the user. Nothing that an agent wrote needs the
 	// edit: the queue refuses an edit of an agent message to everybody (see

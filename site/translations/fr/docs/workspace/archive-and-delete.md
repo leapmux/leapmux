@@ -3,7 +3,7 @@ title: "Archiver ou supprimer un espace de travail"
 description: "Archivez un espace de travail pour garder ses discussions, ou supprimez-le. Découvrez ce qui reste sur le disque, le sort de sa mémoire et comment le rétablir."
 type: docs
 weight: 7
-source_blob: 4818789b18e61a9bed3f001e1a6a4efd5393f13c
+source_blob: 049b2ed21e8db546a38b0854c3cdff8d70a651c0
 ---
 
 Une fois le travail terminé, archivez ou supprimez son espace de travail. Cette page compare l’archivage et la suppression, et indique ce que chaque option conserve.
@@ -16,6 +16,7 @@ Archivez un espace de travail lorsque vous souhaitez conserver l’historique de
 | --- | --- | --- |
 | Agents et terminaux en cours d’exécution | S’arrêtent | S’arrêtent |
 | Onglets, historique des discussions et disposition | Conservés, en lecture seule | Supprimés |
+| [Discussions parallèles](/docs/agents/side-chats/#find-a-side-chat-again) | Conservées | Conservées pendant 30 jours après leur dernière question. Supprimez-les sous **All** dans l’onglet **Side Chats**. |
 | Entrées dans la [mémoire partagée](/docs/workspace/shared-memory/) | Conservées, mais aucun agent ne les reçoit | Selon votre choix |
 | Fichiers, branches et worktrees | Restent sur le disque | Restent sur le disque, sauf un dossier Scratch que vous choisissez de supprimer |
 | Retour en arrière | **Unarchive** | Aucun |
@@ -45,7 +46,7 @@ Le menu **`⋯`** à côté de **Archived** contient deux autres commandes. **Un
 Si l’espace de travail contient les éléments suivants, la boîte de dialogue de suppression vous demande quoi en faire :
 
 - **Ses entrées dans la mémoire partagée.** Déplacez-les vers un dépôt de l’espace de travail, ou supprimez-les. Les entrées supprimées restent sous **Deleted** dans la mémoire pendant {{< duration account-store-retention >}}. Les instructions de l’espace de travail disparaissent avec lui.
-- **Son [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project).** Une case à cocher permet de supprimer aussi le dossier. Tous les fichiers du dossier sont alors supprimés, et vous ne pouvez pas annuler cette suppression. La case à cocher n’apparaît pas lorsque la machine est hors ligne.
+- **Son [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project).** Une case à cocher permet de supprimer aussi le dossier. Tous les fichiers du dossier sont alors supprimés, et vous ne pouvez pas annuler cette suppression. La suppression arrête aussi toutes les [discussions parallèles](/docs/agents/side-chats/) de ce dossier qui sont encore en train de répondre. La case à cocher n’apparaît pas lorsque la machine est hors ligne.
 
 Un espace de travail supprimé laisse ses worktrees sur le disque. Pour les supprimer, consultez la section [Nettoyer les anciens worktrees](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees).
 

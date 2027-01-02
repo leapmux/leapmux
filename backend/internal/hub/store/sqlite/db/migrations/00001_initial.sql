@@ -471,8 +471,8 @@ CREATE TABLE layout_tabs (
     tab_id             TEXT NOT NULL CHECK (tab_id <> ''),
     workspace_id       TEXT NOT NULL CHECK (workspace_id <> ''),
     tile_id            TEXT NOT NULL CHECK (tile_id <> ''),
-    -- TabType ordinal (1..9).
-    tab_type           INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 9),
+    -- TabType ordinal (1..10).
+    tab_type           INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 10),
     worker_id          TEXT NOT NULL DEFAULT '',
     position           TEXT NOT NULL,
     parent_tab_id      TEXT NOT NULL DEFAULT '',

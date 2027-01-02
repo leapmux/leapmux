@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
+source_blob: 215f29a95ac1fbcf8297f9ac09294519ddc8ac5d
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -264,6 +264,10 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 개발사에 관계없이 사용자의 모든 에이전트가 읽는 정보와 지침입니다. 정보 하나를 항목이라고 합니다. 메모리 전체가 사용자의 컴퓨터마다 저장됩니다. [공유 메모리와 역할](/docs/workspace/shared-memory/)을 참고하세요.
 
+### Side chat(사이드 채팅) {#side-chat}
+
+에이전트와의 대화에 남기지 않고 에이전트에 하는 질문과, 그 답변 및 후속 질문입니다. [사이드 채팅에서 질문하기](/docs/agents/side-chats/)를 참고하세요.
+
 ### Snapshot(스냅샷) {#snapshot}
 
 한 시점의 상태를 저장한 것입니다. 워크트리에서는 테스트하려는 여러 브랜치를 합친 결과를 뜻합니다. [병합하기 전에 병렬 작업 검증하기](/docs/guides/verify-parallel-work/)를 참고하세요. 브라우저 탭에서는 에이전트가 읽을 수 있도록 페이지를 텍스트로 나타낸 내용을 뜻합니다. [에이전트가 브라우저를 사용하게 하기](/docs/cli/agent-browser/)를 참고하세요.
@@ -296,7 +300,7 @@ LeapMux Desktop의 첫 화면입니다. 여기에서 **Solo** 또는 **Distribut
 
 ### Tab(탭) {#tab}
 
-타일에 있는 항목 하나입니다. Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, Usage의 아홉 가지 유형이 있습니다. [탭](/docs/workspace/tabs/)을 참고하세요.
+타일에 있는 항목 하나입니다. Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, Usage, Side Chats의 열 가지 유형이 있습니다. [탭](/docs/workspace/tabs/)을 참고하세요.
 
 ### Tile(타일) {#tile}
 

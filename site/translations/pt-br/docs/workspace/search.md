@@ -3,7 +3,7 @@ title: "Pesquisa"
 description: "Pesquise em chats, código, artefatos, memória compartilhada, rascunhos de comentários de revisão e automações nas suas máquinas, ou localize texto em uma aba."
 type: docs
 weight: 15
-source_blob: aff4816d176226e7cb51bc1a0d0c97b7a65f4e97
+source_blob: f0273b73a899f176cd786451ada28114e2d50f3b
 ---
 
 O LeapMux indexa seus chats, artefatos e o código dos workspaces em cada Worker, e pesquisa diretamente na memória compartilhada, nos rascunhos de comentários de revisão e nas automações em cada Worker. Esta página explica como abrir a pesquisa global, acoplar o painel de pesquisa ao lado dos seus tiles, localizar texto dentro de uma aba, escrever filtros de consulta e gerenciar os índices locais.
@@ -19,7 +19,7 @@ Você também pode abrir **Global Search** de outras duas formas:
 
 **Global Search** começa no escopo **This workspace**. Mude o seletor de escopo para **Everywhere** para pesquisar em todos os workspaces e Workers online.
 
-- Use as abas de categoria (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**) para focar em um tipo de resultado. **Chats** inclui tentativas anteriores de failover de abas abertas, marcadas como **Earlier attempt**, e **Reviews** encontra correspondências em rascunhos de comentários em arquivos, diffs, citações, artefatos, chats e nomes de arquivos anexados.
+- Use as abas de categoria (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**) para focar em um tipo de resultado. **Chats** inclui tentativas anteriores de failover de abas abertas, marcadas como **Earlier attempt**, e **Reviews** encontra correspondências em rascunhos de comentários em arquivos, diffs, citações, artefatos, chats, terminais e nomes de arquivos anexados.
 - Filtre por Worker ou alterne entre **Best match** e **Newest** nos menus ao lado do seletor de escopo.
 - Use `↑` e `↓` para navegar pelos resultados e inspecionar o painel de pré-visualização.
 - Pressione `Enter` para abrir o resultado selecionado. Pressione `⌘Enter` / `Ctrl+Enter` ou clique em **Dock Search** para mover os resultados para um painel acoplado ao lado dos seus tiles.

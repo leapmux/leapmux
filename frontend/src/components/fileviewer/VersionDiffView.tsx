@@ -6,36 +6,19 @@ import type { RenderReadinessScope } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
-import { getLineAnnotationName } from '@pierre/diffs'
-import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, useContext } from 'solid-js'
+import type { PierreDiffLine } from '~/lib/pierreSurface'
+import { createEffect, createMemo, createSignal, on, Show, useContext } from 'solid-js'
 import { DiffView } from '~/components/chat/diff'
 import { diffTruncationNotice } from '~/components/chat/diff/diffStyles.css'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
-import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { holdsQuote, writtenView } from '~/lib/anchorPlacement'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
-import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { diffGutterCell, isCodeGutterEventPath } from './codeGutter'
 import { diffLineExcerpt, diffRows } from './diffLineSelection'
 import { createFileDiffCommentTargetResolver } from './fileCommentTargets'
-import { FileViewerCommentsContext, renderInlineAnnotationSlot } from './fileViewerComments'
+import { createCardSlots, FileViewerCommentsContext } from './fileViewerComments'
 import { equalVersionsNotice, versionDiffMounting } from './VersionDiffView.css'
-
-function diffAnchorPosition(
-  side: ReviewCommentSide,
-  oldStart: number,
-  oldEnd: number,
-  newStart: number,
-  newEnd: number,
-): { side: 'deletions' | 'additions', lineNumber: number } | undefined {
-  if (side === ReviewCommentSide.OLD) {
-    const line = oldEnd || oldStart
-    return line >= 1 ? { side: 'deletions', lineNumber: line } : undefined
-  }
-  const line = newEnd || newStart || oldEnd || oldStart
-  return line >= 1 ? { side: 'additions', lineNumber: line } : undefined
-}
 
 /**
  * The diff of two versions of a file in the file viewer's diff mode.
@@ -66,9 +49,6 @@ export function VersionDiffView(props: {
   selectionDestination?: SelectionDestination | undefined
 }): JSX.Element {
   const comments = useContext(FileViewerCommentsContext)
-  const draftCommentsStore = useContext(DraftCommentsContext)
-  const overlayKey = `version-diff:${createUniqueId()}`
-  onCleanup(() => draftCommentsStore?.clearOverlayAnchors(overlayKey))
   const readLimitNote = () => `It reads only the first ${formatBytes(props.readLimit)} of each version.`
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
   const context: MarkdownRenderContext = {
@@ -102,140 +82,60 @@ export function VersionDiffView(props: {
       onClear: () => setSelectedLines(null),
     }
   })
-  const diffDraftsBySlot = createMemo(() => {
-    const map = new Map<string, ReviewDraftComment[]>()
-    const keys = new Set<string>()
-    const annotations: DiffLineAnnotation[] = []
-    const seenSlots = new Set<string>()
-
-    const registerSlot = (pos: { side: 'deletions' | 'additions', lineNumber: number }): string => {
-      const slotName = getLineAnnotationName(pos)
-      if (!seenSlots.has(slotName)) {
-        seenSlots.add(slotName)
-        annotations.push({ side: pos.side, lineNumber: pos.lineNumber })
-      }
-      return slotName
+  /** The text of each line on both sides, and the last line of each side. */
+  const shownLines = createMemo(() => {
+    const lines = { deletions: new Map<number, string>(), additions: new Map<number, string>() }
+    for (const row of rows()) {
+      if (row.oldLine !== undefined)
+        lines.deletions.set(row.oldLine, row.text)
+      if (row.newLine !== undefined)
+        lines.additions.set(row.newLine, row.text)
     }
-
-    for (const comment of comments?.draftComments() ?? []) {
-      const target = comment.anchor?.target
-      if (target?.case === 'fileDiff') {
-        const a = target.value
-        const pos = diffAnchorPosition(a.side, a.oldStartLine, a.oldEndLine, a.newStartLine, a.newEndLine)
-        if (!pos)
-          continue
-        const slotName = registerSlot(pos)
-        const list = map.get(slotName) ?? []
-        list.push(comment)
-        map.set(slotName, list)
-        if (a.oldStartLine >= 1) {
-          for (let l = a.oldStartLine; l <= Math.max(a.oldStartLine, a.oldEndLine); l++)
-            keys.add(`deletions:${l}`)
-        }
-        if (a.newStartLine >= 1) {
-          for (let l = a.newStartLine; l <= Math.max(a.newStartLine, a.newEndLine); l++)
-            keys.add(`additions:${l}`)
-        }
-      }
-      else if (target?.case === 'fileLines') {
-        const a = target.value
-        const line = a.endLine || a.startLine
-        if (line < 1)
-          continue
-        const side: 'deletions' | 'additions' = a.diffBase === 'merge-base' || a.diffBase === 'base'
-          ? 'deletions'
-          : 'additions'
-        const slotName = registerSlot({ side, lineNumber: line })
-        const list = map.get(slotName) ?? []
-        list.push(comment)
-        map.set(slotName, list)
-        if (a.startLine >= 1) {
-          for (let l = a.startLine; l <= Math.max(a.startLine, a.endLine); l++)
-            keys.add(`${side}:${l}`)
-        }
-      }
+    const last = (texts: Map<number, string>) => {
+      let max = 0
+      for (const line of texts.keys())
+        max = Math.max(max, line)
+      return max
     }
-
-    let composerSlot: string | undefined
-    const composer = comments?.activeDiffComposer?.()
-    if (composer) {
-      const a = composer.target.anchor.target.value
-      const pos = diffAnchorPosition(
-        a.side,
-        a.oldStartLine,
-        a.oldEndLine,
-        a.newStartLine,
-        a.newEndLine,
-      )
-      if (pos)
-        composerSlot = registerSlot(pos)
-    }
-
-    return { map, keys, annotations, composerSlot }
+    return { ...lines, last: { deletions: last(lines.deletions), additions: last(lines.additions) } }
   })
-
-  createEffect(() => {
-    if (!draftCommentsStore)
-      return
-    const activeBase = comments?.activeDiffBase?.()
-    const currentRows = rows()
-    const hasHunks = props.shown.diff.hunks.length > 0
-    const oldLinesPresent = new Set<number>()
-    const newLinesPresent = new Set<number>()
-    let maxOldLine = 0
-    let maxNewLine = 0
-    for (const row of currentRows) {
-      if (row.oldLine !== undefined) {
-        oldLinesPresent.add(row.oldLine)
-        if (row.oldLine > maxOldLine)
-          maxOldLine = row.oldLine
+  const cards = createCardSlots({
+    placeOf: ({ anchor, quote, placement }) => {
+      const shown = shownLines()
+      const isCut = props.shown.stopsAtCut
+      const { side, lineNumber } = placement
+      if (!shown[side].has(lineNumber))
+        return isCut && lineNumber > shown.last[side] ? 'past' : 'missing'
+      if (props.shown.diff.hunks.length > 0) {
+        return holdsQuote(quote, placement, {
+          // The end of the read can split the last line, when the version has no other line.
+          lineAt: (lineSide, line) => isCut && line === shown.last[lineSide] ? undefined : shown[lineSide].get(line),
+          isCut,
+        })
+          ? 'placed'
+          : 'moved'
       }
-      if (row.newLine !== undefined) {
-        newLinesPresent.add(row.newLine)
-        if (row.newLine > maxNewLine)
-          maxNewLine = row.newLine
-      }
-    }
-
-    const states = new Map<string, boolean>()
-    for (const comment of comments?.draftComments() ?? []) {
-      const target = comment.anchor?.target
-      if (target?.case !== 'fileDiff')
-        continue
-      const a = target.value
-      if (a.diffBase && activeBase && a.diffBase !== activeBase)
-        continue
-      const pos = diffAnchorPosition(a.side, a.oldStartLine, a.oldEndLine, a.newStartLine, a.newEndLine)
-      if (!pos) {
-        states.set(comment.id, true)
-        continue
-      }
-      if (!hasHunks) {
-        if (!props.shown.stopsAtCut)
-          states.set(comment.id, true)
-        continue
-      }
-      const present = pos.side === 'deletions'
-        ? oldLinesPresent.has(pos.lineNumber)
-        : newLinesPresent.has(pos.lineNumber)
-      if (!present && props.shown.stopsAtCut) {
-        const limit = pos.side === 'deletions' ? maxOldLine : maxNewLine
-        if (pos.lineNumber > limit)
-          continue
-      }
-      states.set(comment.id, !present)
-    }
-    draftCommentsStore.reportOverlayAnchors(overlayKey, states)
+      // Two equal versions draw no line. The change that the user wrote about in this view is gone. A card of another
+      // view says nothing about a change here.
+      return !isCut && writtenView(anchor) === comments?.shownView().view ? 'missing' : undefined
+    },
+    annotationOf: ({ side, lineNumber }): DiffLineAnnotation => ({ side, lineNumber }),
+    lineKeyOf: (side, line) => `${side}:${line}`,
   })
-
-  const renderAnnotationSlot = (slotName: string): JSX.Element => renderInlineAnnotationSlot({
-    slotName,
-    workerId: () => comments?.workerId(),
-    comments: () => diffDraftsBySlot().map.get(slotName) ?? [],
-    highlightedCommentId: () => comments?.highlightedCommentId?.(),
-    disabled: () => comments?.disabled?.(),
-    activeComposer: () => comments?.activeDiffComposer?.(),
-    composerSlot: () => diffDraftsBySlot().composerSlot,
+  /** Whether the diff shows a line without opening a gap. */
+  const isInHunk = ({ side, lineNumber }: PierreDiffLine) => props.shown.diff.hunks.some(({ oldStart, oldLines, newStart, newLines }) =>
+    side === 'deletions'
+      ? lineNumber >= oldStart && lineNumber < oldStart + oldLines
+      : lineNumber >= newStart && lineNumber < newStart + newLines)
+  /**
+   * The lines in a collapsed gap that the cards need. Such a line counts as shown, so the gap must open. The same
+   * lines keep their list, because a new one builds the plain rows again. A card on a line of a hunk, which is where
+   * a user normally comments, therefore adds nothing.
+   */
+  const revealLines = createMemo(() => cards.placed().flatMap(({ placement: { side, lineNumber } }): PierreDiffLine[] =>
+    isInHunk({ side, lineNumber }) ? [] : [{ side, lineNumber }]), [], {
+    equals: (a, b) => a.length === b.length
+      && a.every((line, index) => line.side === b[index]?.side && line.lineNumber === b[index]?.lineNumber),
   })
 
   const resolveDiffCommentTarget = createFileDiffCommentTargetResolver(() =>
@@ -279,9 +179,10 @@ export function VersionDiffView(props: {
               selected: selectedLines,
               onSelectionEnd: range => setSelectedLines(range),
             }}
-            lineAnnotations={diffDraftsBySlot().annotations}
-            renderAnnotationSlot={diffDraftsBySlot().annotations.length > 0 ? renderAnnotationSlot : undefined}
-            commentedLineKeys={diffDraftsBySlot().keys}
+            lineAnnotations={cards.annotations()}
+            revealLines={revealLines()}
+            renderAnnotationSlot={cards.renderAnnotationSlot()}
+            commentedLineKeys={cards.markedLines()}
           />
         </SelectionQuotePopover>
         <Show when={props.shown.stopsAtCut}>

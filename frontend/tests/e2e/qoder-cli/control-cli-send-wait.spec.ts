@@ -38,6 +38,7 @@ qoderTest('returns the reply to a steer after the original turn ends', async ({ 
     'send',
     id,
     modelScript.prompt(steerText),
+    '--queue',
     '--request-id',
     'qoder-steer',
   ]

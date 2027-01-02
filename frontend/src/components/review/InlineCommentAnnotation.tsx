@@ -2,6 +2,7 @@ import type { JSX } from 'solid-js'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { ReviewCommentAnchor, ReviewDraftAttachment, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { UnsavedCommentForm } from '~/stores/unsavedComments'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import Paperclip from 'lucide-solid/icons/paperclip'
@@ -14,9 +15,13 @@ import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { showWarnToast } from '~/components/common/Toast'
+import { Tooltip } from '~/components/common/Tooltip'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { extractFileAnchor } from '~/lib/draftCommentFileAnchor'
 import { formatBytes } from '~/lib/formatBytes'
+import { pluralize } from '~/lib/plural'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { useCommentEdit } from './commentEdit'
 import { downloadDraftAttachment, previewDraftAttachment } from './draftCommentActions'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './InlineCommentAnnotation.css'
@@ -85,6 +90,8 @@ export function formatAnchorRangeLabel(anchor: ReviewCommentAnchor | undefined):
       return formatArtifactLabel(target.value.artifactOrdinal, target.value.elementLabel)
     case 'chatMessage':
       return formatChatMessageLabel(target.value.messageSeq)
+    case 'terminal':
+      return pluralize(target.value.lineCount, 'line')
     default:
       return 'Comment'
   }
@@ -97,7 +104,29 @@ export function formatCommentRangeLabel(comment: ReviewDraftComment): string {
 
 /** Human-readable compact location badge for a new-comment selection target. */
 export function formatTargetRangeLabel(target: SelectionCommentTarget): string {
+  const { case: kind, value } = target.anchor.target
+  // A terminal has no heading of its own around the editor, as a file or a transcript has.
+  if (kind === 'terminal')
+    return `Terminal ${value.terminalTitle}, ${formatAnchorRangeLabel(target.anchor)}`
   return formatAnchorRangeLabel(target.anchor)
+}
+
+/** Says that the lines above a card changed. The user can focus it, because only its tooltip gives the reason. */
+export function AnchorMovedBadge(): JSX.Element {
+  return (
+    <Tooltip text="These lines no longer hold the text that you selected.">
+      <span class="badge compact" data-variant="warning" tabIndex={0} data-testid="anchor-moved">Anchor moved</span>
+    </Tooltip>
+  )
+}
+
+/** The text that a comment is about, for a place that does not show its lines. */
+export function CommentQuote(props: { text: string }): JSX.Element {
+  return (
+    <Show when={props.text}>
+      <pre class={styles.quoteExcerpt} data-testid="comment-quote">{props.text}</pre>
+    </Show>
+  )
 }
 
 export function InlineCommentAttachments(props: {
@@ -190,17 +219,17 @@ export function InlineCommentAttachments(props: {
 
 export function commentCompletionTarget(workerId: string | undefined, anchor: ReviewCommentAnchor | undefined) {
   const t = anchor?.target
-  const workingDir = t?.case === 'fileDiff' || t?.case === 'fileLines' || t?.case === 'fileQuote'
-    ? t.value.workingDir || undefined
-    : undefined
+  const workingDir = t?.case === 'terminal' ? t.value.workingDir : extractFileAnchor({ anchor })?.workingDir
   const agentId = t?.case === 'chatMessage' ? t.value.agentId || undefined : undefined
-  return { workerId: workerId || undefined, workingDir, agentId }
+  return { workerId: workerId || undefined, workingDir: workingDir || undefined, agentId }
 }
 
 export interface InlineCommentCardProps {
   workerId: string
   comment: ReviewDraftComment
   highlighted?: boolean | undefined
+  /** Whether the lines above the card no longer hold the quote of the comment. */
+  anchorMoved?: boolean | undefined
   disabled?: boolean | undefined
   /** When rendered inside a floating popover, replaces the Collapse action with a single Close action. */
   onClose?: (() => void) | undefined
@@ -209,52 +238,15 @@ export interface InlineCommentCardProps {
 export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
   const draftComments = useContext(DraftCommentsContext)
   const [collapsed, setCollapsed] = createSignal(false)
-  const [editing, setEditing] = createSignal(false)
-  const [busy, setBusy] = createSignal(false)
-  const [errorText, setErrorText] = createSignal<string | undefined>(undefined)
+  // The card of another comment can take the place of this one, and then the edit changes with it.
+  const edit = useCommentEdit(() => props.workerId, () => props.comment)
+  const editing = () => edit.editing()
+  const busy = () => edit.form().submitting()
 
   createEffect(() => {
     if (props.highlighted)
       setCollapsed(false)
   })
-
-  const handleDelete = async () => {
-    if (!draftComments || busy())
-      return
-    setBusy(true)
-    setErrorText(undefined)
-    try {
-      await draftComments.deleteComment(props.workerId, props.comment.id)
-    }
-    catch (err) {
-      setErrorText(err instanceof Error ? err.message : 'Failed to delete comment.')
-    }
-    finally {
-      setBusy(false)
-    }
-  }
-
-  const handlePreviewExisting = (att: ReviewDraftAttachment) =>
-    previewDraftAttachment(draftComments, props.workerId, props.comment.id, att)
-
-  const handleEditSubmit = async (result: { body: string, newAttachments: FileAttachment[], keepAttachmentIds: string[] }): Promise<boolean> => {
-    if (!draftComments)
-      return false
-    setBusy(true)
-    setErrorText(undefined)
-    try {
-      await draftComments.editComment(props.workerId, props.comment, result)
-      setEditing(false)
-      return true
-    }
-    catch (err) {
-      setErrorText(err instanceof Error ? err.message : 'Failed to save comment.')
-      return false
-    }
-    finally {
-      setBusy(false)
-    }
-  }
 
   return (
     <article
@@ -268,6 +260,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
           <span class="badge compact" data-variant="secondary" data-testid="inline-comment-range">
             {formatCommentRangeLabel(props.comment)}
           </span>
+          <Show when={props.anchorMoved}><AnchorMovedBadge /></Show>
           <Show when={collapsed()}>
             <span class={styles.collapsedPreview}>
               {props.comment.body.replace(/\s+/g, ' ').trim()}
@@ -295,7 +288,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
               state={busy() ? IconButtonState.Disabled : IconButtonState.Enabled}
               onClick={() => {
                 setCollapsed(false)
-                setEditing(true)
+                edit.start()
               }}
             />
           </Show>
@@ -307,7 +300,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
               aria-label="Delete Comment"
               data-testid="inline-comment-delete"
               state={busy() ? IconButtonState.Disabled : IconButtonState.Enabled}
-              onClick={() => void handleDelete()}
+              onClick={() => void edit.remove()}
             />
           </Show>
           <Show when={props.onClose}>
@@ -325,13 +318,16 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
         </div>
       </div>
 
-      <Show when={errorText()}>
+      {/* An open editor shows the error itself. */}
+      <Show when={(!editing() || collapsed()) && edit.form().error()}>
         {msg => <p class={styles.editorError} role="alert">{msg()}</p>}
       </Show>
 
       <Show when={!collapsed()}>
+        <Show when={props.anchorMoved}><CommentQuote text={props.comment.quotedHunk} /></Show>
         <Show
-          when={editing()}
+          when={editing() && edit.form()}
+          keyed
           fallback={(
             <>
               <div class={styles.cardBody} data-testid="inline-comment-body">
@@ -345,19 +341,19 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
             </>
           )}
         >
-          <DraftCommentEditor
-            mode="edit"
-            initialMarkdown={props.comment.body}
-            existingAttachments={props.comment.attachments}
-            submitting={busy()}
-            completionTarget={() => commentCompletionTarget(props.workerId, props.comment.anchor)}
-            onPreviewExistingAttachment={att => handlePreviewExisting(att)}
-            onCancel={() => {
-              setEditing(false)
-              setErrorText(undefined)
-            }}
-            onSubmit={result => handleEditSubmit(result)}
-          />
+          {unsaved => (
+            <DraftCommentEditor
+              mode="edit"
+              comment={unsaved}
+              initialMarkdown={props.comment.body}
+              existingAttachments={props.comment.attachments}
+              autoFocus={edit.takesFocus()}
+              completionTarget={() => commentCompletionTarget(props.workerId, props.comment.anchor)}
+              onPreviewExistingAttachment={att => previewDraftAttachment(draftComments, props.workerId, props.comment.id, att)}
+              onCancel={unsaved.close}
+              onSubmit={edit.save}
+            />
+          )}
         </Show>
       </Show>
     </article>
@@ -367,39 +363,30 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
 export interface InlineNewCommentCardProps {
   workerId: string | undefined
   target: SelectionCommentTarget
-  value: string
-  onChange: (value: string) => void
-  attachments: FileAttachment[]
-  onAttachmentsChange: (attachments: FileAttachment[]) => void
-  submitting?: boolean | undefined
-  error?: string | undefined
-  onSubmit: (body: string, attachments: readonly FileAttachment[]) => boolean | void | Promise<boolean | void>
-  onCancel: () => void
+  /** Whether the lines above the editor no longer hold the quote of the target. */
+  anchorMoved?: boolean | undefined
+  comment: UnsavedCommentForm
+  onSave: (body: string, attachments: readonly FileAttachment[]) => Promise<unknown>
 }
 
 export function InlineNewCommentCard(props: InlineNewCommentCardProps): JSX.Element {
   return (
-    <div class={styles.commentCard} data-testid="inline-comment-composer">
+    <div class={styles.commentCard} data-testid="inline-comment-composer" data-new-comment="">
       <div class={styles.cardHeader}>
         <div class={styles.headerMeta}>
           <span class="badge compact" data-variant="secondary" data-testid="inline-comment-composer-range">
             {formatTargetRangeLabel(props.target)}
           </span>
+          <Show when={props.anchorMoved}><AnchorMovedBadge /></Show>
         </div>
       </div>
-      <Show when={props.error}>
-        {msg => <p class={styles.editorError} role="alert">{msg()}</p>}
-      </Show>
+      <Show when={props.anchorMoved}><CommentQuote text={props.target.quotedHunk} /></Show>
       <DraftCommentEditor
         mode="create"
-        value={props.value}
-        onValueChange={props.onChange}
-        attachments={props.attachments}
-        onAttachmentsChange={props.onAttachmentsChange}
-        submitting={props.submitting}
+        comment={props.comment}
         completionTarget={() => commentCompletionTarget(props.workerId, props.target.anchor)}
-        onSubmit={result => props.onSubmit(result.body, result.newAttachments)}
-        onCancel={props.onCancel}
+        onSubmit={({ body, newAttachments }) => props.onSave(body, newAttachments)}
+        onCancel={() => props.comment.close()}
       />
     </div>
   )
@@ -409,10 +396,14 @@ export interface InlineCommentSlotGroupProps {
   workerId: string
   comments: readonly ReviewDraftComment[]
   highlightedCommentId?: string | undefined
+  /** Whether the lines above the card of a comment no longer hold its quote. */
+  isMoved?: ((commentId: string) => boolean) | undefined
   disabled?: boolean | undefined
-  composer?: JSX.Element | undefined
+  /** The cards below the comments. */
+  children?: JSX.Element | undefined
 }
 
+/** The cards at one line of a file. */
 export function InlineCommentSlotGroup(props: InlineCommentSlotGroupProps): JSX.Element {
   return (
     <div class={styles.slotGroup} data-testid="inline-comment-slot-group">
@@ -422,11 +413,12 @@ export function InlineCommentSlotGroup(props: InlineCommentSlotGroupProps): JSX.
             workerId={props.workerId}
             comment={comment}
             highlighted={props.highlightedCommentId === comment.id}
+            anchorMoved={props.isMoved?.(comment.id)}
             disabled={props.disabled}
           />
         )}
       </For>
-      {props.composer}
+      {props.children}
     </div>
   )
 }

@@ -2,8 +2,8 @@
 title: "Hermesゲートウェイを再起動する"
 description: "LeapMuxのHermesタブのセッションを実行するバックグラウンドサービスを再起動する方法を説明します。再起動で停止するもの、アプリでの手順、各結果の意味を扱います。"
 type: docs
-weight: 8
-source_blob: 8e9442eddfccd8b07054671cafc1754e910d9081
+weight: 9
+source_blob: 052da26d8787bb48f47e811cb766f64cf6ef3c4e
 ---
 
 このページでは、LeapMuxからHermesゲートウェイを再起動する方法を説明します。たとえば、変更した設定や新しいバージョンのHermesを読み込むときに再起動します。LeapMuxがゲートウェイを自動的に再起動することはありません。

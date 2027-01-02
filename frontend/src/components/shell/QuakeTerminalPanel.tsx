@@ -38,6 +38,8 @@ export interface QuakeTerminalPanelProps {
   presenceActive?: boolean
   /** See TerminalViewProps.presenceEpoch. */
   presenceEpoch?: number
+  /** See TerminalViewProps.workspaceArchived. */
+  workspaceArchived?: boolean | undefined
 }
 
 /**
@@ -204,6 +206,7 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
               onContentReady={props.onContentReady}
               presenceActive={props.presenceActive ?? true}
               presenceEpoch={props.presenceEpoch ?? 0}
+              workspaceArchived={props.workspaceArchived}
             />
           </div>
         </div>

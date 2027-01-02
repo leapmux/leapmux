@@ -82,6 +82,7 @@ shows each command that its reader types, and it links to the owner for the rest
 | The levels, the modes, the roles, and the import of the shared memory | `workspace/shared-memory.md` |
 | What the archive and the deletion of a workspace keep | `workspace/archive-and-delete.md` |
 | Git modes, commit and push from the app | `workspace/worktrees-and-branches.md` |
+| Side chats: how to ask, who answers, and how long a Worker keeps them | `agents/side-chats.md` |
 | Worktree deletion, the dialog that closes the last tab | `workspace/close-and-delete-worktrees.md` |
 | Artifact groups, the gallery, and how to publish a folder | `workspace/artifact-groups.md` |
 | Global Search, docked search, in-pane Find, query syntax, and multilingual search | `workspace/search.md` |

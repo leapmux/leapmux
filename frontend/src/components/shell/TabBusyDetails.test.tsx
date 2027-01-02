@@ -3,7 +3,7 @@ import { create } from '@bufbuild/protobuf'
 import { cleanup, render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { TabBusyDetails } from './TabBusyDetails'
+import { SideChatBusyDetails, TabBusyDetails } from './TabBusyDetails'
 
 afterEach(cleanup)
 
@@ -72,6 +72,14 @@ describe('TabBusyDetails', () => {
       ).toBeInTheDocument()
       cleanup()
     }
+  })
+
+  it.each<[TabBusyAction, string]>([
+    ['quit', 'This side chat is still answering. Quitting stops the answer.'],
+    ['logout', 'This side chat is still answering. Logging out stops the answer.'],
+  ])('says what %s stops in a side chat', (action, text) => {
+    render(() => <SideChatBusyDetails action={action} />)
+    expect(screen.getByText(text)).toBeInTheDocument()
   })
 
   it('reports the total process count in the summary when the worker caps listed processes', () => {

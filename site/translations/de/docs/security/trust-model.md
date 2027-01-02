@@ -3,7 +3,7 @@ title: "Vertrauensmodell"
 description: "Was ein LeapMux-Hub sehen kann, warum die Verschlüsselung nicht vor einem kompromittierten Hub schützt und was Agents, Tabs und SSH-Rechner erreichen können."
 type: docs
 weight: 1
-source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
+source_blob: 6da2d40cbfcdea5fa1b5d7a4ca7f350dc0a4fee5
 ---
 
 Diese Seite beschreibt, was der Hub sehen kann, wovor die Verschlüsselung Sie nicht schützt und was ein Agent erreichen kann. Der Hub ist der Server zwischen Ihrer App und Ihren Rechnern. Auf der Startseite von LeapMux heißt er Relay-Server.
@@ -60,7 +60,7 @@ Diese Verschlüsselung schützt die Titel und das Gedächtnis vor einem Hub, der
 - **Ein Hub, der gegen Sie arbeitet, kann in Ihrem Namen handeln.** Er kann daher alle Titel und das ganze Gedächtnis lesen, ändern und löschen. Einige dieser Eingriffe hinterlassen keine Spur: eine falsche Zeitangabe, eine falsche Liste gelöschter Workspaces, ein alter Text, der wieder auftaucht, und eine unvollständige Kopie.
 - **Ein solcher Hub kann Ihren Rechnern einen falschen Schlüssel geben,** und zwar für einen Rechner, den sie noch nie gesehen haben. Dann kann er lesen, was Ihre Rechner an diesen Rechner senden. Er kann auch einen eigenen Rechner in Ihrem Namen registrieren, der dann alles erhält. Die App kann Sie nicht darauf hinweisen, dass ein Schlüssel falsch ist. Um einen neuen Rechner zu prüfen, vergleichen Sie die Zeile `Key SHA-256` in der Ausgabe von `leapmux daemon worker status` auf diesem Rechner mit der Ausgabe von `leapmux daemon worker cross-worker-pins list` auf einem anderen Rechner.
 - **Ein Rechner, den Sie entfernt haben,** behält seine vorhandene Kopie. Spätere Änderungen erhält er nicht.
-- **Jeder Rechner speichert alles.** Einen Chat speichert LeapMux nur auf dem Rechner seines Agents, die Titel und das Gedächtnis dagegen auf allen Ihren Rechnern. Die Option, mit der ein Worker [Zugriffe von Ihren anderen Workern ablehnt](/docs/self-hosting/managing-workers/#refuse-your-other-workers), ändert daran nichts.
+- **Jeder Rechner speichert alles.** Einen Chat speichert LeapMux nur auf dem Rechner seines Agents und einen [Nebenchat](/docs/agents/side-chats/#find-a-side-chat-again) mit dem von Ihnen markierten Text nur auf dem Rechner des Agents, der die erste Frage des Nebenchats beantwortet hat. Die Titel und das Gedächtnis speichert es dagegen auf allen Ihren Rechnern. Die Option, mit der ein Worker [Zugriffe von Ihren anderen Workern ablehnt](/docs/self-hosting/managing-workers/#refuse-your-other-workers), ändert daran nichts.
 
 ### Lokale Suchindizes auf einem Worker {#local-search-indexes-on-a-worker}
 

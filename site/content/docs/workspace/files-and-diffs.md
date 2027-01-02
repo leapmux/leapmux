@@ -58,7 +58,7 @@ Choose **Branch** when an agent commits its work. The text above the list shows 
 
 - **Mark Viewed** above a diff marks a file that you read. The mark holds for the content that the file has now. After the next change, the tab of the file says **Changed since last review**, and **Since Last Review** shows only that change.
 - Both **Branch** and **Changes** start in **Tree View** and share the **Tree View** / **Flat List** toggle. In **Branch**, **Sort By → Review Risk** orders files for a review: first database schemas and API definitions, then build files and lock files, then source code, tests, and documents.
-- **Comment** in the toolbar of a selection writes a draft comment with Markdown and optional file attachments on diffs (including deleted and added lines together), source files, rendered Markdown, HTML previews, artifacts, or chat messages. Code and diff comments appear inline below the commented lines; comments on rendered prose, artifacts, and chat messages appear as highlights with a pin. Open **Drafts** in the title bar or below a file to filter, jump to, edit, or send your drafts to a chosen agent.
+- **Comment** in the toolbar of a selection writes a draft comment with Markdown and optional file attachments on diffs (including deleted and added lines together), source files, rendered Markdown, HTML previews, artifacts, chat messages, or terminal output. Code and diff comments appear inline below the commented lines; comments on rendered prose, artifacts, and chat messages appear as highlights with a pin. A comment on terminal output appears only in **Drafts**. Open **Drafts** in the title bar or below a file to filter, jump to, edit, or send your drafts to a chosen agent. A comment on lines shows in each view with the version of these lines. For example, a comment on an added line of a diff against the file on disk also shows in **Working**. The editor of a comment that you did not save follows the same rule and keeps its text. When the lines of a comment no longer hold the text that you commented on, for example after an edit by the agent, the comment stays at its line and shows **Anchor moved** and the text that you commented on. While the file is open, **Drafts** shows the same badge. When a view cannot show a comment, the bar below the file says why: **1 comment in another version**, **1 comment on a line not shown here**, or **1 comment past the shown part**. An unsaved comment shows there as **1 unsaved comment**. Click **Show** there to go to the comment.
 
 Your viewed marks belong to the branch, and your draft comments stay scoped to the workspace across every tab — including folders outside Git and checkouts with a detached HEAD. You see them on every device, and `leapmux git review` uses the same branch comments and marks. A change on another device or on the command line shows immediately. Marking a file as viewed still requires a checked-out branch, so **Mark Viewed** is disabled on a detached HEAD.
 
@@ -77,6 +77,10 @@ Drag down the line numbers of a diff and click Quote. The agent gets the path, t
 LeapMux chooses an agent that is on your screen and works in the same checkout, which is the same copy of the repository. Without one, it chooses the agent that you used last.
 
 **Paste into Chat** in the same toolbar inserts the same text without quote marks. **Copy** puts it on your clipboard.
+
+To ask about the lines without a message to the agent, click **Ask in Side Chat…**. The [side chat](/docs/agents/side-chats/) opens below the lines.
+
+{{< screenshot src="side-chat-inline" alt="A diff of a Go file with a side chat below two added lines. It shows two questions with their answers and the field for a follow-up." >}}
 
 To refer to a whole file, open its **`⋯`** menu and choose **Mention in Chat**. This adds the path to your message, such as `@src/app.ts`.
 

@@ -4,6 +4,7 @@ import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { LineRange } from '~/lib/linkFragments'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { UsageViewMode } from '~/stores/tab.types'
+import type { SideChatRef } from '~/stores/tabMetadata.store'
 
 /** Maximum number of entries retained in the in-memory navigation trail. */
 export const MAX_HISTORY_ENTRIES = 100
@@ -93,11 +94,18 @@ export interface UsageSubLocation {
   mode: UsageViewMode
 }
 
+/** The side chat that the Side Chats tab shows. Without one, the tab shows only its list. */
+export interface SideChatsSubLocation {
+  kind: 'side-chats'
+  chat?: SideChatRef | undefined
+}
+
 export type TabSubLocation
   = | ChatSubLocation
     | FileSubLocation
     | ArtifactGroupSubLocation
     | UsageSubLocation
+    | SideChatsSubLocation
 
 export interface HistoryEntry {
   visitId: string
@@ -145,6 +153,11 @@ export interface ArtifactGroupHistoryHandle {
 export interface UsageHistoryHandle {
   capture: () => UsageSubLocation
   restore: (sub: UsageSubLocation) => void
+}
+
+export interface SideChatsHistoryHandle {
+  capture: () => SideChatsSubLocation
+  restore: (sub: SideChatsSubLocation) => void
 }
 
 /** Convert a live `SavedViewportScroll` snapshot into a JSON-serializable `ChatHistoryPosition`. */

@@ -42,6 +42,7 @@ grokTest('delivers an interjection to the agent-initiated parent turn and leaves
     'send',
     agentId,
     modelScript.prompt(guidance),
+    '--queue',
     '--request-id',
     'grok-native-parent-interjection',
   ]
@@ -152,6 +153,7 @@ grokTest('delivers an interjection with text and an image and leaves its reply u
     modelScript.prompt(guidance),
     '--attach',
     path,
+    '--queue',
     '--request-id',
     'image-interjection',
   ]
@@ -160,6 +162,7 @@ grokTest('delivers an interjection with text and an image and leaves its reply u
     'send',
     agentId,
     modelScript.prompt(guidance),
+    '--queue',
     '--request-id',
     'text-interjection-with-same-caption',
   ]
@@ -228,6 +231,7 @@ grokTest('refuses to steer an image-only input and sends it as the next turn', a
     agentId,
     '--attach',
     path,
+    '--queue',
     '--request-id',
     'image-only-input',
   ]
@@ -291,6 +295,7 @@ grokTest('delivers a native interjection and leaves its reply unproved', async (
     'send',
     agentId,
     modelScript.prompt(text),
+    '--queue',
     '--request-id',
     key,
   ]
@@ -355,6 +360,7 @@ grokTest('keeps two identical interjections apart through a permission and leave
     'send',
     agentId,
     modelScript.prompt(guidance),
+    '--queue',
     '--request-id',
     key,
   ])
@@ -439,6 +445,7 @@ grokTest('delivers an interjection that Grok reads after a native tool and leave
     'send',
     agentId,
     modelScript.prompt(guidance),
+    '--queue',
     '--request-id',
     'grok-tool-steer',
   ]

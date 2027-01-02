@@ -267,6 +267,16 @@ export interface MessageBubbleHost {
    * draws its request side itself.
    */
   requestRowDrawn?: ((identity: MessageSpanIdentity) => boolean) | undefined
+  /** The row only reports what happened, as a step of a side chat does. It offers Expand and no other action. */
+  plain?: boolean | undefined
+}
+
+/** Starts a side chat about one message. */
+export interface MessageSideChat {
+  /** The agent that answers, for the tooltip. */
+  agentTitle: string | undefined
+  /** `element` is inside the message, and its rectangle places the card. */
+  ask: (text: string, element: Element) => void
 }
 
 interface MessageBubbleProps {
@@ -284,6 +294,8 @@ interface MessageBubbleProps {
   workingDir?: string | undefined
   homeDir?: string | undefined
   selectionDestination?: SelectionDestination | undefined
+  /** Asks about the whole message. Absent when no agent can answer, and for a message without a sequence. */
+  sideChat?: MessageSideChat | undefined
   /** Lifted state and lookups owned by the parent ChatView. */
   host?: MessageBubbleHost
   /** Hidden premeasurement pass: keep layout structure, skip interactive/expensive chrome. */
@@ -617,7 +629,7 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   // the getters they read, so changes to one field don't cascade to siblings.
   const renderContext: RowRenderContext = {
     get artifact() { return props.host?.artifact },
-    get hasOuterToolbar() { return !hasInternalActions() },
+    get hasOuterToolbar() { return !hasInternalActions() || props.host?.plain === true },
     onExpandableChange: expandable => setToolExpandable(expandable),
     get loneCall() { return props.message.spanId === '' },
     get workingDir() { return props.workingDir },
@@ -905,6 +917,16 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
             onPaste: () => insert(false),
           }
         : {}),
+      ...(quotableText() && props.sideChat && !props.premeasureMode
+        ? {
+            onAskSideChat: () => {
+              const text = quotableText()
+              if (text && contentRef)
+                props.sideChat?.ask(text, contentRef)
+            },
+            sideChatAgentTitle: props.sideChat.agentTitle,
+          }
+        : {}),
       ...(proseText()
         ? { onCopyMarkdown: copyMarkdown }
         : {}),
@@ -998,8 +1020,17 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
             </ErrorBoundary>
           </div>
         </div>
-        <Show when={!props.pending && !hasInternalActions()}>
-          <ToolHeaderActions caller={actionsCaller()} layout={actionsLayout()} />
+        <Show
+          when={props.host?.plain}
+          fallback={(
+            <Show when={!props.pending && !hasInternalActions()}>
+              <ToolHeaderActions caller={actionsCaller()} layout={actionsLayout()} />
+            </Show>
+          )}
+        >
+          <Show when={toolExpandable()}>
+            <ToolHeaderActions layout={{ expanded: toolResultExpanded(), onToggleExpand: toggleToolResultExpanded }} />
+          </Show>
         </Show>
       </div>
     </div>

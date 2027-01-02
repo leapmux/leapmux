@@ -3,7 +3,7 @@ title: "Worktreeを閉じる・削除する"
 description: "Git worktreeの最後のタブを閉じるときに作業をどうするかを決める方法、コミットを失わずにworktreeを削除する方法、古いworktreeを整理する方法を説明します。"
 type: docs
 weight: 7
-source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
+source_blob: 81431f5cca5adf4ce63f7e7f82e0adbf4ec0aa90
 ---
 
 このページでは、[worktree](/docs/workspace/worktrees-and-branches/)を閉じるときや削除するときに失われる可能性があるものと、不要になったworktreeを見つけて削除する方法を説明します。
@@ -48,7 +48,7 @@ worktreeの最後のタブを閉じようとすると、LeapMuxが**Close Last T
 2. ダイアログの内容を読みます。未コミットの変更、失われる可能性があるコミット、閉じるタブが表示されます。
 3. **Delete Worktree**をクリックし、もう一度クリックして確定します。
 
-LeapMuxはworktreeのタブを閉じてから、フォルダーとそのブランチを削除します。
+LeapMuxはworktreeのタブを閉じ、そこでまだ回答している[サイドチャット](/docs/agents/side-chats/)をすべて停止してから、フォルダーとそのブランチを削除します。
 
 ### 作業が失われる可能性がある場合 {#when-you-can-lose-work}
 
@@ -125,7 +125,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 ### 削除した後もworktreeが残っている {#the-worktree-is-still-there-after-the-deletion}
 
-LeapMuxは、タブを閉じた後にworktreeをもう一度確認します。その間にエージェントがコミットを作成したりファイルを変更したりした場合、LeapMuxはworktreeを残し、理由を表示します。「[古いworktreeを整理する](#clean-up-old-worktrees)」の手順に従ってください。
+LeapMuxは、タブを閉じた後にworktreeをもう一度確認します。その間にエージェントがコミットを作成したりファイルを変更したりした場合、LeapMuxはworktreeを残し、理由を表示します。フォルダー内のサイドチャットが10秒以内に停止しない場合も、LeapMuxはworktreeを残します。「[古いworktreeを整理する](#clean-up-old-worktrees)」の手順に従ってください。
 
 承認待ちの件数が多すぎると、Workerが新しいレビューのリクエストを拒否する場合があります。進行中のレビューを終えるか、有効期限が切れるまで待ってください。その後、新しいレビューをリクエストしてください。
 

@@ -412,8 +412,23 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure, leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure, func() proto.Message {
 			return &leapmuxv1.GetWorkerDigestRequest{}
 		}},
-		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, func() proto.Message {
-			return &leapmuxv1.AskSideQuestionRequest{AgentId: "agent-1", Question: "What is the current task?"}
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceAskSideChatProcedure, leapmuxv1connect.WorkerAgentServiceAskSideChatProcedure, func() proto.Message {
+			return &leapmuxv1.AskSideChatRequest{ChatId: "chat-1", TurnId: "turn-1", AgentId: "agent-1", Question: "What is the current task?"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceWatchSideChatProcedure, leapmuxv1connect.WorkerAgentServiceWatchSideChatProcedure, func() proto.Message {
+			return &leapmuxv1.WatchSideChatRequest{ChatId: "chat-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure, leapmuxv1connect.WorkerAgentServiceListSideChatsProcedure, func() proto.Message {
+			return &leapmuxv1.ListSideChatsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceListSideChatStepsProcedure, leapmuxv1connect.WorkerAgentServiceListSideChatStepsProcedure, func() proto.Message {
+			return &leapmuxv1.ListSideChatStepsRequest{ChatId: "chat-1", TurnId: "turn-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure, leapmuxv1connect.WorkerAgentServiceStopSideChatProcedure, func() proto.Message {
+			return &leapmuxv1.StopSideChatRequest{ChatId: "chat-1", TurnId: "turn-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceDeleteSideChatProcedure, leapmuxv1connect.WorkerAgentServiceDeleteSideChatProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteSideChatRequest{ChatId: "chat-1"}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, func() proto.Message {
 			return &leapmuxv1.PublishArtifactRequest{RequestId: "unauthorized", Source: []byte("source")}

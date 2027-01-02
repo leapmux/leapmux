@@ -280,8 +280,8 @@ interface AppShellDialogsProps {
   messageContext?: ((workerId: string, agentId: string) => MessageContextResolver | undefined) | undefined
   onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => boolean | Promise<boolean>) | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
-  draftCommentJump?: ArchivedPreviewDialogProps['draftCommentJump']
-  onDraftCommentJumpConsumed?: ((nonce: number) => void) | undefined
+  reviewJump?: ArchivedPreviewDialogProps['reviewJump']
+  onReviewJumpConsumed?: ((nonce: number) => void) | undefined
   onSearchEverything?: ((query: string) => void) | undefined
 }
 
@@ -706,8 +706,8 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               messageContext={props.messageContext}
               onRevealOrigin={props.onRevealArtifactOrigin}
               onActivateLocalLink={props.onActivateLocalLink}
-              draftCommentJump={props.draftCommentJump}
-              onDraftCommentJumpConsumed={props.onDraftCommentJumpConsumed}
+              reviewJump={props.reviewJump}
+              onReviewJumpConsumed={props.onReviewJumpConsumed}
             />
           )
         }}

@@ -56,6 +56,7 @@ grokTest('delivers an exact message to the running native child and preserves it
       'send',
       child.childId,
       modelScript.prompt(steering),
+      '--queue',
       '--request-id',
       key,
     ])
@@ -171,6 +172,7 @@ grokTest('delivers a steer to the running child, which then waits on a permissio
       'send',
       child.childId,
       modelScript.prompt(steering),
+      '--queue',
       '--request-id',
       'grok-child-steer-permission',
     ]

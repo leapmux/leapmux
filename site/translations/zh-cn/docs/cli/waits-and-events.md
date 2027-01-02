@@ -3,7 +3,7 @@ title: "等待智能体、终端和事件"
 description: "在智能体回复、提问或完成工作时，在终端命令结束时，或在工作空间中发生任何事件时，继续执行脚本。"
 type: docs
 weight: 3
-source_blob: 8622f0938ff66466b64e8bdd07483af1af3f67f7
+source_blob: 3166896104ddb330e24fae17bc949c17e8e27cb9
 ---
 
 脚本经常需要等待：等待智能体回复、等待构建完成，或等待智能体提问。本页的命令无需使用 `sleep` 循环即可等待，因为有事件发生时，LeapMux 会通知命令。
@@ -32,7 +32,7 @@ source_blob: 8622f0938ff66466b64e8bdd07483af1af3f67f7
    leapmux agent send "$A" "Run npm test. Which tests fail, and why?" --wait --timeout 10m
    ```
 
-命令会输出智能体的最后一条回复。使用 `--all` 时，会输出所有回复。请始终指定 `--timeout`，否则命令会无限期等待。
+如果发送消息时智能体已在工作，消息会在队列中等待，直到正在运行的轮次结束。命令会输出智能体的最后一条回复。使用 `--all` 时，会输出所有回复。请始终指定 `--timeout`，否则命令会无限期等待。
 
 脚本可以根据退出码判断发生了什么：
 

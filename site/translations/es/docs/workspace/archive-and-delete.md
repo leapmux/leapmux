@@ -3,7 +3,7 @@ title: "Archivar o eliminar un espacio de trabajo"
 description: "Archive un espacio de trabajo para conservar sus historiales, o elimínelo. Vea qué queda en el disco, qué ocurre con su memoria y cómo recuperarlo."
 type: docs
 weight: 7
-source_blob: 4818789b18e61a9bed3f001e1a6a4efd5393f13c
+source_blob: 049b2ed21e8db546a38b0854c3cdff8d70a651c0
 ---
 
 Cuando termine un trabajo, archive o elimine su espacio de trabajo. Esta página compara ambas opciones y muestra qué conserva cada una.
@@ -16,6 +16,7 @@ Archive un espacio de trabajo cuando quiera conservar sus historiales. Elimínel
 | --- | --- | --- |
 | Agentes y terminales en ejecución | Se detienen | Se detienen |
 | Pestañas, historiales y disposición | Se conservan en modo de solo lectura | Se pierden |
+| [Chats paralelos](/docs/agents/side-chats/#find-a-side-chat-again) | Se conservan | Se conservan durante 30 días después de su última pregunta. Elimínelos en **All**, en la pestaña **Side Chats**. |
 | Entradas de la [memoria compartida](/docs/workspace/shared-memory/) | Se conservan, pero ningún agente las recibe | Usted decide |
 | Archivos, ramas y worktrees | Permanecen en el disco | Permanecen en el disco, excepto una carpeta Scratch que usted decida eliminar |
 | Forma de recuperarlo | **Unarchive** | Ninguna |
@@ -45,7 +46,7 @@ El menú **`⋯`** situado junto a **Archived** tiene dos comandos más. **Unarc
 Al eliminar un espacio de trabajo, el cuadro de diálogo le pregunta por dos elementos, si el espacio de trabajo los tiene:
 
 - **Sus entradas en la memoria compartida.** Muévalas a un repositorio del espacio de trabajo o elimínelas. Las entradas eliminadas permanecen en **Deleted**, dentro de la memoria, durante {{< duration account-store-retention >}}. Las instrucciones del espacio de trabajo desaparecen con él.
-- **Su [carpeta Scratch](/docs/agents/start-an-agent/#work-without-a-project).** Una casilla permite eliminar también la carpeta. Esta opción elimina todos los archivos de la carpeta, y la acción no se puede deshacer. La casilla no aparece mientras la máquina está sin conexión.
+- **Su [carpeta Scratch](/docs/agents/start-an-agent/#work-without-a-project).** Una casilla permite eliminar también la carpeta. Esta opción elimina todos los archivos de la carpeta, y la acción no se puede deshacer. La eliminación también detiene todos los [chats paralelos](/docs/agents/side-chats/) que todavía están respondiendo en la carpeta. La casilla no aparece mientras la máquina está sin conexión.
 
 Un espacio de trabajo eliminado deja sus worktrees en el disco. Para eliminarlos, consulte [Limpiar los worktrees antiguos](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees).
 

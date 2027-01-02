@@ -37,6 +37,8 @@ export const pillButtonActive = style({
 })
 
 export const pillButtonCompact = style({
+  // The mobile tab bar stretches its items, so a pill with a fixed height would stay at the top edge.
+  alignSelf: 'center',
   height: '28px',
   padding: '0 8px',
 })

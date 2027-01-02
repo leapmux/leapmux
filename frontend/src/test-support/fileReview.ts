@@ -1,13 +1,22 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { Accessor } from 'solid-js'
+import type { SelectionCommentTarget } from '~/components/common/selectionComment'
+import type { FileSideChat } from '~/components/fileviewer/fileCards'
 import type { FileReview } from '~/components/fileviewer/fileReview'
+import type { FileViewerComments } from '~/components/fileviewer/fileViewerComments'
+import type { FileReviewJump } from '~/components/review/reviewJump'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { FileView, ShownFileView } from '~/lib/anchorPlacement'
 import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import type { FileReviewState, ReviewSummary } from '~/stores/reviewMarks.store'
+import type { UnsavedComment } from '~/stores/unsavedComments'
 import { create } from '@bufbuild/protobuf'
 import { createSignal } from 'solid-js'
 import { vi } from 'vitest'
+import { fileCards } from '~/components/fileviewer/fileCards'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitBranchChangeSchema, ReviewCommentAnchorSchema, ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { createUnsavedComments } from '~/stores/unsavedComments'
 
 export function reviewDraft(init: MessageInitShape<typeof ReviewDraftCommentSchema> = {}): ReviewDraftComment {
   const defaultAnchor = create(ReviewCommentAnchorSchema, {
@@ -32,6 +41,35 @@ export function reviewDraft(init: MessageInitShape<typeof ReviewDraftCommentSche
     revision: 1n,
     ...init,
   })
+}
+
+/** What a file viewer shows, for a test that mounts only one of its views. */
+function shownFileView(view: FileView, over: Partial<ShownFileView> = {}): () => ShownFileView {
+  const shown = { view, baseRef: '', isReviewGone: false, ...over }
+  return () => shown
+}
+
+/** What a file viewer gives to the view that it shows, for a test that mounts only that view. */
+export function fileViewerComments(view: FileView, init: {
+  comments?: Accessor<readonly ReviewDraftComment[]>
+  sideChats?: Accessor<readonly FileSideChat[]>
+  newComment?: UnsavedComment<SelectionCommentTarget>
+} = {}): FileViewerComments {
+  const { comments = () => [], sideChats, newComment } = init
+  const shownView = shownFileView(view)
+  return {
+    workerId: () => 'w-1',
+    draftComments: comments,
+    cards: () => fileCards(shownView(), { comments: comments(), sideChats: sideChats?.(), newComment: newComment?.target() }),
+    shownView,
+    onSaveNewComment: async () => true,
+    ...(newComment ? { newComment: () => newComment } : {}),
+  }
+}
+
+/** The jump of the Draft Comments drawer to a comment. */
+export function commentJump(comment: ReviewDraftComment, nonce: number): FileReviewJump {
+  return { target: { kind: 'comment', id: comment.id, anchor: comment.anchor }, nonce }
 }
 
 /** The mark review of a modified file `notes.txt`, whose answers a test sets. */
@@ -69,6 +107,7 @@ export function fakeFileReview(init: {
 /** Shared test stub for `DraftCommentsStore` so component tests override only the methods they exercise. */
 export function fakeDraftCommentsStore(overrides: Partial<DraftCommentsStore> = {}): DraftCommentsStore {
   return {
+    unsavedComments: createUnsavedComments(),
     allDrafts: () => [],
     draftCount: () => 0,
     draftsForFile: () => [],

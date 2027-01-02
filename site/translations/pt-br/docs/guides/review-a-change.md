@@ -3,7 +3,7 @@ title: "Revisar uma alteração e enviar comentários"
 description: "Leia o que um agente alterou em um branch, comente as linhas e envie todos os comentários de uma vez. Depois, faça commit e push e abra um pull request."
 type: docs
 weight: 2
-source_blob: 5a7269e14f4039aa8c26d77ac37e29d92ecfecb5
+source_blob: c805d661adefe9922498cbc3f0e661739bff4dc6
 ---
 
 Este guia mostra como revisar o trabalho de um agente da mesma forma que o trabalho de um colega: leia o diff, deixe comentários nas linhas, verifique a correção e faça push do resultado.
@@ -25,7 +25,9 @@ Este guia mostra como revisar o trabalho de um agente da mesma forma que o traba
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   O comentário é um rascunho. O agente ainda não o recebe. Você também pode selecionar texto em Markdown renderizado, em uma pré-visualização de HTML, em um artefato ou em uma mensagem do chat para adicionar um rascunho de comentário lá.
+   O comentário é um rascunho. O agente ainda não o recebe. Você também pode selecionar texto em Markdown renderizado, em uma pré-visualização de HTML, em um artefato, em uma mensagem do chat ou em um terminal para adicionar um rascunho de comentário lá.
+
+   Se você não entender as linhas, clique em **Ask in Side Chat…** em vez de **Comment**. **Add as Comment**, abaixo da resposta, inicia um comentário com o texto da resposta. Consulte [Perguntar em um chat paralelo](/docs/agents/side-chats/).
 5. Depois de ler o arquivo inteiro, ative **Mark Viewed** acima do diff. A lista passa a mostrar quantos arquivos você já visualizou.
 6. Repita as etapas 3 a 5 para os outros arquivos.
 7. Abra **Drafts** na barra de título ou abaixo de um arquivo para revisar, editar ou ir direto aos seus rascunhos a partir de qualquer aba, escolha o destinatário no menu **Target Agent** e clique no botão de envio (como **Send 3 Comments**). O agente recebe uma única mensagem com todos os comentários, cada um com a localização, o trecho citado e os anexos. Lotes grandes são divididos automaticamente em partes ordenadas.

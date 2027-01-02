@@ -66,17 +66,21 @@ export function PlainCodeAnnotationSlot(props: {
   slotNames: ReadonlySet<string>
   renderAnnotationSlot: ((slotName: string) => JSX.Element) | undefined
 }): JSX.Element {
+  // The accessor of `Show` compares the function, so the slot renders again only for another one. A direct read of the
+  // prop would follow the whole condition of the host, which changes with each card.
   return (
-    <Show when={props.slotName && props.renderAnnotationSlot && props.slotNames.has(props.slotName)}>
-      <div
-        class={plainCodeAnnotationRow}
-        data-annotation-slot=""
-        data-inline-comment-overlay=""
-        data-selection-skip=""
-        data-no-tap-select=""
-      >
-        {props.renderAnnotationSlot!(props.slotName!)}
-      </div>
+    <Show when={props.slotName && props.slotNames.has(props.slotName) ? props.renderAnnotationSlot : undefined}>
+      {renderSlot => (
+        <div
+          class={plainCodeAnnotationRow}
+          data-annotation-slot=""
+          data-inline-comment-overlay=""
+          data-selection-skip=""
+          data-no-tap-select=""
+        >
+          {renderSlot()(props.slotName!)}
+        </div>
+      )}
     </Show>
   )
 }

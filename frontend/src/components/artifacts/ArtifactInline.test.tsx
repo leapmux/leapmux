@@ -53,7 +53,8 @@ function makeTableBytes(label: string, value: string) {
 }
 
 beforeAll(async () => {
-  await loadChartRuntime()
+  // The stand-in for the Mermaid worker loads its module at the first diagram, which can take longer than a query waits.
+  await Promise.all([loadChartRuntime(), import('~/lib/mermaidWorkerMain')])
 })
 
 afterEach(() => {

@@ -278,6 +278,9 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 		"git_repo": {Update: &leapmuxv1.WorkerStateUpdate_GitRepo{
 			GitRepo: &leapmuxv1.GitRepoStateLevel{Toplevel: "/repo"},
 		}},
+		"side_chat_changed": {Update: &leapmuxv1.WorkerStateUpdate_SideChatChanged{
+			SideChatChanged: &leapmuxv1.SideChatChanged{ChatId: "chat-1", WorkspaceId: "ws-1"},
+		}},
 		"review_changed": {Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
 			ReviewChanged: &leapmuxv1.ReviewChanged{RepoRoot: "/repo", Branch: "feat"},
 		}},
@@ -780,6 +783,21 @@ func TestPrivateEventVisibleWorkspaceReviewChangedBlocksAgents(t *testing.T) {
 	})
 	assert.True(t, privateEventVisible(userGit, wsChanged), "user with git:read receives workspace ReviewChanged")
 	assert.False(t, privateEventVisible(agentGit, wsChanged), "agent caller must never receive workspace ReviewChanged")
+}
+
+func TestPrivateEventVisibleSideChatChangedReachesOnlyTheUser(t *testing.T) {
+	t.Parallel()
+	user := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("agent:read")}
+	userWithoutScope := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("git:read")}
+	agentCaller := agentTabCaller("agent-1")
+	agentCaller.Scopes = mustScopes("agent:read")
+
+	changed := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_SideChatChanged{
+		SideChatChanged: &leapmuxv1.SideChatChanged{ChatId: "chat-1"},
+	}})
+	assert.True(t, privateEventVisible(user, changed))
+	assert.False(t, privateEventVisible(userWithoutScope, changed))
+	assert.False(t, privateEventVisible(agentCaller, changed))
 }
 
 func TestPrivateEventVisible_BrowserProfilesDomainAndFiltering(t *testing.T) {

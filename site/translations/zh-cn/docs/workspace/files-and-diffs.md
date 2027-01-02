@@ -3,7 +3,7 @@ title: "文件与差异"
 description: "查看智能体更改了哪些内容，比较文件的不同版本，将代码行连同评论发回给智能体，并预览 Markdown、图片和 HTML。"
 type: docs
 weight: 8
-source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
+source_blob: f13d0de58103e759800523c9cee9936c7da5a5c7
 ---
 
 右侧边栏的 **Files** 分区显示当前标签页的文件夹，该文件夹位于运行此标签页的机器上。您可以在此查看智能体更改的内容、阅读文件，并将代码行连同评论发回给智能体。
@@ -47,7 +47,7 @@ source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 
 - 差异上方的 **Mark Viewed** 用于标记您已读过的文件。该标记只对文件当前的内容有效。文件再次更改后，其标签页会显示 **Changed since last review**，点击 **Since Last Review** 则只显示这次更改。
 - **Branch** 和 **Changes** 默认均以 **Tree View** 打开，并共享 **Tree View** / **Flat List** 切换状态。在 **Branch** 中，**Sort By → Review Risk** 按便于审查的顺序排列文件：首先是数据库 schema 和 API 定义，其次是构建文件和锁文件，最后是源代码、测试和文档。
-- 选中内容后，工具栏中的 **Comment** 可用于编写带 Markdown 格式和可选文件附件的评论草稿，支持差异（可同时选中删除的行和新增的行）、源文件、渲染后的 Markdown、HTML 预览、artifact 或聊天消息。代码和差异中的评论会内联显示在对应代码行下方；渲染文本、artifact 和聊天消息中的评论会以高亮和图钉标记显示。在标题栏或文件下方打开 **Drafts**，即可筛选、跳转到对应位置、编辑草稿，或将草稿发送给选定的智能体。
+- 选中内容后，工具栏中的 **Comment** 可用于编写带 Markdown 格式和可选文件附件的评论草稿，支持差异（可同时选中删除的行和新增的行）、源文件、渲染后的 Markdown、HTML 预览、artifact、聊天消息或终端输出。代码和差异中的评论会内联显示在对应代码行下方；渲染文本、artifact 和聊天消息中的评论会以高亮和图钉标记显示。针对终端输出的评论只显示在 **Drafts** 中。在标题栏或文件下方打开 **Drafts**，即可筛选、跳转到对应位置、编辑草稿，或将草稿发送给选定的智能体。针对代码行的评论会显示在包含这些行所属版本的每个视图中。例如，在与磁盘上的文件比较的差异中，针对新增行的评论也会显示在 **Working** 中。未保存评论的编辑器遵循相同的规则，并会保留其中的文本。如果评论对应的行不再包含您所评论的文本（例如智能体编辑文件之后），评论会留在原来的行，并显示 **Anchor moved** 和您所评论的文本。文件处于打开状态时，**Drafts** 也会显示相同的徽标。当视图无法显示某条评论时，文件下方的栏会说明原因：**1 comment in another version**、**1 comment on a line not shown here** 或 **1 comment past the shown part**。未保存的评论在该处显示为 **1 unsaved comment**。点击该处的 **Show** 即可转到该评论。
 
 您的已查看标记属于该分支，而评论草稿则跨工作空间的每个标签页保留，包括 Git 仓库之外的文件夹以及处于 detached HEAD 状态的 checkout。您可以在所有设备上看到它们，`leapmux git review` 使用的也是同一组分支评论和标记。在其他设备上或通过命令行进行的更改会立即显示。将文件标记为已查看仍然需要检出分支，因此处于 detached HEAD 状态时 **Mark Viewed** 处于禁用状态。
 
@@ -62,6 +62,10 @@ source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 LeapMux 会选择显示在屏幕上并且在同一个 checkout（即仓库的同一份副本）中工作的智能体。如果没有这样的智能体，则选择您上次使用的智能体。
 
 同一工具栏中的 **Paste into Chat** 会插入相同的文本，但不带引用标记。**Copy** 会将其复制到剪贴板。
+
+如果要就这些行提问，而不向智能体发送消息，请点击 **Ask in Side Chat…**。[侧边聊天](/docs/agents/side-chats/)会在这些行的下方打开。
+
+{{< screenshot src="side-chat-inline" alt="Go 文件的差异，两个新增行的下方有一个侧边聊天。其中显示两个问题及其回答，以及用于追问的输入框。" >}}
 
 如需在消息中提及整个文件，请打开该文件的 **`⋯`** 菜单，然后选择 **Mention in Chat**。这会将路径添加到消息中，例如 `@src/app.ts`。
 

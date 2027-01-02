@@ -2,8 +2,8 @@
 title: "重新啟動 Hermes 閘道"
 description: "重新啟動在 LeapMux 中執行 Hermes 分頁的背景服務：重新啟動會停止哪些項目、應用程式中的操作步驟，以及各種結果的意義。"
 type: docs
-weight: 8
-source_blob: 8e9442eddfccd8b07054671cafc1754e910d9081
+weight: 9
+source_blob: 052da26d8787bb48f47e811cb766f64cf6ef3c4e
 ---
 
 本頁說明如何從 LeapMux 重新啟動 Hermes 閘道，例如用於載入變更後的設定或新版 Hermes。LeapMux 絕不會自行重新啟動閘道。

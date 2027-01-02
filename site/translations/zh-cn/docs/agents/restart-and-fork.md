@@ -2,8 +2,8 @@
 title: "重启、恢复与分叉"
 description: "更新或重新登录后在原标签页中重启智能体、在新标签页中恢复旧会话、分叉对话，以及解决智能体无法启动的问题。"
 type: docs
-weight: 5
-source_blob: 49b2011dcbf6fe3fe497a4fab4b873a2675caba3
+weight: 6
+source_blob: d8bc7e1893ae86e1eeeebf101f5ee9de721a2c99
 ---
 
 本页介绍如何加载智能体的新版本、如何继续旧的对话，以及如何从同一对话尝试另一个方向。

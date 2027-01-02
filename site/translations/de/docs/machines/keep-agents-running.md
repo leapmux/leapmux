@@ -3,7 +3,7 @@ title: "Was stoppt und was weiterläuft"
 description: "Was mit Agents, Terminals und wartenden Nachrichten beim Schließen des Fensters, Beenden, Ruhezustand und Abmelden geschieht, und wie Agents weiterlaufen."
 type: docs
 weight: 1
-source_blob: 504c227db7a932e3d93e84b06606bddc8314f3b2
+source_blob: e28a53127dcf0e34725f9bca6a86081b072c9f51
 ---
 
 Diese Seite beschreibt, welche Aktionen Ihre Agents und Terminals stoppen, was danach wiederhergestellt wird und wie Sie dafür sorgen, dass sie weiterlaufen.
@@ -26,7 +26,7 @@ Diese Tabelle betrifft die Agents und Terminals auf dem Computer, vor dem Sie si
 | Sie starten den Computer neu | Stoppen | Lassen Sie den Dienst oder die App automatisch starten |
 | Sie aktualisieren LeapMux | Stoppen, weil LeapMux neu startet | Aktualisieren Sie, wenn kein Agent arbeitet |
 
-Wenn noch ein Agent arbeitet oder ein Befehl läuft, fragt LeapMux Desktop nach, bevor es sich beendet. Der Dialog listet die Tabs mit laufender Arbeit auf, und **Quit Anyway** stoppt sie.
+Wenn noch ein Agent arbeitet, ein Befehl läuft oder ein [Nebenchat](/docs/agents/side-chats/) antwortet, fragt LeapMux Desktop nach, bevor es sich beendet. Der Dialog listet die Tabs mit laufender Arbeit und die Nebenchats auf, und **Quit Anyway** stoppt sie.
 
 Agents auf [einem anderen Rechner](#agents-on-another-machine) stoppen nicht, wenn Sie auf diesem Computer die App beenden, sich abmelden oder den Computer neu starten.
 
@@ -40,7 +40,7 @@ Agents auf [einem anderen Rechner](#agents-on-another-machine) stoppen nicht, we
 | Einen Agent-Tab schließen | Der Agent | Wählen Sie im Menü eines Tabs **Reopen Closed Tab** aus |
 | Einen Terminal-Tab schließen | Die Shell und ihre Befehle | Ein wieder geöffneter Tab startet eine neue Shell |
 | Einen Workspace archivieren | Jeder Agent und jedes Terminal darin | Heben Sie die Archivierung auf, und die Agents des Workspaces starten wieder |
-| Einen Workspace löschen | Alles darin, und zwar endgültig. Die Dateien bleiben auf dem Datenträger. | Das können Sie nicht rückgängig machen |
+| Einen Workspace löschen | Jeder Agent und jedes Terminal darin, und zwar endgültig. Die Dateien bleiben auf dem Datenträger. | Das können Sie nicht rückgängig machen |
 | **Restart Worker…** | Alles auf diesem Rechner | Die Agents starten von selbst wieder |
 | **Stop Worker…** | Alles auf diesem Rechner | [Starten Sie den Worker wieder](/docs/machines/workers/#stop-or-restart-a-machine) |
 
@@ -126,6 +126,7 @@ In diesen Fällen kann der Computer trotzdem in den Ruhezustand wechseln:
 - Sie klappen den Deckel zu oder versetzen den Computer selbst in den Ruhezustand.
 - Ein Agent wartet auf Ihre Antwort. Während ein Subagent wartet, kann der Computer auch zwischen den Nachrichten der anderen Subagents in den Ruhezustand wechseln.
 - Eine geplante Nachricht oder eine automatische Wiederholung steht noch aus.
+- Außer einem [Nebenchat](/docs/agents/side-chats/), der eine Frage beantwortet, arbeitet nichts.
 - Ein Befehl in einem Terminal gibt eine Minute lang nichts aus.
 - Auf dem Computer läuft Linux ohne systemd oder mit der Desktop-Umgebung GNOME. GNOME entscheidet selbst über den Ruhezustand.
 - Ein Windows-Laptop läuft im Akkubetrieb. Viele Laptops wechseln dann kurz nach Ablauf der Zeit, die in den Energieeinstellungen festgelegt ist, in den Ruhezustand, obwohl ein Agent arbeitet.

@@ -6,7 +6,7 @@ import type { DiffOriginalContext } from './diffTypes'
 import type { StructuredHunksToFileDiffParams } from './pierreDiffMetadata'
 import type { PlainDiffLineKind, PlainDiffSlot } from './plainDiffLayout'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
-import type { PierreDiffMetadata } from '~/lib/pierreSurface'
+import type { PierreDiffLine, PierreDiffMetadata } from '~/lib/pierreSurface'
 import { getLineAnnotationName } from '@pierre/diffs'
 import { createEffect, createMemo, createSignal, For, on, Show, untrack } from 'solid-js'
 import {
@@ -57,16 +57,15 @@ import {
   diffReplacementNotice,
   diffTruncationNotice,
 } from './diffStyles.css'
+import { markLoneAnnotations } from './loneAnnotations'
 import { structuredHunksToFileDiffMetadata } from './pierreDiffMetadata'
-import { buildPlainDiffLayout, buildPlainDiffLayoutFromHunks } from './plainDiffLayout'
+import { buildPlainDiffLayout, buildPlainDiffLayoutFromHunks, GAP_EXPAND_STEP } from './plainDiffLayout'
 
 /** What the notice above a whole replacement states, by its reason. */
 const WHOLE_REPLACEMENT_NOTICES: Record<WholeReplacementReason, string> = {
   'too-many-edits': 'Too many lines changed to compare them one by one. This diff removes every old line and adds every new line.',
   'not-computed': 'The line-by-line comparison did not finish. This diff removes every old line and adds every new line.',
 }
-
-const GAP_EXPAND_STEP = 10
 
 /**
  * The selection of whole lines by a drag down the line numbers of a diff. The owner holds the range:
@@ -118,6 +117,7 @@ function PierreDiffBody(props: {
   context: MarkdownRenderContext | undefined
   lineSelection: DiffLineSelection | undefined
   lineAnnotations: readonly DiffLineAnnotation[] | undefined
+  revealLines: readonly PierreDiffLine[] | undefined
   renderAnnotationSlot: ((slotName: string) => JSX.Element) | undefined
   commentedLineKeys: ReadonlySet<string> | undefined
   prePaint: boolean
@@ -138,6 +138,7 @@ function PierreDiffBody(props: {
     container: () => host,
     fileDiff: () => props.fileDiff,
     lineAnnotations: () => props.lineAnnotations,
+    revealLines: () => props.revealLines,
     options: () => ({
       diffStyle: props.view,
       diffIndicators: 'bars',
@@ -159,6 +160,7 @@ function PierreDiffBody(props: {
     paused: () => shouldPauseSyntaxHighlighting(props.context),
     selecting: () => props.context?.textSelectionActive?.() === true,
     onPostRender: (el, inst) => {
+      markLoneAnnotations(el)
       hadCommentedGutter = applyDiffCommentedGutter(el, untrack(() => props.commentedLineKeys), hadCommentedGutter)
       props.onPainted(
         inst.renderedTarget()?.cacheKey,
@@ -365,6 +367,7 @@ function PlainDiffBody(props: {
   showFileHeader: boolean | undefined
   cutLongLines: boolean
   lineAnnotations: readonly DiffLineAnnotation[] | undefined
+  revealLines: readonly PierreDiffLine[] | undefined
   renderAnnotationSlot: ((slotName: string) => JSX.Element) | undefined
   commentedLineKeys: ReadonlySet<string> | undefined
 }): JSX.Element {
@@ -372,7 +375,7 @@ function PlainDiffBody(props: {
   const commentedKeys = () => props.commentedLineKeys
   const slotNameSet = createMemo(() => new Set(uniqueAnnotationSlotNames(props.lineAnnotations)))
   const layout = createMemo(() => {
-    const opts = { cutLongLines: props.cutLongLines }
+    const opts = { cutLongLines: props.cutLongLines, revealLines: props.revealLines }
     return props.fileDiff !== undefined
       ? buildPlainDiffLayout(props.fileDiff, props.view, opts)
       : buildPlainDiffLayoutFromHunks(props.hunkParams, props.view, opts)
@@ -506,6 +509,8 @@ export function DiffView(props: {
   /** Select whole lines by a drag down the line numbers (see DiffLineSelection). */
   lineSelection?: DiffLineSelection
   lineAnnotations?: readonly DiffLineAnnotation[] | undefined
+  /** The lines that must show. A collapsed gap hides its annotations, so a gap that holds one of these lines opens. */
+  revealLines?: readonly PierreDiffLine[] | undefined
   renderAnnotationSlot?: ((slotName: string) => JSX.Element) | undefined
   commentedLineKeys?: ReadonlySet<string> | undefined
 }): JSX.Element {
@@ -636,6 +641,7 @@ export function DiffView(props: {
             showFileHeader={props.showFileHeader}
             cutLongLines={!pierre.unavailable()}
             lineAnnotations={props.lineAnnotations}
+            revealLines={props.revealLines}
             renderAnnotationSlot={props.renderAnnotationSlot}
             commentedLineKeys={props.commentedLineKeys}
           />
@@ -650,6 +656,7 @@ export function DiffView(props: {
               context={props.context}
               lineSelection={props.lineSelection}
               lineAnnotations={props.lineAnnotations}
+              revealLines={props.revealLines}
               renderAnnotationSlot={props.renderAnnotationSlot}
               commentedLineKeys={props.commentedLineKeys}
               prePaint={!pierre.revealed()}

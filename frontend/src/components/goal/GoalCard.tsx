@@ -99,7 +99,7 @@ export const GoalCard: Component<GoalCardProps> = (props) => {
     && goalActionState(props.goal, 'set').kind === 'enabled'
 
   return (
-    <div class={styles.card} data-testid="goal-card">
+    <div class={styles.card} data-testid="goal-card" data-side-chat-subject="">
       <div class={styles.headerRow}>
         {/* The user can rename the section header through section.name.
             The card therefore supplies its own fixed heading. */}

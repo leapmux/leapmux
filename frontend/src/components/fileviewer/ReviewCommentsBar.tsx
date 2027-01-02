@@ -1,11 +1,13 @@
 import type { Component } from 'solid-js'
+import type { FileCard } from './fileCards'
 import type { FileReview } from './fileReview'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
-import { createMemo, Show, useContext } from 'solid-js'
+import { createMemo, For, Show, useContext } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { getDraftSendDisabledReason, sendDraftsWithToast } from '~/components/review/draftCommentActions'
+import { draftTargetPickerProps } from '~/components/review/draftTargetAgent'
 import { TargetAgentPicker } from '~/components/review/TargetAgentPicker'
 import { pluralize } from '~/lib/plural'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
@@ -20,7 +22,24 @@ export interface ReviewCommentsBarProps {
   onSinceLastReviewChange: (shown: boolean) => void
   onOpenDraftsDrawer?: (() => void) | undefined
   draftsDrawerOpen?: boolean | undefined
+  /** The cards of this file that no line shows. */
+  hiddenCards?: readonly HiddenCards[] | undefined
 }
+
+/** Cards of one kind that no line shows, all for the same reason. */
+export interface HiddenCards {
+  kind: FileCard['kind']
+  count: number
+  where: 'in another version' | 'on a line not shown here' | 'past the shown part'
+  /** Goes to the first one. Absent where nothing can open the version, as in the preview of an archived workspace. */
+  onShow?: (() => void) | undefined
+}
+
+const HIDDEN_CARD_TEXTS = {
+  comment: { noun: 'comment', title: 'Show Comment', testId: 'comment' },
+  sideChat: { noun: 'side chat', title: 'Show Side Chat', testId: 'side-chat' },
+  newComment: { noun: 'unsaved comment', title: 'Show Unsaved Comment', testId: 'unsaved-comment' },
+} as const
 
 /** Slim single-row review footer below `FileViewer`: branch review summary, Since Last Review toggle, Drafts drawer link, Target Agent Picker, and Send button. */
 export const ReviewCommentsBar: Component<ReviewCommentsBarProps> = (props) => {
@@ -69,6 +88,19 @@ export const ReviewCommentsBar: Component<ReviewCommentsBarProps> = (props) => {
           {text => <ClippedText text={text()} class={styles.summary} testId="review-summary" />}
         </Show>
         <div class={styles.controls}>
+          <For each={props.hiddenCards}>
+            {(hidden) => {
+              const { noun, title, testId } = HIDDEN_CARD_TEXTS[hidden.kind]
+              return (
+                <span class={styles.hiddenCards} data-testid={`review-hidden-${testId}s`}>
+                  <span>{`${pluralize(hidden.count, noun)} ${hidden.where}`}</span>
+                  <Show when={hidden.onShow}>
+                    {show => <button type="button" class="outline small" aria-label={title} data-testid={`review-show-${testId}`} onClick={() => show()()}>Show</button>}
+                  </Show>
+                </span>
+              )
+            }}
+          </For>
           <Show when={props.review?.state() === 'changed'}>
             <Tooltip text={props.review!.disabledReason() ?? 'Show what changed since you viewed this file.'}>
               <button
@@ -99,7 +131,7 @@ export const ReviewCommentsBar: Component<ReviewCommentsBarProps> = (props) => {
           </Show>
           <Show when={draftCount() > 0}>
             <TargetAgentPicker
-              source={source()}
+              {...draftTargetPickerProps(draftComments, source, () => undefined)}
               disabled={props.workspaceArchived || draftComments?.sending()}
               testId="review-target-agent"
             />

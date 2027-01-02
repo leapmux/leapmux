@@ -188,3 +188,15 @@ func piToolResultOf(raw json.RawMessage) (piToolResult, bool) {
 		statesPlan: agent.TrimJavaScriptSpace(plan) != "",
 	}, true
 }
+
+// TurnEndText reads the error of the last assistant message of a run.
+func (piProvider) TurnEndText(message agent.MessageContent) string {
+	var end piAgentEndEnvelope
+	if json.Unmarshal(message.Original, &end) != nil {
+		return ""
+	}
+	if last := end.lastAssistantMessage(); last != nil {
+		return last.ErrorMessage
+	}
+	return ""
+}

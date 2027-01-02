@@ -44,3 +44,13 @@ func (deepseekHarnessProvider) ReplyText(message agent.MessageContent) (string, 
 	}
 	return providerkit.ObjectString(block, "text"), true
 }
+
+// TurnEndText reads the error of a failed turn.
+func (deepseekHarnessProvider) TurnEndText(message agent.MessageContent) string {
+	frame := providerkit.RawFields(message.Original)
+	if providerkit.ObjectString(frame, contracts.DeepseekHarnessFieldType) != contracts.DeepseekHarnessEventTurnEnd {
+		return ""
+	}
+	reason := providerkit.RawFields(providerkit.RawFields(frame[contracts.DeepseekHarnessFieldData])["reason"])
+	return providerkit.ObjectString(providerkit.RawFields(reason["error"]), "message")
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/userid"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -77,30 +78,10 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 		sendInvalidArgument(sender, "the tab type does not match its creation")
 		return true
 	}
-	if request.GetWorktreeAction() == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE {
-		switch kind {
-		case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP:
-			unlock()
-			sendInvalidArgument(sender, "artifact viewer cancellation does not remove a worktree")
-			return true
-		case leapmuxv1.TabType_TAB_TYPE_IMAGE:
-			unlock()
-			sendInvalidArgument(sender, "image tab cancellation does not remove a worktree")
-			return true
-		case leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
-			unlock()
-			sendInvalidArgument(sender, "artifacts tab cancellation does not remove a worktree")
-			return true
-		case leapmuxv1.TabType_TAB_TYPE_USAGE:
-			unlock()
-			sendInvalidArgument(sender, "usage tab cancellation does not remove a worktree")
-			return true
-		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
-			leapmuxv1.TabType_TAB_TYPE_AGENT,
-			leapmuxv1.TabType_TAB_TYPE_TERMINAL,
-			leapmuxv1.TabType_TAB_TYPE_FILE,
-			leapmuxv1.TabType_TAB_TYPE_BROWSER:
-		}
+	if request.GetWorktreeAction() == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE && !tabcreation.TabTypeParticipatesInGit(kind) {
+		unlock()
+		sendInvalidArgument(sender, contracts.TabTypeWireToken[kind]+" tab cancellation does not remove a worktree")
+		return true
 	}
 	if !requireCloseScopes(sender, caller, kind, scope, request.GetWorktreeAction()) {
 		unlock()

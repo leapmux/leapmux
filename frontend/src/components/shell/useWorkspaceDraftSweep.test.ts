@@ -14,6 +14,7 @@ import { createSectionStore } from '~/stores/section.store'
 import { buildCloseTileCommand } from '~/stores/tileOps'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
+import { selectionSource, sideChatsFixture } from '~/test-support/sideChats'
 import { createTestTabStores, projectionMemo } from '~/test-support/tabStores'
 import { useWorkspaceDraftSweep } from './useWorkspaceDraftSweep'
 
@@ -25,6 +26,7 @@ function setup() {
     const drafts = createDraftTabStore({ placement: stores.layoutStore.placement })
     const layout = createLayoutStore({ placement: stores.layoutStore.placement, getWorkspaceId: () => 'ws-1', projection: stores.projection, drafts })
     const closedTabs = createClosedTabStore()
+    const sideChats = sideChatsFixture()
     const sectionStore = createSectionStore()
     sectionStore.setSections([
       create(SectionSchema, { id: 'live', sectionType: SectionType.WORKSPACES_IN_PROGRESS }),
@@ -41,6 +43,7 @@ function setup() {
     useWorkspaceDraftSweep({
       drafts,
       closedTabs,
+      sideChats: sideChats.store,
       titles: {
         sweep: exists => void setTitled(prev => prev.every(exists)
           ? prev
@@ -72,7 +75,15 @@ function setup() {
       agentProvider: AgentProvider.CLAUDE_CODE,
       title: 'Closed',
     }] })
-    return { harness, layout, dispose, drafts, closedTabs, sectionStore, place, dropLayout, addDraft, addClosedTab, setBootstrapped, titled }
+    const addSideChat = (workspaceId: string) => {
+      sideChats.setWorkspaceId(workspaceId)
+      return sideChats.store.open({ source: selectionSource, placement: { kind: 'code' } })
+    }
+    const end = () => {
+      dispose()
+      sideChats.dispose()
+    }
+    return { harness, layout, dispose: end, drafts, closedTabs, sideChats: sideChats.store, sectionStore, place, dropLayout, addDraft, addClosedTab, addSideChat, setBootstrapped, titled }
   })
 }
 
@@ -171,14 +182,16 @@ describe('useWorkspaceDraftSweep', () => {
     }
   })
 
-  it('keeps the drafts, the closed tabs, and the title of a workspace that another device archives', () => {
+  it('keeps the drafts, the closed tabs, the side chats, and the title of a workspace that another device archives', () => {
     const h = setup()
     const draft = h.addDraft('ws-2')
+    h.addSideChat('ws-2')
     h.addClosedTab('ws-2')
     h.place({ 'ws-1': 'live', 'ws-2': 'archive' })
     h.dropLayout('ws-2')
     expect(h.drafts.get(draft)?.forms.agent.prompt).toBe('Draft')
     expect(h.closedTabs.workspaceIds()).toEqual(['ws-2'])
+    expect(h.sideChats.cardWorkspaceIds()).toEqual(['ws-2'])
     expect(h.titled()).toEqual(['ws-1', 'ws-2'])
     h.dispose()
   })
@@ -192,18 +205,31 @@ describe('useWorkspaceDraftSweep', () => {
     const kept = h.addDraft('ws-1')
     h.addClosedTab('ws-2')
     h.addClosedTab('ws-1')
+    h.addSideChat('ws-2')
+    h.addSideChat('ws-1')
     const steps = [() => h.place({ 'ws-1': 'live' }), () => h.dropLayout('ws-2')]
     if (!itemFirst)
       steps.reverse()
     steps[0]!()
     expect(h.drafts.get(draft)).toBeDefined()
     expect(h.closedTabs.workspaceIds()).toContain('ws-2')
+    expect(h.sideChats.cardWorkspaceIds()).toContain('ws-2')
     expect(h.titled()).toContain('ws-2')
     steps[1]!()
     expect(h.drafts.get(draft)).toBeUndefined()
     expect(h.drafts.get(kept)).toBeDefined()
     expect(h.closedTabs.workspaceIds()).toEqual(['ws-1'])
+    expect(h.sideChats.cardWorkspaceIds()).toEqual(['ws-1'])
     expect(h.titled()).toEqual(['ws-1'])
+    h.dispose()
+  })
+
+  it('closes the side chats of a deleted workspace without a closed tab', () => {
+    const h = setup()
+    const chat = h.addSideChat('ws-2')
+    h.place({ 'ws-1': 'live' })
+    h.dropLayout('ws-2')
+    expect(h.sideChats.get(chat)).toBeUndefined()
     h.dispose()
   })
 
@@ -230,10 +256,12 @@ describe('useWorkspaceDraftSweep', () => {
     const h = setup()
     const draft = h.addDraft('ws-2')
     h.addClosedTab('ws-2')
+    h.addSideChat('ws-2')
     prepare(h)
     h.dropLayout('ws-2')
     expect(h.drafts.get(draft)).toBeDefined()
     expect(h.closedTabs.workspaceIds()).toEqual(['ws-2'])
+    expect(h.sideChats.cardWorkspaceIds()).toEqual(['ws-2'])
     expect(h.titled()).toEqual(['ws-1', 'ws-2'])
     h.dispose()
   })

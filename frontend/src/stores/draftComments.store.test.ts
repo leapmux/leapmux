@@ -20,7 +20,7 @@ import { deleteAccountData, setStorageAccountForTests } from '~/lib/browserStora
 import { ChannelError } from '~/lib/channelError'
 import { deriveReviewMessageInputIds } from '~/lib/reviewMessage'
 import { registerEditorRef } from '~/stores/editorRef.store'
-import { deferred, settle } from '~/test-support/async'
+import { deferred, inRoot, settle } from '~/test-support/async'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 import { createDraftCommentsStore } from './draftComments.store'
 import '~/components/chat/providers/claude/plugin'
@@ -760,6 +760,11 @@ describe('createDraftCommentsStore', () => {
         await store.getAttachment('w1', 'd2', 'att-d2')
         expect(getAtt).toHaveBeenCalledTimes(2)
 
+        // An edit keeps the anchor as the user wrote it, whatever view shows the comment.
+        saveDraft.mockImplementationOnce(async () => create(SaveReviewDraftCommentResponseSchema, { comment: d2Updated }))
+        await store.editComment('w1', d2, { body: 'Edited in another view' })
+        expect(saveDraft.mock.lastCall![1].comment).toMatchObject({ id: 'd2', body: 'Edited in another view', anchor: d2.anchor })
+
         // deleteComment removes draft locally, calls RPC, and invalidates attachment cache.
         deleteDrafts.mockImplementationOnce(async () => {
           currentServerDrafts.splice(1, 1)
@@ -780,6 +785,120 @@ describe('createDraftCommentsStore', () => {
       finally {
         dispose()
       }
+    })
+  })
+
+  describe('with one agent on one Worker', () => {
+    /** Runs `body` with a store in the workspace `ws-1`, whose Worker lists `comments`. */
+    const withStore = (comments: ReviewDraftComment[], body: (store: ReturnType<typeof createDraftCommentsStore>) => Promise<void>) => inRoot(async () => {
+      listDrafts.mockImplementation(async () => create(ListReviewDraftCommentsResponseSchema, { comments: [...comments] }))
+      const agent = makeAgentTab('ag-1', 'w1', 'ws-1')
+      const store = createDraftCommentsStore({
+        workspaceId: () => 'ws-1',
+        isWorkspaceArchived: () => false,
+        tabs: () => [agent],
+        activeTab: () => agent,
+        visibleAgentIds: () => new Set(['ag-1']),
+        onlineWorkerIds: () => new Set(['w1']),
+        acceptsComposerText: () => true,
+        checkoutOf: () => '/repo',
+      })
+      await settle()
+      await body(store)
+    })
+    /** Opens the edit of a comment, and returns what it is about after that. */
+    const openEdit = (store: ReturnType<typeof createDraftCommentsStore>, commentId: string) => {
+      const key = { kind: 'edit', workerId: 'w1', commentId } as const
+      store.unsavedComments.acquire<true>(key).open(true, { body: 'Typed.' })
+      return () => store.unsavedComments.acquire<true>(key).target()
+    }
+
+    it('shows a comment that a side chat saves in another workspace only there', () => withStore([], async (store) => {
+      const reply = deferred<never>()
+      for (const [workspaceId, shown] of [['ws-2', []], ['ws-1', ['mine']], ['', ['branch', 'mine']]] as const) {
+        const saved = makeDraft(workspaceId === 'ws-1' ? 'mine' : workspaceId === '' ? 'branch' : 'other', { workspaceId })
+        saveDraft.mockResolvedValueOnce(create(SaveReviewDraftCommentResponseSchema, { comment: saved }))
+        // The list does not answer, so only the saved comment itself can show.
+        listDrafts.mockReturnValue(reply.promise)
+        expect(await store.addComment('w1', { comment: { body: 'Note', workspaceId } })).toMatchObject({ id: saved.id })
+        expect(store.allDrafts().map(({ comment }) => comment.id).sort()).toEqual(shown)
+        expect(store.draftCount()).toBe(shown.length)
+      }
+    }))
+
+    it('ends the edit of a comment that the user deletes, and keeps the one of another comment', () =>
+      withStore([makeDraft('d1'), makeDraft('d2')], async (store) => {
+        const [deleted, kept] = [openEdit(store, 'd1'), openEdit(store, 'd2')]
+        deleteDrafts.mockRejectedValueOnce(new Error('The Worker is offline.'))
+        await expect(store.deleteComment('w1', 'd1')).rejects.toThrow('offline')
+        expect(deleted()).toBe(true)
+        deleteDrafts.mockResolvedValueOnce({} as never)
+        await store.deleteComment('w1', 'd1')
+        expect([deleted(), kept()]).toEqual([undefined, true])
+      }))
+
+    it('ends the edits of the comments that the agent got', () => withStore([makeDraft('d1'), makeDraft('d2')], async (store) => {
+      const [sent, kept] = [openEdit(store, 'd1'), openEdit(store, 'd2')]
+      claimDrafts.mockResolvedValueOnce(create(ClaimReviewDraftCommentsResponseSchema, { claimId: 'claim-1', comments: [makeDraft('d1')], inputIds: ['input-1'] }))
+      enqueue.mockResolvedValueOnce(create(EnqueueAgentInputResponseSchema, { acceptedSeq: 1n }))
+      deleteDrafts.mockResolvedValueOnce({} as never)
+      await store.sendDrafts({ agentId: 'ag-1', workerId: 'w1' }, ['d1'])
+      await settle()
+      expect([sent(), kept()]).toEqual([undefined, true])
+    }))
+
+    it('keeps the edit of a comment that a later list leaves out', () => withStore([makeDraft('d1')], async (store) => {
+      const target = openEdit(store, 'd1')
+      // The list depends on the open checkouts, so the comment can come back.
+      listDrafts.mockResolvedValue(create(ListReviewDraftCommentsResponseSchema, { comments: [] }))
+      store.refresh('w1')
+      await settle()
+      expect(store.draftCount()).toBe(0)
+      expect(target()).toBe(true)
+    }))
+  })
+
+  it('believes the view that was on the screen last, and any one of several views on the screen', () => {
+    createRoot((dispose) => {
+      const store = createDraftCommentsStore({
+        workspaceId: () => '',
+        isWorkspaceArchived: () => false,
+        tabs: () => [],
+        activeTab: () => null,
+        visibleAgentIds: () => new Set(),
+        onlineWorkerIds: () => new Set(),
+        acceptsComposerText: () => true,
+        checkoutOf: () => '',
+      })
+      const report = (view: string, moved: boolean, isShown: boolean) => {
+        store.reportOverlayAnchors(view, new Map([['c1', moved]]), isShown)
+        return store.isAnchorMoved('c1')
+      }
+      expect(report('old', false, true)).toBe(false)
+      expect(report('old', false, false)).toBe(false)
+      // Each view on the screen wins over each hidden one, and the one that finds the place wins over the others there.
+      expect(report('new', true, true)).toBe(true)
+      expect(report('beside', false, true)).toBe(false)
+      store.clearOverlayAnchors('beside')
+      expect(store.isAnchorMoved('c1')).toBe(true)
+      // It was there last, so it still wins after it is hidden. A hidden view that reports again gets no newer text.
+      expect(report('new', true, false)).toBe(true)
+      expect(report('old', false, false)).toBe(true)
+      expect(report('old', false, true)).toBe(false)
+      expect(report('old', false, false)).toBe(false)
+      // The order in which the views came does not matter.
+      store.clearOverlayAnchors('old')
+      expect(report('new', true, true)).toBe(true)
+      expect(report('old', false, false)).toBe(true)
+      expect(report('new', false, true)).toBe(false)
+      expect(report('beside', true, true)).toBe(false)
+      store.clearOverlayAnchors('beside')
+      expect(report('new', true, false)).toBe(true)
+      // A view without an answer about a comment decides nothing.
+      store.reportOverlayAnchors('other', new Map([['c2', false]]), true)
+      store.clearOverlayAnchors('old')
+      expect(store.isAnchorMoved('c1')).toBe(true)
+      dispose()
     })
   })
 

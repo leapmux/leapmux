@@ -2,7 +2,7 @@
 title: "Restart, Resume, and Fork"
 description: "Restart an agent in its tab after an update or a new login, resume an old session in a new tab, fork a conversation, and fix an agent that does not start."
 type: docs
-weight: 5
+weight: 6
 ---
 
 This page shows how to load a new version of an agent, how to continue an old conversation, and how to try a second direction from the same conversation.

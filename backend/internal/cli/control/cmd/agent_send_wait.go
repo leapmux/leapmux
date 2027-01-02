@@ -923,15 +923,39 @@ func awaitFirstLevel(ctx context.Context, events <-chan activityEvent, agentID s
 }
 
 // sendDeliveryMode is the delivery that `agent send` asks for after the
-// Worker queued the message: none, a steer into the running turn (--steer),
-// or a preemption of that turn (--preempt).
+// Worker queued the message.
 type sendDeliveryMode int
 
 const (
+	// sendDeliveryNormal asks for nothing: the message waits for the end of the turn (--queue).
 	sendDeliveryNormal sendDeliveryMode = iota
+	// sendDeliverySteerOrQueue steers the message into the running turn. A message that the
+	// turn cannot take stays in the queue, and that is a success (no delivery option).
+	sendDeliverySteerOrQueue
+	// sendDeliverySteer steers the message, and fails when the running turn cannot take it (--steer).
 	sendDeliverySteer
+	// sendDeliveryPreempt interrupts the running turn for the message (--preempt).
 	sendDeliveryPreempt
 )
+
+// mustReachAgent reports whether the caller needs the agent to take the message now, so that the
+// Worker refuses a message that only the user can bring to the agent.
+func (m sendDeliveryMode) mustReachAgent() bool {
+	return m == sendDeliverySteer || m == sendDeliveryPreempt
+}
+
+// asksFor reports whether the mode asks the Worker to deliver item earlier than its queue does.
+// Without an option, a message that the agent gets now needs no steer.
+func (m sendDeliveryMode) asksFor(item *leapmuxv1.QueuedAgentInput) bool {
+	switch m {
+	case sendDeliverySteerOrQueue:
+		return item != nil && !agentTakesNow(item)
+	case sendDeliverySteer, sendDeliveryPreempt:
+		return item != nil
+	default:
+		return false
+	}
+}
 
 // deliveredInput is what a steer or a preemption knows about its input at the end.
 type deliveredInput struct {
@@ -952,6 +976,8 @@ type deliveredInput struct {
 // The Worker drains its queue independently. After a refusal, read the state of
 // this input to distinguish acceptance or normal queueing from a missed steer
 // or preemption. An input absent from the queue requires an acceptance receipt.
+// With sendDeliverySteerOrQueue, an input that the running turn holds back is a
+// success, and the result carries the queue that says why it waits.
 //
 // notice reports a preemption that waits for a compaction (see
 // noticeCompactionWait).
@@ -961,8 +987,14 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 	var snapshot *leapmuxv1.AgentInputQueueSnapshot
 	var interruptRequested bool
 	var err error
+	heldBack := func(cause error) (deliveredInput, error) {
+		if mode == sendDeliverySteerOrQueue {
+			return deliveredInput{queue: snapshot}, nil
+		}
+		return deliveredInput{}, &heldBackInputError{err: cause, agentID: agentID}
+	}
 	switch mode {
-	case sendDeliverySteer:
+	case sendDeliverySteer, sendDeliverySteerOrQueue:
 		var response leapmuxv1.SteerQueuedAgentInputResponse
 		err = call(leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure,
 			&leapmuxv1.SteerQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, &response)
@@ -985,11 +1017,11 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 			return deliveredInput{queue: snapshot, comesNext: true}, nil
 		}
 		if item.GetState() == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED && snapshot.GetActiveTurn() && !interruptRequested {
-			return deliveredInput{}, &heldBackInputError{err: cli.Newf(cli.CodeConflict, "the running turn did not take the message"), agentID: agentID}
+			return heldBack(cli.Newf(cli.CodeConflict, "the running turn did not take the message"))
 		}
 		// A steer reserves its input until the Worker accepts it or records its
 		// queue state. During a preemption, the user can still remove a queued input.
-		if item != nil || mode == sendDeliverySteer {
+		if item != nil || mode != sendDeliveryPreempt {
 			return deliveredInput{queue: snapshot, accepted: item == nil, comesNext: interruptRequested}, nil
 		}
 		err = &unknownInputDeliveryError{error: cli.Newf(cli.CodeConflict, "the Worker could not confirm that the preempted input was accepted")}
@@ -1000,8 +1032,12 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 		return deliveredInput{}, err
 	}
 	var queue leapmuxv1.ListAgentInputQueueResponse
-	if call(leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
-		&leapmuxv1.ListAgentInputQueueRequest{AgentId: agentID, ReplyInputId: inputID}, &queue) != nil {
+	if readErr := call(leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
+		&leapmuxv1.ListAgentInputQueueRequest{AgentId: agentID, ReplyInputId: inputID}, &queue); readErr != nil {
+		if mode == sendDeliverySteerOrQueue {
+			// The refusal is no failure for this caller. The unknown state of the input is one.
+			return deliveredInput{}, readErr
+		}
 		return deliveredInput{}, err
 	}
 	if queue.GetAcceptedSeq() > 0 {
@@ -1022,7 +1058,7 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 		if !snapshot.GetActiveTurn() || interruptRequested {
 			return deliveredInput{queue: snapshot, comesNext: interruptRequested}, nil
 		}
-		return deliveredInput{}, &heldBackInputError{err: err, agentID: agentID}
+		return heldBack(err)
 	default:
 		return deliveredInput{}, err
 	}
@@ -1295,7 +1331,7 @@ func (ws *replyWaitSession) sendAndWaitOne(s *session, req sendAndWaitRequest, c
 			return agentReplyResult{}, 0, retryStageDuringWait, removed
 		}
 		stage = retryStageDuringWait
-		if req.delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
+		if ack.GetAcceptedSeq() <= 0 && req.delivery.asksFor(findQueuedInput(ack.GetSnapshot(), inputID)) {
 			call := func(method string, in, out proto.Message) error { return ws.ch.CallOnce(ctx, method, in, out) }
 			_, sendErr = deliverQueuedInput(call, agentID, inputID, req.delivery, printerNotice(s.inv))
 		}
@@ -1480,11 +1516,14 @@ type attemptInputReceipt struct {
 // confirmEnqueue interprets a receipt when the enqueue response was lost.
 // A caller can reuse an explicit key with different content. The receipt
 // gives the input ID and state, so only a fresh key can prove this send.
+//
+// A strict delivery that the command did not request yet is an error. The
+// caller still requests a steer for sendDeliverySteerOrQueue.
 func (r attemptInputReceipt) confirmEnqueue(inputID string, explicit bool, delivery sendDeliveryMode) (bool, error) {
 	if explicit || !r.provesAdmission(inputID) {
 		return false, nil
 	}
-	if delivery == sendDeliveryNormal || inputAcceptedSeq(r.observation) > 0 {
+	if !delivery.mustReachAgent() || inputAcceptedSeq(r.observation) > 0 {
 		return true, nil
 	}
 	flag := "--steer"

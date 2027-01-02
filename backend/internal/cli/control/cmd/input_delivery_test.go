@@ -182,6 +182,21 @@ func TestInputDelivery(t *testing.T) {
 			state: inputWaitsForTurn,
 			hint:  "Queued. The agent is working and reads this after its turn.\nTo put it into the running turn: leapmux agent queue steer 518aad82 42d00f98",
 		},
+		"a turn that only a preemption ends": {
+			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{item(func(it *leapmuxv1.QueuedAgentInput) { it.CanPreempt = true })}},
+			state: inputWaitsForTurn,
+			hint:  "Queued. The agent is working and reads this after its turn.\nTo interrupt the turn for it: leapmux agent queue preempt 518aad82 42d00f98",
+		},
+		"a turn that still takes another message": {
+			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, ActiveTurnSteerable: true, Items: []*leapmuxv1.QueuedAgentInput{
+				{Id: other, State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO},
+				item(func(it *leapmuxv1.QueuedAgentInput) {
+					it.Kind, it.CanPreempt = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, true
+				}),
+			}},
+			state: inputWaitsForTurn,
+			hint:  "Queued. The agent is working and reads this after its turn.\nTo put it into the running turn, when the agent has the message before it: leapmux agent queue steer 518aad82 42d00f98",
+		},
 		"a turn that takes steers, but not this input": {
 			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, ActiveTurnSteerable: true, Items: []*leapmuxv1.QueuedAgentInput{item(nil)}},
 			state: inputWaitsForTurn,

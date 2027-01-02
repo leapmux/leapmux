@@ -3,7 +3,7 @@ title: "Pestañas de navegador"
 description: "Abra una página web en vivo junto a sus agentes, úsela o vea cómo la usa un agente, pregunte sobre un elemento e inicie sesión cuando un agente lo necesite."
 type: docs
 weight: 10
-source_blob: 4d8bc028c09072327184ded419204e63af3933bc
+source_blob: 59a5d3f15198ee308347493677c2b900f7f451bb
 ---
 
 Una **pestaña de navegador** muestra una página web en vivo junto a sus agentes. Usted y sus agentes comparten la página: una parte la controla y la otra observa. El navegador se ejecuta en la máquina de su agente, por lo que `localhost` es esa máquina. El servidor de desarrollo de un agente se abre sin un túnel, también en una máquina remota.
@@ -68,6 +68,8 @@ Señale una parte de la página en lugar de describirla. La página [Señalar un
 {{< screenshot src="browser-pick-popover" alt="Cuadro Element sobre un botón Save seleccionado. Muestra el rol y el nombre del botón, su archivo fuente y su línea, una imagen del botón, una nota, el menú To y el botón Send." caption="El cuadro muestra el elemento, su línea de código fuente y una imagen. El agente los recibe con su nota." >}}
 
 El agente también recibe la dirección de la página, los estilos y el HTML del elemento, y los errores recientes. Recibe la imagen solo cuando admite imágenes.
+
+Para preguntar sobre el elemento sin enviar un mensaje al agente, haga clic en **Ask in Side Chat…** en la parte superior del cuadro. El cuadro se cierra, y su nota se convierte en la pregunta. Un [chat paralelo](/docs/agents/side-chats/) no recibe la imagen.
 
 La línea de código fuente requiere una compilación de desarrollo de la página, y algunos frameworks necesitan un plugin. Consulte [Cuándo aparece la línea de código fuente](/docs/guides/fix-a-page-element/#when-the-source-line-appears).
 

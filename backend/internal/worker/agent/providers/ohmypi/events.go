@@ -210,7 +210,6 @@ func (a *Agent) handlePromptFailure(id, message string) {
 	a.dropSteer(id)
 	a.steers.DropID(id)
 	a.steers.Settle(a.sink)
-	a.disarmTurn(id)
 	if message == "" {
 		message = "omp could not start the turn"
 	}
@@ -219,6 +218,8 @@ func (a *Agent) handlePromptFailure(id, message string) {
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: message,
 	})
+	// The clear comes last, because it releases the next input.
+	a.disarmTurn(id)
 }
 
 // handlePromptResult resolves a native prompt. A local command also resolves

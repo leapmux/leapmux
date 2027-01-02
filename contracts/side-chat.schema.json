@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "side-chat.schema.json",
+  "title": "cross-language side chat contract",
+  "description": "The limit of the text that a side chat quotes. See the _readme in side-chat.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "excerptMaxBytes"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "excerptMaxBytes": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The most UTF-8 bytes of the selected text that a question holds."
+    }
+  }
+}

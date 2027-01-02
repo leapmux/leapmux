@@ -52,7 +52,13 @@ leapmux artifact group publish notes.md screenshots --title 'Release notes' --ex
 - **Skipped entries:** `.git`, and every entry that `--exclude` matches.
 - **Refused entries:** an empty file, a symbolic link that leaves the directory, and a symbolic link to a directory.
 
-Use a manifest to give each file its own title, or to move an artifact that exists into the group:
+`--artifact <id>` moves an artifact that exists into the group, with all its versions. It takes the path after `=`. Without a path, it keeps its file name, or uses its title when it has no file name. When the group already has that name, the artifact gets a number, such as `screenshot-2.png`. Use `--artifact` with or without paths, and also with `group revise`:
+
+```sh
+leapmux artifact group publish --title 'Login redesign' --artifact "$PLAN_ID" --artifact "$MOCKUP_ID=mockups/login-after.html" --json
+```
+
+Use a manifest to give each file its own title, or to describe a whole tree:
 
 ```sh
 leapmux artifact group publish --manifest group.json --json
@@ -135,7 +141,7 @@ Put the mockup into one container with a label and padding. The label gives the 
 
 ### Show it
 
-Publish the HTML with a `--title`, and put the screenshot into the reply. In a plan, link the HTML file next to the screenshot. Write absolute paths, because the text of a plan can appear in the chat, in a file, and in an artifact.
+Publish the HTML of one mockup with a `--title`. Publish several mockups, such as a before-and-after pair, and a plan with its mockups, as one [artifact group](#artifact-groups-and-batch-publishing). Put each screenshot into the reply. In a plan, link the HTML file next to the screenshot. Write absolute paths, because the text of a plan can appear in the chat, in a file, and in an artifact.
 
 Put a before-and-after pair, or several options, in a carousel, with the same width for each image:
 
@@ -153,7 +159,7 @@ Put a before-and-after pair, or several options, in a carousel, with the same wi
 ```
 ````
 
-When the design changes, publish the HTML with `leapmux artifact revise`, take a new screenshot, and show the new image. In a plan, replace the image and the link also.
+When the design changes, publish the new version with `leapmux artifact revise`, or with `leapmux artifact group revise` for a group. Take a new screenshot, and show the new image. In a plan, replace the image and the link also.
 
 ## HTML previews
 

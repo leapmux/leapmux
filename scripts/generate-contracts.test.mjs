@@ -40,6 +40,7 @@ import {
   checkRetry,
   checkScopes,
   checkSessionInfo,
+  checkSideChat,
   checkTabClose,
   checkTabNames,
   checkTerminal,
@@ -80,6 +81,7 @@ import {
   emitGoProviders,
   emitGoRetry,
   emitGoSessionInfo,
+  emitGoSideChat,
   emitGoTabClose,
   emitGoTerminal,
   emitGoTheme,
@@ -112,6 +114,7 @@ import {
   emitTsProviders,
   emitTsRetry,
   emitTsSessionInfo,
+  emitTsSideChat,
   emitTsTabClose,
   emitTsTerminal,
   emitTsTheme,
@@ -184,6 +187,7 @@ const RETRY = readContract('retry')
 const CHAT_HISTORY = readContract('chat-history')
 const PAGINATION = readContract('pagination')
 const FILE_READ = readContract('file-read')
+const SIDE_CHAT = readContract('side-chat')
 const BROWSER_FILES = readContract('browser-files')
 const TERMINAL = readContract('terminal')
 const TAB_CLOSE = readContract('tab-close')
@@ -767,6 +771,29 @@ describe('checkFileRead', () => {
   })
 })
 
+describe('checkSideChat', () => {
+  it('accepts the shipped contract', () => {
+    expect(() => checkSideChat(SIDE_CHAT)).not.toThrow()
+  })
+
+  it('rejects an excerpt limit that is not a positive safe integer', () => {
+    for (const excerptMaxBytes of [0, -1024, 1.5, 2 ** 53, undefined, '65536']) {
+      expectContractError(
+        () => checkSideChat({ ...SIDE_CHAT, excerptMaxBytes }),
+        'excerptMaxBytes must be a positive safe integer',
+      )
+    }
+  })
+
+  it('rejects an excerpt limit that the card cannot state in KiB', () => {
+    expectContractError(
+      () => checkSideChat({ ...SIDE_CHAT, excerptMaxBytes: 1000 }),
+      'excerptMaxBytes must be a whole number of KiB',
+    )
+    expect(() => checkSideChat({ ...SIDE_CHAT, excerptMaxBytes: 1024 })).not.toThrow()
+  })
+})
+
 describe('checkChatHistory', () => {
   const checkHistory = (history, wire = WIRE) => checkChatHistory(history, wire)
 
@@ -1043,6 +1070,11 @@ describe('emitters', () => {
   it('emits the file read limit for Go and TypeScript', () => {
     expect(emitGoFileRead(FILE_READ)).toContain('const FileReadLimitBytes = 1048576')
     expect(emitTsFileRead(FILE_READ)).toContain('export const FILE_READ_LIMIT_BYTES = 1048576 as const')
+  })
+
+  it('emits the excerpt limit of a side chat for Go and TypeScript', () => {
+    expect(emitGoSideChat(SIDE_CHAT)).toContain('const SideChatExcerptMaxBytes = 65536')
+    expect(emitTsSideChat(SIDE_CHAT)).toContain('export const SIDE_CHAT_EXCERPT_MAX_BYTES = 65536 as const')
   })
 
   it('emits the chat history limits for Go and TypeScript', () => {
@@ -2441,6 +2473,7 @@ describe('generate', () => {
       'backend/generated/contracts/scopes.go',
       'backend/generated/contracts/search.go',
       'backend/generated/contracts/session-info.go',
+      'backend/generated/contracts/side-chat.go',
       'backend/generated/contracts/tab-close.go',
       'backend/generated/contracts/tab-names.go',
       'backend/generated/contracts/tab-types.go',
@@ -2503,6 +2536,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/scopes.ts',
       'frontend/src/generated/contracts/search.ts',
       'frontend/src/generated/contracts/session-info.ts',
+      'frontend/src/generated/contracts/side-chat.ts',
       'frontend/src/generated/contracts/tab-close.ts',
       'frontend/src/generated/contracts/tab-names.ts',
       'frontend/src/generated/contracts/tab-types.ts',

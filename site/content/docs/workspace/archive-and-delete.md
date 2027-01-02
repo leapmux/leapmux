@@ -19,6 +19,7 @@ Archive a workspace when you want to keep its transcripts. Delete it when you do
 | --- | --- | --- |
 | Running agents and terminals | Stop | Stop |
 | Tabs, transcripts, and layout | Stay, read-only | Gone |
+| [Side chats](/docs/agents/side-chats/#find-a-side-chat-again) | Stay | Stay for 30 days after their last question. Delete them under **All** in the **Side Chats** tab. |
 | Entries in the [shared memory](/docs/workspace/shared-memory/) | Stay, but no agent gets them | You choose |
 | Files, branches, and worktrees | Stay on disk | Stay on disk, except a scratch folder that you choose to delete |
 | Way back | **Unarchive** | None |
@@ -48,7 +49,7 @@ The **`⋯`** menu beside **Archived** has two more commands. **Unarchive All** 
 The dialog of a deletion asks about two things, when the workspace has them:
 
 - **Its entries in the shared memory.** Move them to a repository of the workspace, or delete them. Deleted entries stay under **Deleted** in the memory for {{< duration account-store-retention >}}. The instructions of the workspace end with it.
-- **Its [scratch folder](/docs/agents/start-an-agent/#work-without-a-project).** A checkbox deletes the folder also. This deletes every file in the folder, and you cannot undo it. The checkbox is not there while the machine is offline.
+- **Its [scratch folder](/docs/agents/start-an-agent/#work-without-a-project).** A checkbox deletes the folder also. This deletes every file in the folder, and you cannot undo it. The deletion also stops each [side chat](/docs/agents/side-chats/) that still answers in the folder. The checkbox is not there while the machine is offline.
 
 A deleted workspace leaves its worktrees on disk. To remove them, see [Clean up old worktrees](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees).
 

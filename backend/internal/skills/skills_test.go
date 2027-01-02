@@ -389,8 +389,13 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 			"<!-- slide -->",
 			"```csv",
 			"[src/auth.ts:42](../src/auth.ts#L42)",
+			"leapmux artifact group publish", "leapmux guide supervise-agents",
 		},
-		"leapmux-artifacts":   {"artifact get", "--revision", "workerId", "nextCursor", "groupId"},
+		"leapmux-artifacts": {
+			"artifact get", "--revision", "workerId", "nextCursor", "groupId",
+			"Two or more files that belong together are one [artifact group](#4-publish), and never separate artifacts.",
+			"- A plan and its mockups", "--artifact <id>",
+		},
 		"leapmux-automations": {"exit 126", "automation test", "pull request", "Bypass only when the user says so", "leapmux role list"},
 		"leapmux-handoff":     {"## 7. Verification Commands", "worktree status", "Integration evidence"},
 		"leapmux-council":     {"worktree status", "snapshot freshness"},
@@ -412,6 +417,12 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 			assert.Contains(t, s.Content(), phrase, "skill %s keeps this guidance in SKILL.md", name)
 		}
 	}
+
+	// An agent decides from the description alone whether it opens the skill.
+	artifacts, ok := Lookup("leapmux-artifacts")
+	require.True(t, ok)
+	assert.Contains(t, artifacts.Description, "a plan with its mockups, into one artifact group")
+	assert.NotContains(t, artifacts.Description, "standalone")
 
 	leapmux, ok := Lookup("leapmux")
 	require.True(t, ok)

@@ -3,11 +3,13 @@ import type { ResolvedQuoteAnchor, TextQuoteAnchor } from './textQuoteMatcher'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { UnsavedCommentForm } from '~/stores/unsavedComments'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { IconButton } from '~/components/common/IconButton'
 import { Tooltip } from '~/components/common/Tooltip'
+import { createTopLayerPopover, measurePopoverSize, supportsTopLayerPopover } from '~/components/common/topLayerPopover'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './FloatingCommentOverlay.css'
@@ -41,11 +43,6 @@ function supportsCssHighlights(): boolean {
     && typeof Highlight !== 'undefined'
 }
 
-function supportsTopLayerPopover(): boolean {
-  return typeof HTMLElement !== 'undefined'
-    && typeof HTMLElement.prototype.showPopover === 'function'
-}
-
 function syncCssHighlights(): void {
   if (!supportsCssHighlights())
     return
@@ -77,18 +74,6 @@ interface ResolvedCommentPin {
   pinTop: number
   pinRight: number
   viewportAnchorRect: DOMRect | null
-}
-
-function measurePopoverSize(el: HTMLElement | undefined): { width: number, height: number } {
-  if (el) {
-    const rect = el.getBoundingClientRect()
-    const width = rect.width > 0 ? rect.width : el.offsetWidth
-    const height = rect.height > 0 ? rect.height : el.offsetHeight
-    if (width > 0 && height > 0)
-      return { width, height }
-  }
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
-  return { width: Math.min(420, Math.max(240, vw - 24)), height: 140 }
 }
 
 function clampPopoverPosition(anchor: DOMRect | null, width = 420, height = 140): { top: number, left: number } {
@@ -135,10 +120,16 @@ export interface FloatingCommentOverlayProps {
   contentVersion?: Accessor<number> | undefined
   /** Whether the host surface's async content has finished rendering and is ready for anchor resolution. */
   contentReady?: Accessor<boolean> | undefined
+  /** Whether the host surface is on the screen, when a hidden one can hold an old text. */
+  isShown?: Accessor<boolean> | undefined
   /** Active selection target for creating a new comment in a floating popover. */
   pendingTarget?: Accessor<SelectionCommentTarget | undefined> | undefined
+  /** Where the selection is, for a surface whose text the overlay cannot find, such as a terminal. */
+  pendingAnchorRect?: Accessor<DOMRect | undefined> | undefined
+  /** Sends the new comment to the Worker. */
   onSavePending?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
-  onCancelPending?: (() => void) | undefined
+  /** The text and the save of the new comment. They are outside of the overlay, so that they survive a change of the layout. */
+  pendingDraft?: UnsavedCommentForm | undefined
   /** Comment ID to open and highlight when jumping from the Review Drawer. */
   focusedCommentId?: Accessor<string | undefined> | undefined
   onFocusedCommentHandled?: (() => void) | undefined
@@ -155,8 +146,6 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
   const [popoverCoords, setPopoverCoords] = createSignal<{ top: number, left: number }>({ top: 64, left: 64 })
   const [popoverAnchorRect, setPopoverAnchorRect] = createSignal<DOMRect | null>(null)
   const [activeAnchorEl, setActiveAnchorEl] = createSignal<HTMLElement | undefined>(undefined)
-  const [pendingSaving, setPendingSaving] = createSignal(false)
-  const [pendingError, setPendingError] = createSignal<string | undefined>(undefined)
   const [popoverEl, setPopoverEl] = createSignal<HTMLDivElement | undefined>(undefined)
 
   const syncPopoverCoords = (explicitAnchor?: DOMRect | null) => {
@@ -326,7 +315,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
       if (pin.hasQuoteAnchor)
         states.set(pin.comment.id, pin.resolved === null)
     }
-    draftComments.reportOverlayAnchors?.(overlayKey, states)
+    draftComments.reportOverlayAnchors?.(overlayKey, states, props.isShown?.())
   })
 
   // Open & scroll to a comment when jumping from the Review Drawer.
@@ -384,11 +373,10 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     if (!pending)
       return
     setOpenCommentId(undefined)
-    setPendingError(undefined)
     const el = props.container()
     const anchor = el ? anchorFromReviewCommentAnchor(pending.anchor) : null
     const resolved = el && anchor ? resolveTextQuote(el, anchor) : null
-    const anchorRect = resolved?.rects[0] ?? el?.getBoundingClientRect() ?? null
+    const anchorRect = props.pendingAnchorRect?.() ?? resolved?.rects[0] ?? el?.getBoundingClientRect() ?? null
     setActiveAnchorEl(undefined)
     setPopoverAnchorRect(anchorRect)
     syncPopoverCoords(anchorRect)
@@ -411,48 +399,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
 
   // Enter the browser top layer when supported so `overflow: clip` on cards never clips the popover,
   // and re-clamp against the actual rendered popover dimensions once laid out or resized.
-  createEffect(() => {
-    const visible = popoverVisible()
-    const el = popoverEl()
-    if (!el)
-      return
-    if (supportsTopLayerPopover()) {
-      if (visible) {
-        try {
-          if (!el.matches(':popover-open'))
-            el.showPopover()
-        }
-        catch {
-          // Fallback to fixed positioning if showPopover is unavailable in this environment.
-        }
-      }
-      else {
-        try {
-          if (el.matches(':popover-open'))
-            el.hidePopover()
-        }
-        catch {
-          // Ignore already-closed popover.
-        }
-      }
-    }
-    if (!visible)
-      return
-    syncPopoverCoords()
-    let rafId: number | undefined
-    if (typeof requestAnimationFrame === 'function')
-      rafId = requestAnimationFrame(() => syncPopoverCoords())
-    let ro: ResizeObserver | undefined
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(() => syncPopoverCoords())
-      ro.observe(el)
-    }
-    onCleanup(() => {
-      if (rafId !== undefined)
-        cancelAnimationFrame(rafId)
-      ro?.disconnect()
-    })
-  })
+  createTopLayerPopover({ element: popoverEl, visible: popoverVisible, place: () => syncPopoverCoords() })
 
   // Dismiss view-only popover on outside click or Escape.
   createEffect(() => {
@@ -489,28 +436,10 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     const target = pending.anchor.target
     if (target.case === 'fileQuote' || target.case === 'artifact' || target.case === 'chatMessage')
       return target.value.quoteExact || pending.quotedHunk
+    if (target.case === 'terminal')
+      return pending.quotedHunk
     return ''
   })
-
-  const handlePendingSubmit = async (result: { body: string, newAttachments: readonly FileAttachment[] }): Promise<boolean> => {
-    if (!props.onSavePending || pendingSaving())
-      return false
-    setPendingSaving(true)
-    setPendingError(undefined)
-    try {
-      const ok = await props.onSavePending(result.body, result.newAttachments)
-      if (ok)
-        props.onCancelPending?.()
-      return ok
-    }
-    catch (err) {
-      setPendingError(err instanceof Error ? err.message : 'Failed to save comment.')
-      return false
-    }
-    finally {
-      setPendingSaving(false)
-    }
-  }
 
   return (
     <>
@@ -631,22 +560,23 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
                       title="Close Comment"
                       aria-label="Close Comment"
                       data-testid="floating-comment-close"
-                      onClick={() => props.onCancelPending?.()}
+                      onClick={() => props.pendingDraft?.close()}
                     />
                   </div>
                   <Show when={pendingQuotePreview()}>
-                    {quote => <blockquote class={styles.popoverQuote}>{quote()}</blockquote>}
+                    {quote => <blockquote class={styles.popoverQuote} classList={{ [styles.popoverQuoteCode]: props.pendingTarget?.()?.anchor.target.case === 'terminal' }}>{quote()}</blockquote>}
                   </Show>
-                  <Show when={pendingError()}>
-                    {msg => <p class={styles.popoverError} role="alert">{msg()}</p>}
+                  <Show when={props.pendingDraft} keyed>
+                    {draft => (
+                      <DraftCommentEditor
+                        mode="create"
+                        comment={draft}
+                        completionTarget={() => commentCompletionTarget(props.workerId(), pending().anchor)}
+                        onCancel={draft.close}
+                        onSubmit={({ body, newAttachments }) => props.onSavePending?.(body, newAttachments) ?? Promise.resolve(false)}
+                      />
+                    )}
                   </Show>
-                  <DraftCommentEditor
-                    mode="create"
-                    submitting={pendingSaving()}
-                    completionTarget={() => commentCompletionTarget(props.workerId(), pending().anchor)}
-                    onCancel={() => props.onCancelPending?.()}
-                    onSubmit={result => handlePendingSubmit(result)}
-                  />
                 </>
               )}
             </Show>

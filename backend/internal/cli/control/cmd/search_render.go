@@ -164,6 +164,8 @@ func reviewAnchorKindWireName(anchor *leapmuxv1.ReviewCommentAnchor) string {
 		return "artifact"
 	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
 		return "chat_message"
+	case *leapmuxv1.ReviewCommentAnchor_Terminal:
+		return "terminal"
 	default:
 		return ""
 	}
@@ -220,6 +222,8 @@ func formatHitLocatorAndFollowUp(h *leapmuxv1.SearchHit) (string, string) {
 			return fmt.Sprintf("review:artifact:%s:%s", anchor.Artifact.GetArtifactId(), rev.GetCommentId()), follow
 		case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
 			return fmt.Sprintf("review:chat:%s:%d:%s", anchor.ChatMessage.GetAgentId(), anchor.ChatMessage.GetMessageSeq(), rev.GetCommentId()), follow
+		case *leapmuxv1.ReviewCommentAnchor_Terminal:
+			return fmt.Sprintf("review:terminal:%s:%s", anchor.Terminal.GetTerminalId(), rev.GetCommentId()), follow
 		default:
 			return fmt.Sprintf("review:%s", rev.GetCommentId()), follow
 		}

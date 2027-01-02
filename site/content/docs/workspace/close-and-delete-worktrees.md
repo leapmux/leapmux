@@ -51,7 +51,7 @@ The deletion also removes the files that Git ignores, such as `.env`, and LeapMu
 2. Read what the dialog shows: the uncommitted changes, the commits that you can lose, and the tabs that close.
 3. Click **Delete Worktree**, and click it again to confirm.
 
-LeapMux closes the tabs of the worktree, and then deletes the folder and its branch.
+LeapMux closes the tabs of the worktree, stops each [side chat](/docs/agents/side-chats/) that still answers there, and then deletes the folder and its branch.
 
 ### When you can lose work
 
@@ -132,7 +132,7 @@ The dialog shows the reason. A forced deletion does not help in these cases:
 
 ### The worktree is still there after the deletion
 
-LeapMux checks the worktree again after the tabs close. If an agent made a commit or changed a file in the meantime, LeapMux keeps the worktree and shows the reason. Follow [Clean up old worktrees](#clean-up-old-worktrees).
+LeapMux checks the worktree again after the tabs close. If an agent made a commit or changed a file in the meantime, LeapMux keeps the worktree and shows the reason. LeapMux also keeps the worktree when a side chat in the folder does not stop within 10 seconds. Follow [Clean up old worktrees](#clean-up-old-worktrees).
 
 If too many approvals are open, the Worker can refuse a new review. Finish an active review or let it expire. Then request a new review.
 
