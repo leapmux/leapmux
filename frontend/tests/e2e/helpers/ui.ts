@@ -274,6 +274,11 @@ export function platformModifier(platform: NodeJS.Platform): 'Meta' | 'Control' 
  */
 export const PLATFORM_MOD = platformModifier(process.platform)
 
+/** Press the default Command Palette shortcut without waiting for the dialog. */
+export function openPaletteWithKeys(page: Page): Promise<void> {
+  return page.keyboard.press(`${PLATFORM_MOD}+k`)
+}
+
 /** The CSS selector of the composer. */
 const COMPOSER_SELECTOR = '[data-testid="composer-editor"]'
 

@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
+source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -17,7 +17,7 @@ Cette page répertorie les raccourcis clavier de LeapMux et explique comment les
 | Ouvrir un nouveau terminal | `⌘T` | `Ctrl+T` |
 | Ouvrir ou fermer un shell rapide par-dessus n’importe quel onglet | ``⌃` `` | ``Ctrl+` `` |
 | Passer au prochain onglet qui requiert votre attention | `⇧⌘A` | `Ctrl+Shift+A` |
-| Rechercher des onglets, des fichiers et des commandes | `⇧⌘P` | `Ctrl+Shift+P` |
+| Rechercher des onglets, des fichiers et des commandes | `⌘K` | `Ctrl+K` |
 | Envoyer un message, même pendant que l’agent travaille | `⌘Enter` | `Ctrl+Enter` |
 | Diviser la tuile en deux colonnes | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -36,8 +36,6 @@ Lorsque vous utilisez LeapMux dans un navigateur web, celui-ci traite lui-même 
 | `⇧⌘N` / `Ctrl+Shift+N` | Ouvre une fenêtre privée | **Reopen Closed Tab** dans le menu contextuel d’un onglet |
 | `Ctrl+PageUp`, `Ctrl+PageDown` (Windows et Linux) | Change d’onglet dans le navigateur | `Ctrl+Shift+[`, `Ctrl+Shift+]` |
 
-Firefox se réserve aussi `⇧⌘P` / `Ctrl+Shift+P`, qui ouvre une fenêtre privée. Dans Firefox, appuyez deux fois sur `Shift` pour ouvrir la [palette de commandes](#find-anything-with-the-command-palette).
-
 Pour disposer de tous les raccourcis, choisissez l’une des solutions suivantes :
 
 - Utilisez LeapMux Desktop.
@@ -46,7 +44,7 @@ Pour disposer de tous les raccourcis, choisissez l’une des solutions suivantes
 
 ## Tout trouver avec la palette de commandes {#find-anything-with-the-command-palette}
 
-La palette de commandes est un champ de recherche unique pour tout ce que vous pouvez ouvrir. Appuyez sur `⇧⌘P` / `Ctrl+Shift+P`, ou appuyez rapidement deux fois sur `Shift`. Ces raccourcis fonctionnent aussi lorsqu’un terminal a le focus.
+La palette de commandes est un champ de recherche unique pour tout ce que vous pouvez ouvrir. Appuyez sur `⌘K` / `Ctrl+K`, ou appuyez rapidement deux fois sur `Shift`. Ce raccourci est prioritaire même dans un terminal ou un onglet de navigateur. Dans un terminal, vous pouvez aussi appuyer deux fois sur Shift.
 
 Saisissez quelques lettres, sélectionnez un résultat avec `↑` et `↓`, puis appuyez sur `Enter`. La palette recherche parmi les éléments suivants :
 
@@ -108,7 +106,7 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | Sous Windows et Linux, un terminal qui a le focus reçoit ce raccourci à la place. |
-| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Recherche des onglets, des fichiers et des commandes](#find-anything-with-the-command-palette). Un double appui sur `Shift` a le même effet. |
+| Command Palette | `⌘K` | `Ctrl+K` | [Recherche des onglets, des fichiers et des commandes](#find-anything-with-the-command-palette). Un double appui sur `Shift` a le même effet. |
 | Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | Ouvre [Global Search](/docs/workspace/search/). Sous Windows et Linux, un terminal qui a le focus utilise plutôt `Ctrl+Shift+F` pour la recherche dans le terminal. Un lanceur pouvant être agrandi utilise ce raccourci pour activer ou désactiver l’affichage agrandi. |
 | Find in Active Pane | `⌘F` | `Ctrl+F` | Ouvre la [barre de recherche](/docs/workspace/search/#find-inside-one-tab) dans la discussion, le fichier, l’artefact ou le terminal actif. Sous Windows et Linux, un terminal qui a le focus reçoit `Ctrl+F` à la place. |
 | Next Search Result | `F4` | `F4` | Passe au résultat suivant dans Global Search. |
@@ -217,6 +215,7 @@ Ces touches fonctionnent lorsque la barre d’onglets ou une ligne de la barre l
 | Find in Terminal | `⌘F` | `Ctrl+Shift+F` | Ouvre la barre de recherche du terminal. Sous Windows et Linux, `Ctrl+F` reste attribué au shell. |
 | Open Quake Terminal | Unbound | Unbound | |
 | Close Quake Terminal | Unbound | Unbound | |
+| Send Ctrl+K to Terminal | | `Ctrl+Shift+K` | Envoie `Ctrl+K` au programme dans le terminal. Sous macOS, appuyez directement sur `Ctrl+K`. |
 | Go to Line Start | `⌘←` | | |
 | Go to Line End | `⌘→` | | |
 | Go to Previous Word | `⌥←` | | |
@@ -246,6 +245,7 @@ Vous ne pouvez pas modifier ces raccourcis.
 | Position du curseur | Raccourci | Effet |
 | --- | --- | --- |
 | N’importe quel texte | `⌘E` / `Ctrl+E` | Active ou désactive le format de code en ligne. |
+| Texte sélectionné ou curseur dans un lien | `⇧⌘K` / `Ctrl+Shift+K` | Ajoute un lien à la sélection ou modifie le lien actuel. |
 | Le bord d’un passage de code en ligne | `←`, `→` | Fait entrer le curseur dans le code ou l’en fait sortir. La position du curseur indique de quel côté vous écrivez. |
 | N’importe quel texte | `Shift+Tab` | Active ou désactive le mode Plan, lorsque l’agent le prend en charge. |
 | La fin d’une mise en forme que vous venez de saisir, comme du texte en gras ou un lien | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Rétablit les caractères que vous avez saisis. |
@@ -293,7 +293,7 @@ Cet exemple attribue une séquence à une commande, ajoute un deuxième raccourc
 
 ```bash
 leapmux settings set keybindings '[
-  { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" },
+  { "command": "app.toggleHiddenFiles", "key": "F8 $mod+h" },
   { "command": "app.openPreferences", "key": "$mod+Comma" },
   { "command": "app.openPreferences", "key": "F9" },
   { "command": "app.closeActiveTab", "key": "" }
@@ -338,7 +338,7 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 | Disposition et affichage | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Fichiers | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
 | Discussion | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
-| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
+| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.sendCtrlK`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Onglets de navigateur | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 

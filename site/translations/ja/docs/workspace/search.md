@@ -3,7 +3,7 @@ title: "検索"
 description: "すべてのマシンのチャット、コード、アーティファクト、共有メモリ、レビューコメントの下書き、オートメーションを検索する方法と、開いているタブ内のテキストを検索する方法を説明します。"
 type: docs
 weight: 15
-source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
+source_blob: 1d2a968e7b9e1f7068cf3391f7968891a2889594
 ---
 
 LeapMuxは、各Worker上でチャット、アーティファクト、ワークスペースのコードのインデックスを作成します。共有メモリ、レビューコメントの下書き、オートメーションは、各Worker上で直接検索します。このページでは、グローバル検索の開き方、タイルの横への検索パネルのドック表示、1つのタブ内でのテキスト検索、クエリフィルターの書き方、ローカルインデックスの管理方法を説明します。
@@ -14,7 +14,7 @@ macOSでは`⇧⌘F`、WindowsとLinuxでは`Ctrl+Shift+F`を押して、**Globa
 
 ほかにも2つの方法で**Global Search**を開けます。
 
-- [コマンドパレット](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（`⇧⌘P` / `Ctrl+Shift+P`）を開き、任意のテキストを入力して、**Search Everything for “…”**\ を選択します。
+- [コマンドパレット](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（`⌘K` / `Ctrl+K`）を開き、任意のテキストを入力して、**Search Everything for “…”**\ を選択します。
 - スマートフォンや幅の狭い画面では、上部バーの**Search**ボタンをタップします。
 
 **Global Search**は、**This workspace**の範囲で開きます。すべてのワークスペースとオンラインのWorkerを横断して検索するには、範囲の選択ボタンを**Everywhere**に切り替えてください。

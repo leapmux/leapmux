@@ -3,7 +3,7 @@ title: "管理工作空间"
 description: "创建工作空间，在侧边栏中查找标签页，按仓库对工作空间分组，固定文件夹，并在多台设备上使用同一个工作空间。"
 type: docs
 weight: 1
-source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
+source_blob: 31946459ee11ae462abec91eba7251135462599b
 ---
 
 一个**工作空间**包含一项工作的所有标签页，例如一项新功能或一次缺陷修复。其中的标签页可以使用您任意机器上的任意文件夹。本页介绍如何创建工作空间、如何在其中查找标签页，以及如何让侧边栏保持井然有序。
@@ -55,7 +55,7 @@ source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
 | --- | --- |
 | 转到某个工作空间 | 点击其标题 |
 | 转到任意工作空间中的标签页 | 点击该标签页 |
-| 按名称查找工作空间或标签页 | 按 `⇧⌘P` / `Ctrl+Shift+P` 打开[命令面板](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) |
+| 按名称查找工作空间或标签页 | 按 `⌘K` / `Ctrl+K` 打开[命令面板](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) |
 | 在侧边栏中显示当前标签页 | 点击 **Workspaces** 旁的十字准星图标 |
 | 在侧边栏中显示标签栏上的其他标签页 | 右键点击该标签页，然后选择 **Locate in Sidebar** |
 | 重命名工作空间 | 双击其标题 |

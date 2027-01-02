@@ -3,7 +3,7 @@ title: "Espaces de travail"
 description: "Créez un espace de travail, trouvez un onglet dans la barre latérale, regroupez vos travaux par dépôt, épinglez un dossier et utilisez plusieurs appareils."
 type: docs
 weight: 1
-source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
+source_blob: 31946459ee11ae462abec91eba7251135462599b
 ---
 
 Un **espace de travail** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Ses onglets peuvent utiliser n’importe quel dossier, sur n’importe laquelle de vos machines. Cette page explique comment créer un espace de travail, comment y trouver un onglet et comment garder la barre latérale en ordre.
@@ -55,7 +55,7 @@ Une coche indique l’onglet que vous consultez. Le badge à droite de chaque es
 | --- | --- |
 | Accéder à un espace de travail | Cliquez sur son titre |
 | Accéder à un onglet de n’importe quel espace de travail | Cliquez sur l’onglet |
-| Trouver un espace de travail ou un onglet par son nom | Ouvrez la [palette de commandes](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) avec `⇧⌘P` / `Ctrl+Shift+P` |
+| Trouver un espace de travail ou un onglet par son nom | Ouvrez la [palette de commandes](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) avec `⌘K` / `Ctrl+K` |
 | Afficher l’onglet actuel dans la barre latérale | Cliquez sur le réticule à côté de **Workspaces** |
 | Afficher un autre onglet de la barre d’onglets dans la barre latérale | Faites un clic droit sur l’onglet, et choisissez **Locate in Sidebar** |
 | Renommer un espace de travail | Double-cliquez sur son titre |

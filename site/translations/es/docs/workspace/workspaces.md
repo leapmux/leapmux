@@ -3,7 +3,7 @@ title: "Espacios de trabajo"
 description: "Cree espacios de trabajo, agrúpelos por repositorio, úselos en varios dispositivos, ancle carpetas y encuentre una pestaña en la barra lateral."
 type: docs
 weight: 1
-source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
+source_blob: 31946459ee11ae462abec91eba7251135462599b
 ---
 
 Un **espacio de trabajo** contiene las pestañas de un trabajo concreto, como una funcionalidad nueva o la corrección de un error. Las pestañas pueden usar cualquier carpeta de cualquiera de sus máquinas. Esta página muestra cómo crear un espacio de trabajo, cómo encontrar una pestaña en él y cómo mantener ordenada la barra lateral.
@@ -55,7 +55,7 @@ Una marca de verificación indica la pestaña que está viendo. El distintivo a 
 | --- | --- |
 | Ir a un espacio de trabajo | Haga clic en su título |
 | Ir a una pestaña de cualquier espacio de trabajo | Haga clic en la pestaña |
-| Encontrar un espacio de trabajo o una pestaña por su nombre | Abra la [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) con `⇧⌘P` / `Ctrl+Shift+P` |
+| Encontrar un espacio de trabajo o una pestaña por su nombre | Abra la [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) con `⌘K` / `Ctrl+K` |
 | Mostrar la pestaña actual en la barra lateral | Haga clic en el punto de mira situado junto a **Workspaces** |
 | Mostrar otra pestaña de la barra de pestañas en la barra lateral | Haga clic con el botón derecho en la pestaña y seleccione **Locate in Sidebar** |
 | Cambiar el nombre de un espacio de trabajo | Haga doble clic en su título |

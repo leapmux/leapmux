@@ -18,6 +18,7 @@ import {
   assistantBubbles,
   chatDistanceFromBottom,
   composerEditor,
+  openPaletteWithKeys,
   openWorkspace,
   PLATFORM_MOD,
   tabById,
@@ -581,7 +582,7 @@ test.describe('global history navigation', () => {
     await expect(tabById(page, term1)).toHaveAttribute('aria-selected', 'true')
 
     // Focus terminal and open Command Palette: Navigation History sits before Workspaces and tabs, and Go Back is runnable.
-    await page.keyboard.press(`${PLATFORM_MOD}+Shift+p`)
+    await openPaletteWithKeys(page)
     const palette = page.getByTestId('command-palette')
     await expect(palette).toBeVisible()
     const paletteText = await palette.textContent()

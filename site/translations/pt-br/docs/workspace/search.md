@@ -3,7 +3,7 @@ title: "Pesquisa"
 description: "Pesquise em chats, código, artefatos, memória compartilhada, rascunhos de comentários de revisão e automações nas suas máquinas, ou localize texto em uma aba."
 type: docs
 weight: 15
-source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
+source_blob: 1d2a968e7b9e1f7068cf3391f7968891a2889594
 ---
 
 O LeapMux indexa seus chats, artefatos e o código dos workspaces em cada Worker, e pesquisa diretamente na memória compartilhada, nos rascunhos de comentários de revisão e nas automações em cada Worker. Esta página explica como abrir a pesquisa global, acoplar o painel de pesquisa ao lado dos seus tiles, localizar texto dentro de uma aba, escrever filtros de consulta e gerenciar os índices locais.
@@ -14,7 +14,7 @@ Pressione `⇧⌘F` no macOS ou `Ctrl+Shift+F` no Windows e no Linux para abrir 
 
 Você também pode abrir **Global Search** de outras duas formas:
 
-- Abra a [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P`), digite qualquer texto e selecione **Search Everything for “…”**.
+- Abra a [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⌘K` / `Ctrl+K`), digite qualquer texto e selecione **Search Everything for “…”**.
 - Em um celular ou uma tela estreita, toque no botão **Search** na barra superior.
 
 **Global Search** começa no escopo **This workspace**. Mude o seletor de escopo para **Everywhere** para pesquisar em todos os workspaces e Workers online.

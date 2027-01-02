@@ -18,6 +18,7 @@ import {
   assistantBubbles,
   chatScrollContainer,
   loginViaToken,
+  openPaletteWithKeys,
   openWorkspace,
   PLATFORM_MOD,
   sendMessage,
@@ -170,7 +171,7 @@ test.describe('Global Search and Contextual Find', () => {
     })
 
     // 1. Command Palette handoff -> "Search Everything for “retryDelayHorizon”".
-    await page.keyboard.press(`${PLATFORM_MOD}+Shift+P`)
+    await openPaletteWithKeys(page)
     const palette = page.getByTestId('command-palette')
     await expect(palette).toBeVisible()
     const paletteInput = palette.locator('input').first()

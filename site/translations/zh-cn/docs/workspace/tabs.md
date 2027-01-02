@@ -3,7 +3,7 @@ title: "标签页"
 description: "切换、重命名、关闭、重新打开和移动工作空间中的标签页，并找回消失的标签页。"
 type: docs
 weight: 3
-source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
+source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 ---
 
 每个标签页显示一项内容，例如与智能体的对话或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
@@ -70,7 +70,7 @@ LeapMux 会记录您跨工作空间、标签页和标签页内视图访问过的
 
 {{< screenshot src="navigation-history-popover" alt="标题栏中的 Go Back 和 Go Forward 箭头，旁边是打开的 Navigation History 列表：分隔线上方为 Test shell，带有对勾的当前项为 backoff.go（L12-L16），下方为 Check retries 和 Telemetry" caption="在标题栏中右键点击或按住 Go Back 或 Go Forward，即可跳转到任意最近的访问记录。" >}}
 
-也可以打开[命令面板](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（按 `⇧⌘P` / `Ctrl+Shift+P`，或连按两次 `Shift`），然后在 **Navigation History** 下选择条目，该分区紧接在需要您处理的条目下方。如需通过键盘打开 **Navigation History** 列表，请在 **Preferences → Keyboard Shortcuts** 中为 **Show Navigation History…** 指定快捷键。
+也可以打开[命令面板](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（按 `⌘K` / `Ctrl+K`，或连按两次 `Shift`），然后在 **Navigation History** 下选择条目，该分区紧接在需要您处理的条目下方。如需通过键盘打开 **Navigation History** 列表，请在 **Preferences → Keyboard Shortcuts** 中为 **Show Navigation History…** 指定快捷键。
 
 {{< screenshot src="command-palette-navigation-history" alt="Command Palette 顶部显示 Navigation History 分区，其中位于 Payments #L12-L16 的 backoff.go 处于高亮状态，其后是 Check retries 和 Telemetry，下方为 Workspaces and tabs 和 Commands" caption="最近的访问记录会显示在命令面板顶部，并附带所属工作空间和标签页内的位置。" >}}
 

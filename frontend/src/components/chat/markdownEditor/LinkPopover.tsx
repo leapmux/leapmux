@@ -64,7 +64,7 @@ export const LinkPopover: Component<LinkPopoverProps> = (props) => {
   // 150ms: the trap that window creates needs a close IMMEDIATELY FOLLOWED BY A
   // REOPEN (`showPopover()` re-entering an element the browser is still
   // removing, which lands the panel below the page). Nothing reopens it here --
-  // only a fresh click on a link or a fresh Mod-K does, both of which are a
+  // only a fresh click on a link or a fresh Mod-Shift-K does, both of which are a
   // separate gesture.
   const submit = () => {
     props.onApply(href())

@@ -3,7 +3,6 @@
 import type { Locator, Page } from '@playwright/test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import process from 'node:process'
 import { expect } from '@playwright/test'
 import { compactTreeIndentPx, treeIndentPx } from '../../src/styles/tokens'
 import { test } from './fixtures'
@@ -15,7 +14,7 @@ import { setPreferenceScope } from './helpers/preferences'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { boxOf, clickRowMenuItem, clickWorkspaceMenuItem, openAppAs, openSettingsAt, openWorkspace, platformModifier, sidebarSectionHeader, treeRow, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { boxOf, clickRowMenuItem, clickWorkspaceMenuItem, openAppAs, openPaletteWithKeys, openSettingsAt, openWorkspace, sidebarSectionHeader, treeRow, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createGitRepo, git } from './helpers/worktree'
 
 function repoWithRemote(name: string): string {
@@ -142,7 +141,7 @@ test('opens a closed group for each jump to a tab and for a selected workspace, 
       await expect(header).toHaveAttribute('aria-expanded', 'false')
     }
     const openFromPalette = async (name: RegExp) => {
-      await on.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+      await openPaletteWithKeys(on)
       const palette = on.getByTestId('command-palette')
       await palette.getByRole('menuitemradio', { name }).click()
       await expect(palette).toHaveCount(0)

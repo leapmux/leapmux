@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
+source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -17,7 +17,7 @@ Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No 
 | Abrir um novo terminal | `⌘T` | `Ctrl+T` |
 | Abrir ou fechar um shell rápido sobre qualquer aba | ``⌃` `` | ``Ctrl+` `` |
 | Ir para a próxima aba que precisa de você | `⇧⌘A` | `Ctrl+Shift+A` |
-| Pesquisar abas, arquivos e comandos | `⇧⌘P` | `Ctrl+Shift+P` |
+| Pesquisar abas, arquivos e comandos | `⌘K` | `Ctrl+K` |
 | Enviar uma mensagem, mesmo enquanto o agente trabalha | `⌘Enter` | `Ctrl+Enter` |
 | Dividir o tile em duas colunas | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -36,8 +36,6 @@ Quando você usa o LeapMux em um navegador da web, o navegador processa algumas 
 | `⇧⌘N` / `Ctrl+Shift+N` | Abre uma janela anônima | **Reopen Closed Tab** no menu do botão direito de uma aba |
 | `Ctrl+PageUp`, `Ctrl+PageDown` (Windows e Linux) | Muda para outra aba do navegador | `Ctrl+Shift+[`, `Ctrl+Shift+]` |
 
-O Firefox também reserva `⇧⌘P` / `Ctrl+Shift+P`, que abre uma janela privativa. Nele, pressione `Shift` duas vezes para abrir a [paleta de comandos](#find-anything-with-the-command-palette).
-
 Para ter todos os atalhos, escolha uma destas formas:
 
 - Use o LeapMux Desktop.
@@ -46,7 +44,7 @@ Para ter todos os atalhos, escolha uma destas formas:
 
 ## Encontrar qualquer coisa com a paleta de comandos {#find-anything-with-the-command-palette}
 
-A paleta de comandos é um único campo de pesquisa para tudo o que você pode abrir. Pressione `⇧⌘P` / `Ctrl+Shift+P` ou pressione `Shift` duas vezes rapidamente. Isso também funciona enquanto um terminal está em foco.
+A paleta de comandos é um único campo de pesquisa para tudo o que você pode abrir. Pressione `⌘K` / `Ctrl+K` ou pressione `Shift` duas vezes rapidamente. Esse atalho tem prioridade mesmo em um terminal ou em uma aba de navegador. No terminal, você também pode pressionar Shift duas vezes.
 
 Digite algumas letras, selecione uma entrada com `↑` e `↓` e pressione `Enter`. A paleta pesquisa o seguinte:
 
@@ -108,7 +106,7 @@ As ações listadas em **Preferences → Keyboard Shortcuts** aparecem com o mes
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | No Windows e no Linux, um terminal em foco recebe essa combinação no lugar do LeapMux. |
-| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Pesquisa abas, arquivos e comandos](#find-anything-with-the-command-palette). `Shift` duas vezes faz o mesmo. |
+| Command Palette | `⌘K` | `Ctrl+K` | [Pesquisa abas, arquivos e comandos](#find-anything-with-the-command-palette). `Shift` duas vezes faz o mesmo. |
 | Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | Abre a [pesquisa global](/docs/workspace/search/). No Windows e no Linux, um terminal em foco usa `Ctrl+Shift+F` para localizar no terminal. Um launcher ampliável usa essa combinação para alternar a visualização ampliada. |
 | Find in Active Pane | `⌘F` | `Ctrl+F` | Abre a [barra Find](/docs/workspace/search/#find-inside-one-tab) no chat, arquivo, artefato ou terminal ativo. No Windows e no Linux, um terminal em foco recebe `Ctrl+F` no lugar do LeapMux. |
 | Next Search Result | `F4` | `F4` | Vai para o próximo resultado na pesquisa global. |
@@ -217,6 +215,7 @@ Estas teclas funcionam enquanto a barra de abas ou uma linha da barra lateral es
 | Find in Terminal | `⌘F` | `Ctrl+Shift+F` | Abre a barra Find do terminal. No Windows e no Linux, `Ctrl+F` continua com o shell. |
 | Open Quake Terminal | Unbound | Unbound | |
 | Close Quake Terminal | Unbound | Unbound | |
+| Send Ctrl+K to Terminal | | `Ctrl+Shift+K` | Envia `Ctrl+K` ao programa que roda no terminal. No macOS, pressione `Ctrl+K` diretamente. |
 | Go to Line Start | `⌘←` | | |
 | Go to Line End | `⌘→` | | |
 | Go to Previous Word | `⌥←` | | |
@@ -246,6 +245,7 @@ Você não pode mudar estas teclas.
 | Onde está o cursor | Tecla | O que faz |
 | --- | --- | --- |
 | Qualquer texto | `⌘E` / `Ctrl+E` | Ativa ou desativa o formato de código em linha. |
+| Texto selecionado ou cursor em um link | `⇧⌘K` / `Ctrl+Shift+K` | Adiciona um link ao texto selecionado ou edita o link atual. |
 | A borda do código em linha | `←`, `→` | Move o cursor para dentro ou para fora do código. A posição do cursor mostra de que lado você digita. |
 | Qualquer texto | `Shift+Tab` | Ativa ou desativa o modo Plan, quando o agente é compatível com ele. |
 | O fim de um formato que você acabou de digitar, como texto em negrito ou um link | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Recupera os caracteres que você digitou. |
@@ -293,7 +293,7 @@ Este exemplo atribui uma sequência a um comando, adiciona uma segunda tecla a o
 
 ```bash
 leapmux settings set keybindings '[
-  { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" },
+  { "command": "app.toggleHiddenFiles", "key": "F8 $mod+h" },
   { "command": "app.openPreferences", "key": "$mod+Comma" },
   { "command": "app.openPreferences", "key": "F9" },
   { "command": "app.closeActiveTab", "key": "" }
@@ -338,7 +338,7 @@ Uma entrada pode ter uma condição em `when`, como `"when": "activeTabType == \
 | Layout e visualização | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Arquivos | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
 | Chat | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
-| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
+| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.sendCtrlK`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Abas de navegador | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 

@@ -386,7 +386,7 @@ test.describe('markdown editor links', () => {
     void authenticatedWorkspace
     const editor = await focusComposer(page)
 
-    // Typed markdown is one of the two ways to create a link; Mod-K over a
+    // Typed markdown is one of the two ways to create a link; Mod-Shift-K over a
     // selection is the other (covered below).
     await page.keyboard.type('[docs](https://old.test)')
     const link = editor.locator('a')
@@ -428,7 +428,7 @@ test.describe('markdown editor links', () => {
     await expect(page.locator('[data-testid="link-popover"]')).toBeHidden()
   })
 
-  test('mod+K links the selected text', async ({ page, authenticatedWorkspace }) => {
+  test('mod+Shift+K links the selected text', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     const editor = await focusComposer(page)
 
@@ -439,9 +439,16 @@ test.describe('markdown editor links', () => {
     await page.keyboard.type('design doc')
     await page.keyboard.press(`${PLATFORM_MOD}+a`)
 
+    // The palette has priority even when the selection can become a link.
+    await page.keyboard.press(`${PLATFORM_MOD}+k`)
+    await expect(page.getByTestId('command-palette-search')).toBeFocused()
+    await expect(page.getByTestId('link-popover')).toBeHidden()
+    await page.keyboard.press('Escape')
+    await expect(editor).toBeFocused()
+
     // The popover opens EMPTY: a selection is a request to link that text, not
     // to edit an existing URL.
-    await page.keyboard.press(`${PLATFORM_MOD}+k`)
+    await page.keyboard.press(`${PLATFORM_MOD}+Shift+k`)
     const url = page.locator('[data-testid="link-url-input"]')
     await expect(url).toBeVisible()
     await expect(url).toHaveValue('')
@@ -456,7 +463,7 @@ test.describe('markdown editor links', () => {
     await expect(page.locator('[data-testid="link-popover"]')).toBeHidden()
   })
 
-  test('mod+K on a caret in a link edits that link, and over it overrides it', async ({ page, authenticatedWorkspace }) => {
+  test('mod+Shift+K on a caret in a link edits that link, and over it overrides it', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     const editor = await focusComposer(page)
 
@@ -471,7 +478,7 @@ test.describe('markdown editor links', () => {
     await url.press('Escape')
     await expect(popover).toBeHidden()
     await editor.focus()
-    await page.keyboard.press(`${PLATFORM_MOD}+k`)
+    await page.keyboard.press(`${PLATFORM_MOD}+Shift+k`)
     await expect(url).toBeVisible()
     await expect(url).toHaveValue('https://old.test')
     await url.press('Escape')
@@ -481,7 +488,7 @@ test.describe('markdown editor links', () => {
     // OVERRIDES the link rather than leaving the text carrying two.
     await editor.click()
     await page.keyboard.press(`${PLATFORM_MOD}+a`)
-    await page.keyboard.press(`${PLATFORM_MOD}+k`)
+    await page.keyboard.press(`${PLATFORM_MOD}+Shift+k`)
     await expect(url).toBeVisible()
     await expect(url).toHaveValue('')
 

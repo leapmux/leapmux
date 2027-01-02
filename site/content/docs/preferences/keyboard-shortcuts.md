@@ -20,7 +20,7 @@ Press [[cmd:app.nextAttentionTab]] to jump to the next tab that needs you, in an
 | Open a new terminal | `⌘T` | `Ctrl+T` |
 | Open or close a quick shell over any tab | ``⌃` `` | ``Ctrl+` `` |
 | Jump to the next tab that needs you | `⇧⌘A` | `Ctrl+Shift+A` |
-| Search tabs, files, and commands | `⇧⌘P` | `Ctrl+Shift+P` |
+| Search tabs, files, and commands | `⌘K` | `Ctrl+K` |
 | Send a message, also while the agent works | `⌘Enter` | `Ctrl+Enter` |
 | Split the tile into two columns | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -39,8 +39,6 @@ When you use LeapMux in a web browser, the browser acts on some keys and never p
 | `⇧⌘N` / `Ctrl+Shift+N` | Opens a private window | **Reopen Closed Tab** in the right-click menu of a tab |
 | `Ctrl+PageUp`, `Ctrl+PageDown` (Windows and Linux) | Changes the browser tab | `Ctrl+Shift+[`, `Ctrl+Shift+]` |
 
-Firefox also keeps `⇧⌘P` / `Ctrl+Shift+P`, which opens a private window. Press `Shift` twice to open the [command palette](#find-anything-with-the-command-palette) there.
-
 To get every shortcut, choose one of these ways:
 
 - Use LeapMux Desktop.
@@ -53,7 +51,7 @@ To get every shortcut, choose one of these ways:
 Press `Shift` twice to open the command palette, and type a part of the name of a tab, a file, or a command.
 {{< /tip-of-the-day >}}
 
-The command palette is one search field for everything that you can open. Press `⇧⌘P` / `Ctrl+Shift+P`, or press `Shift` twice quickly. This also works while a terminal has the focus.
+The command palette is one search field for everything that you can open. Press `⌘K` / `Ctrl+K`, or press `Shift` twice quickly. The shortcut takes priority even in a terminal or a Browser tab. Double Shift also works in a terminal.
 
 Type a few letters, select an entry with `↑` and `↓`, and press `Enter`. The palette searches these things:
 
@@ -123,7 +121,7 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | On Windows and Linux, a focused terminal gets this key instead. |
-| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Searches tabs, files, and commands](#find-anything-with-the-command-palette). `Shift` twice does the same. |
+| Command Palette | `⌘K` | `Ctrl+K` | [Searches tabs, files, and commands](#find-anything-with-the-command-palette). `Shift` twice does the same. |
 | Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | Opens [Global Search](/docs/workspace/search/). On Windows and Linux, a focused terminal uses `Ctrl+Shift+F` for Terminal Find instead. An expandable launcher uses this key to toggle full view. |
 | Find in Active Pane | `⌘F` | `Ctrl+F` | Opens the [Find bar](/docs/workspace/search/#find-inside-one-tab) in the active chat, file, artifact, or terminal. On Windows and Linux, a focused terminal gets `Ctrl+F` instead. |
 | Next Search Result | `F4` | `F4` | Jumps to the next result in Global Search. |
@@ -244,6 +242,7 @@ In a terminal on macOS, press [[cmd:terminal.lineStart]] and [[cmd:terminal.line
 | Find in Terminal | `⌘F` | `Ctrl+Shift+F` | Opens the terminal Find bar. On Windows and Linux, `Ctrl+F` stays with the shell. |
 | Open Quake Terminal | Unbound | Unbound | |
 | Close Quake Terminal | Unbound | Unbound | |
+| Send Ctrl+K to Terminal | | `Ctrl+Shift+K` | Sends `Ctrl+K` to the program in the terminal. On macOS, press `Ctrl+K` directly. |
 | Go to Line Start | `⌘←` | | |
 | Go to Line End | `⌘→` | | |
 | Go to Previous Word | `⌥←` | | |
@@ -277,6 +276,7 @@ You cannot change these keys.
 | Where the cursor is | Key | What it does |
 | --- | --- | --- |
 | Any text | `⌘E` / `Ctrl+E` | Turns inline code on or off. |
+| Selected text or the cursor in a link | `⇧⌘K` / `Ctrl+Shift+K` | Adds a link to the selection or edits the current link. |
 | The edge of inline code | `←`, `→` | Moves the cursor into or out of the code. The position of the cursor shows on which side you type. |
 | Any text | `Shift+Tab` | Turns plan mode on or off, when the agent supports it. |
 | The end of a format that you just typed, such as bold text or a link | `Backspace`, or `⌘Z` / `Ctrl+Z` | Brings back the characters that you typed. |
@@ -328,7 +328,7 @@ This example gives one command a sequence, adds a second key to another command,
 
 ```bash
 leapmux settings set keybindings '[
-  { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" },
+  { "command": "app.toggleHiddenFiles", "key": "F8 $mod+h" },
   { "command": "app.openPreferences", "key": "$mod+Comma" },
   { "command": "app.openPreferences", "key": "F9" },
   { "command": "app.closeActiveTab", "key": "" }
@@ -373,7 +373,7 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 | Layout and view | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Files | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
 | Chat | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
-| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
+| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.sendCtrlK`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Browser tabs | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 

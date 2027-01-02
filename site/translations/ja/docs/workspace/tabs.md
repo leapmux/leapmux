@@ -3,7 +3,7 @@ title: "タブ"
 description: "ワークスペースのタブを切り替える、名前を変更する、閉じる、もう一度開く、移動する方法と、見当たらないタブを探す方法を説明します。"
 type: docs
 weight: 3
-source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
+source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 ---
 
 タブには、エージェントとの会話やファイルなど、1つの項目が表示されます。このページでは、ワークスペースのタブを切り替える方法と、タブを閉じる、もう一度開く、移動する方法を説明します。新しいタブを開くには、「[タブを開く](/docs/workspace/open-a-tab/)」を参照してください。
@@ -70,7 +70,7 @@ LeapMuxは、ワークスペース、タブ、タブ内のビューをまたい�
 
 {{< screenshot src="navigation-history-popover" alt="タイトルバーのGo BackとGo Forwardの矢印の横に開いたNavigation Historyの一覧。区切り線の上にTest shell、現在地としてチェックマークが付いたbackoff.goのL12-L16行、その下にCheck retriesとTelemetryが表示された画面" caption="タイトルバーのGo BackまたはGo Forwardを右クリックまたは長押しすると、最近の移動先に直接移動できます。" >}}
 
-[コマンドパレット](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（`⇧⌘P` / `Ctrl+Shift+P`、または`Shift`を2回）を開き、対応が必要な項目のすぐ下にある**Navigation History**から選ぶこともできます。キーボードから**Navigation History**の一覧を開くには、**Preferences → Keyboard Shortcuts**で**Show Navigation History…**\ にキーを割り当ててください。
+[コマンドパレット](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（`⌘K` / `Ctrl+K`、または`Shift`を2回）を開き、対応が必要な項目のすぐ下にある**Navigation History**から選ぶこともできます。キーボードから**Navigation History**の一覧を開くには、**Preferences → Keyboard Shortcuts**で**Show Navigation History…**\ にキーを割り当ててください。
 
 {{< screenshot src="command-palette-navigation-history" alt="上部にNavigation Historyセクションを表示したCommand Palette。backoff.go（Payments #L12-L16）が強調表示され、その下にCheck retriesとTelemetryが並び、さらに下にWorkspaces and tabsとCommandsが表示された画面" caption="最近の移動先は、ワークスペースとタブ内の場所とあわせてコマンドパレットの上部に表示されます。" >}}
 

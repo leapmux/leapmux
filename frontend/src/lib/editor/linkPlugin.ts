@@ -1,6 +1,7 @@
 import type { EditorState } from '@milkdown/prose/state'
 import { Plugin, PluginKey } from '@milkdown/prose/state'
 import { $prose } from '@milkdown/utils'
+import { keyPressMatches } from '~/lib/shortcuts/keybindings'
 
 /** A contiguous run of text carrying one link mark, and that mark's attributes. */
 export interface LinkRange {
@@ -176,7 +177,7 @@ export interface LinkClickHandlers {
 }
 
 /**
- * What Mod-K acts on, or null when it should do nothing.
+ * What Mod-Shift-K acts on, or null when it should do nothing.
  *
  * Two cases, and the SELECTION decides which:
  *
@@ -189,7 +190,7 @@ export interface LinkClickHandlers {
  *    the whole run and the href is its current one. The run, not the containing
  *    text node: another mark splits one link into several nodes.
  *
- * A caret outside a link has nothing to link and nothing to edit, so Mod-K falls
+ * A caret outside a link has nothing to link and nothing to edit, so Mod-Shift-K falls
  * through untouched. Split out of the plugin because this decision is the whole
  * behaviour, and a ProseMirror keydown handler is not reachable from a unit test.
  */
@@ -215,10 +216,7 @@ export function createLinkShortcutPlugin(handlers: LinkClickHandlers) {
     key: new PluginKey('link-shortcut'),
     props: {
       handleKeyDown(view, event) {
-        const isModK = (event.key === 'k' || event.key === 'K')
-          && (event.metaKey || event.ctrlKey)
-          && !event.shiftKey && !event.altKey
-        if (!isModK)
+        if (!event.shiftKey || event.isComposing || !keyPressMatches(event, '$mod+Shift+k'))
           return false
 
         const range = linkShortcutTarget(view.state)

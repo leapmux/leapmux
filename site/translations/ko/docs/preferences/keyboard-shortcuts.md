@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
+source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -17,7 +17,7 @@ source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 | 새 터미널 열기 | `⌘T` | `Ctrl+T` |
 | 어느 탭에서든 바로 쓸 수 있는 셸 열기 또는 닫기 | ``⌃` `` | ``Ctrl+` `` |
 | 응답이 필요한 다음 탭으로 이동하기 | `⇧⌘A` | `Ctrl+Shift+A` |
-| 탭, 파일, 명령 검색하기 | `⇧⌘P` | `Ctrl+Shift+P` |
+| 탭, 파일, 명령 검색하기 | `⌘K` | `Ctrl+K` |
 | 메시지 보내기(에이전트가 작업하는 동안에도 가능) | `⌘Enter` | `Ctrl+Enter` |
 | 타일을 두 열로 나누기 | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -36,8 +36,6 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | `⇧⌘N` / `Ctrl+Shift+N` | 시크릿 창을 엽니다. | 탭을 마우스 오른쪽 버튼으로 클릭하면 나오는 메뉴의 **Reopen Closed Tab** |
 | `Ctrl+PageUp`, `Ctrl+PageDown`(Windows와 Linux) | 브라우저 탭을 전환합니다. | `Ctrl+Shift+[`, `Ctrl+Shift+]` |
 
-Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽니다. Firefox에서는 `Shift`를 두 번 눌러 [명령 팔레트](#find-anything-with-the-command-palette)를 여세요.
-
 모든 단축키를 사용하려면 다음 방법 중 하나를 선택하세요.
 
 - LeapMux Desktop을 사용하세요.
@@ -46,7 +44,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 
 ## 명령 팔레트로 무엇이든 찾기 {#find-anything-with-the-command-palette}
 
-명령 팔레트는 열 수 있는 모든 것을 한곳에서 찾는 검색란입니다. `⇧⌘P` / `Ctrl+Shift+P`를 누르거나, `Shift`를 빠르게 두 번 누르세요. 터미널에 포커스가 있을 때도 작동합니다.
+명령 팔레트는 열 수 있는 모든 것을 한곳에서 찾는 검색란입니다. `⌘K` / `Ctrl+K`를 누르거나, `Shift`를 빠르게 두 번 누르세요. 터미널이나 브라우저 탭에 포커스가 있어도 명령 팔레트 단축키가 우선합니다. 터미널에서도 Shift 키를 두 번 눌러 명령 팔레트를 열 수 있습니다.
 
 몇 글자를 입력하고, `↑`와 `↓`로 항목을 선택한 다음, `Enter`를 누르세요. 명령 팔레트는 다음 항목을 검색합니다.
 
@@ -108,7 +106,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 이 키를 대신 받습니다. |
-| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [탭, 파일, 명령을 검색합니다](#find-anything-with-the-command-palette). `Shift`를 두 번 눌러도 됩니다. |
+| Command Palette | `⌘K` | `Ctrl+K` | [탭, 파일, 명령을 검색합니다](#find-anything-with-the-command-palette). `Shift`를 두 번 눌러도 됩니다. |
 | Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | [전체 검색](/docs/workspace/search/)을 엽니다. Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 `Ctrl+Shift+F`를 터미널 찾기에 대신 사용합니다. 더 큰 보기를 열 수 있는 런처에서는 이 키로 전체 보기를 전환합니다. |
 | Find in Active Pane | `⌘F` | `Ctrl+F` | 활성 채팅, 파일, 아티팩트, 또는 터미널에서 [찾기 표시줄](/docs/workspace/search/#find-inside-one-tab)을 엽니다. Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 `Ctrl+F`를 대신 받습니다. |
 | Next Search Result | `F4` | `F4` | 전체 검색의 다음 결과로 이동합니다. |
@@ -217,6 +215,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | Find in Terminal | `⌘F` | `Ctrl+Shift+F` | 터미널의 찾기 표시줄을 엽니다. Windows와 Linux에서 `Ctrl+F`는 셸에 그대로 전달됩니다. |
 | Open Quake Terminal | Unbound | Unbound | |
 | Close Quake Terminal | Unbound | Unbound | |
+| Send Ctrl+K to Terminal | | `Ctrl+Shift+K` | 터미널에서 실행 중인 프로그램에 `Ctrl+K`를 보냅니다. macOS에서는 `Ctrl+K`를 바로 누르세요. |
 | Go to Line Start | `⌘←` | | |
 | Go to Line End | `⌘→` | | |
 | Go to Previous Word | `⌥←` | | |
@@ -246,6 +245,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | 커서 위치 | 키 | 하는 일 |
 | --- | --- | --- |
 | 모든 텍스트 | `⌘E` / `Ctrl+E` | 인라인 코드 서식을 적용하거나 해제합니다. |
+| 텍스트를 선택했거나 링크 안에 커서가 있을 때 | `⇧⌘K` / `Ctrl+Shift+K` | 선택한 텍스트에 링크를 추가하거나 현재 링크를 수정합니다. |
 | 인라인 코드의 경계 | `←`, `→` | 커서를 코드 안이나 밖으로 옮깁니다. 커서의 위치를 보면 코드 안에 입력하는지 밖에 입력하는지 알 수 있습니다. |
 | 모든 텍스트 | `Shift+Tab` | 에이전트가 지원하면 Plan 모드를 켜거나 끕니다. |
 | 굵은 텍스트나 링크처럼 방금 입력한 서식의 끝 | `Backspace` 또는 `⌘Z` / `Ctrl+Z` | 서식을 취소하고, 입력했던 문자로 되돌립니다. |
@@ -293,7 +293,7 @@ Preferences의 표에는 키마다 조합 하나만 기록됩니다. 두 키를 
 
 ```bash
 leapmux settings set keybindings '[
-  { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" },
+  { "command": "app.toggleHiddenFiles", "key": "F8 $mod+h" },
   { "command": "app.openPreferences", "key": "$mod+Comma" },
   { "command": "app.openPreferences", "key": "F9" },
   { "command": "app.closeActiveTab", "key": "" }
@@ -338,7 +338,7 @@ leapmux settings set keybindings '[
 | 레이아웃과 보기 | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | 파일 | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
 | 채팅 | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
-| 터미널 | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
+| 터미널 | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.sendCtrlK`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | 브라우저 탭 | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 

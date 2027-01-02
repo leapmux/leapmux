@@ -2,6 +2,7 @@
 // jsdom, because happy-dom answers `getModifierState('AltGraph')` with `altKey`.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { withDefaultShortcuts } from '~/test-support/defaultShortcuts'
+import { setContext } from './context'
 import { CORE_KEYBINDINGS } from './defaults'
 import { activateBindings } from './keybindings'
 
@@ -25,6 +26,17 @@ afterEach(() => {
 })
 
 describe('activateBindings on Windows with AltGr', () => {
+  it('opens the palette before the shell and sends Ctrl+K with Ctrl+Shift+K only in a terminal', () => {
+    const key = { key: 'k', code: 'KeyK', ctrlKey: true }
+    const shifted = { ...key, key: 'K', shiftKey: true }
+    expect(press(shifted)).toEqual({ ran: [], prevented: false })
+    setContext('terminalFocused', true)
+    expect(press(key)).toEqual({ ran: ['app.commandPalette'], prevented: true })
+    expect(press(shifted)).toEqual({ ran: ['terminal.sendCtrlK'], prevented: true })
+    setContext('dialogOpen', true)
+    expect(press(shifted)).toEqual({ ran: [], prevented: false })
+  })
+
   it.each([
     [
       'the euro sign of a German keyboard',

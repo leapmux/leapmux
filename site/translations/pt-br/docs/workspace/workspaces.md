@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Crie um workspace, encontre uma aba na barra lateral, agrupe os workspaces por repositório, fixe pastas e use um workspace em vários dispositivos."
 type: docs
 weight: 1
-source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
+source_blob: 31946459ee11ae462abec91eba7251135462599b
 ---
 
 Um **workspace** reúne as abas de um mesmo trabalho, como uma nova funcionalidade ou uma correção de bug. As abas dele podem usar qualquer pasta em qualquer uma das suas máquinas. Esta página mostra como criar um workspace, como encontrar uma aba nele e como manter a barra lateral em ordem.
@@ -55,7 +55,7 @@ Uma marca de seleção indica a aba que você está vendo. O selo à direita de 
 | --- | --- |
 | Ir para um workspace | Clique no título dele |
 | Ir para uma aba em qualquer workspace | Clique na aba |
-| Encontrar um workspace ou uma aba pelo nome | Abra a [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) com `⇧⌘P` / `Ctrl+Shift+P` |
+| Encontrar um workspace ou uma aba pelo nome | Abra a [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) com `⌘K` / `Ctrl+K` |
 | Mostrar a aba atual na barra lateral | Clique na mira ao lado de **Workspaces** |
 | Mostrar outra aba da barra de abas na barra lateral | Clique com o botão direito na aba e escolha **Locate in Sidebar** |
 | Renomear um workspace | Clique duas vezes no título dele |

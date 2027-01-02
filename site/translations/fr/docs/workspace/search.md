@@ -3,7 +3,7 @@ title: "Recherche"
 description: "Recherchez dans vos discussions, code, artefacts, mémoire partagée, brouillons et automatisations sur vos machines, ou du texte dans tout onglet."
 type: docs
 weight: 15
-source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
+source_blob: 1d2a968e7b9e1f7068cf3391f7968891a2889594
 ---
 
 LeapMux indexe vos discussions, vos artefacts et le code de vos espaces de travail sur chaque Worker, et recherche directement dans la mémoire partagée, les brouillons de commentaires de relecture et les automatisations sur chaque Worker. Cette page explique comment ouvrir la recherche globale, ancrer le panneau de recherche à côté de vos tuiles, rechercher du texte dans un onglet, écrire des filtres de requête et gérer les index locaux.
@@ -14,7 +14,7 @@ Appuyez sur `⇧⌘F` sous macOS ou sur `Ctrl+Shift+F` sous Windows et Linux pou
 
 Vous pouvez aussi ouvrir **Global Search** de deux autres façons :
 
-- Ouvrez la [palette de commandes](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P`), saisissez un texte quelconque et sélectionnez **Search Everything for “…”**.
+- Ouvrez la [palette de commandes](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⌘K` / `Ctrl+K`), saisissez un texte quelconque et sélectionnez **Search Everything for “…”**.
 - Sur un téléphone ou un écran étroit, appuyez sur le bouton **Search** dans la barre supérieure.
 
 **Global Search** démarre dans la portée **This workspace**. Basculez le sélecteur de portée sur **Everywhere** pour rechercher dans tous les espaces de travail et sur tous les Workers en ligne.

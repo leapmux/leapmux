@@ -394,9 +394,9 @@ describe('Enter in the palette', () => {
 
 describe('the footer of the palette', () => {
   it('says how to open the palette, and opens its setting', () => {
-    activateBindings([{ key: '$mod+Shift+p', command: 'app.commandPalette' }], 'workspace')
+    activateBindings([{ key: '$mod+k', command: 'app.commandPalette' }], 'workspace')
     open(content())
-    expect(screen.getByTestId('command-palette')).toHaveTextContent(/Open withShiftShiftor\S*P/)
+    expect(screen.getByTestId('command-palette')).toHaveTextContent(/Open withShiftShiftor\S*K/)
     fireEvent.click(screen.getByTestId('command-palette-preferences'))
     expect(onClose).toHaveBeenCalledOnce()
     expect(onOpenPreferences).toHaveBeenCalledOnce()

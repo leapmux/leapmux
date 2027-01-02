@@ -17,7 +17,7 @@ import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { focusActiveTerminal } from './helpers/terminal'
 import { selectLines, selectText } from './helpers/textSelection'
-import { assistantBubbles, chatScrollContainer, chatScrollTop, clickBranchMenuItem, clickContextMenuItem, clickWorkspaceMenuItem, composerEditor, focusComposer, loginViaToken, messageBubbles, openAppAs, openSettingsAt, openWorkspace, openWorkspaceRowMenu, pickMenuOption, platformModifier, reopenWorkspace, selectedTabRow, sendMessage, sidebarSectionHeader, tabById, treeRow, visibleOnly, waitForAgentIdle, waitForControlBanner, workspaceMenuItem, workspaceRow } from './helpers/ui'
+import { assistantBubbles, chatScrollContainer, chatScrollTop, clickBranchMenuItem, clickContextMenuItem, clickWorkspaceMenuItem, composerEditor, focusComposer, loginViaToken, messageBubbles, openAppAs, openPaletteWithKeys, openSettingsAt, openWorkspace, openWorkspaceRowMenu, pickMenuOption, platformModifier, reopenWorkspace, selectedTabRow, sendMessage, sidebarSectionHeader, tabById, treeRow, visibleOnly, waitForAgentIdle, waitForControlBanner, workspaceMenuItem, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo, git } from './helpers/worktree'
 
@@ -38,7 +38,6 @@ async function commentOnLines(page: Page, from: number, to: number, text: string
 }
 
 const palette = (page: Page) => page.getByTestId('command-palette')
-const openPaletteWithKeys = (page: Page) => page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
 
 test('reviews the commits of an agent against a base branch, and sends two comments in one message', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
   const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer

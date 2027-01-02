@@ -288,7 +288,7 @@ describe('clickAction', () => {
 })
 
 describe('linkShortcutTarget', () => {
-  // Mod-K over a SELECTION means "link this text", so the popover opens empty.
+  // Mod-Shift-K over a SELECTION means "link this text", so the popover opens empty.
   it('offers an empty href for a selection, so the user types a new URL', () => {
     const state = withSelection(stateOf(schema.text('the design doc')), 5, 11)
 
@@ -310,7 +310,7 @@ describe('linkShortcutTarget', () => {
     expect(linkShortcutTarget(state)).toEqual({ from: 1, to: 9, href: '', attrs: {} })
   })
 
-  // Mod-K with a bare CARET on a link means "edit this link", so the popover
+  // Mod-Shift-K with a bare CARET on a link means "edit this link", so the popover
   // opens on its current URL and the range covers the whole run.
   it('offers the link under a caret, with its current href', () => {
     const state = withSelection(stateOf(schema.text('docs', [

@@ -3,7 +3,7 @@ title: "搜尋"
 description: "在所有機器上搜尋聊天、程式碼、artifact、共享記憶、審查評論草稿與自動化，或在任何已開啟的分頁中尋找文字。"
 type: docs
 weight: 15
-source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
+source_blob: 1d2a968e7b9e1f7068cf3391f7968891a2889594
 ---
 
 LeapMux 會在每個 Worker 上為您的聊天、artifact 與工作空間程式碼建立索引，並在每個 Worker 上直接搜尋共享記憶、審查評論草稿與自動化。本頁說明如何開啟全域搜尋、將搜尋面板停靠在 tile 旁、在單一分頁中尋找文字、撰寫查詢篩選條件，以及管理本機索引。
@@ -14,7 +14,7 @@ LeapMux 會在每個 Worker 上為您的聊天、artifact 與工作空間程式�
 
 您也可以透過另外兩種方式開啟 **Global Search**：
 
-- 開啟[命令選擇區](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（`⇧⌘P` / `Ctrl+Shift+P`），輸入任何文字，然後選取 **Search Everything for “…”**。
+- 開啟[命令選擇區](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（`⌘K` / `Ctrl+K`），輸入任何文字，然後選取 **Search Everything for “…”**。
 - 在手機或較窄的螢幕上，點按頂端列中的 **Search** 按鈕。
 
 **Global Search** 預設的搜尋範圍為 **This workspace**。將範圍切換器改為 **Everywhere**，即可跨所有工作空間與在線上的 Worker 進行搜尋。

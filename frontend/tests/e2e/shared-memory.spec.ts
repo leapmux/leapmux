@@ -15,7 +15,7 @@ import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
-import { clickRowMenuItem, clickWorkspaceMenuItem, openAgentInfoCard, openAppAs, openPreferencesDialog, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, stableBox, tabById, workspaceRow } from './helpers/ui'
+import { clickRowMenuItem, clickWorkspaceMenuItem, openAgentInfoCard, openAppAs, openPaletteWithKeys, openPreferencesDialog, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, stableBox, tabById, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo, git } from './helpers/worktree'
 
@@ -238,7 +238,7 @@ test('answers the memory command of an agent, and posts a review notice for a hi
   await expect(entry(dialog, 'Docker')).toBeVisible()
   await tabById(page, agentId).click()
   await expect(dialog).toBeHidden()
-  await page.keyboard.press(`${PLATFORM_MOD}+Shift+P`)
+  await openPaletteWithKeys(page)
   await page.keyboard.type('docker')
   await page.getByRole('menuitemradio', { name: /Docker/ }).first().click()
   await expect(entry(dialog, 'Docker')).toBeVisible()

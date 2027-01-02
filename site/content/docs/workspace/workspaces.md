@@ -62,7 +62,7 @@ A check mark shows the tab that you look at. The badge on the right of a workspa
 | --- | --- |
 | Go to a workspace | Click its title |
 | Go to a tab in any workspace | Click the tab |
-| Find a workspace or a tab by its name | Open the [command palette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) with `⇧⌘P` / `Ctrl+Shift+P` |
+| Find a workspace or a tab by its name | Open the [command palette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) with `⌘K` / `Ctrl+K` |
 | Show the current tab in the sidebar | Click the crosshair beside **Workspaces** |
 | Show another tab of the tab bar in the sidebar | Right-click the tab, and choose **Locate in Sidebar** |
 | Rename a workspace | Double-click its title |

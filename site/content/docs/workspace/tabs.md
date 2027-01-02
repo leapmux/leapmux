@@ -69,7 +69,7 @@ Right-click or press and hold **Go Back** or **Go Forward** in the title bar to 
 
 {{< screenshot src="navigation-history-popover" alt="The title bar with Go Back and Go Forward arrows beside the open Navigation History list showing Test shell above the divider, backoff.go with lines L12-L16 checked as current, and Check retries and Telemetry below." caption="Right-click or press and hold Go Back or Go Forward in the title bar to jump to any recent visit." >}}
 
-You can also open the [command palette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P` or `Shift` twice) and pick an entry under **Navigation History**, which sits directly below items that need attention. To open the **Navigation History** list from the keyboard, give **Show Navigation History…** a key in **Preferences → Keyboard Shortcuts**.
+You can also open the [command palette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⌘K` / `Ctrl+K` or `Shift` twice) and pick an entry under **Navigation History**, which sits directly below items that need attention. To open the **Navigation History** list from the keyboard, give **Show Navigation History…** a key in **Preferences → Keyboard Shortcuts**.
 
 {{< screenshot src="command-palette-navigation-history" alt="The Command Palette showing the Navigation History section at the top with backoff.go at Payments #L12-L16 highlighted, followed by Check retries and Telemetry, above Workspaces and tabs and Commands." caption="Recent visits appear at the top of the command palette with their workspace and in-tab location." >}}
 

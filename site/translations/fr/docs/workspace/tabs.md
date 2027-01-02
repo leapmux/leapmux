@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
+source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 ---
 
 Un onglet affiche un élément, par exemple une conversation avec un agent ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -70,7 +70,7 @@ Faites un clic droit ou maintenez le clic sur **Go Back** ou **Go Forward** dans
 
 {{< screenshot src="navigation-history-popover" alt="La barre de titre avec les flèches Go Back et Go Forward à côté de la liste Navigation History ouverte, qui affiche Test shell au-dessus du séparateur, backoff.go avec les lignes L12-L16 coché comme entrée actuelle, ainsi que Check retries et Telemetry en dessous." caption="Faites un clic droit ou maintenez le clic sur Go Back ou Go Forward dans la barre de titre pour accéder à n’importe quelle entrée récente." >}}
 
-Vous pouvez aussi ouvrir la [palette de commandes](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P`, ou deux appuis sur `Shift`) et choisir une entrée sous **Navigation History**, juste en dessous des éléments qui requièrent votre attention. Pour ouvrir la liste **Navigation History** au clavier, attribuez un raccourci à **Show Navigation History…** dans **Preferences → Keyboard Shortcuts**.
+Vous pouvez aussi ouvrir la [palette de commandes](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⌘K` / `Ctrl+K`, ou deux appuis sur `Shift`) et choisir une entrée sous **Navigation History**, juste en dessous des éléments qui requièrent votre attention. Pour ouvrir la liste **Navigation History** au clavier, attribuez un raccourci à **Show Navigation History…** dans **Preferences → Keyboard Shortcuts**.
 
 {{< screenshot src="command-palette-navigation-history" alt="La palette de commandes affichant la section Navigation History en haut avec backoff.go dans Payments #L12-L16 mis en surbrillance, suivi de Check retries et Telemetry, au-dessus de Workspaces and tabs et Commands." caption="Les emplacements récemment consultés apparaissent en haut de la palette de commandes, avec leur espace de travail et leur position dans l’onglet." >}}
 

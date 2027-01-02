@@ -14,6 +14,7 @@ import {
   focusComposer,
   launcherPrompt,
   messageBubbles,
+  openPaletteWithKeys,
   platformModifier,
   tabById,
   userBubbles,
@@ -155,7 +156,7 @@ test.describe('Autocompletion and Command Palette skills', () => {
       const palette = page.getByTestId('command-palette')
       const search = palette.getByTestId('command-palette-search')
       const openPalette = async () => {
-        await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+        await openPaletteWithKeys(page)
         await expect(search).toBeFocused()
       }
       for (const [query, chip, text] of [['opus', model, 'Opus'], ['low', effort, 'Low'], ['plan', mode, 'Plan']] as const) {
@@ -300,7 +301,7 @@ test.describe('Autocompletion and Command Palette skills', () => {
 
   test('keeps the skill name and source visible when a 120-character hint overflows the palette row', async ({ page, completionSession: _session }) => {
     await focusComposer(page)
-    await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+    await openPaletteWithKeys(page)
     const palette = page.getByTestId('command-palette')
     const search = palette.getByTestId('command-palette-search')
     await search.fill('/deploy-check')
@@ -408,7 +409,7 @@ test.describe('Autocompletion and Command Palette skills', () => {
     await page.keyboard.press('Enter')
     await expect(draft).toBeFocused()
     await expect(draft).toHaveText('Ship it🚀')
-    await page.keyboard.press(`${mod}+Shift+P`)
+    await openPaletteWithKeys(page)
     const palette = page.getByTestId('command-palette')
     await palette.getByTestId('command-palette-search').fill('/unicode')
     await expect(palette.getByRole('menuitemradio').first()).toContainText('LeapMux')
@@ -506,7 +507,6 @@ test.describe('Autocompletion and Command Palette skills', () => {
 
   test('opens both picker modes from Commands and slash mode in the palette', async ({ page, completionSession: _session }) => {
     const editor = await focusComposer(page)
-    const mod = platformModifier(process.platform)
     const picker = page.getByTestId('emoji-picker')
     await page.keyboard.type('Draft')
     for (const [query, tab, hint] of [
@@ -515,7 +515,7 @@ test.describe('Autocompletion and Command Palette skills', () => {
       ['/emoji', 'Emoji', /LeapMux/],
       ['/unicode', 'Unicode', /LeapMux/],
     ] as const) {
-      await page.keyboard.press(`${mod}+Shift+P`)
+      await openPaletteWithKeys(page)
       const palette = page.getByTestId('command-palette')
       await palette.getByTestId('command-palette-search').fill(query)
       await expect(palette.getByRole('menuitemradio').first()).toContainText(hint)
@@ -677,7 +677,7 @@ test.describe('Autocompletion and Command Palette skills', () => {
     await page.keyboard.press('Backspace')
     await page.keyboard.type('check billing')
 
-    await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+    await openPaletteWithKeys(page)
     const palette = page.getByTestId('command-palette')
     await expect(palette).toBeVisible()
     const search = page.getByTestId('command-palette-search')
@@ -695,7 +695,7 @@ test.describe('Autocompletion and Command Palette skills', () => {
     await page.keyboard.press(`${platformModifier(process.platform)}+A`)
     await page.keyboard.press('Backspace')
     await modelScript.queue({ text: 'Deploy check acknowledged.' })
-    await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+    await openPaletteWithKeys(page)
     await expect(palette).toBeVisible()
     await search.fill('/deploy-check')
     await expect(page.getByTestId('command-palette-skill-preview')).toContainText('/deploy-check')
@@ -715,7 +715,7 @@ test.describe('Autocompletion and Command Palette skills', () => {
       respond: { text: modelScript.prompt('Compacted summary for autocompletion E2E.') },
     })
 
-    await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+    await openPaletteWithKeys(page)
     await expect(palette).toBeVisible()
     await search.fill('/compact')
     await expect(page.getByTestId('command-palette-skill-preview')).toContainText('/compact')

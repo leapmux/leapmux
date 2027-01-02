@@ -2,6 +2,7 @@
 // jsdom, because happy-dom answers `getModifierState('AltGraph')` with `altKey`.
 import { describe, expect, it, vi } from 'vitest'
 import { withDefaultShortcuts } from '~/test-support/defaultShortcuts'
+import { setContext } from './context'
 import { activateBindings, getBindingsForCommand, slotKeybindings } from './keybindings'
 
 await vi.hoisted(async () => {
@@ -12,6 +13,18 @@ await vi.hoisted(async () => {
 const press = withDefaultShortcuts('mac')
 
 describe('activateBindings on macOS', () => {
+  it('gives Command+K to the palette and leaves Control+K to the shell', () => {
+    setContext('terminalFocused', true)
+    const key = { key: 'k', code: 'KeyK' }
+    expect(press({ ...key, metaKey: true })).toEqual({ ran: ['app.commandPalette'], prevented: true })
+    expect(press({ ...key, ctrlKey: true })).toEqual({ ran: [], prevented: false })
+  })
+
+  it('opens the palette ahead of another workspace command assigned Command+K', () => {
+    activateBindings(slotKeybindings('workspace', [{ key: '$mod+k', command: 'app.newAgent' }]), 'workspace')
+    expect(press({ key: 'k', code: 'KeyK', metaKey: true }).ran).toEqual(['app.commandPalette'])
+  })
+
   it('leaves Option with a digit to the page, because it types a character', () => {
     expect(press({ key: '¡', code: 'Digit1', altKey: true })).toEqual({ ran: [], prevented: false })
     expect(press({ key: '™', code: 'Digit2', altKey: true })).toEqual({ ran: [], prevented: false })

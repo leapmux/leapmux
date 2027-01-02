@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
+source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -17,7 +17,7 @@ source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 | 打开新的终端 | `⌘T` | `Ctrl+T` |
 | 在任意标签页上方打开或关闭快捷 shell | ``⌃` `` | ``Ctrl+` `` |
 | 跳转到下一个需要您处理的标签页 | `⇧⌘A` | `Ctrl+Shift+A` |
-| 搜索标签页、文件和命令 | `⇧⌘P` | `Ctrl+Shift+P` |
+| 搜索标签页、文件和命令 | `⌘K` | `Ctrl+K` |
 | 发送消息，智能体工作时也可以使用 | `⌘Enter` | `Ctrl+Enter` |
 | 将 tile 拆分为两列 | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -36,8 +36,6 @@ source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 | `⇧⌘N` / `Ctrl+Shift+N` | 打开无痕窗口 | 标签页右键菜单中的 **Reopen Closed Tab** |
 | `Ctrl+PageUp`、`Ctrl+PageDown`（Windows 和 Linux） | 切换浏览器标签页 | `Ctrl+Shift+[`、`Ctrl+Shift+]` |
 
-Firefox 还会保留 `⇧⌘P` / `Ctrl+Shift+P`，用于打开隐私窗口。在 Firefox 中，请连按两次 `Shift` 打开[命令面板](#find-anything-with-the-command-palette)。
-
 如需使用所有快捷键，请选择以下任一方式：
 
 - 使用 LeapMux Desktop。
@@ -46,7 +44,7 @@ Firefox 还会保留 `⇧⌘P` / `Ctrl+Shift+P`，用于打开隐私窗口。在
 
 ## 使用命令面板查找任意内容 {#find-anything-with-the-command-palette}
 
-命令面板是一个搜索框，可以查找您能够打开的所有内容。按 `⇧⌘P` / `Ctrl+Shift+P`，或快速连按两次 `Shift`。终端获得焦点时，也可以使用这些按键。
+命令面板是一个搜索框，可以查找您能够打开的所有内容。按 `⌘K` / `Ctrl+K`，或快速连按两次 `Shift`。即使焦点在终端或浏览器标签页中，打开命令面板的快捷键也会优先生效。在终端中也可以连按两次 Shift 打开命令面板。
 
 输入几个字母，使用 `↑` 和 `↓` 选择条目，然后按 `Enter`。命令面板会搜索以下内容：
 
@@ -108,7 +106,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | --- | --- | --- | --- |
 | Open Preferences（打开偏好设置） | `⌘,` | `Ctrl+,` | |
 | Open Usage（打开用量） | `⌘U` | `Ctrl+U` | 在 Windows 和 Linux 上，如果终端获得焦点，则由终端接收此按键。 |
-| Command Palette（命令面板） | `⇧⌘P` | `Ctrl+Shift+P` | [搜索标签页、文件和命令](#find-anything-with-the-command-palette)。连按两次 `Shift` 的作用相同。 |
+| Command Palette（命令面板） | `⌘K` | `Ctrl+K` | [搜索标签页、文件和命令](#find-anything-with-the-command-palette)。连按两次 `Shift` 的作用相同。 |
 | Search Everywhere…（全局搜索） | `⇧⌘F` | `Ctrl+Shift+F` | 打开[全局搜索](/docs/workspace/search/)。在 Windows 和 Linux 上，如果终端获得焦点，`Ctrl+Shift+F` 会改为用于终端内查找。可展开的启动器会使用此按键切换完整视图。 |
 | Find in Active Pane（在当前窗格中查找） | `⌘F` | `Ctrl+F` | 在当前聊天、文件、artifact 或终端中打开 [Find 栏](/docs/workspace/search/#find-inside-one-tab)。在 Windows 和 Linux 上，如果终端获得焦点，则由终端接收 `Ctrl+F`。 |
 | Next Search Result（下一个搜索结果） | `F4` | `F4` | 跳转到全局搜索中的下一个结果。 |
@@ -217,6 +215,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Find in Terminal（在终端中查找） | `⌘F` | `Ctrl+Shift+F` | 打开终端的 Find 栏。在 Windows 和 Linux 上，`Ctrl+F` 保留给 shell 使用。 |
 | Open Quake Terminal（打开 Quake 终端） | Unbound | Unbound | |
 | Close Quake Terminal（关闭 Quake 终端） | Unbound | Unbound | |
+| Send Ctrl+K to Terminal（向终端发送 Ctrl+K） | | `Ctrl+Shift+K` | 将 `Ctrl+K` 发送给终端中运行的程序。在 macOS 上，直接按 `Ctrl+K`。 |
 | Go to Line Start（转到行首） | `⌘←` | | |
 | Go to Line End（转到行尾） | `⌘→` | | |
 | Go to Previous Word（转到上一个单词） | `⌥←` | | |
@@ -246,6 +245,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | 光标位置 | 按键 | 作用 |
 | --- | --- | --- |
 | 任意文本 | `⌘E` / `Ctrl+E` | 开启或关闭行内代码格式。 |
+| 选中了文本或光标位于链接中 | `⇧⌘K` / `Ctrl+Shift+K` | 为选中的文本添加链接，或编辑当前链接。 |
 | 行内代码的边缘 | `←`、`→` | 将光标移入或移出代码。光标的位置表明输入的内容在代码内还是代码外。 |
 | 任意文本 | `Shift+Tab` | 如果智能体支持，则开启或关闭 Plan 模式。 |
 | 刚输入的格式（例如粗体文本或链接）的末尾 | `Backspace`，或 `⌘Z` / `Ctrl+Z` | 撤销格式，恢复您输入的字符。 |
@@ -293,7 +293,7 @@ Preferences 中的表格为每个按键记录一个组合键。如需为命令�
 
 ```bash
 leapmux settings set keybindings '[
-  { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" },
+  { "command": "app.toggleHiddenFiles", "key": "F8 $mod+h" },
   { "command": "app.openPreferences", "key": "$mod+Comma" },
   { "command": "app.openPreferences", "key": "F9" },
   { "command": "app.closeActiveTab", "key": "" }
@@ -338,7 +338,7 @@ leapmux settings set keybindings '[
 | 布局与视图 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | 文件 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
 | 聊天 | `chat.insertEmoji`、`chat.insertUnicode`、`chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
-| 终端 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
+| 终端 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.sendCtrlK`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | 浏览器标签页 | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |
 

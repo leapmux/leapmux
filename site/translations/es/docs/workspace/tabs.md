@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
+source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 ---
 
 Una pestaña muestra un elemento, como una conversación con un agente o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -70,7 +70,7 @@ Haga clic con el botón derecho o mantenga presionado **Go Back** o **Go Forward
 
 {{< screenshot src="navigation-history-popover" alt="La barra de título con las flechas Go Back y Go Forward junto a la lista abierta Navigation History, que muestra Test shell encima del separador, backoff.go con las líneas L12-L16 marcado como visita actual, y Check retries y Telemetry debajo." caption="Haga clic con el botón derecho o mantenga presionado Go Back o Go Forward en la barra de título para saltar a cualquier visita reciente." >}}
 
-También puede abrir la [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P`, o presionar `Shift` dos veces) y seleccionar una entrada en **Navigation History**, que aparece justo debajo de los elementos que requieren su atención. Para abrir la lista **Navigation History** desde el teclado, asigne una tecla a **Show Navigation History…** en **Preferences → Keyboard Shortcuts**.
+También puede abrir la [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⌘K` / `Ctrl+K`, o presionar `Shift` dos veces) y seleccionar una entrada en **Navigation History**, que aparece justo debajo de los elementos que requieren su atención. Para abrir la lista **Navigation History** desde el teclado, asigne una tecla a **Show Navigation History…** en **Preferences → Keyboard Shortcuts**.
 
 {{< screenshot src="command-palette-navigation-history" alt="La paleta de comandos con la sección Navigation History en la parte superior, donde backoff.go en Payments #L12-L16 aparece resaltado, seguido de Check retries y Telemetry, encima de Workspaces and tabs y Commands." caption="Las visitas recientes aparecen en la parte superior de la paleta de comandos con su espacio de trabajo y su ubicación dentro de la pestaña." >}}
 

@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
+source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 ---
 
 Uma aba mostra um item, como uma conversa com um agente ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -70,7 +70,7 @@ Clique com o botão direito em **Go Back** ou **Go Forward** na barra de título
 
 {{< screenshot src="navigation-history-popover" alt="Barra de título com as setas Go Back e Go Forward ao lado da lista aberta Navigation History, mostrando Test shell acima do divisor, backoff.go com as linhas L12-L16 marcado como atual, e Check retries e Telemetry abaixo." caption="Clique com o botão direito em Go Back ou Go Forward na barra de título, ou mantenha um desses botões pressionado, para ir a qualquer visita recente." >}}
 
-Você também pode abrir a [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P` ou `Shift` duas vezes) e escolher uma entrada em **Navigation History**, logo abaixo dos itens que precisam da sua atenção. Para abrir a lista **Navigation History** pelo teclado, atribua uma tecla a **Show Navigation History…** em **Preferences → Keyboard Shortcuts**.
+Você também pode abrir a [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⌘K` / `Ctrl+K` ou `Shift` duas vezes) e escolher uma entrada em **Navigation History**, logo abaixo dos itens que precisam da sua atenção. Para abrir a lista **Navigation History** pelo teclado, atribua uma tecla a **Show Navigation History…** em **Preferences → Keyboard Shortcuts**.
 
 {{< screenshot src="command-palette-navigation-history" alt="Paleta de comandos exibindo a seção Navigation History na parte superior, com backoff.go em Payments #L12-L16 destacado, seguido por Check retries e Telemetry, acima de Workspaces and tabs e Commands." caption="As visitas recentes aparecem na parte superior da paleta de comandos com o respectivo workspace e o local dentro da aba." >}}
 

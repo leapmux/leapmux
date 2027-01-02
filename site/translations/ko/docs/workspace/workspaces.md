@@ -3,7 +3,7 @@ title: "워크스페이스 관리하기"
 description: "워크스페이스를 만들고, 사이드바에서 탭을 찾고, 워크스페이스를 저장소별로 묶고, 폴더를 고정하고, 한 워크스페이스를 여러 기기에서 사용하는 방법을 설명합니다."
 type: docs
 weight: 1
-source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
+source_blob: 31946459ee11ae462abec91eba7251135462599b
 ---
 
 **워크스페이스**에는 기능 개발이나 버그 수정처럼 한 가지 작업에 쓰는 탭이 들어 있습니다. 탭에서는 사용자의 어느 컴퓨터에 있는 폴더든 사용할 수 있습니다. 이 페이지에서는 워크스페이스를 만드는 방법, 그 안에서 탭을 찾는 방법, 사이드바를 정돈하는 방법을 설명합니다.
@@ -55,7 +55,7 @@ source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
 | --- | --- |
 | 워크스페이스로 이동하기 | 제목을 클릭하세요 |
 | 어느 워크스페이스의 탭으로든 이동하기 | 탭을 클릭하세요 |
-| 워크스페이스나 탭을 이름으로 찾기 | `⇧⌘P` / `Ctrl+Shift+P`로 [명령 팔레트](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)를 여세요 |
+| 워크스페이스나 탭을 이름으로 찾기 | `⌘K` / `Ctrl+K`로 [명령 팔레트](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)를 여세요 |
 | 현재 탭을 사이드바에 표시하기 | **Workspaces** 옆의 십자선 아이콘을 클릭하세요 |
 | 탭 표시줄의 다른 탭을 사이드바에 표시하기 | 탭을 마우스 오른쪽 버튼으로 클릭하고 **Locate in Sidebar**를 선택하세요 |
 | 워크스페이스 이름 바꾸기 | 제목을 두 번 클릭하세요 |

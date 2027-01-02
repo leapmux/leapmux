@@ -3,7 +3,7 @@ title: "검색"
 description: "모든 컴퓨터의 채팅, 코드, 아티팩트, 공유 메모리, 검토 의견 초안, 자동화를 검색하거나, 열려 있는 탭 안에서 텍스트를 찾는 방법을 설명합니다."
 type: docs
 weight: 15
-source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
+source_blob: 1d2a968e7b9e1f7068cf3391f7968891a2889594
 ---
 
 LeapMux는 각 Worker에서 채팅, 아티팩트, 워크스페이스 코드를 인덱싱하며, 공유 메모리, 검토 의견 초안, 자동화는 각 Worker에서 직접 검색합니다. 이 페이지에서는 전체 검색을 여는 방법, 타일 옆에 검색 패널을 도킹하는 방법, 탭 하나 안에서 텍스트를 찾는 방법, 검색어 필터를 쓰는 방법, 로컬 인덱스를 관리하는 방법을 설명합니다.
@@ -14,7 +14,7 @@ macOS에서는 `⇧⌘F`, Windows와 Linux에서는 `Ctrl+Shift+F`를 눌러 **G
 
 다른 두 가지 방법으로도 **Global Search**를 열 수 있습니다.
 
-- [명령 팔레트](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)(`⇧⌘P` / `Ctrl+Shift+P`)를 열고 아무 텍스트나 입력한 다음 **Search Everything for “…”**\ 를 선택하세요.
+- [명령 팔레트](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)(`⌘K` / `Ctrl+K`)를 열고 아무 텍스트나 입력한 다음 **Search Everything for “…”**\ 를 선택하세요.
 - 휴대폰이나 좁은 화면에서는 상단 표시줄의 **Search** 버튼을 누르세요.
 
 **Global Search**는 **This workspace** 범위로 시작합니다. 모든 워크스페이스와 온라인 Worker에서 검색하려면 범위 선택 버튼을 **Everywhere**로 전환하세요.

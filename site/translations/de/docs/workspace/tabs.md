@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
+source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 ---
 
 Ein Tab zeigt ein Element an, etwa eine Unterhaltung mit einem Agent oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -70,7 +70,7 @@ Klicken Sie in der Titelleiste mit der rechten Maustaste auf **Go Back** oder **
 
 {{< screenshot src="navigation-history-popover" alt="Die Titelleiste mit den Pfeilen Go Back und Go Forward neben der geöffneten Liste Navigation History: Über der Trennlinie steht Test shell, backoff.go mit den Zeilen L12-L16 ist mit einem Häkchen als aktuell markiert, und darunter stehen Check retries und Telemetry." caption="Klicken Sie in der Titelleiste mit der rechten Maustaste auf Go Back oder Go Forward oder halten Sie die Schaltfläche gedrückt, um zu einer der zuletzt besuchten Stellen zu springen." >}}
 
-Sie können auch die [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) öffnen (`⇧⌘P` / `Ctrl+Shift+P` oder zweimal `Shift`) und einen Eintrag unter **Navigation History** auswählen, direkt unter den Einträgen, die Ihre Aufmerksamkeit erfordern. Um die Liste **Navigation History** über die Tastatur zu öffnen, weisen Sie **Show Navigation History…** unter **Preferences → Keyboard Shortcuts** ein Tastenkürzel zu.
+Sie können auch die [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) öffnen (`⌘K` / `Ctrl+K` oder zweimal `Shift`) und einen Eintrag unter **Navigation History** auswählen, direkt unter den Einträgen, die Ihre Aufmerksamkeit erfordern. Um die Liste **Navigation History** über die Tastatur zu öffnen, weisen Sie **Show Navigation History…** unter **Preferences → Keyboard Shortcuts** ein Tastenkürzel zu.
 
 {{< screenshot src="command-palette-navigation-history" alt="Die Befehlspalette mit dem Abschnitt Navigation History ganz oben: backoff.go unter Payments #L12-L16 ist hervorgehoben, gefolgt von Check retries und Telemetry, über den Abschnitten Workspaces and tabs und Commands." caption="Zuletzt besuchte Stellen erscheinen oben in der Befehlspalette mit ihrem Workspace und der Position im Tab." >}}
 

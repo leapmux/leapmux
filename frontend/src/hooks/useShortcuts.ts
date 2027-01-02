@@ -353,7 +353,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
   createEffect(() => {
     if (props.doubleTapShift?.()) {
       onCleanup(createModifierDoubleTap(() => {
-        // The same condition as the default key of the command.
+        // A page in a Browser tab keeps plain Shift presses.
         if (!getContext('dialogOpen') && !getContext('browserFocused'))
           props.onOpenCommandPalette?.()
       }))
@@ -569,6 +569,8 @@ export function useShortcuts(props: UseShortcutsProps): void {
   // ever opens -- or only ever closes -- should not have to write a toggle.
   cmd('terminal.openQuake', 'Open Quake Terminal', () => withQuakeTarget(({ tab }) => props.quakePanel.open(tab)), 'Terminal')
   cmd('terminal.closeQuake', 'Close Quake Terminal', () => withQuakeTarget(({ key }) => props.quakePanel.close(key)), 'Terminal')
+
+  cmd('terminal.sendCtrlK', 'Send Ctrl+K to Terminal', () => writeToFocusedTerminal('\x0B'), 'Terminal')
 
   // Terminal cursor navigation
   cmd('terminal.lineStart', 'Go to Line Start', () => writeToFocusedTerminal('\x01'), 'Terminal')

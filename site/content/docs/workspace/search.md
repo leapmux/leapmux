@@ -13,7 +13,7 @@ Press `⇧⌘F` on macOS or `Ctrl+Shift+F` on Windows and Linux to open **Global
 
 You can also open **Global Search** in two other ways:
 
-- Open the [command palette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P`), type any text, and select **Search Everything for “…”**.
+- Open the [command palette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⌘K` / `Ctrl+K`), type any text, and select **Search Everything for “…”**.
 - On a phone or narrow screen, tap the **Search** button in the top bar.
 
 **Global Search** starts in the **This workspace** scope. Switch the scope pill to **Everywhere** to search across all workspaces and online Workers.

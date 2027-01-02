@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
+source_blob: e5758fe8669bf5fb42d8c9cae77f9fdac5dd85ad
 ---
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
@@ -17,7 +17,7 @@ source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 | 開啟新的終端機 | `⌘T` | `Ctrl+T` |
 | 在任何分頁之上開啟或關閉快速 shell | ``⌃` `` | ``Ctrl+` `` |
 | 跳到下一個需要您處理的分頁 | `⇧⌘A` | `Ctrl+Shift+A` |
-| 搜尋分頁、檔案與命令 | `⇧⌘P` | `Ctrl+Shift+P` |
+| 搜尋分頁、檔案與命令 | `⌘K` | `Ctrl+K` |
 | 傳送訊息，在代理程式工作時也適用 | `⌘Enter` | `Ctrl+Enter` |
 | 將 tile 分割為兩欄 | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -36,8 +36,6 @@ source_blob: ee5bc7a38ff5f1a99d61d4eb5dfc1eb47e79807a
 | `⇧⌘N` / `Ctrl+Shift+N` | 開啟私密視窗 | 分頁右鍵選單中的 **Reopen Closed Tab** |
 | `Ctrl+PageUp`、`Ctrl+PageDown`（Windows 與 Linux） | 切換瀏覽器分頁 | `Ctrl+Shift+[`、`Ctrl+Shift+]` |
 
-Firefox 還會保留 `⇧⌘P` / `Ctrl+Shift+P`，用來開啟私密視窗。在 Firefox 中，請連按兩次 `Shift` 來開啟[命令選擇區](#find-anything-with-the-command-palette)。
-
 若要使用所有快速鍵，請選擇下列其中一種方式：
 
 - 使用 LeapMux Desktop。
@@ -46,7 +44,7 @@ Firefox 還會保留 `⇧⌘P` / `Ctrl+Shift+P`，用來開啟私密視窗。在
 
 ## 使用命令選擇區尋找任何項目 {#find-anything-with-the-command-palette}
 
-命令選擇區是一個搜尋欄位，可以找到您能開啟的所有項目。按 `⇧⌘P` / `Ctrl+Shift+P`，或快速連按兩次 `Shift`。終端機取得焦點時也適用。
+命令選擇區是一個搜尋欄位，可以找到您能開啟的所有項目。按 `⌘K` / `Ctrl+K`，或快速連按兩次 `Shift`。即使焦點在終端機或瀏覽器分頁中，開啟命令選擇區的快速鍵仍會優先生效。在終端機中也可以連按兩次 Shift 開啟命令選擇區。
 
 輸入幾個字母，使用 `↑` 與 `↓` 選取項目，然後按 `Enter`。命令選擇區會搜尋下列內容：
 
@@ -108,7 +106,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | --- | --- | --- | --- |
 | Open Preferences（開啟偏好設定） | `⌘,` | `Ctrl+,` | |
 | Open Usage（開啟用量） | `⌘U` | `Ctrl+U` | 在 Windows 與 Linux 上，如果終端機已取得焦點，則由終端機接收此按鍵。 |
-| Command Palette（命令選擇區） | `⇧⌘P` | `Ctrl+Shift+P` | [搜尋分頁、檔案與命令](#find-anything-with-the-command-palette)。連按兩次 `Shift` 的作用相同。 |
+| Command Palette（命令選擇區） | `⌘K` | `Ctrl+K` | [搜尋分頁、檔案與命令](#find-anything-with-the-command-palette)。連按兩次 `Shift` 的作用相同。 |
 | Search Everywhere…（全域搜尋） | `⇧⌘F` | `Ctrl+Shift+F` | 開啟[全域搜尋](/docs/workspace/search/)。在 Windows 與 Linux 上，如果終端機已取得焦點，`Ctrl+Shift+F` 會改用於終端機內尋找。可展開的啟動器會使用此按鍵切換完整檢視。 |
 | Find in Active Pane（在目前窗格中尋找） | `⌘F` | `Ctrl+F` | 在目前的聊天、檔案、artifact 或終端機中開啟 [Find 列](/docs/workspace/search/#find-inside-one-tab)。在 Windows 與 Linux 上，如果終端機已取得焦點，則由終端機接收 `Ctrl+F`。 |
 | Next Search Result（下一個搜尋結果） | `F4` | `F4` | 跳到全域搜尋中的下一個結果。 |
@@ -217,6 +215,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | Find in Terminal（在終端機中尋找） | `⌘F` | `Ctrl+Shift+F` | 開啟終端機的 Find 列。在 Windows 與 Linux 上，`Ctrl+F` 會留給 shell 使用。 |
 | Open Quake Terminal（開啟 Quake 終端機） | Unbound | Unbound | |
 | Close Quake Terminal（關閉 Quake 終端機） | Unbound | Unbound | |
+| Send Ctrl+K to Terminal（將 Ctrl+K 傳送至終端機） | | `Ctrl+Shift+K` | 將 `Ctrl+K` 傳送給終端機中執行的程式。在 macOS 上，直接按 `Ctrl+K`。 |
 | Go to Line Start（前往行首） | `⌘←` | | |
 | Go to Line End（前往行尾） | `⌘→` | | |
 | Go to Previous Word（前往上一個字詞） | `⌥←` | | |
@@ -246,6 +245,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | 游標所在位置 | 按鍵 | 作用 |
 | --- | --- | --- |
 | 任何文字 | `⌘E` / `Ctrl+E` | 啟用或停用行內程式碼格式。 |
+| 已選取文字，或游標位於連結內 | `⇧⌘K` / `Ctrl+Shift+K` | 為選取的文字加上連結，或編輯目前的連結。 |
 | 行內程式碼的邊緣 | `←`、`→` | 將游標移入或移出程式碼。游標的位置會顯示輸入的內容是在程式碼內還是程式碼外。 |
 | 任何文字 | `Shift+Tab` | 在代理程式支援時，啟用或停用 Plan 模式。 |
 | 剛輸入的格式（例如粗體文字或連結）的結尾 | `Backspace`，或 `⌘Z` / `Ctrl+Z` | 取消格式，並還原您輸入的字元。 |
@@ -293,7 +293,7 @@ Preferences 中的表格會為每個按鍵記錄一個組合。若要為命令�
 
 ```bash
 leapmux settings set keybindings '[
-  { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" },
+  { "command": "app.toggleHiddenFiles", "key": "F8 $mod+h" },
   { "command": "app.openPreferences", "key": "$mod+Comma" },
   { "command": "app.openPreferences", "key": "F9" },
   { "command": "app.closeActiveTab", "key": "" }
@@ -338,7 +338,7 @@ leapmux settings set keybindings '[
 | 版面配置與檢視 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | 檔案 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
 | 聊天 | `chat.insertEmoji`、`chat.insertUnicode`、`chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
-| 終端機 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
+| 終端機 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.sendCtrlK`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | 瀏覽器分頁 | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |
 

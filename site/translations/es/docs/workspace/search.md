@@ -3,7 +3,7 @@ title: "Búsqueda"
 description: "Busque en chats, código, artefactos, memoria compartida, borradores de comentarios de revisión y automatizaciones en sus máquinas, o texto en una pestaña."
 type: docs
 weight: 15
-source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
+source_blob: 1d2a968e7b9e1f7068cf3391f7968891a2889594
 ---
 
 LeapMux indexa sus chats, los artefactos y el código de sus espacios de trabajo en cada Worker, y busca directamente en la memoria compartida, los borradores de comentarios de revisión y las automatizaciones en cada Worker. Esta página explica cómo abrir la búsqueda global, acoplar el panel de búsqueda junto a sus tiles, buscar texto dentro de una pestaña, escribir filtros de consulta y gestionar los índices locales.
@@ -14,7 +14,7 @@ Presione `⇧⌘F` en macOS o `Ctrl+Shift+F` en Windows y Linux para abrir **Glo
 
 También puede abrir **Global Search** de otras dos formas:
 
-- Abra la [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P`), escriba cualquier texto y seleccione **Search Everything for “…”**.
+- Abra la [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⌘K` / `Ctrl+K`), escriba cualquier texto y seleccione **Search Everything for “…”**.
 - En un teléfono o una pantalla estrecha, toque el botón **Search** de la barra superior.
 
 **Global Search** empieza en el ámbito **This workspace**. Cambie el selector de ámbito a **Everywhere** para buscar en todos los espacios de trabajo y Workers en línea.

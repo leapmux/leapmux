@@ -3,7 +3,7 @@ title: "分頁"
 description: "切換、重新命名、關閉、重新開啟與移動工作空間的分頁，以及找回消失的分頁。"
 type: docs
 weight: 3
-source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
+source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 ---
 
 每個分頁顯示一個項目，例如與代理程式的對話或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
@@ -70,7 +70,7 @@ LeapMux 會記錄您在各工作空間、分頁與分頁內檢視中造訪過的
 
 {{< screenshot src="navigation-history-popover" alt="標題列上的 Go Back 與 Go Forward 箭頭旁開啟了 Navigation History 清單：分隔線上方顯示 Test shell，目前位置勾選了 backoff.go 的 L12-L16 行，下方則顯示 Check retries 與 Telemetry。" caption="在標題列中的 Go Back 或 Go Forward 上按一下滑鼠右鍵，或按住不放，即可跳至最近造訪過的任一位置。" >}}
 
-您也可以開啟[命令選擇區](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（`⇧⌘P` / `Ctrl+Shift+P` 或連按兩次 `Shift`），並從 **Navigation History** 下方選取項目；該區段緊接在需要您處理的項目下方。若要使用鍵盤開啟 **Navigation History** 清單，請在 **Preferences → Keyboard Shortcuts** 中為 **Show Navigation History…**\ 指定按鍵。
+您也可以開啟[命令選擇區](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)（`⌘K` / `Ctrl+K` 或連按兩次 `Shift`），並從 **Navigation History** 下方選取項目；該區段緊接在需要您處理的項目下方。若要使用鍵盤開啟 **Navigation History** 清單，請在 **Preferences → Keyboard Shortcuts** 中為 **Show Navigation History…**\ 指定按鍵。
 
 {{< screenshot src="command-palette-navigation-history" alt="Command Palette 頂端顯示 Navigation History 區段，其中反白選取了位於 Payments #L12-L16 的 backoff.go，後面接著 Check retries 與 Telemetry，下方則是 Workspaces and tabs 與 Commands。" caption="最近造訪過的位置會顯示在命令選擇區頂端，並附上所屬的工作空間與分頁內位置。" >}}
 

@@ -31,6 +31,10 @@ const pickerWhen = '(activeTabType == "agent" || draftTabActive) && !terminalFoc
 
 // Workspace-scoped shortcuts. Bound by useShortcuts inside AppShell.
 export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
+  // The first matching workspace binding wins. Handle the palette
+  // before the focused editor, terminal or Browser tab takes the key.
+  { key: '$mod+k', command: 'app.commandPalette', when: '!dialogOpen' },
+
   // --- App-level ---
   { key: '$mod+n', command: 'app.newAgent', when: '!dialogOpen' },
   { key: '$mod+t', command: 'app.newTerminal', when: '!dialogOpen' },
@@ -89,7 +93,6 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: 'Control+Shift+Tab', command: 'app.previousTab', when: 'isDesktop' },
   { key: 'Control+Tab', command: 'app.nextTab', when: 'isDesktop' },
   { key: '$mod+Shift+a', command: 'app.nextAttentionTab', when: '!dialogOpen' },
-  { key: '$mod+Shift+p', command: 'app.commandPalette', when: '!dialogOpen && !browserFocused' },
 
   // Global navigation history
   // User overrides inherit `!dialogOpen` from `COMMAND_DEFAULT_WHEN`.
@@ -136,6 +139,9 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   // Preferences search box, an inline rename. One press then dismissed two
   // layers at once. The platform routes a close request to the innermost open
   // layer instead, and `Dialog` acts on the request it receives.
+
+  // On macOS the palette uses Command, so Ctrl+K still reaches the shell.
+  { key: 'Control+Shift+k', command: 'terminal.sendCtrlK', when: 'terminalFocused && platform != "mac" && !dialogOpen' },
 
   // Terminal cursor navigation (macOS)
   { key: '$mod+ArrowLeft', command: 'terminal.lineStart', when: 'terminalFocused && platform == "mac"' },

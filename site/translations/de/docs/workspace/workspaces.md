@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Workspaces erstellen, Tabs in der Seitenleiste finden, Workspaces nach Repository gruppieren, Ordner anheften und mehrere Geräte verwenden."
 type: docs
 weight: 1
-source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
+source_blob: 31946459ee11ae462abec91eba7251135462599b
 ---
 
 Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Seine Tabs können beliebige Ordner auf allen Ihren Rechnern verwenden. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie die Seitenleiste übersichtlich halten.
@@ -55,7 +55,7 @@ Ein Häkchen kennzeichnet den Tab, den Sie gerade ansehen. Das Badge rechts in d
 | --- | --- |
 | Zu einem Workspace wechseln | Klicken Sie auf seinen Titel |
 | Zu einem Tab in einem beliebigen Workspace wechseln | Klicken Sie auf den Tab |
-| Einen Workspace oder einen Tab nach seinem Namen finden | Öffnen Sie die [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) mit `⇧⌘P` / `Ctrl+Shift+P` |
+| Einen Workspace oder einen Tab nach seinem Namen finden | Öffnen Sie die [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) mit `⌘K` / `Ctrl+K` |
 | Den aktuellen Tab in der Seitenleiste anzeigen | Klicken Sie auf das Fadenkreuz neben **Workspaces** |
 | Einen anderen Tab der Tab-Leiste in der Seitenleiste anzeigen | Klicken Sie mit der rechten Maustaste auf den Tab und wählen Sie **Locate in Sidebar** |
 | Einen Workspace umbenennen | Doppelklicken Sie auf seinen Titel |

@@ -3,7 +3,7 @@ title: "Suche"
 description: "Durchsuchen Sie Chats, Code, Artefakte, Gedächtnis, Kommentarentwürfe und Automatisierungen auf Ihren Rechnern oder suchen Sie Text in geöffneten Tabs."
 type: docs
 weight: 15
-source_blob: 8c4f9f535b000a303dcc45ad2cd082d78f7925ce
+source_blob: 1d2a968e7b9e1f7068cf3391f7968891a2889594
 ---
 
 LeapMux indiziert Ihre Chats, Ihre Artefakte und Ihren Workspace-Code auf jedem Worker und durchsucht das gemeinsame Gedächtnis, Kommentarentwürfe und Automatisierungen direkt auf jedem Worker. Diese Seite erklärt, wie Sie die globale Suche öffnen, das Such-Panel neben Ihren Kacheln andocken, Text in einem einzelnen Tab suchen, Suchfilter schreiben und die lokalen Indizes verwalten.
@@ -14,7 +14,7 @@ Drücken Sie unter macOS `⇧⌘F` oder unter Windows und Linux `Ctrl+Shift+F`, 
 
 Sie können **Global Search** auch auf zwei anderen Wegen öffnen:
 
-- Öffnen Sie die [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⇧⌘P` / `Ctrl+Shift+P`), geben Sie beliebigen Text ein und wählen Sie **Search Everything for “…”** aus.
+- Öffnen Sie die [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) (`⌘K` / `Ctrl+K`), geben Sie beliebigen Text ein und wählen Sie **Search Everything for “…”** aus.
 - Tippen Sie auf einem Smartphone oder einem schmalen Bildschirm in der oberen Leiste auf die Schaltfläche **Search**.
 
 **Global Search** startet im Bereich **This workspace**. Wechseln Sie die Bereichsauswahl auf **Everywhere**, um alle Workspaces und alle Worker, die online sind, zu durchsuchen.

@@ -3,7 +3,7 @@ title: "管理工作空間"
 description: "建立工作空間、從側邊欄尋找分頁、依儲存庫將工作空間分組、釘選資料夾，並在多部裝置上使用同一個工作空間。"
 type: docs
 weight: 1
-source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
+source_blob: 31946459ee11ae462abec91eba7251135462599b
 ---
 
 **工作空間**包含一項工作的所有分頁，例如一項功能或一項錯誤修正。其中的分頁可以使用您任何一台機器上的任何資料夾。本頁說明如何建立工作空間、如何在其中尋找分頁，以及如何讓側邊欄保持整齊。
@@ -55,7 +55,7 @@ source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
 | --- | --- |
 | 前往工作空間 | 按一下其標題 |
 | 前往任何工作空間中的分頁 | 按一下該分頁 |
-| 依名稱尋找工作空間或分頁 | 按 `⇧⌘P` / `Ctrl+Shift+P` 開啟[命令選擇區](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) |
+| 依名稱尋找工作空間或分頁 | 按 `⌘K` / `Ctrl+K` 開啟[命令選擇區](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) |
 | 在側邊欄中顯示目前的分頁 | 按一下 **Workspaces** 旁的十字準星圖示 |
 | 在側邊欄中顯示分頁列的其他分頁 | 在該分頁上按一下滑鼠右鍵，然後選擇 **Locate in Sidebar** |
 | 重新命名工作空間 | 按兩下其標題 |

@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: 3ba8aa22dbb115de320b4da818ae74dd27107353
+source_blob: 176319bb3c625c14bb0fd83d1203fede75d1d18e
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -17,7 +17,7 @@ El composer es el campo de mensaje situado debajo del chat. Escriba su mensaje y
 - El composer da formato al texto Markdown mientras usted escribe, como `**bold**`, listas y bloques de código. `Enter` inicia una línea nueva. Los comandos y el código, como `cp ~/a ~/b` o `*.ts`, se mantienen tal como usted los escribe, y el agente recibe exactamente esos caracteres.
 - Para enviar solo con `Enter`, abra el menú **+** del composer y desactive **Send with ⌘⏎** (**Send with Ctrl+⏎** en Windows y Linux). La página [Atajos de teclado](/docs/preferences/keyboard-shortcuts/) enumera todas las teclas del composer.
 - Un mensaje que empieza por `/` ejecuta un comando del agente. Dos comandos funcionan en todos los agentes: `/clear` inicia una sesión nueva en la misma pestaña con un contexto vacío, y `/compact` pide al agente que resuma la conversación para liberar contexto. El chat conserva los mensajes anteriores.
-- Escriba `/`, `$` (en los agentes que lo usan, como Codex), `@`, `:` o `&` en el composer para abrir el autocompletado de skills, elementos y archivos del espacio de trabajo, códigos cortos de emoji y caracteres Unicode. También puede presionar `⇧⌘P` / `Ctrl+Shift+P` y escribir `/` para buscar y preparar o ejecutar una skill desde la paleta de comandos.
+- Escriba `/`, `$` (en los agentes que lo usan, como Codex), `@`, `:` o `&` en el composer para abrir el autocompletado de skills, elementos y archivos del espacio de trabajo, códigos cortos de emoji y caracteres Unicode. También puede presionar `⌘K` / `Ctrl+K` y escribir `/` para buscar y preparar o ejecutar una skill desde la paleta de comandos.
 - `@` encuentra una pestaña, un espacio de trabajo o un archivo por su nombre. A partir de dos caracteres, también [busca](/docs/workspace/search/) en el contenido de los artefactos, la memoria compartida y las automatizaciones que hay en el Worker del agente.
 - Para insertar un emoji, presione `⇧⌘.` / `Ctrl+Shift+.` o seleccione **Insert Emoji** en la paleta de comandos. Para insertar un carácter Unicode, presione `⌥⌘.` / `Ctrl+Alt+.` o seleccione **Insert Unicode Character**.
 - En un chat o en un borrador de agente, también puede seleccionar `/emoji` o `/unicode` en las sugerencias de comandos de barra. Si el agente ofrece una skill con el mismo nombre, la skill tiene prioridad. Para abrir el selector, use el atajo de teclado o la opción correspondiente de la paleta de comandos.

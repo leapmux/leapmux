@@ -336,11 +336,13 @@ describe('useShortcuts', () => {
     executeCommand('terminal.lineEnd')
     executeCommand('terminal.wordLeft')
     executeCommand('terminal.wordRight')
+    executeCommand('terminal.sendCtrlK')
 
     expect(props.writeToFocusedTerminal).toHaveBeenNthCalledWith(1, '\x01')
     expect(props.writeToFocusedTerminal).toHaveBeenNthCalledWith(2, '\x05')
     expect(props.writeToFocusedTerminal).toHaveBeenNthCalledWith(3, '\x1Bb')
     expect(props.writeToFocusedTerminal).toHaveBeenNthCalledWith(4, '\x1Bf')
+    expect(props.writeToFocusedTerminal).toHaveBeenNthCalledWith(5, '\x0B')
   })
 
   it('closes a focused Preferences tab without closing the workspace tab beside it', async () => {
@@ -1269,6 +1271,8 @@ describe('useShortcuts', () => {
       const { onOpenCommandPalette } = mount()
       expect(getCommand('app.commandPalette')?.title).toBe('Command Palette')
       fireEvent.keyDown(document.body, { key: 'P', code: 'KeyP', shiftKey: true, ctrlKey: !isMac(), metaKey: isMac() })
+      expect(onOpenCommandPalette).not.toHaveBeenCalled()
+      fireEvent.keyDown(document.body, { key: 'k', code: 'KeyK', ctrlKey: !isMac(), metaKey: isMac() })
       expect(onOpenCommandPalette).toHaveBeenCalledOnce()
       tapTwice()
       expect(onOpenCommandPalette).toHaveBeenCalledTimes(2)
@@ -1298,13 +1302,15 @@ describe('useShortcuts', () => {
         page.tabIndex = 0
         return page
       }],
-    ])('stays closed while %s', (_, element) => {
+    ])('keeps double Shift local while %s', (_, element) => {
       const { onOpenCommandPalette } = mount()
       const blocker = document.body.appendChild(element())
       blocker.focus()
       tapTwice()
-      fireEvent.keyDown(document.body, { key: 'P', code: 'KeyP', shiftKey: true, ctrlKey: !isMac(), metaKey: isMac() })
       expect(onOpenCommandPalette).not.toHaveBeenCalled()
+      fireEvent.keyDown(blocker, { key: 'k', code: 'KeyK', ctrlKey: !isMac(), metaKey: isMac() })
+      expect(onOpenCommandPalette).toHaveBeenCalledTimes(blocker instanceof HTMLDialogElement ? 0 : 1)
+      onOpenCommandPalette.mockClear()
       blocker.remove()
       tapTwice()
       expect(onOpenCommandPalette).toHaveBeenCalledOnce()

@@ -78,7 +78,7 @@ describe('applyLinkHref', () => {
     expect(linkAt(view.state, 1)?.attrs.href).toBe('https://new.test')
   })
 
-  it('links previously unmarked text, which is what mod+K over a selection does', () => {
+  it('links previously unmarked text, which is what mod+Shift+K over a selection does', () => {
     const { editor, view } = fakeEditor(paragraphState('design doc'))
 
     applyLinkHref(editor, { from: 1, to: 11 }, 'https://x.test')

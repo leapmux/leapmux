@@ -11,16 +11,18 @@ import { agentOpenOptions } from '../../tests/e2e/agentSettings'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, getTestChannel, openAgentViaAPI } from '../../tests/e2e/helpers/api'
 import { finishCleanup } from '../../tests/e2e/helpers/cleanup'
 import { deliberateWorkingDir } from '../../tests/e2e/helpers/providerWorkingDir'
-import { assistantBubbles, openWorkspace, selectWorkspace, tabById } from '../../tests/e2e/helpers/ui'
+import { assistantBubbles, openPaletteWithKeys, openWorkspace, selectWorkspace, tabById } from '../../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../../tests/e2e/helpers/workerTabs'
 import {
-  MOD_KEY,
+  demoPromptCommand,
+  getActiveTerminalText,
   openSiteMediaPage,
   padClip,
   requireBox,
   requireSettledBox,
   requireSyntaxColors,
   requireTileId,
+  sendTerminalLine,
   snap,
   typeComposerAndSend,
   waitFor,
@@ -168,7 +170,11 @@ export async function captureNavigationHistory(
     }, 10_000)
     await waitForNoToast(page)
 
-    await page.keyboard.press(`${MOD_KEY}+Shift+p`)
+    // The top of the terminal shows behind the palette. Keep the local
+    // account and host out of the published screenshots.
+    await sendTerminalLine(page, tile, `${demoPromptCommand()} && clear`)
+    await waitFor('the demo shell prompt', async () => (await getActiveTerminalText(page)).includes('payments-api ❯'), 10_000)
+    await openPaletteWithKeys(page)
     const palette = page.getByTestId('command-palette')
     await palette.waitFor({ state: 'visible', timeout: 10_000 })
     await waitFor('Navigation History in Command Palette', async () => {
@@ -183,7 +189,7 @@ export async function captureNavigationHistory(
         page,
         'command-palette-navigation-history',
         theme,
-        async () => padClip(await requireSettledBox(palette, 'the Command Palette'), 32, 28),
+        async () => padClip(await requireSettledBox(palette, 'the Command Palette'), 16, 12, VIEWPORT),
         recorded,
       )
     }

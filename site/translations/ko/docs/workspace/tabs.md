@@ -3,7 +3,7 @@ title: "탭"
 description: "워크스페이스의 탭을 전환하고, 이름을 바꾸고, 닫고, 다시 열고, 옮기는 방법과 사라진 탭을 찾는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: 8cd7ad21bb83f7a77f623dbd8632932e55088bec
+source_blob: 68fd157486e0121490271d0285b154bbc20d3b69
 ---
 
 탭 하나에는 에이전트와의 대화나 파일 등 한 가지 항목이 표시됩니다. 이 페이지에서는 워크스페이스의 탭을 전환하는 방법과, 탭을 닫고, 다시 열고, 옮기는 방법을 설명합니다. 새 탭을 시작하려면 [탭 열기](/docs/workspace/open-a-tab/)를 참고하세요.
@@ -70,7 +70,7 @@ LeapMux는 워크스페이스, 탭, 탭 안의 보기를 오가며 방문한 위
 
 {{< screenshot src="navigation-history-popover" alt="Go Back과 Go Forward 화살표가 있는 제목 표시줄과 그 옆에 열린 Navigation History 목록. 구분선 위에 Test shell, 현재 위치로 체크 표시가 붙은 backoff.go(L12-L16 줄), 그 아래에 Check retries와 Telemetry가 표시되어 있습니다." caption="제목 표시줄에서 Go Back이나 Go Forward를 마우스 오른쪽 버튼으로 클릭하거나 길게 누르면 최근 방문한 위치로 바로 이동할 수 있습니다." >}}
 
-[명령 팔레트](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)(`⇧⌘P` / `Ctrl+Shift+P` 또는 `Shift` 두 번)를 열어 **Navigation History** 아래에서 항목을 선택할 수도 있습니다. 이 섹션은 확인이 필요한 항목 바로 아래에 표시됩니다. 키보드로 **Navigation History** 목록을 열려면 **Preferences → Keyboard Shortcuts**에서 **Show Navigation History…**\ 에 키를 지정하세요.
+[명령 팔레트](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)(`⌘K` / `Ctrl+K` 또는 `Shift` 두 번)를 열어 **Navigation History** 아래에서 항목을 선택할 수도 있습니다. 이 섹션은 확인이 필요한 항목 바로 아래에 표시됩니다. 키보드로 **Navigation History** 목록을 열려면 **Preferences → Keyboard Shortcuts**에서 **Show Navigation History…**\ 에 키를 지정하세요.
 
 {{< screenshot src="command-palette-navigation-history" alt="맨 위에 Navigation History 섹션이 표시된 Command Palette. Payments의 backoff.go #L12-L16이 강조 표시되어 있고, 그 아래로 Check retries와 Telemetry가 이어지며, 그 밑에 Workspaces and tabs와 Commands 섹션이 보입니다." caption="명령 팔레트 맨 위에 최근 방문 항목이 워크스페이스, 탭 안의 위치와 함께 표시됩니다." >}}
 
